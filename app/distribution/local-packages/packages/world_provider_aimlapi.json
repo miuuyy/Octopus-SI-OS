@@ -1,0 +1,55 @@
+{
+  "schema": "octopus.local_package",
+  "schema_version": 1,
+  "id": "world_provider_aimlapi",
+  "version": "1.0.1",
+  "product_kind": "application",
+  "product_id": "world_provider_aimlapi",
+  "release_status": "optional",
+  "display": {
+    "name": "AI/ML API",
+    "description": "Models from many vendors through one AI/ML API key.",
+    "developer": "AI/ML API",
+    "category": "provider",
+    "icon": "sparkles"
+  },
+  "members": [
+    {
+      "registry_kind": "interface",
+      "owner": "world_provider_aimlapi",
+      "primary": true,
+      "configuration": [
+        {
+          "path": "interface.json",
+          "fields": [
+            {
+              "pointer": "/interface_driver_config/private_config/model",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "pointer": "/interface_driver_config/private_config/reasoning_effort",
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "required_packages": [
+    "world_provider_codex"
+  ]
+}
