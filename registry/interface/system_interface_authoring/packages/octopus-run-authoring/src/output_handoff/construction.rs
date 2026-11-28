@@ -545,7 +545,11 @@ impl ProviderOutputHandoff {
             {
                 let mut state = handoff.state.try_lock()
                     .map_err(|_| "new handoff state is already borrowed".to_string())?;
-                for id in target { append_artifact(&mut state.context_artifacts, id); }
+                if waited {
+                    reattach_unpublished_context_inputs(&mut state, source_movement_seq, target)?;
+                } else {
+                    for id in target { append_artifact(&mut state.context_artifacts, id); }
+                }
             }
             if !coauthor_chain.is_empty() && consumed_templates[0].role != RunAuthoringCheckpointRole::ResultInput {
                 let mut state = handoff.state.try_lock()
