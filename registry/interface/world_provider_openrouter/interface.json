@@ -3262,7 +3262,7 @@
         "CODEX_HOME/AGENTS.md via curated CODEX_HOME",
         "repo AGENTS.md/CLAUDE.md via project_doc_max_bytes=0 and repo-free cwd",
         "non-Octopus product ambient instruction sources via explicit interface config pins",
-        "shell/exec/apply_patch/view_image via empty per-thread environments"
+        "native filesystem execution via empty environment selections at thread/start and turn/start"
       ]
     },
     "transport": {

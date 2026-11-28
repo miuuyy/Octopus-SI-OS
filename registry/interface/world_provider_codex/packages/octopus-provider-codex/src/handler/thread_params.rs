@@ -93,6 +93,7 @@ pub(crate) fn fresh_turn_start_params(
     TurnStartParams {
         thread_id,
         input,
+        environments: Some(Vec::new()),
         model: Some(model),
         effort: reasoning_effort,
         service_tier,

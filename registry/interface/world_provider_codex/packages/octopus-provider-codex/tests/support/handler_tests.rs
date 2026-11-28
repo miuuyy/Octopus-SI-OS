@@ -4433,6 +4433,7 @@ while IFS= read -r _; do :; done
         assert_eq!(params.effort, Some(ReasoningEffort::XHigh));
         assert_eq!(params.summary, Some(ReasoningSummary::Detailed));
         assert_eq!(params.turn_trigger.as_deref(), Some(TURN_TRIGGER_INPUT));
+        assert_eq!(serde_json::to_value(&params).unwrap()["environments"], serde_json::json!([]));
         assert_eq!(
             serde_json::to_value(&params)
                 .expect("turn params serialize")
@@ -4451,6 +4452,7 @@ while IFS= read -r _; do :; done
             TURN_TRIGGER_RESUME_INTERRUPTED_TASK,
         );
         assert!(resumed.input.is_empty());
+        assert_eq!(serde_json::to_value(&resumed).unwrap()["environments"], serde_json::json!([]));
         assert_eq!(
             resumed.turn_trigger.as_deref(),
             Some(TURN_TRIGGER_RESUME_INTERRUPTED_TASK)
