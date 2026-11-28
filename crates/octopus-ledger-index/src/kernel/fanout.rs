@@ -18,7 +18,11 @@ pub(super) struct FanoutIndex {
 #[derive(Debug)]
 struct Scope {
     movement: Movement,
-    edges: BTreeMap<CheckpointIdentity, (RuntimeInvocationMetadata, RetainedArrivalState)>,
+    edges: Box<[(RuntimeInvocationMetadata, RetainedArrivalState)]>,
+}
+
+fn checkpoint(target: &RuntimeInvocationMetadata) -> (&RunId, &CheckpointId, u64) {
+    (&target.run, &target.checkpoint, target.epoch)
 }
 
 impl FanoutIndex {
@@ -31,7 +35,7 @@ impl FanoutIndex {
             self.invalid.insert(previous);
             self.invalid.insert(movement.seq.0);
         }
-        let mut edges = BTreeMap::new();
+        let mut edges = Vec::with_capacity(scope.targets.len());
         let mut valid = movement.kind == MovementKind::ArtifactMoved
             && movement.from == movement.to && movement.artifact.is_some()
             && !scope.identity.trim().is_empty() && scope.identity.len() <= 256;
@@ -42,11 +46,12 @@ impl FanoutIndex {
                 && !target.ee.as_str().trim().is_empty()
                 && !target.worker.as_str().trim().is_empty()
                 && target.run_record_hash.as_deref().and_then(ContentHash::from_hex).is_some();
-            let identity = CheckpointIdentity::new(&target.run, &target.checkpoint, target.epoch);
-            valid &= edges.insert(identity, (target.clone(), RetainedArrivalState::Unseen)).is_none();
+            edges.push((target.clone(), RetainedArrivalState::Unseen));
         }
+        edges.sort_unstable_by(|(a, _), (b, _)| checkpoint(a).cmp(&checkpoint(b)));
+        valid &= edges.windows(2).all(|pair| checkpoint(&pair[0].0) != checkpoint(&pair[1].0));
         if !valid { self.invalid.insert(movement.seq.0); }
-        self.scopes.insert(movement.seq.0, Scope { movement: movement.clone(), edges });
+        self.scopes.insert(movement.seq.0, Scope { movement: movement.clone(), edges: edges.into_boxed_slice() });
     }
 
     pub(super) fn note_edge(&mut self, movement: &Movement, runtime: &RuntimeInvocationMetadata, state: &RelayArrivalState) {
@@ -56,15 +61,15 @@ impl FanoutIndex {
             _ => return,
         };
         let Some(scope_seq) = scope_seq else { return; };
-        let identity = CheckpointIdentity::new(&runtime.run, &runtime.checkpoint, runtime.epoch);
         let Some(scope) = self.scopes.get_mut(&scope_seq) else {
             self.invalid.insert(scope_seq);
             return;
         };
-        let Some((original, current)) = scope.edges.get_mut(&identity) else {
+        let Ok(position) = scope.edges.binary_search_by(|(target, _)| checkpoint(target).cmp(&checkpoint(runtime))) else {
             self.invalid.insert(scope_seq);
             return;
         };
+        let (original, current) = &mut scope.edges[position];
         if scope_seq >= movement.seq.0 || movement.from != scope.movement.from
             || movement.to != Endpoint::Interface(runtime.worker.clone())
             || movement.artifact != scope.movement.artifact
@@ -106,7 +111,7 @@ impl FanoutIndex {
     }
 
     pub(super) fn edges(&self, sequence: u64) -> Result<Vec<(RuntimeInvocationMetadata, RetainedArrivalState)>, LedgerIndexError> {
-        Ok(self.checked_scope(sequence)?.edges.values().cloned().collect())
+        Ok(self.checked_scope(sequence)?.edges.to_vec())
     }
 
     fn checked_scope(&self, sequence: u64) -> Result<&Scope, LedgerIndexError> {
