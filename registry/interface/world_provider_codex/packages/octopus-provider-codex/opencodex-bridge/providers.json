@@ -8,6 +8,7 @@
       "system_worker_coder_max",
       "system_worker_computer_use",
       "system_worker_flash",
+      "system_worker_home_curation",
       "system_worker_memory",
       "system_worker_memory_consolidation",
       "system_worker_memory_observer",

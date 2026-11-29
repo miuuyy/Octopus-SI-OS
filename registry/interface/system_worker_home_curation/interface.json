@@ -1,0 +1,9 @@
+{
+  "id": "system_worker_home_curation",
+  "interface_type": "system",
+  "role": "worker",
+  "direction": "bidirectional",
+  "source_names": [
+    "home_curation"
+  ]
+}

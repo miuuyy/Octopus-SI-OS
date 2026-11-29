@@ -1,5 +1,5 @@
 import { readSceneParticlePalette } from "../../design-system/sceneParticlePalette";
-import { SCENE_RIPPLE_IGNORED_TARGETS } from "./sceneRipple";
+import { SCENE_RIPPLE_IGNORED_TARGETS, SCENE_RIPPLE_REACH, SCENE_RIPPLE_SECONDS } from "./sceneRipple";
 
 export type OceanLayout = "home" | "swarm";
 
@@ -27,7 +27,9 @@ type Rgb = readonly [number, number, number];
 
 type Arm = { x: Float32Array; y: Float32Array; px: Float32Array; py: Float32Array };
 
-type Obstacle = { left: number; top: number; right: number; bottom: number };
+type Rect = { left: number; top: number; right: number; bottom: number };
+
+type Obstacle = Rect & { element: Element; present: boolean; weight: number };
 
 type Octopus = {
   id: string;
@@ -75,9 +77,12 @@ const ARM_BEND = 13 / (ARM_NODES - 1);
 const STROKE_END = 0.2;
 const WEB_DEPTH = 0.3;
 const ALPHA_LEVELS = 12;
+const SMALLEST_SIDE = 120;
 const RIPPLE_LIMIT = 6;
 const RIPPLE_SECONDS = 1.15;
 const RIPPLE_REACH = 0.42;
+const OBSTACLE_FADE_SECONDS = 0.4;
+const RADIUS_EASE = 2.4;
 const OBSTACLE_REFRESH_SECONDS = 0.5;
 const LEG_SECONDS = 30;
 const LIGHT_INK_DEPTH = 0.62;
@@ -102,6 +107,7 @@ export function createOctopusOcean(
   layout: OceanLayout,
   reduceMotion: boolean,
   rippleSurface: HTMLElement | null = null,
+  readFocus: (() => OceanFocus | null) | null = null,
 ): OctopusOcean {
   const context = canvas.getContext("2d");
   const frameElement = canvas.parentElement;
@@ -112,8 +118,8 @@ export function createOctopusOcean(
   probe.style.display = "none";
   const tiles = createTileBatch();
   const atlases = new Map<string, Atlas>();
-  const cell = layout === "home" ? 7 : 6;
-  const gap = Math.max(1, cell * 0.16);
+  let cell = layout === "home" ? 7 : 6;
+  let gap = Math.max(1, cell * 0.16);
   let frame: OceanFrame = { creatures: [] };
   let calling = false;
   let primed = false;
@@ -124,6 +130,7 @@ export function createOctopusOcean(
   let width = 0;
   let height = 0;
   let dpr = 1;
+  let anchor: { x: number; y: number; side: number } | null = null;
   let cols = 0;
   let rows = 0;
   let shade = new Float32Array(0);
@@ -141,27 +148,107 @@ export function createOctopusOcean(
   const shortest = () => Math.min(width, height);
 
   const baseRadius = () => layout === "home"
-    ? Math.max(18, Math.min(34, shortest() * 0.036))
-    : Math.max(13, Math.min(22, shortest() * 0.028));
+    ? Math.max(9, shortest() * 0.036)
+    : Math.max(8, shortest() * 0.026);
 
   const readObstacles = () => {
     obstaclesReadAt = time;
     if (!surface) return;
     const base = canvas.getBoundingClientRect();
-    obstacles = Array.from(surface.querySelectorAll("[data-ocean-obstacle]"), (element) => element.getBoundingClientRect())
-      .filter((rect) => rect.width > 0 && rect.height > 0)
-      .map((rect) => ({ left: rect.left - base.left, top: rect.top - base.top, right: rect.right - base.left, bottom: rect.bottom - base.top }));
+    const known = new Map(obstacles.map((obstacle) => [obstacle.element, obstacle]));
+    const starting = !primed;
+    const seen = new Set<Element>();
+    for (const element of surface.querySelectorAll("[data-ocean-obstacle]")) {
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      seen.add(element);
+      const bounds = { left: rect.left - base.left, top: rect.top - base.top, right: rect.right - base.left, bottom: rect.bottom - base.top };
+      const obstacle = known.get(element);
+      if (obstacle) Object.assign(obstacle, bounds, { present: true });
+      else obstacles.push({ ...bounds, element, present: true, weight: starting ? 1 : 0 });
+    }
+    for (const obstacle of obstacles) if (!seen.has(obstacle.element)) obstacle.present = false;
+  };
+
+  const fadeObstacles = () => {
+    const step = STEP_SECONDS / OBSTACLE_FADE_SECONDS;
+    for (const obstacle of obstacles) obstacle.weight = Math.max(0, Math.min(1, obstacle.weight + (obstacle.present ? step : -step)));
+    if (obstacles.some((obstacle) => !obstacle.present && obstacle.weight === 0)) {
+      obstacles = obstacles.filter((obstacle) => obstacle.present || obstacle.weight > 0);
+    }
+  };
+
+  const transform = (octopus: Octopus, from: { x: number; y: number }, to: { x: number; y: number }, ratio: number) => {
+    const tx = (x: number) => to.x + (x - from.x) * ratio;
+    const ty = (y: number) => to.y + (y - from.y) * ratio;
+    const bodyX = octopus.x;
+    const bodyY = octopus.y;
+    const wantedRadius = baseRadius() * octopus.scale;
+    const size = ratio === 1 ? 1 : Math.min(octopus.radius * ratio, wantedRadius * 1.15) / octopus.radius;
+    octopus.x = tx(octopus.x);
+    octopus.y = ty(octopus.y);
+    octopus.vx *= ratio;
+    octopus.vy *= ratio;
+    octopus.radius *= size;
+    octopus.targetX = tx(octopus.targetX);
+    octopus.targetY = ty(octopus.targetY);
+    for (const arm of octopus.arms) {
+      for (let node = 0; node < ARM_NODES; node += 1) {
+        arm.x[node] = octopus.x + (arm.x[node] - bodyX) * size;
+        arm.y[node] = octopus.y + (arm.y[node] - bodyY) * size;
+        arm.px[node] = octopus.x + (arm.px[node] - bodyX) * size;
+        arm.py[node] = octopus.y + (arm.py[node] - bodyY) * size;
+      }
+    }
+  };
+
+  const followBackground = () => {
+    if (width === 0) return;
+    const focus = readFocus ? readFocus() : fallbackFocus();
+    if (!focus) return;
+    const next = { x: focus.x, y: focus.y, side: shortest() };
+    const from = anchor;
+    anchor = next;
+    if (!from || (Math.abs(from.x - next.x) < 0.5 && Math.abs(from.y - next.y) < 0.5 && Math.abs(from.side - next.side) < 0.5)) {
+      if (from) anchor = from;
+      return;
+    }
+    const ratio = next.side / from.side;
+    for (const octopus of order) {
+      transform(octopus, from, next, ratio);
+      keepInside(octopus);
+    }
+    for (const ripple of ripples) {
+      ripple.x = next.x + (ripple.x - from.x) * ratio;
+      ripple.y = next.y + (ripple.y - from.y) * ratio;
+    }
+  };
+
+  const keepInside = (octopus: Octopus) => {
+    if (octopus.hidden || Number.isFinite(octopus.leaving) || octopus.boost > 0) return;
+    const margin = octopus.radius * 2;
+    const inside = (value: number, span: number) => span <= margin * 2 ? span / 2 : Math.max(margin, Math.min(span - margin, value));
+    const from = { x: octopus.x, y: octopus.y };
+    const to = { x: inside(octopus.x, width), y: inside(octopus.y, height) };
+    if (from.x !== to.x || from.y !== to.y) transform(octopus, from, to, 1);
+    octopus.targetX = inside(octopus.targetX, width);
+    octopus.targetY = inside(octopus.targetY, height);
   };
 
   const resize = () => {
     const rect = frameElement.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return;
+    const smallest = layout === "home" ? SMALLEST_SIDE : 1;
+    if (rect.width < smallest || rect.height < smallest) return;
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     const first = width === 0;
     width = rect.width;
     height = rect.height;
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
+    const pixelWidth = Math.round(width * dpr);
+    const pixelHeight = Math.round(height * dpr);
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+    cell = Math.max(4, Math.min(12, Math.round(shortest() * (layout === "home" ? 0.0081 : 0.007) * dpr) / dpr));
+    gap = Math.max(0.5, cell * 0.16);
     cols = Math.ceil(width / cell);
     rows = Math.ceil(height / cell);
     shade = new Float32Array(cols * rows);
@@ -169,8 +256,13 @@ export function createOctopusOcean(
     touched = new Int32Array(cols * rows);
     touchedCount = 0;
     readObstacles();
-    for (const octopus of octopuses.values()) octopus.radius = baseRadius() * octopus.scale;
-    if (first) syncOctopuses();
+    followBackground();
+    if (first) {
+      syncOctopuses();
+      return;
+    }
+    for (const octopus of order) keepInside(octopus);
+    if (primed && !reduceMotion && visible && !document.hidden) render();
   };
 
   const resolveColor = (source: string | null): Rgb | null => {
@@ -231,6 +323,7 @@ export function createOctopusOcean(
   const obstacleDistance = (x: number, y: number) => {
     let nearest = Infinity;
     for (const obstacle of obstacles) {
+      if (!obstacle.present) continue;
       const dx = Math.max(obstacle.left - x, 0, x - obstacle.right);
       const dy = Math.max(obstacle.top - y, 0, y - obstacle.bottom);
       nearest = Math.min(nearest, Math.hypot(dx, dy));
@@ -362,6 +455,7 @@ export function createOctopusOcean(
       const px = octopus.x + Math.cos(octopus.heading) * look;
       const py = octopus.y + Math.sin(octopus.heading) * look;
       for (const obstacle of obstacles) {
+        if (!obstacle.present) continue;
         const nearestX = Math.max(obstacle.left, Math.min(px, obstacle.right));
         const nearestY = Math.max(obstacle.top, Math.min(py, obstacle.bottom));
         let ax = px - nearestX;
@@ -427,7 +521,7 @@ export function createOctopusOcean(
       octopus.fade = Math.min(1, octopus.fade + STEP_SECONDS / 0.45);
     }
     octopus.boost = leaving ? 1 : Math.max(0, octopus.boost - STEP_SECONDS / 2.2);
-    octopus.radius = baseRadius() * octopus.scale;
+    octopus.radius += (baseRadius() * octopus.scale - octopus.radius) * (1 - Math.exp(-STEP_SECONDS * RADIUS_EASE));
     const vigor = Math.max(octopus.activity, octopus.boost);
     octopus.leg += STEP_SECONDS;
     const toTarget = Math.hypot(octopus.targetX - octopus.x, octopus.targetY - octopus.y);
@@ -725,7 +819,25 @@ export function createOctopusOcean(
 
   const veil = (x: number, y: number) => {
     const floor = layout === "home" ? 0.2 : 0.35;
-    return floor + (1 - floor) * smoothstep(0, baseRadius() * 2, obstacleDistance(x, y));
+    const reach = baseRadius() * 2;
+    let clear = 1;
+    for (const obstacle of obstacles) {
+      const distance = Math.hypot(Math.max(obstacle.left - x, 0, x - obstacle.right), Math.max(obstacle.top - y, 0, y - obstacle.bottom));
+      if (distance < reach) clear = Math.min(clear, 1 - obstacle.weight * (1 - smoothstep(0, reach, distance)));
+    }
+    return floor + (1 - floor) * clear;
+  };
+
+  const sceneCrestAt = (ripple: Ripple, x: number, y: number) => {
+    const age = time - ripple.born;
+    if (age < 0 || age > SCENE_RIPPLE_SECONDS) return 0;
+    const side = shortest();
+    const distance = Math.hypot(x - ripple.x, y - ripple.y) / side;
+    const behind = (1 - Math.exp(-age * 2)) * SCENE_RIPPLE_REACH * 1.04 - distance;
+    const strength = smoothstep(-0.014, 0, behind)
+      * (1 - smoothstep(SCENE_RIPPLE_SECONDS * 0.35, SCENE_RIPPLE_SECONDS, age))
+      * (1 - smoothstep(SCENE_RIPPLE_REACH * 0.45, SCENE_RIPPLE_REACH, distance));
+    return Math.exp(-Math.abs(behind) / 0.024) * strength;
   };
 
   const waveAt = (ripple: Ripple, x: number, y: number) => {
@@ -746,8 +858,7 @@ export function createOctopusOcean(
   const crestAt = (x: number, y: number) => {
     let crest = 0;
     for (const ripple of ripples) {
-      const wave = waveAt(ripple, x, y);
-      if (wave) crest = Math.max(crest, wave.crest);
+      crest = Math.max(crest, layout === "home" ? sceneCrestAt(ripple, x, y) : waveAt(ripple, x, y)?.crest ?? 0);
     }
     return crest;
   };
@@ -815,7 +926,7 @@ export function createOctopusOcean(
       paint(glyphs, octopus.color ?? mono);
     });
 
-    if (ripples.length && !calling) {
+    if (layout === "swarm" && ripples.length && !calling) {
       const atlas = atlasFor(mono);
       const side = shortest();
       for (const [slot, ripple] of ripples.entries()) {
@@ -856,7 +967,7 @@ export function createOctopusOcean(
   };
 
   const render = () => {
-    ripples = ripples.filter((ripple) => time - ripple.born <= RIPPLE_SECONDS);
+    ripples = ripples.filter((ripple) => time - ripple.born <= (layout === "home" ? SCENE_RIPPLE_SECONDS : RIPPLE_SECONDS));
     rasterize();
     draw();
   };
@@ -874,6 +985,7 @@ export function createOctopusOcean(
         theme = nextTheme;
         for (const octopus of octopuses.values()) octopus.color = resolveColor(octopus.colorSource);
       }
+      fadeObstacles();
       stepAll();
     }
     if (steps === 4) accumulator = 0;
@@ -934,6 +1046,7 @@ export function createOctopusOcean(
     set(next) {
       const nextCalling = Boolean(next.calling);
       frame = next;
+      followBackground();
       syncOctopuses();
       if (!primed) {
         primed = true;

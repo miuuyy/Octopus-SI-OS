@@ -1446,7 +1446,7 @@ def run_cron(schedule, reminder):
 
 
 def validate_inactivity(value):
-    exact_keys(value, {"seconds", "interface_match", "exclude_interface_match", "within_ee", "exact_ee", "run_ids", "artifact_names", "direction"}, {"seconds", "interface_match"}, "schedule.inactivity")
+    exact_keys(value, {"seconds", "interface_match", "exclude_interface_match", "within_ee", "exact_ee", "run_ids", "artifact_names", "exclude_artifact_names", "direction", "repeat_seconds"}, {"seconds", "interface_match"}, "schedule.inactivity")
     seconds = value["seconds"]
     if type(seconds) not in {int, float} or not math.isfinite(seconds) or seconds < 0.001:
         raise ValueError("inactivity.seconds must be finite and at least 0.001")
@@ -1457,15 +1457,21 @@ def validate_inactivity(value):
         exact_keys(selector, {"interface_type", "role", "interface_driver_ref"}, set(), f"inactivity.{field}")
         if not selector or any(not isinstance(v, str) or not v for v in selector.values()):
             raise ValueError(f"inactivity.{field} requires non-empty descriptor fields")
-    if "artifact_names" in value:
-        names = value["artifact_names"]
+    if "repeat_seconds" in value:
+        repeat = value["repeat_seconds"]
+        if type(repeat) not in {int, float} or not math.isfinite(repeat) or repeat < 60:
+            raise ValueError("inactivity.repeat_seconds must be finite and at least 60")
+    for field in ("artifact_names", "exclude_artifact_names"):
+        if field not in value:
+            continue
+        names = value[field]
         if (not isinstance(names, list) or not names
                 or any(not isinstance(name, str) or not name or name != name.strip()
                        or any(char.isspace() or 0xD800 <= ord(char) <= 0xDFFF for char in name)
                        or len(name.encode("utf-8")) > 256
                        for name in names)
                 or len(set(names)) != len(names)):
-            raise ValueError("inactivity.artifact_names must contain distinct non-empty artifact names")
+            raise ValueError(f"inactivity.{field} must contain distinct non-empty artifact names")
     if "direction" in value and value["direction"] not in ("arrival", "outbound"):
         raise ValueError("inactivity.direction must be arrival or outbound")
     for field in ("within_ee", "exact_ee"):
@@ -1491,6 +1497,9 @@ class RunActivity:
         self.ledger_identity = None
         self.latest_by_run = {}
         self.latest_inputs_by_run = {}
+        self.latest_work_by_run = {}
+        self.latest_work = None
+        self.own_runs = set()
         self.input_sources = {}
         self.reported = set()
         self.excluded_runs = set()
@@ -1532,6 +1541,7 @@ class RunActivity:
         slots = root_slots()
         selected = set()
         autonomous_excluded = set()
+        own_runs = set()
         seen = set()
         selector = self.schedule["inactivity"]["interface_match"]
         exclusion = self.schedule["inactivity"].get("exclude_interface_match")
@@ -1552,6 +1562,8 @@ class RunActivity:
                         if isinstance(binding, dict) and isinstance(binding.get("interface"), str):
                             interfaces.add(binding["interface"])
                 excluded = INTERFACE_ID in interfaces
+                if excluded:
+                    own_runs.add(run["id"])
                 if run_ids is not None and run["id"] not in run_ids:
                     continue
                 if exact_ee is not None and run.get("ee") != exact_ee:
@@ -1579,12 +1591,14 @@ class RunActivity:
             except (OSError, ValueError) as error:
                 self.report(entry.path, error)
         self.documents = {path: cached for path, cached in self.documents.items() if path in seen}
+        self.own_runs = own_runs
         return selected, autonomous_excluded
 
     def latest(self):
         selected, autonomous_excluded = self.selected_runs()
         condition = self.schedule["inactivity"]
         names = frozenset(condition.get("artifact_names", []))
+        excluded_names = frozenset(condition.get("exclude_artifact_names", []))
         direction = condition.get("direction")
         path = _ledger_path()
         try:
@@ -1628,14 +1642,16 @@ class RunActivity:
                 if arrival and (source == {"Interface": INTERFACE_ID}
                                 or self.source_matches(source, condition.get("exclude_interface_match"), self.excluded_sources)):
                     self.excluded_runs.add(run_id)
+                artifact = movement["artifact"]
+                artifact_id = artifact.get("id") if isinstance(artifact, dict) else None
+                name, sep, digest = artifact_id.rpartition(":") if isinstance(artifact_id, str) else ("", "", "")
+                if name in excluded_names:
+                    continue
+                self.latest_work_by_run[run_id] = activity
                 if (direction == "arrival" and not arrival) or (direction == "outbound" and kind != "InterfaceOutbound"):
                     continue
-                if names:
-                    artifact = movement["artifact"]
-                    artifact_id = artifact.get("id") if isinstance(artifact, dict) else None
-                    name, sep, digest = artifact_id.rpartition(":") if isinstance(artifact_id, str) else ("", "", "")
-                    if not sep or not digest or name not in names:
-                        continue
+                if names and (not sep or not digest or name not in names):
+                    continue
                 if arrival:
                     matches = self.source_matches(source, condition["interface_match"], self.input_sources)
                     if matches:
@@ -1647,6 +1663,9 @@ class RunActivity:
             if (after.st_dev, after.st_ino) != identity or after.st_size < info.st_size:
                 raise RuntimeError("inactivity ledger changed during read")
         excluded = autonomous_excluded | self.excluded_runs
+        working = ((run_id, self.latest_work_by_run.get(run_id)) for run_id in selected
+                   if run_id not in self.own_runs and (run_id not in excluded or run_id in self.latest_inputs_by_run))
+        self.latest_work = max((row for _, row in working if row is not None), key=lambda row: row["seq"], default=None)
         candidates = ((self.latest_inputs_by_run if run_id in excluded else self.latest_by_run).get(run_id) for run_id in selected)
         return max((row for row in candidates if row is not None), key=lambda row: row["seq"], default=None)
 
@@ -1679,7 +1698,7 @@ class InactivityTrigger:
         except FileNotFoundError:
             self.state = {"schema_version": 1, "status": "idle", "consumed_seq": -1, "activity": None, "manifest_hash": None, "admitted_seq": None}
         state = self.state
-        exact_keys(state, {"schema_version", "status", "consumed_seq", "activity", "manifest_hash", "admitted_seq", "schedule_fingerprint", "inactivity", "next_due_unix_ms", "artifact_label"}, {"schema_version", "status", "consumed_seq", "activity", "manifest_hash", "admitted_seq"}, "inactivity state")
+        exact_keys(state, {"schema_version", "status", "consumed_seq", "activity", "manifest_hash", "admitted_seq", "schedule_fingerprint", "inactivity", "next_due_unix_ms", "artifact_label", "work_seq"}, {"schema_version", "status", "consumed_seq", "activity", "manifest_hash", "admitted_seq"}, "inactivity state")
         if state.get("schema_version") != 1 or state.get("status") not in {"idle", "waiting", "prepared", "admitted"}:
             raise ValueError("inactivity state has an invalid schema or status")
         if type(state.get("consumed_seq")) is not int or state["consumed_seq"] < -1:
@@ -1690,12 +1709,15 @@ class InactivityTrigger:
         if state["status"] in {"prepared", "admitted"}:
             if activity is None or not isinstance(state.get("manifest_hash"), str) or re.fullmatch(r"[0-9a-f]{64}", state["manifest_hash"]) is None:
                 raise ValueError("inactivity state has invalid prepared evidence")
+            status = state["status"]
             artifact_id, _ = arrival_identity(self.artifact_label(), state["manifest_hash"])
             admitted = find_admitted_arrival_seq(artifact_id, state.get("admitted_seq"))
             if state["status"] == "admitted" and (type(state.get("admitted_seq")) is not int or admitted is None):
                 raise RuntimeError("inactivity completion is missing its recorded arrival evidence")
             if admitted is not None:
                 state.update(status="admitted", consumed_seq=activity["seq"], admitted_seq=admitted)
+                if "repeat_seconds" in schedule["inactivity"] and "work_seq" in state and (state.get("next_due_unix_ms") is None or status == "prepared"):
+                    state.update(next_due_unix_ms=self.next_repeat())
                 self.save()
 
     def save(self):
@@ -1713,6 +1735,8 @@ class InactivityTrigger:
             return self.deliver()
         due = None if latest is None else latest["recorded_at_unix_ms"] + round(self.schedule["inactivity"]["seconds"] * 1000)
         if latest is None or latest["seq"] <= state["consumed_seq"]:
+            if "repeat_seconds" in self.schedule["inactivity"] and state["status"] == "admitted" and state.get("next_due_unix_ms") is not None:
+                return self.repeat()
             if state["status"] not in {"idle", "admitted"}:
                 state.update(status="idle", activity=None, next_due_unix_ms=None, manifest_hash=None, admitted_seq=None)
                 state.pop("artifact_label", None)
@@ -1728,7 +1752,30 @@ class InactivityTrigger:
             return time.time_ns() // 1_000_000 + round(HOLD_POLL_SECONDS * 1000)
         window = {"after_seq": state["consumed_seq"] if state["consumed_seq"] >= 0 else None, "through_seq": latest["seq"]}
         label, _, manifest_hash = prepare_time_artifact(self.schedule, now(self.schedule), self.reminder, "inactivity", due * 1_000_000, activity=latest, window=window)
-        state.update(status="prepared", manifest_hash=manifest_hash, artifact_label=label)
+        return self.prepared(label, manifest_hash)
+
+    def repeat(self):
+        state = self.state
+        current = time.time_ns() // 1_000_000
+        due = state["next_due_unix_ms"]
+        if current < due:
+            return due
+        work = self.activity.latest_work
+        if work is None or work["seq"] <= state["work_seq"]:
+            state.update(next_due_unix_ms=current + self.repeat_ms())
+            self.save()
+            return state["next_due_unix_ms"]
+        if working_pinning_runs():
+            return current + round(HOLD_POLL_SECONDS * 1000)
+        window = {"after_seq": state["work_seq"], "through_seq": work["seq"]}
+        label, _, manifest_hash = prepare_time_artifact(self.schedule, now(self.schedule), self.reminder, "inactivity", due * 1_000_000, activity=state["activity"], window=window)
+        return self.prepared(label, manifest_hash)
+
+    def repeat_ms(self):
+        return round(self.schedule["inactivity"]["repeat_seconds"] * 1000)
+
+    def prepared(self, label, manifest_hash):
+        self.state.update(status="prepared", manifest_hash=manifest_hash, artifact_label=label, admitted_seq=None, work_seq=self.activity.sequence)
         self.save()
         return self.deliver()
 
@@ -1738,10 +1785,15 @@ class InactivityTrigger:
         label = self.artifact_label()
         manifest_path = prepared_manifest_path(label, manifest_hash)
         admitted = hand_artifact_idempotent(manifest_path, label, manifest_hash)
-        state.update(status="admitted", consumed_seq=state["activity"]["seq"], admitted_seq=admitted, next_due_unix_ms=None)
+        state.update(status="admitted", consumed_seq=state["activity"]["seq"], admitted_seq=admitted, next_due_unix_ms=self.next_repeat())
         self.save()
         reclaim_completed_artifact(label, manifest_hash, admitted)
-        return None
+        return state["next_due_unix_ms"]
+
+    def next_repeat(self):
+        if "repeat_seconds" not in self.schedule["inactivity"]:
+            return None
+        return time.time_ns() // 1_000_000 + self.repeat_ms()
 
 
 def run_inactivity(schedule, reminder):

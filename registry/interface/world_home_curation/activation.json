@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "interface": "world_home_curation",
+  "activations": [
+    {
+      "enabled": false,
+      "activation_driver_ref": "cron_life",
+      "config": {
+        "schedule": {
+          "interval_seconds": null,
+          "cron": null,
+          "inactivity": {
+            "seconds": 600,
+            "interface_match": {
+              "interface_type": "world",
+              "role": "user",
+              "interface_driver_ref": "app_server"
+            },
+            "exclude_interface_match": {
+              "interface_driver_ref": "cron_life"
+            },
+            "repeat_seconds": 600,
+            "direction": "arrival",
+            "artifact_names": [
+              "operator.message"
+            ],
+            "exclude_artifact_names": [
+              "client.surface.document",
+              "client.action",
+              "client.action.result"
+            ]
+          },
+          "fire_on_start": false,
+          "timezone": "UTC",
+          "reminder_env": "",
+          "reminder_default": "The person has been away since last_activity. Find out what is going on and whether Home should change for it: usually nothing, sometimes a widget revised, hidden or added."
+        }
+      }
+    }
+  ]
+}

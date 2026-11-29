@@ -307,6 +307,7 @@ fn selected_native_capture_keeps_companion_exact_on_operator_revisions() {
             external_inputs: vec![],
             external_relays: vec![],
             model_outputs: vec![],
+            home_delivery_artifact: None,
             context_artifact_bindings: vec![],
             payload_artifact_bindings: vec![],
             publications: vec![],

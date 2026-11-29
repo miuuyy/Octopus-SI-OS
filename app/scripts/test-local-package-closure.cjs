@@ -33,6 +33,7 @@ async function assertPackMembers() {
     "interface/system_context_memory_projection",
     "interface/system_interface_authoring",
     "interface/system_worker_client_maintenance",
+    "interface/system_worker_home_display",
     "interface/system_worker_memory_observer",
     "interface/system_worker_operator_home",
     "interface/system_worker_operator_task",

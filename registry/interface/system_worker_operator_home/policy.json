@@ -8,6 +8,7 @@
       "system_workspace_env",
       "system_interface_authoring",
       "system_room",
+      "system_worker_home_display",
       "system_worker_operator_home",
       "world_operator_chat",
       "world_provider_codex",

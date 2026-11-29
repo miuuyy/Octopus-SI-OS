@@ -32,6 +32,7 @@ const {
   mutateApplicationPrivateConfiguration,
   mutateOctopusOsWorkspace,
   mutateScheduledInterface,
+  homeDeliveryArtifact,
   setupTriggerEntries,
   setupTriggerProof,
   armSetupTriggers,
@@ -1666,6 +1667,7 @@ async function applyClientSetupTriggers(plan, operationId) {
       eeInstancesRoot: path.join(octopusHome, "state", "ee_instances"),
       rootEeId: state.receipt.root_ee_id,
       home,
+      homeDelivery: () => homeDeliveryArtifact(octopusHome, state.receipt),
     }),
   });
   getProjectionStore("live").invalidate();

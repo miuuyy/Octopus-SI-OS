@@ -50,10 +50,18 @@ function widgetChanges(changes, text) {
   if (!Array.isArray(changes) || changes.length < 1 || changes.length > 32) return false;
   const widgets = new Set();
   for (const change of changes) {
-    if (!change || typeof change !== "object" || Array.isArray(change) || Object.keys(change).length !== 3) return false;
+    if (!change || typeof change !== "object" || Array.isArray(change) || Object.keys(change).some(key => !["widget_id", "source_digest", "state", "place"].includes(key))) return false;
     if (!text(change.widget_id) || !text(change.source_digest) || !["visible", "hidden", "removed"].includes(change.state)) return false;
+    if (Object.hasOwn(change, "place") && (change.state !== "visible" || !widgetPlace(change.place))) return false;
     if (widgets.has(change.widget_id)) return false;
     widgets.add(change.widget_id);
   }
   return true;
+}
+
+function widgetPlace(place) {
+  if (!place || typeof place !== "object" || Array.isArray(place)) return false;
+  if (Object.keys(place).some(key => !["x", "y", "width", "height"].includes(key))) return false;
+  return [place.x, place.y].every(value => Number.isFinite(value) && value >= 0 && value <= 16_384)
+    && ["width", "height"].every(key => !Object.hasOwn(place, key) || Number.isFinite(place[key]) && place[key] >= 96 && place[key] <= 4_096);
 }

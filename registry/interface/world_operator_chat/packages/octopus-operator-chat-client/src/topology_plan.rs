@@ -106,6 +106,14 @@ pub(crate) fn plan_operator_chat_topology_files_for_source(
     let preserved_client_configuration = if initial_identity.owns_client() {
         preserve_octopus_os_client_configuration(&interface_root, &initial_identity.chat_interface_id, &initial_identity)?
     } else { None };
+    let home_display = home_outputs::display(
+        registry_root,
+        &selection.surface_role,
+        request.home_delivery_artifact.as_deref().or_else(|| request.existing_run_record.as_ref()
+            .and(preserved_client_configuration.as_ref())
+            .and_then(|preserved| preserved.declaration.authoring_profile.as_ref())
+            .and_then(|profile| profile.home_delivery_artifact.as_deref())),
+    )?;
     let retained_evidence = if request.existing_run_record.is_some() {
         preserved_client_configuration.as_ref().and_then(|preserved| preserved.declaration.authoring_profile.as_ref())
             .map(|profile| profile.publication_evidence.clone()).unwrap_or_default()
@@ -221,6 +229,7 @@ pub(crate) fn plan_operator_chat_topology_files_for_source(
         external_inputs: request.external_inputs.clone(),
         external_relays: request.external_relays.clone(),
         model_outputs: request.model_outputs.clone(),
+        home_delivery_artifact: home_display.as_ref().map(|display| display.artifact.clone()),
         context_artifact_bindings: request.context_artifact_bindings.clone(),
         payload_artifact_bindings: request.payload_artifact_bindings.clone(),
         selected_worker_environment_kinds: request.selected_worker_environment_kinds.clone(),
@@ -259,6 +268,7 @@ pub(crate) fn plan_operator_chat_topology_files_for_source(
         &interface_root, &identity, &retained_connections,
     )?;
     external_interfaces.extend(retained_policy.keys().map(ToString::to_string));
+    external_interfaces.extend(home_display.iter().flat_map(|display| [display.interface.clone(), display.chat_interface.clone()]));
     external_interfaces.sort();
     external_interfaces.dedup();
     ensure_external_interfaces_admitted_by_ee(&topology, &external_interfaces)?;
@@ -384,7 +394,7 @@ pub(crate) fn plan_operator_chat_topology_files_for_source(
         &mut writes,
     )?;
     home_voice::plan_descriptors(registry_root, &config, &topology, &identity, &mut writes)?;
-    selected_context.extend(home_outputs::plan(request, &identity, &private_worker_role_artifacts, &mut writes)?);
+    selected_context.extend(home_outputs::plan(request, &identity, home_display.as_ref(), &private_worker_role_artifacts, &mut writes)?);
     if let Some(binding) = native_run_authoring::plan(native_run_authoring::PlanContext {
         registry_root,
         ee_instances_root: &request.ee_instances_root,
@@ -467,7 +477,7 @@ pub(crate) fn plan_operator_chat_topology_files_for_source(
         &operations,
     )?;
     let run_record_content = catalogue.wire(&identity.model_interface_id, run_record_content)?;
-    let run_record_content = home_outputs::wire(&identity, &topology, &role_artifacts, &selected_context, run_record_content)?;
+    let run_record_content = home_outputs::wire(&identity, &topology, home_display.as_ref(), &role_artifacts, &selected_context, run_record_content)?;
     let (run_record_content, intake) = input_intake::wire(registry_root, &identity, &mut writes, run_record_content)
         .map_err(|error| format!("input intake composition: {error}"))?;
     let (run_record_content, mut voice_run_writes) = home_voice::wire(request, &config, &identity, &role_artifacts, &selected_context, run_record_content)?;

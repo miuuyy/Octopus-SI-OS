@@ -12,7 +12,8 @@ A time trigger is a copy of this folder: `interface.json` with
 `copy_of: "world_cron"`, `life.json` and an `activation.json` whose `cron_life`
 config holds only the schedule. The schedule selects exactly one condition:
 `interval_seconds`, `cron`, `due_at`, or `inactivity`. A disabled copy that no
-run binds is a template; packages ship templates such as `world_system_review`.
+run binds is a template; packages ship templates such as `world_system_review`
+and `world_home_curation`.
 The client projects triggers in **Triggers** together with the tasks that pin
 them.
 
@@ -70,6 +71,17 @@ arrivals of other labels. For example, a provider liveness monitor can scope to
 one run, use a provider selector and `direction: "arrival"`, and list
 `turn.agent_message` and `turn.completed`. A non-matching arrival cannot seed,
 postpone or reopen a quiet episode. This measures quiet, not failure or health.
+
+`exclude_artifact_names` lists artifact names that never count, in any run, such
+as the client's own widget controls.
+
+`repeat_seconds` (at least 60) keeps the trigger firing after its quiet period:
+every such period it fires again with the same `last_activity`, and
+`activity_window` covers what moved since the previous firing. New qualifying
+activity ends the repetition and starts a new quiet period. A repetition is
+skipped while no selected run has moved anything since the previous firing. Runs
+that bind this trigger never count as that work, and an excluded run counts only
+when it has itself received qualifying input.
 
 A run that other runs report to stays active through their results, because an
 arrival from a peer is a movement of the receiving run. To watch whether one

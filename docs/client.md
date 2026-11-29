@@ -69,7 +69,18 @@ Agents - inside the same message artifact, so Home can answer and propose
 work concretely. It is not shown in the conversation.
 Open **Activity** for the conversation and the detailed trace of its work.
 Widgets can show task progress, upcoming work, or other configured sources;
-their visibility and positions are client presentation choices.
+their visibility and positions are client presentation choices. Octopus can
+place and size a widget too: it sees the Home area and where everything stands,
+the client keeps the widget clear of the conversation, the composer and other
+widgets, and a widget you moved yourself is marked as yours.
+
+Setup arms **Home personalization**: ten minutes after your last message, and
+every ten minutes while work goes on without you, a task reads what is going on
+and may add, revise, move or hide one widget. Short work usually needs none, so
+most looks change nothing. Your next message starts the wait again. It leaves alone what you hid, removed or
+moved. It shows things on Home without starting a Home reply, and you can change
+its quiet period or turn it off in **Triggers**.
+
 Home also uses compact widgets for pictures, small tables and short visual
 answers. Larger results can use several widgets. For longer text, Home can save
 a text or Markdown document and open it in the right Files pane.
@@ -107,6 +118,9 @@ There are two distinct audio features:
 dictionary, and the floating call controls used outside Home. A selectable
 synthesized voice is offered only when the speech interface declares one.
 
+**Settings → Appearance → Tone** switches the dark theme between **Default** and
+**Night**, a black palette for the background, sidebar, panels, composer and text.
+
 **Settings → Appearance → Octopuses**, off by default, adds octopuses drawn as
 ASCII glyph tiles that never stop swimming; the Home wave field stays behind
 them, quieter. Each one picks its next destination in open water, away from the
@@ -123,6 +137,12 @@ When a voice call starts, the Home octopuses jet away from the orb toward the
 nearest edge and dissolve, while the waves gather into the call orb exactly as
 they do without octopuses. When the call ends and the orb returns to the waves,
 the octopuses swim back in from open edges one after another.
+
+The call orb is a sphere of plain marks without glow or fill, drawn in the
+background's contrasting ink. At rest the marks are points; while Octopus thinks
+they become digits and a wave of brighter ones sweeps around the sphere; while it
+speaks rows of points grow from the surface, carrying the voice outward from the
+front of the sphere; while it listens they ripple with the operator's voice.
 
 Audio exchanged through runtime interfaces remains part of the artifact contract:
 microphone or speech interfaces produce audio or transcript artifacts; receiving interfaces decide how to

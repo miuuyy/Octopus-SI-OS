@@ -40,9 +40,12 @@ import "./client-surfaces.css";
 import { homeSurfaceLayoutIdentity } from "./homePresentation";
 import { HOME_SURFACE_FORMING, HOME_SURFACE_LEAVING } from "./homeSurfaceMotion";
 import { placeVoiceWidget, type WidgetRect } from "./voiceWidgetPlacement";
+import {
+  measureWidgetStage, raiseVoiceWidget, readWidgetGeometry, rememberWidgetStage, responsiveWidgetCoordinate,
+  validWidgetStage, VOICE_WIDGET_LAYOUT_RESET_EVENT, WIDGET_EDGE_GAP, writeWidgetGeometry, type WidgetGeometry,
+} from "./voiceWidgetLayout";
 import scrollbarCss from "../design-system/scrollbars.css?raw";
 
-const VOICE_WIDGET_LAYOUT_RESET_EVENT = "octopus:voice-widget-layout-reset";
 
 type Props = {
   accessProfile: OctopusClientAccessProfile;
@@ -246,17 +249,6 @@ export function ClientSurfaceRenderer({ accessProfile, admitted, onAction, onDis
   );
 }
 
-type WidgetGeometry = {
-  height: number | null;
-  stageHeight: number | null;
-  stageWidth: number | null;
-  width: number | null;
-  x: number | null;
-  y: number | null;
-  z: number;
-  slot: VoiceSurfacePlacement["slot"] | null;
-};
-
 type WidgetInteractionStart = {
   bounds: DOMRect;
   corner?: VoiceSpatialCorner;
@@ -289,23 +281,9 @@ type WidgetSizeBounds = {
 };
 
 const VOICE_WIDGET_RESIZE_CORNERS: VoiceSpatialCorner[] = ["north-west", "north-east", "south-east", "south-west"];
-const VOICE_WIDGET_LAYOUT_KEY = "octopus.voice.widget-layout.v3";
-const LAB_VOICE_WIDGET_LAYOUT_KEY = "octopus.voice.widget-layout.v4.lab";
-const DEFAULT_WIDGET_GEOMETRY: WidgetGeometry = {
-  height: null,
-  stageHeight: null,
-  stageWidth: null,
-  width: null,
-  x: null,
-  y: null,
-  z: 1,
-  slot: null,
-};
 const widgetStageGeometries = new WeakMap<HTMLElement, Map<HTMLElement, WidgetGeometry>>();
-const WIDGET_EDGE_GAP = 8;
 const WIDGET_MIN_HEIGHT = 96;
 const WIDGET_MIN_WIDTH = 150;
-let voiceWidgetZ = 1;
 
 function useVoiceWidgetContentFit(
   containerRef: RefObject<HTMLElement | null>,
@@ -367,23 +345,6 @@ function useVoiceWidgetContentFit(
   return contentRef;
 }
 
-export function resetVoiceWidgetLayout(accessProfile: OctopusClientAccessProfile): string | null {
-  const storageKey = voiceWidgetLayoutStorageKey(accessProfile);
-  const previous = window.localStorage.getItem(storageKey);
-  window.localStorage.removeItem(storageKey);
-  if (window.localStorage.getItem(storageKey) !== null) throw new Error("Voice widget positions could not be reset.");
-  window.dispatchEvent(new CustomEvent(VOICE_WIDGET_LAYOUT_RESET_EVENT, { detail: { accessProfile } }));
-  return previous;
-}
-
-export function restoreVoiceWidgetLayout(accessProfile: OctopusClientAccessProfile, snapshot: string | null): void {
-  const storageKey = voiceWidgetLayoutStorageKey(accessProfile);
-  if (snapshot === null) window.localStorage.removeItem(storageKey);
-  else window.localStorage.setItem(storageKey, snapshot);
-  if (window.localStorage.getItem(storageKey) !== snapshot) throw new Error("Voice widget positions could not be restored.");
-  window.dispatchEvent(new CustomEvent(VOICE_WIDGET_LAYOUT_RESET_EVENT, { detail: { accessProfile } }));
-}
-
 export function useVoiceWidgetResize(
   documentId: string,
   accessProfile: OctopusClientAccessProfile,
@@ -421,6 +382,8 @@ export function useVoiceWidgetResize(
     const element = ref.current;
     const stage = element?.closest<HTMLElement>(".voice-widget-canvas");
     if (!placement || !element || !stage) return;
+    const measured = measureWidgetStage(stage);
+    if (measured) rememberWidgetStage(accessProfile, measured);
     const next = initializeWidgetGeometry(element, stage, current, placement, sizePolicy);
     let peers = widgetStageGeometries.get(stage);
     if (!peers) widgetStageGeometries.set(stage, peers = new Map());
@@ -515,7 +478,7 @@ export function useVoiceWidgetResize(
       x: rect.x,
       y: rect.y,
     } as DOMRect;
-    const z = ++voiceWidgetZ;
+    const z = raiseVoiceWidget();
     active.current = {
       bounds,
       corner,
@@ -528,7 +491,7 @@ export function useVoiceWidgetResize(
       y: rect.top - stageBounds.top,
       z,
     };
-    setGeometry((current) => ({ ...current, z }));
+    setGeometry((current) => ({ ...current, z, placedBy: "user" }));
     setInteracting(true);
     return true;
   }
@@ -599,6 +562,7 @@ export function useVoiceWidgetResize(
       y: start.y,
       z: start.z,
       slot: geometry.slot,
+      placedBy: "user",
     };
 
     if (corner.endsWith("east")) {
@@ -825,9 +789,7 @@ function initializeWidgetGeometry(
       if (saved?.x != null && saved.y != null) return [{ x: saved.x, y: saved.y, width: saved.width ?? peer.offsetWidth, height: saved.height ?? peer.offsetHeight }];
       return peer.style.visibility === "visible" ? [localRect(peer)] : [];
     });
-  const protectedAreas = [...(stage.closest(".home-view-transition") ?? stage.closest(".voice-view"))?.querySelectorAll<HTMLElement>("[data-voice-placement-obstacle]") ?? []]
-    .map(localRect).filter((rect) => rect.width > 0 && rect.height > 0);
-  const { x, y } = placeVoiceWidget(stageBounds, { width, height }, occupied, protectedAreas);
+  const { x, y } = placeVoiceWidget(stageBounds, { width, height }, occupied, measureWidgetStage(stage)?.reserved);
   return constrainWidgetGeometry(element, stage, {
     ...current,
     height,
@@ -836,86 +798,8 @@ function initializeWidgetGeometry(
     width,
     x,
     y,
-    z: ++voiceWidgetZ,
+    z: raiseVoiceWidget(),
   }, policy);
-}
-
-function responsiveWidgetCoordinate(
-  coordinate: number | null,
-  previousStageSize: number | null,
-  previousWidgetSize: number,
-  stageSize: number,
-  widgetSize: number,
-): number {
-  const nextTravel = Math.max(0, stageSize - widgetSize - WIDGET_EDGE_GAP * 2);
-  if (coordinate == null) return WIDGET_EDGE_GAP;
-  if (previousStageSize == null || Math.abs(previousStageSize - stageSize) < 0.5) {
-    return clamp(coordinate, WIDGET_EDGE_GAP, WIDGET_EDGE_GAP + nextTravel);
-  }
-  const previousTravel = Math.max(0, previousStageSize - previousWidgetSize - WIDGET_EDGE_GAP * 2);
-  const ratio = previousTravel > 0
-    ? clamp((coordinate - WIDGET_EDGE_GAP) / previousTravel, 0, 1)
-    : 0;
-  return WIDGET_EDGE_GAP + ratio * nextTravel;
-}
-
-function validWidgetStage(bounds: DOMRect): boolean {
-  return Number.isFinite(bounds.width)
-    && Number.isFinite(bounds.height)
-    && bounds.width > WIDGET_EDGE_GAP * 2
-    && bounds.height > WIDGET_EDGE_GAP * 2;
-}
-
-function voiceWidgetLayoutStorageKey(accessProfile: OctopusClientAccessProfile): string {
-  return accessProfile === "live" ? VOICE_WIDGET_LAYOUT_KEY : LAB_VOICE_WIDGET_LAYOUT_KEY;
-}
-
-function readWidgetGeometry(documentId: string, accessProfile: OctopusClientAccessProfile): WidgetGeometry {
-  try {
-    const stored = JSON.parse(localStorage.getItem(voiceWidgetLayoutStorageKey(accessProfile)) || "{}");
-    const value = stored && typeof stored === "object" ? stored[documentId] : undefined;
-    if (!value || typeof value !== "object") return { ...DEFAULT_WIDGET_GEOMETRY };
-    const geometry = {
-      height: finiteDimension(value.height),
-      stageHeight: finiteDimension(value.stageHeight),
-      stageWidth: finiteDimension(value.stageWidth),
-      width: finiteDimension(value.width),
-      x: finiteCoordinate(value.x),
-      y: finiteCoordinate(value.y),
-      z: finiteZ(value.z),
-      slot: value.slot === "left" || value.slot === "right" ? value.slot : null,
-    };
-    voiceWidgetZ = Math.max(voiceWidgetZ, geometry.z);
-    return geometry;
-  } catch {
-    return { ...DEFAULT_WIDGET_GEOMETRY };
-  }
-}
-
-function writeWidgetGeometry(
-  documentId: string,
-  accessProfile: OctopusClientAccessProfile,
-  geometry: WidgetGeometry,
-) {
-  try {
-    const storageKey = voiceWidgetLayoutStorageKey(accessProfile);
-    const stored = JSON.parse(localStorage.getItem(storageKey) || "{}");
-    const layouts = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
-    layouts[documentId] = geometry;
-    localStorage.setItem(storageKey, JSON.stringify(layouts));
-  } catch {}
-}
-
-function finiteDimension(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
-}
-
-function finiteCoordinate(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? clamp(value, 0, 16384) : null;
-}
-
-function finiteZ(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? clamp(Math.floor(value), 1, 100000) : 1;
 }
 
 function useSurfaceData(admitted: AdmittedClientSurfaceDocument): DataState {

@@ -80,6 +80,8 @@ export type ScheduledInterfaceProjection = {
     exactEe?: string;
     runIds?: string[];
     artifactNames?: string[];
+    excludeArtifactNames?: string[];
+    repeatSeconds?: number;
     direction?: "arrival" | "outbound";
   } | null;
   timezone: string;

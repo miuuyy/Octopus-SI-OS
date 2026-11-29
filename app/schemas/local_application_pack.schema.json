@@ -249,7 +249,8 @@
                   "worker_interface_id": { "$ref": "#/$defs/id" },
                   "context_artifact_bindings": { "$ref": "#/properties/workspace_setup/properties/home/properties/context_artifact_bindings" },
                   "selected_worker_environment_kinds": { "$ref": "#/properties/workspace_setup/properties/home/properties/selected_worker_environment_kinds" },
-                  "door_host_slots": { "$ref": "#/properties/workspace_setup/properties/home/properties/door_host_slots" }
+                  "door_host_slots": { "$ref": "#/properties/workspace_setup/properties/home/properties/door_host_slots" },
+                  "home_display": { "type": "boolean" }
                 },
                 "additionalProperties": false
               }

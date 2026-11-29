@@ -33,6 +33,9 @@ pub mod native_run_authoring;
 mod writer_runs;
 pub use writer_runs::{OperatorWriterRunPlanRequest, plan_operator_writer_runs};
 #[cfg(test)]
+#[path = "../tests/support/home_display.rs"]
+mod home_display;
+#[cfg(test)]
 #[path = "../tests/support/home_delegation.rs"]
 mod home_delegation;
 #[cfg(test)]
@@ -89,6 +92,8 @@ pub struct OperatorChatPlanRequest {
     pub external_relays: Vec<ExternalRelaySeed>,
     #[serde(default)]
     pub model_outputs: Vec<ModelOutputSeed>,
+    #[serde(default)]
+    pub home_delivery_artifact: Option<String>,
     #[serde(default)]
     pub context_artifact_bindings: Vec<ArtifactBindingSeed>,
     #[serde(default)]
@@ -409,6 +414,8 @@ pub struct OctopusOsAuthoringProfile {
     pub external_relays: Vec<ExternalRelaySeed>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub model_outputs: Vec<ModelOutputSeed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_delivery_artifact: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub context_artifact_bindings: Vec<ArtifactBindingSeed>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -2,7 +2,7 @@
   "schema": "octopus.local_application_pack",
   "schema_version": 1,
   "id": "codex",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "name": "Codex Pack",
   "description": "Antigravity and Codex providers, live voice, agent working context, and local environments for browser, desktop, files, terminal, and git worktrees.",
   "components": [
@@ -20,6 +20,11 @@
       "package_id": "world_system_review",
       "selection": "recommended",
       "reason": "Offers a trigger that reviews recent work after a quiet period and improves Octopus when the evidence supports it."
+    },
+    {
+      "package_id": "world_home_curation",
+      "selection": "recommended",
+      "reason": "Offers a trigger that sets up Home's widgets around long work while you are away from it."
     },
     {
       "package_id": "world_memory_cron",
@@ -264,6 +269,35 @@
               "host_filesystem_root": "/"
             }
           }
+        }
+      },
+      {
+        "package_id": "world_home_curation",
+        "template_interface_id": "world_home_curation",
+        "interface_id": "world_home_personalization",
+        "quiet_period_seconds": 600,
+        "task": {
+          "worker_interface_id": "system_worker_home_curation",
+          "context_artifact_bindings": [
+            {
+              "id": "artifact-home-curation-role"
+            },
+            {
+              "id": "artifact-system-library"
+            }
+          ],
+          "selected_worker_environment_kinds": [
+            "code_mode",
+            "filesystem_workspace",
+            "system_room"
+          ],
+          "door_host_slots": {
+            "system_workspace_env": {
+              "workspace_root": "/",
+              "host_filesystem_root": "/"
+            }
+          },
+          "home_display": true
         }
       },
       {

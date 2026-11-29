@@ -266,6 +266,15 @@ test('widget controls use actual extension receipts, exact document revisions an
   assert.equal(rows.find(row => row.widget_id === builtin.widget_id).installed, true);
   rows = await applyHomeWidgetAction(options, { ...query, action: 'set_widget', changes: [hello, builtin].map(widget => ({ widget_id: widget.widget_id, source_digest: widget.source_digest, state: 'hidden' })) }, 'widget_batch_fixture');
   assert.deepEqual([hello, builtin].map(widget => rows.find(row => row.widget_id === widget.widget_id).state), ['hidden', 'hidden']);
+  const place = (widget, target) => applyHomeWidgetAction(options, { ...query, action: 'set_widget', changes: [{ widget_id: widget.widget_id, source_digest: widget.source_digest, state: 'visible', place: target }] }, 'widget_place_fixture');
+  await assert.rejects(place(hello, { x: 24, y: 24 }), /stage is unknown/);
+  window.localStorage.setItem('octopus.voice.widget-stage.v1.live', JSON.stringify({ width: 1200, height: 800, reserved: [{ x: 300, y: 650, width: 600, height: 140 }] }));
+  rows = await place(hello, { x: 24, y: 32, width: 300, height: 200 });
+  assert.deepEqual(rows.find(row => row.widget_id === 'hello').placement, { x: 24, y: 32, width: 300, height: 200, placed_by: 'octopus' });
+  rows = await place(hello, { x: 400, y: 600, width: 300, height: 200 });
+  const moved = rows.find(row => row.widget_id === 'hello').placement;
+  assert.ok(moved.y + moved.height <= 650 || moved.x >= 900 || moved.x + moved.width <= 300, 'a requested place never covers the composer');
+  await assert.rejects(place(hello, { x: 0, y: 0, width: 1190, height: 790 }), /no free 1190x790 area/);
   snapshot = { ...snapshot, generation: 2, documents: [published(2)] };
   await assert.rejects(change(hello, 'removed'), /revision changed/);
   assert.notEqual((await list()).find(row => row.widget_id === 'hello').source_digest, hello.source_digest);

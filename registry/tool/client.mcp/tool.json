@@ -1716,7 +1716,7 @@
         },
         {
           "name": "list_widgets",
-          "description": "List ready-made and published widgets in the current Home, including exact ids, revision digests, installed and visible state. Use client_action.interface from the bound Home delivery context. Choose a unique request_id.  This call waits for the running client and returns the actual saved state or an explicit failure. Continue dependent work from this result in the same turn. Do not end the turn to wait, poll, repeat an admitted request, or use Computer Use for these controls.",
+          "description": "List ready-made and published widgets in the current Home, including exact ids, revision digests, installed and visible state and, when known, each widget's placement. The result's stage gives the Home widget area in pixels and its reserved rectangles. Use client_action.interface from the bound Home delivery context. Choose a unique request_id.  This call waits for the running client and returns the actual saved state or an explicit failure. Continue dependent work from this result in the same turn. Do not end the turn to wait, poll, repeat an admitted request, or use Computer Use for these controls.",
           "input_schema": {
             "type": "object",
             "properties": {
@@ -1816,7 +1816,7 @@
         },
         {
           "name": "set_widget",
-          "description": "Show, hide or remove one or more existing Home widgets in one call. List every change in changes, each with the exact widget_id and source_digest from list_widgets and its target state; enable or disable several widgets together rather than one call per widget. Visible enables a configured built-in through the normal extension lifecycle; custom widgets need no source edits. Use client_action.interface from the bound Home delivery context. Choose a unique request_id.  This call waits for the running client and returns the actual saved state or an explicit failure. Continue dependent work from this result in the same turn. Do not end the turn to wait, poll, repeat an admitted request, or use Computer Use for these controls.",
+          "description": "Show, hide, remove or place one or more existing Home widgets in one call. List every change in changes, each with the exact widget_id and source_digest from list_widgets and its target state, and place to set position and size from the stage in the last list_widgets result; enable or disable several widgets together rather than one call per widget. Visible enables a configured built-in through the normal extension lifecycle; custom widgets need no source edits. Use client_action.interface from the bound Home delivery context. Choose a unique request_id.  This call waits for the running client and returns the actual saved state or an explicit failure. Continue dependent work from this result in the same turn. Do not end the turn to wait, poll, repeat an admitted request, or use Computer Use for these controls.",
           "input_schema": {
             "type": "object",
             "properties": {
@@ -1864,6 +1864,37 @@
                             "hidden",
                             "removed"
                           ]
+                        },
+                        "place": {
+                          "type": "object",
+                          "description": "Position of the widget's top-left corner in stage pixels, with an optional size. Only for state visible. The client keeps the widget inside the stage and off reserved areas and other visible widgets, moving it to the nearest free position; the result reports the saved rectangle.",
+                          "properties": {
+                            "x": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 16384
+                            },
+                            "y": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 16384
+                            },
+                            "width": {
+                              "type": "number",
+                              "minimum": 96,
+                              "maximum": 4096
+                            },
+                            "height": {
+                              "type": "number",
+                              "minimum": 96,
+                              "maximum": 4096
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [

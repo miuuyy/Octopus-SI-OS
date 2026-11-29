@@ -391,7 +391,7 @@ test("opening Home activity retains the Home component and unsent draft", async 
     assert.deepEqual([...toolbar.querySelectorAll("button")].map(node => node.getAttribute("aria-label")), []);
     const homeActions = view.container.querySelector(".home-surface-actions");
     assert.ok(homeActions, "Home surface renders Activity and Home widgets inside the Home tab");
-    assert.deepEqual([...homeActions.querySelectorAll("button")].map(node => node.getAttribute("aria-label")), ["Activity", "Home widgets"]);
+    assert.deepEqual([...homeActions.querySelectorAll("button")].map(node => node.getAttribute("aria-label")), ["Home widgets", "Activity"]);
     assert.ok(view.container.querySelector("[data-home-activity]") === null, "the Home chat mounts only in activity mode");
     await click(button(homeActions, "Activity"));
     assert.equal(button(homeActions, "Activity").getAttribute("aria-expanded"), "true");

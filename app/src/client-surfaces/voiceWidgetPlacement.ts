@@ -8,16 +8,7 @@ export function placeVoiceWidget(
   protectedAreas: WidgetRect[] = [],
   random: () => number = Math.random,
 ): { x: number; y: number } {
-  const gap = 8;
-  const domain = { left: gap, top: gap, right: Math.max(gap, stage.width - widget.width - gap), bottom: Math.max(gap, stage.height - widget.height - gap) };
-  const center = { x: stage.width * 0.35, y: stage.height * 0.3, width: stage.width * 0.3, height: stage.height * 0.4 };
-  const protectedRects = [center, ...protectedAreas];
-  let spaces = [domain];
-  for (const rect of [...protectedRects, ...occupied]) {
-    // Forbidden top-left coordinates account for the whole widget, not just its anchor.
-    const blocked = { left: rect.x - widget.width - gap, top: rect.y - widget.height - gap, right: rect.x + rect.width + gap, bottom: rect.y + rect.height + gap };
-    spaces = spaces.flatMap((space) => subtractSpace(space, blocked));
-  }
+  const { domain, protectedRects, spaces } = freeSpaces(stage, widget, occupied, protectedAreas);
   const area = (space: PositionSpace) => (space.right - space.left) * (space.bottom - space.top);
   const totalArea = spaces.reduce((sum, space) => sum + area(space), 0);
   if (totalArea > 0) {
@@ -45,6 +36,46 @@ export function placeVoiceWidget(
     if (nextScore < bestScore) { selected = candidate; bestScore = nextScore; }
   }
   return selected;
+}
+
+export function fitVoiceWidget(
+  stage: { width: number; height: number },
+  widget: WidgetRect,
+  occupied: WidgetRect[],
+  protectedAreas: WidgetRect[] = [],
+): { x: number; y: number } | null {
+  const { protectedRects, spaces } = freeSpaces(stage, widget, occupied, protectedAreas);
+  let nearest: { x: number; y: number; distance: number } | null = null;
+  for (const space of spaces) {
+    const x = Math.min(space.right, Math.max(space.left, widget.x));
+    const y = Math.min(space.bottom, Math.max(space.top, widget.y));
+    if ([...protectedRects, ...occupied].some((rect) => overlap({ ...widget, x, y }, rect) > 0)) continue;
+    const distance = Math.hypot(x - widget.x, y - widget.y);
+    if (!nearest || distance < nearest.distance) nearest = { x, y, distance };
+  }
+  return nearest && { x: nearest.x, y: nearest.y };
+}
+
+export function conversationArea(stage: { width: number; height: number }): WidgetRect {
+  return { x: stage.width * 0.35, y: stage.height * 0.3, width: stage.width * 0.3, height: stage.height * 0.4 };
+}
+
+function freeSpaces(
+  stage: { width: number; height: number },
+  widget: { width: number; height: number },
+  occupied: WidgetRect[],
+  protectedAreas: WidgetRect[],
+) {
+  const gap = 8;
+  const domain = { left: gap, top: gap, right: Math.max(gap, stage.width - widget.width - gap), bottom: Math.max(gap, stage.height - widget.height - gap) };
+  const protectedRects = [conversationArea(stage), ...protectedAreas];
+  let spaces = [domain];
+  for (const rect of [...protectedRects, ...occupied]) {
+    // Forbidden top-left coordinates account for the whole widget, not just its anchor.
+    const blocked = { left: rect.x - widget.width - gap, top: rect.y - widget.height - gap, right: rect.x + rect.width + gap, bottom: rect.y + rect.height + gap };
+    spaces = spaces.flatMap((space) => subtractSpace(space, blocked));
+  }
+  return { domain, protectedRects, spaces };
 }
 
 function samplePosition(space: PositionSpace, random: () => number) {

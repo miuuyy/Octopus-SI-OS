@@ -10,7 +10,8 @@ import type { RuntimeTopologyState } from "../../runtimeTopology";
 import { OcLoadingText } from "../../design-system/LoadingSkeleton";
 import type { ChatRun } from "../../chatRuns";
 import { homeIsLoading } from "./homeLoading";
-import { ClientSurfaceRenderer, resetVoiceWidgetLayout, restoreVoiceWidgetLayout } from "../../client-surfaces/ClientSurfaceRenderer";
+import { ClientSurfaceRenderer } from "../../client-surfaces/ClientSurfaceRenderer";
+import { resetVoiceWidgetLayout, restoreVoiceWidgetLayout } from "../../client-surfaces/voiceWidgetLayout";
 import { homeSurfaceIdentity, homeSurfaceLayoutIdentity } from "../../client-surfaces/homePresentation";
 import { useHomeSurfaceDocuments } from "../../client-surfaces/useHomeSurfaceDocuments";
 import { QueuedMessageList } from "../chat/QueuedMessageList";
@@ -498,7 +499,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
   return (
     <section className={`voice-view is-${session.phase} is-${viewMode} has-home-composer`} ref={viewRef}>
       <div aria-hidden="true" className="voice-home-scene">
-        <VoiceOrbScene activity={orbActivity} ambient={!callActive || !callSceneReady} onDispersed={() => { if (!callActiveRef.current) setCallSceneReady(false); }} phase={callSceneReady ? session.phase : "idle"} quietField={oceanScene} sceneSurface={stageMainRef} formationSurface={viewRef} rippleSurface={oceanScene ? undefined : viewRef} sizeProbe={orbProbeRef} />
+        <VoiceOrbScene activity={orbActivity} ambient={!callActive || !callSceneReady} onDispersed={() => { if (!callActiveRef.current) setCallSceneReady(false); }} phase={callSceneReady ? session.phase : "idle"} quietField={oceanScene} sceneSurface={stageMainRef} formationSurface={viewRef} rippleSurface={viewRef} sizeProbe={orbProbeRef} />
         {oceanScene ? <OctopusOceanScene activity={orbActivity} calling={callActive} orbProbe={orbProbeRef} rippleSurface={viewRef} /> : null}
       </div>
       <header className="voice-session-heading" data-ocean-obstacle="" data-voice-placement-obstacle="">

@@ -634,7 +634,7 @@ pub fn plan_run_composition(request: &RunCompositionRequest) -> Result<RunCompos
         let profile = OctopusOsAuthoringProfile {
             ee_id: request.ee_id.clone(), worker_choice_interface: request.worker_template_interface_id.clone(),
             door_host_slots: request.door_host_slots.clone(), external_inputs: request.external_inputs.clone(),
-            external_relays: request.external_relays.clone(), model_outputs: request.model_outputs.clone(),
+            external_relays: request.external_relays.clone(), model_outputs: request.model_outputs.clone(), home_delivery_artifact: None,
             context_artifact_bindings: request.context_artifact_bindings.clone(), payload_artifact_bindings: request.payload_artifact_bindings.clone(),
             selected_worker_environment_kinds: request.selected_worker_environment_kinds.clone(), selected_tools: request.selected_tools.clone(),
             publication_evidence: resolved.evidence.clone(),

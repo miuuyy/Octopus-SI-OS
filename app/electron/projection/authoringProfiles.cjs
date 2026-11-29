@@ -53,7 +53,7 @@ function parseOctopusOsAuthoringProfile(value, workerChoice, file) {
     value,
     [
       "ee_id", "worker_choice_interface", "door_host_slots", "external_inputs", "external_relays",
-      "model_outputs", "context_artifact_bindings", "payload_artifact_bindings", "selected_worker_environment_kinds",
+      "model_outputs", "home_delivery_artifact", "context_artifact_bindings", "payload_artifact_bindings", "selected_worker_environment_kinds",
       "selected_tools", "publication_evidence",
     ],
     ["ee_id", "worker_choice_interface", "door_host_slots"],
@@ -124,6 +124,9 @@ function parseOctopusOsAuthoringProfile(value, workerChoice, file) {
     external_inputs: externalInputs,
     external_relays: externalRelays,
     model_outputs: modelOutputs,
+    ...(value.home_delivery_artifact === undefined ? {} : {
+      home_delivery_artifact: requiredSafeRegistryId(value.home_delivery_artifact, "Octopus OS authoring profile Home delivery"),
+    }),
     context_artifact_bindings: contextArtifactBindings,
     ...(selectedPayloads.length ? {payload_artifact_bindings:selectedPayloads} : {}),
     selected_worker_environment_kinds: selectedWorkerEnvironmentKinds,

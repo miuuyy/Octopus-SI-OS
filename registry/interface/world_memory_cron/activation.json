@@ -18,7 +18,12 @@
             },
             "exclude_interface_match": {
               "interface_driver_ref": "cron_life"
-            }
+            },
+            "exclude_artifact_names": [
+              "client.surface.document",
+              "client.action",
+              "client.action.result"
+            ]
           },
           "fire_on_start": false,
           "timezone": "UTC",

@@ -1560,6 +1560,8 @@ export type OctopusScheduledDraft = {
     exact_ee?: string;
     run_ids?: string[];
     artifact_names?: string[];
+    exclude_artifact_names?: string[];
+    repeat_seconds?: number;
     direction?: "arrival" | "outbound";
   };
   dueAt?: string;

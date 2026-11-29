@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "home-presence",
+  "title": "Put running work on Home",
+  "description": "Give long or recurring work a place on Home while it happens.",
+  "applicability": "Use during work that runs for a long time, produces something the person will keep checking, or recurs. Skip it for short answers, private subjects, and when the person wants Home left alone or has hidden or removed such a widget.",
+  "state": "active",
+  "scope": {},
+  "content": {
+    "text": "A Home widget is useful during work when the person would otherwise keep asking how it goes, or will want the result at a glance later. Decide from the conversation and from what Home already shows; most work needs none.\n\nShow what changes by itself: the run's progress, a feed the work already writes, a small control for the thing that is running. Follow the producer of the data rather than publishing new revisions as narration. One view per piece of work, under one document id. When the work is over, turn it into its result if that stays useful, otherwise let it expire or remove it.\n\nA Task without its own Home address returns the document, its data source and the reason to Home through its return route; Home decides and publishes. Place a published widget with set_widget and the stage from list_widgets, next to what it relates to, clear of the middle and the composer, and never move a widget whose placed_by is user.\n\nA widget that was hidden or removed is an answer. Do not bring it back in another form."
+  },
+  "selection": {
+    "context_artifact_bindings": [
+      {
+        "id": "artifact-home-widget-authoring"
+      }
+    ]
+  },
+  "requires": [
+    {
+      "kind": "artifact",
+      "id": "artifact-home-widget-authoring"
+    }
+  ]
+}

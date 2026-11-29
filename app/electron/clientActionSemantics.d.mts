@@ -1,6 +1,6 @@
 export type WidgetAction = { schema: "octopus.client_action"; schema_version: 1; request_id: string } & (
   { action: "list_widgets" }
-  | { action: "set_widget"; changes: Array<{ widget_id: string; source_digest: string; state: "visible" | "hidden" | "removed" }> }
+  | { action: "set_widget"; changes: Array<{ widget_id: string; source_digest: string; state: "visible" | "hidden" | "removed"; place?: { x: number; y: number; width?: number; height?: number } }> }
 );
 export function parseClientActionRequest(value: unknown): { action: ReturnType<typeof parseClientAction>; toolCall: { id: string; content: number[] } | null };
 export type InspectClientAction = {

@@ -93,6 +93,7 @@ async function planOperatorChatSurface(options, request) {
     "externalInputs",
     "externalRelays",
     "modelOutputs",
+    "homeDeliveryArtifact",
     "contextArtifactBindings",
     "payloadArtifactBindings",
     "publications",
@@ -154,6 +155,9 @@ async function planOperatorChatSurface(options, request) {
   const externalInputs = operatorExternalInputs(request.externalInputs);
   const externalRelays = operatorExternalRelays(request.externalRelays);
   const modelOutputs = operatorModelOutputs(request.modelOutputs);
+  const homeDeliveryArtifact = request.homeDeliveryArtifact === undefined
+    ? null
+    : safeSegment(request.homeDeliveryArtifact, "homeDeliveryArtifact");
   const contextArtifactBindings = operatorContextArtifactBindings(
     request.contextArtifactBindings,
   );
@@ -185,6 +189,7 @@ async function planOperatorChatSurface(options, request) {
     externalInputs,
     externalRelays,
     modelOutputs,
+    homeDeliveryArtifact,
     contextArtifactBindings,
     payloadArtifactBindings,
     publications,
@@ -216,6 +221,7 @@ async function planOperatorChatSurface(options, request) {
     ...(externalInputs.length > 0 ? { external_inputs: externalInputs } : {}),
     ...(externalRelays.length > 0 ? { external_relays: externalRelays } : {}),
     ...(modelOutputs.length > 0 ? { model_outputs: modelOutputs } : {}),
+    ...(homeDeliveryArtifact ? { home_delivery_artifact: homeDeliveryArtifact } : {}),
     ...(contextArtifactBindings.length > 0
       ? { context_artifact_bindings: contextArtifactBindings }
       : {}),

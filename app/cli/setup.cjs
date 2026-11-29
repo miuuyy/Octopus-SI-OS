@@ -8,7 +8,7 @@ const { applyLocalApplicationPack, readLocalPackageCatalog, withLocalPackageInst
 const { createOperatorChatClientLoader } = require("../electron/operatorChatClientContract.cjs");
 const { createApplicationConnectionHost, createRegistryConnectionTargets } = require("../electron/applicationConnection.cjs");
 const { createClientProviderMetadata, validateProviderModelSelection, providerSetupRequiredState, readProviderDescriptor } = require("../electron/clientProviderMetadata.cjs");
-const { readProviderInterfaceDescriptors, mutateOctopusOsWorkspace, setupTriggerEntries, setupTriggerProof, armSetupTriggers, setupTriggerTaskPlanner } = require("../electron/projection.cjs");
+const { readProviderInterfaceDescriptors, mutateOctopusOsWorkspace, homeDeliveryArtifact, setupTriggerEntries, setupTriggerProof, armSetupTriggers, setupTriggerTaskPlanner } = require("../electron/projection.cjs");
 const { projectionReadRequest } = require("../electron/projectionReadContract.cjs");
 const { planClientAgentTemplate } = require("../electron/clientAgentCatalog.cjs");
 const { commitProjectionClientAuthoring } = require("../electron/clientWorkspaceAuthoring.cjs");
@@ -372,6 +372,7 @@ function createSetupOwners(environment, options = {}) {
               eeInstancesRoot: path.join(environment.home, "state", "ee_instances"),
               rootEeId: configured.receipt.root_ee_id,
               home: plan.workspace.request?.home,
+              homeDelivery: () => homeDeliveryArtifact(environment.home, configured.receipt),
             }),
           });
           getProjection().invalidate(true, "structure", "state/runs/triggers.json");

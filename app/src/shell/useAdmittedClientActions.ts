@@ -20,6 +20,7 @@ type ClientActionOptions = ActionScope & {
   openSurface: (surface: ClientSurfaceDescriptor) => void;
   openFile?: (target: FilesOpenTarget) => void;
   widgets?: (action: WidgetAction, operationId: string) => Promise<unknown>;
+  widgetStage?: () => unknown;
   inspect?: (action: InspectClientAction) => Promise<Record<string, unknown>>;
   relaunch?: () => Promise<unknown>;
   onRefusal: (reason: string) => void;
@@ -200,7 +201,7 @@ export function useAdmittedClientActions(options: ClientActionOptions): void {
                   } else {
                     if (!latest.current.widgets) throw new Error("Home widget controls are unavailable.");
                     const widgets = await latest.current.widgets(action, `widget_${identity.artifact_id.split(":")[1]}`);
-                    receipt = { ...base, phase: "completed", ok: true, widgets };
+                    receipt = { ...base, phase: "completed", ok: true, widgets, stage: latest.current.widgetStage?.() ?? null };
                   }
                 } catch (error) {
                   receipt = { ...base, phase: "completed", ok: false, error: error instanceof Error ? error.message : String(error) };

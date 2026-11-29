@@ -64,6 +64,7 @@ import type { OctopusClientAccessProfile, OctopusClientWindowCloseRequest } from
 import { useRuntimeTopology } from "../../runtimeTopology";
 import { useClientSurfaces } from "../../shell/surfaceRegistry";
 import { applyHomeWidgetAction } from "../../client-surfaces/homeWidgetControls";
+import { describeWidgetStage } from "../../client-surfaces/voiceWidgetLayout";
 import { useClientObservation } from "../../client-surfaces/useClientObservation";
 import { useAdmittedClientActions } from "../../shell/useAdmittedClientActions";
 import type { ClientSurfaceDescriptor } from "../../shell/surfaceTypes";
@@ -2415,6 +2416,7 @@ export function OperatorShell({
     widgets: (action, operationId) => applyHomeWidgetAction({ accessProfile, runId: homeRunId,
       interfaceId: homeChatWorkspace.activeRun?.chatInterfaceId ?? "",
       surfaces: surfaceRegistry.voiceSurfaces, extensions: surfaceRegistry.extensions }, action, operationId),
+    widgetStage: () => describeWidgetStage(accessProfile),
     inspect: (action) => inspectClient(action, visibleSurfaces.filter((surface) => !isSidebarOnlySurface(surface))),
     relaunch: async () => {
       if (!window.octopusTransport) throw new Error("Client relaunch is unavailable.");

@@ -1,0 +1,13 @@
+{
+  "id": "system_worker_home_display",
+  "ceiling": {
+    "interfaces": [],
+    "tools": [],
+    "wek": [],
+    "mark_outcomes": [],
+    "hard_blocked_tools": []
+  },
+  "role_artifacts": [
+    "artifact-home-widget-authoring"
+  ]
+}

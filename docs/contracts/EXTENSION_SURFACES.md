@@ -338,9 +338,14 @@ cron expression, a due time or a quiet period), after which it sends
 when that run is idle; missed ticks are not replayed. An inactivity trigger
 restarts its quiet period on the artifact movements of the runs it selects by
 descriptor match, optionally within one EE subtree, one exact EE or a named set of runs, and can filter activity by artifact name and direction. It fires once per quiet
-period. A disabled clock folder that no run binds is a template; an Application
+period, or keeps firing every `repeat_seconds` while selected runs go on working. A disabled clock folder that no run binds is a template; an Application
 Pack's `workspace_setup.triggers` arms templates at setup together with the task
-that pins them.
+that pins them. A trigger task that declares `home_display` is also planned with
+Home's delivery artifact: it receives an outbound binding to Home's display
+interface (a copy of `system_worker_home_display`) and a label-limited return of
+`client.action.result` from Home's client interface to its own room. Home's
+standing display checkpoint relays only `client.surface.document` and
+`client.action`, and only to the client.
 
 An external observation trigger is a copy of the read-only sensor interface
 `world_watch`: its descriptor declares `copy_of: "world_watch"`, its `life.json`

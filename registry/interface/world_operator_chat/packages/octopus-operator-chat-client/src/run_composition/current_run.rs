@@ -468,7 +468,7 @@ fn plan_selection(roots: &CompositionRoots, current: &RunRecord, provider: &Inte
         voice_model: None, ee_id: Some(current.ee.to_string()), worker_interface_id: Some(exact_field(&state, "worker_choice_interface")?),
         client_surface_role: exact_field(&state, "client_surface_role")?, cycle: format!("amend_{}", octopus_ledger::ContentHash::of_bytes(key.as_bytes()).to_hex()),
         door_host_slots: selection.door_host_slots, external_inputs: selection.external_inputs, external_relays: selection.external_relays,
-        model_outputs: selection.model_outputs, context_artifact_bindings: selection.context_artifact_bindings,
+        model_outputs: selection.model_outputs, home_delivery_artifact: None, context_artifact_bindings: selection.context_artifact_bindings,
         payload_artifact_bindings: selection.payload_artifact_bindings, selected_worker_environment_kinds: selection.selected_worker_environment_kinds,
         selected_tools: selection.selected_tools, publications, retain_current_capabilities:false, existing_run_record: Some(json!(current)),
         conversation: parse(&json!({"ledger_offset":state["ledger_offset"], "artifact_bindings":state["conversation_artifact_bindings"],

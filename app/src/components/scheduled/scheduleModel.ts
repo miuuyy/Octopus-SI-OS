@@ -24,6 +24,8 @@ export function normalizeScheduledInterface(value: unknown): ScheduledInterfaceP
             exactEe: stringValue(rawSchedule.exact_ee) || undefined,
             runIds: Array.isArray(rawSchedule.run_ids) ? rawSchedule.run_ids as string[] : undefined,
             artifactNames: Array.isArray(rawSchedule.artifact_names) ? rawSchedule.artifact_names as string[] : undefined,
+            excludeArtifactNames: Array.isArray(rawSchedule.exclude_artifact_names) ? rawSchedule.exclude_artifact_names as string[] : undefined,
+            repeatSeconds: positiveNumber(rawSchedule.repeat_seconds) ? rawSchedule.repeat_seconds as number : undefined,
             direction: rawSchedule.direction === "arrival" || rawSchedule.direction === "outbound" ? rawSchedule.direction : undefined,
           }
           : null;
@@ -150,6 +152,7 @@ export function describeInactivityState(task: Pick<ScheduledInterfaceProjection,
   if (!state.current) return "Applying the new quiet period";
   if (state.status === "prepared") return "Starting a run";
   if (state.status === "waiting" && task.nextRunAtMs) return `Starts at ${formatEvidenceTime(task.nextRunAtMs)} if work stays quiet`;
+  if (state.status === "admitted" && task.nextRunAtMs) return `Looks again at ${formatEvidenceTime(task.nextRunAtMs)} if work goes on`;
   return "Waiting for new activity";
 }
 
@@ -179,6 +182,8 @@ export function draftFromScheduledInterface(task: ScheduledInterfaceProjection):
         ...(task.schedule.exactEe ? { exact_ee: task.schedule.exactEe } : {}),
         ...(task.schedule.runIds ? { run_ids: task.schedule.runIds } : {}),
         ...(task.schedule.artifactNames ? { artifact_names: task.schedule.artifactNames } : {}),
+        ...(task.schedule.excludeArtifactNames ? { exclude_artifact_names: task.schedule.excludeArtifactNames } : {}),
+        ...(task.schedule.repeatSeconds ? { repeat_seconds: task.schedule.repeatSeconds } : {}),
         ...(task.schedule.direction ? { direction: task.schedule.direction } : {}),
       }
       : { seconds: 3600, interface_match: { interface_type: "world", role: "user", interface_driver_ref: "app_server" }, exclude_interface_match: { interface_driver_ref: "cron_life" } },
@@ -366,7 +371,10 @@ export function describeSchedule(task: Pick<ScheduledInterfaceProjection, "sched
   if (task.eventSource) return task.eventSource.condition || "On event";
   if (!task.schedule) return "Invalid schedule";
   if (task.schedule.type === "interval") return formatInterval(task.schedule.intervalSeconds);
-  if (task.schedule.type === "inactivity") return `After ${formatInterval(task.schedule.seconds).replace(/^Every /, "")} without activity`;
+  if (task.schedule.type === "inactivity") {
+    const quiet = `After ${formatInterval(task.schedule.seconds).replace(/^Every /, "")} without ${task.schedule.direction === "arrival" ? "your input" : "activity"}`;
+    return task.schedule.repeatSeconds ? `${quiet}, then ${formatInterval(task.schedule.repeatSeconds).replace(/^Every /, "every ")} while work goes on` : quiet;
+  }
   if (task.schedule.type === "once") {
     const at = Date.parse(task.schedule.dueAt);
     return Number.isFinite(at) ? `Once · ${formatEvidenceTime(at)}` : "Choose a date and time";

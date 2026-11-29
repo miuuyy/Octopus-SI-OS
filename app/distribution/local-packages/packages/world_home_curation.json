@@ -1,0 +1,41 @@
+{
+  "schema": "octopus.local_package",
+  "schema_version": 1,
+  "id": "world_home_curation",
+  "version": "1.0.0",
+  "product_kind": "application",
+  "product_id": "world_home_curation",
+  "release_status": "optional",
+  "display": {
+    "name": "Home personalization",
+    "description": "A trigger template: while you are away from work that is still going, a run looks at it every ten minutes and sets up Home's widgets when that would help.",
+    "developer": "Octopus",
+    "category": "connector",
+    "icon": "widgets"
+  },
+  "members": [
+    {
+      "registry_kind": "interface",
+      "owner": "world_home_curation",
+      "primary": true
+    },
+    {
+      "registry_kind": "interface",
+      "owner": "system_worker_home_curation"
+    },
+    {
+      "registry_kind": "artifact",
+      "owner": "artifact-home-curation-role"
+    }
+  ],
+  "required_packages": [
+    "world_cron",
+    "world_operator_chat",
+    "world_provider_codex",
+    "system_memory",
+    "artifact.codex_context",
+    "driver.system_room",
+    "driver.filesystem_workspace",
+    "driver.code_mode"
+  ]
+}

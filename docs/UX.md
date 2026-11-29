@@ -244,5 +244,14 @@ journal with the exact earlier bytes of every file it touched and the checks
 it ran. Triggers lists each review with what it changed, and undoes one in a
 step while the files still hold what the review wrote.
 
+The Home personalization package does the same for one concrete place, the
+main screen. Its trigger counts from your last message and repeats while work
+continues, so it serves work you left running for hours or days rather than a
+quick errand. Its task holds only a
+Home display address: documents and widget controls it sends there are relayed
+by Home's run to the client and do not start a Home turn. Ordinary work can
+also give itself a place on Home when a person would otherwise keep asking how
+it goes.
+
 See [Architecture](architecture.md#autonomy-and-attention) for the research
 scope and the relationship between self-evolution, attention, and trajectory.

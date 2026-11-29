@@ -64,7 +64,7 @@ const bundle = (entry, names) => build({
   return module.exports;
 });
 const homeBundle = bundle('export { VoiceView, projectTaskProgress } from "./src/components/voice/VoiceView";', Object.keys(stubbed));
-const widgetBundle = bundle('export { ClientSurfaceRenderer, resetVoiceWidgetLayout, restoreVoiceWidgetLayout } from "./src/client-surfaces/ClientSurfaceRenderer"; export { placeVoiceWidget } from "./src/client-surfaces/voiceWidgetPlacement"; export { buildVoiceWidgetDocuments } from "./src/components/voice/voiceWidgetDocuments";', []);
+const widgetBundle = bundle('export { ClientSurfaceRenderer } from "./src/client-surfaces/ClientSurfaceRenderer"; export { resetVoiceWidgetLayout, restoreVoiceWidgetLayout } from "./src/client-surfaces/voiceWidgetLayout"; export { placeVoiceWidget, fitVoiceWidget } from "./src/client-surfaces/voiceWidgetPlacement"; export { buildVoiceWidgetDocuments } from "./src/components/voice/voiceWidgetDocuments";', []);
 
 const container = document.getElementById("root");
 const root = createRoot(container);
@@ -245,6 +245,12 @@ test("automatic placement uses free space on both sides, protects the conversati
   }
   assert.ok(occupied.some(rect => rect.x < 420) && occupied.some(rect => rect.x > 780));
   assert.equal(new Set(occupied.map(rect => rect.y)).size, occupied.length);
+  const { fitVoiceWidget } = await widgetBundle;
+  const wanted = { ...size, x: 500, y: 660 };
+  const fitted = { ...size, ...fitVoiceWidget(stage, wanted, occupied, [composer]) };
+  assert.ok(!overlap(fitted, composer) && !overlap(fitted, center) && occupied.every(peer => !overlap(fitted, peer)), "an explicit place moves to the nearest free position");
+  assert.deepEqual(fitVoiceWidget(stage, { ...size, x: 24, y: 24 }, []), { x: 24, y: 24 });
+  assert.equal(fitVoiceWidget({ width: 240, height: 160 }, { width: 224, height: 144, x: 8, y: 8 }, []), null);
   const different = Array.from({ length: 8 }, () => placeVoiceWidget(stage, size, [], [], random));
   assert.ok(new Set(different.map(rect => `${rect.x},${rect.y}`)).size > 1);
   const narrow = placeVoiceWidget({ width: 240, height: 160 }, { width: 224, height: 144 }, [], [], random);

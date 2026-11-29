@@ -5,6 +5,7 @@ import { readClientExtensions } from "../extensions/transport";
 import { readProjection } from "../projectionClient";
 import { materializeRegistry } from "./documentRegistry";
 import { homeSurfaceIdentity, selectHomeSurfaceDocuments } from "./homePresentation";
+import { describeWidgetPlacement, placeWidgets } from "./voiceWidgetLayout";
 import type { AdmittedClientSurfaceDocument, ClientSurfaceDocumentSnapshot } from "./types";
 
 export const homeWidgetHiddenKey = (profile: string) => `octopus.voice.hidden-surfaces.v1.${profile}`;
@@ -53,6 +54,7 @@ function inventory(options: HomeWidgetControls) {
       state: !extension.installed ? "removed" : hidden === null || hidden.has(widgetId) ? "hidden" : "visible",
       installed: extension.installed, available: extension.configured && (extension.admission === "builtin" || extension.admission === "reviewed"),
       configured: extension.configured, review: extension.admission,
+      layout: extension.surface?.document.target, placement: describeWidgetPlacement(widgetId, options.accessProfile),
       extensionId: extension.manifest.id, item: undefined as AdmittedClientSurfaceDocument | undefined,
     };
   });
@@ -63,6 +65,8 @@ function inventory(options: HomeWidgetControls) {
       state: dismissed.has(removedHomeWidgetIdentity(identity)) ? "removed" : dismissed.has(identity) ? "hidden" : "visible",
       installed: false, available: true, extensionId: "", item,
       configured: true, review: "admitted",
+      layout: item.document.target as AdmittedClientSurfaceDocument["document"]["target"] | undefined,
+      placement: describeWidgetPlacement(item.document.id, options.accessProfile),
     };
   });
   return [...rows, ...published];
@@ -72,7 +76,7 @@ export function readHomeWidgetInventory(options: HomeWidgetControls) {
   if (!options.runId || !options.interfaceId || !options.extensions.hydrated) {
     throw new Error("The selected Home widget registry is not ready.");
   }
-  return inventory(options).map(({ extensionId: _extensionId, item: _item, ...row }) => row);
+  return inventory(options).map(publicRow);
 }
 
 export async function applyHomeWidgetAction(options: HomeWidgetControls, action: WidgetAction, operationId: string) {
@@ -117,11 +121,21 @@ export async function applyHomeWidgetAction(options: HomeWidgetControls, action:
       saveHomeWidgetStrings(key, dismissed);
     }
   }
+  const visible = inventory(current).filter(row => row.state === "visible").map(row => row.widget_id);
+  placeWidgets(options.accessProfile, widgets.flatMap(({ change, widget }) => {
+    const layout = widget.layout && "layout" in widget.layout ? widget.layout.layout : undefined;
+    return change.place ? [{ documentId: widget.widget_id, place: change.place,
+      preferred: layout && { width: layout.preferred_width, height: layout.preferred_height } }] : [];
+  }), visible);
   const rows = inventory(current);
   for (const change of changes) {
     if (!rows.some(row => row.widget_id === change.widget_id && row.source_digest === change.source_digest && row.state === change.state)) {
       throw new Error(`Widget ${change.widget_id} changed before its requested presentation state could be confirmed.`);
     }
   }
-  return rows.map(({ extensionId: _extensionId, item: _item, ...row }) => row);
+  return rows.map(publicRow);
+}
+
+function publicRow({ extensionId: _extensionId, item: _item, layout: _layout, ...row }: ReturnType<typeof inventory>[number]) {
+  return row;
 }

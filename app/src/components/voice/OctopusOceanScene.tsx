@@ -29,7 +29,6 @@ export function OctopusOceanScene({ activity, calling, orbProbe, rippleSurface }
     const canvas = canvasRef.current;
     if (!canvas) return;
     const reduceMotion = shouldReduceMotion();
-    const ocean = createOctopusOcean(canvas, "home", reduceMotion, rippleSurfaceRef.current?.current ?? null);
     let raf = 0;
     const focus = (): OceanFocus | null => {
       const probe = orbProbeRef.current?.current;
@@ -42,6 +41,7 @@ export function OctopusOceanScene({ activity, calling, orbProbe, rippleSurface }
         radius: probeRect.width * ORB_PROBE_SPHERE,
       };
     };
+    const ocean = createOctopusOcean(canvas, "home", reduceMotion, rippleSurfaceRef.current?.current ?? null, focus);
     const feed = () => {
       ocean.set({
         creatures: homeCreatures(voiceLevels(activityRef.current, performance.now() / 1000)),

@@ -191,7 +191,7 @@ function scheduledInterfacesProjection(store) {
       if (state && (state.schema_version !== 1 || !["idle", "waiting", "prepared", "admitted"].includes(state.status))) throw new Error("inactivity trigger state has an invalid schema or status");
       if (state && ["waiting", "prepared"].includes(state.status) && (!Number.isSafeInteger(state.next_due_unix_ms) || state.next_due_unix_ms < 0)) throw new Error("inactivity trigger state has an invalid deadline");
       const current = state?.schema_version === 1 && stableJson(state.inactivity ?? null) === stableJson(schedule.inactivity);
-      if (current && ["waiting", "prepared"].includes(state.status)
+      if (current && ["waiting", "prepared", "admitted"].includes(state.status)
         && Number.isSafeInteger(state.next_due_unix_ms) && state.next_due_unix_ms >= 0) {
         nextRunAtMs = state.next_due_unix_ms;
         nextRunSource = "driver_state";

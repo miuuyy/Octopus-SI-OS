@@ -1,4 +1,4 @@
-module.exports = { applyScheduledDraft, armSetupTriggers, mutateScheduledInterface, setupTriggerEntries, setupTriggerProof, setupTriggerState, setupTriggerTaskPlanner, withScheduleEditLock };
+module.exports = { applyScheduledDraft, armSetupTriggers, homeDeliveryArtifact, mutateScheduledInterface, setupTriggerEntries, setupTriggerProof, setupTriggerState, setupTriggerTaskPlanner, withScheduleEditLock };
 
 const { parseScheduledDueAt } = require("../scheduledTime.cjs");
 const fs = require("node:fs/promises");
@@ -145,7 +145,7 @@ async function setupTriggerProof(registryRoot, octopusHomeRoot, entries) {
   return proven;
 }
 
-function setupTriggerTaskPlanner(planSurface, { eeInstancesRoot, rootEeId, home }) {
+function setupTriggerTaskPlanner(planSurface, { eeInstancesRoot, rootEeId, home, homeDelivery }) {
   const required = (value, field) => {
     const text = stringValue(value);
     if (!text) throw new Error(`${field} is required`);
@@ -168,6 +168,7 @@ function setupTriggerTaskPlanner(planSurface, { eeInstancesRoot, rootEeId, home 
         contextArtifactBindings: entry.task.context_artifact_bindings,
         selectedWorkerEnvironmentKinds: entry.task.selected_worker_environment_kinds,
         externalInputs: [externalInput],
+        ...(entry.task.home_display ? { homeDeliveryArtifact: await homeDelivery() } : {}),
       },
     });
     return {
@@ -175,6 +176,11 @@ function setupTriggerTaskPlanner(planSurface, { eeInstancesRoot, rootEeId, home 
       writes: surface.writes.map((write) => ({ file: write.filePath, beforeDigest: write.expectedBeforeHash, content: write.content, label: write.tag })),
     };
   };
+}
+
+async function homeDeliveryArtifact(octopusHomeRoot, receipt) {
+  const run = await readRegularJsonDocument(path.join(octopusHomeRoot, "state", "runs", `${requiredSafeRegistryId(receipt?.home_run_id, "Home run")}.json`), "Home run");
+  return requiredSafeRegistryId(run.document.interface_state?.[receipt.home_interface_id]?.delivery_artifact, "Home delivery artifact");
 }
 
 async function armSetupTriggers(registryRoot, octopusHomeRoot, entries, hooks = {}) {

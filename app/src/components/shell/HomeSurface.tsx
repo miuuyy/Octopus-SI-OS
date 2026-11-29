@@ -109,13 +109,6 @@ export function HomeSurface({
         </WorkspacePaneHeaderActionsProvider>
       </div>
       <div className="home-surface-actions no-drag" data-home-surface-actions="true" data-ocean-obstacle="" data-voice-placement-obstacle="">
-        <ShellTooltip label="Activity" side="bottom">
-          <button aria-label="Activity" aria-expanded={activityOpen} className="app-titlebar-action no-drag"
-            data-state={activityOpen ? "open" : "closed"} type="button" onClick={() => {
-              setWidgetsOpen(false);
-              onHomeViewModeChange?.(activityOpen ? "voice" : "activity");
-            }}><Glyph name="transcript" size={16} /></button>
-        </ShellTooltip>
         <span className="home-pane-swap-action" ref={setSwapActionHost}>
           {!activityOpen ? (
             <ShellTooltip label="Home widgets" side="bottom">
@@ -127,6 +120,13 @@ export function HomeSurface({
             </ShellTooltip>
           ) : null}
         </span>
+        <ShellTooltip label="Activity" side="bottom">
+          <button aria-label="Activity" aria-expanded={activityOpen} className="app-titlebar-action no-drag"
+            data-state={activityOpen ? "open" : "closed"} type="button" onClick={() => {
+              setWidgetsOpen(false);
+              onHomeViewModeChange?.(activityOpen ? "voice" : "activity");
+            }}><Glyph name="transcript" size={16} /></button>
+        </ShellTooltip>
       </div>
       {welcoming ? <HomeWelcome ready={!homeIsLoading(accessProfile, homeRunId, chatWorkspace)} onPhase={setWelcomePhase} onDone={() => { finishHomeWelcome(); setWelcoming(false); setWelcomePhase(null); }} /> : null}
     </div>

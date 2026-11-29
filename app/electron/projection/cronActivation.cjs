@@ -54,7 +54,7 @@ function validateCronSchedule(schedule) {
   const hasInactivity = schedule.inactivity != null;
   if (Number(hasInterval) + Number(hasCron) + Number(hasDueAt) + Number(hasInactivity) !== 1) throw new Error("schedule must declare exactly one of interval_seconds, cron, due_at or inactivity");
   if (hasInactivity) {
-    exactObjectKeys(schedule.inactivity, ["seconds", "interface_match", "exclude_interface_match", "within_ee", "exact_ee", "run_ids", "artifact_names", "direction"], ["seconds", "interface_match"], "schedule.inactivity");
+    exactObjectKeys(schedule.inactivity, ["seconds", "interface_match", "exclude_interface_match", "within_ee", "exact_ee", "run_ids", "artifact_names", "exclude_artifact_names", "direction", "repeat_seconds"], ["seconds", "interface_match"], "schedule.inactivity");
     const { inactivity } = schedule;
     for (const field of ["within_ee", "exact_ee"]) {
       if (inactivity[field] !== undefined && !isInactivityScopeId(inactivity[field])) {
@@ -62,10 +62,14 @@ function validateCronSchedule(schedule) {
       }
     }
     if (inactivity.run_ids !== undefined) validateDistinctList(inactivity.run_ids, isInactivityScopeId, "inactivity.run_ids");
-    if (inactivity.artifact_names !== undefined) {
-      validateDistinctList(inactivity.artifact_names,
+    for (const field of ["artifact_names", "exclude_artifact_names"]) {
+      if (inactivity[field] === undefined) continue;
+      validateDistinctList(inactivity[field],
         (name) => typeof name === "string" && name.length > 0 && !/[\p{White_Space}\u001c-\u001f\p{Surrogate}]/u.test(name) && Buffer.byteLength(name) <= 256,
-        "inactivity.artifact_names");
+        `inactivity.${field}`);
+    }
+    if (inactivity.repeat_seconds !== undefined && !(Number.isFinite(inactivity.repeat_seconds) && inactivity.repeat_seconds >= 60)) {
+      throw new Error("inactivity.repeat_seconds must be finite and at least 60");
     }
     if (inactivity.direction !== undefined && !["arrival", "outbound"].includes(inactivity.direction)) {
       throw new Error("inactivity.direction must be arrival or outbound");
