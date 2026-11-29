@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { appearanceTone, darkAppearanceTones, lightAppearanceTones, type AppearanceTone } from "../../design-system/appearanceTones";
 import { parseDiffFromFile, preloadHighlighter } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import { createPortal } from "react-dom";
@@ -73,6 +74,20 @@ if (!diffThemeRegistry[diffThemeRegistrationKey]) {
 }
 
 type ThemeKind = "light" | "dark";
+
+function tonePatch(kind: ThemeKind, tone: AppearanceTone | null): Partial<AppearanceSettings> {
+  return kind === "light"
+    ? {
+        lightBackground: tone?.surface ?? defaultAppearance.lightBackground,
+        lightForeground: tone?.ink ?? defaultAppearance.lightForeground,
+        lightContrast: tone?.contrast ?? defaultAppearance.lightContrast,
+      }
+    : {
+        darkBackground: tone?.surface ?? defaultAppearance.darkBackground,
+        darkForeground: tone?.ink ?? defaultAppearance.darkForeground,
+        darkContrast: tone?.contrast ?? defaultAppearance.darkContrast,
+      };
+}
 
 function codeThemeAppearancePatch(kind: ThemeKind, id: CodeThemeId): Partial<AppearanceSettings> {
   const seed = codeThemeSeed(kind, id);
@@ -196,6 +211,7 @@ export function AppearanceSection() {
                 onBackground={(lightBackground) => setAppearance({ lightBackground })}
                 onCodeFont={(lightCodeFont) => setAppearance({ lightCodeFont })}
                 onCodeTheme={(lightCodeTheme) => setAppearance(codeThemeAppearancePatch("light", lightCodeTheme))}
+                onTone={(tone) => setAppearance(tonePatch("light", tone))}
                 onContrast={(lightContrast) => setAppearance({ lightContrast })}
                 onCopy={() => void copyTheme("light")}
                 onForeground={(lightForeground) => setAppearance({ lightForeground })}
@@ -220,6 +236,7 @@ export function AppearanceSection() {
                 onBackground={(darkBackground) => setAppearance({ darkBackground })}
                 onCodeFont={(darkCodeFont) => setAppearance({ darkCodeFont })}
                 onCodeTheme={(darkCodeTheme) => setAppearance(codeThemeAppearancePatch("dark", darkCodeTheme))}
+                onTone={(tone) => setAppearance(tonePatch("dark", tone))}
                 onContrast={(darkContrast) => setAppearance({ darkContrast })}
                 onCopy={() => void copyTheme("dark")}
                 onForeground={(darkForeground) => setAppearance({ darkForeground })}
@@ -437,6 +454,37 @@ function systemThemeIsDark(): boolean {
   return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
+function TonePicker({ mode, background, foreground, onChange }: { mode: ThemeKind; background: string; foreground: string; onChange: (tone: AppearanceTone | null) => void }) {
+  const tones = mode === "light" ? lightAppearanceTones : darkAppearanceTones;
+  const base = mode === "light"
+    ? { surface: defaultAppearance.lightBackground, ink: defaultAppearance.lightForeground }
+    : { surface: defaultAppearance.darkBackground, ink: defaultAppearance.darkForeground };
+  const selected = appearanceTone(mode, background, foreground)?.id
+    ?? (background.toLowerCase() === base.surface.toLowerCase() && foreground.toLowerCase() === base.ink.toLowerCase() ? "default" : null);
+  const swatch = (id: string, label: string, surface: string, raised: string, ink: string, tone: AppearanceTone | null) => (
+    <button
+      aria-label={`${label} tone`}
+      aria-pressed={selected === id}
+      className="settings-tone"
+      key={id}
+      onClick={() => onChange(tone)}
+      title={label}
+      type="button"
+    >
+      <span aria-hidden="true" className="settings-tone__swatch" style={{ backgroundColor: surface, color: ink }}>
+        <i style={{ backgroundColor: raised }} />
+      </span>
+      <span>{label}</span>
+    </button>
+  );
+  return (
+    <div aria-label={`${capitalize(mode)} tone`} className="settings-tones" role="group">
+      {swatch("default", "Default", base.surface, base.surface, base.ink, null)}
+      {tones.map((tone) => swatch(tone.id, tone.label, tone.surface, tone.raised, tone.ink, tone))}
+    </div>
+  );
+}
+
 function ThemeEditor({
   mode,
   accent,
@@ -448,6 +496,7 @@ function ThemeEditor({
   codeThemes,
   translucent,
   contrast,
+  onTone,
   onAccent,
   onBackground,
   onForeground,
@@ -469,6 +518,7 @@ function ThemeEditor({
   codeThemes: readonly CodeThemeDefinition[];
   translucent: boolean;
   contrast: number;
+  onTone: (tone: AppearanceTone | null) => void;
   onAccent: (value: string) => void;
   onBackground: (value: string) => void;
   onForeground: (value: string) => void;
@@ -504,6 +554,9 @@ function ThemeEditor({
           )}
           label={<h2 className="font-medium" id={titleId}>{title}</h2>}
         />
+        {(mode === "light" ? lightAppearanceTones : darkAppearanceTones).length ? (
+          <ThemeRow control={<TonePicker mode={mode} background={background} foreground={foreground} onChange={onTone} />} label="Tone" />
+        ) : null}
         <ThemeRow control={<ColorField label={`${capitalize(mode)} accent color`} onChange={onAccent} value={accent} />} label="Accent" />
         <ThemeRow control={<ColorField label={`${capitalize(mode)} background color`} onChange={onBackground} value={background} />} label="Background" />
         <ThemeRow control={<ColorField label={`${capitalize(mode)} ink color`} onChange={onForeground} value={foreground} />} label="Foreground" />

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import codeThemeSeedData from "./design-system/code-theme-seeds.json";
+import { appearanceTone, tonedGrays } from "./design-system/appearanceTones";
 import octopusAccentProfile from "./design-system/accent-profile.json";
 
 export type ThemeMode = "system" | "light" | "dark";
@@ -522,27 +523,29 @@ function resolveOctopusTheme(
   const accent = rgbColor(palette.accent);
   const black = rgbColor("#000000");
   const white = rgbColor("#ffffff");
-  const editorBackground = theme === "light"
+  const tone = appearanceTone(theme, palette.background, palette.foreground);
+  const editorBackground = tone ? rgbColor(tone.panel) : theme === "light"
     ? mixRgb(surface, white, 0.12)
     : mixRgb(surface, ink, 0.07);
-  const sidebarSurface = theme === "light"
+  const sidebarSurface = tone ? rgbColor(tone.side) : theme === "light"
     ? mixRgb(surface, rgbColor(colorHex(mixRgb(surface, ink, 0.04 + (palette.contrast - 45) * 0.0012))), 0.5)
     : mixRgb(surface, editorBackground, 0.5);
   const applicationMenu = mixRgb(surface, ink, 0.02 + contrast * 0.02);
   const surfaceUnderRatio = theme === "light"
     ? 0.04 + (palette.contrast - 45) * 0.0012
     : 0.16 + (palette.contrast - 60) * 0.0015;
-  const surfaceUnder = colorHex(mixRgb(surface, theme === "light" ? ink : black, surfaceUnderRatio));
-  const panel = colorHex(mixRgb(
+  const surfaceUnder = tone ? tone.side.toLowerCase() : colorHex(mixRgb(surface, theme === "light" ? ink : black, surfaceUnderRatio));
+  const panel = tone ? tone.panel.toLowerCase() : colorHex(mixRgb(
     surface,
     theme === "light" ? white : ink,
     (theme === "light" ? 0.18 : 0.03) + contrast * (theme === "light" ? 0.008 : 0.03),
   ));
   const diffAdded = color(palette.diffAdded, theme === "light" ? "#00A240" : "#40C977").toLowerCase();
   const diffRemoved = color(palette.diffRemoved, theme === "light" ? "#BA2623" : "#FA423E").toLowerCase();
-  const values = theme === "light"
+  const baseValues = theme === "light"
     ? octopusLightColors(surface, ink, accent, contrast)
     : octopusDarkColors(surface, ink, accent, contrast);
+  const values = tone ? { ...baseValues, ...tonedSurfaces(rgbColor(tone.panel), rgbColor(tone.raised)) } : baseValues;
   const accentHex = colorHex(accent);
   const foregroundHex = colorHex(ink);
   const surfaceHex = colorHex(surface);
@@ -654,6 +657,16 @@ function resolveOctopusTheme(
       "--color-border-focus": profile.accent,
       "--user-message-background-luminance": String(userMessageBackgroundLuminance(profile.userMessageBackground, surfaceHex, 1)),
     });
+    if (tone) {
+      const userMessage = mixRgb(surface, ink, theme === "dark" ? 0.1 : 0.07);
+      Object.assign(variables, {
+        "--color-background-user-message": colorHex(userMessage),
+        "--color-text-user-message": foregroundHex,
+        "--color-background-composer-primary": foregroundHex,
+        "--color-text-composer-primary": surfaceHex,
+        "--user-message-background-luminance": String(userMessageBackgroundLuminance(colorHex(userMessage), surfaceHex, 1)),
+      });
+    }
     if (editedSurface) {
       Object.assign(variables, solveAccentTextAndRing({
         accent: defaultAppearance[`${theme}Accent`].toLowerCase(),
@@ -720,7 +733,19 @@ function resolveOctopusTheme(
       );
     }
   }
+  if (tone) Object.assign(variables, tonedGrays(theme, tone));
   return { ...resolvedValues, panel, sidebarSurface, surfaceUnder, editorBackground, variables };
+}
+
+function tonedSurfaces(panel: RgbColor, raised: RgbColor) {
+  return {
+    controlBackground: colorAlpha(raised, 0.96),
+    controlBackgroundOpaque: rgbString(raised),
+    elevatedPrimary: colorAlpha(raised, 0.96),
+    elevatedPrimaryOpaque: rgbString(raised),
+    elevatedSecondary: colorAlpha(panel, 0.96),
+    elevatedSecondaryOpaque: colorHex(panel),
+  };
 }
 
 function clearDerivedOctopusVariables(root: HTMLElement): void {
