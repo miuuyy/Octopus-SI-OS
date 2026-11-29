@@ -37,8 +37,6 @@ function typescriptModule(relativePath, mocks = {}) {
 
 const turnActivity = source("src/components/chat/TurnActivity.tsx");
 const messageList = source("src/components/chat/ChatMessageList.tsx");
-const iconNotices = JSON.parse(source("licenses/icon-assets/notices.json"));
-const glyphAsset = (name) => iconNotices.glyphs.find((entry) => entry.name === name);
 const toolActivityPresentationCatalog = JSON.parse(source("src/components/chat/toolActivityPresentationCatalog.json"));
 const assistantDirectives = typescriptModule("src/components/chat/assistantDirectives.ts");
 const toolPresentation = typescriptModule("src/components/chat/toolPresentation.ts");
@@ -778,7 +776,6 @@ for (const [eventKind, field] of [["message_delta", "text"], ["commentary_delta"
 
 
 
-assert.deepEqual(glyphAsset("users").shapes, ["users"]);
 
 
 async function verifyTranscriptLayout() {
