@@ -1,4 +1,4 @@
-import { registerGlyphPack, strokeProps, type GlyphDef, type GlyphName } from "../IconGlyphs";
+import { outlineProps, registerGlyphPack, type GlyphDef, type GlyphName } from "../IconGlyphs";
 import { cubicCirclePath } from "./geometric-primitives";
 
 const glyphs = {
@@ -70,8 +70,8 @@ const glyphs = {
     viewBox: "0 0 20 20",
     node: (
       <>
-        <rect {...strokeProps} x="4" y="2.7" width="12" height="14.6" rx="2" />
-        <circle cx="10" cy="14.8" r=".7" fill="currentColor" />
+        <rect {...outlineProps} x="4.1" y="2.7" width="11.8" height="14.6" rx="2.5" />
+        <path {...outlineProps} d="M9.1 14.6h1.8" />
       </>
     ),
   },

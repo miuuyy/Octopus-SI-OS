@@ -1,4 +1,4 @@
-import { registerGlyphPack, strokeProps, type GlyphDef, type GlyphName } from "../IconGlyphs";
+import { outlineProps, registerGlyphPack, strokeProps, type GlyphDef, type GlyphName } from "../IconGlyphs";
 
 const glyphs = {
   microphoneOff: {
@@ -52,8 +52,8 @@ const glyphs = {
     viewBox: "0 0 20 20",
     node: (
       <>
-        <path {...strokeProps} d="M6.1 13.8h8.2a2.7 2.7 0 0 0 .2-5.4A4.3 4.3 0 0 0 6.4 7a3.4 3.4 0 0 0-.3 6.8Z" />
-        <path {...strokeProps} d="M13.8 4.6V2.8M16.6 5.8l1.2-1.2M10.8 4.2l-.7-1.5" opacity=".7" />
+        <path {...outlineProps} d="M7.4 16.6a3.2 3.2 0 0 1-.3-6.38 4.15 4.15 0 0 1 7.95-.2 3.35 3.35 0 0 1-.45 6.58H7.4Z" />
+        <path {...outlineProps} d="M4.2 8.3a3.1 3.1 0 0 1 4.7-3.5M6.6 1.9v.5M2.6 3.6l.35.35M1.7 7.3h.5" />
       </>
     ),
   },
@@ -61,9 +61,9 @@ const glyphs = {
     viewBox: "0 0 20 20",
     node: (
       <>
-        <circle {...strokeProps} cx="10" cy="10" r="7" />
-        <circle {...strokeProps} cx="10" cy="10" r="4" />
-        <circle cx="10" cy="10" r="1.3" fill="currentColor" />
+        <circle {...outlineProps} cx="10" cy="10" r="7.2" />
+        <circle {...outlineProps} cx="10" cy="10" r="3.7" />
+        <circle cx="10" cy="10" r="1.1" fill="currentColor" />
       </>
     ),
   },
@@ -71,9 +71,8 @@ const glyphs = {
     viewBox: "0 0 20 20",
     node: (
       <>
-        <ellipse {...strokeProps} cx="10" cy="5.2" rx="6" ry="2.4" />
-        <path {...strokeProps} d="M4 5.2v9.6c0 1.33 2.69 2.4 6 2.4s6-1.07 6-2.4V5.2" />
-        <path {...strokeProps} d="M16 10c0 1.33-2.69 2.4-6 2.4S4 11.33 4 10" />
+        <ellipse {...outlineProps} cx="10" cy="5.2" rx="6.2" ry="2.3" />
+        <path {...outlineProps} d="M3.8 5.2v9.6c0 1.27 2.8 2.3 6.2 2.3s6.2-1.03 6.2-2.3V5.2M3.8 10c0 1.27 2.8 2.3 6.2 2.3s6.2-1.03 6.2-2.3" />
       </>
     ),
   },
@@ -81,9 +80,8 @@ const glyphs = {
     viewBox: "0 0 20 20",
     node: (
       <>
-        <path {...strokeProps} d="M10 3.3 16.9 7 10 10.7 3.1 7 10 3.3Z" />
-        <path {...strokeProps} d="m3.1 10.4 6.9 3.7 6.9-3.7" opacity=".72" />
-        <path {...strokeProps} d="m3.1 13.7 6.9 3.7 6.9-3.7" opacity=".45" />
+        <path {...outlineProps} d="m9.2 3.1-5.7 3a.75.75 0 0 0 0 1.33l5.7 3a1.7 1.7 0 0 0 1.6 0l5.7-3a.75.75 0 0 0 0-1.33l-5.7-3a1.7 1.7 0 0 0-1.6 0Z" />
+        <path {...outlineProps} d="m3.2 10.2 6 3.15a1.7 1.7 0 0 0 1.6 0l6-3.15M3.2 13.5l6 3.15a1.7 1.7 0 0 0 1.6 0l6-3.15" />
       </>
     ),
   },
@@ -91,8 +89,7 @@ const glyphs = {
     viewBox: "0 0 20 20",
     node: (
       <>
-        <path {...strokeProps} d="M10.8 4.9h6M10.8 10h6M10.8 15.1h6" />
-        <path {...strokeProps} d="m3.1 4.9 1.6 1.6 2.8-3.1M3.1 10l1.6 1.6 2.8-3.1" />
+        <path {...outlineProps} d="m2.9 5.5 1.3 1.3 2.3-2.7M2.9 13.4l1.3 1.3L6.5 12M9.7 5.6h7.4M9.7 13.5h7.4" />
       </>
     ),
   },
@@ -100,8 +97,8 @@ const glyphs = {
     viewBox: "0 0 20 20",
     node: (
       <>
-        <path {...strokeProps} d="M3.2 15.2c3.1 0 3.7-3.8 6-3.8 2 0 2.3 1.7 4 1.7 2.4 0 3-6 3.6-8.3" />
-        <circle cx="16.8" cy="4.8" r="1.15" fill="currentColor" />
+        <path {...outlineProps} d="m2.9 14.4 4.3-4.6 3.2 2.9 6.2-7" />
+        <path {...outlineProps} d="M12.7 5.6h4v4" />
       </>
     ),
   },

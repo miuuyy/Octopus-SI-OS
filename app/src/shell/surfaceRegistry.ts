@@ -87,7 +87,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "drivers",
     label: "Drivers",
-    glyph: "plugins",
+    glyph: "driversRail",
     rendererKind: "builtin.drivers",
     order: 70,
     source: "builtin",

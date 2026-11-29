@@ -30,12 +30,6 @@
       "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/7816ed88f67d31484fcf6f18c531180c9b50b67e/icons/flask-conical.svg",
       "sha256": "aeb830fc343cbfb618ed2b8b273b2fe5e9a8a29a2c42653f10cc47ea57f1311c"
     },
-    "users": {
-      "path": "upstream/lucide-2023/users.svg",
-      "upstream": "lucide-2023",
-      "source_url": "https://raw.githubusercontent.com/lucide-icons/lucide/7816ed88f67d31484fcf6f18c531180c9b50b67e/icons/users.svg",
-      "sha256": "c94a3781b154ab2716e1696c25c50d37b4b5634f26cb80ae1cdea20cfafc49c1"
-    },
     "hand": {
       "path": "upstream/lucide-current/hand.svg",
       "upstream": "lucide-current",
@@ -60,12 +54,6 @@
       "name": "pin",
       "shapes": [
         "pin-filled"
-      ]
-    },
-    {
-      "name": "users",
-      "shapes": [
-        "users"
       ]
     },
     {

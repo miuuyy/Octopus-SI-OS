@@ -1,4 +1,4 @@
-import { registerGlyphPack, type GlyphDef, type GlyphName } from "../IconGlyphs";
+import { outlineProps, registerGlyphPack, type GlyphDef, type GlyphName } from "../IconGlyphs";
 
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.33, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
@@ -19,11 +19,20 @@ const glyphs = {
   },
   tasks: {
     viewBox: "0 0 20 20",
-    node: <><rect {...stroke} x="4.2" y="3" width="11.6" height="14.5" rx="2.3" /><path {...stroke} d="M7.5 2.5h5v2.2h-5zM7.2 8.2h5.6M7.2 11.3h5.6M7.2 14.4h3.1" /></>,
+    node: (
+      <>
+        <rect {...outlineProps} x="3.2" y="3.2" width="13.6" height="13.6" rx="3.6" />
+        <path {...outlineProps} d="m5.9 7.5.9.9 1.6-1.9M5.9 12.4l.9.9 1.6-1.9M10.9 7.6h3.2M10.9 12.5h3.2" />
+      </>
+    ),
   },
   tasksFilled: {
     viewBox: "0 0 20 20",
-    node: <><path fill="currentColor" fillRule="evenodd" d="M6.5 2.8h.3v2.5h6.4V2.8h.3a3 3 0 0 1 3 3v9.6a3 3 0 0 1-3 3h-7a3 3 0 0 1-3-3V5.8a3 3 0 0 1 3-3Zm.7 4.8a.65.65 0 0 0 0 1.3h5.6a.65.65 0 0 0 0-1.3H7.2Zm0 3.1a.65.65 0 0 0 0 1.3h5.6a.65.65 0 0 0 0-1.3H7.2Zm0 3.1a.65.65 0 0 0 0 1.3h3.1a.65.65 0 0 0 0-1.3H7.2Z" /><rect fill="currentColor" x="7.5" y="1.8" width="5" height="2.2" rx=".6" /></>,
+    node: (
+      <>
+        <path fill="currentColor" fillRule="evenodd" clipRule="evenodd" d="M6.8 2.54h6.4a4.26 4.26 0 0 1 4.26 4.26v6.4a4.26 4.26 0 0 1-4.26 4.26H6.8a4.26 4.26 0 0 1-4.26-4.26V6.8A4.26 4.26 0 0 1 6.8 2.54ZM6.395 7.005L6.756 7.366L7.865 6.049A0.7 0.7 0 0 1 8.935 6.951L6.844 9.434L5.405 7.995A0.7 0.7 0 0 1 6.395 7.005ZM10.900 6.900L14.100 6.900A0.7 0.7 0 0 1 14.100 8.300L10.900 8.300A0.7 0.7 0 0 1 10.900 6.900ZM6.395 11.905L6.756 12.266L7.865 10.949A0.7 0.7 0 0 1 8.935 11.851L6.844 14.334L5.405 12.895A0.7 0.7 0 0 1 6.395 11.905ZM10.900 11.800L14.100 11.800A0.7 0.7 0 0 1 14.100 13.200L10.900 13.200A0.7 0.7 0 0 1 10.900 11.800Z" />
+      </>
+    ),
   },
   dashboardRail: {
     viewBox: "0 0 24 24",

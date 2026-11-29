@@ -414,3 +414,8 @@ export const strokeProps = {
   strokeLinecap: "round" as const,
   strokeLinejoin: "round" as const,
 };
+
+export const outlineProps = {
+  ...strokeProps,
+  strokeWidth: 1.33,
+};

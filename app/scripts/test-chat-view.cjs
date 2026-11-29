@@ -247,7 +247,7 @@ test("a long message body clamps to its lines and expands to its full height wit
 test("shell glyphs render on their declared grids", async () => {
   const { Glyph } = await compiled;
   const { renderToStaticMarkup } = require("react-dom/server");
-  for (const [name, viewBox] of [["taskSummary", "0 0 16 16"], ["taskPlan", "0 0 16 16"], ["activity", "0 0 16 16"], ["activityUnread", "0 0 16 16"], ["users", "0 0 24 24"]]) {
+  for (const [name, viewBox] of [["taskSummary", "0 0 16 16"], ["taskPlan", "0 0 16 16"], ["activity", "0 0 16 16"], ["activityUnread", "0 0 16 16"], ["users", "0 0 20 20"]]) {
     const svg = new w.DOMParser().parseFromString(renderToStaticMarkup(React.createElement(Glyph, { name })), "image/svg+xml").documentElement;
     assert.equal(svg.getAttribute("viewBox"), viewBox, name);
     assert.ok(svg.querySelector("path, circle"), `${name} draws a shape`);
