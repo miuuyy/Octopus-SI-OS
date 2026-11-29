@@ -55,6 +55,13 @@ the selected Home, access profile and client window.
 
 ### Home: conversation, Activity, and voice
 
+When setup finishes, Home opens once with its own welcome: the loading
+octopus turns into digits in place and releases ink that settles into
+“Welcome home”; the words flow back into ink and
+become the waves of Home's background, and the composer and widgets form from
+the same particles. A click or a key skips it, and reduced
+motion shows it without movement.
+
 Home presents one continuing run. Use the composer for text and attachments.
 Each message you send from Home also carries the client's snapshot of what
 you can see - tasks with their status and last reply, triggers, projects and

@@ -1,3 +1,4 @@
+import type { HomeWelcomePhase } from "../../onboarding/homeWelcome";
 import { AnimatePresence, motion } from "motion/react";
 import "../icon-glyphs/chat";
 import "../icon-glyphs/voice";
@@ -8,6 +9,7 @@ import { subscribeClientCommands } from "../../clientActions";
 import type { RuntimeTopologyState } from "../../runtimeTopology";
 import { OcLoadingText } from "../../design-system/LoadingSkeleton";
 import type { ChatRun } from "../../chatRuns";
+import { homeIsLoading } from "./homeLoading";
 import { ClientSurfaceRenderer, resetVoiceWidgetLayout, restoreVoiceWidgetLayout } from "../../client-surfaces/ClientSurfaceRenderer";
 import { homeSurfaceIdentity, homeSurfaceLayoutIdentity } from "../../client-surfaces/homePresentation";
 import { useHomeSurfaceDocuments } from "../../client-surfaces/useHomeSurfaceDocuments";
@@ -58,6 +60,7 @@ type Props = {
   installedWidgetIds: string[];
   installedWidgetsReady: boolean;
   onViewModeChange?: (mode: HomeViewMode) => void;
+  welcomePhase?: HomeWelcomePhase;
   onWidgetsOpenChange?: (open: boolean) => void;
   viewMode: HomeViewMode;
   session: VoiceSession;
@@ -100,7 +103,7 @@ const LAB_INSIGHTS: InsightsWidget = {
   changeDetail: "vs last month",
   series: [2.1, 2.4, 3.6, 3.1, 4.2, 3.8, 5.1, 6.4],
 };
-export function VoiceView({ accessProfile, activity, builtinWidgetSources, commandsActive = true, homeRunId, installedWidgetIds, installedWidgetsReady, onViewModeChange, onWidgetsOpenChange, session, surfaces, topology, widgetsOpen, workspace, viewMode }: Props) {
+export function VoiceView({ accessProfile, activity, builtinWidgetSources, commandsActive = true, homeRunId, installedWidgetIds, installedWidgetsReady, onViewModeChange, onWidgetsOpenChange, session, surfaces, topology, welcomePhase = null, widgetsOpen, workspace, viewMode }: Props) {
   const storageKeys = voiceStorageKeys(accessProfile);
   const [hiddenSurfaceIds, setHiddenSurfaceIds] = useState(() => readStoredStringSet(storageKeys.hiddenSurfaces));
   useEffect(() => {
@@ -136,11 +139,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
   const inputMeter = useSyncExternalStore(session.subscribeMeter, session.getMeterSnapshot, session.getMeterSnapshot);
 
   const boundRunId = homeRunId;
-  const homeProjectionLoading = accessProfile === "live"
-    && (
-      (!workspace.runsLoaded && !workspace.runsError)
-      || (Boolean(homeRunId) && (workspace.activeRunId !== homeRunId || workspace.loadingMessages))
-    );
+  const homeProjectionLoading = homeIsLoading(accessProfile, homeRunId, workspace);
   const target = useMemo(() => findProjectionTarget(topology, boundRunId), [boundRunId, topology]);
   const projectedFileSources = useMemo<ProjectedFileSource[]>(() => {
     if (accessProfile !== "live" || !window.octopusTransport?.readWorkerEnvironmentFileAttachment || !target.run) return [];
@@ -455,6 +454,10 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
     formingTimersRef.current.add(timer);
   }
 
+  useEffect(() => {
+    if (welcomePhase === "arriving") formSurfaces([...leftSurfaces, ...rightSurfaces].map(homeSurfaceIdentity));
+  }, [welcomePhase]);
+
   function setSurfaceVisible(surface: AdmittedClientSurfaceDocument, visible: boolean) {
     if (visible && !surfaceVisible(surface)) formSurfaces([homeSurfaceIdentity(surface)]);
     if (!surface.sourceExtensionId) {
@@ -543,6 +546,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
           toolPresentations={workspace.toolPresentations}
           composer={(
             <HomeCommandDock
+              arriving={welcomePhase === "arriving"}
               callActive={callActive}
               commandsActive={commandsActive}
               onVoiceStart={handlePrimaryAction}
@@ -920,7 +924,8 @@ function formatResponseArtifactType(attachment: ChatAttachmentView): string {
   return attachment.label || "Artifact";
 }
 
-function HomeCommandDock({ awaitingClientResult, callActive, commandsActive, onVoiceStart, voiceStartDisabled, callControls, projectedFileSources, workspace }: {
+function HomeCommandDock({ arriving, awaitingClientResult, callActive, commandsActive, onVoiceStart, voiceStartDisabled, callControls, projectedFileSources, workspace }: {
+  arriving: boolean;
   awaitingClientResult: boolean;
   callActive: boolean;
   commandsActive: boolean;
@@ -949,7 +954,7 @@ function HomeCommandDock({ awaitingClientResult, callActive, commandsActive, onV
   return (
     <div className="home-command-dock">
       {callControls}
-      <div hidden={callActive} inert={callActive}>
+      <div className="home-command-dock__composer is-layout-ready" data-voice-forming={arriving || undefined} hidden={callActive} inert={callActive}>
         <QueuedMessageList
           messages={workspace.queuedTurns}
           paused={workspace.queuePaused}

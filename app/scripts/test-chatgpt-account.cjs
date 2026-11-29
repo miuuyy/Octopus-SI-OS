@@ -575,7 +575,7 @@ test("reopened setup displays committed progress before workspace discovery and 
   const { WorkspaceSetupGate } = loadTs("components/onboarding/WorkspaceSetupGate.tsx", {
     "../../account/useChatgptAccount": { useChatgptAccount: () => ({ account: null, loading: true }) },
     "./ChatGptSignInGate": { ChatGptSignInGate: () => "Sign in" },
-    "../chat/chatWorkspaceCapabilities": {}, "../../onboarding/chatgptSignIn": { chatgptSignInCompleted: () => false },
+    "../chat/chatWorkspaceCapabilities": {}, "../../onboarding/chatgptSignIn": { chatgptSignInCompleted: () => false }, "../../onboarding/homeWelcome": { requestHomeWelcome() {} },
     "../../extensions/useClientExtensions": { useClientExtensions: () => ({ loading: true, extensions: [], errors: [] }) },
     "../../onboarding/workspaceSetup": { readWorkspaceSetupDraft: () => null },
     "../../projectionClient": {
@@ -750,7 +750,7 @@ test("completed Home uses checked local receipts offline and cancels proof acros
   });
   const { WorkspaceSetupGate } = loadTs("components/onboarding/WorkspaceSetupGate.tsx", {
     "../../account/useChatgptAccount": accountHook, "./ChatGptSignInGate": { ChatGptSignInGate },
-    "../chat/chatWorkspaceCapabilities": {}, "../../onboarding/chatgptSignIn": onboarding,
+    "../chat/chatWorkspaceCapabilities": {}, "../../onboarding/chatgptSignIn": onboarding, "../../onboarding/homeWelcome": { requestHomeWelcome() {} },
     "../../extensions/useClientExtensions": { useClientExtensions: () => ({ loading: true, extensions: [], errors: [] }) },
     "../../onboarding/workspaceSetup": { readWorkspaceSetupDraft: () => null },
     "../../projectionClient": {

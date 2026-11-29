@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { providerServiceTierAvailable } from "../chat/chatWorkspaceCapabilities";
 import type {
   OctopusProviderInterface,
@@ -41,6 +41,7 @@ import {
 import { useProjectionStructureGeneration } from "../../projectionLive";
 import { useChatgptAccount } from "../../account/useChatgptAccount";
 import { ChatGptSignInGate } from "./ChatGptSignInGate";
+import { requestHomeWelcome } from "../../onboarding/homeWelcome";
 import { chatgptSignInCompleted } from "../../onboarding/chatgptSignIn";
 import { OcButton } from "../../design-system/components";
 import { appToast } from "../../toasts";
@@ -292,6 +293,7 @@ function WorkspaceHomeGate({ runtimeHome, children }: Pick<Props, "runtimeHome" 
   const [failedReads, setFailedReads] = useState(0);
   const [retry, setRetry] = useState(0);
   const issue = useRef<{ close: () => void } | null>(null);
+  const setupShown = useRef(false);
   useEffect(() => {
     let active = true;
     void readGateSnapshot(false, (current) => { if (active) setSetup(current); }).then((next) => {
@@ -328,20 +330,29 @@ function WorkspaceHomeGate({ runtimeHome, children }: Pick<Props, "runtimeHome" 
     : <OpeningState />;
   if (snapshot.clientSetup?.status === "complete") {
     const matrix = completedSetupMatrix(snapshot, null);
-    if (matrix.mode === "shell") return <>{children}</>;
+    if (matrix.mode === "shell") {
+      welcomeAfterSetup(setupShown);
+      return <>{children}</>;
+    }
     return <GateState title={matrix.title} detail={matrix.detail} tone="danger"
       action={<OcButton onClick={() => setRetry((value) => value + 1)}>Check again</OcButton>} />;
   }
-  return <WorkspaceAccountSetupGate runtimeHome={runtimeHome} setup={snapshot.clientSetup}>{children}</WorkspaceAccountSetupGate>;
+  return <WorkspaceAccountSetupGate runtimeHome={runtimeHome} setup={snapshot.clientSetup} setupShown={setupShown}>{children}</WorkspaceAccountSetupGate>;
 }
 
-function WorkspaceAccountSetupGate({ runtimeHome, children, setup }: Pick<Props, "runtimeHome" | "children"> & { setup: OctopusClientSetupState | null }) {
+function welcomeAfterSetup(setupShown: RefObject<boolean>) {
+  if (!setupShown.current) return;
+  setupShown.current = false;
+  requestHomeWelcome();
+}
+
+function WorkspaceAccountSetupGate({ runtimeHome, children, setup, setupShown }: Pick<Props, "runtimeHome" | "children"> & { setup: OctopusClientSetupState | null; setupShown: RefObject<boolean> }) {
   const account = useChatgptAccount();
   if (setup?.status !== "in_progress" && (!account.account?.signedIn || account.account.octopusHome !== runtimeHome)) return <ChatGptSignInGate />;
-  return <WorkspaceSetupFlow accessProfile="live" initialSetup={setup}>{children}</WorkspaceSetupFlow>;
+  return <WorkspaceSetupFlow accessProfile="live" initialSetup={setup} setupShown={setupShown}>{children}</WorkspaceSetupFlow>;
 }
 
-function WorkspaceSetupFlow({ accessProfile, children, initialSetup }: Omit<Props, "runtimeHome"> & { initialSetup: OctopusClientSetupState | null }) {
+function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown }: Omit<Props, "runtimeHome"> & { initialSetup: OctopusClientSetupState | null; setupShown: RefObject<boolean> }) {
   const extensions = useClientExtensions(accessProfile);
   const structureGeneration = useProjectionStructureGeneration();
   const [snapshot, setSnapshot] = useState<GateSnapshot | null>(null);
@@ -694,7 +705,11 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup }: Omit<Prop
   }
 
   if (!matrix) return <OpeningState />;
-  if (matrix.mode === "shell") return <>{children}</>;
+  if (matrix.mode === "shell") {
+    if (snapshot.clientSetup?.status === "complete") welcomeAfterSetup(setupShown);
+    return <>{children}</>;
+  }
+  setupShown.current = true;
   if (matrix.mode === "resume" && draftState.draft?.step !== "applying") {
     const allowReviewChoices = canCancelClientSetup(snapshot.clientSetup);
     if (snapshot.clientSetup && (applyState.state === "awaiting_sign_in" || applyState.signInProvider)) {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useShouldReduceMotion } from "../../appearance";
 import { LIGHT_SCENE_PARTICLE_COLOR } from "../../design-system/sceneParticlePalette";
+import { deliverSceneFrame, offerSceneFrames } from "./sceneFrames";
 import { SCENE_RIPPLE_IGNORED_TARGETS } from "./sceneRipple";
 import type { VoicePhase } from "./useVoiceSession";
 
@@ -1000,6 +1001,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, scen
       gl.uniform1f(uniforms.departing, frame.ambient ? 1 : 0);
       gl.uniform1f(uniforms.quietField, frame.quietField ? 1 : 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      deliverSceneFrame(canvas);
       gl.bindVertexArray(null);
       const dispersed = frame.ambient && (staticScene || revealElapsed === 0);
       if (dispersed) onDispersedRef.current?.();
@@ -1018,6 +1020,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, scen
       if (staticScene) draw(performance.now());
       else scheduleDraw();
     };
+    const withdrawSceneFrames = offerSceneFrames(() => requestRenderRef.current?.());
     const startRipple = (event: PointerEvent) => {
       if (staticScene || event.button !== 0 || !surfaceVisible || !canvasVisible || !pageVisible) return;
       if (event.target instanceof Element && event.target.closest(SCENE_RIPPLE_IGNORED_TARGETS)) return;
@@ -1136,6 +1139,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, scen
     return () => {
       disposed = true;
       requestRenderRef.current = null;
+      withdrawSceneFrames();
       rippleTarget?.removeEventListener("pointerdown", startRipple);
       formationObserver.disconnect();
       observer.disconnect();

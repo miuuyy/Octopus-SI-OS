@@ -1904,6 +1904,47 @@
   container: home-surface / inline-size;
 }
 
+.home-welcome {
+  position: absolute;
+  z-index: 60;
+  inset: 0;
+  font-family: var(--font-sans);
+  color: var(--color-token-main-surface-primary, #181818);
+  background-color: currentColor;
+}
+
+.home-welcome > canvas {
+  position: absolute;
+  z-index: 21;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.home-view-transition[data-home-welcome="covered"] :is(.voice-session-heading, .home-response-stage__body, .octopus-ocean-scene),
+.home-view-transition[data-home-welcome="covered"] > .home-surface-actions,
+.home-view-transition:is([data-home-welcome="covered"], [data-home-welcome="revealing"]) :is(.home-response-stage__composer-footer, .voice-widget-canvas) {
+  opacity: 0 !important;
+}
+
+.home-view-transition:is([data-home-welcome="revealing"], [data-home-welcome="arriving"]) :is(.voice-session-heading, .home-response-stage__body, .octopus-ocean-scene),
+.home-view-transition:is([data-home-welcome="revealing"], [data-home-welcome="arriving"]) > .home-surface-actions {
+  animation: home-welcome-arrive 1800ms cubic-bezier(.45, 0, .3, 1) backwards;
+}
+
+.home-view-transition[data-home-welcome="arriving"] :is(.home-response-stage__composer-footer, .voice-widget-canvas) {
+  animation: home-welcome-arrive 700ms cubic-bezier(.33, 0, .2, 1) 420ms backwards;
+}
+
+.home-command-dock__composer {
+  border-radius: var(--composer-radius);
+}
+
+@keyframes home-welcome-arrive {
+  from { opacity: 0; }
+}
+
 .home-view-transition__surface {
   position: absolute;
   inset: 0;

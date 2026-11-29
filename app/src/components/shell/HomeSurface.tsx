@@ -3,6 +3,9 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/
 import { useHomeRunActivity } from "../voice/useHomeActivityWorkspace";
 import type { SurfaceHostProps } from "./SurfaceHost";
 import { SurfaceLoadingState } from "./SurfaceBoundary";
+import { finishHomeWelcome, homeWelcomePending, type HomeWelcomePhase } from "../../onboarding/homeWelcome";
+import { homeIsLoading } from "../voice/homeLoading";
+import { HomeWelcome } from "../voice/HomeWelcome";
 import { WorkspacePaneHeaderActionsProvider } from "./WorkspacePaneHeaderActions";
 import { ShellTooltip } from "./ShellTooltip";
 import { Glyph } from "../IconGlyphs";
@@ -54,6 +57,8 @@ export function HomeSurface({
   const [swapActionHost, setSwapActionHost] = useState<HTMLSpanElement | null>(null);
   const [loadedActivityView, setLoadedActivityView] = useState<ComponentType<HomeActivityViewProps> | null>(null);
   useEffect(() => { if (activityOpen) setWidgetsOpen(false); }, [activityOpen]);
+  const [welcoming, setWelcoming] = useState(homeWelcomePending);
+  const [welcomePhase, setWelcomePhase] = useState<HomeWelcomePhase>(welcoming ? "covered" : null);
   const reducedMotion = useReducedMotion();
   const transition = { duration: reducedMotion ? 0 : 0.22, ease: [0.23, 1, 0.32, 1] as const };
   useEffect(() => {
@@ -64,7 +69,7 @@ export function HomeSurface({
     return () => { current = false; };
   }, []);
   return (
-    <div className="home-view-transition">
+    <div className="home-view-transition" data-home-welcome={welcomePhase ?? undefined}>
       <motion.div
         animate={{ opacity: activityOpen ? 0 : 1 }}
         aria-hidden={activityOpen}
@@ -73,7 +78,7 @@ export function HomeSurface({
         initial={false}
         transition={transition}
       >
-        <VoiceView accessProfile={accessProfile} activity={homeActivity} builtinWidgetSources={builtinVoiceWidgetSources} commandsActive={commandsActive && homeViewMode === "voice"} homeRunId={homeRunId} installedWidgetIds={installedVoiceWidgetIds} installedWidgetsReady={installedVoiceWidgetsReady} onViewModeChange={onHomeViewModeChange} onWidgetsOpenChange={setWidgetsOpen} session={voiceSession} surfaces={voiceSurfaces} topology={topology} widgetsOpen={widgetsOpen} workspace={chatWorkspace} viewMode="voice" />
+        <VoiceView accessProfile={accessProfile} activity={homeActivity} builtinWidgetSources={builtinVoiceWidgetSources} commandsActive={commandsActive && homeViewMode === "voice"} homeRunId={homeRunId} installedWidgetIds={installedVoiceWidgetIds} installedWidgetsReady={installedVoiceWidgetsReady} onViewModeChange={onHomeViewModeChange} onWidgetsOpenChange={setWidgetsOpen} session={voiceSession} surfaces={voiceSurfaces} topology={topology} welcomePhase={welcomePhase} widgetsOpen={widgetsOpen} workspace={chatWorkspace} viewMode="voice" />
       </motion.div>
       <div aria-hidden={!activityOpen} className="home-view-transition__surface" inert={!activityOpen}>
         <WorkspacePaneHeaderActionsProvider host={activityOpen ? swapActionHost : null}>
@@ -123,6 +128,7 @@ export function HomeSurface({
           ) : null}
         </span>
       </div>
+      {welcoming ? <HomeWelcome ready={!homeIsLoading(accessProfile, homeRunId, chatWorkspace)} onPhase={setWelcomePhase} onDone={() => { finishHomeWelcome(); setWelcoming(false); setWelcomePhase(null); }} /> : null}
     </div>
   );
 }
