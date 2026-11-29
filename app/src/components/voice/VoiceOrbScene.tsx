@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { useShouldReduceMotion } from "../../appearance";
-import { LIGHT_SCENE_PARTICLE_COLOR } from "../../design-system/sceneParticlePalette";
+import { useShouldReduceMotion, type VoiceOrb } from "../../appearance";
+import { createWaveDust, type WaveDust } from "./voiceWaveDust";
+import { WAVE_FIELD_GLSL } from "./voiceWaveField";
+import { createOrbGlass, type OrbGlass } from "./voiceOrbGlass";
 import { createOrbNumerals, ORB_VOICE_SAMPLES, type OrbNumerals } from "./voiceOrbNumerals";
 import { deliverSceneFrame, offerSceneFrames } from "./sceneFrames";
 import { SCENE_RIPPLE_IGNORED_TARGETS, SCENE_RIPPLE_REACH, SCENE_RIPPLE_SECONDS } from "./sceneRipple";
@@ -14,6 +16,7 @@ type Props = {
   activity: VoiceOrbActivity;
   ambient?: boolean;
   animated?: boolean;
+  orb?: VoiceOrb;
   onDispersed?: () => void;
   formationSurface?: RefObject<HTMLElement | null>;
   phase: VoicePhase;
@@ -27,6 +30,7 @@ type Props = {
 type OrbFrame = {
   activity: VoiceOrbActivity;
   ambient: boolean;
+  orb: VoiceOrb;
   phase: VoicePhase;
   quietField: boolean;
   sphere: number;
@@ -40,12 +44,12 @@ type ResolvedActivity = {
 };
 
 type ShaderUniforms = {
-  ambient: WebGLUniformLocation;
   background: WebGLUniformLocation;
   departing: WebGLUniformLocation;
   quietField: WebGLUniformLocation;
   scene: WebGLUniformLocation;
   orbCenter: WebGLUniformLocation;
+  field: WebGLUniformLocation;
   error: WebGLUniformLocation;
   formTiming: WebGLUniformLocation;
   forms: WebGLUniformLocation;
@@ -58,10 +62,11 @@ type ShaderUniforms = {
 };
 
 const VOICE_SAMPLE_SECONDS = 1 / 45;
-const REVEAL_SPAN = 1.8;
 const REVEAL_RISE = 1.75;
-const REVEAL_DECAY = 1.7;
-const AMBIENT_GATE = 0.95;
+const FORMATION_DECAY = 1.75;
+const FORMATION_PACE = 1.35;
+const FORMATION_SPAN = 3.1;
+const ORB_SPIN = 0.26;
 const MAX_RENDER_PIXEL_RATIO = 2;
 const FRAME_INTERVAL_MS = 1000 / 30;
 const ACTIVE_FRAME_INTERVAL_MS = 1000 / 60;
@@ -96,7 +101,6 @@ uniform float u_pixel_ratio;
 uniform float u_time;
 uniform float u_error;
 uniform float u_reveal;
-uniform float u_ambient;
 uniform float u_departing;
 uniform float u_quiet_field;
 uniform vec3 u_background;
@@ -108,42 +112,10 @@ out vec4 outputColor;
 
 const float PI = 3.141592653589793;
 uniform float u_sphere;
+uniform float u_field;
 #define SPHERE_RADIUS u_sphere
 
-float saturate(float value) {
-  return clamp(value, 0.0, 1.0);
-}
-
-float interleavedNoise(vec2 pixel) {
-  return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
-}
-
-float hash21(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-}
-
-float valueNoise(vec2 p) {
-  vec2 cellIndex = floor(p);
-  vec2 cellFraction = fract(p);
-  vec2 smoothing = cellFraction * cellFraction * (3.0 - 2.0 * cellFraction);
-  float a = hash21(cellIndex);
-  float b = hash21(cellIndex + vec2(1.0, 0.0));
-  float c = hash21(cellIndex + vec2(0.0, 1.0));
-  float d = hash21(cellIndex + vec2(1.0, 1.0));
-  return mix(mix(a, b, smoothing.x), mix(c, d, smoothing.x), smoothing.y);
-}
-
-float fbm(vec2 p) {
-  float total = 0.0;
-  float amplitude = 0.52;
-  for (int octave = 0; octave < 4; octave += 1) {
-    total += valueNoise(p) * amplitude;
-    p = p * 2.03 + vec2(17.31, 9.17);
-    amplitude *= 0.5;
-  }
-  return total;
-}
-
+${WAVE_FIELD_GLSL}
 const int GLYPH_COUNT = 57;
 const ivec2 GLYPHS[GLYPH_COUNT] = ivec2[GLYPH_COUNT](
   ivec2(476789, 26158),
@@ -204,8 +176,6 @@ const ivec2 GLYPHS[GLYPH_COUNT] = ivec2[GLYPH_COUNT](
   ivec2(561, 15406),
   ivec2(994, 4383)
 );
-const vec3 LIGHT_PARTICLE_INK = vec3(${LIGHT_SCENE_PARTICLE_COLOR.join(", ")}) * vec3(0.62, 0.72, 0.94);
-
 void rippleAt(vec2 pixel, float shortestSide, out float wake, out float crest) {
   wake = 0.0;
   crest = 0.0;
@@ -279,14 +249,6 @@ void main() {
     mix(0.985, 0.86, u_departing),
     u_reveal
   );
-  float dustArrival = smoothstep(0.015, 0.13, u_reveal);
-  float dustDeparture = 1.0 - smoothstep(0.72, 0.98, u_reveal);
-  float windowDust = dustArrival * dustDeparture * (1.0 - u_departing);
-  float gather = smoothstep(0.0, 0.85, u_reveal);
-  float ambientPhase = mix(1.0 - gather, 1.0, u_departing);
-  float spread = u_ambient * ambientPhase;
-  float handoff = u_departing * (1.0 - smoothstep(0.25, 0.9, u_reveal));
-  float dustPresence = max(min(1.0, windowDust + spread), handoff);
   float formation = formationAt(gl_FragCoord.xy, shortestSide, max(u_pixel_ratio, 1.0));
   float glyphPitch = max(1.15 * u_pixel_ratio, 1.6);
   vec2 glyphSpan = vec2(6.0, 9.0) * glyphPitch;
@@ -296,55 +258,17 @@ void main() {
   rippleAt((glyphCell + 0.5) * glyphSpan, shortestSide, rippleWake, rippleCrest);
   float glyphAlpha = 0.0;
   float particleLuminance = 0.0;
-  if (dustPresence > 0.0 || formation > 0.0 || (rippleWake + rippleCrest > 0.002 && sphere * bodyReveal < 1.0)) {
+  if (u_field > 0.0 || formation > 0.0 || (rippleWake + rippleCrest > 0.002 && sphere * bodyReveal < 1.0)) {
     float particleCell = 2.9 * max(u_pixel_ratio, 1.0);
     vec2 cell = floor(gl_FragCoord.xy / particleCell);
     vec2 localCell = fract(gl_FragCoord.xy / particleCell) - 0.5;
-    vec2 jitter = vec2(
-      interleavedNoise(cell + vec2(11.0, 37.0)),
-      interleavedNoise(cell + vec2(79.0, 19.0))
-    ) - 0.5;
-    jitter *= 0.39;
+    vec2 jitter = particleJitter(cell);
     float dotDistance = length(localCell - jitter);
     float fineDot = 1.0 - smoothstep(mix(0.105, 0.17, lightSurface), mix(0.185, 0.27, lightSurface), dotDistance);
-    float particleSeed = interleavedNoise(cell + vec2(31.0, 53.0));
+    float particleSeed = particleSeedAt(cell);
     vec2 orbPoint = point / max(SPHERE_RADIUS, 0.001);
-    float orbRadius = length(orbPoint);
-    float orbTheta = atan(orbPoint.y, orbPoint.x);
-    float openness = saturate(spread * (1.0 - gather));
-    float squeeze = 1.0 - smoothstep(0.0, 1.0, 1.0 - openness) * 0.965;
-    float shellRadius = 1.025;
-    float sourceRadius = shellRadius + (orbRadius - shellRadius) / squeeze;
-    float sourceValid = step(0.0, sourceRadius);
-    float sourceReach = max(sourceRadius, 0.0);
-    float swirl = (1.0 - squeeze) * 1.35 / (0.7 + sourceReach);
-    float sourceTheta = orbTheta - swirl;
-    vec2 source = vec2(cos(sourceTheta), sin(sourceTheta)) * sourceReach;
-    float compression = min(3.2, sourceReach / max(orbRadius, 0.02) / squeeze);
-    float inkScale = mix(1.0, SPHERE_RADIUS / 0.235, smoothstep(0.0, 1.0, openness));
-    vec2 inkBody = source * inkScale;
-    float inkCoverage = 0.0;
-    if (sourceValid > 0.0 && length(vec2(inkBody.x / 1.7, inkBody.y)) < 2.0 + 0.5 * 0.8) {
-      float inkSpin = u_time * 0.012;
-      vec2 inkPoint = mat2(cos(inkSpin), sin(inkSpin), -sin(inkSpin), cos(inkSpin)) * inkBody * 1.25;
-      vec2 inkWarpA = vec2(
-        fbm(inkPoint * 0.75 + vec2(0.0, u_time * 0.02)),
-        fbm(inkPoint * 0.75 + vec2(5.2, -u_time * 0.017))
-      ) - 0.5;
-      vec2 inkWarpB = vec2(
-        fbm(inkPoint * 1.6 + inkWarpA * 2.0 + vec2(1.7, u_time * 0.03)),
-        fbm(inkPoint * 1.6 + inkWarpA * 2.0 + vec2(8.3, -u_time * 0.025))
-      ) - 0.5;
-      vec2 inkFlow = inkPoint + inkWarpA * 1.6 + inkWarpB * 0.9;
-      float inkLobes = fbm(inkFlow * 0.95 + 3.1);
-      float inkRidge = 1.0 - saturate(abs(fbm(inkFlow * 2.1 + 7.7) - 0.48) * 9.0);
-      float inkTendril = pow(inkRidge, 3.0) * smoothstep(0.3, 0.5, inkLobes);
-      float inkEdge = length(vec2(inkBody.x / 1.7, inkBody.y)) + (fbm(inkBody * 1.1 + 11.0) - 0.5) * 0.8;
-      float inkEnvelope = 1.0 - smoothstep(1.0, 2.0, inkEdge);
-      float inkHollow = mix(0.5, 1.0, smoothstep(0.1, 1.15, sourceReach));
-      float inkDensity = inkEnvelope * inkHollow * (smoothstep(0.46, 0.8, inkLobes) * 0.42 + inkTendril * 0.9);
-      inkCoverage = saturate(inkDensity * compression * 1.25) * sourceValid;
-    }
+    float sourceReach = length(orbPoint);
+    float inkCoverage = inkAt(orbPoint * (SPHERE_RADIUS / 0.235), sourceReach, 1.0);
     vec2 edgeDistance = (u_resolution * 0.5 - abs(gl_FragCoord.xy - u_resolution * 0.5)) / shortestSide;
     float edgeFade = smoothstep(0.012, 0.09, min(edgeDistance.x, edgeDistance.y));
     vec2 canvasEdgeDistance = (u_resolution * 0.5 - abs(gl_FragCoord.xy - u_resolution * 0.5)) / shortestSide;
@@ -353,9 +277,9 @@ void main() {
     float formationEdge = exp(-abs(formedCoverage - particleSeed) / 0.045) * step(0.02, formation);
     float particleDensity = smoothstep(particleSeed - 0.06, particleSeed + 0.06, formedCoverage);
     float particleEnvelope = mix(0.45, 0.85, formedCoverage) * max(edgeFade, formation);
-    float particleSpark = fineDot * particleDensity * particleEnvelope * max(dustPresence, formation);
-    particleLuminance = mix(0.23, 0.76, particleSeed) * particleSpark * mix(1.0, mix(0.525, 1.75, lightSurface), spread)
-      * mix(1.0, mix(0.85, 0.4, lightSurface), u_quiet_field * saturate(spread))
+    float particleSpark = fineDot * particleDensity * particleEnvelope * max(u_field, formation);
+    particleLuminance = mix(0.23, 0.76, particleSeed) * particleSpark * mix(1.0, mix(0.525, 1.75, lightSurface), u_field)
+      * mix(1.0, mix(0.85, 0.4, lightSurface), u_quiet_field * u_field)
       * (1.0 + formation * mix(2.4, 0.35, lightSurface) + formationEdge * 0.9);
 
     if (rippleWake + rippleCrest > 0.002 && sphere * bodyReveal < 1.0) {
@@ -371,7 +295,7 @@ void main() {
       float glyphDot = 1.0 - smoothstep(0.26, 0.44, length(fract(glyphLocal) - 0.5));
       glyphAlpha = lit * glyphDot * glyphOn * (1.0 - sphere * bodyReveal) * canvasEdgeFade * saturate(0.2 + rippleWake * 0.32 + rippleCrest * 0.62);
     }
-    particleLuminance *= 1.0 + rippleCrest * saturate(spread) * 0.8;
+    particleLuminance *= 1.0 + rippleCrest * u_field * 0.8;
   }
 
   vec3 revealedColor = u_background;
@@ -384,7 +308,7 @@ void main() {
 }
 `;
 
-export function VoiceOrbScene({ activity, ambient = false, animated = true, sceneSurface, formationSurface, onDispersed, phase, quietField = false, rippleSurface, sizeProbe, sphere = 0.235 }: Props) {
+export function VoiceOrbScene({ activity, ambient = false, animated = true, orb = "digits", sceneSurface, formationSurface, onDispersed, phase, quietField = false, rippleSurface, sizeProbe, sphere = 0.235 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onDispersedRef = useRef(onDispersed);
   onDispersedRef.current = onDispersed;
@@ -396,12 +320,12 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, scen
   sceneSurfaceRef.current = sceneSurface;
   const formationSurfaceRef = useRef(formationSurface);
   formationSurfaceRef.current = formationSurface;
-  const frameRef = useRef<OrbFrame>({ activity, ambient, phase, quietField, sphere });
+  const frameRef = useRef<OrbFrame>({ activity, ambient, orb, phase, quietField, sphere });
   const requestRenderRef = useRef<(() => void) | null>(null);
   const [failure, setFailure] = useState("");
   const reducedMotion = useShouldReduceMotion();
   const staticScene = reducedMotion || !animated;
-  frameRef.current = { activity, ambient, phase, quietField, sphere };
+  frameRef.current = { activity, ambient, orb, phase, quietField, sphere };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -427,14 +351,20 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, scen
     let surfaceVisible = surfaceIsVisible();
     let previousTime = performance.now();
     let lastRenderTime = 0;
-    let revealElapsed = frameRef.current.ambient ? 0 : REVEAL_SPAN;
-    let smoothAmbient = 1;
+    let revealElapsed = frameRef.current.ambient ? 0 : FORMATION_SPAN;
     let smoothSpeaking = 0;
     let smoothVoice = 0;
     let smoothThinking = 0;
     let smoothListening = 0;
     let smoothNumerals = 0;
     let thoughtTime = staticScene ? 3.7 : 0;
+    let spinTime = 0;
+    let settledFor = 0;
+    let unwinding = false;
+    let unwindFrom = 0;
+    let unwindTo = 0;
+    let unwindStart = 0;
+    let seamTime = staticScene ? 3.7 : 0;
     let speechTime = staticScene ? 3.7 : 0;
     let renderPixelRatio = 1;
     let measuredSphere = 0;
@@ -451,6 +381,8 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, scen
     let nextForm = 0;
     let activeUntil = 0;
     let background = readBackgroundColor(canvas);
+    let dust: WaveDust;
+    let glass: OrbGlass;
     let numerals: OrbNumerals;
     let program: WebGLProgram;
     let vertexArray: WebGLVertexArrayObject;
@@ -465,6 +397,8 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, scen
       vertexArray = createdVertexArray;
       uniforms = readUniforms(gl, program);
       numerals = createOrbNumerals(gl, createProgram);
+      glass = createOrbGlass(gl, createProgram);
+      dust = createWaveDust(gl, createProgram);
     } catch (error) {
       setFailure(error instanceof Error && error.message ? error.message : "The voice scene could not start");
       return;
@@ -519,23 +453,42 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, scen
       previousTime = now;
       lastRenderTime = now;
       const frame = frameRef.current;
-      const ambientTarget = frame.ambient && revealElapsed >= AMBIENT_GATE ? 0 : 1;
-      smoothAmbient = approach(smoothAmbient, ambientTarget, elapsed, ambientTarget ? 2.8 : 8);
+      const classic = frame.orb === "classic";
       if (!staticScene) {
         revealElapsed = frame.ambient
-          ? Math.max(0, revealElapsed - elapsed * REVEAL_DECAY)
-          : Math.min(REVEAL_SPAN, revealElapsed + elapsed);
+          ? Math.max(0, revealElapsed - elapsed * FORMATION_DECAY)
+          : Math.min(FORMATION_SPAN, revealElapsed + elapsed * FORMATION_PACE);
       }
       const seconds = staticScene ? 3.7 : now / 1000;
       const next = resolveActivity(frame.activity, frame.phase, seconds);
-      smoothThinking = approach(smoothThinking, next.thinking, elapsed, next.thinking > smoothThinking ? 6 : 1.5);
+      const thinkingTarget = Math.max(next.thinking, next.listening);
+      smoothThinking = approach(smoothThinking, thinkingTarget, elapsed, thinkingTarget > smoothThinking ? 6 : 1.5);
       smoothSpeaking = approach(smoothSpeaking, next.speaking, elapsed, next.speaking > smoothSpeaking ? 3.2 : 1.1);
       smoothVoice = approach(smoothVoice, next.voice, elapsed, next.voice > smoothVoice ? 14 : 5);
       smoothListening = approach(smoothListening, next.listening, elapsed, next.listening > smoothListening ? 10 : 4);
       const numeralsTarget = smoothStep(0.08, 0.42, next.thinking);
       smoothNumerals = staticScene ? numeralsTarget : approach(smoothNumerals, numeralsTarget, elapsed, numeralsTarget > smoothNumerals ? 2.4 : 1.3);
       if (!staticScene) {
-        thoughtTime += elapsed * (0.1 + smoothNumerals * 1.25);
+        thoughtTime += elapsed * smoothThinking * 1.8;
+        if (!frame.ambient) {
+          unwinding = false;
+          spinTime += elapsed * smoothStep(0.2, 1.9, revealElapsed) * (ORB_SPIN + 1.5 * FORMATION_PACE * (1 - smoothStep(1.9, 4, revealElapsed + settledFor)));
+          settledFor = revealElapsed >= FORMATION_SPAN ? settledFor + elapsed * FORMATION_PACE : 0;
+        } else if (revealElapsed > 0) {
+          if (!unwinding) {
+            unwinding = true;
+            unwindFrom = spinTime % (Math.PI * 2);
+            unwindTo = unwindFrom > Math.PI * 2 - 1.4 ? Math.PI * 4 : Math.PI * 2;
+            unwindStart = Math.max(revealElapsed, 0.8);
+          }
+          const turned = clampUnit((unwindStart - revealElapsed) / Math.max(0.001, unwindStart - 0.5));
+          spinTime = unwindFrom + (unwindTo - unwindFrom) * (turned * turned * (3 - 2 * turned));
+        } else {
+          unwinding = false;
+          settledFor = 0;
+          spinTime = 0;
+        }
+        seamTime += elapsed * (0.1 + smoothNumerals * 1.25);
         speechTime += elapsed * smoothSpeaking * (0.55 + smoothVoice * 0.8) * 1.35;
       }
       voiceSampleAge += elapsed;
@@ -549,11 +502,9 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, scen
       }
       const settledAmbient = frame.ambient
         && revealElapsed === 0
-        && smoothAmbient < 0.002
         && smoothSpeaking < 0.002
         && smoothThinking < 0.002;
       if (settledAmbient) {
-        smoothAmbient = 0;
         smoothSpeaking = 0;
         smoothVoice = 0;
         smoothThinking = 0;
@@ -574,16 +525,47 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, scen
       gl.uniform2fv(uniforms.orbCenter, orbCenter);
       gl.uniform1f(uniforms.pixelRatio, renderPixelRatio);
       gl.uniform1f(uniforms.time, seconds);
+      gl.uniform1f(uniforms.field, revealElapsed > 0 ? 0 : 1);
       gl.uniform1f(uniforms.error, frame.phase === "error" ? 1 : 0);
-      gl.uniform1f(uniforms.ambient, staticScene ? (frame.ambient ? 1 : 0) : smoothAmbient);
       gl.uniform1f(uniforms.sphere, measuredSphere > 0 ? measuredSphere : frame.sphere);
       const reveal = staticScene ? (frame.ambient ? 0 : 1) : smoothStep(0, REVEAL_RISE, revealElapsed);
-      const gather = smoothStep(0, 0.85, reveal);
       gl.uniform1f(uniforms.reveal, reveal);
       gl.uniform1f(uniforms.departing, frame.ambient ? 1 : 0);
       gl.uniform1f(uniforms.quietField, frame.quietField ? 1 : 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      numerals.draw({
+      const radius = (measuredSphere > 0 ? measuredSphere : frame.sphere) * Math.min(scene[2], scene[3]);
+      if (!staticScene && revealElapsed > 0 && revealElapsed < FORMATION_SPAN) dust.draw({
+        background,
+        centerX: orbCenter[0],
+        centerY: orbCenter[1],
+        elapsed: revealElapsed,
+        height: canvas.height,
+        pixelRatio: renderPixelRatio,
+        quietField: frame.quietField ? 1 : 0,
+        radius,
+        seconds,
+        shortestSide: Math.min(scene[2], scene[3]),
+        spin: spinTime,
+        width: canvas.width,
+      });
+      const gather = staticScene ? reveal : smoothStep(2.1, 3, revealElapsed);
+      if (classic) glass.draw({
+        background,
+        centerX: orbCenter[0],
+        centerY: orbCenter[1],
+        error: frame.phase === "error" ? 1 : 0,
+        flow: seconds * 0.5 + thoughtTime * 0.9 + speechTime * 0.5,
+        gather,
+        height: canvas.height,
+        listening: smoothListening,
+        radius,
+        speaking: smoothSpeaking,
+        spin: spinTime,
+        thinking: smoothThinking,
+        voice: voiceTrail,
+        width: canvas.width,
+      });
+      else numerals.draw({
         background,
         centerX: orbCenter[0],
         centerY: orbCenter[1],
@@ -591,14 +573,13 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, scen
         height: canvas.height,
         listening: smoothListening,
         numerals: smoothNumerals,
-        radius: (measuredSphere > 0 ? measuredSphere : frame.sphere) * Math.min(scene[2], scene[3]),
-        openness: frame.ambient ? smoothAmbient * (1 - gather) : smoothAmbient * (1 - gather) * (1 - gather),
-        presence: frame.ambient ? smoothStep(0.0, 0.2, reveal) : smoothStep(0.04, 0.4, reveal),
-        seam: thoughtTime - 0.42 * Math.sin(thoughtTime),
+        radius,
+        seam: seamTime - 0.42 * Math.sin(seamTime),
         seconds,
-        settle: frame.ambient ? smoothStep(0.4, 0.97, reveal) : smoothStep(0.5, 1, reveal),
+        gather,
         speaking: smoothSpeaking,
         speechTime,
+        spin: spinTime,
         voice: voiceTrail,
         width: canvas.width,
       });
@@ -753,13 +734,15 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, scen
       window.cancelAnimationFrame(animationFrame);
       gl.deleteVertexArray(vertexArray);
       numerals.dispose();
+      glass.dispose();
+      dust.dispose();
       gl.deleteProgram(program);
     };
-  }, [failure, staticScene]);
+  }, [failure, orb, staticScene]);
 
   useEffect(() => {
     requestRenderRef.current?.();
-  }, [activity, ambient, phase, quietField, sphere]);
+  }, [activity, ambient, orb, phase, quietField, sphere]);
 
   useEffect(() => {
     if (ambient && failure) onDispersedRef.current?.();
@@ -806,10 +789,10 @@ function compileShader(gl: WebGL2RenderingContext, kind: number, source: string)
 
 function readUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): ShaderUniforms {
   return {
-    ambient: requiredUniform(gl, program, "u_ambient"),
     background: requiredUniform(gl, program, "u_background"),
     departing: requiredUniform(gl, program, "u_departing"),
     quietField: requiredUniform(gl, program, "u_quiet_field"),
+    field: requiredUniform(gl, program, "u_field"),
     error: requiredUniform(gl, program, "u_error"),
     formTiming: requiredUniform(gl, program, "u_form_timing"),
     forms: requiredUniform(gl, program, "u_forms"),

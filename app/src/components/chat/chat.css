@@ -1806,10 +1806,6 @@ mark.octopus-thread-find-active {
   }
 }
 
-.composer-surface-chrome[data-dictation-active="true"] .composer-attachments-default:empty {
-  padding-block: 0;
-}
-
 .composer-editor-shell {
   interpolate-size: allow-keywords;
   transition: height .22s cubic-bezier(.2, 0, 0, 1);

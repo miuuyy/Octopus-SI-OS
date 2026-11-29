@@ -1172,15 +1172,13 @@
   margin-top: 16px;
 }
 
-.welcome-lock-links-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 18px;
-}
-
 .welcome-lock-watcher-link {
-  color: var(--text-soft);
+  position: fixed;
+  right: 0;
+  bottom: 28px;
+  left: 0;
+  width: fit-content;
+  margin-inline: auto;
 }
 
 .welcome-watcher-fields {

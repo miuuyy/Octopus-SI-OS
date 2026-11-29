@@ -6,6 +6,7 @@ import octopusAccentProfile from "./design-system/accent-profile.json";
 export type ThemeMode = "system" | "light" | "dark";
 export type AccentSource = "codex" | "custom";
 export type MotionMode = "system" | "reduce" | "full";
+export type VoiceOrb = "digits" | "classic";
 export type Density = "compact" | "default" | "comfortable";
 export type ChatTextSize = "small" | "default" | "large";
 export type CornerSoftness = "sharp" | "default" | "round";
@@ -159,6 +160,7 @@ export type AppearanceSettings = {
   chatTextSize: ChatTextSize;
   cornerSoftness: CornerSoftness;
   octopuses: boolean;
+  voiceOrb: VoiceOrb;
 };
 
 const STORAGE_KEY = "octopus.appearance.v3";
@@ -199,6 +201,7 @@ export const defaultAppearance: AppearanceSettings = {
   chatTextSize: "default",
   cornerSoftness: "default",
   octopuses: false,
+  voiceOrb: "digits",
 };
 
 const densityScale: Record<Density, number> = { compact: 0.84, default: 1, comfortable: 1.16 };
@@ -289,6 +292,7 @@ function load(): AppearanceSettings {
       density: choice(parsed.density, ["compact", "default", "comfortable"], defaultAppearance.density),
       chatTextSize: choice(parsed.chatTextSize, ["small", "default", "large"], defaultAppearance.chatTextSize),
       cornerSoftness: choice(parsed.cornerSoftness, ["sharp", "default", "round"], defaultAppearance.cornerSoftness),
+      voiceOrb: choice(parsed.voiceOrb, ["digits", "classic"], defaultAppearance.voiceOrb),
       octopuses: booleanValue(parsed.octopuses, defaultAppearance.octopuses),
     };
   } catch {
@@ -1239,6 +1243,7 @@ function normalize(value: AppearanceSettings): AppearanceSettings {
     density: choice(value.density, ["compact", "default", "comfortable"], defaultAppearance.density),
     chatTextSize: choice(value.chatTextSize, ["small", "default", "large"], defaultAppearance.chatTextSize),
     cornerSoftness: choice(value.cornerSoftness, ["sharp", "default", "round"], defaultAppearance.cornerSoftness),
+    voiceOrb: choice(value.voiceOrb, ["digits", "classic"], defaultAppearance.voiceOrb),
     octopuses: booleanValue(value.octopuses, defaultAppearance.octopuses),
   };
 }

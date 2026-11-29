@@ -18,6 +18,7 @@ import {
   type DiffMarkerStyle,
   type MotionMode,
   type ThemeMode,
+  type VoiceOrb,
 } from "../../appearance";
 import {
   OcButton,
@@ -282,6 +283,21 @@ export function AppearanceSection() {
             )}
             description="Reduce animations or match your system"
             label="Reduce motion"
+          />
+          <PreferenceRow
+            control={(
+              <PreferenceSegmented<VoiceOrb>
+                label="Voice orb"
+                onChange={(voiceOrb) => setAppearance({ voiceOrb })}
+                options={[
+                  { value: "digits", label: "Digits" },
+                  { value: "classic", label: "Classic" },
+                ]}
+                value={appearance.voiceOrb}
+              />
+            )}
+            description="The orb Home shows during a voice call"
+            label="Voice orb"
           />
           <PreferenceRow
             control={(

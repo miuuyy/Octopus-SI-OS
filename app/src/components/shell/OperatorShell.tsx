@@ -382,6 +382,12 @@ export function OperatorShell({
     )),
     [chatWorkspace.runs, clientPreferences.showInternalRuns],
   );
+  const listedTaskChatRuns = useMemo(
+    () => taskChatRuns.filter((run) => (
+      !run.triggerInterfaceId || run.lastMovementSeq > 0 || run.runId === chatWorkspace.activeRunId
+    )),
+    [chatWorkspace.activeRunId, taskChatRuns],
+  );
   useEffect(() => {
     if (agentProjectWorkspace.phase === "initial-loading" || agentProjectWorkspace.phase === "failed") return;
     if (projectFilterEeId && !agentProjectWorkspace.projects.some((project) => project.id === projectFilterEeId)) {
@@ -2659,7 +2665,7 @@ export function OperatorShell({
         navigationSection={activeNavigationSection}
         activeSurfaceId={primarySurfaceTarget.surfaceId}
         activeChatRunId={primarySurfaceTarget.runId}
-        chatRuns={taskChatRuns}
+        chatRuns={listedTaskChatRuns}
         chatRunsPhase={chatWorkspace.runsPhase}
         chatRunListError={chatWorkspace.runListError}
         onRetryChatRuns={chatWorkspace.refreshRuns}
@@ -2825,7 +2831,7 @@ export function OperatorShell({
           <CommandMenu
             accessProfile={accessProfile}
             activeSurfaceId={activeClientSurfaceIdentity.surfaceId || activeSurface.id}
-            chatRuns={taskChatRuns}
+            chatRuns={listedTaskChatRuns}
             onClose={() => setCommandMenuOpen(false)}
             onOpenRun={openChat}
             onSelectSurface={openPrimarySurface}

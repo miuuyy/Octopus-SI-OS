@@ -233,7 +233,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
   callActiveRef.current = callActive;
   const callState = voicePresentation(session.phase);
   const [callSceneReady, setCallSceneReady] = useState(callActive);
-  const { octopuses: oceanScene } = useAppearance();
+  const { octopuses: oceanScene, voiceOrb } = useAppearance();
   const replyHidden = callActive || callSceneReady;
   const voiceStartDisabledReason = !homeRunId
     ? "Home is not available yet."
@@ -499,7 +499,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
   return (
     <section className={`voice-view is-${session.phase} is-${viewMode} has-home-composer`} ref={viewRef}>
       <div aria-hidden="true" className="voice-home-scene">
-        <VoiceOrbScene activity={orbActivity} ambient={!callActive || !callSceneReady} onDispersed={() => { if (!callActiveRef.current) setCallSceneReady(false); }} phase={callSceneReady ? session.phase : "idle"} quietField={oceanScene} sceneSurface={stageMainRef} formationSurface={viewRef} rippleSurface={viewRef} sizeProbe={orbProbeRef} />
+        <VoiceOrbScene orb={voiceOrb} activity={orbActivity} ambient={!callActive || !callSceneReady} onDispersed={() => { if (!callActiveRef.current) setCallSceneReady(false); }} phase={callSceneReady ? session.phase : "idle"} quietField={oceanScene} sceneSurface={stageMainRef} formationSurface={viewRef} rippleSurface={viewRef} sizeProbe={orbProbeRef} />
         {oceanScene ? <OctopusOceanScene activity={orbActivity} calling={callActive} orbProbe={orbProbeRef} rippleSurface={viewRef} /> : null}
       </div>
       <header className="voice-session-heading" data-ocean-obstacle="" data-voice-placement-obstacle="">

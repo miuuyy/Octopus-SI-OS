@@ -138,11 +138,20 @@ nearest edge and dissolve, while the waves gather into the call orb exactly as
 they do without octopuses. When the call ends and the orb returns to the waves,
 the octopuses swim back in from open edges one after another.
 
-The call orb is a sphere of plain marks without glow or fill, drawn in the
-background's contrasting ink. At rest the marks are points; while Octopus thinks
-they become digits and a wave of brighter ones sweeps around the sphere; while it
-speaks rows of points grow from the surface, carrying the voice outward from the
-front of the sphere; while it listens they ripple with the operator's voice.
+**Settings → Appearance → Voice orb** chooses between **Classic** and
+**Digits**. Both turn one way at a steady pace. When a call starts, the Home
+waves bow and turn in depth until they close into the sphere; when it ends, the
+sphere opens back into the waves.
+
+- Classic is a glass sphere with a twisted veil of silk inside, white on dark
+  themes and blue on light ones. Thinking stirs the folds; speech runs through
+  them as light from the center outward.
+- Digits is a sphere of plain marks without glow or fill, white on dark themes
+  and blue on light ones. At rest the marks are points; while Octopus thinks they
+  become digits and a wave of brighter ones sweeps around the sphere; while it
+  speaks rows of points grow from the surface, carrying the voice outward from
+  the front of the sphere; while it listens they ripple with the operator's
+  voice.
 
 Audio exchanged through runtime interfaces remains part of the artifact contract:
 microphone or speech interfaces produce audio or transcript artifacts; receiving interfaces decide how to
@@ -206,7 +215,8 @@ edited file retains the normal Save, Discard, or Cancel choice for that draft.
 
 Task environment panels can expose files, a terminal, changes, a browser,
 desktop, or connection details. The available panels come from the task's
-actual environment. **Triggers** and **Archived** are views within Tasks.
+actual environment. **Triggers** and **Archived** are views within Tasks. A task
+prepared for a scheduled trigger joins the task list when the trigger first fires.
 Triggers are presented by the client over declared runtime interfaces: a time,
 an interval, or a quiet period in your work, each waking the tasks bound to it. A
 connected application that receives events, such as Email, Telegram or Slack,
@@ -400,7 +410,7 @@ each with its own switch and a count kept on this device:
 - **Gesture feedback** briefly shows which command a swipe or fist ran.
 - **Shortcut coach** shows a command's keyboard shortcut after you have opened
   it from the command menu three times.
-- **Home stays open**, in the Lab profile, keeps Home on the left and opens
+- **Home stays open** keeps Home on the left and opens
   everything else as a tab on the right. The Tasks word holds the whole task
   list in place of the sidebar, and the bar has no Home, Back or Forward.
 

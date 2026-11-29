@@ -32,7 +32,6 @@ export const clientExperiments: readonly ClientExperiment[] = [
     title: "Home stays open",
     description: "Home keeps the left side and everything else opens as a tab on the right.",
     question: "Does the client work without leaving Home?",
-    profile: "lab",
     signalLabel: "places opened",
   },
 ];

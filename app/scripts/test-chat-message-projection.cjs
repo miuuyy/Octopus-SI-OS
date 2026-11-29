@@ -106,6 +106,8 @@ test('trigger history groups delivery edges and uses the same task title as All 
   const title = () => store.operatorChatTitle(projection, entry, new Map(), protocol);
   const read = (rows = edges) => store.scheduledInterfaceEvidence(projection, 'trigger', { schedule: {} }, rows);
   assert.equal(await title(), 'Trigger');
+  const unfired = { ...entry, runId: 'waiting', activity: [], record: { checkpoints: [{ interface: 'trigger', status: 'projected' }] } };
+  assert.equal(await store.operatorChatTitle(projection, unfired, new Map(), protocol), 'Trigger');
   assert.deepEqual((await read()).deliveries.map(row => [row.run_id, row.chat_interface_id, row.title]), [['task', 'chat', 'Trigger']]);
   assert.equal((await read([...edges, edge(4, 'other', 'InterfaceArrival'), edge(5, 'other', 'InterfaceOutbound')])).deliveries.length, 2);
   assert.equal((await read([...edges, edge(6, 'task', 'InterfaceArrival', 'second')])).deliveries.length, 2);

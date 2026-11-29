@@ -14,6 +14,7 @@ export type ChatRun = {
   titleGenerationNeeded?: boolean;
   chatInterfaceId: string;
   inputInterfaceIds?: string[];
+  triggerInterfaceId?: string;
   clientSurfaceRole: "home" | "task";
   writable: boolean;
   archived: boolean;
@@ -319,6 +320,7 @@ type RawChatRunRow = {
   title_generation_needed?: unknown;
   chat_interface_id?: unknown;
   input_interface_ids?: unknown;
+  trigger_interface_id?: unknown;
   client_surface_role?: unknown;
   writable?: unknown;
   archived?: unknown;
@@ -418,6 +420,7 @@ export function projectChatRuns(response: { chats?: RawChatRunRow[] }): ChatRun[
       titleGenerationNeeded: row.title_generation_needed === true,
       chatInterfaceId: asString(row.chat_interface_id),
       inputInterfaceIds: Array.isArray(row.input_interface_ids) ? row.input_interface_ids.map(asString).filter(Boolean) : [],
+      triggerInterfaceId: asString(row.trigger_interface_id),
       clientSurfaceRole: row.client_surface_role === "home" ? ("home" as const) : ("task" as const),
       writable: row.writable === true,
       archived: row.archived === true,

@@ -26,6 +26,19 @@ function operatorChatListProjection(store) {
     return promise;
   }
 
+  function scheduledInterface(projection, interfaceId) {
+    const descriptor = projection.descriptorIndexes?.interface?.get(interfaceId);
+    return arrayValue(arrayValue(descriptor?.activation_sidecars)[0]?.activations)
+      .some((row) => activationDriverRef(row) === "cron_life");
+  }
+
+  function pinnedScheduledInterface(projection, entry) {
+    return arrayValue(entry.record?.checkpoints)
+      .filter((checkpoint) => checkpoint.status === "projected")
+      .map((checkpoint) => stringValue(checkpoint.interface))
+      .find((interfaceId) => interfaceId && scheduledInterface(projection, interfaceId)) ?? "";
+  }
+
   async function operatorChatTitle(projection, entry, sidecars, protocol, includeInputTitle = true) {
     const authoredTitle = entry.surfaceRole === "task"
       ? stringValue(sidecars.get(entry.chatInterfaceId)?.presentation?.name)
@@ -44,11 +57,10 @@ function operatorChatListProjection(store) {
       for (const movement of entry.activity) {
         if (movement.kind !== "InterfaceArrival" || !store.artifactLabelMatches(ledgerArtifactLabel(movement), "cron.current_time", true)) continue;
         const interfaceId = movementBoundaryInterface(movement, "from");
-        const descriptor = projection.descriptorIndexes?.interface?.get(interfaceId);
-        const activation = arrayValue(arrayValue(descriptor?.activation_sidecars)[0]?.activations)
-          .find((row) => activationDriverRef(row) === "cron_life");
-        if (activation) return scheduledInterfaceDisplayName(interfaceId);
+        if (scheduledInterface(projection, interfaceId)) return scheduledInterfaceDisplayName(interfaceId);
       }
+      const pinned = pinnedScheduledInterface(projection, entry);
+      if (pinned) return scheduledInterfaceDisplayName(pinned);
     }
     return entry.runId;
   }
@@ -117,6 +129,7 @@ function operatorChatListProjection(store) {
         client_surface_role: entry.surfaceRole,
         writable: entry.writable && !archived,
         archived,
+        trigger_interface_id: entry.surfaceRole === "task" ? pinnedScheduledInterface(projection, entry) : "",
         os_root_ee_id: entry.osRootEeId,
         voice_context: projectHomeVoiceContext(record, octopusOsInterfaceSidecars(projection).get(chatInterfaceId), chatState, voiceRunsById),
         turn_open: archived ? false : turn.open,

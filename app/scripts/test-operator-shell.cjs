@@ -270,6 +270,7 @@ async function mount(host, { accessProfile = "live", clientWindow = {}, seed, ke
   root?.unmount();
   host.home = home ?? (keepStorage ? currentHost?.home : undefined) ?? `/home/${Math.random().toString(16).slice(2)}`;
   if (!keepStorage) { window.localStorage.clear(); window.sessionStorage.clear(); }
+  window.localStorage.setItem("octopus.client-experiments.v1:live", JSON.stringify({ disabled: ["home_desktop"], signals: {}, menuCommandUses: {} }));
   currentHost = host;
   host.windowId = clientWindow.windowId ?? "main";
   host.windowScope = clientWindow.scope ?? "main";

@@ -191,32 +191,32 @@ export function PasswordGate({ mode, onDone, onLaunchingChange }: Props) {
         </div>
       ) : null}
 
-      <div className="welcome-lock-forgot-wrap">
-        <div className="welcome-lock-links-row">
+      {!isSet ? (
+        <div className="welcome-lock-forgot-wrap">
           <button className="welcome-lock-forgot" type="button" onClick={() => setForgotOpen((o) => !o)}>
             Forgot password?
           </button>
-          {canWatch ? (
-            <button
-              className="welcome-lock-forgot welcome-lock-watcher-link"
-              disabled={busy || launching}
-              onClick={() => {
-                setForgotOpen(false);
-                setView("add-watcher");
-              }}
-              type="button"
-            >
-              {watchProfiles.length > 0 ? "Add another watcher" : "Want to add a watcher profile?"}
-            </button>
+          {forgotOpen ? (
+            <p className="welcome-lock-forgot-info">
+              The password lives only on this device and can't be recovered here. Reset the host credential file to
+              configure a new one; this screen has no recovery bypass.
+            </p>
           ) : null}
         </div>
-        {forgotOpen ? (
-          <p className="welcome-lock-forgot-info">
-            The password lives only on this device and can't be recovered here. Reset the host credential file to
-            configure a new one; this screen has no recovery bypass.
-          </p>
-        ) : null}
-      </div>
+      ) : null}
+      {canWatch ? (
+        <button
+          className="welcome-lock-forgot welcome-lock-watcher-link"
+          disabled={busy || launching}
+          onClick={() => {
+            setForgotOpen(false);
+            setView("add-watcher");
+          }}
+          type="button"
+        >
+          {watchProfiles.length > 0 ? "Add another watcher" : "Watch a remote Octopus"}
+        </button>
+      ) : null}
     </div>
   );
 }
