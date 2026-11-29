@@ -1,13 +1,14 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { OctopusClientAccessProfile } from "./electron";
 
-export type ClientExperimentId = "gesture_feedback" | "shortcut_coach";
+export type ClientExperimentId = "gesture_feedback" | "shortcut_coach" | "home_desktop";
 
 export type ClientExperiment = Readonly<{
   id: ClientExperimentId;
   title: string;
   description: string;
   question: string;
+  profile?: OctopusClientAccessProfile;
   signalLabel: string;
 }>;
 
@@ -26,7 +27,19 @@ export const clientExperiments: readonly ClientExperiment[] = [
     question: "Do menu commands move to the keyboard after one quiet hint?",
     signalLabel: "hints shown",
   },
+  {
+    id: "home_desktop",
+    title: "Home stays open",
+    description: "Home keeps the left side and everything else opens as a tab on the right.",
+    question: "Does the client work without leaving Home?",
+    profile: "lab",
+    signalLabel: "places opened",
+  },
 ];
+
+export function clientExperimentsFor(profile: OctopusClientAccessProfile): readonly ClientExperiment[] {
+  return clientExperiments.filter((experiment) => !experiment.profile || experiment.profile === profile);
+}
 
 export type ClientExperimentState = Readonly<{
   disabled: readonly ClientExperimentId[];
@@ -59,11 +72,12 @@ export function useClientExperimentState(profile: OctopusClientAccessProfile): C
 }
 
 export function useClientExperiment(profile: OctopusClientAccessProfile, id: ClientExperimentId): boolean {
-  return !useClientExperimentState(profile).disabled.includes(id);
+  const state = useClientExperimentState(profile);
+  return clientExperimentsFor(profile).some((experiment) => experiment.id === id) && !state.disabled.includes(id);
 }
 
 export function clientExperimentEnabled(profile: OctopusClientAccessProfile, id: ClientExperimentId): boolean {
-  return !experimentStore(profile).current.disabled.includes(id);
+  return clientExperimentsFor(profile).some((experiment) => experiment.id === id) && !experimentStore(profile).current.disabled.includes(id);
 }
 
 export function useSetClientExperiment(profile: OctopusClientAccessProfile) {

@@ -7,6 +7,22 @@ import { OcDropdown } from "../../design-system/OcDropdown";
 import { Glyph } from "../IconGlyphs";
 import { ShellTooltip } from "./ShellTooltip";
 
+export function dashboardViews(surfaces: readonly ClientSurfaceDescriptor[], pinnedSurfaceIds: readonly string[]): ClientSurfaceDescriptor[] {
+  const pinned = new Map(pinnedSurfaceIds.map((id, index) => [id, index]));
+  return surfaces.filter((surface) => navigationSectionForSurface(surface) === "dashboard")
+    .sort((left, right) => {
+      const leftFixed = isFixedDashboardSurfaceId(left.id);
+      const rightFixed = isFixedDashboardSurfaceId(right.id);
+      if (leftFixed !== rightFixed) return leftFixed ? -1 : 1;
+      if (!leftFixed) {
+        const pinOrder = (pinned.get(left.id) ?? Infinity) - (pinned.get(right.id) ?? Infinity);
+        if (Number.isFinite(pinOrder) && pinOrder !== 0) return pinOrder;
+        if (pinned.has(left.id) !== pinned.has(right.id)) return pinned.has(left.id) ? -1 : 1;
+      }
+      return left.order - right.order || left.label.localeCompare(right.label);
+    });
+}
+
 export function DashboardViewMenu({ activeSurfaceId, pinnedSurfaceIds, surfaces, onPinnedSurfaceIdsChange, onSelect }: {
   activeSurfaceId: string;
   pinnedSurfaceIds: readonly string[];
@@ -16,21 +32,7 @@ export function DashboardViewMenu({ activeSurfaceId, pinnedSurfaceIds, surfaces,
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const views = useMemo(() => {
-    const pinned = new Map(pinnedSurfaceIds.map((id, index) => [id, index]));
-    return surfaces.filter((surface) => navigationSectionForSurface(surface) === "dashboard")
-      .sort((left, right) => {
-        const leftFixed = isFixedDashboardSurfaceId(left.id);
-        const rightFixed = isFixedDashboardSurfaceId(right.id);
-        if (leftFixed !== rightFixed) return leftFixed ? -1 : 1;
-        if (!leftFixed) {
-          const pinOrder = (pinned.get(left.id) ?? Infinity) - (pinned.get(right.id) ?? Infinity);
-          if (Number.isFinite(pinOrder) && pinOrder !== 0) return pinOrder;
-          if (pinned.has(left.id) !== pinned.has(right.id)) return pinned.has(left.id) ? -1 : 1;
-        }
-        return left.order - right.order || left.label.localeCompare(right.label);
-      });
-  }, [pinnedSurfaceIds, surfaces]);
+  const views = useMemo(() => dashboardViews(surfaces, pinnedSurfaceIds), [pinnedSurfaceIds, surfaces]);
   const activeView = views.find((view) => view.id === activeSurfaceId);
   const pinned = pinnedSurfaceIds.includes(activeSurfaceId);
   const MenuSeparator = OcMenuSeparator ?? (() => (

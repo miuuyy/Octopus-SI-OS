@@ -26,7 +26,7 @@ import type { ClientSurfaceDescriptor } from "../shell/surfaceTypes";
 import { navigationSectionForSurface, type ClientNavigationSection } from "../shell/navigation";
 import { appToast, useAppErrorToast } from "../toasts";
 import { OcButton, OcIconButton, OcDialog, OcDialogFooter, OcDialogHeader, OcMenuItem, OcMenuSectionLabel, OcMenuSeparator, OcMenuSurface, OcSelect, OcTextField } from "../design-system/components";
-import { TasksViewSwitcher } from "./task/TasksViewSwitcher";
+import { TasksViewSwitcher, type TasksView } from "./task/TasksViewSwitcher";
 import { ScheduledSidebar } from "./scheduled/ScheduledSidebar";
 import { Glyph } from "./IconGlyphs";
 import { OctopusAgentRow, OctopusNavItem, OctopusNavSection, OctopusProjectRow, OctopusTaskRow } from "./navigation/OctopusNav";
@@ -88,6 +88,8 @@ type Props = {
   onAgentChatOrderIdsChange: (runIds: string[]) => void;
   onAgentProjectFilterEeIdChange: (projectId: string) => void;
   onSearch: () => void;
+  inMenu: boolean;
+  onDone: () => void;
 };
 
 const PINNED_TASKS_CONTAINER = "shell:pinned-tasks";
@@ -156,15 +158,17 @@ export function Sidebar({
   onAgentChatOrderIdsChange,
   onAgentProjectFilterEeIdChange,
   onSearch,
+  inMenu,
+  onDone,
 }: Props) {
   const inbox = navigationSection === "inbox";
   const viewScope = JSON.stringify([accessProfile, runtimeHost.home, homeRunId]);
-  const [taskView, setTaskView] = useState({ scope: viewScope, archived: false });
+  const [taskView, setTaskView] = useState<{ scope: string; view: TasksView }>({ scope: viewScope, view: activeSurfaceId === "scheduled" ? "scheduled" : "tasks" });
   const activeTaskArchived = chatRuns.find((run) => run.runId === activeChatRunId)?.archived === true;
-  const archivedView = taskView.scope === viewScope && taskView.archived;
-  const scheduledView = !inbox && activeSurfaceId === "scheduled" && !archivedView;
+  const archivedView = taskView.scope === viewScope && taskView.view === "archived";
+  const scheduledView = !inbox && !archivedView && (inMenu ? taskView.scope === viewScope && taskView.view === "scheduled" : activeSurfaceId === "scheduled");
   useEffect(() => {
-    setTaskView({ scope: viewScope, archived: activeTaskArchived });
+    setTaskView((current) => current.scope === viewScope && current.view === "scheduled" ? current : { scope: viewScope, view: activeTaskArchived ? "archived" : "tasks" });
   }, [viewScope, activeChatRunId, activeTaskArchived]);
   useAppErrorToast(surfaceErrors.join("\n"));
 
@@ -172,18 +176,17 @@ export function Sidebar({
     <aside className="octopus-sidebar app-shell-left-panel sidebar-page" data-app-shell-left-panel-appearance="content-surface">
       <nav className="sidebar-foreground-muted flex min-h-0 flex-1 flex-col" aria-label={`${inbox ? "Inbox" : "Tasks"} navigation`} onKeyDown={moveSidebarFocus}>
         {!inbox ? <TasksViewSwitcher
-          value={archivedView ? "archived" : activeSurfaceId === "scheduled" ? "scheduled" : "tasks"}
+          value={archivedView ? "archived" : scheduledView ? "scheduled" : "tasks"}
           onChange={(view) => {
-            setTaskView({ scope: viewScope, archived: view === "archived" });
-            if (view === "archived") return;
+            setTaskView({ scope: viewScope, view });
             if (view === "tasks") onAgentProjectFilterEeIdChange("");
-            onSurfaceChange(view === "scheduled" ? "scheduled" : "chat");
+            if (!inMenu && view !== "archived") onSurfaceChange(view === "scheduled" ? "scheduled" : "chat");
           }}
         /> : null}
         {inbox ? (
           <div className="sidebar-page-heading"><h1>Inbox</h1></div>
         ) : null}
-        {scheduledView ? <ScheduledSidebar onSelectChat={onSelectChat} /> : <div className="octopus-sidebar-scroll sidebar-page-scroll vertical-scroll-fade-mask flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto px-0 pb-row-x" data-activity={inbox}>
+        {scheduledView ? <ScheduledSidebar onNavigate={onDone} onOpenTrigger={() => onSurfaceChange("scheduled")} onSelectChat={onSelectChat} /> : <div className="octopus-sidebar-scroll sidebar-page-scroll vertical-scroll-fade-mask flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto px-0 pb-row-x" data-activity={inbox}>
           {inbox ? activityContent : (
             <TaskNavigation
               accessProfile={accessProfile}

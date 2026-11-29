@@ -16,7 +16,8 @@ import {
   profileStorageKey,
 } from "../../shell/clientWorkspaces";
 import { Sidebar } from "../Sidebar";
-import { NavigationRail, TopSystemTray } from "./NavigationRail";
+import { NavigationMenuBar } from "./NavigationMenuBar";
+import { TopSystemTray } from "./NavigationRail";
 import { DashboardViewMenu } from "./DashboardViewMenu";
 import { WorkspacePaneHeaderActionsProvider } from "./WorkspacePaneHeaderActions";
 import { SurfacePage } from "./SurfacePage";
@@ -92,6 +93,12 @@ type Props = {
   onSidebarOpenChange: (open: boolean) => void;
   sidebarWidth: number;
   surfaces: ClientSurfaceDescriptor[];
+  homeIsDesktop: boolean;
+  tasksInMenu: boolean;
+  onTasksPanelOpenChange: (open: boolean) => void;
+  shownSection: ClientNavigationSection;
+  shownSurfaceId: string;
+  shownRunId: string;
   navigationSection: ClientNavigationSection;
   activeSurfaceId: string;
   activeChatRunId: string;
@@ -167,6 +174,12 @@ export function AppShell({
   onSidebarOpenChange,
   sidebarWidth,
   surfaces,
+  homeIsDesktop,
+  tasksInMenu,
+  onTasksPanelOpenChange,
+  shownSection,
+  shownSurfaceId,
+  shownRunId,
   navigationSection,
   activeSurfaceId,
   activeChatRunId,
@@ -262,7 +275,7 @@ export function AppShell({
   const sidebarToggleRef = useRef<HTMLButtonElement>(null);
   const lastSidebarFocusRef = useRef<HTMLElement | null>(null);
   const overlayActive = interactionDisabled || inboxOpen;
-  const sidebarAvailable = !overlayActive && clientNavigationDestinations.some((destination) => destination.id === navigationSection && destination.sidebar);
+  const sidebarAvailable = !overlayActive && clientNavigationDestinations.some((destination) => destination.id === navigationSection && destination.sidebar && !(tasksInMenu && destination.id === "tasks"));
   const compactSidebar = viewportWidth <= SIDEBAR_AUTO_COLLAPSE_WIDTH;
   const chromeVisible = (!overlayActive && sidebarResizing) || chromeHovered || (compactSidebar && compactSidebarState.scope === paneStateKey && compactSidebarState.open);
   const sidebarOpen = sidebarAvailable && (compactSidebar
@@ -745,7 +758,12 @@ export function AppShell({
   useEffect(() => subscribeClientCommands((command) => {
     if (command !== "toggle_sidebar" || overlayActive) return;
     if (sidebarAvailable) setSidebarOpen(!sidebarOpen);
-  }), [overlayActive, setSidebarOpen, sidebarAvailable, sidebarOpen]);
+    else if (tasksInMenu) {
+      clearHideTimer();
+      revealedAtRef.current = performance.now();
+      setChromeHovered(true);
+    }
+  }), [clearHideTimer, overlayActive, setSidebarOpen, sidebarAvailable, sidebarOpen, tasksInMenu]);
 
   useLayoutEffect(() => {
     setCompactSidebarState({ scope: paneStateKey, open: false });
@@ -778,6 +796,55 @@ export function AppShell({
     "--sidebar-w": `${effectiveSidebarWidth}px`,
   } as MotionStyle;
 
+  const tasksNavigation = (done: () => void) => (
+    <Sidebar
+      accessProfile={accessProfile}
+      surfaces={surfaces}
+      navigationSection={shownSection === "inbox" ? "inbox" : "tasks"}
+      activeSurfaceId={shownSurfaceId}
+      activeChatRunId={shownRunId}
+      chatRuns={chatRuns}
+      chatRunsPhase={chatRunsPhase}
+      chatRunListError={chatRunListError}
+      onRetryChatRuns={onRetryChatRuns}
+      homeRunId={homeRunId}
+      activityContent={activityContent}
+      agentPinnedChatIds={agentPinnedChatIds}
+      agentChatOrderIds={agentChatOrderIds}
+      agentProjectFilterEeId={agentProjectFilterEeId}
+      agentProjectWorkspace={agentProjectWorkspace}
+      agentExecutionContexts={agentExecutionContexts}
+      agentDefinitions={agentDefinitions}
+      agentProviderInterfaces={agentProviderInterfaces}
+      agentModelsLoading={agentModelsLoading}
+      agentModelError={agentModelError}
+      onRefreshAgentModels={onRefreshAgentModels}
+      surfaceErrors={surfaceErrors}
+      runtimeHost={runtimeHost}
+      onSurfaceChange={(surfaceId) => {
+        onSurfaceChange(surfaceId);
+        done();
+      }}
+      onSelectChat={(runId) => {
+        onSelectChat(runId);
+        done();
+      }}
+      onNewChat={(projectId) => {
+        onNewChat(projectId);
+        done();
+      }}
+      onAgentPinnedChatIdsChange={onAgentPinnedChatIdsChange}
+      onAgentChatOrderIdsChange={onAgentChatOrderIdsChange}
+      onAgentProjectFilterEeIdChange={onAgentProjectFilterEeIdChange}
+      inMenu={tasksInMenu}
+      onDone={done}
+      onSearch={() => {
+        onSearch();
+        done();
+      }}
+    />
+  );
+
   return (
     <motion.div
       className={[
@@ -802,10 +869,21 @@ export function AppShell({
         chromeRevealed={chromeVisible}
         contentDisabled={compactSidebar && sidebarOpen}
         dock={(
-          <NavigationRail
-            activeSection={overlayActive ? null : navigationSection}
+          <NavigationMenuBar
+            activeSection={overlayActive ? null : shownSection}
+            activeSurfaceId={shownSurfaceId}
+            contexts={agentExecutionContexts}
+            homeIsDesktop={homeIsDesktop}
+            pinnedViewIds={dashboardPinnedSurfaceIds}
+            onPinnedViewIdsChange={onDashboardPinnedSurfaceIdsChange}
+            homeRunId={homeRunId}
             onNavigate={onNavigationChange}
+            onTasksOpenChange={onTasksPanelOpenChange}
+            onSelectSurface={onSurfaceChange}
+            runs={chatRuns}
             surfaces={surfaces}
+            tasksInMenu={tasksInMenu}
+            tasksNavigation={tasksNavigation}
           />
         )}
         fullScreen={fullScreen}
@@ -832,6 +910,7 @@ export function AppShell({
         primaryPaneBlocked={primaryPaneBlocked}
         onPrimaryActionsHostChange={setPrimaryActionsHost}
         settingsOpen={interactionDisabled}
+        homeIsDesktop={homeIsDesktop}
         canNavigateBack={canNavigateBack}
         canNavigateForward={canNavigateForward}
         sidebarOpen={sidebarOpen}
@@ -840,6 +919,7 @@ export function AppShell({
         secondaryPaneOpen={secondaryPaneOpen}
         surfaceActions={titlebarSurfaceActions}
         surfaceContext={titlebarSurfaceContext}
+        surfaceContextRedundant={clientNavigationDestinations.some((destination) => destination.id === navigationSection && destination.label === titlebarSurfaceContext?.title)}
         surfaceContextAccessory={navigationSection === "dashboard" ? <DashboardViewMenu
           activeSurfaceId={activeSurfaceId}
           pinnedSurfaceIds={dashboardPinnedSurfaceIds}
@@ -873,50 +953,7 @@ export function AppShell({
             <div className="app-shell-sidebar-clip">
               <motion.div className="app-shell-sidebar-content" style={{ x: sidebarSlideX }}>
                 <PanelContent active={sidebarAvailable} mounted={sidebarMotion.mounted}>
-                {sidebarAvailable ? <Sidebar
-                  accessProfile={accessProfile}
-                  surfaces={surfaces}
-                  navigationSection={navigationSection}
-                  activeSurfaceId={activeSurfaceId}
-                  activeChatRunId={activeChatRunId}
-                  chatRuns={chatRuns}
-                  chatRunsPhase={chatRunsPhase}
-                  chatRunListError={chatRunListError}
-                  onRetryChatRuns={onRetryChatRuns}
-                  homeRunId={homeRunId}
-                  activityContent={activityContent}
-                  agentPinnedChatIds={agentPinnedChatIds}
-                  agentChatOrderIds={agentChatOrderIds}
-                  agentProjectFilterEeId={agentProjectFilterEeId}
-                  agentProjectWorkspace={agentProjectWorkspace}
-                  agentExecutionContexts={agentExecutionContexts}
-                  agentDefinitions={agentDefinitions}
-                  agentProviderInterfaces={agentProviderInterfaces}
-                  agentModelsLoading={agentModelsLoading}
-                  agentModelError={agentModelError}
-                  onRefreshAgentModels={onRefreshAgentModels}
-                  surfaceErrors={surfaceErrors}
-                  runtimeHost={runtimeHost}
-                  onSurfaceChange={(surfaceId) => {
-                    onSurfaceChange(surfaceId);
-                    completeCompactNavigation();
-                  }}
-                  onSelectChat={(runId) => {
-                    onSelectChat(runId);
-                    completeCompactNavigation();
-                  }}
-                  onNewChat={(projectId) => {
-                    onNewChat(projectId);
-                    completeCompactNavigation();
-                  }}
-                  onAgentPinnedChatIdsChange={onAgentPinnedChatIdsChange}
-                  onAgentChatOrderIdsChange={onAgentChatOrderIdsChange}
-                  onAgentProjectFilterEeIdChange={onAgentProjectFilterEeIdChange}
-                  onSearch={() => {
-                    onSearch();
-                    completeCompactNavigation();
-                  }}
-                /> : null}
+                {sidebarAvailable ? tasksNavigation(completeCompactNavigation) : null}
                 </PanelContent>
               </motion.div>
             </div>
@@ -1010,7 +1047,7 @@ export function AppShell({
       <TaskActionsController
         runtimeHome={runtimeHost.home}
         accessProfile={accessProfile}
-        activeChatRunId={activeChatRunId}
+        activeChatRunId={shownRunId}
         chatOrderIds={agentChatOrderIds}
         chatRuns={chatRuns}
         homeRunId={homeRunId}

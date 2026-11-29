@@ -27,6 +27,7 @@ type Props = {
   settingsOpen?: boolean;
   canNavigateBack: boolean;
   canNavigateForward: boolean;
+  homeIsDesktop?: boolean;
   sidebarOpen: boolean;
   sidebarAvailable?: boolean;
   secondaryPaneFocused: boolean;
@@ -34,6 +35,7 @@ type Props = {
   surfaceActions?: TitlebarSurfaceAction[];
   surfaceContext?: TitlebarSurfaceContext;
   surfaceContextAccessory?: ReactNode;
+  surfaceContextRedundant?: boolean;
   surfaceTitle?: string;
   sidebarToggleRef?: Ref<HTMLButtonElement>;
   onSurfaceTitleClick?: () => void;
@@ -74,6 +76,7 @@ export function DesktopTitleBar({
   settingsOpen = false,
   canNavigateBack,
   canNavigateForward,
+  homeIsDesktop = false,
   sidebarOpen,
   sidebarAvailable = true,
   secondaryPaneFocused,
@@ -81,6 +84,7 @@ export function DesktopTitleBar({
   surfaceActions = [],
   surfaceContext,
   surfaceContextAccessory,
+  surfaceContextRedundant = false,
   surfaceTitle,
   sidebarToggleRef,
   onSurfaceTitleClick,
@@ -195,7 +199,7 @@ export function DesktopTitleBar({
     >
       {!fullScreen ? <div aria-hidden="true" className="app-titlebar-drag-region" /> : null}
       <div className="app-titlebar-controls no-drag" ref={controlsRef}>
-        {!systemOverlayOpen ? (
+        {!systemOverlayOpen && !homeIsDesktop ? (
           <span className="app-titlebar-history">
             <TitlebarButton
               disabled={!canNavigateBack}
@@ -222,8 +226,22 @@ export function DesktopTitleBar({
           shortcut={formatKeyboardShortcuts(shortcuts.toggle_sidebar ?? [])}
         /> : null}
       </div>
+      <AnimatePresence initial={false}>
+        {dock ? (
+          <motion.div
+            animate={{ opacity: 1, y: 0 }}
+            className="app-titlebar-dock-slot"
+            exit={{ opacity: 0, y: -4 }}
+            initial={{ opacity: 0, y: -4 }}
+            key="top-dock"
+            transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+          >
+            {dock}
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
       {context ? (
-        <div className="app-titlebar-surface-context-slot">
+        <div className={`app-titlebar-surface-context-slot${surfaceContextRedundant && !contextTransfer ? " is-redundant" : ""}`}>
           <span
             className={`app-titlebar-surface-context${contextTransfer ? " is-transferable no-drag" : ""}`}
             onPointerDown={contextTransfer}
@@ -247,20 +265,6 @@ export function DesktopTitleBar({
           </button>
         </div>
       ) : null}
-      <AnimatePresence initial={false}>
-        {dock ? (
-          <motion.div
-            animate={{ opacity: 1, y: 0 }}
-            className="app-titlebar-dock-slot"
-            exit={{ opacity: 0, y: -4 }}
-            initial={{ opacity: 0, y: -4 }}
-            key="top-dock"
-            transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-          >
-            {dock}
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
       <div
         className="app-titlebar-pane-actions no-drag"
         data-pane-role="primary"

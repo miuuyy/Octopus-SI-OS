@@ -3,7 +3,9 @@ import { cx } from "../../design-system/components";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import type { ApplicationRecord } from "./applicationModel";
 
-export function ApplicationLogo({ application, className, logoSize }: { application: ApplicationRecord; className?: string; logoSize: number }) {
+type ApplicationArtwork = Pick<ApplicationRecord, "category" | "icon" | "logo_data_url" | "logo_dark_data_url">;
+
+export function ApplicationLogo({ application, className, logoSize }: { application: ApplicationArtwork; className?: string; logoSize: number }) {
   const lightArtwork = application.logo_data_url?.trim();
   const darkArtwork = application.logo_dark_data_url?.trim();
   const artwork = lightArtwork || darkArtwork;
@@ -41,7 +43,7 @@ export function ConnectLogoRow({ children }: { children: ReactNode }) {
   );
 }
 
-function applicationGlyph(application: ApplicationRecord): GlyphName {
+function applicationGlyph(application: ApplicationArtwork): GlyphName {
   const known = new Set<GlyphName>(["plugins", "image", "voice", "file", "artifact", "interfaces", "binding", "chat", "send", "scheduled", "folder"]);
   const candidate = application.icon as GlyphName;
   if (known.has(candidate)) return candidate;

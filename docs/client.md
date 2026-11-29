@@ -373,8 +373,11 @@ each with its own switch and a count kept on this device:
 - **Gesture feedback** briefly shows which command a swipe or fist ran.
 - **Shortcut coach** shows a command's keyboard shortcut after you have opened
   it from the command menu three times.
+- **Home stays open**, in the Lab profile, keeps Home on the left and opens
+  everything else as a tab on the right. The Tasks word holds the whole task
+  list in place of the sidebar, and the bar has no Home, Back or Forward.
 
-Experiments change presentation only. Both start on, in each profile
+Experiments change presentation only. Each starts on, in each profile
 separately, and nothing they count leaves the client.
 
 ## Experimental interaction and Test

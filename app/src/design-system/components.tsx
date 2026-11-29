@@ -168,6 +168,7 @@ type OcMenuItemProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" 
   descriptionAllowWrap?: boolean;
   keyboardShortcut?: ReactNode;
   label: ReactNode;
+  leading?: ReactNode;
   leadingIcon?: GlyphName;
   rightText?: ReactNode;
   selected?: boolean;
@@ -185,6 +186,7 @@ export function OcMenuItem({
   disabled,
   keyboardShortcut,
   label,
+  leading,
   leadingIcon,
   rightText,
   selected = false,
@@ -202,7 +204,7 @@ export function OcMenuItem({
       name={leadingIcon}
       size={description ? 18 : 16}
     />
-  ) : null;
+  ) : leading ?? null;
   const end = trailing ?? (selected ? (
     <Glyph
       className="icon-xs shrink-0 opacity-75 group-focus:opacity-100 group-hover:opacity-100"

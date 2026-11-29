@@ -1,11 +1,7 @@
-import type { KeyboardEvent } from "react";
 import "../icon-glyphs/navigation";
 import "../icon-glyphs/settings";
-import { OcIconButton } from "../../design-system/components";
 import { Glyph } from "../IconGlyphs";
 import { formatKeyboardShortcuts, useKeyboardShortcuts } from "../../keyboardShortcuts";
-import { clientNavigationDestinations, type ClientNavigationSection } from "../../shell/navigation";
-import type { ClientSurfaceDescriptor } from "../../shell/surfaceTypes";
 import type {
   OctopusClientAccessProfile,
   OctopusClientProfileSwitchRequest,
@@ -14,58 +10,7 @@ import type {
 import type { RuntimeHostView } from "../../runtimeHost";
 import { AccountRailButton } from "./AccountRailButton";
 import { GestureRailIndicator } from "../gestures/GestureRailIndicator";
-import { MessageTooltip } from "../chat/MessageTooltip";
 import { ShellTooltip } from "./ShellTooltip";
-
-export function NavigationRail({
-  disabled = false,
-  activeSection,
-  surfaces,
-  onNavigate,
-}: {
-  disabled?: boolean;
-  activeSection: ClientNavigationSection | null;
-  surfaces: readonly ClientSurfaceDescriptor[];
-  onNavigate: (section: ClientNavigationSection) => void;
-}) {
-  const destinations = clientNavigationDestinations.filter((destination) =>
-    destination.id !== "inbox"
-    && surfaces.some((surface) => surface.id === destination.surfaceId),
-  );
-
-  return (
-    <nav
-      aria-hidden={disabled || undefined}
-      aria-label="App navigation"
-      className="navigation-rail"
-      data-app-navigation-rail="true"
-      inert={disabled || undefined}
-      onKeyDown={moveRailFocus}
-    >
-      <div className="navigation-rail-destinations">
-        {destinations.map((destination) => {
-          const active = destination.id === activeSection;
-          return (
-            <div className="navigation-rail-item" key={destination.id}>
-              <MessageTooltip delayMs={300} label={destination.label} side="bottom">
-                <OcIconButton
-                  appearance="rail"
-                  aria-current={active ? "page" : undefined}
-                  data-navigation-destination={destination.id}
-                  glyph={active ? destination.selectedGlyph : destination.glyph}
-                  label={destination.label}
-                  onClick={() => onNavigate(destination.id)}
-                  selected={active}
-                  title=""
-                />
-              </MessageTooltip>
-            </div>
-          );
-        })}
-      </div>
-    </nav>
-  );
-}
 
 export function TopSystemTray({
   accessProfile,
@@ -149,16 +94,4 @@ export function TopSystemTray({
       ) : null}
     </div>
   );
-}
-
-function moveRailFocus(event: KeyboardEvent<HTMLElement>): void {
-  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key) || !(event.target instanceof HTMLButtonElement)) return;
-  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
-  const index = buttons.indexOf(event.target);
-  if (index < 0 || !buttons.length) return;
-  event.preventDefault();
-  const forward = event.key === "ArrowRight" || event.key === "ArrowDown";
-  const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
-    : (index + (forward ? 1 : -1) + buttons.length) % buttons.length;
-  buttons[next].focus();
 }

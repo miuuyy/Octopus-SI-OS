@@ -70,5 +70,28 @@ Functional signals (live error states in controls and toasts, link
 affordances in rendered markdown) keep the system tokens — the color code
 governs decoration, not legibility.
 
+## Shell anatomy — the top edge is a menu bar
+
+The shell has no standing frame. Moving the pointer to the top edge reveals a
+menu bar: words on the left, the title of what is open in the middle, window and system
+actions on the right. Home is a plain destination and has no menu. Every other
+word opens a menu over the current page and leaves the page only when an item is
+chosen; with one menu open, moving to another word switches to it. Task, application and driver items open that object.
+The current destination is told by ink alone. Tasks carries the number of
+tasks working now; a count of zero is not shown. The title is left out when it
+would only repeat the destination. Below 720px the words fold into glyphs.
+
+**Tasks holds its own list** (same experiment as Home below). There is no task
+sidebar. The word Tasks opens a panel with the whole list: projects, agents, pinned tasks, tasks, triggers and the
+archive, with search, drag and row actions. Choosing a task or a trigger closes
+the panel and opens it; choosing a project only narrows the list. The panel stays
+open under its own dialogs and menus.
+
+**Home stays open** (client experiment, Lab profile). In the primary window Home
+keeps the left pane and everything else opens as a tab of the right pane, which
+expands to the whole page and folds back. Home is always underneath, so the bar
+has no Home word, no Back or Forward, and highlights only an open word. Settings and Inbox cover the page; their own
+icons on the right close them, and so does opening anything from a word.
+
 The app shell is an Octopus projection surface, not a runtime primitive. Keep
 runtime vocabulary in the architecture docs; keep visual UI contracts here.

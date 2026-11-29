@@ -1,3 +1,4 @@
+import { useCatalogFocus } from "../shell/catalogFocus";
 import "./icon-glyphs/chat";
 import "./catalog/application-artwork.css";
 import {
@@ -550,6 +551,8 @@ export function ApplicationsView({
     const application = applications.find((candidate) => candidate.id === id);
     if (application?.installed && connectionProbes[id] && !connectionProbes[id].checking) refreshConnection(application);
   }
+
+  useCatalogFocus("application", loadedProfile === accessProfile, (id) => openApplication(id, "manage"));
 
   function openApplicationPack(id: string) {
     scrollOffsetRef.current = scrollRef.current?.scrollTop ?? 0;

@@ -1,3 +1,4 @@
+import { useCatalogFocus } from "../shell/catalogFocus";
 import {
   useEffect,
   useMemo,
@@ -395,6 +396,8 @@ export function DriversView({
       (card?.querySelector<HTMLButtonElement>("[data-driver-open]") ?? catalogSearchRef(origin.view).current)?.focus();
     });
   }
+
+  useCatalogFocus("driver", loaded, (name) => openDriver(name, "manage"));
 
   function openManage() {
     rememberScroll("browse");

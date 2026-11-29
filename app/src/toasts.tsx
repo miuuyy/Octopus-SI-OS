@@ -111,6 +111,8 @@ export function useAppErrorToast(error: string | null | undefined) {
   }, [error]);
 }
 
+const MINIMUM_ANCHOR_WIDTH_PX = 320;
+
 export function AppToastViewport({ anchorToWorkspace = false }: { anchorToWorkspace?: boolean }) {
   const items = useSyncExternalStore(
     (listener) => {
@@ -126,10 +128,14 @@ export function AppToastViewport({ anchorToWorkspace = false }: { anchorToWorksp
       setWorkspaceBounds(null);
       return;
     }
-    const workspace = document.querySelector<HTMLElement>(".workspace-pane-primary");
-    if (!workspace) return;
     const measure = () => {
-      const rect = workspace.getBoundingClientRect();
+      const workspace = document.querySelector<HTMLElement>(".workspace.main-surface");
+      const pane = workspace?.querySelector<HTMLElement>(".workspace-pane-primary")?.getBoundingClientRect();
+      const rect = pane && pane.width >= MINIMUM_ANCHOR_WIDTH_PX ? pane : workspace?.getBoundingClientRect();
+      if (!rect?.width) {
+        setWorkspaceBounds(null);
+        return;
+      }
       setWorkspaceBounds((current) => (
         current?.left === rect.left && current.width === rect.width
           ? current
@@ -138,13 +144,13 @@ export function AppToastViewport({ anchorToWorkspace = false }: { anchorToWorksp
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(workspace);
+    document.querySelectorAll(".workspace.main-surface, .workspace-pane-primary").forEach((element) => observer.observe(element));
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [anchorToWorkspace]);
+  }, [anchorToWorkspace, items]);
 
   const style = workspaceBounds ? {
     "--app-toast-anchor-left": `${workspaceBounds.left}px`,

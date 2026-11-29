@@ -21,7 +21,7 @@ const STATUSES: ReadonlyArray<{ value: ScheduledRowStatus; label: string }> = [
 const STATUS_RANK: Record<ScheduledRowStatus, number> = { active: 0, paused: 1, completed: 2, invalid: 3 };
 const VISIBLE_ROWS = 5;
 
-export function ScheduledSidebar({ onNavigate, onSelectChat }: { onNavigate?: () => void; onSelectChat?: (runId: string) => void }) {
+export function ScheduledSidebar({ onNavigate, onOpenTrigger, onSelectChat }: { onNavigate?: () => void; onOpenTrigger?: () => void; onSelectChat?: (runId: string) => void }) {
   const workspace = useScheduledWorkspace();
   const searchId = useId();
   const [search, setSearch] = useState<string | null>(null);
@@ -81,7 +81,7 @@ export function ScheduledSidebar({ onNavigate, onSelectChat }: { onNavigate?: ()
         <div className="relative z-10 flex shrink-0 flex-col px-row-x">
           <div className="@container/navigation-header ms-2 flex h-[var(--sidebar-navigation-header-height,calc(var(--spacing)*8))] items-center pe-1">
             <h2 className="m-0 min-w-0 flex-1 truncate text-[18px] leading-6 font-semibold text-default">
-              <button className="max-w-full cursor-interaction truncate border-0 bg-transparent p-0 text-start [font:inherit] text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring" onClick={() => { workspace.selectTask(""); onNavigate?.(); }} type="button">Triggers</button>
+              <button className="max-w-full cursor-interaction truncate border-0 bg-transparent p-0 text-start [font:inherit] text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring" onClick={() => { workspace.selectTask(""); onNavigate?.(); onOpenTrigger?.(); }} type="button">Triggers</button>
             </h2>
             <div className="flex shrink-0 items-center gap-1">
               <MessageTooltip label="Search triggers">
@@ -128,6 +128,7 @@ export function ScheduledSidebar({ onNavigate, onSelectChat }: { onNavigate?: ()
                   key={task.interfaceId}
                   now={now}
                   onNavigate={onNavigate}
+                  onOpenTrigger={onOpenTrigger}
                   onOpenRun={onSelectChat ? (delivery) => { onSelectChat(delivery.runId); onNavigate?.(); } : undefined}
                   task={task}
                 />
@@ -152,9 +153,10 @@ export function ScheduledSidebar({ onNavigate, onSelectChat }: { onNavigate?: ()
   );
 }
 
-function TriggerListItem({ now, onNavigate, onOpenRun, task }: {
+function TriggerListItem({ now, onNavigate, onOpenTrigger, onOpenRun, task }: {
   now: number;
   onNavigate?: () => void;
+  onOpenTrigger?: () => void;
   onOpenRun?: (delivery: ScheduledDelivery) => void;
   task: ScheduledInterfaceProjection;
 }) {
@@ -168,9 +170,9 @@ function TriggerListItem({ now, onNavigate, onOpenRun, task }: {
     <div className="flex flex-col gap-px" data-selected-scheduled-task={selected || undefined} role="listitem">
       <ScheduledTaskRow
         actions={task.eventSource ? [] : [
-          { glyph: "edit", label: "Edit", disabled: !workspace.canEdit || !task.valid || workspace.pending, onSelect: () => workspace.startEdit(task) },
+          { glyph: "edit", label: "Edit", disabled: !workspace.canEdit || !task.valid || workspace.pending, onSelect: () => { workspace.startEdit(task); onOpenTrigger?.(); } },
           ...(scheduledRowStatus(task) === "completed" ? [] : [{ glyph: paused ? "play" as const : "pause" as const, label: paused ? "Resume" : "Pause", disabled: !workspace.canEdit || !task.valid || workspace.pending, onSelect: () => workspace.toggleTask(task) }]),
-          { glyph: "trash", label: "Delete", disabled: !workspace.canEdit || workspace.pending, tone: "danger", onSelect: () => workspace.requestDelete(task) },
+          { glyph: "trash", label: "Delete", disabled: !workspace.canEdit || workspace.pending, tone: "danger", onSelect: () => { workspace.requestDelete(task); onOpenTrigger?.(); } },
         ]}
         canExpand={canExpand}
         expanded={expanded}
@@ -180,11 +182,12 @@ function TriggerListItem({ now, onNavigate, onOpenRun, task }: {
           setCollapsed(false);
           workspace.selectTask(task.interfaceId);
           onNavigate?.();
+          onOpenTrigger?.();
         }}
         selected={selected}
         task={task}
       />
-      {expanded ? <div className="flex flex-col gap-px"><ScheduledRunRows deliveries={task.deliveries} onOpen={(delivery) => onOpenRun?.(delivery)} onUndo={workspace.requestUndo} openable={Boolean(onOpenRun)} /></div> : null}
+      {expanded ? <div className="flex flex-col gap-px"><ScheduledRunRows deliveries={task.deliveries} onOpen={(delivery) => onOpenRun?.(delivery)} onUndo={(delivery) => { workspace.requestUndo(delivery); onOpenTrigger?.(); }} openable={Boolean(onOpenRun)} /></div> : null}
     </div>
   );
 }

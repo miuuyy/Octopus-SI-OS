@@ -76,7 +76,7 @@ test("message edits stay in the source pane while branches navigate to the task 
     continueInNewTask: message => { calls.push(["continue", message]); return accepted; },
   };
   const wrap = callback("workspaceWithTaskDraftActions", {
-    taskDraftActions, chatWorkspace: target,
+    taskDraftActions, taskDraftWorkspace: target, homeIsDesktop: false,
     setProjectFilterEeId: id => calls.push(["filter", id]),
     setSecondaryPaneOpen: open => calls.push(["secondary", open]),
     setSecondaryPaneFocused: focused => calls.push(["focus", focused]),
@@ -178,6 +178,8 @@ function railFixture({ remembered = { surfaceId: "chat", runId: "task-b" }, runs
   let draft = "Unsent task draft";
   let inboxOpen = false;
   const open = callback("openNavigationSection", {
+    homeIsDesktop: false,
+    secondaryChatWorkspace: { activeRunId: "" },
     setHomeWidgetsOpen: () => {},
     setSettingsOpen: (value) => calls.push(["settings", value]),
     setInboxOpen: (value) => {
@@ -244,8 +246,9 @@ test("returning to a new task through the rail preserves its unsent draft", () =
 test("opening an existing task or pressing plus uses Tasks without opening Home", () => {
   const calls = [];
   const open = callback("openChat", {
-    projectFilterEeId: "",
-    chatWorkspace: { selectRun: (id) => calls.push(["task", id]), createChat: (projectId) => calls.push(projectId ? ["new", projectId] : ["new"]) },
+    projectFilterEeId: "", homeIsDesktop: false,
+    openNewTask: (projectId) => { calls.push(projectId ? ["new", projectId] : ["new"], ["surface", "chat", ""]); },
+    chatWorkspace: { selectRun: (id) => calls.push(["task", id]) },
     setSecondaryPaneOpen: (value) => calls.push(["side-pane", value]),
     setSecondaryPaneFocused: (value) => calls.push(["focused", value]),
     selectSurface: (id, runId) => calls.push(["surface", id, runId]),
@@ -261,7 +264,7 @@ test("opening an existing task or pressing plus uses Tasks without opening Home"
 test("opening a task outside the selected project reveals it in All tasks", () => {
   const selected = [], filters = [];
   const open = callback("openChat", {
-    projectFilterEeId: "project-a", clientProjectScopeIds: workspaces.clientProjectScopeIds,
+    projectFilterEeId: "project-a", homeIsDesktop: false, clientProjectScopeIds: workspaces.clientProjectScopeIds,
     agentProjectWorkspace: { projects: [{ id: "project-a" }, { id: "child", parentId: "project-a" }] },
     chatWorkspace: { runs: [{ runId: "nested", eeId: "child" }, { runId: "triggered", eeId: "root" }], selectRun: (id) => selected.push(id) },
     setProjectFilterEeId: (id) => filters.push(id), setSecondaryPaneOpen() {}, setSecondaryPaneFocused() {}, selectSurface() {},

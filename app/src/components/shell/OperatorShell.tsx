@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { AnimatePresence } from "motion/react";
+import { recordClientExperimentSignal, useClientExperiment } from "../../clientExperiments";
 import { AppShell, readSidebarOpen, readSidebarWidth, writeSidebarWidth } from "./AppShell";
 import { isVoiceCallActive } from "../voice/voicePresentation";
 import { SurfacePage } from "./SurfacePage";
@@ -482,6 +483,9 @@ export function OperatorShell({
       ?? visibleSurfaces.find((surface) => surface.id === "voice")
   ), [activeSurfaceId, visibleSurfaces]);
   const activeWorkspaceKey = activeSurface ? workspaceForSurface(activeSurface) : "octopus-os";
+  const [tasksPanelOpen, setTasksPanelOpen] = useState(false);
+  const homeDesktopEnabled = useClientExperiment(accessProfile, "home_desktop");
+  const homeIsDesktop = homeDesktopEnabled && clientWindow.primary && visibleSurfaces.some((surface) => surface.id === "voice");
   const secondaryTabs = secondaryTabModel.tabs;
   const activeSecondaryTabId = secondaryTabModel.activeTabId;
   const activeSecondaryTab = secondaryTabs.find((tab) => tab.id === activeSecondaryTabId) ?? null;
@@ -558,6 +562,9 @@ export function OperatorShell({
   ]);
   const activeNavigationSurface = activeSurface;
   const activeNavigationSection = activeNavigationSurface ? navigationSectionForSurface(activeNavigationSurface) : "home";
+  const shownSecondarySurface = homeIsDesktop && secondaryPaneOpen ? secondarySurface : undefined;
+  const shownNavigationSection = shownSecondarySurface ? navigationSectionForSurface(shownSecondarySurface) : activeNavigationSection;
+  const taskDraftWorkspace = homeIsDesktop ? secondaryChatWorkspace : chatWorkspace;
   const lastTasksDestinationRef = useRef<ClientDestination | null>(null);
   useEffect(() => {
     if (activeNavigationSection !== "tasks" || !primaryRunIdentityReady) return;
@@ -770,14 +777,6 @@ export function OperatorShell({
     setClientPreferences({ settingsSection });
   }, [setClientPreferences]);
 
-  const selectSurface = useCallback((surfaceId: string, exactRunId?: string) => {
-    if (!visibleSurfaces.some((surface) => surface.id === surfaceId)) {
-      appToast.warning("This surface is unavailable.");
-      return;
-    }
-    selectDestination(clientDestination(surfaceId, exactRunId ?? chatWorkspace.activeRunId));
-  }, [chatWorkspace.activeRunId, selectDestination, visibleSurfaces]);
-
   const navigateSurfaceHistory = useCallback((delta: -1 | 1) => {
     const index = Math.max(0, Math.min(surfaceNavigation.entries.length - 1, surfaceNavigation.index + delta));
     if (index === surfaceNavigation.index) return;
@@ -817,6 +816,7 @@ export function OperatorShell({
     windowStateStorage.setItem(clientWindowStateKey(clientWindow.scope, activeDestinationStorageKey(accessProfile)), activeSurface.id);
   }, [accessProfile, activeSurface?.id, clientWindow.scope, surfaceRegistry.loading, windowStateStorage]);
 
+  const newTaskArgumentsRef = useRef<Parameters<typeof secondaryChatWorkspace.createChat> | "prepared" | null>(null);
   const activateSecondaryTab = useCallback((tab: SecondaryPaneTabState) => {
     setActiveSecondaryTabId(tab.id);
     if (activePaneStateKeyRef.current !== paneStateKey) return;
@@ -831,7 +831,9 @@ export function OperatorShell({
         secondary.selectRun(tab.target.runId);
       } else {
         newSecondaryTaskPhaseRef.current = secondary.activeRunId ? "awaiting_empty" : "awaiting_run";
-        secondary.createChat();
+        const prepared = newTaskArgumentsRef.current;
+        newTaskArgumentsRef.current = null;
+        if (prepared !== "prepared") secondary.createChat(...(prepared ?? []));
       }
     } else {
       newSecondaryTaskPhaseRef.current = "idle";
@@ -856,6 +858,47 @@ export function OperatorShell({
   const openSecondaryChatTab = useCallback((runId: string) => {
     openSecondaryTab(secondaryPaneTab("octopus-os", "chat", runId));
   }, [openSecondaryTab]);
+
+  const selectSurface = useCallback((surfaceId: string, exactRunId?: string) => {
+    const surface = visibleSurfaces.find((candidate) => candidate.id === surfaceId);
+    if (!surface) {
+      appToast.warning("This surface is unavailable.");
+      return;
+    }
+    if (!homeIsDesktop || isSidebarOnlySurface(surface)) {
+      selectDestination(clientDestination(surfaceId, exactRunId ?? chatWorkspace.activeRunId));
+      return;
+    }
+    closeSystemOverlays();
+    if (surfaceId === "voice") {
+      selectDestination(clientDestination("voice"));
+      setSecondaryPaneFocused(false);
+      setActivePane("primary");
+      return;
+    }
+    const runId = surfaceId === "chat" ? exactRunId ?? secondaryChatWorkspace.activeRunId : "";
+    recordClientExperimentSignal(accessProfile, "home_desktop");
+    openSecondaryTab(secondaryPaneTab(workspaceForSurface(surface), surfaceId, runId));
+  }, [accessProfile, chatWorkspace.activeRunId, closeSystemOverlays, homeIsDesktop, openSecondaryTab, secondaryChatWorkspace.activeRunId, selectDestination, setActivePane, setSecondaryPaneFocused, visibleSurfaces]);
+
+  const openNewTask = useCallback((...args: Parameters<typeof secondaryChatWorkspace.createChat>) => {
+    if (homeIsDesktop) newTaskArgumentsRef.current = args;
+    else chatWorkspace.createChat(...args);
+    selectSurface("chat", "");
+  }, [chatWorkspace, homeIsDesktop, selectSurface]);
+
+  const startupDestinationRef = useRef<ClientDestination | null>(null);
+  useEffect(() => {
+    if (!homeIsDesktop || surfaceRegistry.loading || !activeSurface || isSidebarOnlySurface(activeSurface)) return;
+    if (activeSurface.id !== "voice") {
+      startupDestinationRef.current = activeDestination;
+      setSurfaceNavigation({ entries: [clientDestination("voice")], index: 0 });
+      return;
+    }
+    const startup = startupDestinationRef.current;
+    startupDestinationRef.current = null;
+    if (startup && (startup.surfaceId !== "chat" || startup.runId)) selectSurface(startup.surfaceId, startup.runId);
+  }, [activeDestination, activeSurface, homeIsDesktop, selectSurface, surfaceRegistry.loading]);
 
   const openTerminalTab = useCallback(() => {
     if (!activeClientSurfaceIdentity.ready) {
@@ -1160,14 +1203,18 @@ export function OperatorShell({
       const run = chatWorkspace.runs.find((candidate) => candidate.runId === runId);
       if (!run || !clientProjectScopeIds(agentProjectWorkspace.projects, projectFilterEeId).has(run.eeId)) setProjectFilterEeId("");
     }
-    if (runId) chatWorkspace.selectRun(runId);
-    else chatWorkspace.createChat(newTaskProjectId);
+    if (!runId) {
+      openNewTask(newTaskProjectId);
+      return;
+    }
+    if (!homeIsDesktop) chatWorkspace.selectRun(runId);
     selectSurface("chat", runId);
-  }, [agentProjectWorkspace.projects, chatWorkspace, projectFilterEeId, selectSurface, setProjectFilterEeId]);
+  }, [agentProjectWorkspace.projects, chatWorkspace, homeIsDesktop, openNewTask, projectFilterEeId, selectSurface, setProjectFilterEeId]);
 
   function workspaceWithTaskDraftActions(source: typeof chatWorkspace) {
-    return { ...source, ...taskDraftActions(source, chatWorkspace, () => {
+    return { ...source, ...taskDraftActions(source, taskDraftWorkspace, () => {
       setProjectFilterEeId("");
+      if (homeIsDesktop) newTaskArgumentsRef.current = "prepared";
       selectSurface("chat", "");
     }) };
   }
@@ -1240,6 +1287,11 @@ export function OperatorShell({
       setHomeViewMode("voice");
       return;
     }
+    if (section === "tasks" && homeIsDesktop) {
+      const last = secondaryChatWorkspace.activeRunId || chatWorkspace.activeRunId;
+      openChat(taskChatRuns.some((run) => run.runId === last) ? last : "");
+      return;
+    }
     if (section === "tasks") {
       const remembered = lastTasksDestinationRef.current;
       const previous = remembered && visibleSurfaces.some((surface) => surface.id === remembered.surfaceId)
@@ -1267,7 +1319,7 @@ export function OperatorShell({
       return surface && navigationSectionForSurface(surface) === "dashboard";
     }) : undefined;
     selectSurface(previous?.surfaceId || destination.surfaceId);
-  }, [chatWorkspace, openVoice, selectSurface, setSettingsOpen, surfaceNavigation.entries, taskChatRuns, visibleSurfaces]);
+  }, [chatWorkspace, homeIsDesktop, openChat, openVoice, secondaryChatWorkspace.activeRunId, selectSurface, setSettingsOpen, surfaceNavigation.entries, taskChatRuns, visibleSurfaces]);
 
   const openPrimarySurface = useCallback((surface: ClientSurfaceDescriptor, exactTarget = false) => {
     if (surface.id === "inbox") {
@@ -1386,7 +1438,7 @@ export function OperatorShell({
       if (!(event instanceof CustomEvent)) return;
       const detail = event.detail as OperatorDiffReviewSendDetail | undefined;
       if (detail?.schemaVersion !== 1 || !detail.runId || !detail.text || !detail.context) return;
-      const workspace = chatWorkspace;
+      const workspace = taskDraftWorkspace;
       closeSystemOverlays();
       openChat(detail.runId);
       workspace.setText(`${detail.text}\n\n${detail.context}`);
@@ -1395,7 +1447,7 @@ export function OperatorShell({
     };
     window.addEventListener(OCTOPUS_OPERATOR_DIFF_REVIEW_SEND_EVENT, prepareReview);
     return () => window.removeEventListener(OCTOPUS_OPERATOR_DIFF_REVIEW_SEND_EVENT, prepareReview);
-  }, [chatWorkspace, closeSystemOverlays, openChat]);
+  }, [closeSystemOverlays, openChat, taskDraftWorkspace]);
 
   useEffect(() => {
     const prepareArtifact = async (event: Event) => {
@@ -1407,7 +1459,7 @@ export function OperatorShell({
         || !detail.artifact?.artifactId
         || !detail.prompt?.trim()
       ) return;
-      const workspace = chatWorkspace;
+      const workspace = taskDraftWorkspace;
       const targetRunId = detail.artifact.runId.trim();
       if (targetRunId) {
         try {
@@ -1443,7 +1495,7 @@ export function OperatorShell({
     };
     window.addEventListener(ARTIFACT_CONTEXT_PREPARED_EVENT, prepareArtifact);
     return () => window.removeEventListener(ARTIFACT_CONTEXT_PREPARED_EVENT, prepareArtifact);
-  }, [chatWorkspace, closeSystemOverlays, openChat]);
+  }, [closeSystemOverlays, openChat, taskDraftWorkspace]);
 
   useEffect(() => {
     const prepareMcpAction = (event: Event) => {
@@ -1456,7 +1508,7 @@ export function OperatorShell({
         || !detail.provenance.interfaceId?.trim()
         || !detail.provenance.resourceUri?.trim()
       ) return;
-      const workspace = chatWorkspace;
+      const workspace = taskDraftWorkspace;
       closeSystemOverlays();
       openChat(detail.provenance.runId.trim());
       const action = stringifyPreparedContext({
@@ -1476,7 +1528,7 @@ export function OperatorShell({
     };
     window.addEventListener(MCP_RESOURCE_ACTION_EVENT, prepareMcpAction);
     return () => window.removeEventListener(MCP_RESOURCE_ACTION_EVENT, prepareMcpAction);
-  }, [chatWorkspace, closeSystemOverlays, openChat]);
+  }, [closeSystemOverlays, openChat, taskDraftWorkspace]);
 
   useEffect(() => window.octopusTransport?.onOpenWorkerEnvironmentRequested?.((target) => {
     if (!target?.workerEnvironmentId) return;
@@ -1936,6 +1988,7 @@ export function OperatorShell({
   }, [activeSecondaryTabId, clientWindow.reattachWindowId, secondaryRunIdentityReady, secondaryTabs]);
 
   const secondaryTabCanNativeDrag = useCallback((tab: WorkspacePaneTab) => {
+    if (!window.octopusTransport?.beginClientPaneDrag) return false;
     const state = secondaryTabs.find((candidate) => candidate.id === tab.id);
     if (state?.id === activeSecondaryTabId && !secondaryRunIdentityReady) return false;
     return Boolean(state && transferableWorkspacePaneTarget(state.target));
@@ -2234,7 +2287,7 @@ export function OperatorShell({
       }
       if (command === "new_chat") {
         setCommandMenuOpen(false);
-        openChat("", activeNavigationSection === "tasks" ? projectFilterEeId || undefined : undefined);
+        openChat("", shownNavigationSection === "tasks" ? projectFilterEeId || undefined : undefined);
         return;
       }
       if (command === "open_voice") {
@@ -2305,7 +2358,7 @@ export function OperatorShell({
         return;
       }
       if (command !== "previous_surface" && command !== "next_surface") return;
-      const index = shortcutNavigationDestinations.findIndex((destination) => destination.id === activeNavigationSection);
+      const index = shortcutNavigationDestinations.findIndex((destination) => destination.id === shownNavigationSection);
       if (index < 0 || shortcutNavigationDestinations.length === 0) return;
       const direction = command === "previous_surface" ? -1 : 1;
       const next = (index + direction + shortcutNavigationDestinations.length) % shortcutNavigationDestinations.length;
@@ -2582,11 +2635,10 @@ export function OperatorShell({
   ) : null;
 
   return (
-    <ScheduledWorkspaceProvider key={JSON.stringify([accessProfile, runtimeHost.home])} active={activeSurface.id === "scheduled" || (secondaryPaneOpen && secondarySurfaceId === "scheduled")}
+    <ScheduledWorkspaceProvider key={JSON.stringify([accessProfile, runtimeHost.home])} active={tasksPanelOpen || activeSurface.id === "scheduled" || (secondaryPaneOpen && secondarySurfaceId === "scheduled")}
       onCreateTask={(text) => {
-        chatWorkspace.createChat("", "", text);
         setProjectFilterEeId("");
-        selectSurface("chat", "");
+        openNewTask("", "", text);
       }}>
       <FilesPaneDialogs />
       <AppShell
@@ -2596,6 +2648,12 @@ export function OperatorShell({
         onSidebarOpenChange={workspacePane.setSidebarOpen}
         sidebarWidth={globalSidebarWidth}
         surfaces={visibleSurfaces}
+        homeIsDesktop={homeIsDesktop}
+        tasksInMenu={homeDesktopEnabled}
+        onTasksPanelOpenChange={setTasksPanelOpen}
+        shownSection={shownNavigationSection}
+        shownSurfaceId={shownSecondarySurface ? shownSecondarySurface.id : primarySurfaceTarget.surfaceId}
+        shownRunId={shownSecondarySurface?.id === "chat" ? secondaryChatWorkspace.activeRunId : primarySurfaceTarget.runId}
         navigationSection={activeNavigationSection}
         activeSurfaceId={primarySurfaceTarget.surfaceId}
         activeChatRunId={primarySurfaceTarget.runId}
