@@ -72,7 +72,7 @@ test("exact chats restore pane tabs, contents and layout through A to B to A", a
       React.useEffect(() => api.writeSecondaryPaneState(profile, "home-run", windowScope, pane.state, scope), [pane.state, key]);
       const workspace = { activeRunId: destination.runId ?? "", runs: [], selectRun() {}, createChat() {} };
       const selectSurface = callback("selectSurface", { visibleSurfaces: [{ id: "chat" }, { id: "voice" }], chatWorkspace: workspace, selectDestination: next => setNavigation(current => ({ entries: [...current.entries.slice(0, current.index + 1), next], index: current.index + 1 })), setActivePane: pane.setActivePane, clientDestination: api.clientDestination, appToast: { warning: assert.fail } });
-      const openChat = callback("openChat", { chatWorkspace: workspace, projectFilterEeId: "", selectSurface, setSecondaryPaneOpen: pane.setOpen, setSecondaryPaneFocused: pane.setFocused });
+      const openChat = callback("openChat", { chatWorkspace: workspace, projectFilterEeId: "", homeIsDesktop: false, selectSurface, setSecondaryPaneOpen: pane.setOpen, setSecondaryPaneFocused: pane.setFocused });
       const history = delta => callback("navigateSurfaceHistory", { surfaceNavigation: navigation, chatWorkspace: workspace, setSurfaceNavigation: setNavigation, setSecondaryPaneOpen: pane.setOpen, setSecondaryPaneFocused: pane.setFocused, setActivePane: pane.setActivePane, setQuery() {}, setSearchFocusTick() {} })(delta);
       const selected = model.tabs.find(tab => tab.id === model.activeTabId);
       controls = { pane, model, key, openChat, selectSurface, history, run: destination.runId,
