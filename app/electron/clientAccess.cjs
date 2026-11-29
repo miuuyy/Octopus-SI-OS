@@ -265,7 +265,9 @@ function createClientAccessController(options = {}) {
 
   function createSession(profile, extras = {}) {
     const token = crypto.randomBytes(32).toString("base64url");
-    const expiresAt = now() + SESSION_TTL_MS;
+    const time = now();
+    for (const [key, session] of sessions) if (session.expiresAt <= time) sessions.delete(key);
+    const expiresAt = time + SESSION_TTL_MS;
     const watcherProfileId = extras.watcherProfileId || null;
     const watcherProfile = extras.watcherProfile || null;
     sessions.set(token, { profile, expiresAt, watcherProfileId, watcherProfile });
@@ -273,7 +275,6 @@ function createClientAccessController(options = {}) {
   }
 
   function readSession(token) {
-    if (openAccess && !token) return { profile: "live", expiresAt: now() + SESSION_TTL_MS, watcherProfileId: null, watcherProfile: null };
     if (typeof token !== "string" || !token) return null;
     const session = sessions.get(token);
     if (!session) return null;
@@ -323,7 +324,11 @@ function createClientAccessController(options = {}) {
   }
 
   return {
-    openDeviceSession: () => openAccess ? createSession("live") : null,
+    openDeviceSession(existingToken) {
+      if (!openAccess) return null;
+      if (existingToken && readSession(existingToken)) return { token: existingToken, ...status(existingToken) };
+      return createSession("live");
+    },
     revokeWatcher,
     watcherExpiresAt,
     accessDetails,

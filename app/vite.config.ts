@@ -329,10 +329,9 @@ function octopusClientServer(): Plugin {
       server.middlewares.use("/__octopus/artifact-stream", (req, res, next) => {
         const operation = String(req.url ?? "").split("?")[0].replace(/^\/+/, "");
         if (operation !== "begin" && operation !== "append" && operation !== "finalize" && operation !== "abort") return next();
-        void withAccess(req, res, access, ["live"], async () => {
+        void withAccess(req, res, access, ["live"], async ({ token: owner }) => {
           if (req.method !== "POST") return sendJson(res, 405, { error: `artifact stream ${operation} requires POST` });
           const request = await readJson(req);
-          const owner = readCookie(req, COOKIE_NAME);
           const streamStore = getArtifactStreamStore();
           const outcome = operation === "begin"
             ? await streamStore.begin(owner, request)
@@ -378,7 +377,7 @@ function octopusClientServer(): Plugin {
 async function handleAccess(req: IncomingMessage, res: ServerResponse, access: any) {
   try {
     const operation = String(req.url ?? "").split("?")[0].replace(/^\/+/, "");
-    const token = readCookie(req, COOKIE_NAME);
+    const token = ["configure", "unlock", "lock"].includes(operation) ? readCookie(req, COOKIE_NAME) : httpAccessToken(req, res, access);
     if (operation === "status" && req.method === "GET") return sendJson(res, 200, access.status(token));
     if (operation === "configure" && req.method === "POST") {
       const session = access.configure((await readJson(req)).password);
@@ -419,7 +418,7 @@ async function withAccess(
   res: ServerResponse,
   access: any,
   profiles: Array<"live" | "lab">,
-  handler: (session: { profile: "live" | "lab" }) => Promise<void>,
+  handler: (session: { profile: "live" | "lab"; token: string }) => Promise<void>,
 ) {
   const session = requireHttpAccess(req, res, access, profiles);
   if (!session) return;
@@ -432,7 +431,8 @@ async function withAccess(
 
 function requireHttpAccess(req: IncomingMessage, res: ServerResponse, access: any, profiles: Array<"live" | "lab">) {
   try {
-    return access.requireSession(readCookie(req, COOKIE_NAME), profiles);
+    const token = httpAccessToken(req, res, access);
+    return { ...access.requireSession(token, profiles), token };
   } catch (error) {
     sendJson(res, 401, { error: formatError(error) });
     return null;
@@ -478,6 +478,15 @@ function readCookie(req: IncomingMessage, name: string) {
     if (value.startsWith(prefix)) return decodeURIComponent(value.slice(prefix.length));
   }
   return "";
+}
+
+function httpAccessToken(req: IncomingMessage, res: ServerResponse, access: any): string {
+  const token = readCookie(req, COOKIE_NAME);
+  if (token) return token;
+  const session = access.openDeviceSession();
+  if (!session) return "";
+  setAccessCookie(res, session.token, session.expiresAt);
+  return session.token;
 }
 
 function setAccessCookie(res: ServerResponse, token: string, expiresAt: string) {

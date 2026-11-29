@@ -9,18 +9,18 @@ import {
 } from "../../clientAccess";
 import type { OctopusClientAccessStatus, OctopusWatchProfile } from "../../electron";
 import { appToast } from "../../toasts";
+import { OcDialog } from "../../design-system/components";
 
 const MIN_LENGTH = 8;
 
 type Props = {
-  initialView?: "password" | "add-watcher";
   mode: "set" | "unlock";
   onDone: (status: OctopusClientAccessStatus) => void;
   onLaunchingChange?: (launching: boolean) => void;
 };
 
-export function PasswordGate({ initialView = "password", mode, onDone, onLaunchingChange }: Props) {
-  const [view, setView] = useState<"password" | "add-watcher">(initialView);
+export function PasswordGate({ mode, onDone, onLaunchingChange }: Props) {
+  const [view, setView] = useState<"password" | "add-watcher">("password");
   const [value, setValue] = useState("");
   const [show, setShow] = useState(false);
   const [forgotOpen, setForgotOpen] = useState(false);
@@ -29,28 +29,19 @@ export function PasswordGate({ initialView = "password", mode, onDone, onLaunchi
 
   const [watchProfiles, setWatchProfiles] = useState<OctopusWatchProfile[]>([]);
   const [connectingWatchId, setConnectingWatchId] = useState("");
-  const [watchName, setWatchName] = useState("");
-  const [watchHost, setWatchHost] = useState("");
-  const [watchPort, setWatchPort] = useState("");
-  const [watchKey, setWatchKey] = useState("");
-  const [showWatchKey, setShowWatchKey] = useState(false);
 
   const canWatch = Boolean(window.octopusTransport?.listWatchProfiles);
   const isSet = mode === "set";
   const tooShort = value.trim().length < MIN_LENGTH;
 
   useEffect(() => {
-    setView(initialView);
-  }, [initialView]);
-
-  useEffect(() => {
-    if (!canWatch) return;
+    if (!canWatch || view !== "password") return;
     let active = true;
     void listWatchProfiles()
       .then((profiles) => { if (active) setWatchProfiles(profiles); })
       .catch((failure) => { if (active) appToast.danger(failure instanceof Error ? failure.message : String(failure)); });
     return () => { active = false; };
-  }, [canWatch]);
+  }, [canWatch, view]);
 
   async function submit() {
     if (busy || launching) return;
@@ -103,26 +94,6 @@ export function PasswordGate({ initialView = "password", mode, onDone, onLaunchi
     }
   }
 
-  async function submitAddWatcher() {
-    if (busy || launching) return;
-    setBusy(true);
-    try {
-      const saved = await saveWatchProfile({
-        name: watchName.trim() || watchHost.trim(),
-        host: watchHost.trim(),
-        port: watchPort.trim(),
-        accessKey: watchKey.trim(),
-        verify: true,
-      });
-      setWatchProfiles(saved.profiles);
-      finish(await unlockWatcherProfile(saved.profile.id));
-    } catch (failure) {
-      appToast.danger(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   function finish(status: OctopusClientAccessStatus) {
     setLaunching(true);
     onLaunchingChange?.(true);
@@ -136,112 +107,9 @@ export function PasswordGate({ initialView = "password", mode, onDone, onLaunchi
     }
   }
 
-  function onWatcherKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      void submitAddWatcher();
-    }
-  }
-
   if (view === "add-watcher") {
-    return (
-      <div className="welcome-lock-form welcome-watcher-form">
-        <span className="welcome-tag">Watcher · Read-only</span>
-        <h1 id="welcome-title" className="welcome-title">
-          Add watcher profile
-        </h1>
-        <p className="welcome-body">
-          Start the Octopus Streamer on the remote machine and enter its connection details below. Make sure that
-          machine is reachable from this device (same network, VPN/Tailscale, or SSH tunnel).
-        </p>
-
-        <div className="welcome-watcher-fields">
-          <div className="welcome-lock-row welcome-watcher-field">
-            <input
-              aria-label="Profile name"
-              autoFocus
-              className="welcome-lock-input"
-              onChange={(event) => setWatchName(event.target.value)}
-              onKeyDown={onWatcherKeyDown}
-              placeholder="Profile name (e.g. Ubuntu Server, trial24)"
-              spellCheck={false}
-              type="text"
-              value={watchName}
-            />
-          </div>
-
-          <div className="welcome-watcher-host-row">
-            <div className="welcome-lock-row welcome-watcher-field welcome-watcher-host">
-              <input
-                aria-label="Host or IP address"
-                className="welcome-lock-input"
-                onChange={(event) => setWatchHost(event.target.value)}
-                onKeyDown={onWatcherKeyDown}
-                placeholder="Host / IP (e.g. 127.0.0.1)"
-                spellCheck={false}
-                type="text"
-                value={watchHost}
-              />
-            </div>
-            <div className="welcome-lock-row welcome-watcher-field welcome-watcher-port">
-              <input
-                aria-label="Port"
-                className="welcome-lock-input"
-                inputMode="numeric"
-                onChange={(event) => setWatchPort(event.target.value)}
-                onKeyDown={onWatcherKeyDown}
-                placeholder="8790"
-                spellCheck={false}
-                type="text"
-                value={watchPort}
-              />
-            </div>
-          </div>
-
-          <div className="welcome-lock-row welcome-watcher-field">
-            <input
-              aria-label="Access key (optional)"
-              autoComplete="off"
-              className="welcome-lock-input"
-              onChange={(event) => setWatchKey(event.target.value)}
-              onKeyDown={onWatcherKeyDown}
-              placeholder="Access key (optional)"
-              spellCheck={false}
-              type={showWatchKey ? "text" : "password"}
-              value={watchKey}
-            />
-            <button
-              aria-label={showWatchKey ? "Hide access key" : "Show access key"}
-              className="welcome-lock-eye"
-              onClick={() => setShowWatchKey((current) => !current)}
-              tabIndex={-1}
-              type="button"
-            >
-              {showWatchKey ? <EyeOff /> : <Eye />}
-            </button>
-          </div>
-        </div>
-
-        <div className="welcome-lock-actions welcome-lock-choice-actions">
-          <button
-            className="welcome-lock-primary"
-            disabled={busy || launching || !watchHost.trim()}
-            onClick={() => void submitAddWatcher()}
-            type="button"
-          >
-            {busy ? "Connecting…" : "Connect & Watch"}
-          </button>
-          <button
-            className="welcome-lock-forgot"
-            disabled={busy || launching}
-            onClick={() => setView("password")}
-            type="button"
-          >
-            Back
-          </button>
-        </div>
-      </div>
-    );
+    return <WatcherProfileForm disabled={launching} onBack={() => setView("password")}
+      onJoin={async (id) => { finish(await unlockWatcherProfile(id)); }} />;
   }
 
   return (
@@ -372,6 +240,160 @@ function KeyIcon() {
       <path d="M7.7 16.3 10 18.6" />
       <path d="M5.7 18.3 7.6 20.2" />
     </svg>
+  );
+}
+
+type WatcherFormProps = {
+  onJoin: (id: string) => Promise<void>;
+  onBack: () => void;
+  disabled?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+};
+
+export function WatcherProfileDialog({ onJoin, onBack }: Pick<WatcherFormProps, "onJoin" | "onBack">) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <OcDialog open busy={busy} onClose={onBack} ariaLabel="Add watcher profile" size="narrow">
+      <div className="watcher-profile-dialog">
+        <WatcherProfileForm onJoin={onJoin} onBack={onBack} onBusyChange={setBusy} />
+      </div>
+    </OcDialog>
+  );
+}
+
+function WatcherProfileForm({ onJoin, onBack, disabled = false, onBusyChange }: WatcherFormProps) {
+  const [busy, setBusy] = useState(false);
+  const [watchName, setWatchName] = useState("");
+  const [watchHost, setWatchHost] = useState("");
+  const [watchPort, setWatchPort] = useState("");
+  const [watchKey, setWatchKey] = useState("");
+  const [showWatchKey, setShowWatchKey] = useState(false);
+
+  async function submitAddWatcher() {
+    if (busy || disabled) return;
+    setBusy(true);
+    onBusyChange?.(true);
+    try {
+      const saved = await saveWatchProfile({
+        name: watchName.trim() || watchHost.trim(),
+        host: watchHost.trim(),
+        port: watchPort.trim(),
+        accessKey: watchKey.trim(),
+        verify: true,
+      });
+      await onJoin(saved.profile.id);
+    } catch (failure) {
+      appToast.danger(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+      onBusyChange?.(false);
+    }
+  }
+
+  function onWatcherKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void submitAddWatcher();
+    }
+  }
+
+  return (
+    <div className="welcome-lock-form welcome-watcher-form">
+      <span className="welcome-tag">Watcher · Read-only</span>
+      <h1 id="welcome-title" className="welcome-title">
+        Add watcher profile
+      </h1>
+      <p className="welcome-body">
+        Start the Octopus Streamer on the remote machine and enter its connection details below. Make sure that
+        machine is reachable from this device (same network, VPN/Tailscale, or SSH tunnel).
+      </p>
+
+      <div className="welcome-watcher-fields">
+        <div className="welcome-lock-row welcome-watcher-field">
+          <input
+            aria-label="Profile name"
+            autoFocus
+            className="welcome-lock-input"
+            onChange={(event) => setWatchName(event.target.value)}
+            onKeyDown={onWatcherKeyDown}
+            placeholder="Profile name (e.g. Ubuntu Server)"
+            spellCheck={false}
+            type="text"
+            value={watchName}
+          />
+        </div>
+
+        <div className="welcome-watcher-host-row">
+          <div className="welcome-lock-row welcome-watcher-field welcome-watcher-host">
+            <input
+              aria-label="Host or IP address"
+              className="welcome-lock-input"
+              onChange={(event) => setWatchHost(event.target.value)}
+              onKeyDown={onWatcherKeyDown}
+              placeholder="Host / IP (e.g. 127.0.0.1)"
+              spellCheck={false}
+              type="text"
+              value={watchHost}
+            />
+          </div>
+          <div className="welcome-lock-row welcome-watcher-field welcome-watcher-port">
+            <input
+              aria-label="Port"
+              className="welcome-lock-input"
+              inputMode="numeric"
+              onChange={(event) => setWatchPort(event.target.value)}
+              onKeyDown={onWatcherKeyDown}
+              placeholder="8790"
+              spellCheck={false}
+              type="text"
+              value={watchPort}
+            />
+          </div>
+        </div>
+
+        <div className="welcome-lock-row welcome-watcher-field">
+          <input
+            aria-label="Access key (optional)"
+            autoComplete="off"
+            className="welcome-lock-input"
+            onChange={(event) => setWatchKey(event.target.value)}
+            onKeyDown={onWatcherKeyDown}
+            placeholder="Access key (optional)"
+            spellCheck={false}
+            type={showWatchKey ? "text" : "password"}
+            value={watchKey}
+          />
+          <button
+            aria-label={showWatchKey ? "Hide access key" : "Show access key"}
+            className="welcome-lock-eye"
+            onClick={() => setShowWatchKey((current) => !current)}
+            tabIndex={-1}
+            type="button"
+          >
+            {showWatchKey ? <EyeOff /> : <Eye />}
+          </button>
+        </div>
+      </div>
+
+      <div className="welcome-lock-actions welcome-lock-choice-actions">
+        <button
+          className="welcome-lock-primary"
+          disabled={busy || disabled || !watchHost.trim()}
+          onClick={() => void submitAddWatcher()}
+          type="button"
+        >
+          {busy ? "Connecting…" : "Connect & Watch"}
+        </button>
+        <button
+          className="welcome-lock-forgot"
+          disabled={busy || disabled}
+          onClick={onBack}
+          type="button"
+        >
+          Back
+        </button>
+      </div>
+    </div>
   );
 }
 

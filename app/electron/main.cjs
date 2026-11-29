@@ -3458,9 +3458,9 @@ function requireClientLockWindow(event, token) {
 
 ipcMain.handle("octopus:access-status", async (event, token) => {
   const controller = getClientAccessController();
-  if (!token && currentClientWindowCloseSender(event) && controller.status("").authenticated) {
+  if (!token && currentClientWindowCloseSender(event)) {
     const existing = clientWindows.entryForWebContents(event.sender.id)?.accessToken;
-    const open = existing && controller.status(existing).authenticated ? { token: existing } : controller.openDeviceSession();
+    const open = controller.openDeviceSession(existing);
     if (open) {
       bindClientWindowAccessToken(event, open.token);
       return { ...controller.status(open.token), token: open.token };

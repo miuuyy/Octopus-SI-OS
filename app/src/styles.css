@@ -1190,6 +1190,10 @@
   margin-top: 20px;
 }
 
+.watcher-profile-dialog {
+  padding: 24px;
+}
+
 .welcome-watcher-field {
   height: 46px;
   border-radius: 12px;

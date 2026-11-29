@@ -19,7 +19,7 @@ const bundle = buildSync({
   packages: "external", define: { "import.meta.url": "__configUrl" },
 }).outputFiles[0].text;
 
-function loadDevServer(overrides = {}) {
+function loadDevServer(overrides = {}, env = {}) {
   const world = { events: [], loaderOptions: [], required: [], chatBatch: null };
   world.chatClient = {
     readOperatorChatArtifacts: async (deps, request) => {
@@ -75,6 +75,7 @@ function loadDevServer(overrides = {}) {
     OCTOPUS_INSTALLATION_ROOT: path.join(root, "install"),
     OCTOPUS_LOCAL_PACKAGE_REGISTRY: path.join(root, "registry"),
     OCTOPUS_LOCAL_PACKAGE_LIBRARY: path.join(root, "library"),
+    ...env,
   });
   try { config.plugins.find((plugin) => plugin.name === "octopus-client-server").configureServer(server); }
   finally {
@@ -104,6 +105,17 @@ async function signIn(call) {
   assert.equal(response.status, 200);
   return decodeURIComponent(/octopus_client_access=([^;]+)/.exec(response.headers["set-cookie"])[1]);
 }
+
+test("open-device preview issues a private session cookie and revokes it on logout", async () => {
+  const { call } = loadDevServer({}, { OCTOPUS_CLIENT_ACCESS_OPEN: "1" });
+  const read = (token) => call("/__octopus/access", { method: "GET", url: "/status", token });
+  const response = await read("");
+  assert.equal(response.body.profile, "live");
+  const token = decodeURIComponent(/octopus_client_access=([^;]+)/.exec(response.headers["set-cookie"])[1]);
+  assert.equal((await read(token)).headers["set-cookie"], undefined);
+  assert.equal((await call("/__octopus/access", { url: "/lock", token })).body.authenticated, false);
+  assert.equal((await read(token)).body.authenticated, false);
+});
 
 test("the dev server bundles ES workers and loads the chat client only through the verified package loader", async () => {
   const { world, config, call } = loadDevServer();

@@ -24,7 +24,7 @@ const stubbed = {
   OctopusTerminal: 'export function OctopusTerminal() { return createElement("div", { "data-terminal": "" }); }',
   shellSession: "export function createLaunchShellSession() { return {}; }",
   WelcomeOverlay: "export function WelcomeOverlay() { return null; }",
-  PasswordGate: 'export function PasswordGate() { return createElement("div", { "data-password-gate": "" }); }',
+  PasswordGate: 'export function PasswordGate() { return createElement("div", { "data-password-gate": "" }); } export function WatcherProfileDialog() { return null; }',
   ChatGptSignInGate: "export function ChatGptSignInGate() { return null; }",
   MorphVideoDotCloud: "export function StateMorphDotCloud() { return null; }",
   OctopusDotCloud: 'export function OctopusDotCloud({ skipReveal }) { return createElement("div", { "data-skip-reveal": String(skipReveal) }); }',

@@ -39,9 +39,9 @@ const passthrough = (name) => `export function ${name}({ children }) { return ch
 const nothing = (...names) => names.map((name) => `export function ${name}() { return null; }`).join("\n");
 const appStubs = {
   "./components/icon-glyphs/shell": "",
-  "./components/shell/OperatorShell": `import { createElement } from "react"; export function OperatorShell() { return createElement("section", { className: "stub-operator-shell" }); }`,
+  "./components/shell/OperatorShell": `import { createElement } from "react"; export function OperatorShell(props) { globalThis.__boot.shell = props; return createElement("section", { className: "stub-operator-shell", "data-profile": props.accessProfile }); }`,
   "./components/onboarding/WelcomeOverlay": nothing("WelcomeOverlay"),
-  "./components/onboarding/PasswordGate": `import { createElement } from "react"; export function PasswordGate({ mode }) { return createElement("form", { className: "stub-password-gate", "data-mode": mode }); }`,
+  "./components/onboarding/PasswordGate": `import { createElement } from "react"; export function PasswordGate({ mode }) { return createElement("form", { className: "stub-password-gate", "data-mode": mode }); } export function WatcherProfileDialog(props) { globalThis.__boot.watcherDialog = props; return createElement("div", { className: "stub-watcher-dialog" }); }`,
   "./components/onboarding/ChatGptSignInGate": `import { createElement } from "react"; export function ChatGptSignInGate() { return createElement("div", { className: "stub-chatgpt-gate" }); }`,
   "./onboarding/chatgptSignIn": "export const chatgptSignInAvailable = () => globalThis.__boot.chatgptAvailable === true;",
   "./account/useChatgptAccount": "export function useChatgptAccount() { return { account: { signedIn: globalThis.__boot.chatgptSignedIn !== false } }; }",
@@ -192,6 +192,25 @@ test("Client Lab and an access-required probe never show the launch gate, and lo
   await settle();
   assert.ok(shown(".stub-operator-shell"));
   assert.equal(shown(".stub-chatgpt-gate"), false);
+});
+
+test("adding a Watcher from an authenticated account preserves its workspace on cancel and switches only after connecting", async () => {
+  await showApp(live, runtime("ready"));
+  const original = document.querySelector(".stub-operator-shell");
+  boot.shell.onAddWatcher();
+  await settle();
+  assert.ok(shown(".stub-watcher-dialog"));
+  assert.equal(document.querySelector(".stub-operator-shell"), original);
+  boot.watcherDialog.onBack();
+  await settle();
+  assert.equal(shown(".stub-watcher-dialog"), false);
+  assert.equal(document.querySelector(".stub-operator-shell"), original);
+  boot.shell.onAddWatcher();
+  await settle();
+  await boot.watcherDialog.onJoin("saved-source");
+  await settle();
+  assert.equal(document.querySelector(".stub-operator-shell")?.dataset.profile, "watch");
+  assert.equal(shown(".stub-watcher-dialog"), false);
 });
 
 test("the launch scene shows the launch shell, greets first, and exits only after the greeting", async () => {

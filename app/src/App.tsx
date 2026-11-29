@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import "./components/icon-glyphs/shell";
 import { OperatorShell } from "./components/shell/OperatorShell";
 import { WelcomeOverlay } from "./components/onboarding/WelcomeOverlay";
-import { PasswordGate } from "./components/onboarding/PasswordGate";
+import { PasswordGate, WatcherProfileDialog } from "./components/onboarding/PasswordGate";
 import { StateMorphDotCloud } from "./components/onboarding/MorphVideoDotCloud";
 import { LaunchTerminal } from "./components/onboarding/LaunchTerminal";
 import { WorkspaceSetupGate } from "./components/onboarding/WorkspaceSetupGate";
@@ -40,7 +40,7 @@ const LOCK_TOUCH_ID_FRAME_SCALES = [1, 2 / 3];
 export function App() {
   const [onboardingState, setOnboardingState] = useState<OnboardingState>(() => initializeOnboarding());
   const [welcomeDismissed, setWelcomeDismissed] = useState(false);
-  const [lockInitialView, setLockInitialView] = useState<"password" | "add-watcher">("password");
+  const [addingWatcher, setAddingWatcher] = useState(false);
   const { access, accessError, setAccess } = useClientAccess();
   const runtimeScopeKey = `${access?.authenticated ? access.profile ?? "" : "locked"}:${access?.watcherProfile?.id ?? ""}`;
   const runtimeHost = useRuntimeHost(runtimeScopeKey);
@@ -71,6 +71,8 @@ export function App() {
     if (launchGate) setLaunchVisible(true);
     else if (access?.profile !== "live") setLaunchVisible(false);
   }, [access?.profile, launchGate]);
+
+  useEffect(() => { if (!access?.authenticated) setAddingWatcher(false); }, [access?.authenticated]);
 
   if (!access) {
     return (
@@ -157,9 +159,8 @@ export function App() {
       <>
         {primaryWindowControls}
         <LockScreen
-          initialView={lockInitialView}
           mode="unlock"
-          onUnlock={(next) => { setLockInitialView("password"); setAccess(next); }}
+          onUnlock={setAccess}
         />
         <AppToastViewport />
       </>
@@ -193,9 +194,8 @@ export function App() {
       <>
         {primaryWindowControls}
         <LockScreen
-          initialView={lockInitialView}
           mode="set"
-          onUnlock={(next) => { setLockInitialView("password"); setAccess(next); }}
+          onUnlock={setAccess}
         />
         {launchOverlay}
         <AppToastViewport />
@@ -208,19 +208,10 @@ export function App() {
   async function handleSwitchProfile(request: OctopusClientProfileSwitchRequest) {
     try {
       const next = await switchClientAccessProfile(request);
-      setLockInitialView("password");
       setAccess(next);
     } catch (error) {
       appToast.danger(error instanceof Error ? error.message : String(error));
     }
-  }
-
-  function handleAddWatcher() {
-    setLockInitialView("add-watcher");
-    void lockClientAccess().then(setAccess).catch((error) => {
-      setLockInitialView("password");
-      appToast.danger(error instanceof Error ? error.message : String(error));
-    });
   }
 
   return (
@@ -232,9 +223,8 @@ export function App() {
             accessProfile={access.profile}
             clientWindow={clientWindow}
             key={profileInstanceKey}
-            onAddWatcher={handleAddWatcher}
+            onAddWatcher={() => setAddingWatcher(true)}
             onLogOut={() => {
-              setLockInitialView("password");
               void lockClientAccess().then(setAccess).catch((error) => {
                 appToast.danger(error instanceof Error ? error.message : String(error));
               });
@@ -245,6 +235,13 @@ export function App() {
           />
         </WorkspaceSetupGate>
       </ClientPreferencesProvider>
+      {addingWatcher ? (
+        <WatcherProfileDialog onBack={() => setAddingWatcher(false)} onJoin={async (id) => {
+          const next = await switchClientAccessProfile({ profile: "watch", watcherProfileId: id });
+          setAddingWatcher(false);
+          setAccess(next);
+        }} />
+      ) : null}
       {launchOverlay}
       <AppToastViewport anchorToWorkspace />
     </>
@@ -252,11 +249,9 @@ export function App() {
 }
 
 function LockScreen({
-  initialView = "password",
   mode,
   onUnlock,
 }: {
-  initialView?: "password" | "add-watcher";
   mode: "set" | "unlock";
   onUnlock: (status: OctopusClientAccessStatus) => void;
 }) {
@@ -368,7 +363,6 @@ function LockScreen({
             </div>
           ) : (
             <PasswordGate
-              initialView={initialView}
               mode={mode}
               onDone={(status) => { void handlePasswordAccess(status); }}
             />

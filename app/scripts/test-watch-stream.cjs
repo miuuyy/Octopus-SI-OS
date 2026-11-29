@@ -228,6 +228,15 @@ test("multi-profile access controller allows switching between live, lab, and wa
       labCredentialPath: path.join(root, "client-lab-access.json"),
     });
     const watchProfile = { id: "watch_1", name: "Ubuntu Prod", host: "10.0.0.5", port: 8790, protocol: "http", hasAccessKey: true };
+    const openDevice = createClientAccessController({ credentialPath: path.join(root, "device.json"), openAccess: "1" });
+    const local = openDevice.openDeviceSession();
+    assert.equal(openDevice.requireSession(local.token, ["live"]).profile, "live");
+    const remote = openDevice.switchProfile(local.token, { profile: "watch", watcherProfile: watchProfile });
+    assert.equal(openDevice.openDeviceSession(remote.token).profile, "watch");
+    assert.equal(controller.openDeviceSession(remote.token), null);
+    assert.equal(openDevice.status(local.token).authenticated, false);
+    assert.throws(() => openDevice.requireSession("", ["live"]), /locked or expired/);
+    assert.throws(() => openDevice.requireSession(remote.token, ["live"]), /cannot use this capability/);
 
     // Watcher can open even before Administrator password is configured
     const watched = controller.unlockWatcher(watchProfile);
