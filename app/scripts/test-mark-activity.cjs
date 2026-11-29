@@ -589,7 +589,7 @@ function eventLog(overrides = {}) {
   const host = hookHost(), requests = [];
   let generation = 0;
   const client = { hasProjectionBridge: () => true, formatProjectionError: (error) => error.message, readProjection: (method, params) => new Promise((resolve, reject) => requests.push({ method, params, resolve, reject })) };
-  const resource = load("src/components/projectionResource.tsx", { react: host.react, "../design-system/components": {}, "../projectionClient": client, "./OctopusLoadingLogo": load("src/components/OctopusLoadingLogo.tsx") });
+  const resource = load("src/components/projectionResource.tsx", { react: host.react, "../design-system/components": {}, "../projectionClient": client, "./OctopusLoadingLogo": load("src/components/OctopusLoadingLogo.tsx", { react: host.react, "./loadingClock": load("src/components/loadingClock.ts") }) });
   const View = load("src/components/EventLogView.tsx", {
     react: host.react, "../projectionClient": client, "../projectionLive": { useProjectionGeneration: () => generation },
     "../runtimeFormat": {}, "./chat/format": {}, "./IconGlyphs": {}, "./JsonPanel": {}, "./SurfaceCopyButton": {},
