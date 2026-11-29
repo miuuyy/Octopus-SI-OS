@@ -4,6 +4,7 @@ unmaintained = "all"
 unsound = "all"
 unused-ignored-advisory = "deny"
 ignore = [
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 arrives through x25519-dalek 2.0.1 under age in octopus-secrets and clatter in octopus-exec-substrate; 4.1.3 compiles the affected AVX-512 backend only on a nightly compiler and Octopus is built on stable; age 0.12.1 and clatter 2.3.0 still require x25519-dalek 2 and the fix exists only from curve25519-dalek 5.1.0; remove when both move to x25519-dalek 3, and re-evaluate before building on nightly" },
     { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 is unmaintained with no patched release; it remains in imported Codex auth/protocol timestamp types and transitively through rmcp, schemars, rama-http and livekit-protocol/pbjson-types, so replacing direct calls alone cannot remove it; accept this maintenance risk until those graphs migrate to maintained date types, then remove this entry" },
     { id = "RUSTSEC-2024-0388", reason = "derivative 2.2.0 is an unmaintained proc-macro used by starlark and starlark_syntax 0.14.2 under octopus-execpolicy; no starlark release drops it" },
     { id = "RUSTSEC-2024-0436", reason = "paste 1.0.15 is an unmaintained proc-macro used by starlark 0.14.2 under octopus-execpolicy and by v8 under octopus-code-mode-engine; neither has a release without it" },
