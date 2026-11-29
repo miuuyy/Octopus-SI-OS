@@ -46,6 +46,7 @@ function createClientAccessController(options = {}) {
       authenticated: Boolean(session),
       profile: session?.profile ?? null,
       expiresAt: session ? new Date(session.expiresAt).toISOString() : null,
+      watcherProfile: session?.watcherProfile ?? null,
     };
   }
 
@@ -109,6 +110,25 @@ function createClientAccessController(options = {}) {
     return status("");
   }
 
+  function revokeWatcher(profileId) {
+    const tokens = [];
+    for (const [token, session] of sessions) {
+      if (session.profile === "watch" && session.watcherProfileId === profileId) {
+        tokens.push(token);
+        sessions.delete(token);
+      }
+    }
+    return tokens;
+  }
+
+  function watcherExpiresAt(profileId) {
+    let expiry = 0;
+    for (const session of sessions.values()) {
+      if (session.watcherProfileId === profileId) expiry = Math.max(expiry, session.expiresAt);
+    }
+    return expiry;
+  }
+
   function labAccess(token) {
     requireSession(token, ["live"]);
     return {
@@ -118,11 +138,12 @@ function createClientAccessController(options = {}) {
   }
 
   function accessDetails(token) {
-    const session = requireSession(token);
+    const session = requireSession(token, ["live", "lab", "watch"]);
     const record = environmentAdministratorSecret ? null : readCredential();
     const live = session.profile === "live";
     return {
       profile: session.profile,
+      watcherProfile: session.watcherProfile ?? null,
       minimumLength: MIN_PASSWORD_LENGTH,
       administrator: {
         configured: Boolean(environmentAdministratorSecret || record),
@@ -203,15 +224,56 @@ function createClientAccessController(options = {}) {
     return createSession("live");
   }
 
-  function createSession(profile) {
+  function unlockWatcher(watcherProfile) {
+    if (!watcherProfile || typeof watcherProfile.id !== "string" || !watcherProfile.id) {
+      throw new Error("Choose a valid watcher profile.");
+    }
+    return createSession("watch", {
+      watcherProfileId: watcherProfile.id,
+      watcherProfile: {
+        id: watcherProfile.id,
+        name: watcherProfile.name,
+        host: watcherProfile.host,
+        port: watcherProfile.port,
+        protocol: watcherProfile.protocol === "https" ? "https" : "http",
+        hasAccessKey: Boolean(watcherProfile.hasAccessKey ?? watcherProfile.accessKey),
+      },
+    });
+  }
+
+  function switchProfile(token, target) {
+    const current = requireSession(token, ["live", "lab", "watch"]);
+    const nextProfile = target?.profile;
+    if (nextProfile === "live") {
+      if (current.profile === "live") {
+        return { token, profile: "live", expiresAt: new Date(current.expiresAt).toISOString(), watcherProfile: null };
+      }
+      throw new Error("Unlock with the Administrator password or Touch ID to switch to Administrator.");
+    }
+    if (nextProfile === "lab") {
+      if (current.profile === "watch") throw new Error("Unlock with the Test password to open Test.");
+      sessions.delete(token);
+      return createSession("lab");
+    }
+    if (nextProfile === "watch") {
+      const result = unlockWatcher(target?.watcherProfile);
+      sessions.delete(token);
+      return result;
+    }
+    throw new Error(`Unsupported client profile: ${String(nextProfile || "")}`);
+  }
+
+  function createSession(profile, extras = {}) {
     const token = crypto.randomBytes(32).toString("base64url");
     const expiresAt = now() + SESSION_TTL_MS;
-    sessions.set(token, { profile, expiresAt });
-    return { token, profile, expiresAt: new Date(expiresAt).toISOString() };
+    const watcherProfileId = extras.watcherProfileId || null;
+    const watcherProfile = extras.watcherProfile || null;
+    sessions.set(token, { profile, expiresAt, watcherProfileId, watcherProfile });
+    return { token, profile, expiresAt: new Date(expiresAt).toISOString(), watcherProfile };
   }
 
   function readSession(token) {
-    if (openAccess) return { profile: "live", expiresAt: now() + SESSION_TTL_MS };
+    if (openAccess && !token) return { profile: "live", expiresAt: now() + SESSION_TTL_MS, watcherProfileId: null, watcherProfile: null };
     if (typeof token !== "string" || !token) return null;
     const session = sessions.get(token);
     if (!session) return null;
@@ -261,6 +323,9 @@ function createClientAccessController(options = {}) {
   }
 
   return {
+    openDeviceSession: () => openAccess ? createSession("live") : null,
+    revokeWatcher,
+    watcherExpiresAt,
     accessDetails,
     configure,
     credentialFingerprint,
@@ -270,7 +335,9 @@ function createClientAccessController(options = {}) {
     lock,
     requireSession,
     status,
+    switchProfile,
     unlock,
+    unlockWatcher,
     unlockWithTouchId,
     updateAdministratorAccess,
     updateLabAccess,

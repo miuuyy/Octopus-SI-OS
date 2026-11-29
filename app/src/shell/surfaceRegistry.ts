@@ -154,7 +154,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   },
 ];
 
-export function useClientSurfaces(accessProfile: "live" | "lab"): SurfaceRegistryState {
+export function useClientSurfaces(accessProfile: import("../electron").OctopusClientAccessProfile): SurfaceRegistryState {
   const documents = useClientSurfaceDocuments(accessProfile);
   const extensions = useClientExtensions(accessProfile);
   return useMemo(() => {

@@ -55,7 +55,7 @@ const { useChatCapabilityCatalog } = load("components/chat/useChatCapabilityCata
 });
 function Host() {
   current = useChatCapabilityCatalog("live", true, true, home);
-  gateInput = { ...capabilities, ...current, chatDraftKey, enabled: true, runtimeReady: true, runtimeBlockReason: "", queueReady: true, queueError: "", loadingMessages: false,
+  gateInput = { ...capabilities, ...current, chatDraftKey, accessProfile: "live", enabled: true, runtimeReady: true, runtimeBlockReason: "", queueReady: true, queueError: "", loadingMessages: false,
     artifactWriterAvailable: true, activeRun: { writable: true }, activeRunId: "run", activeRunKey: "run", replyOpen, replyRunKey: replyOpen ? "run" : "",
     activeRunSteeringPending: false, queuedTurns: [], applicationMutationPending: "", clientAgentSelectionReady: true,
     providerSelectionReady: current.providerInterfacesLoaded, activeProvider: current.providerInterfaces.find((item) => item.id === provider.id),
@@ -75,6 +75,7 @@ async function main() {
   let first, second; await React.act(async () => { first = current.refreshProviderInterfaces(); second = current.refreshProviderInterfaces(); });
   assert.equal(first, second); assert.equal(catalogReads.length, 1);
   await settle(catalogReads[0], { providers: [provider] }); await settle(usageReads[0], new Map()); assert.equal(latestGate.canSubmit, true);
+  assert.equal(gate({ ...gateInput, accessProfile: "watch" }).canSubmit, false);
   assert.equal(newTaskGate().canSubmit, false); await settle(contextReads[0], []); assert.equal(newTaskGate().canSubmit, true);
   replyOpen = true; await render(); const beforeUsage = traces.length;
   await telemetry(0); await telemetry(1); assert.equal(usageReads.length, 2); assert.equal(catalogReads.length, 1);

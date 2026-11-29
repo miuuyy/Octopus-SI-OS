@@ -75,7 +75,7 @@ export function TaskActionsController({
   onSelectChat,
 }: {
   runtimeHome: string;
-  accessProfile: "live" | "lab";
+  accessProfile: import("../../electron").OctopusClientAccessProfile;
   activeChatRunId: string;
   chatOrderIds: string[];
   chatRuns: ChatRun[];

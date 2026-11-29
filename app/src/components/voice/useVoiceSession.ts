@@ -145,6 +145,13 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
   }, [resolvePendingAudioArtifact]);
 
   const refreshDevices = useCallback(async () => {
+    if (accessProfile === "watch") {
+      setInputDevices([]);
+      setOutputDevices([]);
+      setDeviceError("");
+      return;
+    }
+
     if (accessProfile === "lab") {
       const inputs = [{ deviceId: "test-microphone", label: "Test microphone" }];
       const outputs = [{ deviceId: "test-speaker", label: "Test speaker" }];
@@ -304,6 +311,12 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
     meter.set(quietMeter());
     setPhase("requesting");
     if (accessProfile === "live") recordVoiceStartup(call, "checking control");
+
+    if (accessProfile === "watch") {
+      setError("Voice calls are unavailable in read-only Watcher mode.");
+      setPhase("idle");
+      return;
+    }
 
     if (accessProfile === "lab") {
       startedAtRef.current = performance.now();
@@ -680,6 +693,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
   }, []);
 
   const toggleMute = useCallback(() => {
+    if (accessProfile === "watch") return;
     if (accessProfile === "lab") {
       if (phase !== "listening" && phase !== "muted") return;
       const muted = phase !== "muted";

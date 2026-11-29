@@ -7,7 +7,7 @@ const EMPTY_DISMISSALS = new Set<string>();
 
 export function useHomeSurfaceDocuments(
   surfaces: AdmittedClientSurfaceDocument[],
-  scope: HomeSurfaceScope & { accessProfile: "live" | "lab" },
+  scope: HomeSurfaceScope & { accessProfile: import("../electron").OctopusClientAccessProfile },
 ) {
   const storageKey = `octopus.home.surface-dismissals.v1:${JSON.stringify([scope.accessProfile, scope.runId, scope.interfaceId])}`;
   const [stored, setStored] = useState<{ key: string; ids: Set<string>; error: string }>(() => readDismissals(storageKey));

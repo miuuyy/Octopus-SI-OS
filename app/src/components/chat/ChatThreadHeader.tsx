@@ -13,7 +13,7 @@ import { ShellTooltip } from "../shell/ShellTooltip";
 
 type Props = {
   actionsVisible?: boolean;
-  accessProfile: "live" | "lab";
+  accessProfile: import("../../electron").OctopusClientAccessProfile;
   activeRun: ChatRun | null;
   edgeScrolled: boolean;
   pinnedContextCount: number;

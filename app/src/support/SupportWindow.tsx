@@ -4,7 +4,7 @@ import { OcButton, OcCheckbox, OcTextArea } from "../design-system/components";
 export type SupportReport = {
   report_id: string;
   captured_at: string;
-  access: "live" | "lab" | "locked";
+  access: "live" | "lab" | "watch" | "locked";
   application: { version: string; revision: string | null; platform: string; arch: string };
   [key: string]: unknown;
 };

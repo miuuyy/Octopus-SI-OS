@@ -11,6 +11,7 @@ const { writeJsonFileAtomicallySync } = require("./atomicJsonFile.cjs");
 
 const clientLaunchSelectionPath = path.join(app.getPath("appData"), "Octopus", "launch.json");
 const clientLaunchSelection = resolveClientLaunchSelection({ selectionPath: clientLaunchSelectionPath, userRoot: os.homedir(), env: process.env });
+const hasLocalHome = Boolean(process.env.OCTOPUS_HOME?.trim()) || fs.existsSync(path.join(clientLaunchSelection.home, "registry"));
 process.env.OCTOPUS_HOME = clientLaunchSelection.home;
 if (clientLaunchSelection.codexHome) process.env.CODEX_HOME = clientLaunchSelection.codexHome;
 const clientEnvironment = loadClientEnvironment();
@@ -38,6 +39,8 @@ const {
 } = require("./projection.cjs");
 const { projectionReadRequest } = require("./projectionReadContract.cjs");
 const { createClientAccessController } = require("./clientAccess.cjs");
+const { createWatchProfileStore, probeWatchSource } = require("./watchProfiles.cjs");
+const { createWatchProjectionStore } = require("./watchProjection.cjs");
 const {
   cascadeClientWindowBounds,
   createClientWindowRegistry,
@@ -132,6 +135,9 @@ const { commitProjectionClientAuthoring: commitProjectionClientAuthoringTransact
 const OPERATOR_CHAT_INTERFACE = "world_operator_chat";
 
 const projectionStores = new Map();
+const ALL_CLIENT_PROFILES = ["live", "lab", "watch"];
+let watchProfileStore = null;
+let watchExpiryTimer = null;
 let clientSurfaceDocumentStore = null;
 let clientExtensionStore = null;
 let clientSetupStore = null;
@@ -231,7 +237,7 @@ let relaunchRequested = false;
 const clientWindowClose = createClientWindowCloseHost({
   accessTokenForSender(sender) { return clientWindows.entryForWebContents(sender.id)?.accessToken ?? ""; },
   authorize(sender, token) {
-    getClientAccessController().requireSession(token);
+    getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
     const entry = clientWindows.entryForWebContents(sender.id);
     if (!entry || entry.win.webContents !== sender || entry.accessToken !== token) {
       throw new Error("Window close belongs to its authenticated client renderer.");
@@ -511,7 +517,89 @@ async function promptTouchId(reason) {
   await systemPreferences.promptTouchID(reason);
 }
 
-function getProjectionStore(profile) {
+function getWatchProfileStore() {
+  if (!watchProfileStore) {
+    watchProfileStore = createWatchProfileStore({
+      storagePath: path.join(path.dirname(getClientAccessController().credentialPath), "client-watch-profiles.json"),
+    });
+  }
+  return watchProfileStore;
+}
+
+function projectionRecipients(profile, watcherId) {
+  const recipients = [];
+  const windows = [...clientWindows.entries(), ...taskMonitorWindows.values(), ...workerEnvironmentWindows.values()];
+  if (quickTaskWindow) windows.push({ win: quickTaskWindow, accessToken: quickTaskAccessToken });
+  for (const { win, accessToken } of windows) {
+    if (win.isDestroyed() || win.webContents.isDestroyed()) continue;
+    let session;
+    try { session = getClientAccessController().requireSession(accessToken, [profile]); } catch { continue; }
+    if (profile !== "watch" || session.watcherProfileId === watcherId) recipients.push(win.webContents);
+  }
+  return recipients;
+}
+
+function closeUnusedWatchProjections() {
+  clearTimeout(watchExpiryTimer);
+  let next = Infinity;
+  for (const store of projectionStores.values()) {
+    if (!store.profile?.id) continue;
+    if (!projectionRecipients("watch", store.profile.id).length) closeWatchProjectionStore(store.profile.id);
+    else next = Math.min(next, getClientAccessController().watcherExpiresAt(store.profile.id));
+  }
+  if (Number.isFinite(next)) {
+    watchExpiryTimer = setTimeout(closeUnusedWatchProjections, Math.max(1, next - Date.now()));
+    watchExpiryTimer.unref();
+  }
+}
+
+function watchProjectionStoreKey(profileId) {
+  return `watch:${profileId}`;
+}
+
+function closeWatchProjectionStore(profileId) {
+  const key = watchProjectionStoreKey(profileId);
+  const existing = projectionStores.get(key);
+  if (!existing) return;
+  existing.close?.();
+  projectionStores.delete(key);
+}
+
+function getWatchProjectionStore(profileId) {
+  const profile = getWatchProfileStore().get(profileId);
+  if (!profile) throw new Error("Selected watcher profile no longer exists.");
+  const key = watchProjectionStoreKey(profileId);
+  const existing = projectionStores.get(key);
+  if (existing
+    && existing.profile.host === profile.host
+    && existing.profile.port === profile.port
+    && existing.profile.protocol === profile.protocol
+    && existing.profile.accessKey === profile.accessKey
+    && existing.profile.name === profile.name) {
+    return existing;
+  }
+  if (existing) closeWatchProjectionStore(profileId);
+  const store = createWatchProjectionStore(profile, {
+    onChange: (generation, kind) => {
+      const recipients = projectionRecipients("watch", profileId);
+      for (const sender of recipients) sender.send("octopus:projection-changed", { generation, kind });
+      if (!recipients.length) closeWatchProjectionStore(profileId);
+    },
+    onStateChange: (state) => {
+      const recipients = projectionRecipients("watch", profileId);
+      for (const sender of recipients) sender.send("octopus:runtime-host-state", state);
+      if (!recipients.length) closeWatchProjectionStore(profileId);
+    },
+  });
+  projectionStores.set(key, store);
+  closeUnusedWatchProjections();
+  return store;
+}
+
+function getProjectionStore(profile, session = null) {
+  if (profile === "watch") {
+    return getWatchProjectionStore(session?.watcherProfileId);
+  }
   if (!projectionStores.has(profile)) {
     projectionStores.set(profile, createClientProjectionStore(profile, {
       resolveRepoRoot,
@@ -528,13 +616,8 @@ function getProjectionStore(profile) {
       nativeBrowserPresentationsForProjection: profile === "live" ? id => (nativeBrowserPresentations?.snapshot() ?? []).filter(value => value.worker_environment_id === id) : undefined,
       projectEePolicies: profile === "live" ? projectEePolicies : undefined,
       onChange: (generation, kind) => {
-        for (const win of BrowserWindow.getAllWindows()) {
-          if (!win.isDestroyed()) {
-            win.webContents.send("octopus:projection-changed", {
-              generation,
-              kind: ["ledger", "runs", "files"].includes(kind) ? kind : "structure",
-            });
-          }
+        for (const sender of projectionRecipients(profile)) {
+          sender.send("octopus:projection-changed", { generation, kind: ["ledger", "runs", "files"].includes(kind) ? kind : "structure" });
         }
         if (profile === "live") scheduleNativeDesktopPresentations();
         if (profile === "live" && kind !== "ledger") {
@@ -2020,6 +2103,7 @@ function createWindow(inheritedAccessToken = "", options = {}) {
   });
   win.on("closed", () => {
     paneWindowDrag.removeOwner(clientWebContentsId);
+    closeUnusedWatchProjections();
     if (clientWindows.entries().length === 0 && paneDragPreviewHost && !paneDragPreviewHost.win.isDestroyed()) paneDragPreviewHost.win.destroy();
     if (primaryWindow === win) primaryWindow = null;
     if (accessClaim) accessInheritanceClaims.delete(accessClaim);
@@ -2285,6 +2369,7 @@ function createWorkerEnvironmentWindow(accessToken, target) {
   win.on("closed", () => {
     accessInheritanceClaims.delete(accessClaim);
     workerEnvironmentWindows.delete(key);
+    closeUnusedWatchProjections();
   });
   loadRendererWindow(win, {
     window: "worker-environment",
@@ -2355,6 +2440,7 @@ function createTaskMonitorWindow(accessToken, runId) {
   win.on("closed", () => {
     accessInheritanceClaims.delete(accessClaim);
     taskMonitorWindows.delete(key);
+    closeUnusedWatchProjections();
   });
   loadRendererWindow(win, { window: "task-monitor", runId });
   return win;
@@ -2550,7 +2636,7 @@ function ensurePrimaryClientWindow() {
 }
 
 function ensureClientWindowForAccess(accessToken, focusedWindow = BrowserWindow.getFocusedWindow()) {
-  getClientAccessController().requireSession(accessToken);
+  getClientAccessController().requireSession(accessToken, ALL_CLIENT_PROFILES);
   const existing = selectedClientWindow(accessToken, focusedWindow);
   if (existing) return existing;
   return createWindow(accessToken, { primary: !clientWindows.primaryEntry() });
@@ -2564,7 +2650,7 @@ function authenticatedClientWindowToken(win) {
   const entry = clientWindows.entryForWindow(win);
   if (!entry?.accessToken) return "";
   try {
-    getClientAccessController().requireSession(entry.accessToken);
+    getClientAccessController().requireSession(entry.accessToken, ALL_CLIENT_PROFILES);
     return entry.accessToken;
   } catch {
     return "";
@@ -2597,9 +2683,7 @@ if (!gotSingleInstanceLock) {
     void app.whenReady().then(() => {
       ensureRuntimeHost();
       focusAppropriateClientWindow();
-      void initializeRuntimeHost().catch((error) => appendClientLog("error", "client.startup_failed", {
-        message: error instanceof Error ? error.message : String(error),
-      }));
+      if (hasLocalHome) return initializeRuntimeHost();
     }).catch((error) => appendClientLog("error", "client.startup_failed", {
       message: error instanceof Error ? error.message : String(error),
     }));
@@ -2611,9 +2695,10 @@ if (!gotSingleInstanceLock) {
     grantLocalMediaPermissions();
     ensureRuntimeHost();
     createWindow();
-    void initializeRuntimeHost().catch((error) => appendClientLog("error", "client.startup_failed", {
+    if (hasLocalHome) void initializeRuntimeHost().catch((error) => appendClientLog("error", "client.startup_failed", {
       message: error instanceof Error ? error.message : String(error),
     }));
+
     app.on("activate", () => {
       setAppIdentity();
       focusAppropriateClientWindow();
@@ -2865,6 +2950,12 @@ function publishTerminalEvent(channel, payload) {
     terminalHost?.closeSender(owner.senderId);
     return;
   }
+  if (owner.scope === "launch") {
+    const token = clientWindows.entryForWebContents(owner.senderId)?.accessToken;
+    if (token) {
+      try { getClientAccessController().requireSession(token, ["live"]); } catch { return; }
+    }
+  }
   const { owner: _owner, ...event } = payload;
   win.webContents.send(channel, event);
 }
@@ -2878,6 +2969,8 @@ function requireRuntimeStateAccess(event, token) {
     if (!primaryWindow || primaryWindow.isDestroyed() || primaryWindow.webContents.id !== event.sender.id) {
       throw new Error("Pre-password runtime state belongs to the primary Octopus window");
     }
+    const boundToken = clientWindows.entryForWebContents(event.sender.id)?.accessToken;
+    if (boundToken) getClientAccessController().requireSession(boundToken, ["live"]);
     return { mode: "bootstrap", profile: null };
   }
   const session = getClientAccessController().requireSession(token, ["live"]);
@@ -2913,11 +3006,16 @@ function publishRuntimeEvent(channel, payload) {
   return published;
 }
 
-function labRuntimeHostState(token) {
+function nonLiveRuntimeHostState(token) {
   if (typeof token !== "string" || !token) return null;
-  return getClientAccessController().requireSession(token).profile === "lab"
-    ? getProjectionStore("lab").runtimeHostState()
-    : null;
+  const session = getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
+  if (session.profile === "lab") return getProjectionStore("lab").runtimeHostState();
+  if (session.profile === "watch") {
+    const store = getWatchProjectionStore(session.watcherProfileId);
+    store.ensureWatchers();
+    return store.runtimeHostState();
+  }
+  return null;
 }
 
 function clearRuntimeEventSubscription(senderId) {
@@ -2930,10 +3028,10 @@ function clearRuntimeEventSubscription(senderId) {
 }
 
 function subscribeRuntimeEvents(event, token) {
-  const lab = labRuntimeHostState(token);
-  if (lab) {
+  const nonLive = nonLiveRuntimeHostState(token);
+  if (nonLive) {
     clearRuntimeEventSubscription(event.sender.id);
-    event.sender.send("octopus:runtime-host-state", lab);
+    event.sender.send("octopus:runtime-host-state", nonLive);
     return { subscribed: true };
   }
   requireRuntimeStateAccess(event, token);
@@ -2954,8 +3052,8 @@ function unsubscribeRuntimeEvents(event) {
 }
 
 async function runtimeBootStatusHandler(event, token) {
-  const lab = labRuntimeHostState(token);
-  if (lab) return lab;
+  const nonLive = nonLiveRuntimeHostState(token);
+  if (nonLive) return nonLive;
   requireRuntimeStateAccess(event, token);
   return ensureRuntimeHost().probe();
 }
@@ -2971,9 +3069,13 @@ function trackTerminalSender(sender) {
 }
 
 ipcMain.handle("octopus:transport-defaults", async (_event, token) => {
-  const { profile } = getClientAccessController().requireSession(token);
+  const session = getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
+  if (session.profile === "watch") {
+    const state = getWatchProjectionStore(session.watcherProfileId).runtimeHostState();
+    return { endpoint: state.endpoint, repoRoot: null, octopusHome: state.home, registryRoot: null, stateRoot: null, ledgerPath: null };
+  }
   const octopusHome = resolveOctopusHome();
-  return profile === "lab"
+  return session.profile === "lab"
     ? { endpoint: getProjectionStore("lab").runtimeHostState().endpoint, repoRoot: null, octopusHome: null, registryRoot: null, stateRoot: null, ledgerPath: null }
     : {
       endpoint: defaultRuntimeEndpoint(),
@@ -2989,7 +3091,7 @@ ipcMain.handle("octopus:app-info", async () => clientApplicationInfo());
 
 ipcMain.handle("octopus:support-open", async (event, token) => {
   if (!clientWindows.entryForWebContents(event.sender.id) || event.senderFrame !== event.sender.mainFrame) throw new Error("Problem reports must be opened from the Octopus client.");
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
   getClientSupportHost().open(token);
 });
 
@@ -3132,14 +3234,14 @@ ipcMain.handle("octopus:chatgpt-sign-in-cancel", async (event, token, loginId) =
 });
 
 ipcMain.handle("octopus:clipboard-write", async (_event, token, value) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
   if (typeof value !== "string") throw new Error("clipboard value must be a string");
   await clipboard.writeText(value);
   return { copied: true };
 });
 
 ipcMain.handle("octopus:client-log", async (_event, token, request) => {
-  const { profile } = getClientAccessController().requireSession(token);
+  const { profile } = getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
   const level = ["info", "warning", "error"].includes(request?.level) ? request.level : "info";
   const event = String(request?.event || "renderer.event").slice(0, 160);
   const message = String(request?.message || "").slice(0, 8_000);
@@ -3148,7 +3250,7 @@ ipcMain.handle("octopus:client-log", async (_event, token, request) => {
 });
 
 ipcMain.handle("octopus:open-client-logs", async (_event, token) => {
-  const { profile } = getClientAccessController().requireSession(token);
+  const { profile } = getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
   const logPath = await appendClientLog("info", "diagnostics.logs_opened", { profile });
   const result = await shell.openPath(path.dirname(logPath));
   if (result) throw new Error(result);
@@ -3243,7 +3345,7 @@ ipcMain.handle("octopus:client-directory-select", async (event, token, request) 
 });
 
 ipcMain.handle("octopus:client-file-save", async (event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   const browserWindow = BrowserWindow.fromWebContents(event.sender);
   if (!browserWindow || browserWindow.isDestroyed()) throw new Error("Saving requires an active window.");
   return saveClientFile({
@@ -3255,7 +3357,7 @@ ipcMain.handle("octopus:client-file-save", async (event, token, request) => {
 });
 
 ipcMain.handle("octopus:client-file-download-copy", async (_event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   return downloadClientFileCopy({
     bytes: bufferFromIpcBytes(request?.bytes),
     filename: request?.filename,
@@ -3264,7 +3366,7 @@ ipcMain.handle("octopus:client-file-download-copy", async (_event, token, reques
 });
 
 ipcMain.handle("octopus:client-file-open", async (_event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   return openClientFile({
     action: request?.action,
     bytes: bufferFromIpcBytes(request?.bytes),
@@ -3275,7 +3377,7 @@ ipcMain.handle("octopus:client-file-open", async (_event, token, request) => {
 });
 
 ipcMain.handle("octopus:client-file-open-targets", async (_event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   return listClientFileOpenTargets({
     app,
     bytes: bufferFromIpcBytes(request?.bytes),
@@ -3286,7 +3388,7 @@ ipcMain.handle("octopus:client-file-open-targets", async (_event, token, request
 });
 
 ipcMain.handle("octopus:client-file-open-with", async (_event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   return openClientFileWithApplication({
     applicationId: request?.applicationId,
     bytes: bufferFromIpcBytes(request?.bytes),
@@ -3298,7 +3400,7 @@ ipcMain.handle("octopus:client-file-open-with", async (_event, token, request) =
 ipcMain.on("octopus:client-file-start-drag", (event, token, request) => {
   let profile = "unknown";
   try {
-    ({ profile } = getClientAccessController().requireSession(token));
+    ({ profile } = getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES));
   } catch (error) {
     void appendClientLog("warning", "artifact.drag_rejected", { profile, message: error instanceof Error ? error.message : String(error) });
     return;
@@ -3322,7 +3424,7 @@ ipcMain.on("octopus:client-window-bootstrap", (event) => {
 
 ipcMain.on("octopus:client-pane-transfer-begin", (event, token, request) => {
   try {
-    getClientAccessController().requireSession(token);
+    getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
     clientWindows.setAccessToken(event.sender.id, token);
     event.returnValue = { ok: true, value: clientWindows.beginPaneTransfer(event.sender.id, request) };
   } catch (error) {
@@ -3340,7 +3442,9 @@ ipcMain.on("octopus:access-inherit", (event, claimValue) => {
 });
 
 function bindClientWindowAccessToken(event, token) {
-  if (!clientWindows.entryForWebContents(event.sender.id)) return;
+  const entry = clientWindows.entryForWebContents(event.sender.id);
+  if (!entry) return;
+  if (entry.accessToken !== token) clearRuntimeEventSubscription(event.sender.id);
   clientWindows.setAccessToken(event.sender.id, token);
 }
 
@@ -3353,7 +3457,16 @@ function requireClientLockWindow(event, token) {
 }
 
 ipcMain.handle("octopus:access-status", async (event, token) => {
-  const status = getClientAccessController().status(token);
+  const controller = getClientAccessController();
+  if (!token && currentClientWindowCloseSender(event) && controller.status("").authenticated) {
+    const existing = clientWindows.entryForWebContents(event.sender.id)?.accessToken;
+    const open = existing && controller.status(existing).authenticated ? { token: existing } : controller.openDeviceSession();
+    if (open) {
+      bindClientWindowAccessToken(event, open.token);
+      return { ...controller.status(open.token), token: open.token };
+    }
+  }
+  const status = controller.status(token);
   if (status.authenticated) bindClientWindowAccessToken(event, token);
   return status;
 });
@@ -3367,6 +3480,75 @@ ipcMain.handle("octopus:access-unlock", async (event, password) => {
   const result = getClientAccessController().unlock(password);
   bindClientWindowAccessToken(event, result.token);
   return result;
+});
+function requireWatchProfileWindow(event) {
+  if (!currentClientWindowCloseSender(event)) throw new Error("Watcher profiles belong to the current Octopus window.");
+}
+
+function disconnectWatchProfile(id) {
+  const recipients = projectionRecipients("watch", id);
+  closeWatchProjectionStore(id);
+  const controller = getClientAccessController();
+  for (const token of controller.revokeWatcher(id)) clientWindows.clearAccessToken(token);
+  for (const sender of recipients) sender.send("octopus:client-access-locked", controller.status(""));
+}
+
+ipcMain.handle("octopus:watch-profiles-list", (event) => {
+  requireWatchProfileWindow(event);
+  return { profiles: getWatchProfileStore().list() };
+});
+ipcMain.handle("octopus:watch-profile-probe", (event, draft) => {
+  requireWatchProfileWindow(event);
+  return probeWatchSource(draft);
+});
+ipcMain.handle("octopus:watch-profile-save", async (event, draft) => {
+  requireWatchProfileWindow(event);
+  const store = getWatchProfileStore();
+  const connection = store.connection(draft);
+  if (draft?.verify !== false) await probeWatchSource(connection);
+  const saved = store.save({ ...draft, ...connection, keepAccessKey: false });
+  if (draft?.id) disconnectWatchProfile(draft.id);
+  return { profile: saved, profiles: store.list() };
+});
+ipcMain.handle("octopus:watch-profile-remove", (event, profileId) => {
+  requireWatchProfileWindow(event);
+  const result = getWatchProfileStore().remove(profileId);
+  if (result.removed) disconnectWatchProfile(profileId);
+  return result;
+});
+
+async function verifiedWatcher(profileId) {
+  const store = getWatchProfileStore();
+  const profile = store.get(profileId);
+  if (!profile) throw new Error("Watcher profile was not found.");
+  await probeWatchSource(profile);
+  const current = store.get(profileId);
+  if (!current || ["host", "port", "protocol", "accessKey"].some(key => current[key] !== profile[key])) throw new Error("Watcher connection changed during the check.");
+  store.touchConnected(profileId);
+  return current;
+}
+
+ipcMain.handle("octopus:access-unlock-watcher", async (event, profileId) => {
+  requireWatchProfileWindow(event);
+  const profile = await verifiedWatcher(profileId);
+  const entry = clientWindows.entryForWebContents(event.sender.id);
+  if (!entry || (entry.accessToken && getClientAccessController().status(entry.accessToken).authenticated)) throw new Error("Switch profiles from the current session.");
+  const result = getClientAccessController().unlockWatcher(profile);
+  bindClientWindowAccessToken(event, result.token);
+  getWatchProjectionStore(profileId).ensureWatchers();
+  return result;
+});
+ipcMain.handle("octopus:access-switch-profile", async (event, token, request) => {
+  requireClientLockWindow(event, token);
+  const controller = getClientAccessController();
+  const session = controller.requireSession(token, ALL_CLIENT_PROFILES);
+  const profile = request?.profile;
+  if (profile === session.profile && (profile !== "watch" || session.watcherProfileId === request.watcherProfileId)) {
+    return { token, ...controller.status(token) };
+  }
+  if (profile !== "watch" && !(profile === "lab" && session.profile === "live")) throw new Error("Unlock with the password for the selected profile.");
+  const watcherProfile = profile === "watch" ? await verifiedWatcher(request.watcherProfileId) : null;
+  return leaveClientProfile(event, token, () => controller.switchProfile(token, { profile, watcherProfile }));
 });
 ipcMain.handle("octopus:touch-id-status", async () => touchIdStatus());
 ipcMain.handle("octopus:touch-id-set-enabled", async (_event, token, enabled) => {
@@ -3395,7 +3577,7 @@ ipcMain.handle("octopus:touch-id-unlock", async (event) => {
   return result;
 });
 ipcMain.handle("octopus:client-window-open", async (event, token, requestValue) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   if (!clientWindows.entryForWebContents(event.sender.id)) {
     throw new Error("Only an authenticated full Octopus client window can open a peer window.");
   }
@@ -3418,7 +3600,7 @@ ipcMain.handle("octopus:client-window-open", async (event, token, requestValue) 
   }
 });
 ipcMain.handle("octopus:client-window-ready", async (event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   const entry = clientWindows.entryForWebContents(event.sender.id);
   if (!entry || entry.primary || entry.accessToken !== token) {
     throw new Error("Client window readiness requires its authenticated peer bootstrap.");
@@ -3444,12 +3626,12 @@ ipcMain.handle("octopus:client-window-close-resolve", (event, token, request) =>
   return sender ? clientWindowClose.resolve(sender, token, request) : { accepted: false };
 });
 ipcMain.handle("octopus:client-pane-transfer-accept", async (event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   clientWindows.setAccessToken(event.sender.id, token);
   return clientWindows.acceptPaneTransfer(event.sender.id, request);
 });
 ipcMain.handle("octopus:client-pane-transfer-commit", async (event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   clientWindows.setAccessToken(event.sender.id, token);
   const result = clientWindows.commitPaneTransfer(event.sender.id, request);
   const source = clientWindows.entryForWebContents(result.sourceWebContentsId);
@@ -3470,7 +3652,7 @@ ipcMain.handle("octopus:client-pane-transfer-commit", async (event, token, reque
 });
 ipcMain.on("octopus:client-pane-transfer-acknowledge", (event, token, request) => {
   try {
-    getClientAccessController().requireSession(token);
+    getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
     clientWindows.setAccessToken(event.sender.id, token);
     event.returnValue = { ok: true, value: clientWindows.acknowledgePaneTransfer(event.sender.id, request) };
   } catch (error) {
@@ -3481,33 +3663,33 @@ ipcMain.on("octopus:client-pane-transfer-acknowledge", (event, token, request) =
   }
 });
 ipcMain.handle("octopus:client-pane-transfer-pending", async (event, token) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   clientWindows.setAccessToken(event.sender.id, token);
   return clientWindows.pendingPaneTransferCompletions(event.sender.id);
 });
 ipcMain.handle("octopus:client-pane-transfer-destination-pending", async (event, token) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   clientWindows.setAccessToken(event.sender.id, token);
   return clientWindows.pendingDestinationPaneTransfers(event.sender.id);
 });
 ipcMain.handle("octopus:client-pane-transfer-resume", async (event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   clientWindows.setAccessToken(event.sender.id, token);
   return clientWindows.resumePaneTransfer(event.sender.id, request);
 });
 ipcMain.handle("octopus:client-pane-transfer-finalize", async (event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   clientWindows.setAccessToken(event.sender.id, token);
   return clientWindows.finalizePaneTransfer(event.sender.id, request);
 });
 ipcMain.handle("octopus:client-pane-transfer-reject", (event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   const entry = clientWindows.entryForWebContents(event.sender.id);
   if (!entry || entry.accessToken !== token) throw new Error("Destination rejection requires its authenticated owner.");
   return clientWindows.rejectDestinationPaneTransfer(event.sender.id, request);
 });
 ipcMain.handle("octopus:client-pane-transfer-cancel", async (event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   clientWindows.setAccessToken(event.sender.id, token);
   return clientWindows.cancelPaneTransfer(event.sender.id, request);
 });
@@ -3516,30 +3698,33 @@ for (const [channel, method] of [
   ["cancel", "cancel"], ["reattach", "reattach"], ["detach", "detach"], ["drop-zone", "registerDropZone"], ["anchor", "anchor"],
 ]) {
   ipcMain.handle(`octopus:client-pane-drag-${channel}`, (event, token, request) => {
-    getClientAccessController().requireSession(token);
+    getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
     const entry = clientWindows.entryForWebContents(event.sender.id);
     if (!entry || entry.accessToken !== token) throw new Error("Pane window drag requires its authenticated client owner.");
     return paneWindowDrag[method](event.sender.id, request);
   });
 }
 ipcMain.handle("octopus:client-pane-source-finalizations", (event, token) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   const entry = clientWindows.entryForWebContents(event.sender.id);
   if (!entry || entry.accessToken !== token) throw new Error("Source finalizations require their authenticated owner.");
   return clientWindows.pendingSourceFinalizations(event.sender.id);
 });
 ipcMain.handle("octopus:client-pane-source-finalization-ack", (event, token, request) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   const entry = clientWindows.entryForWebContents(event.sender.id);
   if (!entry || entry.accessToken !== token) throw new Error("Source finalization requires its authenticated window.");
   return clientWindows.acknowledgeSourceFinalization(event.sender.id, request);
 });
-ipcMain.handle("octopus:access-lock", async (event, token) => {
+ipcMain.handle("octopus:access-lock", (event, token) => leaveClientProfile(event, token));
+
+async function leaveClientProfile(event, token, switchProfile) {
   requireClientLockWindow(event, token);
   const sender = currentClientWindowCloseSender(event);
   if (!sender) throw new Error("Logout requires the current main client frame.");
   const settlement = await clientWindowClose.requestLogout(sender, token, () => {
-    const result = getClientAccessController().lock(token);
+    const result = switchProfile ? switchProfile() : getClientAccessController().lock(token);
+    const locked = switchProfile ? getClientAccessController().status("") : result;
     clientSupportHost?.closeOwner(token);
     return Promise.resolve().then(async () => {
       const targets = clientWindows.entries().filter((entry) => entry.accessToken === token);
@@ -3554,7 +3739,10 @@ ipcMain.handle("octopus:access-lock", async (event, token) => {
         runtimeEventSubscriptions.delete(id);
       }
       clientWindows.clearAccessToken(token);
-      for (const entry of targets) sendClientWindowEvent(entry.win, "octopus:client-access-locked", result);
+      for (const entry of targets) {
+        if (!switchProfile || entry.win.webContents !== sender) sendClientWindowEvent(entry.win, "octopus:client-access-locked", locked);
+      }
+      closeUnusedWatchProjections();
       if (globalDictationAccessToken === token) clearGlobalDictationShortcut();
       cdpViewerManager?.closeOwner(token);
       await nativeBrowserSurface?.closeOwner(token);
@@ -3565,7 +3753,7 @@ ipcMain.handle("octopus:access-lock", async (event, token) => {
       if (quickTaskAccessToken === token && quickTaskWindow && !quickTaskWindow.isDestroyed()) quickTaskWindow.close();
       for (const entry of workerEnvironmentWindows.values()) if (entry.accessToken === token && !entry.win.isDestroyed()) entry.win.close();
       for (const entry of taskMonitorWindows.values()) if (entry.accessToken === token && !entry.win.isDestroyed()) entry.win.close();
-      for (const entry of targets) if (entry !== retained && !entry.win.isDestroyed()) entry.win.close();
+      for (const entry of targets) if (entry !== retained && !entry.win.isDestroyed() && !(switchProfile && entry.win.webContents === sender)) entry.win.close();
       const cleanup = await Promise.allSettled([
         clientArtifactStreamStore?.abortOwner(token),
         clientAttachmentStagingStore?.abortOwner(token),
@@ -3573,11 +3761,12 @@ ipcMain.handle("octopus:access-lock", async (event, token) => {
       ]);
       const failures = cleanup.filter((item) => item.status === "rejected").map((item) => item.reason);
       if (failures.length) throw new AggregateError(failures, "Client access locked but resource cleanup failed.");
+      if (switchProfile) bindClientWindowAccessToken(event, result.token);
       return result;
     });
   });
-  return settlement.accepted ? settlement.value : getClientAccessController().status(token);
-});
+  return settlement.accepted ? settlement.value : { ...getClientAccessController().status(token), ...(switchProfile ? { token } : {}) };
+}
 ipcMain.handle("octopus:quick-task-open", async (_event, token) => {
   getClientAccessController().requireSession(token);
   createQuickTaskWindow(token);
@@ -3623,14 +3812,14 @@ ipcMain.handle("octopus:worker-environment-window-pinned", async (event, token, 
   return { pinned };
 });
 ipcMain.handle("octopus:task-monitor-window-open", async (_event, token, runIdValue) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   const runId = stringValue(runIdValue);
   if (!runId || runId.length > 512 || /[\u0000-\u001f]/.test(runId)) throw new Error("A bounded run id is required.");
   createTaskMonitorWindow(token, runId);
   return { opened: true, runId };
 });
 ipcMain.handle("octopus:task-monitor-window-pinned", async (event, token, enabled) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
   const win = BrowserWindow.fromWebContents(event.sender);
   const monitor = [...taskMonitorWindows.values()].some((entry) => entry.win === win);
   if (!win || win.isDestroyed() || !monitor) throw new Error("Pinning is available only in a Task Monitor window.");
@@ -3639,9 +3828,9 @@ ipcMain.handle("octopus:task-monitor-window-pinned", async (event, token, enable
   return { pinned };
 });
 ipcMain.handle("octopus:global-dictation-shortcut", async (_event, token, request) => {
-  getClientAccessController().requireSession(token);
+  const { profile } = getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
   clearGlobalDictationShortcut();
-  if (request?.enabled !== true) return { enabled: false, shortcut: "", registered: false };
+  if (request?.enabled !== true || profile === "watch") return { enabled: false, shortcut: "", registered: false };
   const shortcut = clientShortcutToElectronAccelerator(request?.shortcut);
   if (!shortcut) throw new Error("Global dictation requires a valid assigned shortcut.");
   const registered = globalShortcut.register(shortcut, () => {
@@ -3661,7 +3850,7 @@ ipcMain.handle("octopus:global-dictation-shortcut", async (_event, token, reques
   return { enabled: true, shortcut, registered: true };
 });
 ipcMain.handle("octopus:native-command-shortcuts", async (_event, token, shortcuts) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
   const allowed = new Set([
     "new_chat",
     "open_command_menu",
@@ -3731,7 +3920,7 @@ ipcMain.handle("octopus:request-microphone-access", async (_event, token) => {
 });
 
 ipcMain.handle("octopus:camera-access-status", async (_event, token) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
   if (process.platform !== "darwin") return { granted: true, status: "browser-managed" };
   const status = systemPreferences.getMediaAccessStatus("camera");
   return { granted: status === "granted", status };
@@ -3773,7 +3962,7 @@ ipcMain.handle("octopus:window-state", async (event) => {
 });
 
 ipcMain.handle("octopus:power-save-blocker", async (event, token, enabled) => {
-  getClientAccessController().requireSession(token);
+  getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
   const key = event.sender.id;
   const current = powerSaveBlockers.get(key);
   if (enabled === true) {
@@ -4008,12 +4197,13 @@ ipcMain.handle("octopus:validate-runtime-endpoint", async (_event, token, reques
 });
 
 ipcMain.handle("octopus:provider-interfaces", async (_event, token) => {
-  const { profile } = getClientAccessController().requireSession(token);
+  const session = getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
+  const { profile } = session;
   if (profile === "live") await initializeRuntimeHost();
   const repoRoot = profile === "live" ? resolveRepoRoot() : "";
   const registryRoot = profile === "live" ? path.join(resolveOctopusHome(), "registry") : "";
   try {
-    const providers = (await getProjectionStore(profile).read(projectionReadRequest(
+    const providers = (await getProjectionStore(profile, session).read(projectionReadRequest(
       "projection.operator.providers.list",
     ))).providers;
     const catalog = profile === "live" ? await getClientProviderMetadata().catalog(providers) : providers;
@@ -4037,9 +4227,11 @@ ipcMain.handle("octopus:provider-interfaces", async (_event, token) => {
 });
 
 ipcMain.handle("octopus:projection-read", async (_event, token, request) => {
-  const { profile } = getClientAccessController().requireSession(token);
+  const session = getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
+  const { profile } = session;
   if (profile === "live") await prepareLiveProjectionRead();
-  const result = await getProjectionStore(profile).read(request);
+  const result = await getProjectionStore(profile, session).read(request);
+  getClientAccessController().requireSession(token, [profile]);
   if (profile === "live") scheduleNativeDesktopPresentations();
   if (profile === "live" && request.method === "projection.operator.os.local_packages") {
     const catalog = await getClientProviderMetadata().setupCatalog(result);
@@ -4782,18 +4974,18 @@ ipcMain.handle("octopus:task-title", async (event, token, request) => {
 });
 
 ipcMain.handle("octopus:runtime-status", async (_event, token, request) => {
-  const lab = labRuntimeHostState(token);
-  if (lab) {
+  const nonLive = nonLiveRuntimeHostState(token);
+  if (nonLive) {
     return {
-      up: lab.ready,
-      endpoint: lab.endpoint,
-      phase: lab.phase,
-      ownership: lab.ownership,
-      pid: lab.pid,
-      home: lab.home,
-      sourceRegistry: lab.sourceRegistry,
-      runtimeBinary: lab.runtimeBinary,
-      hostError: lab.error,
+      up: nonLive.ready,
+      endpoint: nonLive.endpoint,
+      phase: nonLive.phase,
+      ownership: nonLive.ownership,
+      pid: nonLive.pid,
+      home: nonLive.home,
+      sourceRegistry: nonLive.sourceRegistry ?? "",
+      runtimeBinary: nonLive.runtimeBinary ?? "",
+      hostError: nonLive.error,
     };
   }
   getClientAccessController().requireSession(token, ["live"]);

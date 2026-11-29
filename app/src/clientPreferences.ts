@@ -328,14 +328,22 @@ function normalizePreferences(value: unknown, transientSearch = ""): ClientPrefe
 }
 
 function storageKey(profile: OctopusClientAccessProfile): string {
-  return profile === "live" ? STORAGE_KEY : `${STORAGE_KEY}.test`;
+  return profile === "live" ? STORAGE_KEY : profile === "watch" ? `${STORAGE_KEY}.watch` : `${STORAGE_KEY}.test`;
+}
+
+function defaultPreferencesForProfile(profile: OctopusClientAccessProfile): ClientPreferences {
+  if (profile === "watch") {
+    return Object.freeze({ ...defaultClientPreferences, startupSurfaceId: "dashboard", showInternalRuns: true });
+  }
+  return defaultClientPreferences;
 }
 
 function loadClientPreferences(profile: OctopusClientAccessProfile): ClientPreferences {
+  const defaults = defaultPreferencesForProfile(profile);
   try {
-    if (typeof window === "undefined") return defaultClientPreferences;
+    if (typeof window === "undefined") return defaults;
     const raw = window.localStorage.getItem(storageKey(profile));
-    if (!raw) return defaultClientPreferences;
+    if (!raw) return defaults;
     const parsed = JSON.parse(raw) as unknown;
     const loaded = normalizePreferences(parsed);
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {

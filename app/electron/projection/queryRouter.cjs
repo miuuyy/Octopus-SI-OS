@@ -37,6 +37,7 @@ function queryRouterProjection(store) {
   async function readProjection(request) {
     await store.beforeRead();
     const { method, params } = parseProjectionReadRequest(request);
+    if (method === "projection.movements.payload") return movementPayloadPreview(params, store.resolveDurableRoot());
     if (method === "projection.operator.providers.list") {
       const home = store.octopusHome();
       store.ensureProjectionWatchers();
@@ -245,8 +246,6 @@ function queryRouterProjection(store) {
         return { providers: await store.operatorProviderStatusRows(projection) };
       case "projection.scheduled_interfaces.list":
         return { scheduled_interfaces: await store.scheduledInterfaceRows(projection), scope_options: store.scheduledScopeOptions(projection) };
-      case "projection.movements.payload":
-        return await movementPayloadPreview(params);
       case "projection.client_surfaces.list":
         return await store.clientSurfaceDocumentSnapshot(projection);
       case "projection.artifact.bytes.read":

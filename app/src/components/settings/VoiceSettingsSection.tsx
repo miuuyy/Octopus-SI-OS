@@ -273,9 +273,11 @@ export function VoiceAudioSection({ accessProfile, recordingId, onShowAllRecordi
               )}
             </div>
           ) : null}
-          <div {...settingsTargetProps("voice.recordings")}>
-            <DictationRecordings recordingId={recordingId} onShowAll={onShowAllRecordings} />
-          </div>
+          {accessProfile !== "watch" ? (
+            <div {...settingsTargetProps("voice.recordings")}>
+              <DictationRecordings recordingId={recordingId} onShowAll={onShowAllRecordings} />
+            </div>
+          ) : null}
         </OcCard>
       </OcGroup>
 

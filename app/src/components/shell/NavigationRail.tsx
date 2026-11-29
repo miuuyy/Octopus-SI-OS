@@ -6,6 +6,11 @@ import { Glyph } from "../IconGlyphs";
 import { formatKeyboardShortcuts, useKeyboardShortcuts } from "../../keyboardShortcuts";
 import { clientNavigationDestinations, type ClientNavigationSection } from "../../shell/navigation";
 import type { ClientSurfaceDescriptor } from "../../shell/surfaceTypes";
+import type {
+  OctopusClientAccessProfile,
+  OctopusClientProfileSwitchRequest,
+  OctopusWatchProfile,
+} from "../../electron";
 import type { RuntimeHostView } from "../../runtimeHost";
 import { AccountRailButton } from "./AccountRailButton";
 import { GestureRailIndicator } from "../gestures/GestureRailIndicator";
@@ -70,21 +75,27 @@ export function TopSystemTray({
   runtimeHost,
   settingsOpen = false,
   unreadCount = 0,
+  watcherProfile = null,
+  onAddWatcher,
   onCloseSettings,
   onLogOut,
   onOpenSettings,
+  onSwitchProfile,
   onToggleInbox,
 }: {
-  accessProfile: "live" | "lab";
+  accessProfile: OctopusClientAccessProfile;
   arrivalId?: string;
   hasInbox?: boolean;
   inboxOpen?: boolean;
   runtimeHost: RuntimeHostView;
   settingsOpen?: boolean;
   unreadCount?: number;
+  watcherProfile?: OctopusWatchProfile | null;
+  onAddWatcher?: () => void;
   onCloseSettings?: () => void;
   onLogOut: () => void;
   onOpenSettings: (section?: string) => void;
+  onSwitchProfile?: (request: OctopusClientProfileSwitchRequest) => void;
   onToggleInbox?: () => void;
 }) {
   const shortcuts = useKeyboardShortcuts(accessProfile);
@@ -108,7 +119,15 @@ export function TopSystemTray({
           <Glyph className="icon-xs" name="settings" size={16} />
         </button>
       </ShellTooltip>
-      <AccountRailButton accessProfile={accessProfile} runtimeHost={runtimeHost} onLogOut={onLogOut} onOpenSettings={onOpenSettings} />
+      <AccountRailButton
+        accessProfile={accessProfile}
+        watcherProfile={watcherProfile}
+        runtimeHost={runtimeHost}
+        onAddWatcher={onAddWatcher}
+        onLogOut={onLogOut}
+        onOpenSettings={onOpenSettings}
+        onSwitchProfile={onSwitchProfile}
+      />
       {hasInbox ? (
         <div className="navigation-rail-item">
           <ShellTooltip label={inboxActionLabel}>

@@ -54,17 +54,18 @@ function fixture() {
     workerEnvironmentWindows: new Map([[1, { accessToken: "shared", win: aux.ownedEnvironment }], [2, { accessToken: "foreign", win: aux.foreignEnvironment }]]),
     taskMonitorWindows: new Map([[1, { accessToken: "shared", win: aux.ownedMonitor }], [2, { accessToken: "foreign", win: aux.foreignMonitor }]]),
     runtimeInitializationPromise: null, appendClientLog: async () => {}, closeClientResources: () => effects.push("resources.close"),
+    closeUnusedWatchProjections: () => effects.push("watch.close-unused"),
     terminalHost: { closeOwner: (token) => effects.push(`terminal.close:${token}`), interruptLaunch: () => { effects.push("interrupt"); return 1; }, terminate: async () => { effects.push("terminate"); }, closeAll: () => effects.push("terminals.close") },
     runtimeHost: { waitUntilStopped: async () => true, close: () => effects.push("runtime.close") },
   };
   const statements = main.statements.filter((node) => {
     if (ts.isVariableStatement(node)) return node.declarationList.declarations.some((d) => d.name.getText(main) === "clientWindowClose");
-    if (ts.isFunctionDeclaration(node)) return ["startClientQuitCleanup", "currentClientWindowCloseSender", "requireClientLockWindow", "nativeDesktopAccessEntries"].includes(node.name?.text);
+    if (ts.isFunctionDeclaration(node)) return ["startClientQuitCleanup", "currentClientWindowCloseSender", "requireClientLockWindow", "leaveClientProfile", "nativeDesktopAccessEntries"].includes(node.name?.text);
     if (!ts.isExpressionStatement(node) || !ts.isCallExpression(node.expression)) return false;
     const call = node.expression, owner = call.expression.getText(main), channel = call.arguments[0]?.text;
     return owner === "app.on" && channel === "before-quit" || owner === "ipcMain.handle" && (channel?.startsWith("octopus:client-window-close-") || channel === "octopus:access-lock" || channel === "octopus:client-relaunch");
   });
-  assert.equal(statements.length, 11);
+  assert.equal(statements.length, 12);
   const integration = Function(...Object.keys(dependencies), `let quitCleanupStarted = false, quitReady = false, relaunchRequested = false;\n${statements.map((n) => n.getText(main)).join("\n")}\nreturn { host: clientWindowClose, state: () => ({quitCleanupStarted,quitReady}) };`)(...Object.values(dependencies));
   function add(id, guarded = true, token = `token-${id}`) {
     const win = new Window(id);
@@ -201,6 +202,7 @@ test("actual logout IPC settles token peers before revoke, preserves cancellatio
   assert.equal(f.revoked.has("shared"), false); await reply(b, true);
   assert.equal((await pending).authenticated, false); assert.equal((await duplicate).authenticated, false);
   assert.equal(f.effects.filter((effect) => effect === "access.lock:shared").length, 1);
+  assert.equal(f.effects.filter((effect) => effect === "watch.close-unused").length, 1);
   assert.deepEqual(f.effects.filter((effect) => effect.startsWith("desktop.pause:")), ["desktop.pause:1", "desktop.pause:2", "desktop.pause:11", "desktop.pause:13", "desktop.pause:10"]);
   for (const kind of ["permissions", "settings"]) assert.deepEqual(f.effects.filter((effect) => effect.startsWith(`desktop.${kind}.close:`)), [1, 2, 11, 13, 10].map((id) => `desktop.${kind}.close:${id}`));
   assert.equal(a.lockedStatus.authenticated, false); assert.equal(b.lockedStatus.authenticated, false); assert.equal(foreign.lockedStatus, undefined);

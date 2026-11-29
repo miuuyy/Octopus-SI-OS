@@ -130,7 +130,9 @@ export function SurfacesSection({
               control={<OcStatus label="Empty" tone="muted" />}
               description={accessProfile === "live"
                 ? "Administrator admits only stable documents projected from serialized evidence."
-                : "Add a .surface.json document to the Test document root to exercise the renderer."}
+                : accessProfile === "watch"
+                  ? "Watcher mode displays read-only surface documents projected by the remote streamer."
+                  : "Add a .surface.json document to the Test document root to exercise the renderer."}
               label="No admitted documents"
             />
           )}
@@ -166,7 +168,9 @@ export function SurfacesSection({
       <OcGroup
         description={accessProfile === "lab"
           ? "Test watches this directory and atomically rematerializes only documents that pass the complete verifier contract."
-          : "Administrator reads stable surface documents from projection evidence; local authoring is intentionally unavailable."}
+          : accessProfile === "watch"
+            ? "Watcher mode receives read-only surface snapshots from the connected streamer."
+            : "Administrator reads stable surface documents from projection evidence; local authoring is intentionally unavailable."}
         title="Document transport"
       >
         <OcCard>

@@ -203,14 +203,40 @@ contextBridge.exposeInMainWorld("octopusTransport", {
   startClientFileDrag(request) {
     ipcRenderer.send("octopus:client-file-start-drag", accessToken, request);
   },
-  accessStatus() {
-    return ipcRenderer.invoke("octopus:access-status", accessToken);
+  async accessStatus() {
+    const { token, ...status } = await ipcRenderer.invoke("octopus:access-status", accessToken);
+    if (token) accessToken = token;
+    return status;
   },
   configureAccess(password) {
     return establishAccess("octopus:access-configure", password);
   },
   unlockAccess(password) {
     return establishAccess("octopus:access-unlock", password);
+  },
+  listWatchProfiles() {
+    return ipcRenderer.invoke("octopus:watch-profiles-list");
+  },
+  probeWatchProfile(draft) {
+    return ipcRenderer.invoke("octopus:watch-profile-probe", draft);
+  },
+  saveWatchProfile(draft) {
+    return ipcRenderer.invoke("octopus:watch-profile-save", draft);
+  },
+  removeWatchProfile(profileId) {
+    return ipcRenderer.invoke("octopus:watch-profile-remove", profileId);
+  },
+  async unlockWatcher(profileId) {
+    const result = await ipcRenderer.invoke("octopus:access-unlock-watcher", profileId);
+    accessToken = result.token;
+    await refreshRuntimeEventSubscription();
+    return ipcRenderer.invoke("octopus:access-status", accessToken);
+  },
+  async switchAccessProfile(request) {
+    const result = await invokeAccess("octopus:access-switch-profile", request);
+    accessToken = result.token;
+    await refreshRuntimeEventSubscription();
+    return ipcRenderer.invoke("octopus:access-status", accessToken);
   },
   touchIdStatus() {
     return ipcRenderer.invoke("octopus:touch-id-status");

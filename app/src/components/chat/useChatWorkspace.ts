@@ -773,6 +773,7 @@ export function useChatWorkspace(
   ]);
 
   useEffect(() => {
+    if (accessProfile === "watch") return;
     if (activeRunIdRef.current) return;
     if (!runsLoaded) return;
     const defaults = resolveNewTaskDefaults(runs, loadChatSettings(accessProfile));
@@ -904,7 +905,7 @@ export function useChatWorkspace(
     providerInterfacesLoaded,
     setAgentPresetId,
   ]);
-  const newTaskAuthoringError = !activeRunId && runsLoaded && !newTaskDefaults
+  const newTaskAuthoringError = accessProfile !== "watch" && !activeRunId && runsLoaded && !newTaskDefaults
     ? "New task authoring requires exactly one writable Home projected in the Octopus OS root EE."
     : "";
   const resolvedProviderInterfaceId = activeRunId
@@ -983,7 +984,8 @@ export function useChatWorkspace(
 
   useEffect(() => {
     if (
-      activeRunId
+      accessProfile === "watch"
+      || activeRunId
       || !executionContextsLoaded
       || !providerInterfacesLoaded
       || pendingNewTaskTargetRef.current
@@ -1023,6 +1025,7 @@ export function useChatWorkspace(
       ? `${selectedClientAgent?.name || "Agent"} is no longer admissible: ${selectedClientAgentFailure}. Choose an Agent before sending.`
       : "");
   }, [
+    accessProfile,
     activeRunId,
     agentPresetId,
     agentPresets,
@@ -1254,8 +1257,10 @@ export function useChatWorkspace(
     && !queuedTurns.some((item) => item.runKey === activeRunKey
       && (item.status === "sending" || item.status === "unknown" || (!replyOpen && item.status === "accepted"))));
   const hasSubmissionPayload = Boolean(text.trim() || attachments.length);
-  const submitBlockReason = runtimeBlockReason || (!enabled
-    ? "This surface is read-only."
+  const submitBlockReason = accessProfile === "watch"
+    ? "Read-only watcher mode — switch to Administrator to send messages."
+    : runtimeBlockReason || (!enabled
+      ? "This surface is read-only."
     : activeRun?.archived
       ? "This task is archived. Restore it to send messages."
     : !queueReady
@@ -1743,8 +1748,8 @@ export function useChatWorkspace(
       setAgentPresetId("");
       setEeId("");
       setWorkerInterfaceId("");
-      setApplicationIds([]);
-      setDriverNames([]);
+      setApplicationIds((current) => current.length ? [] : current);
+      setDriverNames((current) => current.length ? [] : current);
       setAccessMode(DEFAULT_TASK_ACCESS_MODE);
       setNewTaskTargetResolutionBlocked(true);
       setError(`The selected project '${nextEeId}' is no longer available. Choose a project before sending.`);

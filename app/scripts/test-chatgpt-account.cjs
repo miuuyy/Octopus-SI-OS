@@ -622,7 +622,8 @@ test("reopened setup displays committed progress before workspace discovery and 
 test("account menu prefers top placement and retains viewport collision handling", () => {
   let account = { ...signedIn, planType: "promax" };
   const { AccountRailButton } = loadTs("components/shell/AccountRailButton.tsx", {
-    react: { ...React, useState: () => [true, () => {}], useLayoutEffect: () => {} },
+    react: { ...React, useState: (initial) => [initial === false ? true : initial, () => {}], useLayoutEffect: () => {} },
+    "../../clientAccess": { listWatchProfiles: async () => [] },
     "../../design-system/components": ui, "../../design-system/OcDropdown": { OcDropdown: ({ children }) => React.createElement("div", null, children) },
     "../../keyboardShortcuts": { useKeyboardShortcuts: () => ({}), formatKeyboardShortcuts: () => "" },
     "../../account/useChatgptAccount": { useChatgptAccount: () => ({ account, loading: false, action: "idle" }) },

@@ -89,6 +89,7 @@ jobs:
           node scripts/test-composer-agent-controls.cjs
           node scripts/test-chat-surfaces.cjs
           node scripts/test-operator-shell.cjs
+          node --test scripts/test-watch-stream.cjs
           node scripts/test-sidebar.cjs
           node scripts/test-stylesheet-contracts.cjs
           node scripts/test-browser-surface.cjs

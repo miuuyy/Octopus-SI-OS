@@ -32,7 +32,7 @@ export function chatSettingsChangedEvent(profile: OctopusClientAccessProfile): s
 }
 
 function chatSettingsKey(profile: OctopusClientAccessProfile): string {
-  return profile === "live" ? CHAT_SETTINGS_KEY : `${CHAT_SETTINGS_KEY}.test`;
+  return profile === "live" ? CHAT_SETTINGS_KEY : profile === "watch" ? `${CHAT_SETTINGS_KEY}.watch` : `${CHAT_SETTINGS_KEY}.test`;
 }
 
 export function loadChatSettings(profile: OctopusClientAccessProfile): ChatSettings {
@@ -129,7 +129,7 @@ function normalizeContinuation(value: unknown): PersistedChatDraft["continuation
 }
 
 function profileKey(base: string, profile: OctopusClientAccessProfile): string {
-  return profile === "live" ? base : `${base}.test`;
+  return profile === "live" ? base : profile === "watch" ? `${base}.watch` : `${base}.test`;
 }
 
 function profileScopedStateKey(base: string, profile: OctopusClientAccessProfile, scope: string): string {

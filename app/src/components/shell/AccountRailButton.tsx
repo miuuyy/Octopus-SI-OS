@@ -1,6 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { OcMenuItem } from "../../design-system/components";
+import { listWatchProfiles } from "../../clientAccess";
+import { OcMenuItem, OcMenuSectionLabel } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
+import type {
+  OctopusClientAccessProfile,
+  OctopusClientProfileSwitchRequest,
+  OctopusWatchProfile,
+} from "../../electron";
 import type { RuntimeHostView } from "../../runtimeHost";
 import { MessageTooltip } from "../chat/MessageTooltip";
 import { useChatgptAccount } from "../../account/useChatgptAccount";
@@ -9,17 +15,30 @@ import { accountPlanLabel, accountRemainingLabel, accountUsageGroups } from "../
 import { activeChatgptSession, chatgptWorkspaceLabel } from "../../account/chatgptWorkspaces";
 import "../account/account.css";
 
-export function AccountRailButton({ accessProfile, runtimeHost, onLogOut, onOpenSettings }: {
-  accessProfile: "live" | "lab";
+export function AccountRailButton({
+  accessProfile,
+  watcherProfile = null,
+  runtimeHost,
+  onAddWatcher,
+  onLogOut,
+  onOpenSettings,
+  onSwitchProfile,
+}: {
+  accessProfile: OctopusClientAccessProfile;
+  watcherProfile?: OctopusWatchProfile | null;
   runtimeHost: RuntimeHostView;
+  onAddWatcher?: () => void;
   onLogOut: () => void;
   onOpenSettings: (section?: string) => void;
+  onSwitchProfile?: (request: OctopusClientProfileSwitchRequest) => void;
 }) {
   const state = useChatgptAccount(accessProfile === "live");
   const { account } = state;
   const trigger = useRef<HTMLButtonElement>(null);
   const openingSettings = useRef(false);
   const [open, setOpen] = useState(false);
+  const [watchProfiles, setWatchProfiles] = useState<OctopusWatchProfile[]>([]);
+  const [watchProfilesError, setWatchProfilesError] = useState("");
   const usage = useChatgptUsage(account, accessProfile === "live" && open);
   const { loadSessions, sessions, sessionsLoading, sessionsError } = state;
   const listAccounts = accessProfile === "live" && open && account?.signedIn === true;
@@ -30,16 +49,32 @@ export function AccountRailButton({ accessProfile, runtimeHost, onLogOut, onOpen
     listedThisOpening.current = true;
     void loadSessions?.();
   }, [listAccounts, loadSessions, sessions, sessionsLoading]);
+  useEffect(() => {
+    if (!open || !window.octopusTransport?.listWatchProfiles) return;
+    let active = true;
+    void listWatchProfiles()
+      .then((profiles) => { if (active) { setWatchProfiles(profiles); setWatchProfilesError(""); } })
+      .catch((failure) => { if (active) { setWatchProfiles([]); setWatchProfilesError(failure instanceof Error ? failure.message : String(failure)); } });
+    return () => { active = false; };
+  }, [open]);
   const session = activeChatgptSession(sessions);
   useLayoutEffect(() => {
     if (open || !openingSettings.current) return;
     openingSettings.current = false;
     document.getElementById("settings-search")?.focus({ preventScroll: true });
   }, [open]);
-  const name = accessProfile === "lab" ? "Test" : "Administrator";
-  const accountLabel = accessProfile !== "live" ? "Octopus OS" : state.loading && !account ? "Checking ChatGPT…" : account?.signedIn
-    ? `ChatGPT${account.planType ? ` ${accountPlanLabel(account.planType)}` : ""}${account.workspaceName ? ` · ${account.workspaceName}` : ""}`
-    : account ? "ChatGPT disconnected" : "ChatGPT unavailable";
+  const name = accessProfile === "watch"
+    ? watcherProfile?.name || "Watcher"
+    : accessProfile === "lab"
+      ? "Test"
+      : "Administrator";
+  const accountLabel = accessProfile === "watch"
+    ? `Watching · ${watcherProfile ? `${watcherProfile.host}:${watcherProfile.port}` : "remote stream"}`
+    : accessProfile !== "live"
+      ? "Octopus OS · Test Lab"
+      : state.loading && !account ? "Checking ChatGPT…" : account?.signedIn
+        ? `ChatGPT${account.planType ? ` ${accountPlanLabel(account.planType)}` : ""}${account.workspaceName ? ` · ${account.workspaceName}` : ""}`
+        : account ? "ChatGPT disconnected" : "ChatGPT unavailable";
   const usageWindow = usage.value ? accountUsageGroups(usage.value)[0]?.windows.find((row) => row.reported && row.remaining !== null) : undefined;
   const openSettings = (section?: string) => { openingSettings.current = true; trigger.current?.focus(); onOpenSettings(section); };
   const accountBusy = state.action !== "idle" || state.loading;
@@ -54,11 +89,12 @@ export function AccountRailButton({ accessProfile, runtimeHost, onLogOut, onOpen
   }
   const storageBlocked = accessProfile === "live" && runtimeHost.storageHealth && runtimeHost.storageHealth.status !== "writable";
   const connected = runtimeHost.available && runtimeHost.ready && !storageBlocked;
-  const avatar = <span className="navigation-rail-avatar" aria-hidden="true">{name.slice(0, 1)}</span>;
+  const avatar = <span className="navigation-rail-avatar" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>;
+  const canSwitchProfiles = Boolean(onSwitchProfile || onAddWatcher);
 
   return (
     <div className="navigation-rail-account">
-      <MessageTooltip label="Account" side="bottom" delayMs={300} disabled={open}>
+      <MessageTooltip label={accessProfile === "watch" ? `Watching ${name}` : "Account"} side="bottom" delayMs={300} disabled={open}>
         <button
           aria-expanded={open}
           aria-haspopup="menu"
@@ -77,8 +113,8 @@ export function AccountRailButton({ accessProfile, runtimeHost, onLogOut, onOpen
           type="button"
         >{avatar}</button>
       </MessageTooltip>
-      <MessageTooltip asChild label={storageBlocked ? runtimeHost.storageHealth!.message || "Home storage unavailable" : connected ? "Runtime connected" : runtimeHost.error || runtimeHost.phase} side="bottom" delayMs={300}><span
-        aria-label={storageBlocked ? "Home storage unavailable" : connected ? "Runtime connected" : "Runtime unavailable"}
+      <MessageTooltip asChild label={storageBlocked ? runtimeHost.storageHealth!.message || "Home storage unavailable" : connected ? (accessProfile === "watch" ? "Remote stream connected" : "Runtime connected") : runtimeHost.error || runtimeHost.phase} side="bottom" delayMs={300}><span
+        aria-label={storageBlocked ? "Home storage unavailable" : connected ? (accessProfile === "watch" ? "Remote stream connected" : "Runtime connected") : "Runtime unavailable"}
         className={`sidebar-runtime-dot navigation-rail-account-status${connected ? " is-ready" : storageBlocked || runtimeHost.phase === "degraded" ? " is-error" : ""}`}
         role="status"
       /></MessageTooltip>
@@ -100,8 +136,65 @@ export function AccountRailButton({ accessProfile, runtimeHost, onLogOut, onOpen
               trailing={usageWindow ? <span className="whitespace-nowrap text-token-description-foreground">{accountRemainingLabel(usageWindow.remaining)}</span> : undefined} />
           </>
         ) : null}
+        {canSwitchProfiles ? (
+          <>
+            <div className="account-menu-separator" role="separator" />
+            <OcMenuSectionLabel>Profiles</OcMenuSectionLabel>
+            {watchProfilesError ? <OcMenuItem disabled label="Watcher profiles unavailable" description={watchProfilesError} role="menuitem" /> : null}
+            {accessProfile !== "live" ? (
+              <OcMenuItem
+                description="Unlock with password"
+                label="Administrator"
+                leadingIcon="user"
+                onClick={() => { setOpen(false); onLogOut(); }}
+                role="menuitem"
+              />
+            ) : null}
+            {onSwitchProfile ? (
+              <OcMenuItem
+                aria-checked={accessProfile === "lab"}
+                description="Isolated test lab"
+                label="Test"
+                leadingIcon="flask"
+                onClick={() => {
+                  setOpen(false);
+                  if (accessProfile === "watch") onLogOut();
+                  else if (accessProfile !== "lab") onSwitchProfile({ profile: "lab" });
+                }}
+                role="menuitemradio"
+                selected={accessProfile === "lab"}
+              />
+            ) : null}
+            {onSwitchProfile ? watchProfiles.map((profile) => {
+              const active = accessProfile === "watch" && watcherProfile?.id === profile.id;
+              return (
+                <OcMenuItem
+                  aria-checked={active}
+                  description={`${profile.host}:${profile.port}`}
+                  key={profile.id}
+                  label={profile.name}
+                  leadingIcon="topology"
+                  onClick={() => {
+                    setOpen(false);
+                    if (!active) onSwitchProfile({ profile: "watch", watcherProfileId: profile.id });
+                  }}
+                  role="menuitemradio"
+                  selected={active}
+                />
+              );
+            }) : null}
+            {onAddWatcher ? (
+              <OcMenuItem
+                label="Add watcher profile…"
+                leadingIcon="plus"
+                onClick={() => { setOpen(false); onAddWatcher(); }}
+                role="menuitem"
+              />
+            ) : null}
+          </>
+        ) : null}
         <div className="account-menu-separator" role="separator" />
-        <OcMenuItem label="Lock Octopus" leadingIcon="logOut" onClick={onLogOut} role="menuitem" />
+        <OcMenuItem label={accessProfile === "watch" ? "Leave watcher" : "Lock Octopus"} leadingIcon="logOut" onClick={onLogOut} role="menuitem" />
       </OcDropdown>
     </div>
   );

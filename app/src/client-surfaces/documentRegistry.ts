@@ -6,7 +6,7 @@ export function materializeRegistry(
   snapshot: ClientSurfaceDocumentSnapshot,
   readError: string,
   loading: boolean,
-  accessProfile: "live" | "lab",
+  accessProfile: import("../electron").OctopusClientAccessProfile,
 ): Omit<ClientSurfaceDocumentRegistryState, "hydrated"> {
   const errors = [...snapshot.errors, ...(readError ? [readError] : [])];
   const candidates = snapshot.documents.map((source, index) => ({ source, index, result: admitClientSurfaceSource(source) }));

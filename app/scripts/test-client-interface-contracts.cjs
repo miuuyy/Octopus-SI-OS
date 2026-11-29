@@ -448,6 +448,7 @@ test("opening Account usage from Account preserves the Settings destination's in
     "./components": { OcMenuSurface: ({ surfaceRef, surface, ...props }) => React.createElement("div", { ...props, ref: surfaceRef }) },
   });
   const { AccountRailButton } = load("src/components/shell/AccountRailButton.tsx", {
+    "../../clientAccess": { listWatchProfiles: async () => [] },
     "../../account/useChatgptAccount": { useChatgptAccount: (enabled) => { assert.equal(enabled, live); return { account: live ? { signedIn: true, planType: "pro" } : null, action: "idle", loading: false }; } },
     "../../account/useChatgptUsage": { useChatgptUsage: (_account, enabled) => ({ value: null, loading: false, error: "" }) },
     "../../account/chatgptUsageModel": load("src/account/chatgptUsageModel.ts"),

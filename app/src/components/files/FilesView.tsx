@@ -189,6 +189,11 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
       setTreeError("");
       return;
     }
+    if (accessProfile === "watch") {
+      setRoots([]);
+      setTreeError("Remote host files are not exposed in read-only Watcher mode.");
+      return;
+    }
     const transport = window.octopusTransport;
     if (!transport?.osFileRoots) {
       setTreeError("The desktop Files bridge is unavailable.");

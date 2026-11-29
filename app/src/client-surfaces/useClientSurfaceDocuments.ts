@@ -31,7 +31,7 @@ const EMPTY_SNAPSHOT: ClientSurfaceDocumentSnapshot = {
   errors: [],
 };
 
-export function useClientSurfaceDocuments(accessProfile: "live" | "lab"): ClientSurfaceDocumentRegistryState {
+export function useClientSurfaceDocuments(accessProfile: import("../electron").OctopusClientAccessProfile): ClientSurfaceDocumentRegistryState {
   const projectionGeneration = useProjectionGeneration();
   const [snapshotState, setSnapshotState] = useState({ profile: accessProfile, value: EMPTY_SNAPSHOT });
   const [readError, setReadError] = useState("");
@@ -91,7 +91,7 @@ export function useClientSurfaceDocuments(accessProfile: "live" | "lab"): Client
   [accessProfile, loading, readError, snapshotState]);
 }
 
-async function readSurfaceDocumentSnapshot(accessProfile: "live" | "lab"): Promise<ClientSurfaceDocumentSnapshot> {
+async function readSurfaceDocumentSnapshot(accessProfile: import("../electron").OctopusClientAccessProfile): Promise<ClientSurfaceDocumentSnapshot> {
   if (accessProfile === "lab") return readClientSurfaceDocuments();
   return readProjection<ClientSurfaceDocumentSnapshot>("projection.client_surfaces.list");
 }

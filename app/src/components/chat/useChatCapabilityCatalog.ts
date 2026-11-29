@@ -123,10 +123,12 @@ export function useChatCapabilityCatalog(
         if (!isCurrent()) return;
         const providers = response.providers;
         setProviderInterfaces(providers);
-        const declarationError = response.error
-          ?? (providers.length === 0 ? "No world/provider interface is declared in the registry."
-            : providers.every((provider) => !provider.models.length)
-              ? providers.map((provider) => provider.modelCatalogError).filter(Boolean).join("\n") || "No models are available from the declared provider interfaces." : "");
+        const declarationError = accessProfile === "watch"
+          ? ""
+          : (response.error
+            ?? (providers.length === 0 ? "No world/provider interface is declared in the registry."
+              : providers.every((provider) => !provider.models.length)
+                ? providers.map((provider) => provider.modelCatalogError).filter(Boolean).join("\n") || "No models are available from the declared provider interfaces." : ""));
         setProviderInterfaceError(declarationError);
         setProviderInterfacesLoaded(true);
         if (!declarationError) void refreshProviderUsage();
@@ -145,7 +147,7 @@ export function useChatCapabilityCatalog(
       }
     })();
     return read.promise;
-  }, [enabled, providerReadKey, refreshProviderUsage, scope]);
+  }, [accessProfile, enabled, providerReadKey, refreshProviderUsage, scope]);
 
   useEffect(() => {
     void refreshProviderInterfaces(true);

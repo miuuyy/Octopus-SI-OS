@@ -200,11 +200,22 @@ type WorkspacePaneOwner = {
   write: (state: WorkspacePaneState) => void;
 };
 
-export function OperatorShell({ accessProfile, clientWindow, onLogOut, runtimeHost }: {
+export function OperatorShell({
+  accessProfile,
+  clientWindow,
+  onAddWatcher,
+  onLogOut,
+  onSwitchProfile,
+  runtimeHost,
+  watcherProfile = null,
+}: {
   accessProfile: OctopusClientAccessProfile;
   clientWindow: ClientWindowBootstrap;
+  onAddWatcher?: () => void;
   onLogOut: () => void;
+  onSwitchProfile?: (request: import("../../electron").OctopusClientProfileSwitchRequest) => void;
   runtimeHost: RuntimeHostView;
+  watcherProfile?: import("../../electron").OctopusWatchProfile | null;
 }) {
   ensureLabSidebarSeeds(accessProfile);
   const windowStateStorage = clientWindowStateStorage(clientWindow.scope);
@@ -381,10 +392,11 @@ export function OperatorShell({ accessProfile, clientWindow, onLogOut, runtimeHo
       if (homeChatWorkspace.activeRunId !== homeRunId) homeChatWorkspace.selectRun(homeRunId);
       return;
     }
+    if (accessProfile === "watch") return;
     if (!homeChatWorkspace.activeRunId && osRootEeId && homeChatWorkspace.eeId !== osRootEeId) {
       homeChatWorkspace.setEeId(osRootEeId);
     }
-  }, [homeChatWorkspace.activeRunId, homeChatWorkspace.eeId, homeChatWorkspace.selectRun, homeChatWorkspace.setEeId, homeRunId, osRootEeId]);
+  }, [accessProfile, homeChatWorkspace.activeRunId, homeChatWorkspace.eeId, homeChatWorkspace.selectRun, homeChatWorkspace.setEeId, homeRunId, osRootEeId]);
   const shouldKeepAwake = clientPreferences.keepAwakeDuringRuns && (
     chatWorkspace.busy
     || homeChatWorkspace.busy
@@ -2668,7 +2680,10 @@ export function OperatorShell({ accessProfile, clientWindow, onLogOut, runtimeHo
         onSecondaryPaneOpenChange={setSecondaryPaneOpen}
         onSecondaryTaskPaneWidthPercentChange={workspacePane.setWidthPercent}
         onOpenSettings={(section) => { setSettingsOpen(true); if (section) selectSettingsSection(section); }}
+        onAddWatcher={onAddWatcher}
         onLogOut={onLogOut}
+        onSwitchProfile={onSwitchProfile}
+        watcherProfile={watcherProfile}
         onSearch={() => setCommandMenuOpen(true)}
         onSidebarWidthChange={handleSidebarWidthChange}
         onEffectiveSidebarWidthChange={setEffectiveSidebarWidth}

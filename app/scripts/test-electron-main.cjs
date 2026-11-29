@@ -292,7 +292,7 @@ function writeFixture(file, value, mode = 0o600) {
 async function launchMain(options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "octopus-main-"));
   roots.push(root);
-  const home = path.join(root, "home");
+  const home = path.join(root, options.defaultHome ? ".octopus" : "home");
   const codexHome = path.join(root, "codex");
   const library = path.join(root, "library");
   for (const dir of [path.join(library, "packages"), path.join(library, "packs"), path.join(root, "repo", "registry", "interface")]) fs.mkdirSync(dir, { recursive: true });
@@ -316,6 +316,7 @@ async function launchMain(options = {}) {
   for (const [relative, value] of Object.entries(options.files ?? {})) writeFixture(path.join(home, "client", relative), value);
   const electron = fakeElectron(world);
   const replaced = overrides(world);
+  if (options.defaultHome) replaced["node:os"] = () => ({ ...os, homedir: () => root });
   const env = {
     PATH: process.env.PATH,
     OCTOPUS_HOME: home,
@@ -333,6 +334,7 @@ async function launchMain(options = {}) {
     on: { value: () => fakeProcess },
     once: { value: () => fakeProcess },
   });
+  if (options.defaultHome) delete env.OCTOPUS_HOME;
   const localRequire = (id) => id === "electron" ? electron.module : replaced[id] ? replaced[id](lazyModule(id)) : realRequire(id);
   const compiled = vm.runInThisContext(`(function (exports, require, module, __filename, __dirname, process) {${fs.readFileSync(mainFile, "utf8")}\n})`, { filename: mainFile });
   const module = { exports: {} };
@@ -488,6 +490,33 @@ test("Help reports work independently of the main renderer and export the review
 });
 const names = (main, wanted) => main.world.events.map(([name]) => name).filter((name) => wanted.includes(name));
 const claimOf = (win) => win.options.webPreferences.additionalArguments?.[0]?.slice("--octopus-access-claim=".length);
+
+test("a fresh desktop connects to a Watcher, reads its ledger and releases access on logout", async () => {
+  const main = await launchMain({ defaultHome: true });
+  const [primary] = main.windows();
+  const ledger = path.join(main.world.root, "remote-ledger");
+  fs.mkdirSync(ledger);
+  const row = { seq: 0, lamport: 1, recorded_at_unix_ms: 123, trace: "remote", kind: "ArtifactMoved", from: { Interface: "input" }, to: { Interface: "output" } };
+  fs.writeFileSync(path.join(ledger, "movements.jsonl"), JSON.stringify(row) + "\n");
+  const server = require("../electron/watchStreamer.cjs").createWatchStreamerServer({ ledger, port: 0 });
+  try {
+    const { port } = await server.start();
+    const { profile } = await main.invoke("octopus:watch-profile-save", primary, { name: "Remote", host: "127.0.0.1", port });
+    const access = await main.invoke("octopus:access-unlock-watcher", primary, profile.id);
+    assert.equal(access.profile, "watch");
+    await until(() => primary.webContents.sentOn("octopus:runtime-host-state").some(([state]) => state.ready), "remote event stream opens");
+    const state = await main.invoke("octopus:boot-status", primary, access.token);
+    assert.equal(state.home, "watch://" + profile.id);
+    const request = { contract_version: 1, method: "projection.movements.list", params: {} };
+    const page = await main.invoke("octopus:projection-read", primary, access.token, request);
+    assert.deepEqual(page.movements.map(movement => movement.trace), ["remote"]);
+    await assert.rejects(main.invoke("octopus:terminal-open", primary, access.token, {}), /cannot use this capability/);
+    assert.equal((await main.invoke("octopus:access-lock", primary, access.token)).authenticated, false);
+    await assert.rejects(main.invoke("octopus:projection-read", primary, access.token, request), /locked or expired/);
+    assert.equal(main.eventsOf("recover-packages").length, 0);
+    assert.equal(main.world.terminalHosts.length, 0);
+  } finally { primary.destroy(); await server.close(); }
+});
 
 async function openPeer(main, source, token, request = {}) {
   const opening = main.invoke("octopus:client-window-open", source, token, request);

@@ -103,6 +103,10 @@ export function RegistryView({ accessProfile, onOpenFiles, query }: {
   const fileMenuMotion = useFloatingMenu(Boolean(fileMenu), fileMenuRef, () => setFileMenu(null), fileMenu ? { left: fileMenu.x, top: fileMenu.y } : null);
   const activeFileMenu = fileMenu ?? (fileMenuMotion.mounted ? lastFileMenuRef.current : null);
 
+  if (accessProfile === "watch") {
+    return <RuntimeEmpty title="Registry files are unavailable in Watcher mode" detail="Remote host files are not exposed over read-only streams. Use Topology, Movements, and Tasks to inspect live projected state." />;
+  }
+
   if (!window.octopusTransport?.listOsFiles) {
     return <RuntimeEmpty title="Files bridge unavailable" detail="Registry is the admitted registry/ directory tree." />;
   }

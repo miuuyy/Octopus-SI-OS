@@ -84,7 +84,7 @@ export function profileStorageKey(
   storageKey: string,
   profile: OctopusClientAccessProfile,
 ): string {
-  return profile === "live" ? storageKey : `${storageKey}.test`;
+  return profile === "live" ? storageKey : profile === "watch" ? `${storageKey}.watch` : `${storageKey}.test`;
 }
 
 export function parseClientWorkspaceKey(value: string | null | undefined): ClientWorkspaceKey | null {
@@ -575,7 +575,7 @@ function ensureTaskOrganizationStorageListener(): void {
   window.addEventListener(TASK_ORGANIZATION_CHANGED_EVENT, (event) => {
     if (!(event instanceof CustomEvent)) return;
     const profile = event.detail?.profile;
-    if (profile !== "live" && profile !== "lab") return;
+    if (profile !== "live" && profile !== "lab" && profile !== "watch") return;
     const store = taskOrganizationStores.get(profile);
     if (!store) return;
     const fromDisk = readClientTaskOrganization(profile);

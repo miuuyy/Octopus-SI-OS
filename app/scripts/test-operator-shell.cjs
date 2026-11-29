@@ -264,7 +264,7 @@ const until = async (predicate, message) => {
   assert.fail(typeof message === "function" ? message() : message);
 };
 
-async function mount(host, { clientWindow = {}, seed, keepStorage = false, home } = {}) {
+async function mount(host, { accessProfile = "live", clientWindow = {}, seed, keepStorage = false, home } = {}) {
   const bundle = await compiled;
   const { OperatorShell, ClientPreferencesProvider } = bundle;
   root?.unmount();
@@ -274,18 +274,18 @@ async function mount(host, { clientWindow = {}, seed, keepStorage = false, home 
   host.windowId = clientWindow.windowId ?? "main";
   host.windowScope = clientWindow.scope ?? "main";
   host.stored = () => {
-    const surfaceId = bundle.clientWindowStateStorage(host.windowScope).getItem(bundle.clientWindowStateKey(host.windowScope, bundle.activeDestinationStorageKey("live"))) ?? "voice";
+    const surfaceId = bundle.clientWindowStateStorage(host.windowScope).getItem(bundle.clientWindowStateKey(host.windowScope, bundle.activeDestinationStorageKey(accessProfile))) ?? "voice";
     const runId = surfaceId === "chat" ? stubIn("primary", "chat")?.dataset.run ?? "" : "";
-    return bundle.readSecondaryPaneState("live", "home", host.windowScope, JSON.stringify([host.home, surfaceId, runId]));
+    return bundle.readSecondaryPaneState(accessProfile, "home", host.windowScope, JSON.stringify([host.home, surfaceId, runId]));
   };
   seed?.(bundle, host);
   root = createRoot(container);
   const props = {
-    accessProfile: "live", onLogOut() {},
+    accessProfile, onLogOut() {},
     clientWindow: { schema: "octopus.client-window", schemaVersion: 1, primary: true, scope: "main", windowId: "main", ...clientWindow },
-    runtimeHost: { phase: "ready", ready: true, available: true, ownership: "fixture", pid: null, home: host.home, sourceRegistry: "", runtimeBinary: "", repoRoot: "", launchCwd: "", launchCommand: "", launchEnv: {}, endpoint: "", error: null, updatedAtMs: 1 },
+    runtimeHost: { phase: "ready", ready: true, available: true, ownership: accessProfile === "watch" ? "watch" : "fixture", pid: null, home: host.home, sourceRegistry: "", runtimeBinary: "", repoRoot: "", launchCwd: "", launchCommand: "", launchEnv: {}, endpoint: "", error: null, updatedAtMs: 1 },
   };
-  root.render(React.createElement(ClientPreferencesProvider, { profile: "live" }, React.createElement(OperatorShell, props)));
+  root.render(React.createElement(ClientPreferencesProvider, { profile: accessProfile }, React.createElement(OperatorShell, props)));
   await settle(12);
   return host;
 }
@@ -919,3 +919,47 @@ test("pane tabs reorder by dragging, scroll a newly opened tab into view once it
   }
 });
 
+test("watcher profile mounts 70 ledger-only runs without infinite update loops or authoring error toasts", { timeout: 20_000 }, async () => {
+  const host = fakeHost();
+  const manyRuns = Array.from({ length: 70 }, (_, index) => ({
+    run_id: `system_worker_native_${String(index).padStart(4, "0")}_long_run_identifier_for_marquee`,
+    title: `system_worker_native_${String(index).padStart(4, "0")}_long_run_identifier_for_marquee`,
+    chat_interface_id: "",
+    client_surface_role: "task",
+    writable: false,
+    archived: false,
+    os_root_ee_id: "watch_ee_remote",
+    ee_id: "watch_ee_remote",
+    ee_goal: "remote-journal",
+    ee_template_name: "remote-journal",
+    worker_interface_id: "system_worker_native",
+    worker_choice_interface_id: "system_worker_native",
+    provider_interface_id: "",
+    provider_bound_interface_id: "",
+    provider_model: "",
+    created_at_ms: 1_700_000_000_000 + index,
+    updated_at_ms: 1_700_000_000_000 + index,
+    last_movement_seq: index + 1,
+    message_count: 5,
+    pinned_artifact_ids: [],
+    pinned_context_items: [],
+    connected_application_ids: [],
+  }));
+  const baseRead = host.transport.projectionRead;
+  host.transport.providerInterfaces = async () => ({ repoRoot: null, providers: [] });
+  host.transport.projectionRead = async (request) => {
+    if (request.method === "projection.operator.os.scope") {
+      return { status: "ready", root_ee_id: "watch_ee_remote", home_run_id: "", home_interface_id: "", projects: [{ ee_id: "watch_ee_remote", name: "remote-journal", goal: "Read-only stream" }], project_presentations: [], client_runs: [] };
+    }
+    if (request.method === "projection.operator.chats.list") return { chats: manyRuns, activity: [] };
+    if (request.method === "projection.operator.chat.contexts") return { contexts: [], application_catalog: [] };
+    if (request.method === "projection.operator.providers.status") return { providers: [] };
+    if (request.method === "projection.client_surfaces.list") return { generation: 1, root: "", documents: [], errors: [] };
+    return baseRead(request);
+  };
+  await mount(host, { accessProfile: "watch", home: "watch://remote-journal" });
+  await settle(20);
+  const alerts = [...document.querySelectorAll('[role="alert"]')].map((node) => node.textContent);
+  assert.deepEqual(alerts, [], `unexpected watcher alerts: ${JSON.stringify(alerts)}`);
+  assert.equal(errors.length, 0, `unexpected watcher errors: ${errors.map(String).join("; ")}`);
+});

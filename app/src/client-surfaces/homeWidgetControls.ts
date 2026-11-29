@@ -31,7 +31,7 @@ export function saveHomeWidgetStrings(key: string, values: ReadonlySet<string>):
 }
 
 export type HomeWidgetControls = {
-  accessProfile: "live" | "lab";
+  accessProfile: import("../electron").OctopusClientAccessProfile;
   runId: string;
   interfaceId: string;
   surfaces: AdmittedClientSurfaceDocument[];

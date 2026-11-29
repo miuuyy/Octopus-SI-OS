@@ -3,7 +3,11 @@ import type {
   OctopusClientAccessDetails,
   OctopusClientAccessStatus,
   OctopusClientLabAccess,
+  OctopusClientProfileSwitchRequest,
   OctopusTouchIdStatus,
+  OctopusWatchProbeResult,
+  OctopusWatchProfile,
+  OctopusWatchProfileDraft,
 } from "./electron";
 
 const ACCESS_URL = "/__octopus/access";
@@ -21,6 +25,49 @@ export async function configureClientAccess(password: string): Promise<OctopusCl
 export async function unlockClientAccess(password: string): Promise<OctopusClientAccessStatus> {
   if (window.octopusTransport?.unlockAccess) return window.octopusTransport.unlockAccess(password);
   return request("unlock", "POST", { password });
+}
+
+export async function listWatchProfiles(): Promise<OctopusWatchProfile[]> {
+  if (window.octopusTransport?.listWatchProfiles) {
+    const result = await window.octopusTransport.listWatchProfiles();
+    return Array.isArray(result?.profiles) ? result.profiles : [];
+  }
+  return [];
+}
+
+export async function probeWatchProfile(draft: OctopusWatchProfileDraft): Promise<OctopusWatchProbeResult> {
+  if (window.octopusTransport?.probeWatchProfile) {
+    return window.octopusTransport.probeWatchProfile(draft);
+  }
+  throw new Error("Remote Watcher profiles require the Octopus desktop app.");
+}
+
+export async function saveWatchProfile(draft: OctopusWatchProfileDraft): Promise<{ profile: OctopusWatchProfile; profiles: OctopusWatchProfile[] }> {
+  if (window.octopusTransport?.saveWatchProfile) {
+    return window.octopusTransport.saveWatchProfile(draft);
+  }
+  throw new Error("Remote Watcher profiles require the Octopus desktop app.");
+}
+
+export async function removeWatchProfile(profileId: string): Promise<{ removed: boolean; profiles: OctopusWatchProfile[] }> {
+  if (window.octopusTransport?.removeWatchProfile) {
+    return window.octopusTransport.removeWatchProfile(profileId);
+  }
+  throw new Error("Remote Watcher profiles require the Octopus desktop app.");
+}
+
+export async function unlockWatcherProfile(profileId: string): Promise<OctopusClientAccessStatus> {
+  if (window.octopusTransport?.unlockWatcher) {
+    return window.octopusTransport.unlockWatcher(profileId);
+  }
+  throw new Error("Remote Watcher profiles require the Octopus desktop app.");
+}
+
+export async function switchClientAccessProfile(requestValue: OctopusClientProfileSwitchRequest): Promise<OctopusClientAccessStatus> {
+  if (window.octopusTransport?.switchAccessProfile) {
+    return window.octopusTransport.switchAccessProfile(requestValue);
+  }
+  throw new Error("Profile switching requires the Octopus desktop app.");
 }
 
 export async function readTouchIdStatus(): Promise<OctopusTouchIdStatus> {

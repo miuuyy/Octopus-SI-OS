@@ -407,32 +407,30 @@ function rawMovement(row) {
   return rest;
 }
 
-async function movementPayloadPreview(params) {
+async function movementPayloadPreview(params, durableRoot) {
   const blobPath = requiredString(params.blob_path, "blob_path");
   const hex = path.basename(blobPath);
-  if (!/^[0-9a-f]{64}$/.test(hex) || path.basename(path.dirname(blobPath)) !== "blobs") {
-    throw new Error("blob_path must point into a ledger blobs/ directory by content hash");
+  const directory = path.join(durableRoot, "blobs");
+  const file = path.join(directory, hex);
+  const missing = { resolved: false, blob_path: blobPath, size: 0, text: "", truncated: false };
+  if (!/^[0-9a-f]{64}$/.test(hex) || (blobPath !== file && blobPath !== `blobs/${hex}`)) {
+    return { ...missing, error: "Invalid blob reference for the selected ledger." };
   }
-  let bytes;
+  let handle;
   try {
-    bytes = await fs.readFile(blobPath);
+    if (!(await fs.lstat(directory)).isDirectory()) throw new Error("Ledger blob directory is not a plain directory.");
+    handle = await fs.open(file, fsSync.constants.O_RDONLY | fsSync.constants.O_NOFOLLOW | fsSync.constants.O_NONBLOCK);
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new Error("Ledger blob is not a regular file.");
+    const bytes = Buffer.alloc(Math.min(stat.size, MOVEMENT_PAYLOAD_PREVIEW_BYTES));
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    const text = bytes.toString("utf8", 0, bytesRead);
+    const binary = text.includes("\uFFFD") || text.includes("\0");
+    return { resolved: true, blob_path: blobPath, size: stat.size, truncated: stat.size > bytesRead, text: binary ? "" : text, binary };
   } catch (error) {
-    if (error?.code === "ENOENT") {
-      return { resolved: false, blob_path: blobPath, size: 0, text: "", truncated: false };
-    }
+    if (error?.code === "ENOENT") return missing;
     throw error;
-  }
-  const slice = bytes.subarray(0, MOVEMENT_PAYLOAD_PREVIEW_BYTES);
-  const text = slice.toString("utf8");
-  const binary = text.includes("\uFFFD");
-  return {
-    resolved: true,
-    blob_path: blobPath,
-    size: bytes.byteLength,
-    truncated: bytes.byteLength > slice.byteLength,
-    text: binary ? "" : text,
-    binary,
-  };
+  } finally { await handle?.close(); }
 }
 
 async function projectedTextFile(file, interfaceVarDir, warnings, label) {

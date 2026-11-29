@@ -30,7 +30,12 @@ import type { RuntimeHostView } from "../../runtimeHost";
 import type { TitlebarSurfaceAction, TitlebarSurfaceContext } from "./DesktopTitleBar";
 import type { OctopusOsProjectWorkspace } from "../../shell/useOctopusOsProjects";
 import type { ProjectionResourcePhase } from "../projectionResource";
-import type { OctopusProviderInterface } from "../../electron";
+import type {
+  OctopusClientAccessProfile,
+  OctopusClientProfileSwitchRequest,
+  OctopusProviderInterface,
+  OctopusWatchProfile,
+} from "../../electron";
 import type { ClientAgentDefinition } from "../../agentPresets";
 import { clientWindowStateKey, clientWindowStateStorage } from "../../shell/clientWindowModel";
 import {
@@ -78,7 +83,10 @@ type Props = {
   inboxOpen?: boolean;
   inboxSurface?: ReactNode;
   onToggleInbox?: () => void;
-  accessProfile: "live" | "lab";
+  accessProfile: OctopusClientAccessProfile;
+  watcherProfile?: OctopusWatchProfile | null;
+  onAddWatcher?: () => void;
+  onSwitchProfile?: (request: OctopusClientProfileSwitchRequest) => void;
   paneStateKey: string;
   preferredSidebarOpen: boolean;
   onSidebarOpenChange: (open: boolean) => void;
@@ -211,7 +219,10 @@ export function AppShell({
   onSecondaryPaneOpenChange,
   onSecondaryTaskPaneWidthPercentChange,
   onOpenSettings,
+  onAddWatcher,
   onLogOut,
+  onSwitchProfile,
+  watcherProfile = null,
   onSearch,
   onSidebarWidthChange,
   onEffectiveSidebarWidthChange,
@@ -807,12 +818,15 @@ export function AppShell({
             hasInbox={surfaces.some((surface) => surface.id === "inbox")}
             inboxOpen={inboxOpen}
             onCloseSettings={onCloseSettings}
+            onAddWatcher={onAddWatcher}
             onLogOut={onLogOut}
             onOpenSettings={onOpenSettings}
+            onSwitchProfile={onSwitchProfile}
             onToggleInbox={onToggleInbox}
             runtimeHost={runtimeHost}
             settingsOpen={interactionDisabled}
             unreadCount={inboxUnreadCount}
+            watcherProfile={watcherProfile}
           />
         )}
         primaryPaneBlocked={primaryPaneBlocked}
@@ -1096,21 +1110,21 @@ function useViewportWidth() {
   return width;
 }
 
-export function readSidebarOpen(accessProfile: "live" | "lab", clientWindowScope = "main", defaultOpen = true) {
+export function readSidebarOpen(accessProfile: OctopusClientAccessProfile, clientWindowScope = "main", defaultOpen = true) {
   const stored = clientWindowStateStorage(clientWindowScope).getItem(
     clientWindowStateKey(clientWindowScope, profileStorageKey(SIDEBAR_OPEN_STORAGE_KEY, accessProfile)),
   );
   return stored === null ? defaultOpen : stored !== "false";
 }
 
-export function readSidebarWidth(accessProfile: "live" | "lab", clientWindowScope = "main") {
+export function readSidebarWidth(accessProfile: OctopusClientAccessProfile, clientWindowScope = "main") {
   const width = Number(clientWindowStateStorage(clientWindowScope).getItem(
     clientWindowStateKey(clientWindowScope, profileStorageKey(SIDEBAR_WIDTH_STORAGE_KEY, accessProfile)),
   ));
   return Number.isFinite(width) && width > 0 ? clampSidebarWidth(width) : SIDEBAR_DEFAULT_WIDTH;
 }
 
-export function writeSidebarWidth(accessProfile: "live" | "lab", width: number, clientWindowScope = "main") {
+export function writeSidebarWidth(accessProfile: OctopusClientAccessProfile, width: number, clientWindowScope = "main") {
   if (!Number.isFinite(width) || width <= 0) return;
   try {
     clientWindowStateStorage(clientWindowScope).setItem(

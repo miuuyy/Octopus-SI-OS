@@ -10,6 +10,7 @@ const HELP = `Octopus — your agentic operating system, in the terminal
   octopus exec <prompt>            Start a task and wait for its result
   octopus send <task> <prompt>     Send a follow-up and wait
   octopus watch <task>             Follow work already in progress
+  octopus watch-stream --home <dir>  Share a Home with the read-only desktop Watcher
   octopus tasks                   Show tasks from this Home
   octopus history <task>           Read its transcript
   octopus inspect <run-id>         Inspect recorded checkpoint and transfer evidence
@@ -85,6 +86,8 @@ function argumentsFor(argv) {
       archived: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
       answer: { type: "string" }, decision: { type: "string" },
+      ledger: { type: "string" }, host: { type: "string" }, port: { type: "string" },
+      key: { type: "string" }, "no-key": { type: "boolean" }, name: { type: "string" },
       "workspace-name": { type: "string" },
       "project-name": { type: "string" }, "pack": { type: "string" },
       "non-interactive": { type: "boolean", default: false },
@@ -109,6 +112,13 @@ async function main(argv = process.argv.slice(2), io = process) {
     if (flags.help) { io.stdout.write(commandHelp(parsed.positionals)); return 0; }
     if (flags.version) { io.stdout.write(`Octopus ${require("../package.json").version}\n`); return 0; }
     if (Number(process.versions.node.split(".")[0]) < 24) throw new Error("Octopus CLI needs Node.js 24 or newer. Set OCTOPUS_NODE to that Node executable.");
+    if (parsed.positionals[0] === "watch-stream") {
+      if (parsed.positionals.length !== 1) throw new Error("See octopus watch-stream --help.");
+      return await require("./watch-stream.cjs").serveWatchStream(flags, io);
+    }
+    for (const key of ["ledger", "host", "port", "key", "no-key", "name"]) {
+      if (flags[key] !== undefined) throw new Error(`--${key} requires watch-stream.`);
+    }
     if (parsed.positionals[0] === "storage") {
       if (parsed.positionals.length !== 1) throw new Error("Use octopus storage [--home <path>] [--json]");
       if (flags.foreground || flags["no-start"]) throw new Error("storage does not support --foreground or --no-start.");
@@ -475,6 +485,7 @@ function createEventRenderer(io) {
 function safeText(text) { return require("./presentation.cjs").safeText(text); }
 
 function commandHelp(words) {
+  if (words[0] === "watch-stream") return require("./watch-stream.cjs").HELP;
   if (words[0] === "project") return `Octopus Projects\n\n  octopus project create "Project name" [--project <parent-id>] [--policy <id>]\n  octopus project policies [--project <parent-id>] [--json]\n  octopus project folders <project-id> <folder>... [--json]\n\nNew Projects use their parent's policy unless an allowed policy is selected.\nThe first folder is the Project's Primary folder; editing folders affects future tasks.\nUse 'octopus projects' to find existing Project IDs.\n`;
   if (words[0] === "agent") return `Octopus Agents\n\n  octopus agent create "Agent name" --project <id> --provider <id> --model <id> --effort <level> [--application <id>]...\n\nUse 'octopus projects --json' for Project IDs and 'octopus models --project <id> --json'\nfor the exact permitted provider, model, and reasoning choices.\nThe Agent uses that Project's configured Drivers and its default Applications;\n--application selects the Applications explicitly instead.\n`;
   if (words[0] === "connect") return `Octopus connect\n\n  octopus connect <application-id> [interface-id] [--home <path>] [--json]\n  octopus connect status <application-id> [interface-id] [--home <path>] [--json]\n  octopus connect disconnect <application-id> [interface-id] [--home <path>] [--json]\n\nConnects, checks, or disconnects an installed client_connection Application (for example world_provider_antigravity).\nProgress and sign-in addresses are written to stderr.\n`;

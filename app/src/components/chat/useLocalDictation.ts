@@ -150,7 +150,11 @@ export function useLocalDictation({ accessProfile, composerId, onTranscriptStart
     setError("");
     const current = () => mountedRef.current && operationRef.current === operation;
     try {
-      if (accessProfile === "lab") throw new Error("Transcription is unavailable in Test Lab. Use the Administrator profile to dictate.");
+      if (accessProfile !== "live") {
+        throw new Error(accessProfile === "watch"
+          ? "Dictation is unavailable in read-only Watcher mode. Switch to Administrator to dictate."
+          : "Transcription is unavailable in Test Lab. Use the Administrator profile to dictate.");
+      }
       if (!attempt.recordingId) {
         try {
           const saved = await dictationResult(dictationHost().saveDictationRecording(dictationAudioRequest(await attempt.audio.arrayBuffer(), attempt.durationMs)));
@@ -261,7 +265,7 @@ export function useLocalDictation({ accessProfile, composerId, onTranscriptStart
   }, [changePhase, disposePrepared, stopCapture]);
 
   const prepareDictation = useCallback((settlePromise?: Promise<boolean>) => {
-    if (phaseRef.current !== "idle" || accessProfile === "lab") return Promise.resolve();
+    if (phaseRef.current !== "idle" || accessProfile !== "live") return Promise.resolve();
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") return Promise.resolve();
     disposePrepared();
     const deviceId = preferencesRef.current.audioInputDeviceId;
@@ -312,9 +316,11 @@ export function useLocalDictation({ accessProfile, composerId, onTranscriptStart
       setError(dictationErrorMessage("unsupported"));
       return;
     }
-    if (accessProfile === "lab") {
+    if (accessProfile !== "live") {
       if (candidate) void candidate.promise.then(disposeAudioResources, () => undefined);
-      setError("Transcription is unavailable in Test Lab. Use the Administrator profile to dictate.");
+      setError(accessProfile === "watch"
+        ? "Dictation is unavailable in read-only Watcher mode. Switch to Administrator to dictate."
+        : "Transcription is unavailable in Test Lab. Use the Administrator profile to dictate.");
       return;
     }
     changePhase("starting");

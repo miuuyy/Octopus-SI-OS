@@ -81,6 +81,12 @@ declare global {
       accessStatus(): Promise<OctopusClientAccessStatus>;
       configureAccess(password: string): Promise<OctopusClientAccessStatus>;
       unlockAccess(password: string): Promise<OctopusClientAccessStatus>;
+      listWatchProfiles(): Promise<{ profiles: OctopusWatchProfile[] }>;
+      probeWatchProfile(draft: OctopusWatchProfileDraft): Promise<OctopusWatchProbeResult>;
+      saveWatchProfile(draft: OctopusWatchProfileDraft): Promise<{ profile: OctopusWatchProfile; profiles: OctopusWatchProfile[] }>;
+      removeWatchProfile(profileId: string): Promise<{ removed: boolean; profiles: OctopusWatchProfile[] }>;
+      unlockWatcher(profileId: string): Promise<OctopusClientAccessStatus>;
+      switchAccessProfile(request: OctopusClientProfileSwitchRequest): Promise<OctopusClientAccessStatus>;
       touchIdStatus(): Promise<OctopusTouchIdStatus>;
       setTouchIdEnabled(enabled: boolean): Promise<OctopusTouchIdStatus>;
       unlockWithTouchId(): Promise<OctopusClientAccessStatus>;
@@ -1187,7 +1193,46 @@ export type OctopusClientDoctorReport = {
   errors: string[];
 };
 
-export type OctopusClientAccessProfile = "live" | "lab";
+export type OctopusClientAccessProfile = "live" | "lab" | "watch";
+
+export type OctopusWatchProfile = {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  protocol: "http" | "https";
+  hasAccessKey: boolean;
+  createdAt?: string | null;
+  lastConnectedAt?: string | null;
+};
+
+export type OctopusWatchProfileDraft = {
+  id?: string;
+  name: string;
+  host: string;
+  port: number | string;
+  protocol?: "http" | "https";
+  accessKey?: string;
+  keepAccessKey?: boolean;
+  verify?: boolean;
+};
+
+export type OctopusWatchProbeResult = {
+  reachable: boolean;
+  host: string;
+  port: number;
+  protocol: "http" | "https";
+  mode: "full" | "ledger-only";
+  sourceLabel: string;
+  movementsCount: number;
+  runsCount: number;
+  latestSeq: number | null;
+  requiresKey: boolean;
+};
+
+export type OctopusClientProfileSwitchRequest =
+  | { profile: "lab" }
+  | { profile: "watch"; watcherProfileId: string };
 
 export type OctopusClientAccessStatus = {
   configured: boolean;
@@ -1195,6 +1240,7 @@ export type OctopusClientAccessStatus = {
   authenticated: boolean;
   profile: OctopusClientAccessProfile | null;
   expiresAt: string | null;
+  watcherProfile?: OctopusWatchProfile | null;
 };
 
 export type OctopusTouchIdStatus = {
@@ -1210,6 +1256,7 @@ export type OctopusClientLabAccess = {
 
 export type OctopusClientAccessDetails = {
   profile: OctopusClientAccessProfile;
+  watcherProfile?: OctopusWatchProfile | null;
   minimumLength: number;
   administrator: {
     configured: boolean;

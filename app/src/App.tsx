@@ -14,9 +14,13 @@ import {
   resetOnboardingState,
   type OnboardingState,
 } from "./onboarding/onboardingStorage";
-import { lockClientAccess, readTouchIdStatus, setTouchIdEnabled, unlockWithTouchId } from "./clientAccess";
+import { lockClientAccess, readTouchIdStatus, setTouchIdEnabled, switchClientAccessProfile, unlockWithTouchId } from "./clientAccess";
 import { useClientAccess } from "./useClientAccess";
-import type { OctopusClientAccessStatus, OctopusTouchIdStatus } from "./electron";
+import type {
+  OctopusClientAccessStatus,
+  OctopusClientProfileSwitchRequest,
+  OctopusTouchIdStatus,
+} from "./electron";
 import { appToast, AppToastViewport } from "./toasts";
 import { ClientPreferencesProvider } from "./clientPreferences";
 import { useRuntimeHost } from "./runtimeHost";
@@ -36,8 +40,10 @@ const LOCK_TOUCH_ID_FRAME_SCALES = [1, 2 / 3];
 export function App() {
   const [onboardingState, setOnboardingState] = useState<OnboardingState>(() => initializeOnboarding());
   const [welcomeDismissed, setWelcomeDismissed] = useState(false);
+  const [lockInitialView, setLockInitialView] = useState<"password" | "add-watcher">("password");
   const { access, accessError, setAccess } = useClientAccess();
-  const runtimeHost = useRuntimeHost();
+  const runtimeScopeKey = `${access?.authenticated ? access.profile ?? "" : "locked"}:${access?.watcherProfile?.id ?? ""}`;
+  const runtimeHost = useRuntimeHost(runtimeScopeKey);
   const windowMode = useMemo(() => new URLSearchParams(window.location.search).get("window"), []);
   const clientWindow = useMemo(
     () => window.octopusTransport?.clientWindowBootstrap?.() ?? MAIN_CLIENT_WINDOW_BOOTSTRAP,
@@ -47,8 +53,8 @@ export function App() {
   const welcomeMode = useMemo(() => new URLSearchParams(window.location.search).get("welcome"), []);
   const showWelcome = !welcomeDismissed && (onboardingState.completed !== true || welcomeMode === "1");
   const localUnlockRequired = Boolean(access?.configured && !access.authenticated);
-  const [runtimeHasBeenReady, setRuntimeHasBeenReady] = useState(runtimeHost.ready);
-  const launchGate = access?.profile !== "lab"
+  const [runtimeHasBeenReady, setRuntimeHasBeenReady] = useState(false);
+  const launchGate = access?.profile === "live"
     && runtimeHost.available
     && runtimeHost.phase !== "probing"
     && runtimeHost.phase !== "access_required"
@@ -58,12 +64,13 @@ export function App() {
   const launchedOnceRef = useRef(false);
 
   useEffect(() => {
-    if (runtimeHost.ready) setRuntimeHasBeenReady(true);
-  }, [runtimeHost.ready]);
+    if (access?.profile === "live" && runtimeHost.ready) setRuntimeHasBeenReady(true);
+  }, [access?.profile, runtimeHost.ready]);
 
   useEffect(() => {
     if (launchGate) setLaunchVisible(true);
-  }, [launchGate]);
+    else if (access?.profile !== "live") setLaunchVisible(false);
+  }, [access?.profile, launchGate]);
 
   if (!access) {
     return (
@@ -146,14 +153,24 @@ export function App() {
   }
 
   if (localUnlockRequired) {
-    return <>{primaryWindowControls}<LockScreen mode="unlock" onUnlock={setAccess} /><AppToastViewport /></>;
+    return (
+      <>
+        {primaryWindowControls}
+        <LockScreen
+          initialView={lockInitialView}
+          mode="unlock"
+          onUnlock={(next) => { setLockInitialView("password"); setAccess(next); }}
+        />
+        <AppToastViewport />
+      </>
+    );
   }
 
-  if (access.profile !== "lab" && runtimeHost.available && runtimeHost.phase === "probing" && !runtimeHasBeenReady) {
+  if (access.profile === "live" && runtimeHost.available && runtimeHost.phase === "probing" && !runtimeHasBeenReady) {
     return <>{primaryWindowControls}<OctopusLoadingState className="app-loading-state" label="Opening Octopus" /><AppToastViewport /></>;
   }
 
-  const launchOverlay = launchGate || launchVisible
+  const launchOverlay = access.profile === "live" && (launchGate || launchVisible)
     ? (
       <LaunchTerminal
         greeting={!launchedOnceRef.current}
@@ -172,21 +189,59 @@ export function App() {
   }
 
   if (!access.authenticated || !access.profile) {
-    return <>{primaryWindowControls}<LockScreen mode="set" onUnlock={setAccess} />{launchOverlay}<AppToastViewport /></>;
+    return (
+      <>
+        {primaryWindowControls}
+        <LockScreen
+          initialView={lockInitialView}
+          mode="set"
+          onUnlock={(next) => { setLockInitialView("password"); setAccess(next); }}
+        />
+        {launchOverlay}
+        <AppToastViewport />
+      </>
+    );
+  }
+
+  const profileInstanceKey = `${access.profile}:${access.watcherProfile?.id ?? ""}`;
+
+  async function handleSwitchProfile(request: OctopusClientProfileSwitchRequest) {
+    try {
+      const next = await switchClientAccessProfile(request);
+      setLockInitialView("password");
+      setAccess(next);
+    } catch (error) {
+      appToast.danger(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function handleAddWatcher() {
+    setLockInitialView("add-watcher");
+    void lockClientAccess().then(setAccess).catch((error) => {
+      setLockInitialView("password");
+      appToast.danger(error instanceof Error ? error.message : String(error));
+    });
   }
 
   return (
     <>
       {primaryWindowControls}
-      <ClientPreferencesProvider profile={access.profile}>
+      <ClientPreferencesProvider key={profileInstanceKey} profile={access.profile}>
         <WorkspaceSetupGate accessProfile={access.profile} runtimeHome={runtimeHost.home}>
           <OperatorShell
             accessProfile={access.profile}
             clientWindow={clientWindow}
-            onLogOut={() => void lockClientAccess().then(setAccess).catch((error) => {
-              appToast.danger(error instanceof Error ? error.message : String(error));
-            })}
+            key={profileInstanceKey}
+            onAddWatcher={handleAddWatcher}
+            onLogOut={() => {
+              setLockInitialView("password");
+              void lockClientAccess().then(setAccess).catch((error) => {
+                appToast.danger(error instanceof Error ? error.message : String(error));
+              });
+            }}
+            onSwitchProfile={(request) => { void handleSwitchProfile(request); }}
             runtimeHost={runtimeHost}
+            watcherProfile={access.watcherProfile ?? null}
           />
         </WorkspaceSetupGate>
       </ClientPreferencesProvider>
@@ -196,7 +251,15 @@ export function App() {
   );
 }
 
-function LockScreen({ mode, onUnlock }: { mode: "set" | "unlock"; onUnlock: (status: OctopusClientAccessStatus) => void }) {
+function LockScreen({
+  initialView = "password",
+  mode,
+  onUnlock,
+}: {
+  initialView?: "password" | "add-watcher";
+  mode: "set" | "unlock";
+  onUnlock: (status: OctopusClientAccessStatus) => void;
+}) {
   const [touchId, setTouchId] = useState<OctopusTouchIdStatus | null>(null);
   const [pendingPasswordAccess, setPendingPasswordAccess] = useState<OctopusClientAccessStatus | null>(null);
   const [touchIdBusy, setTouchIdBusy] = useState(false);
@@ -305,6 +368,7 @@ function LockScreen({ mode, onUnlock }: { mode: "set" | "unlock"; onUnlock: (sta
             </div>
           ) : (
             <PasswordGate
+              initialView={initialView}
               mode={mode}
               onDone={(status) => { void handlePasswordAccess(status); }}
             />

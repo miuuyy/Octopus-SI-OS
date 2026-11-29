@@ -58,7 +58,7 @@ import {
 } from "../shell/taskActionsMenu";
 
 type Props = {
-  accessProfile: "live" | "lab";
+  accessProfile: import("../electron").OctopusClientAccessProfile;
   surfaces: ClientSurfaceDescriptor[];
   navigationSection: ClientNavigationSection;
   activeSurfaceId: string;
@@ -252,7 +252,7 @@ function TaskNavigation({
   onNewChat,
   onSearch,
 }: {
-  accessProfile: "live" | "lab";
+  accessProfile: import("../electron").OctopusClientAccessProfile;
   archivedView: boolean;
   activeChatRunId: string;
   activeSurfaceId: string;

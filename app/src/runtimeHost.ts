@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { OctopusHomeStorageHealth, OctopusInterfaceFailure, OctopusRuntimeHostState } from "./electron";
 
 export type RuntimeClientState = OctopusRuntimeHostState & {
@@ -25,52 +25,36 @@ const EMPTY_STATE: RuntimeClientState = {
   updatedAtMs: 0,
 };
 
-export function useRuntimeHost() {
-  const [state, setState] = useState<RuntimeClientState>(EMPTY_STATE);
-
-  const applyHostState = useCallback((next: OctopusRuntimeHostState) => {
-    setState((current) => ({ ...current, ...next, available: true }));
-  }, []);
-
-  const refreshObservation = useCallback(async () => {
-    const bridge = window.octopusTransport;
-    if (!bridge?.bootStatus) {
-      setState({
-        ...EMPTY_STATE,
-        phase: "external_preview",
-        ready: true,
-        available: false,
-      });
-      return;
-    }
-    try {
-      applyHostState(await bridge.bootStatus());
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const accessRequired = /locked or expired|profile lab|primary Octopus window/i.test(message);
-      setState((current) => ({
-        ...current,
-        phase: accessRequired ? "access_required" : "degraded",
-        ready: false,
-        available: true,
-        error: message,
-        updatedAtMs: Date.now(),
-      }));
-    }
-  }, [applyHostState]);
+export function useRuntimeHost(scopeKey = "") {
+  const [observation, setObservation] = useState({ scope: scopeKey, state: EMPTY_STATE });
 
   useEffect(() => {
+    let active = true;
+    let receivedEvent = false;
+    const set = (next: Partial<RuntimeClientState>) => {
+      if (active) setObservation({ scope: scopeKey, state: { ...EMPTY_STATE, ...next } });
+    };
     const bridge = window.octopusTransport;
     if (!bridge?.bootStatus) {
-      setState({ ...EMPTY_STATE, phase: "external_preview", ready: true, available: false });
+      set({ phase: "external_preview", ready: true, available: false });
       return;
     }
-    const unsubscribe = bridge.onRuntimeHostState?.(applyHostState);
-    void refreshObservation();
-    return () => unsubscribe?.();
-  }, [applyHostState, refreshObservation]);
+    const unsubscribe = bridge.onRuntimeHostState?.((next) => {
+      receivedEvent = true;
+      set(next);
+    });
+    void bridge.bootStatus().then((next) => {
+      if (!receivedEvent) set(next);
+    }).catch((error) => {
+      if (receivedEvent) return;
+      const message = error instanceof Error ? error.message : String(error);
+      const accessRequired = /locked or expired|profile lab|profile watch|primary Octopus window/i.test(message);
+      set({ phase: accessRequired ? "access_required" : "degraded", error: message, updatedAtMs: Date.now() });
+    });
+    return () => { active = false; unsubscribe?.(); };
+  }, [scopeKey]);
 
-  return state;
+  return observation.scope === scopeKey ? observation.state : EMPTY_STATE;
 }
 
 export type RuntimeHostView = ReturnType<typeof useRuntimeHost>;

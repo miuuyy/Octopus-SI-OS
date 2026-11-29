@@ -56,7 +56,7 @@ export function LaunchTerminal(props) {
   "./components/shell/TrafficLights": nothing("TrafficLights"),
   "./components/OctopusLoadingLogo": `import { createElement } from "react"; export function OctopusLoadingState({ label }) { return createElement("div", { className: "stub-loading" }, label); }`,
   "./onboarding/onboardingStorage": "const state = { completed: true, visitCount: 3 }; export const completeOnboarding = () => state; export const recordOnboardingVisit = () => state; export const resetOnboardingState = () => {};",
-  "./clientAccess": "export const lockClientAccess = async () => ({}); export const readTouchIdStatus = async () => ({ available: false, enrolled: false, prompted: true }); export const setTouchIdEnabled = async () => ({}); export const unlockWithTouchId = async () => ({});",
+  "./clientAccess": "export const lockClientAccess = async () => ({}); export const readTouchIdStatus = async () => ({ available: false, enrolled: false, prompted: true }); export const setTouchIdEnabled = async () => ({}); export const unlockWithTouchId = async () => ({}); export const switchClientAccessProfile = async request => ({ ...globalThis.__boot.access, authenticated: true, profile: request.profile });",
   "./useClientAccess": `import { useState } from "react"; export function useClientAccess() { const [access, setAccess] = useState(globalThis.__boot.access); globalThis.__boot.setAccess = setAccess; return { access, accessError: null, setAccess }; }`,
   "./toasts": "export const appToast = { danger() {} }; export function AppToastViewport() { return null; }",
   "./clientPreferences": passthrough("ClientPreferencesProvider"),
@@ -130,16 +130,24 @@ async function showApp(access, state) {
   return bridge;
 }
 
-test("the launch terminal gates a stopped runtime before the password screen and leaves once the runtime is ready", async () => {
+test("a new client can pick a Watcher with the local runtime stopped, and Administrator still gets the launch terminal", async () => {
   const bridge = await showApp({ configured: false, authenticated: false, profile: null }, runtime("unmanaged"));
-  const deadline = Date.now() + 2000;
-  while (!shown(".stub-launch") && Date.now() < deadline) await settle();
+  assert.equal(document.querySelector(".stub-password-gate")?.dataset.mode, "set");
+  assert.equal(shown(".stub-launch"), false);
+  boot.setAccess({ configured: false, authenticated: true, profile: "watch", watcherProfile: { id: "first-source" } });
+  await settle();
+  assert.ok(shown(".stub-operator-shell"));
+  assert.equal(shown(".stub-launch"), false);
+  bridge.emit(runtime("ready"));
+  await settle();
+  bridge.state = runtime("unmanaged");
+  boot.setAccess(live);
+  await settle();
   assert.ok(shown(".stub-launch"));
-  assert.equal(shown(".stub-password-gate"), false, "the launch gate precedes setting a password");
   assert.deepEqual([boot.launchProps.greeting, boot.launchProps.leaving], [true, false]);
   bridge.emit(runtime("ready"));
   await settle();
-  assert.equal(document.querySelector(".stub-password-gate").dataset.mode, "set");
+  assert.ok(shown(".stub-operator-shell"));
   assert.equal(document.querySelector(".stub-launch").dataset.leaving, "true", "the launch scene stays to play its exit");
   assert.deepEqual([boot.launchMounts, boot.launchUnmounts], [1, 0], "the same launch scene carries over into the next screen");
   boot.launchProps.onExited();

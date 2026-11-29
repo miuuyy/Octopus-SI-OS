@@ -322,6 +322,7 @@ function liveProjectionStatus(payload: RuntimePayload): ProjectionStatus {
   const warnings = array(payload.snapshotRaw?.projection?.warnings).map((item) => stringValue(item)).filter(Boolean);
   const projection = record(payload.snapshotRaw?.projection) ?? {};
   const isLab = stringValue(projection.mode) === "lab";
+  const isWatch = stringValue(projection.mode) === "watch";
   const observation = payload.runtimeObservation;
   const runtimeUp = observation.socket_connected;
   const runtimePhase = observation.phase;
@@ -336,6 +337,20 @@ function liveProjectionStatus(payload: RuntimePayload): ProjectionStatus {
       endpoint,
       label: "Client Lab projection",
       detail: `${ledgerRows} fixture movements · isolated from live Octopus`,
+    };
+  }
+  if (isWatch) {
+    const watchMode = stringValue(projection.watch_mode) === "ledger-only" ? "ledger-only" : "full";
+    if (!runtimeUp) return {
+      mode: runtimeError ? "error" : "connecting", endpoint,
+      label: runtimeError ? "Watcher disconnected" : "Connecting to watcher",
+      detail: runtimeError || source,
+    };
+    return {
+      mode: "live",
+      endpoint,
+      label: `Watching remote stream (${watchMode})`,
+      detail: `${source} · ${ledgerRows.toLocaleString("en-US")} movements · last ${latestMovementAt} · read-only`,
     };
   }
   if (!runtimeUp && runtimePhase === "degraded") {

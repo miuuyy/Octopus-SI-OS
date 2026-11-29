@@ -494,6 +494,14 @@ describe small widgets and workspace views as validated JSON. Test can watch
 local documents; Administrator reads stable documents from runtime projection
 evidence. A client widget cannot grant itself tool or runtime access.
 
+## Watch a remote Home
+
+On the machine that holds the Home, run `octopus watch-stream --home /path/to/home`. The streamer opens a read-only view on `127.0.0.1:8790`. The Octopus runtime can be running or stopped. To reach this address through SSH, keep `ssh -N -L 8790:127.0.0.1:8790 user@host` open on the viewing machine.
+
+In the desktop client, choose **Add watcher profile** on the lock screen or in the account menu. Enter a name, the forwarded address and port, and the streamer's access key if it requires one. A direct LAN or VPN connection uses the address selected with `--host`. A listener bound to a network address generates a key by default. The desktop client also accepts an HTTPS origin served by a proxy.
+
+A full Home supplies its recorded Projects, Tasks and interfaces. Its topology displays the latest 1,000 movements and the total journal size in movements. The Movements view pages through earlier records. For a journal export, use `octopus watch-stream --ledger /path/to/ledger`. The viewer groups recorded runs under the source name. It uses the SQLite index when current and builds a temporary index for a standalone or newer `movements.jsonl`. Include the journal's `blobs/` directory to display artifact content. The viewer reconnects after a transport interruption. Leaving the profile releases the connection.
+
 ## Cost and local data
 
 Octopus is MIT-licensed and has no paid Octopus tier in this preview. You supply

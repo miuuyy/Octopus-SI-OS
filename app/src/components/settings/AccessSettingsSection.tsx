@@ -132,7 +132,7 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
       }, null, 2);
       const result = await window.octopusTransport?.saveClientFile({
         bytes: new TextEncoder().encode(payload),
-        filename: `octopus-${accessProfile === "live" ? "administrator" : "test"}-settings.json`,
+        filename: `octopus-${accessProfile === "live" ? "administrator" : accessProfile === "watch" ? "watcher" : "test"}-settings.json`,
       });
       if (!result) throw new Error("Native file saving is unavailable.");
       if (!result.saved) return;
@@ -189,6 +189,28 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
       setImportState("error");
       setError(failure instanceof Error ? failure.message : String(failure));
     }
+  }
+
+  if (accessProfile === "watch") {
+    return (
+      <section className="settings-section">
+        <SettingsHeading
+          description="Watcher profiles stream a read-only remote Octopus projection with no local runtime, write, or filesystem authority."
+          title="Access & Privacy"
+        />
+        <OcGroup title="Current profile" description="Lock or switch to Administrator with your password to manage credentials.">
+          <OcCard>
+            <OcSettingsRow {...settingsTargetProps("access.administrator")}
+              control={<OcStatus label="Read-only" tone="success" />}
+              description={details?.watcherProfile
+                ? `Connected to ${details.watcherProfile.host}:${details.watcherProfile.port}`
+                : "Observing a remote Octopus streamer."}
+              label={details?.watcherProfile?.name || "Watcher"}
+            />
+          </OcCard>
+        </OcGroup>
+      </section>
+    );
   }
 
   if (accessProfile === "lab") {
@@ -590,7 +612,7 @@ function parseClientSettingsImport(source: string, accessProfile: OctopusClientA
   if (entries.length === 0 || entries.length > 500) throw new Error("Settings import must contain between 1 and 500 entries.");
   return entries.map(([key, value]) => {
     if (key.length > 256 || !clientProfileOwnsStorageKey(key, accessProfile)) {
-      throw new Error(`Settings key is outside the ${accessProfile === "lab" ? "Test" : "Administrator"} profile: ${key.slice(0, 80)}`);
+      throw new Error(`Settings key is outside the ${accessProfile === "lab" ? "Test" : accessProfile === "watch" ? "Watcher" : "Administrator"} profile: ${key.slice(0, 80)}`);
     }
     if (typeof value !== "string" || value.length > 1_000_000) throw new Error(`Settings value is invalid for ${key}.`);
     return [key, value];

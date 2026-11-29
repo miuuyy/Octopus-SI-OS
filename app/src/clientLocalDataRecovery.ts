@@ -26,7 +26,10 @@ export function clientProfileStorageEntries(accessProfile: OctopusClientAccessPr
 export function clientProfileOwnsStorageKey(key: string, accessProfile: OctopusClientAccessProfile): boolean {
   if (!key.startsWith("octopus.")) return false;
   const testOwned = key.endsWith(".test") || key.endsWith(".lab") || key.startsWith("octopus.test.");
-  return (accessProfile === "lab") === testOwned;
+  const watchOwned = key.endsWith(".watch") || key.startsWith("octopus.watch.");
+  if (accessProfile === "lab") return testOwned;
+  if (accessProfile === "watch") return watchOwned;
+  return !testOwned && !watchOwned;
 }
 
 export function clearClientProfileStorageWithRecovery(accessProfile: OctopusClientAccessProfile): void {

@@ -1172,6 +1172,122 @@
   margin-top: 16px;
 }
 
+.welcome-lock-links-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+}
+
+.welcome-lock-watcher-link {
+  color: var(--text-soft);
+}
+
+.welcome-watcher-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.welcome-watcher-field {
+  height: 46px;
+  border-radius: 12px;
+}
+
+.welcome-watcher-host-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.welcome-watcher-host {
+  flex: 1 1 auto;
+}
+
+.welcome-watcher-port {
+  flex: 0 0 104px;
+}
+
+.welcome-watcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.welcome-watcher-list-label {
+  font-size: var(--ui-font-12, 12px);
+  color: var(--dim);
+}
+
+.welcome-watcher-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.welcome-watcher-item {
+  -webkit-app-region: no-drag;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-token-foreground) 4.5%, transparent);
+  transition: background 140ms ease;
+}
+
+.welcome-watcher-item:hover {
+  background: color-mix(in srgb, var(--color-token-foreground) 7.5%, transparent);
+}
+
+.welcome-watcher-connect {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: var(--ui-font-13, 13px);
+}
+
+.welcome-watcher-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.welcome-watcher-meta {
+  flex: 0 0 auto;
+  font-size: var(--ui-font-12, 12px);
+  color: var(--dim);
+}
+
+.welcome-watcher-remove {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  margin-right: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.welcome-watcher-remove:hover {
+  color: var(--text);
+  background: var(--row-hover);
+}
+
 .welcome-lock-forgot {
   -webkit-app-region: no-drag;
   display: inline-block;
