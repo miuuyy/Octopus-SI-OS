@@ -2,7 +2,7 @@
   "schema": "octopus.local_application_pack",
   "schema_version": 1,
   "id": "headless",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Headless Pack",
   "description": "API-key providers, memory, authoring, filesystem and process rooms for a server without desktop, browser or audio drivers.",
   "components": [
@@ -95,6 +95,7 @@
   "extensions": [],
   "workspace_setup": {
     "selection": "included",
+    "clients": ["terminal"],
     "home": {
       "provider_interface_id": "world_provider_openrouter",
       "provider_interface_ids": [

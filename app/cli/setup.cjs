@@ -580,7 +580,7 @@ function projectDefaultReference(entry, context) {
 
 async function choosePack(catalog, options) {
   if (catalog.errors.length) throw new Error(`The package library is degraded: ${catalog.errors.join("; ")}`);
-  const packs = catalog.packs.filter((pack) => pack.workspace_setup?.home);
+  const packs = catalog.packs.filter((pack) => pack.workspace_setup?.home && (pack.workspace_setup.clients ?? ["terminal"]).includes("terminal"));
   if (!packs.length) throw new Error("The terminal distribution has no Application Pack that can create Home.");
   const id = await choose(options, "pack", "Choose your applications", packs.map((pack) => ({ value: pack.id, label: pack.name,
     description: pack.description })), options.packId, packs[0].id);

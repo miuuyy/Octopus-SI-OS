@@ -328,6 +328,11 @@ export function compileWorkspaceSetupDraft(value: WorkspaceSetupDraft): Workspac
   };
 }
 
+export function offeredByDesktop(pack: Record<string, unknown>): boolean {
+  const setup = pack.workspace_setup as { clients?: unknown } | undefined;
+  return setup !== undefined && (!Array.isArray(setup.clients) || setup.clients.includes("desktop"));
+}
+
 export function compileWorkspaceInitializeRequest(
   value: WorkspaceSetupDraft,
   recipeValue: WorkspaceSetupHomeRecipe,

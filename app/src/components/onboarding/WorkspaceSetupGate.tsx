@@ -17,6 +17,7 @@ import {
   clearWorkspaceSetupDraft,
   clearCompletedWorkspaceSetupDraft,
   compileWorkspaceInitializeRequest,
+  offeredByDesktop,
   readWorkspaceSetupDraft,
   saveWorkspaceSetupDraft,
   workspaceInitializeRequestDigest,
@@ -1686,7 +1687,7 @@ function parseLocalPackagesProjection(value: unknown): LocalPackagesProjection {
   const row = record(value, "local package projection");
   array(row.packages, "local packages");
   const workspacePacks = array(row.packs, "local Application Packs")
-    .filter((candidate) => record(candidate, "local Application Pack").workspace_setup !== undefined)
+    .filter((candidate) => offeredByDesktop(record(candidate, "local Application Pack")))
     .map(parseWorkspacePack);
   return {
     packs: workspacePacks,

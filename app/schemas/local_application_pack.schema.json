@@ -59,6 +59,12 @@
       "required": ["selection", "home", "task", "project_defaults"],
       "properties": {
         "selection": { "enum": ["included", "recommended"] },
+        "clients": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["desktop", "terminal"] }
+        },
         "home": {
           "type": "object",
           "required": [

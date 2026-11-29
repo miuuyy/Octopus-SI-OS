@@ -10,6 +10,7 @@ import {
   type WorkspaceSetupCapabilityKind,
   type WorkspaceSetupDraft,
   type WorkspaceSetupProject,
+  offeredByDesktop,
 } from "./workspaceSetup";
 
 export const SETUP_FILE_SCHEMA = "octopus.setup";
@@ -242,7 +243,7 @@ export function setupFileFromHome(sources: HomeSetupSources): SetupFile {
     };
   });
   const fileIds = projectFileIds(draftProjects);
-  const packs = rows(record(sources.localPackages, "Local packages").packs).filter((pack) => pack.workspace_setup !== undefined);
+  const packs = rows(record(sources.localPackages, "Local packages").packs).filter(offeredByDesktop);
   if (packs.length !== 1) throw new Error("This Home's setup pack could not be identified.");
   const pack = packs[0];
   const setup = record(pack.workspace_setup, "The setup pack");

@@ -83,7 +83,9 @@ export OCTOPUS_NODE=/usr/local/bin/node # replace with your Node 24+ executable
 
 `codex` remains the desktop-capable default pack. The dedicated `headless` pack
 supplies Home, task authoring, context, memory, code mode, filesystem and
-isolated process/git rooms, with OpenRouter as its default API provider. It
+isolated process/git rooms, with OpenRouter as its default API provider. Its
+`workspace_setup.clients` is `["terminal"]`, so only the terminal setup offers it;
+a pack without `clients` is offered by every client. It
 does not install browser, desktop, audio or realtime voice drivers. Gemini and
 OpenCode Go are available explicitly via `--provider`; their package closure is
 installed transactionally and selected in Home and Project

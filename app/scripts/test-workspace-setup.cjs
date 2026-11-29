@@ -2788,6 +2788,9 @@ async function verifySetupFile() {
     return compiled.exports;
   };
   const setup = await compile("../src/onboarding/workspaceSetup.ts");
+  const packsRoot = path.resolve(__dirname, "../distribution/local-packages/packs");
+  const shippedPacks = await Promise.all((await fs.readdir(packsRoot)).map(async (name) => JSON.parse(await fs.readFile(path.join(packsRoot, name), "utf8"))));
+  assert.deepEqual(shippedPacks.filter(setup.offeredByDesktop).map((pack) => pack.id), ["codex"], "desktop setup offers exactly one shipped pack");
   const colors = await compile("../src/design-system/projectColors.ts");
   const files = await compile("../src/onboarding/setupFile.ts", { "./workspaceSetup": setup, "../design-system/projectColors": colors });
   let sequence = 0;
