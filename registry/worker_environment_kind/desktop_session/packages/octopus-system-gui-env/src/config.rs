@@ -532,7 +532,7 @@ impl ApplicationInstructionText {
     pub(crate) fn validate(&self) -> Result<(), String> {
         use sha2::Digest;
         if self.text.trim().is_empty() || self.text.len() > 32768 || self.text.contains('\0')
-            || format!("{:x}", sha2::Sha256::digest(self.text.as_bytes())) != self.content_sha256 {
+            || hex::encode(sha2::Sha256::digest(self.text.as_bytes())) != self.content_sha256 {
             return Err("native application instructions require bounded UTF-8 text and its exact content digest".into());
         }
         Ok(())
@@ -565,7 +565,7 @@ impl ApplicationInstructionResource {
         }
         let mut bytes = Vec::new();
         file.by_ref().take(65537).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
-        if bytes.len() > 65536 || format!("{:x}", sha2::Sha256::digest(&bytes)) != self.content_sha256 {
+        if bytes.len() > 65536 || hex::encode(sha2::Sha256::digest(&bytes)) != self.content_sha256 {
             return Err("native application instruction resource changed from its declared content digest".into());
         }
         let result: ApplicationInstructionCatalog = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
@@ -648,6 +648,6 @@ impl ApplicationPolicy {
 
     pub(crate) fn digest(&self) -> Result<String, String> {
         use sha2::{Digest, Sha256};
-        Ok(format!("{:x}", Sha256::digest(self.bytes()?)))
+        Ok(hex::encode(Sha256::digest(self.bytes()?)))
     }
 }

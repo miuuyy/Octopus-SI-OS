@@ -10,7 +10,7 @@ doctest = false
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
-dirs = "6"
+dirs = "7"
 dunce = "1.0.4"
 schemars = "0.8.22"
 ts-rs = { version = "11", features = ["serde-json-impl", "no-serde-warnings"] }

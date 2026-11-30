@@ -5,11 +5,12 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+hex.workspace = true
 fs2 = "0.4"
 libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 blake3.workspace = true
 
 [dev-dependencies]
@@ -17,6 +18,3 @@ tempfile = "3"
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
-
-[target.'cfg(all(target_arch = "aarch64", target_vendor = "apple"))'.dependencies]
-sha2 = { version = "0.10", features = ["asm"] }

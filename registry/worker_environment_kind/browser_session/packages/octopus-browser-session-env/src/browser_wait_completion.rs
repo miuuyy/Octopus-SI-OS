@@ -87,7 +87,7 @@ impl BrowserWaitCompletion {
                     if body.get("waiter") != Some(waiter) || !matches!(body["status"].as_str(), Some("satisfied"|"failed"|"cancelled"|"source_lost")) {
                         ToolResultArtifact::failure(&decoded.call.tool_id,decoded.correlation_id.clone(),ToolResultError::new("invalid_wait_result","Native completion returned a different source or nonterminal result"))
                     } else {
-                        let digest = format!("{:x}",Sha256::digest(octopus_descriptors::canonical_bytes(&body)));
+                        let digest = hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&body)));
                         capture = Some(json!({"wait_id":waiter["wait_id"],"outcome_digest":digest}));
                         let mut evidence = body.clone(); evidence["completion_source_movement_seq"] = json!(decoded.source_movement_seq);
                         if body["status"] == "satisfied" { ToolResultArtifact::success(&decoded.call.tool_id,decoded.correlation_id.clone(),evidence) }

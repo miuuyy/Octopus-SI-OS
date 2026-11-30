@@ -11,16 +11,17 @@ name = "octopus_run_authoring"
 path = "src/lib.rs"
 
 [dependencies]
+hex.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 json-patch.workspace = true
 octopus-file-write-contract = { path = "../../../../worker_environment_kind/system_room/packages/octopus-file-write-contract" }
 blake3.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 url = "2"
 tokio = { workspace = true, features = ["sync", "time", "rt", "net", "fs"] }
 futures = { version = "0.3", default-features = false }
-tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 
 octopus-descriptors = { path = "../../../../../crates/octopus-descriptors" }
 octopus-interfaces = { path = "../../../../../crates/octopus-interfaces" }

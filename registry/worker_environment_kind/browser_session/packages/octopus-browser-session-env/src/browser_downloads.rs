@@ -82,7 +82,7 @@ impl DownloadImport {
             sha.update(&buffer[..count]); content.update(&buffer[..count]); offset += count as u64;
         }
         if std::io::Read::read(&mut file, &mut buffer[..1]).map_err(|error| error.to_string())? != 0
-            || format!("{:x}", sha.finalize()) != current["sha256"].as_str().ok_or("download import has no SHA256")?
+            || hex::encode(sha.finalize()) != current["sha256"].as_str().ok_or("download import has no SHA256")?
             || manifest.manifest.payload_content_hash.as_deref() != Some(blake3::Hasher::finalize(&content).to_hex().as_str()) {
             return Err("download imported payload differs from its immutable native and artifact hashes".into());
         }
@@ -121,7 +121,7 @@ impl BrowserRoom {
         let payload = octopus_interfaces::read_artifact_carrier_file_bounded(&manifest.payload_path, total).map_err(|error| error.to_string())?;
         let hash = blake3::hash(&payload).to_hex().to_string();
         if payload.len() as u64 != total || manifest.payload_content_hash.as_deref() != Some(&hash)
-            || body["sha256"].as_str() != Some(format!("{:x}", Sha256::digest(&payload)).as_str()) {
+            || body["sha256"].as_str() != Some(hex::encode(Sha256::digest(&payload)).as_str()) {
             return Err("download publication differs from the retained completed bytes".into());
         }
         let renamed = octopus_interfaces::InterfaceArtifactManifest {
@@ -256,7 +256,7 @@ impl BrowserRoom {
                 sha256.update(&bytes); content.update(&bytes); offset += length;
             }
             output.sync_all().map_err(|error| format!("download import cannot sync its file: {error}"))?; drop(output);
-            let actual = format!("{:x}", sha256.finalize());
+            let actual = hex::encode(sha256.finalize());
             if actual != expected { return Err("download imported bytes differ from native terminal SHA256".into()); }
             let artifact = octopus_interfaces::InterfaceArtifactManifest {
                 label: "browser.download".to_string(), payload_path: filename.clone(),

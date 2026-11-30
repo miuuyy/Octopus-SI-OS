@@ -447,7 +447,7 @@ pub fn exact_text(value: &str) -> Result<(), String> {
 #[doc(hidden)]
 pub fn digest_json(value: &impl Serialize) -> Result<String, String> {
     let value = serde_json::to_value(value).map_err(string_error)?;
-    Ok(format!("{:x}", Sha256::digest(octopus_descriptors::canonical_bytes(&value))))
+    Ok(hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&value))))
 }
 
 #[doc(hidden)]
@@ -550,7 +550,7 @@ impl SelectedConsentBinding {
             "outbound":[{"interface":self.home_interface,"config":{"artifact_policy":{"mode":"allow","names":["application.consent.intake"],"namespaces":[]}}}]
         })).map_err(|e|e.to_string())?;
         let digest = Sha256::digest(octopus_descriptors::canonical_bytes(&serde_json::to_value(&binding).map_err(|e|e.to_string())?));
-        Ok((format!("application_consent_intake_{digest:x}"), binding))
+        Ok((format!("application_consent_intake_{}", hex::encode(digest)), binding))
     }
 
     pub fn validate(&self) -> Result<(), String> {

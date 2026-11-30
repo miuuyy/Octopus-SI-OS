@@ -281,10 +281,13 @@ impl Target {
             ensure_same_request(&receipt, expected)?;
             return Ok(Some(receipt));
         }
-        if let Some(receipt) = self.settle_pending(Some(&expected.operation_id))? {
-            if receipt.outcome == PublicationOutcome::Uncertain && receipt.operation_id != expected.operation_id {
-                return Err(invalid("prior publication is uncertain; the target cannot be superseded"));
-            }
+        // With the target lock held, history can gain a receipt only if settling
+        // the pending publication produced one.
+        let Some(settled) = self.settle_pending(Some(&expected.operation_id))? else {
+            return Ok(None);
+        };
+        if settled.outcome == PublicationOutcome::Uncertain && settled.operation_id != expected.operation_id {
+            return Err(invalid("prior publication is uncertain; the target cannot be superseded"));
         }
         let receipt = self.read_receipt(&expected.operation_id)?;
         if let Some(receipt) = &receipt {
@@ -1506,12 +1509,12 @@ pub(super) fn digest_file_with_buffer(
         }
     }
     Ok(match algorithm {
-        DigestAlgorithm::Sha256 => format!("{:x}", digest.finalize()),
+        DigestAlgorithm::Sha256 => hex::encode(digest.finalize()),
         DigestAlgorithm::Blake3 => blake3::Hasher::finalize(&blake).to_hex().to_string(),
     })
 }
 
-fn hash(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
+fn hash(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
 fn invalid(message: impl Into<String>) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, message.into()) }
 fn sync_directory(path: &Path) -> io::Result<()> { crate::sync_directory_ordered(path) }
 fn remove_if_present(path: &Path) -> io::Result<()> {

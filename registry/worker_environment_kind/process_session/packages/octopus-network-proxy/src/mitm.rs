@@ -14,19 +14,17 @@ use crate::state::BlockedRequest;
 use crate::state::BlockedRequestArgs;
 use crate::state::NetworkProxyState;
 use crate::upstream::UpstreamClient;
-use anyhow::Context as _;
 use anyhow::Result;
 use anyhow::anyhow;
 use rama_core::Layer;
 use rama_core::Service;
 use rama_core::bytes::Bytes;
 use rama_core::error::BoxError;
-use rama_core::extensions::ExtensionsMut;
 use rama_core::extensions::ExtensionsRef;
 use rama_core::futures::stream::Stream as FuturesStream;
+use rama_core::io::Io;
 use rama_core::rt::Executor;
 use rama_core::service::service_fn;
-use rama_core::stream::Stream;
 use rama_http::Body;
 use rama_http::BodyDataStream;
 use rama_http::HeaderMap;
@@ -34,15 +32,14 @@ use rama_http::HeaderValue;
 use rama_http::Request;
 use rama_http::Response;
 use rama_http::StatusCode;
-use rama_http::Uri;
 use rama_http::header::HOST;
 use rama_http::layer::remove_header::RemoveRequestHeaderLayer;
 use rama_http::layer::remove_header::RemoveResponseHeaderLayer;
 use rama_http_backend::server::HttpServer;
-use rama_http_backend::server::layer::upgrade::Upgraded;
-use rama_net::proxy::ProxyTarget;
+use rama_net::address::HostWithPort;
 use rama_net::stream::SocketInfo;
-use rama_tls_rustls::server::TlsAcceptorData;
+use rama_net::uri::Uri;
+use rama_tls::server::TlsServerConfig;
 use rama_tls_rustls::server::TlsAcceptorLayer;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -116,8 +113,8 @@ impl MitmState {
         })
     }
 
-    fn tls_acceptor_data_for_host(&self, host: &str) -> Result<TlsAcceptorData> {
-        self.ca.tls_acceptor_data_for_host(host)
+    fn tls_server_config_for_host(&self, host: &str) -> Result<TlsServerConfig> {
+        self.ca.tls_server_config_for_host(host)
     }
 
     pub(crate) fn inspect_enabled(&self) -> bool {
@@ -129,38 +126,19 @@ impl MitmState {
     }
 }
 
-pub(crate) async fn mitm_tunnel(upgraded: Upgraded) -> Result<()> {
-    mitm_stream(upgraded).await
-}
-
-pub(crate) async fn mitm_stream<S>(stream: S) -> Result<()>
+pub(crate) async fn mitm_stream<S>(
+    stream: S,
+    target: HostWithPort,
+    mode: NetworkMode,
+    mitm: Arc<MitmState>,
+    app_state: Arc<NetworkProxyState>,
+) -> Result<()>
 where
-    S: Stream + Unpin + ExtensionsMut,
+    S: Io + Unpin + ExtensionsRef,
 {
-    let mitm = stream
-        .extensions()
-        .get::<Arc<MitmState>>()
-        .cloned()
-        .context("missing MITM state")?;
-    let app_state = stream
-        .extensions()
-        .get::<Arc<NetworkProxyState>>()
-        .cloned()
-        .context("missing app state")?;
-    let target = stream
-        .extensions()
-        .get::<ProxyTarget>()
-        .context("missing proxy target")?
-        .0
-        .clone();
     let target_host = normalize_host(&target.host.to_string());
     let target_port = target.port;
-    let acceptor_data = mitm.tls_acceptor_data_for_host(&target_host)?;
-    let mode = stream
-        .extensions()
-        .get::<NetworkMode>()
-        .copied()
-        .unwrap_or(NetworkMode::Full);
+    let server_config = mitm.tls_server_config_for_host(&target_host)?;
     let request_ctx = Arc::new(MitmRequestContext {
         policy: MitmPolicyContext {
             target_host,
@@ -171,13 +149,7 @@ where
         mitm,
     });
 
-    let executor = stream
-        .extensions()
-        .get::<Executor>()
-        .cloned()
-        .unwrap_or_default();
-
-    let http_service = HttpServer::auto(executor).service(
+    let http_service = HttpServer::auto(Executor::default()).service(
         (
             RemoveResponseHeaderLayer::hop_by_hop(),
             RemoveRequestHeaderLayer::hop_by_hop(),
@@ -191,7 +163,7 @@ where
             })),
     );
 
-    let https_service = TlsAcceptorLayer::new(acceptor_data)
+    let https_service = TlsAcceptorLayer::new(server_config)
         .with_store_client_hello(true)
         .into_layer(http_service);
 
@@ -292,7 +264,7 @@ async fn evaluate_mitm_policy(
     let log_path = path_for_log(req.uri());
     let client = req
         .extensions()
-        .get::<SocketInfo>()
+        .get_ref::<SocketInfo>()
         .map(|info| info.peer_addr().to_string());
 
     if let Some(request_host) = extract_request_host(req) {
@@ -523,7 +495,7 @@ fn extract_request_host(req: &Request) -> Option<String> {
         .get(HOST)
         .and_then(|v| v.to_str().ok())
         .map(ToString::to_string)
-        .or_else(|| req.uri().authority().map(|a| a.as_str().to_string()))
+        .or_else(|| req.uri().authority().map(|a| a.to_string()))
 }
 
 fn authority_header_value(host: &str, port: u16) -> String {
@@ -546,14 +518,11 @@ fn build_https_uri(authority: &str, path: &str) -> Result<Uri> {
 }
 
 fn path_and_query(uri: &Uri) -> String {
-    uri.path_and_query()
-        .map(rama_http::uri::PathAndQuery::as_str)
-        .unwrap_or("/")
-        .to_string()
+    uri.request_target().into_owned()
 }
 
 fn path_for_log(uri: &Uri) -> String {
-    uri.path().to_string()
+    uri.path_or_root().into_owned()
 }
 
 #[cfg(test)]

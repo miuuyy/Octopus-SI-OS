@@ -83,10 +83,11 @@ published release, and is required when no binary release is available.
   including Clang, Swift 6.2 or later, the macOS SDK, and `/usr/bin/python3`.
   The desktop session package declares `swift-tools-version:6.2`, so older
   tools fail `swift build`; see [Troubleshooting](../TROUBLESHOOTING.md#the-build-fails).
-- [Node.js 24 LTS](https://nodejs.org/en/download) and npm. Node 20 does not
-  support the required native rebuild and SQLite checks.
+- The latest patch release of [Node.js 24 LTS](https://nodejs.org/en/download)
+  and its bundled npm. Client development dependencies require at least
+  Node.js 24.15.0 within this LTS line.
 - Current stable [Rust](https://www.rust-lang.org/tools/install) and Cargo.
-  The workspace and locked dependencies require at least Rust 1.91.
+  The workspace and locked dependencies require at least Rust 1.96.
   Use current stable for the preview build.
 - Internet access to fetch dependencies and the pinned provider distribution.
   A ChatGPT account is needed for desktop onboarding (plus Antigravity if you
@@ -106,8 +107,8 @@ npm ci --prefix app
 
 The native presentation build requires the headers of the Node inside the
 pinned Electron, independently of the Node version running npm.
-`app/native/runtime.json` pins Electron 45.2.1, its Node 24.22.1, the sha256 of
-the headers archive (from the [Node.js release manifest](https://nodejs.org/download/release/v24.22.1/SHASUMS256.txt))
+`app/native/runtime.json` pins Electron 45.5.0, its Node 24.22.3, the sha256 of
+the headers archive (from the [Node.js release manifest](https://nodejs.org/download/release/v24.22.3/SHASUMS256.txt))
 and the sha256 of the Electron archives. Electron no longer downloads its
 binary on install; packaging fetches the
 checksum-pinned Electron archive itself (`node app/native/runtime.cjs electron`
@@ -230,6 +231,11 @@ and colors are the ones the project editor offers.
 The app carries its own Codex CLI: a pinned upstream release, checked against
 its SHA-256 when the app is packaged. You do not need to install Codex, and a
 Codex CLI you installed yourself is neither used nor updated by Octopus.
+
+Keep the managed CLI and its provider packages on the same Octopus release.
+Codex 0.172 removed `plugin_discovery_prefetch`. A provider copied into an
+older Home that still requires this feature will refuse to start with the new
+binary. A fresh Home created with the updated bundle has matching descriptors.
 
 The sign-in is shared. **Sign in with ChatGPT** keeps its credential in the
 machine's Codex home, `~/.codex` unless `CODEX_HOME` says otherwise - the same

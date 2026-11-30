@@ -1493,7 +1493,7 @@ enum ImportedDependencyFingerprint {
 
 #[cfg(test)]
 fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", <Sha256 as sha2::Digest>::digest(bytes))
+    hex::encode(<Sha256 as sha2::Digest>::digest(bytes))
 }
 
 fn is_sha256_hex(value: &str) -> bool {
@@ -1621,7 +1621,7 @@ impl ImportedExecutableVerification {
         }
         let digest = ExecutableDigest {
             bytes,
-            sha256: format!("{:x}", sha2::Digest::finalize(hash)),
+            sha256: hex::encode(sha2::Digest::finalize(hash)),
         };
         #[cfg(unix)]
         self.digests.insert(

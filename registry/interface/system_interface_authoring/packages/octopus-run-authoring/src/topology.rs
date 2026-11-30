@@ -399,7 +399,7 @@ pub(crate) fn derived_checkpoint_name(
         "required_verified_artifacts": required_verified_artifacts,
     }))
     .map_err(|error| format!("provider derived checkpoint template did not encode: {error}"))?;
-    let digest = format!("{:x}", Sha256::digest(bytes));
+    let digest = hex::encode(Sha256::digest(bytes));
     Ok(format!("derived_{}", &digest[..20]))
 }
 

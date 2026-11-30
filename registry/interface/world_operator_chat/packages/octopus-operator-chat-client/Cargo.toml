@@ -13,6 +13,7 @@ name = "octopus-operator-chat-artifact"
 path = "src/bin/octopus-operator-chat-artifact.rs"
 
 [dependencies]
+hex.workspace = true
 blake3.workspace = true
 json-patch.workspace = true
 octopus-app-server = { path = "../../../../../crates/octopus-app-server" }
@@ -37,17 +38,17 @@ octopus-verifiers = { path = "../../../../../crates/octopus-verifiers" }
 octopus-worker-env = { path = "../../../../../crates/octopus-worker-env" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 thiserror.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
-object = { version = "0.37.3", default-features = false, features = ["read", "std"] }
+object = { version = "0.41.0", default-features = false, features = ["read", "std"] }
 futures = "0.3"
 octopus-provider-codex = { path = "../../../world_provider_codex/packages/octopus-provider-codex" }
-tokio-tungstenite = "0.28.0"
+tokio-tungstenite = "0.30"
 octopus-system-room-env = { path = "../../../../worker_environment_kind/system_room/packages/octopus-system-room-env" }
 octopus-tool-handlers = { path = "../../../../../crates/octopus-tool-handlers" }
 octopus-world-pyecho-life-runtime = { path = "../../../world_pyecho/packages/octopus-world-pyecho-life-runtime" }

@@ -89,7 +89,7 @@ impl ApplicationOperatorRequest {
         if let Some(offer) = &self.permission_offer { commitment["permission_offer"] = serde_json::json!(offer); }
         if let Some(policy) = &self.native_policy { commitment["native_policy"] = serde_json::json!(policy); }
         let bytes = octopus_descriptors::canonical_bytes(&commitment);
-        Ok(format!("{:x}", Sha256::digest(bytes)))
+        Ok(hex::encode(Sha256::digest(bytes)))
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -283,7 +283,7 @@ impl BrowserHistoryOperatorRequest {
         }
         let commitment = serde_json::json!({"schema_version":self.schema_version,"original":self.original,"scope":self.scope,
             "approval_scope":self.approval_scope,"history":self.history,"permission_offer":self.permission_offer});
-        let digest = format!("{:x}", Sha256::digest(octopus_descriptors::canonical_bytes(&commitment)));
+        let digest = hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&commitment)));
         if self.request_id != format!("sha256:{digest}") || self.resume.correlation_id != format!("browser-history-resume:{digest}") {
             return Err("browser history request/resume changed its immutable commitment".into());
         }
@@ -425,7 +425,7 @@ impl BrowserUploadOperatorRequest {
             offer.validate()?;
             commitment["permission_offer"] = serde_json::json!(offer);
         }
-        let digest = format!("{:x}", Sha256::digest(octopus_descriptors::canonical_bytes(&commitment)));
+        let digest = hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&commitment)));
         if self.request_id != format!("sha256:{digest}") || self.resume.correlation_id != format!("browser-upload-resume:{digest}") {
             return Err("browser upload request/resume identity changed its immutable commitment".into());
         }

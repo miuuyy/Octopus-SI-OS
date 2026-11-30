@@ -50,7 +50,7 @@ impl ToolArgumentValidator {
             .map(|error| {
                 format!(
                     "{} at instance '{}' against schema '{}'",
-                    error, error.instance_path, error.schema_path
+                    error, error.instance_path(), error.schema_path()
                 )
             })
             .collect::<Vec<_>>();
@@ -377,13 +377,14 @@ impl desc::Descriptor for ToolDescriptor {
                 ));
             }
         }
-        jsonschema::meta::try_validate(&self.args_schema)
+        jsonschema::meta::validator_for(&self.args_schema)
             .map_err(|error| {
                 format!(
                     "tool descriptor '{}' args_schema draft cannot be resolved: {error}",
                     self.id
                 )
             })?
+            .validate(&self.args_schema)
             .map_err(|error| {
                 format!(
                     "tool descriptor '{}' carries malformed args_schema: {error}",

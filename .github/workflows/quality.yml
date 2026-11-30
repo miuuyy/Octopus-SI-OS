@@ -28,10 +28,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Node toolchain
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -181,8 +181,8 @@ jobs:
       run:
         working-directory: registry/interface/world_provider_codex/packages/octopus-provider-codex/opencodex-bridge
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -197,10 +197,10 @@ jobs:
       RUSTC_WRAPPER: ""
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Node toolchain
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
 
@@ -216,34 +216,34 @@ jobs:
         if: ${{ !cancelled() }}
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny@0.20.2
+          tool: cargo-deny@0.22.1
 
       - name: Cargo.lock advisories against deny.toml
         if: ${{ !cancelled() && steps.cargo-deny.outcome == 'success' }}
-        run: cargo deny --locked check advisories
+        run: cargo deny --locked check --deny advisory-withdrawn advisories
 
       - name: Container room helper Cargo.lock advisories against its deny.toml
         if: ${{ !cancelled() && steps.cargo-deny.outcome == 'success' }}
         working-directory: registry/worker_environment_kind/container_session/packages/octopus-container-room/helper
-        run: cargo deny --locked check advisories
+        run: cargo deny --locked check --deny advisory-withdrawn advisories
 
   workspace-check:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Linux audio headers and AppArmor parser
+      - name: Install Linux native build prerequisites and AppArmor parser
         run: |
           sudo apt-get update
-          sudo apt-get install --yes libasound2-dev apparmor
+          sudo apt-get install --yes libclang-dev libasound2-dev apparmor
 
       - name: Compiler cache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -266,23 +266,25 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Node toolchain
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Linux audio headers
+      - name: Install Linux native build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install --yes libasound2-dev
+          sudo apt-get install --yes libclang-dev libasound2-dev
 
       - name: Compiler cache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -316,6 +318,9 @@ jobs:
 
       - name: Web search and extraction contracts
         run: cargo test --locked -p octopus-web-search-env --lib
+
+      - name: Linux network proxy contracts
+        run: cargo test --locked -p octopus-network-proxy
 
       - name: Runtime and product dependency boundaries
         env:
@@ -361,14 +366,16 @@ jobs:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Node toolchain
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: |
+            app/package-lock.json
+            registry/interface/world_provider_codex/packages/octopus-provider-codex/opencodex-bridge/package-lock.json
 
       - name: Install client dependencies without native rebuild
         working-directory: app
@@ -386,13 +393,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Compiler cache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
       - name: Cache the pinned managed provider executable
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: registry/interface/world_provider_codex/packages/bin
           key: managed-codex-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('registry/interface/world_provider_codex/packages/octopus-provider-codex/managed-cli/release.json', 'registry/interface/world_provider_codex/packages/octopus-provider-codex/managed-cli/bootstrap.cjs') }}
@@ -431,10 +438,10 @@ jobs:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Node toolchain
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -453,7 +460,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Compiler cache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -491,13 +498,13 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG_ASSERTIONS: "true"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Compiler cache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2

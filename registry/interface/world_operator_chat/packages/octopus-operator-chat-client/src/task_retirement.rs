@@ -274,7 +274,7 @@ fn ledger_boundary(
                     bytes[..offset] == cache.prefix[..]
                 } else {
                     hasher.update(&bytes[..offset]);
-                    format!("{:x}", hasher.clone().finalize()) == prior.sha256
+                    hex::encode(hasher.clone().finalize()) == prior.sha256
                 };
             if !unchanged {
                 return Err("retirement ledger prefix changed after the held proof".into());
@@ -347,7 +347,7 @@ fn ledger_boundary(
     let boundary = RetirementLedgerBoundary {
         complete_offset: bytes.len() as u64,
         sequence,
-        sha256: format!("{:x}", hasher.clone().finalize()),
+        sha256: hex::encode(hasher.clone().finalize()),
     };
     cache.boundary = Some(boundary.clone());
     cache.prefix = bytes;
@@ -1126,7 +1126,7 @@ pub fn serve_task_retirement() -> Result<(), String> {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn regular(path: &Path, maximum: Option<u64>) -> Result<Option<Vec<u8>>, String> {

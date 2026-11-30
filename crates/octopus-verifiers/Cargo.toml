@@ -21,10 +21,10 @@ octopus-marks = { path = "../octopus-marks" }
 octopus-file-storage = { path = "../octopus-file-storage" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-object = { version = "0.37.3", default-features = false, features = ["read", "std"] }
+object = { version = "0.41.0", default-features = false, features = ["read", "std"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-object = { version = "0.37.3", default-features = false, features = ["read", "std"] }
+object = { version = "0.41.0", default-features = false, features = ["read", "std"] }

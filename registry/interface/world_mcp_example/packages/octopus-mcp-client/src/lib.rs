@@ -849,7 +849,7 @@ fn validate_arguments(spec: &McpOperationSpec, arguments: &Value) -> Result<(), 
         .map(|error| {
             format!(
                 "{} at instance '{}' against schema '{}'",
-                error, error.instance_path, error.schema_path
+                error, error.instance_path(), error.schema_path()
             )
         })
         .collect::<Vec<_>>();
@@ -1336,13 +1336,14 @@ fn load_operation_catalog(
                 operation.artifact_label()
             ));
         }
-        jsonschema::meta::try_validate(&file.input_schema)
+        jsonschema::meta::validator_for(&file.input_schema)
             .map_err(|error| {
                 format!(
                     "MCP operation '{}' input_schema draft cannot resolve: {error}",
                     file.id
                 )
             })?
+            .validate(&file.input_schema)
             .map_err(|error| {
                 format!(
                     "MCP operation '{}' input_schema is malformed: {error}",

@@ -30,16 +30,17 @@ use crate::state::BlockedRequestArgs;
 use crate::state::NetworkProxyState;
 use crate::upstream::UpstreamClient;
 use crate::upstream::proxy_for_connect;
+use crate::upstream::request_target;
 use anyhow::Context as _;
 use anyhow::Result;
 use rama_core::Layer;
 use rama_core::Service;
 use rama_core::error::BoxError;
 use rama_core::error::ErrorExt as _;
-use rama_core::error::OpaqueError;
-use rama_core::extensions::ExtensionsMut;
 use rama_core::extensions::ExtensionsRef;
+use rama_core::io::BridgeIo;
 use rama_core::layer::AddInputExtensionLayer;
+use rama_core::rt::Executor;
 use rama_core::service::service_fn;
 use rama_http::Body;
 use rama_http::HeaderMap;
@@ -52,23 +53,26 @@ use rama_http::header;
 use rama_http::headers::HeaderMapExt;
 use rama_http::headers::Host;
 use rama_http::layer::remove_header::RemoveResponseHeaderLayer;
+use rama_http::layer::upgrade::UpgradeLayer;
+use rama_http::layer::upgrade::UpgradeOutput;
+use rama_http::layer::upgrade::UpgradeResponse;
+use rama_http::layer::upgrade::Upgraded;
 use rama_http::matcher::MethodMatcher;
 use rama_http_backend::client::proxy::layer::HttpProxyConnector;
 use rama_http_backend::server::HttpServer;
-use rama_http_backend::server::layer::upgrade::UpgradeLayer;
-use rama_http_backend::server::layer::upgrade::Upgraded;
 use rama_net::Protocol;
+use rama_net::ProtocolInputExt;
+use rama_net::address::HostWithPort;
 use rama_net::address::ProxyAddress;
+use rama_net::client::ConnectRequest;
 use rama_net::client::ConnectorService;
+use rama_net::client::ConnectorTarget;
 use rama_net::client::EstablishedClientConnection;
-use rama_net::http::RequestContext;
-use rama_net::proxy::ProxyRequest;
-use rama_net::proxy::ProxyTarget;
-use rama_net::proxy::StreamForwardService;
+use rama_net::client::ProxyRoute;
+use rama_net::proxy::IoForwardService;
 use rama_net::stream::SocketInfo;
-use rama_tcp::client::Request as TcpRequest;
 use rama_tcp::server::TcpListener;
-use rama_tls_rustls::client::TlsConnectorDataBuilder;
+use rama_tls::client::TlsClientConfig;
 use rama_tls_rustls::client::TlsConnectorLayer;
 use serde::Serialize;
 use std::convert::Infallible;
@@ -80,20 +84,16 @@ use tracing::error;
 use tracing::info;
 use tracing::warn;
 
-#[derive(Clone, Copy, Debug)]
-struct ConnectMitmEnabled(bool);
-
 pub async fn run_http_proxy(
     state: Arc<NetworkProxyState>,
     addr: SocketAddr,
     policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
     environment_id: Option<String>,
 ) -> Result<()> {
-    let listener = TcpListener::build()
-        .bind(addr)
+    let listener = TcpListener::build(Executor::default())
+        .bind_address(addr)
         .await
-        .map_err(rama_core::error::OpaqueError::from)
-        .map_err(anyhow::Error::from)
+        .map_err(anyhow::Error::from_boxed)
         .with_context(|| format!("bind HTTP proxy: {addr}"))?;
 
     run_http_proxy_with_listener(state, listener, policy_decider, environment_id).await
@@ -105,8 +105,8 @@ pub async fn run_http_proxy_with_std_listener(
     policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
     environment_id: Option<String>,
 ) -> Result<()> {
-    let listener =
-        TcpListener::try_from(listener).context("convert std listener to HTTP proxy listener")?;
+    let listener = TcpListener::try_from_std_tcp_listener(listener, Executor::default())
+        .context("convert std listener to HTTP proxy listener")?;
     run_http_proxy_with_listener(state, listener, policy_decider, environment_id).await
 }
 
@@ -122,9 +122,11 @@ async fn run_http_proxy_with_listener(
         .local_addr()
         .context("read HTTP proxy listener local addr")?;
 
-    let http_service = HttpServer::http1().service(
+    let executor = Executor::default();
+    let http_service = HttpServer::new_http1(executor.clone()).service(
         (
             UpgradeLayer::new(
+                executor,
                 MethodMatcher::CONNECT,
                 service_fn({
                     let policy_decider = policy_decider.clone();
@@ -133,7 +135,6 @@ async fn run_http_proxy_with_listener(
                         http_connect_accept(policy_decider.clone(), environment_id.clone(), req)
                     }
                 }),
-                service_fn(http_connect_proxy),
             ),
             RemoveResponseHeaderLayer::hop_by_hop(),
         )
@@ -147,7 +148,7 @@ async fn run_http_proxy_with_listener(
     info!("HTTP proxy listening on {addr}");
 
     listener
-        .serve(AddInputExtensionLayer::new(state).into_layer(http_service))
+        .serve(AddInputExtensionLayer::new_arc(state).into_layer(http_service))
         .await;
     Ok(())
 }
@@ -155,20 +156,16 @@ async fn run_http_proxy_with_listener(
 async fn http_connect_accept(
     policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
     environment_id: Option<String>,
-    mut req: Request,
-) -> Result<(Response, Request), Response> {
+    req: Request,
+) -> Result<UpgradeOutput<Request, Response>, Response> {
     let app_state = req
         .extensions()
-        .get::<Arc<NetworkProxyState>>()
-        .cloned()
+        .get_arc::<NetworkProxyState>()
         .ok_or_else(|| text_response(StatusCode::INTERNAL_SERVER_ERROR, "missing state"))?;
 
-    let authority = match RequestContext::try_from(&req).map(|ctx| ctx.host_with_port()) {
-        Ok(authority) => authority,
-        Err(err) => {
-            warn!("CONNECT missing authority: {err}");
-            return Err(text_response(StatusCode::BAD_REQUEST, "missing authority"));
-        }
+    let Some(authority) = request_target(&req) else {
+        warn!("CONNECT missing authority");
+        return Err(text_response(StatusCode::BAD_REQUEST, "missing authority"));
     };
 
     let host = normalize_host(&authority.host.to_string());
@@ -310,74 +307,36 @@ async fn http_connect_accept(
         return Err(blocked_text_with_details(REASON_MITM_REQUIRED, &details));
     }
 
-    req.extensions_mut().insert(ProxyTarget(authority));
-    req.extensions_mut()
-        .insert(ConnectMitmEnabled(connect_needs_mitm));
-    req.extensions_mut().insert(mode);
-    if connect_needs_mitm && let Some(mitm_state) = mitm_state {
-        req.extensions_mut().insert(mitm_state);
-    }
-
-    Ok((
-        Response::builder()
-            .status(StatusCode::OK)
-            .body(Body::empty())
-            .unwrap_or_else(|_| Response::new(Body::empty())),
-        req,
-    ))
+    let mitm = if connect_needs_mitm { mitm_state } else { None };
+    Ok(
+        UpgradeResponse::new(req, Response::new(Body::empty())).with_handler(move |upgraded| {
+            http_connect_proxy(upgraded, authority, app_state, mode, mitm)
+        }),
+    )
 }
 
-async fn http_connect_proxy(upgraded: Upgraded) -> Result<(), Infallible> {
-    let mode = upgraded
-        .extensions()
-        .get::<NetworkMode>()
-        .copied()
-        .unwrap_or(NetworkMode::Full);
-
-    let Some(target) = upgraded
-        .extensions()
-        .get::<ProxyTarget>()
-        .map(|t| t.0.clone())
-    else {
-        warn!("CONNECT missing proxy target");
-        return Ok(());
-    };
-
-    if upgraded
-        .extensions()
-        .get::<ConnectMitmEnabled>()
-        .is_some_and(|enabled| enabled.0)
-        && upgraded
-            .extensions()
-            .get::<Arc<mitm::MitmState>>()
-            .is_some()
-    {
+async fn http_connect_proxy(
+    upgraded: Upgraded,
+    target: HostWithPort,
+    app_state: Arc<NetworkProxyState>,
+    mode: NetworkMode,
+    mitm: Option<Arc<mitm::MitmState>>,
+) -> Result<(), Infallible> {
+    if let Some(mitm) = mitm {
         let host = normalize_host(&target.host.to_string());
         let port = target.port;
         info!("CONNECT MITM enabled (host={host}, port={port}, mode={mode:?})");
-        if let Err(err) = mitm::mitm_tunnel(upgraded).await {
+        if let Err(err) = mitm::mitm_stream(upgraded, target, mode, mitm, app_state).await {
             warn!("MITM tunnel error: {err}");
         }
         return Ok(());
     }
 
-    let app_state = match upgraded
-        .extensions()
-        .get::<Arc<NetworkProxyState>>()
-        .cloned()
-    {
-        Some(state) => state,
-        None => {
-            error!("missing app state");
-            return Ok(());
-        }
-    };
-
     let allow_upstream_proxy = match app_state.allow_upstream_proxy().await {
         Ok(allowed) => allowed,
         Err(err) => {
             error!("failed to read upstream proxy setting: {err}");
-            false
+            return Ok(());
         }
     };
 
@@ -397,7 +356,7 @@ async fn http_connect_proxy(upgraded: Upgraded) -> Result<(), Infallible> {
         ),
     }
 
-    if let Err(err) = forward_connect_tunnel(upgraded, proxy, app_state).await {
+    if let Err(err) = forward_connect_tunnel(upgraded, target, proxy, app_state).await {
         warn!("tunnel error: {err}");
     }
     Ok(())
@@ -405,29 +364,23 @@ async fn http_connect_proxy(upgraded: Upgraded) -> Result<(), Infallible> {
 
 async fn forward_connect_tunnel(
     upgraded: Upgraded,
+    authority: HostWithPort,
     proxy: Option<ProxyAddress>,
     app_state: Arc<NetworkProxyState>,
 ) -> Result<(), BoxError> {
-    let authority = upgraded
-        .extensions()
-        .get::<ProxyTarget>()
-        .map(|target| target.0.clone())
-        .ok_or_else(|| OpaqueError::from_display("missing forward authority").into_boxed())?;
-
-    let mut extensions = upgraded.extensions().clone();
-    if let Some(proxy) = proxy {
-        extensions.insert(proxy);
-    }
-
-    let req = TcpRequest::new_with_extensions(authority.clone(), extensions)
-        .with_protocol(Protocol::HTTPS);
-    let proxy_connector = HttpProxyConnector::optional(TargetCheckedTcpConnector::new(app_state));
-    let tls_config = TlsConnectorDataBuilder::new()
-        .with_alpn_protocols_http_auto()
-        .build();
-    let connector = TlsConnectorLayer::tunnel(None)
-        .with_connector_data(tls_config)
-        .into_layer(proxy_connector);
+    let extensions = upgraded.extensions().fork();
+    extensions.insert(ConnectorTarget(authority.clone()));
+    extensions.insert(proxy.map_or(ProxyRoute::Direct, ProxyRoute::Proxy));
+    let req = ConnectRequest::new_with_extensions(authority.clone(), extensions)
+        .with_application_protocol(Protocol::HTTPS);
+    let transport = TlsConnectorLayer::tunnel(None)
+        .with_base_config(
+            TlsClientConfig::new()
+                .with_alpn_http_1()
+                .with_webpki_roots(),
+        )
+        .into_layer(TargetCheckedTcpConnector::new(app_state));
+    let connector = HttpProxyConnector::optional(transport);
     info!("CONNECT upstream dial started (target={authority})");
     let connect_started_at = Instant::now();
     let EstablishedClientConnection { conn: target, .. } = match connector.connect(req).await {
@@ -443,20 +396,16 @@ async fn forward_connect_tunnel(
                 "CONNECT upstream dial failed (target={authority}, elapsed_ms={})",
                 connect_started_at.elapsed().as_millis()
             );
-            return Err(OpaqueError::from_boxed(err)
+            return Err(err
                 .with_context(|| format!("establish CONNECT tunnel to {authority}"))
-                .into_boxed());
+                .into());
         }
     };
 
-    let proxy_req = ProxyRequest {
-        source: upgraded,
-        target,
-    };
     info!("CONNECT tunnel forwarding started (target={authority})");
     let forward_started_at = Instant::now();
-    StreamForwardService::default()
-        .serve(proxy_req)
+    IoForwardService::new(Executor::default())
+        .serve(BridgeIo(upgraded, target))
         .await
         .map(|_| {
             info!(
@@ -469,9 +418,7 @@ async fn forward_connect_tunnel(
                 "CONNECT tunnel forwarding failed (target={authority}, elapsed_ms={})",
                 forward_started_at.elapsed().as_millis()
             );
-            OpaqueError::from_boxed(err.into())
-                .with_context(|| format!("forward CONNECT tunnel to {authority}"))
-                .into_boxed()
+            err.with_context(|| format!("forward CONNECT tunnel to {authority}"))
         })
 }
 
@@ -480,7 +427,7 @@ async fn http_plain_proxy(
     environment_id: Option<String>,
     mut req: Request,
 ) -> Result<Response, Infallible> {
-    let app_state = match req.extensions().get::<Arc<NetworkProxyState>>().cloned() {
+    let app_state = match req.extensions().get_arc::<NetworkProxyState>() {
         Some(state) => state,
         None => {
             error!("missing app state");
@@ -622,17 +569,13 @@ async fn http_plain_proxy(
         };
     }
 
-    let request_ctx = match RequestContext::try_from(&req) {
-        Ok(request_ctx) => request_ctx,
-        Err(err) => {
-            warn!("missing host: {err}");
-            return Ok(text_response(StatusCode::BAD_REQUEST, "missing host"));
-        }
+    let Some(authority) = request_target(&req) else {
+        warn!("missing host");
+        return Ok(text_response(StatusCode::BAD_REQUEST, "missing host"));
     };
-    let authority = request_ctx.host_with_port();
     let host = normalize_host(&authority.host.to_string());
     let port = authority.port;
-    if let Err(reason) = validate_absolute_form_host_header(&req, &request_ctx) {
+    if let Err(reason) = validate_absolute_form_host_header(&req, &authority) {
         let client = client.as_deref().unwrap_or_default();
         let host_header = req
             .headers()
@@ -797,11 +740,7 @@ async fn proxy_via_unix_socket(req: Request, socket_path: &str) -> Result<Respon
         let client = UpstreamClient::unix_socket(socket_path);
 
         let (mut parts, body) = req.into_parts();
-        let path = parts
-            .uri
-            .path_and_query()
-            .map(rama_http::uri::PathAndQuery::as_str)
-            .unwrap_or("/");
+        let path = parts.uri.request_target();
         parts.uri = path
             .parse()
             .with_context(|| format!("invalid unix socket request path: {path}"))?;
@@ -822,13 +761,13 @@ async fn proxy_via_unix_socket(req: Request, socket_path: &str) -> Result<Respon
 fn client_addr<T: ExtensionsRef>(input: &T) -> Option<String> {
     input
         .extensions()
-        .get::<SocketInfo>()
+        .get_ref::<SocketInfo>()
         .map(|info| info.peer_addr().to_string())
 }
 
 fn validate_absolute_form_host_header(
     req: &Request,
-    request_ctx: &RequestContext,
+    authority: &HostWithPort,
 ) -> Result<(), &'static str> {
     if req.uri().scheme_str().is_none() {
         return Ok(());
@@ -842,18 +781,18 @@ fn validate_absolute_form_host_header(
         return Ok(());
     };
 
-    if host_header.0.host != request_ctx.authority.host {
+    if host_header.0.host != authority.host {
         return Err("Host header does not match request target");
     }
 
-    if let Some(host_port) = host_header.0.port {
-        if Some(host_port) != request_ctx.authority.port {
+    if let Some(host_port) = host_header.0.port.as_u16() {
+        if host_port != authority.port {
             return Err("Host header does not match request target");
         }
         return Ok(());
     }
 
-    if !request_ctx.authority_has_default_port() {
+    if req.protocol_default_port() != Some(authority.port) {
         return Err("Host header does not match request target");
     }
 
@@ -1038,8 +977,10 @@ mod tests {
     use std::net::TcpListener as StdTcpListener;
     use std::sync::Arc;
     use std::sync::Mutex;
+    use tokio::io::AsyncBufReadExt;
     use tokio::io::AsyncReadExt;
     use tokio::io::AsyncWriteExt;
+    use tokio::io::BufReader;
     use tokio::net::TcpListener as TokioTcpListener;
     use tokio::time::Duration;
     use tokio::time::timeout;
@@ -1054,13 +995,13 @@ mod tests {
         let state = Arc::new(network_proxy_state_for_policy(policy));
         state.set_network_mode(NetworkMode::Limited).await.unwrap();
 
-        let mut req = Request::builder()
+        let req = Request::builder()
             .method(Method::CONNECT)
             .uri("https://example.com:443")
             .header("host", "example.com:443")
             .body(Body::empty())
             .unwrap();
-        req.extensions_mut().insert(state);
+        req.extensions().insert_arc(state);
 
         let response = http_connect_accept(None, None, req).await.unwrap_err();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
@@ -1082,15 +1023,15 @@ mod tests {
         };
         let state = Arc::new(network_proxy_state_for_policy(policy));
 
-        let mut req = Request::builder()
+        let req = Request::builder()
             .method(Method::CONNECT)
             .uri("https://example.com:443")
             .header("host", "example.com:443")
             .body(Body::empty())
             .unwrap();
-        req.extensions_mut().insert(state);
+        req.extensions().insert_arc(state);
 
-        let (response, _request) = http_connect_accept(None, None, req).await.unwrap();
+        let response = http_connect_accept(None, None, req).await.unwrap().response;
         assert_eq!(response.status(), StatusCode::OK);
     }
 
@@ -1110,18 +1051,18 @@ mod tests {
             }
         });
 
-        let mut req = Request::builder()
+        let req = Request::builder()
             .method(Method::CONNECT)
             .uri("https://example.com:443")
             .header("host", "example.com:443")
             .body(Body::empty())
             .unwrap();
-        req.extensions_mut().insert(state);
+        req.extensions().insert_arc(state);
 
-        let (response, _request) =
-            http_connect_accept(Some(decider), Some("remote".to_string()), req)
-                .await
-                .unwrap();
+        let response = http_connect_accept(Some(decider), Some("remote".to_string()), req)
+            .await
+            .unwrap()
+            .response;
 
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
@@ -1151,13 +1092,13 @@ mod tests {
         policy.set_allowed_domains(vec!["api.github.com".to_string()]);
         let state = Arc::new(network_proxy_state_for_policy(policy));
 
-        let mut req = Request::builder()
+        let req = Request::builder()
             .method(Method::CONNECT)
             .uri("https://api.github.com:443")
             .header("host", "api.github.com:443")
             .body(Body::empty())
             .unwrap();
-        req.extensions_mut().insert(state);
+        req.extensions().insert_arc(state);
 
         let response = http_connect_accept(None, None, req).await.unwrap_err();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
@@ -1168,7 +1109,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn http_proxy_listener_accepts_plain_http1_connect_requests() {
+    async fn http_proxy_listener_enforces_policy_and_forwards_connect_bytes() {
         let target_listener = TokioTcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .expect("target listener should bind");
@@ -1180,14 +1121,17 @@ mod tests {
                 .accept()
                 .await
                 .expect("target listener should accept");
-            let mut buf = [0_u8; 1];
-            let _ = timeout(Duration::from_secs(1), stream.read(&mut buf)).await;
+            let mut buf = [0_u8; 4];
+            stream.read_exact(&mut buf).await.unwrap();
+            assert_eq!(&buf, b"ping");
+            stream.write_all(b"pong").await.unwrap();
         });
 
         let state = Arc::new(network_proxy_state_for_policy({
             let mut network = NetworkProxySettings::default();
-            network.set_allowed_domains(vec!["127.0.0.1".to_string()]);
+            network.set_allowed_domains(vec!["localhost".to_string()]);
             network.allow_local_binding = true;
+            network.allow_upstream_proxy = false;
             network
         }));
         let listener =
@@ -1199,34 +1143,38 @@ mod tests {
             state, listener, None, None,
         ));
 
-        let mut stream = tokio::net::TcpStream::connect(proxy_addr)
-            .await
-            .expect("client should connect to proxy");
-        let request = format!(
-            "CONNECT 127.0.0.1:{port} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n",
-            port = target_addr.port()
-        );
-        stream
-            .write_all(request.as_bytes())
-            .await
-            .expect("client should write CONNECT request");
+        let result = timeout(Duration::from_secs(5), async {
+            for (host, status) in [("127.0.0.1", 403), ("localhost", 200)] {
+                let stream = tokio::net::TcpStream::connect(proxy_addr).await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let target = format!("{host}:{}", target_addr.port());
+                let request = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
+                stream.write_all(request.as_bytes()).await.unwrap();
 
-        let mut buf = [0_u8; 256];
-        let bytes_read = timeout(Duration::from_secs(2), stream.read(&mut buf))
-            .await
-            .expect("proxy should respond before timeout")
-            .expect("client should read proxy response");
-        let response = String::from_utf8_lossy(&buf[..bytes_read]);
-        assert!(
-            response.starts_with("HTTP/1.1 200 OK\r\n"),
-            "unexpected proxy response: {response:?}"
-        );
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                assert!(line.starts_with(&format!("HTTP/1.1 {status} ")), "{line:?}");
+                loop {
+                    line.clear();
+                    assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
 
-        drop(stream);
+                if status == 200 {
+                    stream.write_all(b"ping").await.unwrap();
+                    let mut reply = [0; 4];
+                    stream.read_exact(&mut reply).await.unwrap();
+                    assert_eq!(&reply, b"pong");
+                }
+            }
+        })
+        .await;
         proxy_task.abort();
         let _ = proxy_task.await;
-        target_task.abort();
-        let _ = target_task.await;
+        result.expect("local CONNECT exchanges should finish before timeout");
+        target_task.await.unwrap();
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -1239,13 +1187,13 @@ mod tests {
             .await
             .expect("network mode should update");
 
-        let mut req = Request::builder()
+        let req = Request::builder()
             .method(Method::POST)
             .uri("http://example.com")
             .header("x-unix-socket", "/tmp/test.sock")
             .body(Body::empty())
             .expect("request should build");
-        req.extensions_mut().insert(state);
+        req.extensions().insert_arc(state);
 
         let response = http_plain_proxy(None, None, req).await.unwrap();
 
@@ -1262,13 +1210,13 @@ mod tests {
             NetworkProxySettings::default(),
         ));
 
-        let mut req = Request::builder()
+        let req = Request::builder()
             .method(Method::GET)
             .uri("http://example.com")
             .header("x-unix-socket", "/tmp/test.sock")
             .body(Body::empty())
             .expect("request should build");
-        req.extensions_mut().insert(state);
+        req.extensions().insert_arc(state);
 
         let response = http_plain_proxy(None, None, req).await.unwrap();
 
@@ -1285,23 +1233,52 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[tokio::test(flavor = "current_thread")]
-    async fn http_plain_proxy_attempts_allowed_unix_socket_proxy() {
+    async fn http_plain_proxy_forwards_to_allowed_unix_socket() {
+        let directory = tempfile::tempdir_in("/tmp").unwrap();
+        let path = directory.path().join("http.sock");
+        let path = path.to_str().unwrap();
+        let listener = tokio::net::UnixListener::bind(path).unwrap();
+        let upstream = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            assert_eq!(line, "GET /fixture?state=ready HTTP/1.1\r\n");
+            loop {
+                line.clear();
+                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                assert!(!line.to_ascii_lowercase().starts_with("x-unix-socket:"));
+            }
+            stream
+                .write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+                .await
+                .unwrap();
+        });
         let state = Arc::new(network_proxy_state_for_policy({
             let mut network = NetworkProxySettings::default();
-            network.set_allow_unix_sockets(vec!["/tmp/test.sock".to_string()]);
+            network.set_allow_unix_sockets(vec![path.to_string()]);
             network
         }));
 
-        let mut req = Request::builder()
+        let req = Request::builder()
             .method(Method::GET)
-            .uri("http://example.com")
-            .header("x-unix-socket", "/tmp/test.sock")
+            .uri("http://localhost/fixture?state=ready")
+            .header(header::HOST, "localhost")
+            .header("x-unix-socket", path)
             .body(Body::empty())
             .expect("request should build");
-        req.extensions_mut().insert(state);
+        req.extensions().insert_arc(state);
 
-        let response = http_plain_proxy(None, None, req).await.unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        timeout(Duration::from_secs(5), async {
+            let response = http_plain_proxy(None, None, req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+            upstream.await.unwrap();
+        })
+        .await
+        .expect("local Unix socket exchange should finish before timeout");
     }
 
     #[tokio::test]
@@ -1314,13 +1291,13 @@ mod tests {
         };
         let state = Arc::new(network_proxy_state_for_policy(policy));
 
-        let mut req = Request::builder()
+        let req = Request::builder()
             .method(Method::CONNECT)
             .uri("https://api.openai.com:443")
             .header("host", "api.openai.com:443")
             .body(Body::empty())
             .unwrap();
-        req.extensions_mut().insert(state);
+        req.extensions().insert_arc(state);
 
         let response = http_connect_accept(None, None, req).await.unwrap_err();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
@@ -1335,13 +1312,13 @@ mod tests {
         let state = Arc::new(network_proxy_state_for_policy(
             NetworkProxySettings::default(),
         ));
-        let mut req = Request::builder()
+        let req = Request::builder()
             .method(Method::GET)
             .uri("http://raw.githubusercontent.com/openai/codex/main/README.md")
             .header(header::HOST, "api.github.com")
             .body(Body::empty())
             .unwrap();
-        req.extensions_mut().insert(state);
+        req.extensions().insert_arc(state);
 
         let response = http_plain_proxy(None, None, req).await;
         assert_eq!(response.unwrap().status(), StatusCode::BAD_REQUEST);
@@ -1357,7 +1334,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            validate_absolute_form_host_header(&req, &RequestContext::try_from(&req).unwrap(),),
+            validate_absolute_form_host_header(&req, &request_target(&req).unwrap()),
             Ok(())
         );
     }
@@ -1372,7 +1349,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            validate_absolute_form_host_header(&req, &RequestContext::try_from(&req).unwrap(),),
+            validate_absolute_form_host_header(&req, &request_target(&req).unwrap()),
             Err("Host header does not match request target")
         );
     }
@@ -1387,7 +1364,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            validate_absolute_form_host_header(&req, &RequestContext::try_from(&req).unwrap(),),
+            validate_absolute_form_host_header(&req, &request_target(&req).unwrap()),
             Err("Host header does not match request target")
         );
     }

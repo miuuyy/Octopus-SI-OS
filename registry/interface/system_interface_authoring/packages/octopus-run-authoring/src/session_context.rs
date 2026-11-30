@@ -1204,6 +1204,6 @@ pub(crate) fn checkpoint_prefix(run: &RunId, artifact: &ArtifactId, generation: 
     hasher.update(artifact.as_str().as_bytes());
     hasher.update([0]);
     hasher.update(generation.to_le_bytes());
-    let digest = format!("{:x}", hasher.finalize());
+    let digest = hex::encode(hasher.finalize());
     format!("cp_{}", &digest[..20])
 }

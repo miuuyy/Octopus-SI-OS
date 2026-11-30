@@ -20,7 +20,7 @@ jobs:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Select native build toolchain (Swift 6.2+)
         run: |
@@ -58,7 +58,7 @@ jobs:
           xcrun swift --version
 
       - name: Install Node toolchain
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -94,7 +94,7 @@ jobs:
         run: node app/scripts/release-macos.cjs
 
       - name: Upload release assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: octopus-macos
           path: |
@@ -111,15 +111,15 @@ jobs:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Linux build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install --yes build-essential pkg-config libssl-dev libsqlite3-dev libasound2-dev
+          sudo apt-get install --yes build-essential pkg-config libclang-dev libssl-dev libsqlite3-dev libasound2-dev
 
       - name: Install Node toolchain
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -149,7 +149,7 @@ jobs:
         run: node app/scripts/release-linux.cjs
 
       - name: Upload Linux release assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: octopus-linux-x64
           path: app/build/release-linux/
@@ -165,13 +165,13 @@ jobs:
       contents: write
     steps:
       - name: Download macOS release assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: octopus-macos
           path: release-assets/macos
 
       - name: Download Linux headless release assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: octopus-linux-x64
           path: release-assets/linux

@@ -116,7 +116,7 @@ pub(crate) fn pretty_json(value: &serde_json::Value) -> Result<String, String> {
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 pub(crate) fn remove_unchanged_writes(writes: &mut Vec<PlannedClientWrite>) -> Result<(), String> {

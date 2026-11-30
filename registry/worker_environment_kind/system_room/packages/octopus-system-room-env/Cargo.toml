@@ -18,6 +18,7 @@ name = "octopus-artifact-bound-tool"
 path = "src/bin/octopus-artifact-bound-tool.rs"
 
 [dependencies]
+hex.workspace = true
 fs2 = "0.4"
 libc = "0.2.182"
 serde = { workspace = true }
@@ -38,6 +39,6 @@ octopus-tool-registry = { path = "../../../../../crates/octopus-tool-registry" }
 octopus-worker-env = { path = "../../../../../crates/octopus-worker-env" }
 
 [dev-dependencies]
-sha2 = "0.10"
+sha2 = "0.11"
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread"] }

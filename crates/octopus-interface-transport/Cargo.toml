@@ -11,6 +11,7 @@ path = "src/lib.rs"
 doctest = false
 
 [dependencies]
+hex.workspace = true
 fs2 = "0.4"
 blake3.workspace = true
 serde.workspace = true
@@ -28,13 +29,13 @@ octopus-ledger = { path = "../octopus-ledger" }
 octopus-run-record = { path = "../octopus-run-record" }
 octopus-verifiers = { path = "../octopus-verifiers" }
 schemars.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.182"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-object = { version = "0.37.3", default-features = false, features = ["read", "std"] }
+object = { version = "0.41.0", default-features = false, features = ["read", "std"] }
 octopus-util-pty = { path = "../../registry/worker_environment_kind/process_session/packages/octopus-util-pty" }
 
 [dev-dependencies]

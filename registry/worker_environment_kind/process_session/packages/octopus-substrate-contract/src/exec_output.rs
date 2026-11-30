@@ -1,4 +1,4 @@
-use chardetng::EncodingDetector;
+use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::Encoding;
 use encoding_rs::IBM866;
 use encoding_rs::WINDOWS_1252;
@@ -67,9 +67,9 @@ pub fn bytes_to_string_smart(bytes: &[u8]) -> String {
 const WINDOWS_1252_PUNCT_BYTES: [u8; 8] = [0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x99];
 
 fn detect_encoding(bytes: &[u8]) -> &'static Encoding {
-    let mut detector = EncodingDetector::new();
+    let mut detector = EncodingDetector::new(Iso2022JpDetection::Allow);
     detector.feed(bytes, true);
-    let (encoding, _is_confident) = detector.guess_assess(None, true);
+    let encoding = detector.guess(None, Utf8Detection::Allow);
 
     if encoding == IBM866 && looks_like_windows_1252_punctuation(bytes) {
         return WINDOWS_1252;

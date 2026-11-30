@@ -169,12 +169,14 @@ production dependencies, or in the development dependencies that ship
 RustSec vulnerability, unsound or unmaintained advisory, or yanked crate in
 `Cargo.lock` under [`deny.toml`](../deny.toml), and in the container room
 helper's own `Cargo.lock` under its `deny.toml`. An advisory is accepted only by
-an entry with its reason in one of those files, and an entry that no longer
-matches also fails the job. Both audits read live advisory databases, so a
-newly published advisory can fail the job without a code change: resolve it
-with a lockfile update or a reasoned entry, never by lowering the audit level.
-Run the same checks locally with `node app/scripts/check-dependency-audit.cjs`
-and `cargo deny --locked check advisories`, at the repository root and in
+an entry with its reason in one of those files. Unused and withdrawn exceptions
+fail the job. Both audits read live advisory databases. A newly published
+advisory can fail the job without a code change and requires a lockfile update
+or a reasoned entry.
+Run `node app/scripts/check-dependency-audit.cjs` from the repository root.
+With `cargo-deny` 0.22.1, run
+`cargo deny --locked check --deny advisory-withdrawn advisories` at the
+repository root and in
 `registry/worker_environment_kind/container_session/packages/octopus-container-room/helper`.
 
 For the terminal client, `npm --prefix app run test:cli` checks transcript,
@@ -414,7 +416,8 @@ npm --prefix app run dev:onboarding -- --help
 After preparing the build prerequisites, run both modes from the repository root:
 
 ```sh
-OCTOPUS_NATIVE_NODE_HEADERS="$PWD/app/build/node-v24.22.1/include/node" \
+headers="$(node app/native/runtime.cjs headers)" &&
+OCTOPUS_NATIVE_NODE_HEADERS="$headers" \
   npm --prefix app run dev:onboarding -- --mode unauthenticated
 
 npm --prefix app run dev:onboarding -- --mode reused-auth \

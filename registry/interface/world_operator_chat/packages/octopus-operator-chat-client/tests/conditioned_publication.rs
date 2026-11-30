@@ -8,7 +8,7 @@ use octopus_interface_transport::runtime_instance::RuntimeInstanceLock;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-fn hash(text: &str) -> String { format!("{:x}", Sha256::digest(text.as_bytes())) }
+fn hash(text: &str) -> String { hex::encode(Sha256::digest(text.as_bytes())) }
 
 fn submit(request: &Value, discard_verdict: bool) -> Value {
     let mut child = Command::new(env!("CARGO_BIN_EXE_octopus-operator-chat-topology"))

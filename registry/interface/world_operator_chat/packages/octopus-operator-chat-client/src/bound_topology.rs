@@ -343,7 +343,7 @@ pub(crate) fn bound_checkpoint_template(
         "required_verified_artifacts": required_verified_artifacts,
     }))
     .map_err(|error| format!("bound checkpoint template did not encode: {error}"))?;
-    let digest = format!("{:x}", Sha256::digest(bytes));
+    let digest = hex::encode(Sha256::digest(bytes));
     Ok(BoundCheckpointTemplate {
         name: format!("derived_{}", &digest[..20]),
         role,

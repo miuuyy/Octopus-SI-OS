@@ -22,6 +22,7 @@ use anyhow::Context;
 use anyhow::Result;
 use globset::GlobSet;
 use octopus_util_abspath::AbsolutePathBuf;
+use rama_core::extensions::Extension;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::collections::VecDeque;
@@ -200,6 +201,7 @@ where
     }
 }
 
+#[derive(Extension)]
 pub struct NetworkProxyState {
     state: Arc<RwLock<ConfigState>>,
     reloader: Arc<dyn ConfigReloader>,

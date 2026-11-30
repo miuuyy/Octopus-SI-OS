@@ -183,11 +183,12 @@ in the process's runtime closure.
 ## Build prerequisites
 
 Linux workspace checks and the [terminal build](cli.md#build-and-open) require
-Rust, **Node.js 24 or newer**, a C toolchain, pkg-config, and the OpenSSL,
-SQLite and ALSA development headers. On Debian/Ubuntu:
+Rust, **Node.js 24 or newer**, a C toolchain, pkg-config, libclang for the DNS
+bindings, and the OpenSSL, SQLite and ALSA development headers. Install the
+following packages on Debian or Ubuntu.
 
 ```sh
-sudo apt-get install build-essential pkg-config libssl-dev libsqlite3-dev libasound2-dev
+sudo apt-get install build-essential pkg-config libclang-dev libssl-dev libsqlite3-dev libasound2-dev
 ```
 
 Check `node --version` before building or running the CLI: on Ubuntu 26.04 LTS,

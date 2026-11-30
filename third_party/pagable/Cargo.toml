@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "pagable"
-version = "0.4.1"
+version = "0.4.2"
 build = false
 autolib = false
 autobins = false
@@ -43,7 +43,7 @@ version = "1.0.102"
 version = "0.1.86"
 
 [dependencies.blake3]
-version = "=1.8.2"
+version = "1.8"
 features = [
     "default",
     "rayon",
@@ -91,7 +91,7 @@ features = ["serde"]
 version = "1.21.4"
 
 [dependencies.pagable_derive]
-version = "=0.4.1"
+version = "=0.4.2"
 
 [dependencies.parking_lot]
 version = "0.12.1"

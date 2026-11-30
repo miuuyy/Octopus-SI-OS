@@ -127,7 +127,7 @@ impl LocalFileKeyringStore {
         hasher.update(b"\0");
         hasher.update(account.as_bytes());
         let digest = hasher.finalize();
-        self.root.join(format!("{digest:x}.key"))
+        self.root.join(format!("{}.key", hex::encode(digest)))
     }
 
     fn io_error(

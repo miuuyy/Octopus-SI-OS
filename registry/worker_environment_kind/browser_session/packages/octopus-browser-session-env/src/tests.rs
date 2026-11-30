@@ -1267,7 +1267,7 @@ async fn exact_clone_id_executes_copied_navigate_operation_and_stays_exact_in_ev
 #[tokio::test]
 async fn native_transport_authenticates_admitted_body_and_preserves_partial_and_chunked_frames() {
     use base64::Engine;
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
     use std::os::unix::fs::PermissionsExt;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -1337,7 +1337,7 @@ async fn native_transport_authenticates_admitted_body_and_preserves_partial_and_
         let pin = formed.tool_descriptor_hashes.get(exact_id).unwrap();
         assert_eq!(blake3::hash(&admitted.descriptor_bytes).to_hex().as_str(), pin);
         public_descriptor_evidence.push(json!({
-            "source_path":source_path,"source_id":source_id,"source_sha256":format!("{:x}",Sha256::digest(&source_bytes)),
+            "source_path":source_path,"source_id":source_id,"source_sha256":hex::encode(Sha256::digest(&source_bytes)),
             "source_bytes_base64":base64::engine::general_purpose::STANDARD.encode(source_bytes),
             "raw_clone":raw,"normalized_descriptor":normalized,
             "normalized_canonical_base64":base64::engine::general_purpose::STANDARD.encode(admitted.descriptor_bytes),
@@ -1415,7 +1415,7 @@ async fn native_transport_authenticates_admitted_body_and_preserves_partial_and_
         assert_eq!(captured["operation"]["method"],"OctopusBrowser.endInvocation");
         assert_eq!(captured["operation"]["params"]["captured_wait"]["wait_id"],expected_waiter["wait_id"]);
         use sha2::Digest;
-        assert_eq!(captured["operation"]["params"]["captured_wait"]["outcome_digest"],format!("{:x}",Sha256::digest(octopus_descriptors::canonical_bytes(&outcome))));
+        assert_eq!(captured["operation"]["params"]["captured_wait"]["outcome_digest"],hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&outcome))));
         observer_write.write_all(b"{\"id\":2,\"result\":{\"ended\":true}}\n").await.unwrap();
         let (release_read, mut release_write) = native_fixture_open(&listener, &key, generation, challenge).await;
         let release = native_fixture_body(&mut BufReader::new(release_read), &key).await;
@@ -1452,7 +1452,7 @@ async fn native_transport_authenticates_admitted_body_and_preserves_partial_and_
 
 #[tokio::test]
 async fn native_download_import_outlives_process_generation_and_closed_origin() {
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::PermissionsExt;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -1469,7 +1469,7 @@ async fn native_download_import_outlives_process_generation_and_closed_origin() 
     let challenge = "11223344556677889900aabbccddeeff";
     let download_id = "aabbccddeeff00112233445566778899";
     let payload = b"download from the closed origin page";
-    let sha256 = format!("{:x}", Sha256::digest(payload));
+    let sha256 = hex::encode(Sha256::digest(payload));
     let credential = root.join("credential");
     std::fs::write(&credential, serde_json::to_vec(&json!({"schema_version":1,"host_root_slot":HOST_ROOT_SLOT,"host_generation":generation,"socket_path":socket,"auth_key":base64::engine::general_purpose::STANDARD.encode(key)})).unwrap()).unwrap();
     std::fs::set_permissions(&credential, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -1668,10 +1668,10 @@ async fn upload_resume_requires_exact_verified_current_file_binding_and_never_re
     let selected_bytes = b"admitted binary bytes";
     let selected = ArtifactRef { id:ArtifactId::new("upload-file"),content:ContentHash::of_bytes(b"actual manifest, deliberately not payload") };
     let original = json!({"run":formed.run,"ee":formed.ee,"worker":formed.worker,"door_interface":formed.door_interface,"tool":"browser.filechooser_set_files","correlation_id":"upload-call","arguments":{"reservation_id":"1".repeat(32),"file_chooser_id":"2".repeat(32),"files":[{"artifact_ref":selected,"filename":"report.txt"}]},"source_movement_seq":1,"source_artifact":{"id":"initial-tool-call","content":ContentHash::of_bytes(b"initial tool call")}});
-    let upload = json!({"browser_context_id":"CONTEXT1","target_id":"TARGET1","reservation_id":"1".repeat(32),"file_chooser_id":"2".repeat(32),"document_token":"3".repeat(32),"backend_node_id":17,"top_level_origin":"https://upload.test","files":[{"artifact_ref":selected,"filename":"report.txt","payload_sha256":format!("{:x}",Sha256::digest(selected_bytes)),"size_bytes":selected_bytes.len()}]});
+    let upload = json!({"browser_context_id":"CONTEXT1","target_id":"TARGET1","reservation_id":"1".repeat(32),"file_chooser_id":"2".repeat(32),"document_token":"3".repeat(32),"backend_node_id":17,"top_level_origin":"https://upload.test","files":[{"artifact_ref":selected,"filename":"report.txt","payload_sha256":hex::encode(Sha256::digest(selected_bytes)),"size_bytes":selected_bytes.len()}]});
     let scope = json!({"worker_environment_id":formed.worker_environment_id,"formation_pin":formed.formation_pin,"host_generation":"4".repeat(32)});
     let permission_offer=json!({"client_interface":"world_operator_upload_test","offered_choices":[{"decision":"accept","persistence":"once"},{"decision":"accept","persistence":"session"},{"decision":"accept","persistence":"always"},{"decision":"decline","persistence":"once"}]});
-    let digest = format!("{:x}",Sha256::digest(octopus_descriptors::canonical_bytes(&json!({"schema_version":1,"original":original,"scope":scope,"approval_scope":"browser_file_upload","upload":upload,"permission_offer":permission_offer}))));
+    let digest = hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&json!({"schema_version":1,"original":original,"scope":scope,"approval_scope":"browser_file_upload","upload":upload,"permission_offer":permission_offer}))));
     let request_id = format!("sha256:{digest}");
     let request = json!({"schema_version":1,"request_id":request_id,"call_id":"upload-call","original":original,"scope":scope,"approval_scope":"browser_file_upload","upload":upload,"permission_offer":permission_offer,"resume":{"tool":"browser.filechooser_resume","correlation_id":format!("browser-upload-resume:{digest}")}});
     let pending_path = pending_root.join(format!("{digest}.request.json"));
@@ -1712,7 +1712,7 @@ async fn upload_resume_requires_exact_verified_current_file_binding_and_never_re
 }
 
 async fn native_fixture_open(listener: &tokio::net::UnixListener, key: &[u8;32], generation: &str, challenge: &str) -> (tokio::net::unix::OwnedReadHalf, tokio::net::unix::OwnedWriteHalf) {
-    use hmac::{Hmac, Mac}; use sha2::Sha256; use tokio::io::AsyncWriteExt;
+    use hmac::{Hmac, KeyInit, Mac}; use sha2::Sha256; use tokio::io::AsyncWriteExt;
     let (stream,_) = listener.accept().await.unwrap(); let (read,mut write) = stream.into_split();
     let mut mac=Hmac::<Sha256>::new_from_slice(key).unwrap(); mac.update(format!("browser.native.v1.challenge\n{generation}\n{challenge}").as_bytes());
     let signature=mac.finalize().into_bytes().iter().map(|byte|format!("{byte:02x}")).collect::<String>();
@@ -1720,7 +1720,7 @@ async fn native_fixture_open(listener: &tokio::net::UnixListener, key: &[u8;32],
     (read,write)
 }
 async fn native_fixture_body(reader: &mut tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>, key: &[u8;32]) -> Value {
-    use hmac::{Hmac,Mac}; use sha2::Sha256; use tokio::io::AsyncBufReadExt;
+    use hmac::{Hmac, KeyInit, Mac}; use sha2::Sha256; use tokio::io::AsyncBufReadExt;
     let mut line=String::new();assert!(reader.read_line(&mut line).await.unwrap()>0);
     let frame:Value=serde_json::from_str(&line).unwrap();let bytes=base64::engine::general_purpose::STANDARD.decode(frame["payload"].as_str().unwrap()).unwrap();
     let mut mac=Hmac::<Sha256>::new_from_slice(key).unwrap();mac.update(&bytes);
@@ -1743,7 +1743,7 @@ fn history_query_result_requires_exact_source_and_one_explicit_backend() {
         "resume":{"tool":"browser.history_resume","correlation_id":"resume"},"permission_offer":{"client_interface":"world_operator_test",
             "offered_choices":[{"decision":"accept","persistence":"once"}]}})).unwrap();
     let policy = QueryPolicy { model_read_enabled:true, request_timeout_ms:1000, max_queries:4, max_query_bytes:4096, max_results:100, max_result_bytes:65536 };
-    let digest = format!("{:x}", Sha256::digest(octopus_descriptors::canonical_bytes(&query)));
+    let digest = hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&query)));
     let native = json!({"request_id":"d".repeat(32),"native_request_ids":["e".repeat(32)],"query_digest":digest});
     let standard = json!({"api":"octopus.standardNavigationHistory.v1","request_id":epoch,"query_digest":digest,
         "matching_algorithm":"literalSubstring","timestamp":"main_process_event_observation","day_timezone":null,

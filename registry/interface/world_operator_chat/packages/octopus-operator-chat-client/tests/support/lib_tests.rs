@@ -1811,7 +1811,7 @@
         let source_ref:octopus_ledger::ArtifactRef=serde_json::from_value(source["source"].clone()).unwrap();
         assert_eq!(source_ref.id.as_str(),"artifact-code-mode-browser-prelude");
         assert_eq!(source_ref.content,octopus_ledger::ContentHash::of_bytes(&octopus_descriptors::canonical_bytes(&source_body)));
-        assert_eq!(source["source_sha256"],format!("{:x}",Sha256::digest(&source_bytes)));
+        assert_eq!(source["source_sha256"],hex::encode(Sha256::digest(&source_bytes)));
         let snapshot = plan.interface_writes.iter().find(|write|write.tag==format!("artifact:{}",source["snapshot"]["id"].as_str().unwrap())).unwrap();
         let snapshot_body:serde_json::Value=serde_json::from_str(&snapshot.content).unwrap();
         assert_eq!(snapshot_body["id"],source["snapshot"]["id"]);

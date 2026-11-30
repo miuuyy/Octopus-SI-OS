@@ -77,7 +77,7 @@ pub fn attest(path: &Path) -> Result<(File, Attestation)> {
             gid: meta.gid(),
             device: meta.dev(),
             inode: meta.ino(),
-            sha256: format!("{:x}", sha.finalize()),
+            sha256: hex::encode(sha.finalize()),
         },
     ))
 }

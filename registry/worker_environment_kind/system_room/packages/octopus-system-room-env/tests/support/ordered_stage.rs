@@ -158,7 +158,7 @@ fn shared_publication_retains_native_order_and_original_effect_after_lost_result
     assert!(!directory.join("0.receipt.json").exists());
     assert_eq!(std::fs::read(&writer).unwrap(), b"writer advanced");
     assert_eq!(std::fs::read(&target).unwrap(), b"target before");
-    let later = publication::publish(&writer, "client-later", Some(&format!("{:x}", Sha256::digest(b"writer advanced"))), b"later writer").unwrap();
+    let later = publication::publish(&writer, "client-later", Some(&hex::encode(Sha256::digest(b"writer advanced"))), b"later writer").unwrap();
     assert_eq!(later.outcome, PublicationOutcome::Applied);
     assert_eq!(later.digest_algorithm, DigestAlgorithm::Sha256);
     let body = apply().unwrap();

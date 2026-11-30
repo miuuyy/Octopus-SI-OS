@@ -3,6 +3,7 @@ name = "octopus-network-proxy"
 edition = "2024"
 version.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [lib]
 name = "octopus_network_proxy"
@@ -11,39 +12,43 @@ doctest = false
 
 [dependencies]
 anyhow.workspace = true
+hex.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["full"] }
 
-base64 = "0.22.1"
+base64 = "0.23.1"
 chrono = "0.4.43"
 clap = { version = "4", features = ["derive"] }
-dirs = "6"
+dirs = "7"
 globset = "0.4"
 rustls = { version = "0.23", default-features = false, features = [
     "aws_lc_rs",
     "std",
 ] }
 rustls-native-certs = "0.8.3"
-sha2 = "0.10"
+sha2 = "0.11"
 time = "0.3.47"
 tracing = "0.1.44"
 url = "2"
 
 octopus-util-abspath = { path = "../octopus-util-abspath" }
 
-rama-core = { version = "=0.3.0-alpha.4" }
-rama-http = { version = "=0.3.0-alpha.4" }
-rama-http-backend = { version = "=0.3.0-alpha.4", features = ["tls"] }
-rama-net = { version = "=0.3.0-alpha.4", features = ["http", "tls"] }
-rama-socks5 = { version = "=0.3.0-alpha.4" }
-rama-tcp = { version = "=0.3.0-alpha.4", features = ["http"] }
-rama-tls-rustls = { version = "=0.3.0-alpha.4", features = ["http"] }
+rama-core = "0.4.0"
+rama-crypto = "0.4.0"
+rama-dns = "0.4.0"
+rama-http = "0.4.0"
+rama-http-backend = { version = "0.4.0", features = ["tls"] }
+rama-net = { version = "0.4.0", features = ["http"] }
+rama-socks5 = "0.4.0"
+rama-tcp = "0.4.0"
+rama-tls = "0.4.0"
+rama-tls-rustls = { version = "0.4.0", features = ["aws-lc", "http"] }
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
 tempfile = "3.23.0"
 
 [target.'cfg(target_family = "unix")'.dependencies]
-rama-unix = { version = "=0.3.0-alpha.4" }
+rama-unix = "0.4.0"

@@ -19,9 +19,9 @@ serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 
-deno_core_icudata = "0.77.0"
+deno_core_icudata = "0.78.0"
 tracing = "0.1.44"
-v8 = "=149.2.0"
+v8 = "=152.2.0"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

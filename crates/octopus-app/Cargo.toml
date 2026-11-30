@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 uuid = { version = "1", features = ["v4"] }
 octopus-descriptors = { path = "../octopus-descriptors" }
 octopus-file-storage = { path = "../octopus-file-storage" }

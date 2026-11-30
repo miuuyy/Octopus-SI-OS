@@ -16,7 +16,7 @@ fn client_continuation_retains_exact_peer_but_removes_selected_capability() {
     let apply = |plan: &OperatorChatPlan| {
         for edit in plan.interface_writes.iter().chain(&plan.run_writes) {
             if let Some(expected) = &edit.expected_before_hash {
-                assert_eq!(expected, &format!("{:x}", Sha256::digest(std::fs::read(&edit.path).unwrap())));
+                assert_eq!(expected, &hex::encode(Sha256::digest(std::fs::read(&edit.path).unwrap())));
             }
             std::fs::create_dir_all(edit.path.parent().unwrap()).unwrap();
             std::fs::write(&edit.path, &edit.content).unwrap();

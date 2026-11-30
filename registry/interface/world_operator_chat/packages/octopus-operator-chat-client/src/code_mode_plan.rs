@@ -110,7 +110,7 @@ pub(crate) fn code_mode_source_bytes(
     if snapshot.id != snapshot_id || snapshot.run != identity.run_id || snapshot.source != source.source
         || source.snapshot.content != octopus_ledger::ContentHash::of_bytes(&octopus_descriptors::canonical_bytes(&body))
         || source.source.content != octopus_ledger::ContentHash::of_bytes(&octopus_descriptors::canonical_bytes(&source_body))
-        || snapshot.source_sha256 != source.source_sha256 || source.source_sha256 != format!("{:x}", Sha256::digest(&content))
+        || snapshot.source_sha256 != source.source_sha256 || source.source_sha256 != hex::encode(Sha256::digest(&content))
         || content.len() > 1024 * 1024
     { return Err("retained Code Mode source differs from its exact snapshot evidence".into()); }
     Ok(content)
@@ -339,7 +339,7 @@ pub(crate) fn plan_code_mode_owners(
             let snapshot_id = format!("{prelude_source_id}__source__{}",identity.chat_id);
             let source_sha256 = {
                     use sha2::{Digest, Sha256};
-                    format!("{:x}", Sha256::digest(&bytes))
+                    hex::encode(Sha256::digest(&bytes))
             };
             let snapshot = serde_json::json!({"id":snapshot_id,"run":identity.run_id,"source":source,"source_sha256":source_sha256,
                 "source_content":String::from_utf8(bytes).map_err(|_| "prelude source is not UTF8")?});

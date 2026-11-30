@@ -58,7 +58,7 @@ fn snapshot(path: &Path, maximum: Option<u64>) -> Result<Option<Vec<u8>>, String
 }
 
 fn digest(bytes: Option<&[u8]>) -> Option<String> {
-    bytes.map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+    bytes.map(|bytes| hex::encode(Sha256::digest(bytes)))
 }
 
 pub fn tool_contract_update_quiescent(request: ToolContractUpdateRequest<'_>) -> Result<ToolContractUpdateProof, String> {

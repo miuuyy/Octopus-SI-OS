@@ -15,21 +15,23 @@ exclude = [
 edition = "2021"
 version = "0.1.0"
 license = "MIT"
-rust-version = "1.91"
+rust-version = "1.96"
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-json-patch = "=4.2.0"
+json-patch = "=5.0.0"
 schemars = "0.8"
 blake3 = "1"
-thiserror = "1"
+hex = "0.4"
+thiserror = "2"
 ed25519-dalek = "2"
 tokio = { version = "1", features = ["sync","rt","rt-multi-thread","macros","time","process","io-util","io-std","fs"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 async-trait = "0.1"
 anyhow = "1"
-notify = "8.2"
+notify = "9"
 proptest = { version = "1.12", default-features = false, features = ["std"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["charset", "http2", "native-tls-no-alpn", "system-proxy"] }
 [workspace.lints]
 [profile.dev]
 incremental = false

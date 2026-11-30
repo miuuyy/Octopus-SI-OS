@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 #[path = "support/composition_fixture.rs"]
 mod support;
 
-fn digest(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
+fn digest(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
 
 struct RetirementFixture {
     plan: RunCompositionPlan,

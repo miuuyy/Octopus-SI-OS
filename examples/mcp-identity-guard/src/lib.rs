@@ -80,7 +80,7 @@ pub fn canonical(v: &Value) -> Vec<u8> {
     serde_json::to_vec(v).expect("Value serializes")
 }
 pub fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 pub fn hash(v: &Value) -> String {
     digest(&canonical(v))

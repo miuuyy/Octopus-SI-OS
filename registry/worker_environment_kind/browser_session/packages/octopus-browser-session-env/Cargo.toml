@@ -10,17 +10,18 @@ name = "octopus_browser_session_env"
 path = "src/lib.rs"
 
 [dependencies]
+hex.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
-reqwest = { version = "0.12", features = ["json"] }
-tokio-tungstenite = { version = "0.28.0", features = ["connect", "handshake"] }
+reqwest = { workspace = true, features = ["json"] }
+tokio-tungstenite = { version = "0.30", features = ["connect", "handshake"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
-base64 = "0.22.1"
+base64 = "0.23.1"
 blake3 = "1"
-hmac = "0.12"
-sha2 = "0.10"
-getrandom = "0.3"
+hmac = "0.13"
+sha2 = "0.11"
+getrandom = "0.4"
 libc = "0.2"
 
 octopus-descriptors = { path = "../../../../../crates/octopus-descriptors" }

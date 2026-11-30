@@ -7,10 +7,11 @@ description = "Provider-pinned MCP stdio proxy with scoped secret handles and ve
 include = ["/src/**", "/tests/**", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE", "/BENCHMARK_REPORT.md", "/benchmark.json", "/measurement-environment.txt", "/test-results.txt", "/clippy-results.txt", "/benchmark-build.txt", "/oracle-benchmark.json", "/oracle-build.txt"]
 
 [dependencies]
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.150"
-sha2 = "0.10.9"
-libc = "0.2.186"
+hex = "0.4"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.2"
+libc = "0.2.191"
 
 [profile.release]
 # The standalone example keeps release symbols for inspection.

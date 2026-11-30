@@ -180,7 +180,7 @@ fn build_reqwest_client_with_env(
             ca_path = %bundle.path.display(),
             "building HTTP client with rustls backend for custom CA bundle"
         );
-        builder = builder.use_rustls_tls();
+        builder = builder.tls_backend_rustls();
 
         let certificates = bundle.load_certificates()?;
 
@@ -203,7 +203,7 @@ fn build_reqwest_client_with_env(
                     });
                 }
             };
-            builder = builder.add_root_certificate(certificate);
+            builder = builder.tls_certs_merge([certificate]);
         }
         return match builder.build() {
             Ok(client) => Ok(client),

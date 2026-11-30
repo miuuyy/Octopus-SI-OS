@@ -61,7 +61,7 @@ impl DesktopExecutor for NativeFixture {
                     .write_to(&mut bytes, image::ImageFormat::Png)
                     .unwrap();
                 let bytes = bytes.into_inner();
-                result["observation"] = json!({"id":"passive-frame","screen":screen(),"focus":null,"input_revision":"hardware-1","captured_at_unix_ms":1,"image":{"media_type":"image/png","width":1000,"height":600,"byte_length":bytes.len(),"sha256":format!("{:x}",sha2::Sha256::digest(&bytes)),"data_base64":base64::engine::general_purpose::STANDARD.encode(bytes)}});
+                result["observation"] = json!({"id":"passive-frame","screen":screen(),"focus":null,"input_revision":"hardware-1","captured_at_unix_ms":1,"image":{"media_type":"image/png","width":1000,"height":600,"byte_length":bytes.len(),"sha256":hex::encode(sha2::Sha256::digest(&bytes)),"data_base64":base64::engine::general_purpose::STANDARD.encode(bytes)}});
             } else if action["type"] == "observe" {
                 result["observation"] = json!({"id":"native","screen":screen(),"focus":{"app_id":"example.editor","process_id":17,"window_id":23},"input_revision":"hardware-1","captured_at_unix_ms":1,"image":null});
             } else if protocol::is_input(action["type"].as_str().unwrap_or("")) {

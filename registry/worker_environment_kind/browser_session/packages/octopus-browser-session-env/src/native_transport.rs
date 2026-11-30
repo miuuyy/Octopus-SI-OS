@@ -3,7 +3,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use base64::Engine;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use octopus_tool_door_runtime::{ToolProcessEnvironment, WorkerEnvironmentReleaseContext};
 use serde::Deserialize;
 use serde_json::{json, Value};

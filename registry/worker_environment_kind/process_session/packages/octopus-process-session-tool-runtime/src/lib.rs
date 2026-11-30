@@ -7648,7 +7648,7 @@ impl ToolDoorEffectJournal {
                     validate_tool_door_journal_receipt(&receipt)?;
                     apply_tool_door_journal_receipt(&mut entries, &receipt)?;
                 }
-                source_sha256 = hasher.map(|hasher| format!("{:x}", hasher.finalize()));
+                source_sha256 = hasher.map(|hasher| hex::encode(hasher.finalize()));
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {

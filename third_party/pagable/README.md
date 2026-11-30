@@ -1,9 +1,9 @@
-# pagable 0.4.1
+# pagable 0.4.2
 
-The Rust sources and Apache-2.0 license come from the published pagable
-0.4.1 crate (archive SHA-256
-`3658968938a4d1eaa1987e69dcd84b01fb067c5b3416dccc8d71373b6ded6821`).
-[Upstream source](https://github.com/facebook/starlark-rust/tree/8978f3cd91b2908e1e61f6b58f84293097abf8f1/pagable).
+The Rust sources come from the published pagable 0.4.2 crate (archive SHA-256
+`f2b6c3024f51bd32fc2fbadedb27783151515348f24cdf2e0ad83270b844f449`).
+The bundled Apache-2.0 license is from the upstream repository.
+[Upstream source](https://github.com/facebook/starlark-rust/tree/7764eea4c3c99d6a9b416131435d0dfa16e78420).
 
 Octopus builds postcard with the `use-crc` and `use-std` features required
 by this crate. Disabling postcard’s default embedded feature removes

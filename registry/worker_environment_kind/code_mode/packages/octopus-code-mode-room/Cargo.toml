@@ -6,7 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-base64 = "0.22"
+hex.workspace = true
+base64 = "0.23.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
@@ -38,8 +39,8 @@ octopus-file-write-contract = { path = "../../../system_room/packages/octopus-fi
 octopus-interface-activation-app-server-transport = { path = "../../../../interface/world_operator_chat/packages/octopus-interface-activation-app-server-transport" }
 octopus-interface-transport = { path = "../../../../../crates/octopus-interface-transport" }
 futures = { version = "0.3", default-features = false }
-tokio-tungstenite = "0.28.0"
-sha2 = "0.10"
+tokio-tungstenite = "0.30"
+sha2 = "0.11"
 octopus-marks = { path = "../../../../../crates/octopus-marks" }
 octopus-verifiers = { path = "../../../../../crates/octopus-verifiers" }
 octopus-system-gui-env = { path = "../../../desktop_session/packages/octopus-system-gui-env" }

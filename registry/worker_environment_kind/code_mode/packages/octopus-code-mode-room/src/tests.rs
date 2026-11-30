@@ -2153,7 +2153,7 @@ fn routed_frontiers_use_actual_runtime_and_file_write(case: FrontierCase) -> Pin
             let source = octopus_ledger::ArtifactRef { id:octopus_descriptors::ArtifactId::new(id),content };
             let snapshot = octopus_ledger::ArtifactRef { id:octopus_descriptors::ArtifactId::new(format!("{id}__fixture_source")),content };
             std::fs::write(root.join(format!("{}.json",snapshot.id)),&bytes).unwrap();
-            json!({"source":source,"snapshot":snapshot,"source_sha256":format!("{:x}",Sha256::digest(&bytes))})
+            json!({"source":source,"snapshot":snapshot,"source_sha256":hex::encode(Sha256::digest(&bytes))})
         }).collect());
         run["interface_state"][DOOR]["prelude_sources"] = source_provenance.clone();
         if generated_only {
@@ -3360,10 +3360,7 @@ async fn actual_gui_decision_preserves_the_original_promise(
     let scope = json!({"worker_environment_id":"we_gui_fixture","formation_pin":"gui-formation-fixture","host_generation":generation});
     let application = json!({"bundle_id":"example.fixture","bundle_path":"/Applications/Fixture.app","display_name":"Fixture","instance":null});
     let commitment = json!({"schema_version":1,"original":original,"scope":scope,"application":application,"approval_scope":"formed_app_target"});
-    let digest = format!(
-        "{:x}",
-        Sha256::digest(octopus_descriptors::canonical_bytes(&commitment))
-    );
+    let digest = hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&commitment)));
     let request = json!({"schema_version":1,"request_id":format!("sha256:{digest}"),"call_id":call.correlation_id,"original":original,"scope":scope,"application":application,"approval_scope":"formed_app_target","resume":{"tool":"gui.app_resume","correlation_id":format!("app-resume:{digest}")}});
     let intermediate = octopus_tool_handlers::ToolResultArtifact::success(
         &call.tool,
@@ -3683,7 +3680,7 @@ async fn owner_registration_order_uses_disjoint_returns(
         let mut condition = start.arguments.clone();
         condition.as_object_mut().unwrap().remove("phase");
         condition.as_object_mut().unwrap().remove("target_id");
-        let waiter=json!({"wait_id":"11111111111111111111111111111111","host_generation":"22222222222222222222222222222222","worker_environment_id":"fixture-browser-room","formation_pin":ContentHash::of_bytes(&serde_json::to_vec(&calls[0].metadata.grant.formation_pin).unwrap()).to_hex(),"browser_context_id":"fixture-browser-context","target_id":"t","debugger_epoch":0,"start_source_movement_seq":calls[0].seq,"start_artifact_content_hash":source_ref.content.to_hex(),"condition_digest":format!("{:x}",Sha256::digest(octopus_descriptors::canonical_bytes(&condition)))});
+        let waiter=json!({"wait_id":"11111111111111111111111111111111","host_generation":"22222222222222222222222222222222","worker_environment_id":"fixture-browser-room","formation_pin":ContentHash::of_bytes(&serde_json::to_vec(&calls[0].metadata.grant.formation_pin).unwrap()).to_hex(),"browser_context_id":"fixture-browser-context","target_id":"t","debugger_epoch":0,"start_source_movement_seq":calls[0].seq,"start_artifact_content_hash":source_ref.content.to_hex(),"condition_digest":hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&condition)))});
         for (call,from,result_body) in [(start,"system_browser_test",json!({"waiter":waiter,"status":if order==0 {"pending"} else {"satisfied"},"effective_timeout_ms":3000})),(read,NESTED_INTERFACE,json!({"value":42}))] {
             octopus_tool_registry::ToolArgumentValidator::compile(&raw_descriptor(&call.tool).args_schema).unwrap().validate(&call.arguments).unwrap();
             let result=octopus_tool_handlers::ToolResultArtifact::success(&call.tool,call.correlation_id,result_body);
@@ -3787,7 +3784,7 @@ fn fixture_app_capture(root: &Path, state: &mut Value, ordinal: usize, include_p
         image::DynamicImage::new_rgb8(2,3).write_to(&mut bytes,if jpeg { image::ImageFormat::Jpeg } else { image::ImageFormat::Png }).unwrap();
         let bytes = bytes.into_inner();
         if index == 1 { primary_bytes = bytes.clone(); }
-        captures.push(json!({"source":{"primary_window_incarnation":format!("{}",index+1),"contributors":[{"kind":"application_window","window_id":id,"window_incarnation":format!("{}",index+1)}],"crop_screen_points":window["frame_screen_points"],"filter_mode":"desktop_independent_window"},"app":state["application"]["app"],"window":window,"geometry":{"pixel_width":2,"pixel_height":3,"pixel_to_screen":[1.0,0.0,0.0,1.0,10.0,20.0],"filter_content_rect":{"x":0.0,"y":0.0,"width":2.0,"height":3.0},"point_pixel_scale":1.0},"image":{"image_id":format!("{id}-{ordinal}"),"media_type":mime,"data_base64":base64::engine::general_purpose::STANDARD.encode(&bytes),"sha256":format!("{:x}",Sha256::digest(&bytes)),"byte_length":bytes.len(),"width":2,"height":3},"captured_at_unix_ms":1}));
+        captures.push(json!({"source":{"primary_window_incarnation":format!("{}",index+1),"contributors":[{"kind":"application_window","window_id":id,"window_incarnation":format!("{}",index+1)}],"crop_screen_points":window["frame_screen_points"],"filter_mode":"desktop_independent_window"},"app":state["application"]["app"],"window":window,"geometry":{"pixel_width":2,"pixel_height":3,"pixel_to_screen":[1.0,0.0,0.0,1.0,10.0,20.0],"filter_content_rect":{"x":0.0,"y":0.0,"width":2.0,"height":3.0},"point_pixel_scale":1.0},"image":{"image_id":format!("{id}-{ordinal}"),"media_type":mime,"data_base64":base64::engine::general_purpose::STANDARD.encode(&bytes),"sha256":hex::encode(Sha256::digest(&bytes)),"byte_length":bytes.len(),"width":2,"height":3},"captured_at_unix_ms":1}));
     }
     if ordinal % 2 == 1 { captures.reverse(); }
     state["windows"] = json!(windows);
@@ -3815,7 +3812,7 @@ async fn actual_app_capture_facade(
     use base64::Engine;
     use sha2::{Digest,Sha256};
     let instruction="Use the controlled fixture's exact observed elements.";
-    let instructions=json!({"bundle_id":"example.fixture","bundle_path":"/Applications/Fixture.app","content_sha256":format!("{:x}",Sha256::digest(instruction.as_bytes())),"text":instruction});
+    let instructions=json!({"bundle_id":"example.fixture","bundle_path":"/Applications/Fixture.app","content_sha256":hex::encode(Sha256::digest(instruction.as_bytes())),"text":instruction});
     let mut previous_observation=base_state["accessibility"]["observation_id"].clone();
     let mut previous_revision=base_state["accessibility"]["revision"].clone();
     for case in 0..6usize {

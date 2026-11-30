@@ -23,7 +23,7 @@ ts-rs = { version = "11", features = [
     "serde-json-impl",
     "no-serde-warnings",
 ] }
-chardetng = "0.1.17"
+chardetng = "1.0.0"
 encoding_rs = "0.8.35"
 globset = "0.4"
 wildmatch = "2.6.1"

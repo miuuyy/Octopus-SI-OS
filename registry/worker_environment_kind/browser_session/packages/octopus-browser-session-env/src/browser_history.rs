@@ -280,7 +280,7 @@ struct StandardQueryEvidence {
 #[serde(deny_unknown_fields)]
 struct StandardHistoryRetention { max_entries: usize, max_bytes: usize }
 
-fn hash(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
+fn hash(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
 fn hex(value: &str, length: usize) -> bool { value.len() == length && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) }
 fn uuid(value: &str) -> bool { value.len() == 36 && value.split('-').map(str::len).eq([8,4,4,4,12]) && value.split('-').all(|part| hex(part, part.len())) }
 

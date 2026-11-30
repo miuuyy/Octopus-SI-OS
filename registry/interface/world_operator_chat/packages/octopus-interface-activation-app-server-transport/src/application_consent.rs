@@ -1018,7 +1018,7 @@ impl ConsentAuthority {
                     }
                     _ => carrier,
                 };
-                require(format!("{:x}", Sha256::digest(&source_bytes)) == pending.history.source_payload_digest,
+                require(hex::encode(Sha256::digest(&source_bytes)) == pending.history.source_payload_digest,
                     "history consent differs from its actual admitted source payload bytes")?;
                 let ConsentEligibility::BrowserHistory { source, source_payload_digest, source_epoch, .. } = &pending.consent_offer.eligibility
                     else { return Err("history request has non-history eligibility".into()); };

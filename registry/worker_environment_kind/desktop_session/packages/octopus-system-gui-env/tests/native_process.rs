@@ -375,7 +375,7 @@ async fn actual_gui_decoder_recovers_past_retired_host_without_reading_connectio
                 "source_movement_seq":1,"source_artifact":{"id":"old-source","content":ContentHash::of_bytes(b"prior-application-call")}}});
         request["native_policy"] = json!({"decision":"allowed","allow_persistent_approval":false,"risk":"low","warning_subtitle":null,
             "target":{"bundle_id":"example.app","bundle_path":"/Applications/Example.app","display_name":"Example"}});
-        let digest = format!("{:x}", Sha256::digest(octopus_descriptors::canonical_bytes(&request)));
+        let digest = hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&request)));
         request["request_id"] = json!(format!("sha256:{digest}")); request["call_id"] = json!("old-call");
         request["resume"] = json!({"tool":"gui.app_resume__recovery_fixture","correlation_id":format!("app-resume:{digest}")});
         let pending = host.join(format!("app-{digest}.request.json"));
@@ -594,9 +594,9 @@ async fn application_resume_crosses_actual_gui_door_and_broker_with_original_ope
                     "target":{"bundle_id":"example.app","bundle_path":"/Applications/Example.app","display_name":"Example"}});
                 request["permission_offer"]=json!({"client_interface":operator,"offered_choices":[
                     {"decision":"accept","persistence":"once"},{"decision":"decline","persistence":"once"}]});
-                let hash=format!("{:x}",Sha256::digest(octopus_descriptors::canonical_bytes(&request)));
+                let hash=hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&request)));
                 request["request_id"]=json!(format!("sha256:{hash}"));request["call_id"]=json!("original-call");request["resume"]=json!({"tool":tools[1],"correlation_id":format!("app-resume:{hash}")});
-                let policy_digest=format!("{:x}",Sha256::digest(octopus_descriptors::canonical_bytes(&config["host"]["application_policy"])));
+                let policy_digest=hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&config["host"]["application_policy"])));
                 let path=host.join(format!("app-{hash}.request.json"));write(&path,&json!({"request":request,"native_target_handle":"fixture-only-target","operator_interface":operator,"provider_interface":provider,
                     "native_policy":{"decision":"allowed","allow_persistent_approval":true,"risk":"low","warning_subtitle":null,
                         "target":{"bundle_id":"example.app","bundle_path":"/Applications/Example.app","display_name":"Example"}},

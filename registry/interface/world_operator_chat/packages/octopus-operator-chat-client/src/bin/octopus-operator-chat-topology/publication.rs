@@ -54,7 +54,7 @@ fn normal_absolute(path: &Path) -> bool {
         && !path.components().any(|part| part.as_os_str() == publication::COORDINATION_DIRECTORY)
 }
 
-fn hash(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
+fn hash(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
 
 fn same_request(receipt: &PublicationReceipt, write: &FilePublicationWrite) -> bool {
     receipt.digest_algorithm == DigestAlgorithm::Sha256 && receipt.path == write.path

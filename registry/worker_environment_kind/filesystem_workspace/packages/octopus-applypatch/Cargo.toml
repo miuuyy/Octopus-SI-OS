@@ -13,8 +13,8 @@ doctest = false
 anyhow.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
-similar = "2.7.0"
-tree-sitter = "0.25.10"
+similar = "3.2.1"
+tree-sitter = "0.27.2"
 tree-sitter-bash = "0.25"
 octopus-file-system = { path = "../../../process_session/packages/octopus-file-system" }
 octopus-util-abspath = { path = "../../../process_session/packages/octopus-util-abspath" }

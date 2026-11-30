@@ -23,12 +23,13 @@ name = "octopus-provider-opencodex-life"
 path = "src/bin/opencodex_life.rs"
 
 [dependencies]
+hex.workspace = true
 tempfile = "3.23.0"
 serde.workspace = true
 serde_json.workspace = true
 blake3 = "1"
-base64 = "0.22"
-sha2 = "0.10"
+base64 = "0.23.1"
+sha2 = "0.11"
 regex = "1"
 tokio = { workspace = true, features = ["sync", "time", "rt", "net", "fs", "process", "io-util", "macros"] }
 tokio-util = { version = "0.7", features = ["rt"] }
@@ -62,7 +63,7 @@ rustls = { version = "0.23", default-features = false, features = [
     "aws_lc_rs",
     "std",
 ] }
-tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 tracing = "0.1.44"
 url = "2"
 zeroize = "1.8.2"
@@ -74,4 +75,4 @@ json-patch.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 octopus-app-server = { path = "../../../../../crates/octopus-app-server" }
 octopus-system-room-env = { path = "../../../../../registry/worker_environment_kind/system_room/packages/octopus-system-room-env" }
-toml = "0.9.5"
+toml = "1.2"

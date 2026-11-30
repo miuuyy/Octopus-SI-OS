@@ -1749,7 +1749,7 @@ pub fn validate_image(image: &Image, screen: &Screen) -> Result<(), String> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(&image.data_base64)
         .map_err(|_| "desktop image is not valid base64")?;
-    if bytes.len() != image.byte_length || format!("{:x}", Sha256::digest(&bytes)) != image.sha256 {
+    if bytes.len() != image.byte_length || hex::encode(Sha256::digest(&bytes)) != image.sha256 {
         return Err("desktop image content does not match its integrity evidence".into());
     }
     let valid = match image.media_type.as_str() {

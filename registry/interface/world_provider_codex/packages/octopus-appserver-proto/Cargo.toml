@@ -50,5 +50,5 @@ uuid = { version = "1", features = ["serde", "v7"] }
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
-similar = "2.7.0"
+similar = "3.2.1"
 tempfile = "3.23.0"

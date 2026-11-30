@@ -9,6 +9,6 @@ rust-version.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 blake3.workspace = true
-base64 = "0.22"
+base64 = "0.23.1"
 flate2 = "1"
 octopus-descriptors = { path = "../../../../../crates/octopus-descriptors" }

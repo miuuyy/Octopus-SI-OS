@@ -9,7 +9,7 @@ rust-version.workspace = true
 doctest = false
 
 [dependencies]
-base64 = "0.22.1"
+base64 = "0.23.1"
 octopus-util-abspath = { path = "../octopus-util-abspath" }
 schemars = "0.8.22"
 serde = { version = "1", features = ["derive"] }

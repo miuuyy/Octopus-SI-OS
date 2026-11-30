@@ -90,7 +90,7 @@ fn app_resume_projects_exact_native_sources_and_materializes_original_windows() 
         "captured_at_unix_ms":1,"geometry":{"pixel_width":3,"pixel_height":2,"pixel_to_screen":[0.5,0.0,0.0,0.5,10.0,20.0],
         "filter_content_rect":{"x":0.0,"y":0.0,"width":1.5,"height":1.0},"point_pixel_scale":2.0},
         "image":{"image_id":format!("image-{index}"),"media_type":"image/png","width":3,"height":2,
-        "byte_length":bytes.len(),"sha256":format!("{:x}",sha2::Sha256::digest(&bytes)),
+        "byte_length":bytes.len(),"sha256":hex::encode(sha2::Sha256::digest(&bytes)),
         "data_base64":base64::engine::general_purpose::STANDARD.encode(&bytes)}})).collect();
     let accessibility = json!({"presentation":{"schema_version":1,"format":"macos_ax","context_type":"full_ui","mode":"full","base_revision":null,
             "text":"Window: \"Unknown\", App: Example.\nroot application\n","rendered_element_ids":["root"],"focused_element_id":null,"selected_text":null,"selected_element_ids":[]},
@@ -111,7 +111,7 @@ fn app_resume_projects_exact_native_sources_and_materializes_original_windows() 
             "source_window_incarnation":"2","selection":"ax_focused_window","image_id":"image-1"}}}}}});
     body["original_result"]["body"]["evidence"]["application"]["instructions"] = json!({"bundle_id":"example.app",
         "bundle_path":"/Applications/Example.app","text":"Scoped app guidance",
-        "content_sha256":format!("{:x}",sha2::Sha256::digest(b"Scoped app guidance"))});
+        "content_sha256":hex::encode(sha2::Sha256::digest(b"Scoped app guidance"))});
     let state: super::protocol::application::State = serde_json::from_value(body["original_result"]["body"]["evidence"]["application"].clone()).unwrap();
     assert!(state.validate(&state.scope,&state.application.app).is_ok());
     assert_ne!(state.primary_capture.as_ref().unwrap().image_id.as_deref(),Some(state.captures[0].image.image_id.as_str()));
@@ -183,7 +183,7 @@ fn app_resume_projects_exact_native_sources_and_materializes_original_windows() 
     let eligibility: super::config::ApplicationPolicy = serde_json::from_value(descriptor["host"]["application_policy"].clone()).unwrap();
     eligibility.validate().unwrap();
     let policy_digest = eligibility.digest().unwrap();
-    assert_eq!(policy_digest, format!("{:x}", sha2::Sha256::digest(octopus_descriptors::canonical_bytes(&descriptor["host"]["application_policy"]))));
+    assert_eq!(policy_digest, hex::encode(sha2::Sha256::digest(octopus_descriptors::canonical_bytes(&descriptor["host"]["application_policy"]))));
     let native = super::protocol::NativeAppPolicy { decision:super::protocol::NativeAppPolicyDecision::Allowed,
         allow_persistent_approval:eligibility.allow_persistent_approval, risk:super::protocol::NativeAppRisk::High,
         warning_subtitle:Some(eligibility.high_risk_warning_subtitle.clone()), target:super::protocol::NativeAppPolicyTarget {
@@ -824,7 +824,7 @@ async fn formed_desktop_room_drives_actions_returns_evidence_and_publishes_viewe
     use base64::Engine;
     use sha2::Digest;
     screenshot_evidence["observation"] = json!({"id":"observation-1","screen":screenshot_evidence["screens"][0],"focus":null,"input_revision":"revision-1","captured_at_unix_ms":1,"image":{
-        "media_type":"image/png","data_base64":base64::engine::general_purpose::STANDARD.encode(&image),"sha256":format!("{:x}",sha2::Sha256::digest(&image)),"byte_length":image.len(),"width":1,"height":1
+        "media_type":"image/png","data_base64":base64::engine::general_purpose::STANDARD.encode(&image),"sha256":hex::encode(sha2::Sha256::digest(&image)),"byte_length":image.len(),"width":1,"height":1
     }});
     let backend = spawn_backend(vec![
         accepted(evidence()),

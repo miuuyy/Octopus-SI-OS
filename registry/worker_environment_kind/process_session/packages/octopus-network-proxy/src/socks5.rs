@@ -26,16 +26,16 @@ use rama_core::Layer;
 use rama_core::Service;
 use rama_core::error::BoxError;
 use rama_core::extensions::Extensions;
-use rama_core::extensions::ExtensionsMut;
 use rama_core::extensions::ExtensionsRef;
+use rama_core::io::BridgeIo;
 use rama_core::layer::AddInputExtensionLayer;
+use rama_core::rt::Executor;
 use rama_core::service::service_fn;
+use rama_net::address::Host;
 use rama_net::address::HostWithPort;
+use rama_net::client::ConnectRequest;
 use rama_net::client::EstablishedClientConnection;
-use rama_net::proxy::ProxyRequest;
-use rama_net::proxy::ProxyTarget;
-use rama_net::proxy::StreamForwardService;
-use rama_net::stream::Socket;
+use rama_net::proxy::IoForwardService;
 use rama_net::stream::SocketInfo;
 use rama_socks5::Socks5Acceptor;
 use rama_socks5::server::DefaultConnector;
@@ -43,7 +43,6 @@ use rama_socks5::server::DefaultUdpRelay;
 use rama_socks5::server::udp::RelayRequest;
 use rama_socks5::server::udp::RelayResponse;
 use rama_tcp::TcpStream;
-use rama_tcp::client::Request as TcpRequest;
 use rama_tcp::server::TcpListener;
 use std::io;
 use std::net::SocketAddr;
@@ -67,11 +66,10 @@ pub async fn run_socks5(
     environment_id: Option<String>,
     enable_socks5_udp: bool,
 ) -> Result<()> {
-    let listener = TcpListener::build()
-        .bind(addr)
+    let listener = TcpListener::build(Executor::default())
+        .bind_address(addr)
         .await
-        .map_err(rama_core::error::OpaqueError::from)
-        .map_err(anyhow::Error::from)
+        .map_err(anyhow::Error::from_boxed)
         .with_context(|| format!("bind SOCKS5 proxy: {addr}"))?;
 
     run_socks5_with_listener(
@@ -91,8 +89,8 @@ pub async fn run_socks5_with_std_listener(
     environment_id: Option<String>,
     enable_socks5_udp: bool,
 ) -> Result<()> {
-    let listener =
-        TcpListener::try_from(listener).context("convert std listener to SOCKS5 proxy listener")?;
+    let listener = TcpListener::try_from_std_tcp_listener(listener, Executor::default())
+        .context("convert std listener to SOCKS5 proxy listener")?;
     run_socks5_with_listener(
         state,
         listener,
@@ -132,7 +130,7 @@ async fn run_socks5_with_listener(
     let policy_tcp_connector = service_fn({
         let policy_decider = policy_decider.clone();
         let environment_id = environment_id.clone();
-        move |req: TcpRequest| {
+        move |req: ConnectRequest| {
             let tcp_connector = tcp_connector.clone();
             let policy_decider = policy_decider.clone();
             let environment_id = environment_id.clone();
@@ -144,7 +142,7 @@ async fn run_socks5_with_listener(
     let socks_connector = DefaultConnector::default()
         .with_connector(policy_tcp_connector)
         .with_service(socks_proxy);
-    let base = Socks5Acceptor::new().with_connector(socks_connector);
+    let base = Socks5Acceptor::new(Executor::default()).with_connector(socks_connector);
 
     if enable_socks5_udp {
         let udp_state = state.clone();
@@ -163,28 +161,30 @@ async fn run_socks5_with_listener(
             }));
         let socks_acceptor = base.with_udp_associator(udp_relay);
         listener
-            .serve(AddInputExtensionLayer::new(state).into_layer(socks_acceptor))
+            .serve(AddInputExtensionLayer::new_arc(state).into_layer(socks_acceptor))
             .await;
     } else {
         listener
-            .serve(AddInputExtensionLayer::new(state).into_layer(base))
+            .serve(AddInputExtensionLayer::new_arc(state).into_layer(base))
             .await;
     }
     Ok(())
 }
 
 async fn handle_socks5_tcp(
-    req: TcpRequest,
+    req: ConnectRequest,
     tcp_connector: TargetCheckedTcpConnector,
     policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
     environment_id: Option<String>,
-) -> Result<EstablishedClientConnection<Socks5TcpConnection, TcpRequest>, BoxError> {
+) -> Result<EstablishedClientConnection<Socks5TcpConnection, ConnectRequest>, BoxError> {
     let app_state = req
         .extensions()
-        .get::<Arc<NetworkProxyState>>()
-        .cloned()
+        .get_arc::<NetworkProxyState>()
         .ok_or_else(|| io::Error::other("missing state"))?;
 
+    if !matches!(req.authority.host, Host::Name(_) | Host::Address(_)) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid host").into());
+    }
     let host = normalize_host(&req.authority.host.to_string());
     let port = req.authority.port;
     let target = req.authority.clone();
@@ -194,7 +194,7 @@ async fn handle_socks5_tcp(
 
     let client = req
         .extensions()
-        .get::<SocketInfo>()
+        .get_ref::<SocketInfo>()
         .map(|info| info.peer_addr().to_string());
 
     match app_state.enabled().await {
@@ -403,6 +403,7 @@ async fn handle_socks5_tcp(
                 target,
                 mode,
                 mitm: mitm_state,
+                app_state,
                 extensions: Extensions::new(),
             },
         });
@@ -410,13 +411,16 @@ async fn handle_socks5_tcp(
 
     info!("SOCKS upstream dial started (host={host}, port={port})");
     let connect_started_at = Instant::now();
-    let result = tcp_connector.serve(req).await.map(|connection| {
-        let EstablishedClientConnection { input, conn } = connection;
-        EstablishedClientConnection {
-            input,
-            conn: Socks5TcpConnection::Direct(conn),
-        }
-    });
+    let result =
+        tcp_connector
+            .serve(req)
+            .await
+            .map(
+                |EstablishedClientConnection { input, conn }| EstablishedClientConnection {
+                    input,
+                    conn: Socks5TcpConnection::Direct(conn),
+                },
+            );
     match &result {
         Ok(_) => info!(
             "SOCKS upstream dial established (host={host}, port={port}, elapsed_ms={})",
@@ -427,7 +431,7 @@ async fn handle_socks5_tcp(
             connect_started_at.elapsed().as_millis()
         ),
     }
-    result
+    result.map_err(Into::into)
 }
 
 #[derive(Debug)]
@@ -437,6 +441,7 @@ enum Socks5TcpConnection {
         target: HostWithPort,
         mode: NetworkMode,
         mitm: Arc<mitm::MitmState>,
+        app_state: Arc<NetworkProxyState>,
         extensions: Extensions,
     },
 }
@@ -481,22 +486,6 @@ impl AsyncWrite for Socks5TcpConnection {
     }
 }
 
-impl Socket for Socks5TcpConnection {
-    fn local_addr(&self) -> io::Result<SocketAddr> {
-        match self {
-            Self::Direct(stream) => stream.local_addr(),
-            Self::Mitm { .. } => Ok(SocketAddr::from(([0, 0, 0, 0], 0))),
-        }
-    }
-
-    fn peer_addr(&self) -> io::Result<SocketAddr> {
-        match self {
-            Self::Direct(stream) => stream.peer_addr(),
-            Self::Mitm { .. } => Ok(SocketAddr::from(([0, 0, 0, 0], 0))),
-        }
-    }
-}
-
 impl ExtensionsRef for Socks5TcpConnection {
     fn extensions(&self) -> &Extensions {
         match self {
@@ -506,32 +495,24 @@ impl ExtensionsRef for Socks5TcpConnection {
     }
 }
 
-impl ExtensionsMut for Socks5TcpConnection {
-    fn extensions_mut(&mut self) -> &mut Extensions {
-        match self {
-            Self::Direct(stream) => stream.extensions_mut(),
-            Self::Mitm { extensions, .. } => extensions,
-        }
-    }
-}
-
 async fn proxy_socks5_tcp(
-    request: ProxyRequest<TcpStream, Socks5TcpConnection>,
+    BridgeIo(source, target): BridgeIo<TcpStream, Socks5TcpConnection>,
 ) -> Result<(), BoxError> {
-    let ProxyRequest { mut source, target } = request;
     match target {
-        Socks5TcpConnection::Direct(target) => StreamForwardService::default()
-            .serve(ProxyRequest { source, target })
+        Socks5TcpConnection::Direct(target) => IoForwardService::new(Executor::default())
+            .serve(BridgeIo(source, target))
             .await
+            .map(drop)
             .map_err(Into::into),
         Socks5TcpConnection::Mitm {
-            target, mode, mitm, ..
-        } => {
-            source.extensions_mut().insert(ProxyTarget(target));
-            source.extensions_mut().insert(mode);
-            source.extensions_mut().insert(mitm);
-            mitm::mitm_stream(source).await.map_err(Into::into)
-        }
+            target,
+            mode,
+            mitm,
+            app_state,
+            ..
+        } => mitm::mitm_stream(source, target, mode, mitm, app_state)
+            .await
+            .map_err(Into::into),
     }
 }
 
@@ -555,7 +536,7 @@ async fn inspect_socks5_udp(
     }
 
     let client = extensions
-        .get::<SocketInfo>()
+        .get_ref::<SocketInfo>()
         .map(|info| info.peer_addr().to_string());
 
     match state.enabled().await {
@@ -743,14 +724,20 @@ mod tests {
     use crate::state::build_config_state;
     use pretty_assertions::assert_eq;
     use rama_core::extensions::Extensions;
-    use rama_core::extensions::ExtensionsMut;
     use rama_net::address::HostWithPort;
     use rama_net::address::SocketAddress;
+    use rama_socks5::client::Socks5Client;
+    use rama_socks5::proto::ReplyKind;
     use rama_socks5::server::udp::RelayDirection;
     use std::net::IpAddr;
     use std::net::Ipv4Addr;
     use std::sync::Arc;
     use std::sync::Mutex;
+    use tokio::io::AsyncReadExt;
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener as TokioTcpListener;
+    use tokio::time::Duration;
+    use tokio::time::timeout;
 
     static MITM_CONFIG_STATE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -786,6 +773,65 @@ mod tests {
         Arc::new(NetworkProxyState::with_reloader(state, reloader))
     }
 
+    #[tokio::test]
+    async fn socks5_listener_enforces_policy_and_forwards_tcp_bytes() {
+        let target = TokioTcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let target_addr = target.local_addr().unwrap();
+        let target_task = tokio::spawn(async move {
+            let (mut stream, _) = target.accept().await.unwrap();
+            let mut bytes = [0; 4];
+            stream.read_exact(&mut bytes).await.unwrap();
+            assert_eq!(&bytes, b"ping");
+            stream.write_all(b"pong").await.unwrap();
+        });
+        let mut network = NetworkProxySettings {
+            enabled: true,
+            allow_local_binding: true,
+            ..NetworkProxySettings::default()
+        };
+        network.set_allowed_domains(vec!["localhost".to_string()]);
+        let state = state_for_settings(network);
+        let listener = StdTcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let proxy_addr = listener.local_addr().unwrap();
+        let proxy_task = tokio::spawn(run_socks5_with_std_listener(
+            state, listener, None, None, false,
+        ));
+
+        let result = timeout(Duration::from_secs(5), async {
+            let client = Socks5Client::new();
+            let mut denied: TcpStream = tokio::net::TcpStream::connect(proxy_addr)
+                .await
+                .unwrap()
+                .into();
+            let reply = client
+                .handshake_connect(&mut denied, &target_addr.into())
+                .await
+                .unwrap_err();
+            assert_eq!(reply.reply(), ReplyKind::ConnectionNotAllowed);
+
+            let mut allowed: TcpStream = tokio::net::TcpStream::connect(proxy_addr)
+                .await
+                .unwrap()
+                .into();
+            let target = HostWithPort::localhost_domain_with_port(target_addr.port());
+            client
+                .handshake_connect(&mut allowed, &target)
+                .await
+                .unwrap();
+            allowed.write_all(b"ping").await.unwrap();
+            let mut reply = [0; 4];
+            allowed.read_exact(&mut reply).await.unwrap();
+            assert_eq!(&reply, b"pong");
+        })
+        .await;
+        proxy_task.abort();
+        let _ = proxy_task.await;
+        result.expect("local SOCKS5 exchanges should finish before timeout");
+        target_task.await.unwrap();
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn handle_socks5_tcp_emits_block_decision_for_proxy_disabled() {
         let state = state_for_settings(NetworkProxySettings {
@@ -793,9 +839,10 @@ mod tests {
             mode: NetworkMode::Full,
             ..NetworkProxySettings::default()
         });
-        let mut request =
-            TcpRequest::new(HostWithPort::try_from("example.com:443").expect("valid authority"));
-        request.extensions_mut().insert(state.clone());
+        let request = ConnectRequest::new(
+            HostWithPort::try_from("example.com:443").expect("valid authority"),
+        );
+        request.extensions().insert_arc(state.clone());
 
         let (result, events) = capture_events(|| async {
             handle_socks5_tcp(
@@ -838,9 +885,10 @@ mod tests {
         };
         settings.set_allowed_domains(vec!["example.com".to_string()]);
         let state = state_for_settings(settings);
-        let mut request =
-            TcpRequest::new(HostWithPort::try_from("example.com:443").expect("valid authority"));
-        request.extensions_mut().insert(state.clone());
+        let request = ConnectRequest::new(
+            HostWithPort::try_from("example.com:443").expect("valid authority"),
+        );
+        request.extensions().insert_arc(state.clone());
 
         let result = handle_socks5_tcp(request, TargetCheckedTcpConnector::new(state), None, None)
             .await
@@ -858,9 +906,9 @@ mod tests {
         };
         settings.set_allowed_domains(vec!["example.com".to_string()]);
         let state = state_for_settings(settings);
-        let mut request =
-            TcpRequest::new(HostWithPort::try_from("example.com:80").expect("valid authority"));
-        request.extensions_mut().insert(state.clone());
+        let request =
+            ConnectRequest::new(HostWithPort::try_from("example.com:80").expect("valid authority"));
+        request.extensions().insert_arc(state.clone());
 
         let (result, events) = capture_events(|| async {
             handle_socks5_tcp(request, TargetCheckedTcpConnector::new(state), None, None).await
@@ -899,9 +947,10 @@ mod tests {
         };
         settings.set_allowed_domains(vec!["example.com".to_string()]);
         let state = state_for_settings(settings);
-        let mut request =
-            TcpRequest::new(HostWithPort::try_from("example.com:443").expect("valid authority"));
-        request.extensions_mut().insert(state.clone());
+        let request = ConnectRequest::new(
+            HostWithPort::try_from("example.com:443").expect("valid authority"),
+        );
+        request.extensions().insert_arc(state.clone());
 
         let err = handle_socks5_tcp(request, TargetCheckedTcpConnector::new(state), None, None)
             .await
@@ -932,9 +981,10 @@ mod tests {
         };
         settings.set_allowed_domains(vec!["api.github.com".to_string()]);
         let state = state_for_settings(settings);
-        let mut request =
-            TcpRequest::new(HostWithPort::try_from("api.github.com:443").expect("valid authority"));
-        request.extensions_mut().insert(state.clone());
+        let request = ConnectRequest::new(
+            HostWithPort::try_from("api.github.com:443").expect("valid authority"),
+        );
+        request.extensions().insert_arc(state.clone());
 
         let result = handle_socks5_tcp(request, TargetCheckedTcpConnector::new(state), None, None)
             .await
@@ -962,9 +1012,10 @@ mod tests {
         };
         settings.set_allowed_domains(vec!["api.github.com".to_string()]);
         let state = state_for_settings(settings);
-        let mut request =
-            TcpRequest::new(HostWithPort::try_from("api.github.com:80").expect("valid authority"));
-        request.extensions_mut().insert(state.clone());
+        let request = ConnectRequest::new(
+            HostWithPort::try_from("api.github.com:80").expect("valid authority"),
+        );
+        request.extensions().insert_arc(state.clone());
 
         let err = handle_socks5_tcp(request, TargetCheckedTcpConnector::new(state), None, None)
             .await

@@ -122,7 +122,7 @@ impl OperatorRequest {
         if let Some(policy) = &self.native_policy { value["native_policy"] = json!(policy); }
         if let Some(offer) = &self.permission_offer { value["permission_offer"] = json!(offer); }
         let bytes = octopus_descriptors::canonical_bytes(&value);
-        format!("{:x}", Sha256::digest(bytes))
+        hex::encode(Sha256::digest(bytes))
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {

@@ -1202,7 +1202,7 @@ async fn input_revision_cli_preserves_payload_intent_and_requires_checked_writer
         if separate_writer {
             use sha2::Digest;
             let current = std::fs::read(&plan.run_write.path).unwrap();
-            for edit in plan_operator_writer_runs(&OperatorWriterRunPlanRequest { run_records_root:request.roots.run_records_root.clone(),run_id:plan.run_id.clone(),expected_before_sha256:format!("{:x}",sha2::Sha256::digest(current)) }).unwrap() {
+            for edit in plan_operator_writer_runs(&OperatorWriterRunPlanRequest { run_records_root:request.roots.run_records_root.clone(),run_id:plan.run_id.clone(),expected_before_sha256:hex::encode(sha2::Sha256::digest(current)) }).unwrap() {
                 std::fs::write(edit.path, edit.content).unwrap();
             }
         }

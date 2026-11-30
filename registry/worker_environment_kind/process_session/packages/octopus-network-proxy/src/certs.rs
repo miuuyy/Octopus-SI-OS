@@ -3,23 +3,22 @@ use anyhow::Context as _;
 use anyhow::Result;
 use anyhow::anyhow;
 use base64::Engine as _;
-use rama_net::tls::ApplicationProtocol;
-use rama_tls_rustls::dep::pki_types::CertificateDer;
-use rama_tls_rustls::dep::pki_types::PrivateKeyDer;
-use rama_tls_rustls::dep::pki_types::pem::PemObject;
-use rama_tls_rustls::dep::rcgen::BasicConstraints;
-use rama_tls_rustls::dep::rcgen::CertificateParams;
-use rama_tls_rustls::dep::rcgen::DistinguishedName;
-use rama_tls_rustls::dep::rcgen::DnType;
-use rama_tls_rustls::dep::rcgen::ExtendedKeyUsagePurpose;
-use rama_tls_rustls::dep::rcgen::IsCa;
-use rama_tls_rustls::dep::rcgen::Issuer;
-use rama_tls_rustls::dep::rcgen::KeyPair;
-use rama_tls_rustls::dep::rcgen::KeyUsagePurpose;
-use rama_tls_rustls::dep::rcgen::PKCS_ECDSA_P256_SHA256;
-use rama_tls_rustls::dep::rcgen::SanType;
-use rama_tls_rustls::dep::rustls;
-use rama_tls_rustls::server::TlsAcceptorData;
+use rama_crypto::dep::rcgen::BasicConstraints;
+use rama_crypto::dep::rcgen::CertificateParams;
+use rama_crypto::dep::rcgen::DistinguishedName;
+use rama_crypto::dep::rcgen::DnType;
+use rama_crypto::dep::rcgen::ExtendedKeyUsagePurpose;
+use rama_crypto::dep::rcgen::IsCa;
+use rama_crypto::dep::rcgen::Issuer;
+use rama_crypto::dep::rcgen::KeyPair;
+use rama_crypto::dep::rcgen::KeyUsagePurpose;
+use rama_crypto::dep::rcgen::PKCS_ECDSA_P256_SHA256;
+use rama_crypto::dep::rcgen::SanType;
+use rama_crypto::pki_types::CertificateDer;
+use rama_crypto::pki_types::PrivateKeyDer;
+use rama_crypto::pki_types::pem::PemObject;
+use rama_tls::server::ServerAuthData;
+use rama_tls::server::TlsServerConfig;
 use sha2::Digest as _;
 use sha2::Sha256;
 use std::collections::HashMap;
@@ -48,23 +47,15 @@ impl ManagedMitmCa {
         Ok(Self { issuer })
     }
 
-    pub(super) fn tls_acceptor_data_for_host(&self, host: &str) -> Result<TlsAcceptorData> {
+    pub(super) fn tls_server_config_for_host(&self, host: &str) -> Result<TlsServerConfig> {
         let (cert_pem, key_pem) = issue_host_certificate_pem(host, &self.issuer)?;
         let cert = CertificateDer::from_pem_slice(cert_pem.as_bytes())
             .context("failed to parse host cert PEM")?;
         let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes())
             .context("failed to parse host key PEM")?;
-        let mut server_config =
-            rustls::ServerConfig::builder_with_protocol_versions(rustls::ALL_VERSIONS)
-                .with_no_client_auth()
-                .with_single_cert(vec![cert], key)
-                .context("failed to build rustls server config")?;
-        server_config.alpn_protocols = vec![
-            ApplicationProtocol::HTTP_2.as_bytes().to_vec(),
-            ApplicationProtocol::HTTP_11.as_bytes().to_vec(),
-        ];
-
-        Ok(TlsAcceptorData::from(server_config))
+        Ok(TlsServerConfig::new()
+            .with_single_cert(ServerAuthData::new(vec![cert], key))
+            .with_alpn_http_auto())
     }
 }
 
@@ -218,10 +209,9 @@ fn persist_managed_ca_trust_bundle(
         .ok_or_else(|| anyhow!("managed MITM CA cert path is missing a parent"))?;
     fs::create_dir_all(proxy_dir)
         .with_context(|| format!("failed to create {}", proxy_dir.display()))?;
-    let hash = Sha256::digest(trust_bundle.as_bytes());
-    let trust_bundle_path = proxy_dir.join(format!(
-        "{MANAGED_MITM_CA_TRUST_BUNDLE_PREFIX}-{hash:x}.pem"
-    ));
+    let hash = hex::encode(Sha256::digest(trust_bundle.as_bytes()));
+    let trust_bundle_path =
+        proxy_dir.join(format!("{MANAGED_MITM_CA_TRUST_BUNDLE_PREFIX}-{hash}.pem"));
     write_atomic_create_new_or_reuse(&trust_bundle_path, trust_bundle.as_bytes(), 0o644)
         .with_context(|| {
             format!(
@@ -467,12 +457,66 @@ fn open_create_new_with_mode(path: &Path, _mode: u32) -> Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rustls_provider::ensure_rustls_crypto_provider;
+    use rama_core::Layer;
+    use rama_core::Service;
+    use rama_core::ServiceInput;
+    use rama_core::service::service_fn;
+    use rama_crypto::pki_types::ServerName;
+    use rama_tls_rustls::dep::tokio_rustls::TlsConnector;
+    use rama_tls_rustls::server::TlsAcceptorLayer;
+    use rama_tls_rustls::server::TlsStream;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::io::AsyncReadExt;
+    use tokio::io::AsyncWriteExt;
+    use tokio::time::timeout;
 
     #[cfg(unix)]
     use pretty_assertions::assert_eq;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn managed_leaf_certificate_negotiates_http2() {
+        ensure_rustls_crypto_provider();
+        let (ca_cert, ca_key) = generate_ca().unwrap();
+        let ca = ManagedMitmCa {
+            issuer: Issuer::from_ca_cert_pem(&ca_cert, KeyPair::from_pem(&ca_key).unwrap())
+                .unwrap(),
+        };
+        let config = ca.tls_server_config_for_host("localhost").unwrap();
+        let acceptor = TlsAcceptorLayer::new(config).into_layer(service_fn(
+            async |mut stream: TlsStream<_>| stream.write_all(b"ok").await,
+        ));
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_slice(ca_cert.as_bytes()).unwrap())
+            .unwrap();
+        let mut client = rustls::ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        client.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let connector = TlsConnector::from(Arc::new(client));
+        let (server, client) = tokio::io::duplex(4096);
+
+        let (server, ()) = timeout(Duration::from_secs(5), async {
+            tokio::join!(acceptor.serve(ServiceInput::new(server)), async {
+                let mut stream = connector
+                    .connect(ServerName::try_from("localhost").unwrap(), client)
+                    .await
+                    .unwrap();
+                assert_eq!(stream.get_ref().1.alpn_protocol(), Some(b"h2".as_slice()));
+                let mut data = [0; 2];
+                stream.read_exact(&mut data).await.unwrap();
+                assert_eq!(&data, b"ok");
+            })
+        })
+        .await
+        .expect("TLS handshake should finish before timeout");
+        server.unwrap();
+    }
 
     #[test]
     fn current_generated_trust_bundle_path_rejects_stale_bundle() {

@@ -74,7 +74,7 @@ struct ResponseBody { operator_approval_response: Response }
 #[serde(deny_unknown_fields)]
 struct Consumption { response_artifact: ArtifactRef, decision: Decision }
 
-fn hash(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
+fn hash(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
 pub(crate) fn digest_id(id: &str) -> Result<&str, String> { id.strip_prefix("sha256:").filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))).ok_or("Upload request must carry an exact SHA256 identity".into()) }
 fn native_id(id: &str) -> Result<(), String> { if id.len() != 32 || !id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) { return Err("File chooser requires an exact native identity".into()); } Ok(()) }
 fn validate_filename(value: &str) -> Result<(), String> { if value.is_empty() || value.len() > 255 || matches!(value,"."|"..") || (value.contains('\0') || value.contains('/') || value.contains('\\')) { return Err("Upload filename must be one bounded basename".into()); } Ok(()) }

@@ -2,12 +2,16 @@ use crate::policy::is_non_public_ip;
 use crate::state::NetworkProxyState;
 use rama_core::Service;
 use rama_core::error::BoxError;
-use rama_core::error::ErrorExt as _;
-use rama_core::error::OpaqueError;
-use rama_core::extensions::ExtensionsMut;
-use rama_net::address::ProxyAddress;
+use rama_core::error::BoxErrorExt as _;
+use rama_core::error::ErrorContext as _;
+use rama_dns::client::DnsConnector;
+use rama_net::ConnectorTargetInputExt;
+use rama_net::TransportProtocolInputExt;
+use rama_net::client::ConnectionError;
+use rama_net::client::ConnectionErrorKind;
+use rama_net::client::ConnectorTarget;
 use rama_net::client::EstablishedClientConnection;
-use rama_net::transport::TryRefIntoTransportContext;
+use rama_net::client::ProxyRoute;
 use rama_tcp::TcpStream;
 use rama_tcp::client::TcpStreamConnector;
 use rama_tcp::client::service::TcpConnector;
@@ -38,23 +42,35 @@ impl TargetCheckedTcpConnector {
 
 impl<Input> Service<Input> for TargetCheckedTcpConnector
 where
-    Input: TryRefIntoTransportContext + Send + ExtensionsMut + 'static,
-    Input::Error: Into<BoxError> + Send + Sync + 'static,
+    Input: ConnectorTargetInputExt + TransportProtocolInputExt + Send + 'static,
 {
     type Output = EstablishedClientConnection<TcpStream, Input>;
-    type Error = BoxError;
+    type Error = ConnectionError;
 
     async fn serve(&self, input: Input) -> Result<Self::Output, Self::Error> {
-        if input.extensions().get::<ProxyAddress>().is_some() {
-            return TcpConnector::new().serve(input).await;
+        let extensions = input.extensions();
+        if let Some(ProxyRoute::Proxy(proxy)) = extensions.get_ref::<ProxyRoute>() {
+            if !extensions
+                .get_ref::<ConnectorTarget>()
+                .is_some_and(|target| target.0 == proxy.address)
+            {
+                return Err(ConnectionError::local(
+                    BoxError::from_static_str(
+                        "TCP connector target does not match the selected proxy",
+                    ),
+                    ConnectionErrorKind::InvalidInput,
+                ));
+            }
+            return DnsConnector::new(TcpConnector::new()).serve(input).await;
         }
 
-        TcpConnector::new()
-            .with_connector(TargetCheckedStreamConnector {
+        DnsConnector::new(
+            TcpConnector::new().with_connector(TargetCheckedStreamConnector {
                 policy: self.policy.clone(),
-            })
-            .serve(input)
-            .await
+            }),
+        )
+        .serve(input)
+        .await
     }
 }
 
@@ -94,12 +110,10 @@ impl TargetPolicy {
             Self::Config {
                 allow_local_binding,
             } => Ok(*allow_local_binding),
-            Self::State(state) => state.allow_local_binding().await.map_err(|err| {
-                let err: BoxError = err.into();
-                OpaqueError::from_boxed(err)
-                    .context("read network proxy config")
-                    .into_boxed()
-            }),
+            Self::State(state) => state
+                .allow_local_binding()
+                .await
+                .context("read network proxy config"),
         }
     }
 }
@@ -109,7 +123,7 @@ mod tests {
     use super::*;
     use crate::config::NetworkProxySettings;
     use crate::state::network_proxy_state_for_policy;
-    use rama_net::address::HostWithPort;
+    use rama_net::client::ConnectRequest;
     use std::net::Ipv4Addr;
     use tokio::net::TcpListener;
 
@@ -123,8 +137,7 @@ mod tests {
             NetworkProxySettings::default(),
         )));
 
-        let request: rama_tcp::client::Request =
-            rama_tcp::client::Request::new(HostWithPort::from(target));
+        let request = ConnectRequest::new(target.into());
         let err = Service::serve(&connector, request)
             .await
             .expect_err("local target should be rejected");
@@ -148,8 +161,7 @@ mod tests {
             },
         )));
 
-        let request: rama_tcp::client::Request =
-            rama_tcp::client::Request::new(HostWithPort::from(target));
+        let request = ConnectRequest::new(target.into());
         let result = Service::serve(&connector, request).await;
 
         assert!(result.is_ok(), "local target should be allowed: {result:?}");

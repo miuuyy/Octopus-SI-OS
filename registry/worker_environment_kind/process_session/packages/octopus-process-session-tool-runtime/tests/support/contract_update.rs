@@ -75,7 +75,7 @@ fn contract_update_requires_exact_no_reinvoke_evidence_for_the_whole_grant() {
     assert_eq!(std::fs::read(&journal_path).unwrap(), before);
     assert!(proof.preimages.contains(&(cursor_path.clone(), None)));
     use sha2::Digest;
-    assert!(proof.preimages.contains(&(movements.clone(), Some(format!("{:x}", sha2::Sha256::digest(std::fs::read(&movements).unwrap()))))));
+    assert!(proof.preimages.contains(&(movements.clone(), Some(hex::encode(sha2::Sha256::digest(std::fs::read(&movements).unwrap()))))));
     let mut stopped = result.clone();
     stopped.to = Endpoint::Interface(InterfaceId::new("world_provider_contract"));
     stopped.from = Endpoint::Interface(InterfaceId::new("world_control_contract"));

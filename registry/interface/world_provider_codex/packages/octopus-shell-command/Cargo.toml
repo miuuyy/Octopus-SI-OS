@@ -9,10 +9,10 @@ rust-version = "1.85"
 doctest = false
 
 [dependencies]
-base64 = "0.22.1"
+base64 = "0.23.1"
 libc = "0.2.182"
 shlex = "1.3.0"
-tree-sitter = "0.25.10"
+tree-sitter = "0.27.2"
 tree-sitter-bash = "0.25"
 which = "8"
 

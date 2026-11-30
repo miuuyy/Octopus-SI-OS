@@ -184,7 +184,7 @@ pub fn compute_keyring_account(octopus_home: &std::path::Path) -> String {
     let mut hasher = Sha256::new();
     hasher.update(canonical.as_bytes());
     let digest = hasher.finalize();
-    let hex = format!("{digest:x}");
+    let hex = hex::encode(digest);
     let short = hex.get(..16).unwrap_or(hex.as_str());
     format!("secrets|{short}")
 }
