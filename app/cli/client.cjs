@@ -91,15 +91,15 @@ function createClient(environment, dependencies = {}) {
   }
 
   async function requireReady() {
-    const runtime = await environment.status();
-    if (!(runtime.ready || runtime.runtimeReady)) {
+    const runtime = await environment.status({ runtimeOnly: true });
+    if (!runtime.runtimeReady) {
       throw Object.assign(new Error("Octopus is not running. Start it with 'octopus up' or open the interactive client."), { code: "runtime_stopped" });
     }
   }
 
-  async function catalogue() {
+  async function catalogue(providerId) {
     const { providers } = await read("projection.operator.providers.list");
-    return metadata.catalog(providers);
+    return metadata.catalog(providerId === undefined ? providers : providers.filter((provider) => provider.id === providerId));
   }
 
   async function contextData() {
@@ -200,7 +200,7 @@ function createClient(environment, dependencies = {}) {
     const model = input.model ?? current?.model ?? agent.providerModel;
     const effort = input.effort ?? current?.effort ?? agent.reasoningEffort;
     const serviceTier = input.serviceTier ?? current?.serviceTier ?? agent?.serviceTier;
-    const providers = await catalogue();
+    const providers = await catalogue(providerId);
     const provider = providers.find((row) => row.id === providerId);
     const admittedProvider = current ? provider : provider && worker?.providerInterfaceIds.includes(providerId)
       ? shared.providerForExecutionContext(provider, worker) : null;

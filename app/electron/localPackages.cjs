@@ -859,17 +859,18 @@ async function loadLocalPackageLibrary(roots) {
   const packages = [...explicit, ...synthesizedApplications, ...synthesizedDrivers]
     .sort((left, right) => left.manifest.id.localeCompare(right.manifest.id));
   validatePackageOwnership(packages);
-  for (const entry of packages) entry.manifest = await withApplicationConfiguration(roots.sourceRegistryRoot, entry.manifest);
+  await boundedEach(packages, async (entry) => {
+    entry.manifest = await withApplicationConfiguration(roots.sourceRegistryRoot, entry.manifest);
+  });
   const packs = await readApplicationPacks(roots.libraryRoot, packages, errors);
   return { packages, packs, errors };
 }
 
 async function readExplicitPackageManifests(libraryRoot, errors) {
   const root = path.join(libraryRoot, "packages");
-  const entries = await readOptionalDirectory(root);
-  const manifests = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+  const entries = (await readOptionalDirectory(root)).filter((entry) => entry.isFile() && entry.name.endsWith(".json"));
+  const results = new Array(entries.length);
+  await boundedEach(entries, async (entry, index) => {
     const file = path.join(root, entry.name);
     try {
       const document = await readJsonDocument(file, `local package manifest ${entry.name}`);
@@ -877,22 +878,28 @@ async function readExplicitPackageManifests(libraryRoot, errors) {
       if (`${manifest.id}.json` !== entry.name) {
         throw new Error(`local package manifest file name disagrees with id '${manifest.id}': ${file}`);
       }
-      manifests.push({ manifest, manifestDigest: document.digest, definitionDigest: document.digest, file, source: "explicit" });
+      results[index] = { manifest, manifestDigest: document.digest, definitionDigest: document.digest, file, source: "explicit" };
     } catch (error) {
-      errors.push(errorMessage(error));
+      results[index] = { error: errorMessage(error) };
     }
+  });
+  const manifests = [];
+  for (const result of results) {
+    if ("error" in result) errors.push(result.error);
+    else manifests.push(result);
   }
   return manifests;
 }
 
 async function withApplicationConfiguration(sourceRegistryRoot, manifest) {
-  const configured = structuredClone(manifest);
+  let configured = null;
   for (const member of manifest.members.filter((member) => member.registry_kind === "interface")) {
     const file = path.join(memberPath(sourceRegistryRoot, member), "application.json");
     if (!await pathExists(file)) continue;
     const document = await readJsonDocument(file, `package Application setup '${member.owner}'`);
     const application = parseApplicationManifest(document.value, member.owner, file);
     for (const field of application.setup.fields) {
+      configured ??= structuredClone(manifest);
       const target = configured.members.find((candidate) => candidate.registry_kind === "interface" && candidate.owner === field.interface);
       if (!target) throw new Error(`Application setup '${member.owner}' has no package member '${field.interface}'`);
       target.configuration ??= [];
@@ -901,7 +908,7 @@ async function withApplicationConfiguration(sourceRegistryRoot, manifest) {
       configuration.fields.push({ pointer: field.pointer, schema: { type: "string" } });
     }
   }
-  return parsePackageManifest(configured, `configuration:${manifest.id}`);
+  return configured ? parsePackageManifest(configured, `configuration:${manifest.id}`) : manifest;
 }
 
 async function synthesizeApplicationPackages(sourceRegistryRoot, claimedOwners, errors) {
@@ -909,7 +916,7 @@ async function synthesizeApplicationPackages(sourceRegistryRoot, claimedOwners, 
   const entries = await readOptionalDirectory(root);
   const packages = [];
   for (const entry of entries) {
-    if (!entry.isDirectory() || !SAFE_ID.test(entry.name)) continue;
+    if (!entry.isDirectory() || !SAFE_ID.test(entry.name) || claimedOwners.has(`interface/${entry.name}`)) continue;
     const file = path.join(root, entry.name, "application.json");
     if (!await pathExists(file)) continue;
     try {

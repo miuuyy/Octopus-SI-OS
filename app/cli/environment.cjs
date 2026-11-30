@@ -186,7 +186,7 @@ async function status(environment, options = {}, currentProjection) {
     interfaceFailures: observed.interfaceFailures,
     reason: observed.error ?? (observed.ready ? "Home setup has not been verified." : "Octopus runtime is not ready."),
   };
-  if (!observed.ready) return result;
+  if (!observed.ready || options.runtimeOnly === true) return result;
   let interfaceId = options.interfaceId;
   if (interfaceId === undefined) {
     const store = currentProjection ? currentProjection() : projectionStore(environment);
