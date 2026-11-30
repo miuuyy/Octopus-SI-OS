@@ -7,6 +7,7 @@
 }
 
 .workspace-pane-launcher {
+  --launcher-text-size: 0.8125rem;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -22,9 +23,9 @@
   width: 100%;
   max-width: 36rem;
   flex-direction: column;
-  gap: 24px;
+  gap: 32px;
   margin-inline: auto;
-  padding-block: clamp(24px, 22cqh, 160px) 32px;
+  padding-block: clamp(24px, 25cqh, 192px) 32px;
   animation: workspace-pane-launcher-enter 180ms var(--oc-motion-ease-emphasized) both;
 }
 
@@ -35,13 +36,17 @@
 
 .workspace-pane-launcher-address {
   display: flex;
-  min-height: 44px;
+  min-height: 3rem;
   align-items: center;
   gap: 8px;
-  padding: 4px 6px 4px 12px;
+  padding-inline: 15px 10px;
   border: .5px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-background-primary-soft-alpha);
+  border-radius: var(--radius-full);
+  background: light-dark(
+    color-mix(in srgb, var(--color-surface), var(--color-text) 7%),
+    color-mix(in srgb, var(--color-surface), var(--color-text) 13%)
+  );
+  box-shadow: var(--shadow-md);
   color: var(--color-text-secondary);
 }
 
@@ -49,7 +54,12 @@
   border-color: var(--color-ring);
 }
 
-.workspace-pane-launcher-address > svg { flex: none; }
+.workspace-pane-launcher-address > svg,
+.workspace-pane-shortcut-card > svg {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+}
 
 .workspace-pane-launcher-address input {
   min-width: 0;
@@ -60,7 +70,8 @@
   background: transparent;
   color: var(--color-text);
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--launcher-text-size);
+  line-height: 18px;
   user-select: text;
 }
 
@@ -71,7 +82,7 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .workspace-pane-launcher-heading,
@@ -86,8 +97,9 @@
 .workspace-pane-launcher-heading > h2 {
   margin: 0;
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--launcher-text-size);
   font-weight: 500;
+  line-height: 20px;
 }
 
 .workspace-pane-launcher-go > svg { transform: rotate(180deg); }
@@ -101,10 +113,6 @@
   list-style: none;
 }
 
-@container pane-launcher (min-width: 34rem) {
-  .workspace-pane-shortcut-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-
 @container pane-launcher (max-width: 16rem) {
   .workspace-pane-launcher { padding-inline: 12px; }
   .workspace-pane-shortcut-grid { grid-template-columns: minmax(0, 1fr); }
@@ -116,26 +124,26 @@
   display: flex;
   width: 100%;
   min-width: 0;
-  min-height: 88px;
+  min-height: 5.5rem;
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
   gap: 12px;
-  padding: 12px 14px;
-  border: .5px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-background-primary-soft-alpha);
+  padding: 12px 16px;
+  border: 0;
+  border-radius: var(--radius-2xl);
+  background: var(--color-background-secondary-soft);
   color: var(--color-text);
   cursor: var(--cursor-interaction);
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--launcher-text-size);
+  line-height: 20px;
   text-align: start;
-  transition: background-color var(--oc-motion-fast), border-color var(--oc-motion-fast);
+  transition: background-color var(--oc-motion-fast);
 }
 
-.workspace-pane-shortcut-card > svg { color: var(--color-text-secondary); }
 .workspace-pane-shortcut-card > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workspace-pane-shortcut-card:hover { background: var(--color-background-primary-ghost-hover); }
+.workspace-pane-shortcut-card:hover { background: var(--color-background-secondary-soft-hover); }
 
 .workspace-pane-shortcut-card:focus-visible {
   outline: 2px solid var(--color-ring);
@@ -145,8 +153,8 @@
 .workspace-pane-shortcut-sortable { position: relative; }
 .workspace-pane-shortcut-sortable.is-dragging { z-index: 1; }
 .workspace-pane-shortcut-sortable.is-dragging .workspace-pane-shortcut-card {
-  border-color: var(--color-ring);
-  background: var(--color-surface);
+  background: var(--color-background-secondary-soft-hover);
+  box-shadow: inset 0 0 0 1px var(--color-ring);
 }
 
 .workspace-pane-shortcut-checkbox {
@@ -168,13 +176,19 @@
 
 .workspace-pane-shortcut-handle {
   position: absolute;
-  inset-block-start: 6px;
-  inset-inline-end: 6px;
+  inset-block-start: 14px;
+  inset-inline-end: 10px;
   touch-action: none;
   cursor: grab;
 }
 
 .workspace-pane-shortcut-handle:active { cursor: grabbing; }
+
+@container pane-launcher (min-width: 28rem) {
+  .workspace-pane-shortcut-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .workspace-pane-shortcut-card { padding-inline: clamp(16px, 4cqw, 24px); }
+  .workspace-pane-shortcut-handle { inset-inline-end: 18px; }
+}
 
 .workspace-pane-launcher-empty,
 .workspace-pane-launcher-error {

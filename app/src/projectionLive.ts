@@ -3,6 +3,7 @@ import type { OctopusProjectionChange } from "./electron";
 
 let generation = 0;
 let structureGeneration = 0;
+let configurationGeneration = 0;
 let registryGeneration = 0;
 const initialProjectionChange: OctopusProjectionChange = { generation: 0, kind: "structure" };
 let projectionChange = initialProjectionChange;
@@ -23,6 +24,7 @@ function bump(next: unknown): void {
     kind: row.kind === "ledger" ? "ledger" : row.kind === "runs" ? "runs" : row.kind === "files" ? "files" : "structure",
   };
   if (projectionChange.kind !== "ledger") structureGeneration = generation;
+  if (projectionChange.kind === "structure" || projectionChange.kind === "files") configurationGeneration = generation;
   if (projectionChange.kind === "structure") registryGeneration = generation;
   for (const listener of [...listeners]) listener();
 }
@@ -79,6 +81,10 @@ export function currentProjectionRegistryGeneration(): number {
   return registryGeneration;
 }
 
+function currentProjectionConfigurationGeneration(): number {
+  return configurationGeneration;
+}
+
 export function currentProjectionChange(): OctopusProjectionChange {
   return projectionChange;
 }
@@ -105,6 +111,10 @@ export function useProjectionRegistryGeneration(): number {
     currentProjectionRegistryGeneration,
     () => 0,
   );
+}
+
+export function useProjectionConfigurationGeneration(): number {
+  return useSyncExternalStore(subscribeProjectionChanges, currentProjectionConfigurationGeneration, () => 0);
 }
 
 export function useProjectionChange(): OctopusProjectionChange {

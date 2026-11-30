@@ -137,11 +137,15 @@ test("unchanged project discovery preserves an in-flight capability read during 
       return {};
     },
   };
-  function Harness() {
-    projects = useOctopusOsProjects("live", "/catalog-discovery");
-    catalog = useChatCapabilityCatalog("live", true, true, "/catalog-discovery");
+  function Harness({ home = "/catalog-discovery" }) {
+    projects = useOctopusOsProjects("live", home);
+    catalog = useChatCapabilityCatalog("live", true, true, home);
     return null;
   }
+  const snapshot = (runId) => ({
+    contexts: [{ ee_id: "project", workers: [{ id: "worker" }] }],
+    application_catalog: [{ id: "mail", category: "connector", partially_connected_run_ids: [runId] }],
+  });
   root.render(React.createElement(Harness));
   await until(() => projects?.status === "ready" && contextReads.length > 0 && changed,
     () => `project discovery never completed: ${projects?.error}; ${scopeReads} scope reads, ${contextReads.length} context reads`);
@@ -155,17 +159,35 @@ test("unchanged project discovery preserves an in-flight capability read during 
   }
   assert.equal(contextReads.length, pendingCount, "unchanged project presentations repeatedly cancelled capability loading");
   assert.deepEqual(projects.projects[0].chatRunIds, [`run-${scopeReads}`], "new tasks must still reach the project list");
-  contextReads.at(-1)({ contexts: [{ ee_id: "project", workers: [{ id: "worker" }] }] });
-  await until(() => catalog.executionContextsLoaded, "run activity discarded the completed capability snapshot");
+  contextReads.at(-1)(snapshot("before-runs"));
+  await until(() => catalog.executionContextsLoaded && contextReads.length === pendingCount + 1,
+    "run activity discarded the completed snapshot or failed to coalesce pending reads");
   assert.equal(catalog.executionContexts[0].displayName, "Project");
+  assert.equal(catalog.applicationCatalogReady, false, "the old application snapshot is not ready for edits");
+  contextReads.at(-1)(snapshot("after-runs"));
+  await until(() => catalog.applicationCatalogReady, "the app catalog did not catch up to the latest run change");
+  assert.deepEqual(catalog.applicationCatalog[0].partialRunIds, ["after-runs"]);
   projectName = "Renamed project";
   const beforeRename = contextReads.length;
   changed({ generation: 205, kind: "runs" });
   await until(() => projects.projects[0]?.name === projectName && contextReads.length > beforeRename,
     "a changed project presentation did not invalidate capabilities");
   await settle(1);
-  contextReads.at(-1)({ contexts: [{ ee_id: "project", workers: [{ id: "worker" }] }] });
+  contextReads.at(-1)(snapshot("after-rename"));
   await until(() => catalog.executionContexts[0]?.displayName === projectName, "the real project rename was not shown");
+
+  const beforeRunChange = contextReads.length;
+  changed({ generation: 206, kind: "runs" });
+  await until(() => contextReads.length === beforeRunChange + 1, "the first Home did not start its refresh");
+  const previousHomeRead = contextReads.at(-1);
+  root.render(React.createElement(Harness, { home: "/another-catalog" }));
+  await until(() => contextReads.length === beforeRunChange + 2, "the new Home did not start its own read");
+  previousHomeRead(snapshot("stale-home"));
+  await settle(1);
+  assert.deepEqual([catalog.executionContextsLoaded, catalog.applicationCatalogReady, catalog.applicationCatalog], [false, false, []]);
+  contextReads.at(-1)(snapshot("new-home"));
+  await until(() => catalog.applicationCatalogReady, "the new Home catalog never loaded");
+  assert.deepEqual(catalog.applicationCatalog[0].partialRunIds, ["new-home"]);
   root.render(null); await settle(1);
 });
 

@@ -92,12 +92,17 @@ async function main() {
   assert.equal(latestGate.canQueue, true); await settle(usageReads[1], new Map([[provider.id, { movementSeq: 20 }]]));
   await telemetry(1); await settle(usageReads[2], new Map([[provider.id, { movementSeq: 21 }]]));
   await notify("runs", 10); assert.equal(contextReads.length, 2); assert.equal(newTaskGate().canSubmit, true);
-  await notify("files", 11); await settle(contextReads[1], [{ eeId: "obsolete" }]); assert.deepEqual(current.executionContexts, []);
-  await settle(contextReads[2], []); await notify("ledger", 12); assert.equal(contextReads.length, 3);
+  await React.act(async () => {
+    projectionChanged({ kind: "files", generation: 11 });
+    projectionChanged({ kind: "ledger", generation: 12 });
+  });
+  assert.equal(contextReads.length, 3);
+  await settle(contextReads[1], [{ eeId: "obsolete" }]); assert.deepEqual(current.executionContexts, []);
+  await settle(contextReads[2], []); await notify("ledger", 13); assert.equal(contextReads.length, 3);
   assert.equal(live.currentProjectionStructureGeneration(), 11); assert.equal(live.currentProjectionRegistryGeneration(), 0);
-  await notify("runs", 13); assert.equal(newTaskGate().canSubmit, true);
+  await notify("runs", 14); assert.equal(newTaskGate().canSubmit, true);
   await settle(contextReads.at(-1), new Error("Contexts unavailable"), true); assert.equal(newTaskGate().canSubmit, false); assert.match(newTaskGate().submitBlockReason, /Contexts unavailable/);
-  await notify("runs", 14); await settle(contextReads.at(-1), []); assert.equal(newTaskGate().canSubmit, true);
+  await notify("runs", 15); await settle(contextReads.at(-1), []); assert.equal(newTaskGate().canSubmit, true);
   assert.equal(catalogReads.length, 1); assert.ok(traces.slice(beforeUsage).every((row) => row.canSubmit && row.canQueue));
   assert.equal(current.providerInterfaces[0].models, provider.models); assert.equal(current.providerInterfaces[0].rateLimits.movementSeq, 21);
   replyOpen = false; await render(); await telemetry(0); home = "fixture-b"; await render();
@@ -106,7 +111,7 @@ async function main() {
   await settle(catalogReads[1], { providers: [provider] }); await settle(usageReads[4], new Map()); assert.equal(latestGate.canSubmit, true);
   await React.act(async () => { first = current.refreshProviderInterfaces(); second = current.refreshProviderInterfaces(); });
   assert.equal(first, second); assert.equal(catalogReads.length, 3); assert.equal(latestGate.canSubmit, false);
-  await notify("structure", 15); assert.equal(catalogReads.length, 4); assert.equal(live.currentProjectionRegistryGeneration(), 15);
+  await notify("structure", 16); assert.equal(catalogReads.length, 4); assert.equal(live.currentProjectionRegistryGeneration(), 16);
   assert.equal(current.executionContextsLoaded, false); await settle(contextReads.at(-1), []);
   await settle(catalogReads[2], { providers: [{ ...provider, models: [] }] }); assert.equal(current.providerInterfacesRefreshing, true);
   assert.equal(current.providerInterfaces[0].models, provider.models);

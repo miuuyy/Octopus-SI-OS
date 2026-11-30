@@ -14,7 +14,7 @@ import {
   readProjection,
   readProviderInterfaceRateLimits,
 } from "../../projectionClient";
-import { useProjectionRegistryGeneration, useProjectionStructureGeneration } from "../../projectionLive";
+import { useProjectionConfigurationGeneration, useProjectionRegistryGeneration, useProjectionStructureGeneration } from "../../projectionLive";
 import { formatRuntimeError } from "../../runtimeClient";
 import { readClientChatProjects, subscribeClientChatProjects } from "../../shell/clientWorkspaces";
 import { toolPresentationsFromProjection } from "./chatActivityProjection";
@@ -35,7 +35,12 @@ export function useChatCapabilityCatalog(
   const providerUsageReadRef = useRef<ProviderRead | null>(null);
   const capabilityCatalogScopeRef = useRef("");
   const [projectPresentationGeneration, setProjectPresentationGeneration] = useState(0);
-  const [capabilityRead, setCapabilityRead] = useState<{ catalog: ChatCapabilityCatalog; key: string; providerKey: string } | null>(null);
+  const [capabilityRead, setCapabilityRead] = useState<{
+    catalog: ChatCapabilityCatalog;
+    key: string;
+    providerKey: string;
+    structureGeneration: number;
+  } | null>(null);
   const [roomRead, setRoomRead] = useState<{ scope: string; rooms: ChatWorkerEnvironmentRoom[]; error: string } | null>(null);
   const [toolPresentations, setToolPresentations] = useState<ChatToolPresentationIndex>({});
   const [executionContextError, setExecutionContextError] = useState("");
@@ -46,12 +51,13 @@ export function useChatCapabilityCatalog(
   const [providerInterfaceError, setProviderInterfaceError] = useState("");
   const [providerUsageError, setProviderUsageError] = useState("");
   const projectionStructureGeneration = useProjectionStructureGeneration();
+  const projectionConfigurationGeneration = useProjectionConfigurationGeneration();
   const projectionRegistryGeneration = useProjectionRegistryGeneration();
   const scope = JSON.stringify([accessProfile, enabled, runtimeReady, runtimeHome]);
   const roomScope = JSON.stringify([scope, taskRunId]);
   const selectedRooms = taskRunId && roomRead?.scope === roomScope ? roomRead : null;
   const providerReadKey = JSON.stringify([scope, projectionRegistryGeneration]);
-  const capabilityReadKey = JSON.stringify([providerReadKey, projectPresentationGeneration, projectionStructureGeneration]);
+  const capabilityReadKey = JSON.stringify([providerReadKey, projectPresentationGeneration, projectionConfigurationGeneration]);
   const capabilityContextRef = useRef(capabilityReadKey);
   useLayoutEffect(() => { capabilityContextRef.current = capabilityReadKey; }, [capabilityReadKey]);
   const capabilityReads = useMemo(() => createLatestProjectionRead<ChatCapabilityCatalog>(), [capabilityReadKey]);
@@ -181,7 +187,7 @@ export function useChatCapabilityCatalog(
     void capabilityReads.request(() => loadChatCapabilityCatalog(projectDisplayNames, projectColors, projectIcons))
       .then((catalog) => {
         if (!catalog || capabilityContextRef.current !== capabilityReadKey) return;
-        setCapabilityRead({ catalog, key: capabilityReadKey, providerKey: providerReadKey });
+        setCapabilityRead({ catalog, key: capabilityReadKey, providerKey: providerReadKey, structureGeneration: projectionStructureGeneration });
         setExecutionContextError("");
       })
       .catch((failure) => {
@@ -189,7 +195,7 @@ export function useChatCapabilityCatalog(
           setExecutionContextError(formatProjectionError(failure));
         }
       });
-  }, [accessProfile, enabled, providerReadKey, scope, capabilityReads, capabilityReadKey]);
+  }, [accessProfile, enabled, providerReadKey, scope, capabilityReads, capabilityReadKey, projectionStructureGeneration]);
 
   useEffect(() => {
     if (!enabled || !taskRunId || !hasProjectionBridge()) return;
@@ -228,7 +234,8 @@ export function useChatCapabilityCatalog(
     executionContexts: scopedRead?.catalog.executionContexts ?? [],
     executionContextsLoaded: scopedRead?.providerKey === providerReadKey && !executionContextError,
     applicationCatalog: scopedRead?.catalog.applications ?? [],
-    applicationCatalogReady: scopedRead?.key === capabilityReadKey && !executionContextError,
+    applicationCatalogReady: scopedRead?.key === capabilityReadKey
+      && scopedRead.structureGeneration === projectionStructureGeneration && !executionContextError,
     providerInterfaceError: providerReadScopeRef.current === scope ? providerInterfaceError : "",
     providerInterfaces: providerReadScopeRef.current === scope ? providerInterfaces : [],
     providerInterfacesLoaded: providerReadScopeRef.current === scope && providerInterfacesLoaded,
