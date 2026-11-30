@@ -226,7 +226,7 @@ export function OcDropdown({ open, onOpenChange, anchorRef, align = "start", sid
     const update = () => {
       const bounds = anchor.getBoundingClientRect();
       const offset = sideOffset ?? (5 - (window.octopusTransport?.windowZoomFactor?.() ?? 1));
-      const next = dropdownPlacement(bounds, content.getBoundingClientRect().width, content.scrollHeight, window.innerWidth, window.innerHeight, align, offset, alignOffset, side);
+      const next = dropdownPlacement(bounds, content.offsetWidth, content.scrollHeight, window.innerWidth, window.innerHeight, align, offset, alignOffset, side);
       const presetMax = CONTENT_WIDTH_MAX[contentWidth];
       if (presetMax !== undefined) next.maxWidth = Math.min(next.maxWidth, presetMax);
       setPlacement((current) => current && Object.keys(next).every((key) => current[key as keyof Placement] === next[key as keyof Placement]) ? current : next);
@@ -236,11 +236,15 @@ export function OcDropdown({ open, onOpenChange, anchorRef, align = "start", sid
     observer.observe(anchor);
     observer.observe(content);
     window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    const updateAfterScroll = (event: Event) => {
+      if (event.target instanceof Node && content.contains(event.target)) return;
+      update();
+    };
+    window.addEventListener("scroll", updateAfterScroll, true);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("scroll", updateAfterScroll, true);
     };
   }, [align, alignOffset, anchorRef, contentWidth, open, side, sideOffset]);
 

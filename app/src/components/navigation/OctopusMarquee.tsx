@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type HTMLAttributes } from "react";
 import { useShouldReduceMotion } from "../../appearance";
 import "./octopus-marquee.css";
 
@@ -29,15 +29,18 @@ export function OctopusMarquee({ children, className = "", animateOnGroupHover =
   const [geometry, setGeometry] = useState<MarqueeGeometry | null>(null);
   const reduceMotion = useShouldReduceMotion();
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const outer = viewport.current;
     const inner = content.current;
-    const scrolling = track.current;
-    if (!outer || !inner || !scrolling) return;
+    if (!outer || !inner) return;
+    let frame = 0;
+    let disposed = false;
     const measure = () => {
+      frame = 0;
+      if (disposed) return;
       const contentWidth = inner.getBoundingClientRect().width || inner.scrollWidth;
       const viewportWidth = outer.getBoundingClientRect().width || outer.clientWidth;
-      if (viewportWidth <= 0 || contentWidth <= viewportWidth) {
+      if (viewportWidth <= 0 || contentWidth <= viewportWidth + 0.5) {
         setGeometry(null);
         return;
       }
@@ -45,17 +48,27 @@ export function OctopusMarquee({ children, className = "", animateOnGroupHover =
       const font = Number.parseFloat(style.fontSize);
       const emSpeed = Number.parseFloat(style.getPropertyValue("--marquee-speed-em-per-second"));
       const speed = (Number.isFinite(font) && font > 0 ? font : 13) * (Number.isFinite(emSpeed) && emSpeed > 0 ? emSpeed : 2);
-      const scrollDistance = contentWidth - viewportWidth;
-      setGeometry((current) => current?.contentWidth === contentWidth && current.scrollDistance === scrollDistance && current.speed === speed
-        ? current
-        : { contentWidth, scrollDistance, speed });
+      const scrollDistance = Math.round((contentWidth - viewportWidth) * 2) / 2;
+      setGeometry((current) => (
+        current
+        && Math.abs(current.contentWidth - contentWidth) < 0.5
+        && Math.abs(current.scrollDistance - scrollDistance) < 0.5
+        && current.speed === speed
+      ) ? current : { contentWidth, scrollDistance, speed });
     };
-    const observer = new ResizeObserver(measure);
+    const scheduleMeasure = () => {
+      if (frame || disposed) return;
+      frame = window.requestAnimationFrame(measure);
+    };
+    const observer = new ResizeObserver(scheduleMeasure);
     observer.observe(outer);
-    observer.observe(scrolling);
     observer.observe(inner);
-    measure();
-    return () => observer.disconnect();
+    scheduleMeasure();
+    return () => {
+      disposed = true;
+      observer.disconnect();
+      if (frame) window.cancelAnimationFrame(frame);
+    };
   }, [children]);
 
   const motion = geometry && !reduceMotion ? marqueeMotion(geometry.scrollDistance, geometry.speed) : undefined;
