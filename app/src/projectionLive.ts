@@ -97,12 +97,8 @@ export function useProjectionGeneration(includeLedger = true, active = true): nu
   );
 }
 
-export function useProjectionStructureGeneration(): number {
-  return useSyncExternalStore(
-    subscribeProjectionChanges,
-    currentProjectionStructureGeneration,
-    () => 0,
-  );
+export function useProjectionStructureGeneration(active = true): number {
+  return useProjectionGeneration(false, active);
 }
 
 export function useProjectionRegistryGeneration(): number {

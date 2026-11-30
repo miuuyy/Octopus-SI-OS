@@ -37,7 +37,7 @@ import {
   readCurrentClientSetup,
   readProjection,
 } from "../projectionClient";
-import { useProjectionGeneration } from "../projectionLive";
+import { useProjectionStructureGeneration } from "../projectionLive";
 import {
   OcAnimatedActionSlot,
   OcButton,
@@ -198,7 +198,7 @@ export function ApplicationsView({
   searchFocusTick: number;
   taskTargets?: (applicationId: string) => ApplicationTaskTargets;
 }) {
-  const generation = useProjectionGeneration(false, active);
+  const generation = useProjectionStructureGeneration(active);
   const reducedMotion = useReducedMotion();
   const extensionRegistry = useClientExtensions(accessProfile);
   const extensionIncidents = useSyncExternalStore(
