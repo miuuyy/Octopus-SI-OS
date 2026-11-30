@@ -13,7 +13,7 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS as DndCss } from "@dnd-kit/utilities";
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import {
   useCallback,
   useEffect,
@@ -27,6 +27,7 @@ import {
   type PointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { useShouldReduceMotion } from "../../appearance";
 import { OcMenuItem, OcMenuSeparator, OcMenuSurface } from "../../design-system/components";
 import { useFloatingMenu } from "../../design-system/useFloatingMenu";
 import { Glyph, type GlyphName } from "../IconGlyphs";
@@ -64,6 +65,10 @@ export type PaneTabContextAction = {
   label: string;
 };
 
+export function paneTabControlId(panelId: string, tabId: string): string {
+  return `${panelId}-${encodeURIComponent(tabId)}`;
+}
+
 type Props<Tab extends PaneTabPresentation> = {
   activeTabId: string;
   ariaLabel: string;
@@ -74,11 +79,12 @@ type Props<Tab extends PaneTabPresentation> = {
   onCloseOtherTabs: (tabId: string) => void;
   onCloseTabsToRight: (tabId: string) => void;
   onContextAction?: (actionId: string, tab: Tab) => void;
-  onTabClose: (tabId: string) => void;
+  onTabClose: (tabId: string) => void | Promise<void>;
   onTabWindowPointerDown?: (tab: Tab, event: PointerEvent<HTMLElement>) => void;
   onTabPin?: (tabId: string) => void;
   onTabReorder: (activeTabId: string, overTabId: string) => void;
   onTabSelect: (tabId: string) => void;
+  panelId?: string;
   stretch?: boolean;
   tabs: Tab[];
 };
@@ -104,6 +110,7 @@ export function PaneTabStrip<Tab extends PaneTabPresentation>({
   onTabPin,
   onTabReorder,
   onTabSelect,
+  panelId,
   stretch = false,
   tabs,
 }: Props<Tab>) {
@@ -117,11 +124,11 @@ export function PaneTabStrip<Tab extends PaneTabPresentation>({
   const previousTabCount = useRef(tabs.length);
   const tabListRef = useRef<HTMLDivElement>(null);
   const tabMenuRef = useRef<HTMLDivElement>(null);
-  const reducedMotion = useReducedMotion();
+  const closeFocusRef = useRef<{ tabId: string; previous: Element | null } | null>(null);
+  const reducedMotion = useShouldReduceMotion();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   useEffect(() => { setOverlayHost(document.body); }, []);
-
 
   useLayoutEffect(() => {
     if (tabs.length > retainedTabCount) setRetainedTabCount(tabs.length);
@@ -144,12 +151,24 @@ export function PaneTabStrip<Tab extends PaneTabPresentation>({
   }, []);
 
   const closeTab = useCallback((tabId: string, restoreFocus = false) => {
-    if (restoreFocus) setLockedTabWidth(null);
-    onTabClose(tabId);
-    if (restoreFocus) window.requestAnimationFrame(() => {
-      tabListRef.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]:not(:disabled)')?.focus({ preventScroll: true });
-    });
+    if (restoreFocus) {
+      closeFocusRef.current = { tabId, previous: document.activeElement };
+      setLockedTabWidth(null);
+    }
+    void onTabClose(tabId);
   }, [onTabClose]);
+
+  useLayoutEffect(() => {
+    const request = closeFocusRef.current;
+    if (!request || tabs.some((tab) => tab.id === request.tabId)) return;
+    closeFocusRef.current = null;
+    const current = document.activeElement;
+    const panel = panelId ? document.getElementById(panelId) : null;
+    if (current !== document.body && current !== request.previous && current !== panel) return;
+    const selected = Array.from(tabListRef.current?.querySelectorAll<HTMLElement>("[data-pane-tab-id]:not([inert])") ?? [])
+      .find((element) => element.dataset.paneTabId === activeTabId);
+    selected?.querySelector<HTMLButtonElement>('[role="tab"]:not(:disabled)')?.focus({ preventScroll: true });
+  }, [activeTabId, panelId, tabs]);
 
   const navigateTabs = useCallback((tabId: string, destination: "previous" | "next" | "first" | "last") => {
     setLockedTabWidth(null);
@@ -247,6 +266,8 @@ export function PaneTabStrip<Tab extends PaneTabPresentation>({
                       onNavigate={(destination) => navigateTabs(tab.id, destination)}
                       onPin={onTabPin ? () => onTabPin(tab.id) : undefined}
                       onWindowPointerDown={windowDragEnabled ? (event) => onTabWindowPointerDown?.(tab, event) : undefined}
+                      panelId={panelId}
+                      reducedMotion={reducedMotion}
                       separator={index < tabs.length - 1 && !active && !nextActive}
                       tab={tab}
                     />
@@ -257,7 +278,7 @@ export function PaneTabStrip<Tab extends PaneTabPresentation>({
           </SortableContext>
         </div>
         {afterSticky != null ? <div className={`pane-tabs-actions${dragging ? " is-dragging" : ""}`}>{afterSticky}</div> : null}
-        {overlayHost ? createPortal(<DragOverlay adjustScale={false} zIndex={2147483647}>
+        {overlayHost ? createPortal(<DragOverlay adjustScale={false} dropAnimation={reducedMotion ? null : undefined} zIndex={2147483647}>
           {dragPreview ? <div aria-hidden="true" className="pane-tab-drag-preview" style={{ width: dragPreview.width }} inert>
             <PaneTabChrome active={dragPreview.tab.id === activeTabId} dragPreview tab={dragPreview.tab} />
           </div> : null}
@@ -331,6 +352,8 @@ function SortablePaneTab<Tab extends PaneTabPresentation>({
   onNavigate,
   onPin,
   onWindowPointerDown,
+  panelId,
+  reducedMotion,
   separator,
   tab,
 }: {
@@ -343,12 +366,15 @@ function SortablePaneTab<Tab extends PaneTabPresentation>({
   onNavigate: (destination: "previous" | "next" | "first" | "last") => void;
   onPin?: () => void;
   onWindowPointerDown?: (event: PointerEvent<HTMLElement>) => void;
+  panelId?: string;
+  reducedMotion: boolean;
   separator: boolean;
   tab: Tab;
 }) {
   const { isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({
     disabled: tab.draggable === false || Boolean(onWindowPointerDown),
     id: tab.id,
+    transition: reducedMotion ? null : undefined,
   });
   const present = useIsPresent();
   const motionRef = useRef<HTMLDivElement | null>(null);
@@ -387,10 +413,19 @@ function SortablePaneTab<Tab extends PaneTabPresentation>({
           tabRef={setActivatorNodeRef}
           buttonProps={{
             ...listeners,
+            "aria-controls": panelId,
             "aria-keyshortcuts": "Delete",
+            id: panelId ? paneTabControlId(panelId, tab.id) : undefined,
             onDoubleClick: onPin,
             onKeyDown: (event) => {
-              if (isDragging || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+              if (isDragging || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+              if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") {
+                event.preventDefault();
+                const rect = event.currentTarget.getBoundingClientRect();
+                onContextMenu(rect.left, rect.bottom);
+                return;
+              }
+              if (event.shiftKey) return;
               const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
               const destination = event.key === "ArrowLeft"
                 ? rtl ? "next" : "previous"
@@ -427,7 +462,7 @@ function SortablePaneTab<Tab extends PaneTabPresentation>({
               if (event.button !== 1) return;
               event.preventDefault();
               event.stopPropagation();
-              onClose();
+              onClose(event.currentTarget === document.activeElement);
             },
             onPointerDown: (event) => {
               if (event.button !== 0 || event.ctrlKey && /Mac/.test(navigator.platform)) {

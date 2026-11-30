@@ -1,4 +1,4 @@
-module.exports = { readApplicationPackageCatalog, readApplicationPackageSource, scanApplicationPackageRoot, snapshotApplicationPackageDirectory };
+module.exports = { applicationInterfaceUsage, applicationUsage, readApplicationPackageCatalog, readApplicationPackageSource, scanApplicationPackageRoot, snapshotApplicationPackageDirectory };
 
 const fs = require("node:fs/promises");
 const crypto = require("node:crypto");
@@ -7,11 +7,31 @@ const { readOptionalRegularJsonDocument, readRegularJsonDocument, requirePlainDi
 const { hashVerifiedRegularFile } = require("../parallelFileHash.cjs");
 const { readApplicationLogoAsset } = require("./privateConfiguration.cjs");
 const { parseApplicationManifest } = require("./sidecars.cjs");
-const { isPathInside, mapConcurrentOrdered, requiredSafeRegistryId, stringValue } = require("./values.cjs");
+const { arrayValue, isPathInside, mapConcurrentOrdered, objectOrEmpty, requiredSafeRegistryId, stringValue } = require("./values.cjs");
 
 const APPLICATION_SNAPSHOT_CACHE_MAX = 1024;
 const SOURCE_EXCLUDES = new Set([".DS_Store", ".git", "__pycache__", "node_modules", "target"]);
 const applicationSnapshotCache = new Map();
+
+function applicationInterfaceUsage(interfaceId, descriptor) {
+  const config = objectOrEmpty(descriptor?.interface_driver_config?.private_config);
+  const eventLabels = arrayValue(config.task_input_labels);
+  return {
+    interface_id: interfaceId,
+    task_input_labels: eventLabels.every((label) => stringValue(label) && stringValue(label) === label) ? eventLabels : [],
+    has_task_tools: ["operation_catalog_dir", "operation_catalog_label", "operation_request_label"].every((field) => stringValue(config[field])),
+    requires_connection: Object.hasOwn(config, "client_connection"),
+  };
+}
+
+function applicationUsage(manifest, interfaceUsage) {
+  return {
+    receives_events: interfaceUsage.some((entry) => entry.task_input_labels.length > 0),
+    has_task_tools: interfaceUsage.some((entry) => entry.has_task_tools) || arrayValue(manifest.task_capabilities?.tools).length > 0,
+    requires_connection: interfaceUsage.some((entry) => entry.requires_connection)
+      || arrayValue(manifest.setup?.fields).some((field) => field.required === true),
+  };
+}
 
 async function readApplicationPackageCatalog(activeRegistryRoot, localRegistryRoot, warnings, names = null) {
   const [active, local] = await Promise.all([
@@ -85,6 +105,7 @@ async function readApplicationPackageSource(interfaceRootValue, applicationIdVal
     manifestPath,
   );
   const directories = [];
+  const interfaceUsage = [];
   for (const interfaceId of manifest.interfaces) {
     const snapshot = await snapshotApplicationPackageDirectory(interfaceRoot, interfaceId, sourceKind);
     const descriptor = await readRegularJsonDocument(
@@ -95,6 +116,7 @@ async function readApplicationPackageSource(interfaceRootValue, applicationIdVal
     if (declaredId !== interfaceId) {
       throw new Error(`${sourceKind} application interface '${interfaceId}' has drifted folder identity`);
     }
+    interfaceUsage.push(applicationInterfaceUsage(interfaceId, descriptor.document));
     directories.push(snapshot);
   }
   const packageDigest = crypto.createHash("sha256").update(stableJson(
@@ -112,6 +134,7 @@ async function readApplicationPackageSource(interfaceRootValue, applicationIdVal
     package_digest: packageDigest,
     source_kind: sourceKind,
     interface_root: interfaceRoot,
+    interface_usage: interfaceUsage,
     directories,
     file_count: directories.reduce((count, directory) => count + directory.files.length, 0),
     logo_data_url: await readApplicationLogoAsset(

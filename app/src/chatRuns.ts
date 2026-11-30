@@ -147,6 +147,8 @@ export type ChatModelOutput = {
   };
 };
 
+export type ApplicationReceivers = Readonly<Record<string, readonly Pick<ChatRun, "runId" | "title">[]>>;
+
 export type ChatApplicationChoice = {
   id: string;
   name: string;
@@ -156,6 +158,9 @@ export type ChatApplicationChoice = {
   logoDataUrl: string;
   logoDarkDataUrl: string;
   interfaces: string[];
+  receivesEvents: boolean;
+  receivingRunIds: string[];
+  hasTaskTools: boolean;
   artifactBindings: Array<{ artifactId: string; label: string }>;
   taskCapabilities: {
     tools: ChatApplicationToolCapability[];
@@ -726,6 +731,9 @@ function asApplicationChoices(
       logoDataUrl: asString(application.logo_data_url),
       logoDarkDataUrl: asString(application.logo_dark_data_url),
       interfaces: asStringArray(application.interfaces),
+      receivesEvents: application.receives_events === true,
+      receivingRunIds: asStringArray(application.receiving_run_ids),
+      hasTaskTools: application.has_task_tools === true,
       artifactBindings: (Array.isArray(application.artifact_bindings)
         ? application.artifact_bindings
         : []).flatMap((bindingValue) => {

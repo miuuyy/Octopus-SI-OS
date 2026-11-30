@@ -146,7 +146,8 @@ test("task controller revalidates native context menus and anchored titlebar men
     OcButton: ({ buttonRef, variant, tone, ...props }) => React.createElement("button", { ...props, ref: buttonRef }),
     OcTextField: ({ inputRef, label, ...props }) => React.createElement("input", { ...props, ref: inputRef, "aria-label": label }),
     OcMenuSurface: ({ surfaceRef, ...props }) => React.createElement("div", { ...props, ref: surfaceRef }),
-    OcMenuItem: ({ label, leadingIcon, tone, description, trailing, ...props }) => React.createElement("button", props, label, trailing),
+    OcMenuItem: ({ label, leadingIcon, tone, description, keyboardShortcut, trailing, ...props }) => React.createElement("button", props,
+      label, keyboardShortcut ? React.createElement("kbd", null, keyboardShortcut) : null, trailing),
   };
   const popover = load("src/components/task/TaskActionsPopover.tsx", {
     "../../design-system/components": components, "../../design-system/modalFocus": load("src/design-system/modalFocus.ts"),
@@ -228,6 +229,7 @@ test("task controller revalidates native context menus and anchored titlebar men
     for (const platform of ['MacIntel', 'Linux x86_64']) {
       Object.defineProperty(w.navigator, "platform", { configurable: true, value: platform });
       await anchored();
+      assert.equal(button('pin').querySelector('kbd')?.textContent, platform === 'MacIntel' ? '⌘⌥P' : 'Ctrl+Alt+P');
       await React.act(async () => button('pin').dispatchEvent(new w.KeyboardEvent('keydown', {
         key: 'p', code: 'KeyP', ctrlKey: platform === 'MacIntel', metaKey: platform !== 'MacIntel', altKey: true, bubbles: true, cancelable: true,
       })));

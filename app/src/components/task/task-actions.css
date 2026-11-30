@@ -6,6 +6,9 @@
 }
 
 .task-actions-menu {
+  --menu-item-padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2.5);
+  --app-menu-separator-gutter: calc(var(--spacing) / 2);
+  --app-menu-separator-inset: calc(var(--spacing) * 2.5);
   position: fixed;
   width: 244px;
   overflow: auto;
@@ -37,10 +40,14 @@
   animation: none;
 }
 
-.task-action-shortcut {
+.task-actions-menu .oc-menu-item {
+  font-size: var(--text-base);
+  line-height: 1.3;
+}
+
+.task-action-submenu-icon {
   flex-shrink: 0;
-  font-size: var(--text-xs);
-  color: var(--color-codex-description, var(--color-text-tertiary));
+  color: var(--menu-secondary-color);
 }
 
 .task-actions-menu .oc-menu-item[aria-expanded="true"] {

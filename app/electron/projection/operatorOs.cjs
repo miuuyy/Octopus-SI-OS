@@ -1,9 +1,20 @@
 module.exports = { operatorOsProjection };
 
 const { clientAgentCatalogPath } = require("../clientAgentCatalog.cjs");
+const { applicationInterfaceUsage, applicationUsage } = require("./applicationCatalog.cjs");
 const { applicationTaskCapabilityReferences } = require("./applicationPackages.cjs");
 const { applicationPrivateConfigurationProjection, descendantEnvironmentIds, descriptorRows, eeInstanceRows, environmentLineage, lowestCommonEnvironment, octopusOsInterfaceSidecars, operatorOsProjectRows, projectedRunInterfaceIds, projectionMemo, runRows, workerEnvironmentRows } = require("./registryRows.cjs");
 const { arrayValue, isPlainRecord, numberValue, objectOrEmpty, stringValue } = require("./values.cjs");
+
+function checkpointAdmitsEvent(checkpoint, label) {
+  const requirements = arrayValue(checkpoint.required_verified_artifacts);
+  if (requirements.length && !requirements.some((requirement) => requirement.artifact_label === label)) return false;
+  const policy = objectOrEmpty(checkpoint.interface_artifact_policy);
+  return policy.mode === "all" || (policy.mode === "allow" && (
+    arrayValue(policy.names).includes(label)
+    || arrayValue(policy.namespaces).some((namespace) => label === namespace || label.startsWith(`${namespace}.`))
+  ));
+}
 
 function operatorOsProjection(store) {
   function operatorOsScope(projection) {
@@ -345,6 +356,11 @@ function operatorOsProjection(store) {
         const manifest = descriptor?.application_manifest ?? sourcePackage?.manifest;
         if (!isPlainRecord(manifest)) return [];
         const interfaceIds = arrayValue(manifest.interfaces).map(stringValue).filter(Boolean);
+        const interfaceUsage = ownerFoldersPresent
+          ? interfaceIds.map((interfaceId) => applicationInterfaceUsage(interfaceId, descriptorsByInterface.get(interfaceId)))
+          : arrayValue(sourcePackage?.interface_usage);
+        const usage = applicationUsage(manifest, interfaceUsage);
+        const eventLabelsByInterface = new Map(interfaceUsage.map((entry) => [entry.interface_id, entry.task_input_labels]));
         const missingInterfaceIds = ownerFoldersPresent
           ? interfaceIds.filter((interfaceId) => !descriptorIds.has(interfaceId))
           : [];
@@ -366,8 +382,8 @@ function operatorOsProjection(store) {
         });
         const runApplicationReferences = runRecords.map((record) => {
           const projectedInterfaces = projectedRunInterfaceIds(record);
-          const projectedArtifactIds = new Set(arrayValue(record.checkpoints)
-            .filter((checkpoint) => checkpoint.status === "projected")
+          const activeCheckpoints = arrayValue(record.checkpoints).filter((checkpoint) => checkpoint.status === "projected");
+          const projectedArtifactIds = new Set(activeCheckpoints
             .flatMap((checkpoint) => arrayValue(checkpoint.artifact_binding_ids).map(stringValue).filter(Boolean)));
           const runId = stringValue(record.run_id);
           const profile = taskProfilesByRun.get(runId) ?? {};
@@ -382,6 +398,9 @@ function operatorOsProjection(store) {
               && selectedTaskCapabilities.complete,
             referenced: interfaceIds.some((interfaceId) => projectedInterfaces.has(interfaceId))
               || artifactIds.some((artifactId) => projectedArtifactIds.has(artifactId)),
+            receiving: ownerFoldersPresent && usage.receives_events && activeCheckpoints.some((checkpoint) => (
+              eventLabelsByInterface.get(checkpoint.interface)?.some((label) => checkpointAdmitsEvent(checkpoint, label))
+            )),
           };
         });
         const connectedRunIds = runApplicationReferences
@@ -394,6 +413,9 @@ function operatorOsProjection(store) {
           .sort();
         const connectedRunIdSet = new Set(connectedRunIds);
         const partiallyConnectedRunIds = referencedRunIds.filter((runId) => !connectedRunIdSet.has(runId));
+        const receivingRunIds = runApplicationReferences.filter((reference) => reference.runId && reference.receiving)
+          .map((reference) => reference.runId)
+          .sort();
         const projectStates = environments.map((environment) => {
           const effective = objectOrEmpty(environment.formed_envelope);
           const allowedInterfaces = Array.isArray(effective.allowed_interfaces)
@@ -513,8 +535,10 @@ function operatorOsProjection(store) {
           removal_block_reason: removalBlockReason,
           connected_run_ids: connectedRunIds,
           partially_connected_run_ids: partiallyConnectedRunIds,
+          receiving_run_ids: receivingRunIds,
           project_states: projectStates,
           configuration,
+          ...usage,
           connection_interfaces: installed
             ? interfaceIds.filter((interfaceId) => Object.prototype.hasOwnProperty.call(
                 objectOrEmpty(objectOrEmpty(descriptorsByInterface.get(interfaceId)?.interface_driver_config).private_config),

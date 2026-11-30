@@ -13,6 +13,7 @@ import type { FilesOpenTarget } from "../files/types";
 import { OctopusLoadingState } from "../OctopusLoadingLogo";
 import { SurfaceLoadingState, SurfaceRenderBoundary } from "./SurfaceBoundary";
 import type { InboxSurfaceState } from "../activity/InboxSurface";
+import type { ApplicationTaskTargets } from "../applications/applicationModel";
 
 const InboxSurface = lazy(() => import("../activity/InboxSurface").then((module) => ({ default: module.InboxSurface })));
 
@@ -47,6 +48,13 @@ export type SurfaceHostProps = {
   dashboardFilters: DashboardFilters;
   selected: SelectionRef | null;
   chatWorkspace: ChatWorkspace;
+  applicationsNavigation?: {
+    focusApplication?: { applicationId?: string };
+    onManageApplications?: (applicationId?: string) => void;
+    onReturnToTask?: () => void;
+    onUseApplication?: (applicationId: string, agentId: string) => void;
+    taskTargets?: (applicationId: string) => ApplicationTaskTargets;
+  };
   homeRunId: string;
   voiceSession: VoiceSession;
   homeViewMode: HomeViewMode;
@@ -88,6 +96,7 @@ function SurfaceContent({
   dashboardFilters,
   selected,
   chatWorkspace,
+  applicationsNavigation,
   homeRunId,
   voiceSession,
   homeViewMode,
@@ -158,7 +167,7 @@ function SurfaceContent({
   return (
     <div className={workspacePanelClass(surface)}>
       <Suspense fallback={surfaceFallback}>
-        {renderSurface(accessProfile, surface, topology, query, searchFocusTick, chatWorkspace, homeRunId, voiceSession, homeViewMode, onHomeViewModeChange, paneRole, paneTabStripVisible, commandsActive, onSelect, onOpenFiles, voiceSurfaces, installedVoiceWidgetIds, installedVoiceWidgetsReady, builtinVoiceWidgetSources, workerEnvironmentSurfaces, onOpenRun)}
+        {renderSurface(accessProfile, surface, topology, query, searchFocusTick, chatWorkspace, homeRunId, voiceSession, homeViewMode, onHomeViewModeChange, paneRole, paneTabStripVisible, commandsActive, onSelect, onOpenFiles, voiceSurfaces, installedVoiceWidgetIds, installedVoiceWidgetsReady, builtinVoiceWidgetSources, workerEnvironmentSurfaces, onOpenRun, applicationsNavigation)}
       </Suspense>
     </div>
   );
@@ -186,7 +195,9 @@ function renderSurface(
   builtinVoiceWidgetSources: Record<string, ClientSurfaceHostSource[]>,
   workerEnvironmentSurfaces: AdmittedClientSurfaceDocument[],
   onOpenRun: SurfaceHostProps["onOpenRun"],
+  applicationsNavigation: SurfaceHostProps["applicationsNavigation"],
 ) {
+  const { onManageApplications, ...applicationCatalog } = applicationsNavigation ?? {};
   switch (surface.rendererKind) {
     case "builtin.registry":
       return <RegistryView accessProfile={accessProfile} onOpenFiles={onOpenFiles} query={query} />;
@@ -195,13 +206,13 @@ function renderSurface(
         ? <BuiltinClientExtensionSurface query={query} searchFocusTick={searchFocusTick} surfaceId={surface.extension.surfaceId} />
         : <StaticSurface surface={{ ...surface, staticContent: { title: "Extension unavailable", body: "The installed extension has no admitted surface contribution." } }} />;
     case "builtin.applications":
-      return <ApplicationsView accessProfile={accessProfile} searchFocusTick={searchFocusTick} />;
+      return <ApplicationsView {...applicationCatalog} accessProfile={accessProfile} onOpenRun={onOpenRun} runs={chatWorkspace.runs} searchFocusTick={searchFocusTick} />;
     case "builtin.drivers":
       return <DriversView accessProfile={accessProfile} searchFocusTick={searchFocusTick} />;
     case "builtin.chat":
-      return <ChatView commandsActive={commandsActive} composerVisible={chatWorkspace.activeRun?.writable !== false} headerMode={paneRole === "primary" ? "window" : paneTabStripVisible ? "none" : "pane"} onOpenFiles={onOpenFiles} searchFocusTick={searchFocusTick} surfaces={workerEnvironmentSurfaces} topology={topology} workspace={chatWorkspace} />;
+      return <ChatView commandsActive={commandsActive} composerVisible={chatWorkspace.activeRun?.writable !== false} headerMode={paneRole === "primary" ? "window" : paneTabStripVisible ? "tab" : "pane"} onManageApplications={onManageApplications} onOpenFiles={onOpenFiles} searchFocusTick={searchFocusTick} surfaces={workerEnvironmentSurfaces} topology={topology} workspace={chatWorkspace} />;
     case "builtin.voice":
-      return <HomeSurface accessProfile={accessProfile} commandsActive={commandsActive} homeRunId={homeRunId} voiceSession={voiceSession} homeViewMode={homeViewMode} onHomeViewModeChange={onHomeViewModeChange} searchFocusTick={searchFocusTick} chatWorkspace={chatWorkspace} onOpenFiles={onOpenFiles} voiceSurfaces={voiceSurfaces} installedVoiceWidgetIds={installedVoiceWidgetIds} installedVoiceWidgetsReady={installedVoiceWidgetsReady} builtinVoiceWidgetSources={builtinVoiceWidgetSources} workerEnvironmentSurfaces={workerEnvironmentSurfaces} topology={topology} />;
+      return <HomeSurface accessProfile={accessProfile} commandsActive={commandsActive} homeRunId={homeRunId} voiceSession={voiceSession} homeViewMode={homeViewMode} onHomeViewModeChange={onHomeViewModeChange} searchFocusTick={searchFocusTick} chatWorkspace={chatWorkspace} onManageApplications={onManageApplications} onOpenFiles={onOpenFiles} voiceSurfaces={voiceSurfaces} installedVoiceWidgetIds={installedVoiceWidgetIds} installedVoiceWidgetsReady={installedVoiceWidgetsReady} builtinVoiceWidgetSources={builtinVoiceWidgetSources} workerEnvironmentSurfaces={workerEnvironmentSurfaces} topology={topology} />;
     case "builtin.scheduled":
       return <ScheduledView searchFocusTick={searchFocusTick} navigationInPane={paneRole === "secondary"} onSelectChat={onOpenRun ? (runId) => onOpenRun(runId, "task") : undefined} />;
     case "builtin.worker_environments":

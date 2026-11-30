@@ -379,14 +379,19 @@ test("Files opens in its calling workspace without changing the primary destinat
 
 test("each New tab retains its task context across selection and restore without becoming a transferable surface", () => {
   const tabs = [], data = new Map(), previousWindow = globalThis.window;
+  let launcherFocus = { tabId: "", tick: 0 };
   const source = { kind: "worker_environment", target: { schemaVersion: 1, workerEnvironmentId: "room-a", surfaceId: "files-b", panelKind: "files" } };
   const open = callback("openLauncherTab", {
     activeClientSurfaceIdentity: { ready: true, pane: "secondary", workspaceKey: "octopus-os" },
     activeSecondaryTab: { target: source },
     workerEnvironmentActionRunIds: ["task-a"],
     openSecondaryTab: tab => tabs.push(tab),
+    setLauncherFocus: update => { launcherFocus = update(launcherFocus); },
   });
-  open(); open();
+  open();
+  assert.deepEqual(launcherFocus, { tabId: tabs[0].id, tick: 1 });
+  open();
+  assert.deepEqual(launcherFocus, { tabId: tabs[1].id, tick: 2 });
   assert.notEqual(tabs[0].id, tabs[1].id);
   const target = tabs[1].target;
   assert.deepEqual(target, { kind: "launcher", runId: "task-a", workspaceKey: "octopus-os", source });

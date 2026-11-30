@@ -431,10 +431,10 @@ test("scoped applications and drivers projections cache independently and refres
   await fs.mkdir(path.join(localLibrary, "packs"), { recursive: true });
   await fs.writeFile(path.join(home, "ledger/movements.jsonl"), "");
 
-  const writeApp = async (registryDir, id, version) => {
+  const writeApp = async (registryDir, id, version, descriptor = {}) => {
     const dir = path.join(registryDir, "interface", id);
     await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, "interface.json"), JSON.stringify({ id }));
+    await fs.writeFile(path.join(dir, "interface.json"), JSON.stringify({ id, ...descriptor }));
     await fs.writeFile(path.join(dir, "application.json"), JSON.stringify({
       schema_version: 3, id, name: id, description: id, category: "plugin",
       developer: "Test", version, logo: "logo.svg", interfaces: [id], artifact_bindings: [], task_capabilities: { tools: [] },
@@ -453,7 +453,10 @@ test("scoped applications and drivers projections cache independently and refres
   await writeApp(sourceRegistry, "app_a", "1");
   await writeApp(path.join(home, "registry"), "app_a", "1");
   await writePkg("app_a", "application", "app_a");
-  await writeApp(sourceRegistry, "app_b", "1");
+  await writeApp(sourceRegistry, "app_b", "1", { interface_driver_config: { private_config: {
+    task_input_labels: ["app_b.event"], operation_catalog_dir: "operations", operation_catalog_label: "app_b.catalog",
+    operation_request_label: "app_b.request", client_connection: {},
+  } } });
   await fs.writeFile(path.join(sourceRegistry, "interface/app_b/payload.bin"), Buffer.alloc(16 * 1024, 0x41));
   await writePkg("app_b", "application", "app_b");
   await fs.mkdir(path.join(sourceRegistry, "interface/drv_a"), { recursive: true });
@@ -517,6 +520,12 @@ test("scoped applications and drivers projections cache independently and refres
     const scansBeforeFull = packageDirScans;
     const allApps = await store.readProjection({ contract_version: 1, method: "projection.operator.os.applications", params: {} });
     assert.deepEqual(allApps.applications.map((app) => app.id).sort(), ["app_a", "app_b"]);
+    const channel = allApps.applications.find((app) => app.id === "app_b");
+    assert.equal(channel.installed, false);
+    assert.equal(channel.receives_events, true);
+    assert.equal(channel.has_task_tools, true);
+    assert.equal(channel.requires_connection, true);
+    assert.deepEqual(channel.receiving_run_ids, []);
     assert.ok(packageDirScans > scansBeforeFull, "unfiltered catalog cache stays isolated from scoped reads");
   } finally {
     store.close();
@@ -524,4 +533,48 @@ test("scoped applications and drivers projections cache independently and refres
     fs.open = originalOpen;
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+test("application message routes exclude results, outbound-only bindings and inactive checkpoints", () => {
+  const { operatorOsProjection } = require("../electron/projection/operatorOs.cjs");
+  const appId = "sample_app";
+  const homeInterface = "operator_home";
+  const run = (id, checkpoint) => ({
+    run_id: id, ee_id: "workspace", checkpoints: [{ status: "projected", interface: appId, ...checkpoint }],
+    record_path: `/fixture/${id}.json`, record_digest: "fixture-digest",
+  });
+  const allow = (names = [], namespaces = []) => ({ mode: "allow", names, namespaces });
+  const homeRun = {
+    ...run("home", { interface: homeInterface }),
+    interface_state: { [homeInterface]: { client_surface_role: "home" } },
+  };
+  const projection = {
+    structureMemo: new Map(),
+    descriptors: { interface: [
+      { id: homeInterface, octopus_os_sidecar: { workspace: "octopus_os", component: "client", surface_role: "home" } },
+      {
+        id: appId,
+        application_manifest: { id: appId, interfaces: [appId], artifact_bindings: [], category: "connector", task_capabilities: { tools: [] } },
+        interface_driver_config: { private_config: { task_input_labels: ["sample.message"] } },
+      },
+    ] },
+    eeInstances: [{ ee_id: "workspace" }],
+    eePolicyProjection: { environments: [{ ee_id: "workspace", formed_envelope: {}, boundary_envelope: {} }] },
+    clientAgentCatalog: { document: { agents: [], project_sources: [] } },
+    runRecords: [
+      homeRun,
+      run("exact", { interface_artifact_policy: allow(["sample.message"]) }),
+      run("namespace", { interface_artifact_policy: allow([], ["sample"]) }),
+      run("all", { interface_artifact_policy: { mode: "all" } }),
+      run("result", { interface_artifact_policy: allow(["sample.operation.result"]) }),
+      run("outbound", { interface: homeInterface, out_interfaces: [appId], interface_artifact_policy: { mode: "all" } }),
+      run("inactive", { status: "made", interface_artifact_policy: { mode: "all" } }),
+      run("waits-for-result", { interface_artifact_policy: { mode: "all" }, required_verified_artifacts: [{ artifact_label: "sample.operation.result" }] }),
+    ],
+    localPackages: { packages: [{ id: appId, product_id: appId, product_kind: "application", installed: true, receipt_state: "valid" }] },
+  };
+  const [application] = operatorOsProjection({ octopusHome: () => "/fixture" }).operatorOsApplications(projection).applications;
+  assert.equal(application.receives_events, true);
+  assert.deepEqual(application.receiving_run_ids, ["all", "exact", "namespace"]);
+  assert.ok(application.connected_run_ids.includes("result"));
 });

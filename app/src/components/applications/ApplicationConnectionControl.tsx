@@ -39,6 +39,7 @@ export function ApplicationConnectionControl({
   if (summary.status === "not_connected" && !disconnecting) {
     return (
       <OcButton
+        aria-label={`Connect ${name}`}
         className="shrink-0"
         disabled={!connectAvailable}
         onClick={(event) => {
@@ -67,6 +68,7 @@ export function ApplicationConnectionControl({
     <>
       <OcButton
         aria-busy={disconnecting || undefined}
+        aria-label={`${name}: ${label}`}
         buttonRef={triggerRef}
         className="shrink-0 gap-1.5 text-sm"
         disabled={disconnecting}

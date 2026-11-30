@@ -51,6 +51,7 @@ export function ApplicationConnectDialog({
   onAvailabilityChange,
   onChanged,
   onClose,
+  onShowApplication,
   projects,
   rootEeId,
   sessionKey,
@@ -63,6 +64,7 @@ export function ApplicationConnectDialog({
   onAvailabilityChange: (application: ApplicationRecord, state: ApplicationProjectState, next: ApplicationAvailabilityChange) => void;
   onChanged: (applicationId: string) => void;
   onClose: () => void;
+  onShowApplication: (applicationId: string) => void;
   projects: ApplicationProject[];
   rootEeId: string;
   sessionKey: number;
@@ -83,6 +85,7 @@ export function ApplicationConnectDialog({
           onBusyChange={setBusy}
           onChanged={onChanged}
           onClose={onClose}
+          onShowApplication={onShowApplication}
           projects={projects}
           rootEeId={rootEeId}
           summary={summary}
@@ -102,6 +105,7 @@ function ConnectDialogContent({
   onBusyChange,
   onChanged,
   onClose,
+  onShowApplication,
   projects,
   rootEeId,
   summary,
@@ -115,6 +119,7 @@ function ConnectDialogContent({
   onBusyChange: (busy: boolean) => void;
   onChanged: (applicationId: string) => void;
   onClose: () => void;
+  onShowApplication: (applicationId: string) => void;
   projects: ApplicationProject[];
   rootEeId: string;
   summary: ApplicationConnectionSummary;
@@ -237,8 +242,9 @@ function ConnectDialogContent({
   }
 
   const connecting = phase === "connecting";
+  const showTaskSetup = phase === "success" && (application.receives_events || application.has_task_tools || application.category === "artifact");
   const primaryLabel = phase === "success"
-    ? "Done"
+    ? showTaskSetup ? "See task setup" : "Done"
     : phase === "error"
       ? "Try again"
       : connecting
@@ -280,7 +286,7 @@ function ConnectDialogContent({
         <div className="vertical-scroll-fade-mask min-h-0 overflow-y-auto [--edge-fade-distance:1rem]">
           {phase === "success" ? (
             <div className="flex flex-col gap-2">
-              <div className="text-sm font-medium text-default select-none">Use {name} in</div>
+              <div className="text-sm font-medium text-default select-none">Availability for new tasks</div>
               <ApplicationAvailabilityList
                 application={application}
                 onChange={(state, next) => onAvailabilityChange(application, state, next)}
@@ -288,7 +294,6 @@ function ConnectDialogContent({
                 rootEeId={rootEeId}
                 savingEeId={availabilitySavingEeId}
               />
-              <div className="text-xs text-secondary">Existing tasks don't change.</div>
             </div>
           ) : (
             <div className="flex flex-col gap-4">
@@ -328,7 +333,10 @@ function ConnectDialogContent({
           className="w-full justify-center rounded-full! px-5 py-2 text-base"
           disabled={!connectAvailable || connecting || (phase !== "success" && fields.some((field) => !fieldSatisfied(field)))}
           form={fields.length && phase !== "success" ? formId : undefined}
-          onClick={phase === "success" ? onClose : fields.length ? undefined : () => void run()}
+          onClick={showTaskSetup ? () => {
+            onClose();
+            onShowApplication(application.id);
+          } : phase === "success" ? onClose : fields.length ? undefined : () => void run()}
           size="md"
           type={fields.length && phase !== "success" ? "submit" : "button"}
           variant="primary"
@@ -338,6 +346,9 @@ function ConnectDialogContent({
             {primaryLabel}
           </span>
         </OcButton>
+        {showTaskSetup ? (
+          <OcButton className="w-full justify-center rounded-full! px-5 py-2 text-base" onClick={onClose} size="md" variant="ghost">Done</OcButton>
+        ) : null}
         {connecting && !saving ? (
           <OcButton className="w-full justify-center rounded-full! px-5 py-2 text-base" onClick={cancelAttempt} size="md" variant="ghost">Cancel</OcButton>
         ) : null}

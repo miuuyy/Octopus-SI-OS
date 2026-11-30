@@ -11,11 +11,25 @@ const icons = {
   splitPane: <Glyph name="splitPane" size={16} />,
 };
 
-export function PaneHeaderButton({ buttonRef, glyph, label, selected, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
+export function PaneHeaderButton({ buttonRef, glyph, label, selected, shortcut, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
   buttonRef?: Ref<HTMLButtonElement>;
   glyph: keyof typeof icons;
   label: string;
   selected?: boolean;
+  shortcut?: string;
 }) {
-  return <ShellTooltip label={label} disabled={props.disabled}><button {...props} ref={buttonRef} aria-label={label} type="button" className={`pane-header-button${className ? ` ${className}` : ""}`} data-state={selected ? "open" : undefined}>{icons[glyph]}</button></ShellTooltip>;
+  return (
+    <ShellTooltip asChild label={label} shortcut={shortcut} disabled={props.disabled}>
+      <button
+        {...props}
+        ref={buttonRef}
+        aria-label={label}
+        className={`pane-header-button${className ? ` ${className}` : ""}`}
+        data-state={selected ? "open" : undefined}
+        type="button"
+      >
+        {icons[glyph]}
+      </button>
+    </ShellTooltip>
+  );
 }

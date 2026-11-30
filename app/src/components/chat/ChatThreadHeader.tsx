@@ -116,7 +116,7 @@ export function ChatThreadHeader({
         />
         {mode === "window" ? (
           <div className="chat-thread-header-action-slot no-drag pointer-events-auto flex shrink-0 items-center gap-px">
-            <ShellTooltip label={splitLabel} shortcut={formatKeyboardShortcuts(shortcuts.toggle_split ?? [])}>
+            <ShellTooltip asChild label={splitLabel} shortcut={formatKeyboardShortcuts(shortcuts.toggle_split ?? [])}>
               <button
                 aria-label="Toggle secondary pane"
                 aria-pressed={resolvedSecondaryPaneOpen}
@@ -161,7 +161,7 @@ export function ChatThreadHeaderActions({
 >) {
   const summaryLabel = summaryDisplayMode === "overlay" ? "Toggle summary" : "Toggle pinned summary";
   const summaryTrigger = activeRun ? (
-    <ShellTooltip disabled={summaryOpen} label={summaryLabel}>
+    <ShellTooltip asChild disabled={summaryOpen} label={summaryLabel}>
       <button
         aria-label={summaryLabel}
         aria-pressed={summaryOpen}
@@ -180,8 +180,9 @@ export function ChatThreadHeaderActions({
     <Fragment>
       {activeRun?.clientSurfaceRole === "task" ? (
         <div className="chat-thread-header-action-slot no-drag pointer-events-auto flex shrink-0 items-center gap-px">
-          <ShellTooltip label="Task actions">
+          <ShellTooltip asChild label="Task actions">
             <button
+              aria-expanded={false}
               aria-haspopup="menu"
               aria-label="Task actions"
               className="app-titlebar-action no-drag"
@@ -201,7 +202,7 @@ export function ChatThreadHeaderActions({
       ) : null}
       {pinnedContextCount > 0 ? (
         <div className="chat-thread-header-action-slot no-drag pointer-events-auto flex shrink-0 items-center gap-px">
-          <ShellTooltip label={`${pinnedContextCount} pinned context ${pinnedContextCount === 1 ? "item" : "items"}`}>
+          <ShellTooltip asChild label={`${pinnedContextCount} pinned context ${pinnedContextCount === 1 ? "item" : "items"}`}>
             <button
               aria-label={pinnedContextOpen ? "Close pinned context" : "Open pinned context"}
               aria-pressed={pinnedContextOpen}

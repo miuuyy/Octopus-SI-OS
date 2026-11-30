@@ -427,9 +427,12 @@ See `registry/worker_environment_kind/GUIDE.md` and
 ## In the client
 
 The desktop client's **Applications** catalog presents packages as providers,
-connectors, plugins and context artifacts. Installing a connector installs its
-interface files; making it available in a Project and connecting it to a task
-are separate steps, and only connected tasks receive its events. A plugin is a
+connectors, plugins and context artifacts. Browse groups applications that
+declare incoming task events under **Channels**. Installation makes the
+interface files available for setup. The client shows the connected account,
+Project availability and the tasks whose active input bindings admit the
+declared events. **Use in new task** opens an unsent draft for an eligible
+Agent. A plugin is a
 service the model calls through its interface, such as an MCP server, together
 with the context artifact that teaches the model its contract. An application
 pack groups packages for setup without a new runtime identity.

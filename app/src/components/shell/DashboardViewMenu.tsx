@@ -45,8 +45,10 @@ export function DashboardViewMenu({ activeSurfaceId, pinnedSurfaceIds, surfaces,
   ));
 
   return <span className="dashboard-view-menu no-drag" onPointerDown={(event) => event.stopPropagation()}>
-    <ShellTooltip label="Switch Dashboard view" disabled={open}>
+    <ShellTooltip asChild label="Switch Dashboard view" disabled={open}>
       <button
+        aria-expanded={open}
+        aria-haspopup="menu"
         aria-label="Switch Dashboard view"
         className="app-titlebar-action no-drag"
         onClick={() => setOpen(!open)}

@@ -1353,15 +1353,6 @@
   box-shadow: 0 0 10px 8px var(--color-token-main-surface-primary);
 }
 
-.chat-thread-header-action-slot button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--color-token-foreground) 5%, transparent);
-  color: var(--color-token-foreground);
-}
-
-.chat-thread-header-action-slot button[aria-pressed="true"]:enabled:hover {
-  background: color-mix(in srgb, var(--color-token-foreground) 10%, transparent);
-}
-
 .chat-thread-top-fade {
   position: absolute;
   z-index: -1;

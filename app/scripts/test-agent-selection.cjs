@@ -44,11 +44,11 @@ test('Test profile workers admit the models their Home and tasks send with', asy
     assert.ok(provider.models.some(model => model.model === chat.provider_model), `${chat.run_id} sends with an admitted model`);
   }
 });
-const code = compile(['chooseAgentPreset', 'createChat', 'clientAgentSelectionFailure', 'projectAgents'].map(name => functions.get(name)).join('\n') + `\nfunction resolvePendingSelection() { (${resolvePending})(); }`);
+const code = compile(['chooseAgentPreset', 'createChat', 'clientAgentSelectionFailure', 'projectAgents', 'newTaskApplicationIds'].map(name => functions.get(name)).join('\n') + `\nfunction resolvePendingSelection() { (${resolvePending})(); }`);
 function selection() {
   const state = {
     activeRunId: '', activeRunIdRef: { current: '' }, pendingNewTaskTargetRef: { current: null }, capabilitySelectionOwnerRef: { current: '' },
-    executionContextsLoaded: true, providerInterfacesLoaded: false,
+    eventListeners: {}, executionContextsLoaded: true, providerInterfacesLoaded: false,
     agentPresets: ['first', 'second'].map(id => ({ id, name: id, projectEeId: 'ee', workerInterfaceId: id, providerInterfaceId: 'provider', providerModel: 'admitted', reasoningEffort: '', applicationIds: [], driverNames: [] })),
     executionContexts: [{ eeId: 'ee', workers: ['first', 'second'].map(id => ({ id, providerInterfaceIds: ['provider'], drivers: [] })) }],
     providerInterfaces: [{ id: 'provider', models: [{ model: 'not-admitted', showInPicker: true }, { model: 'admitted', showInPicker: true, serviceTiers: [{ id: 'priority', name: 'Fast' }] }] }],

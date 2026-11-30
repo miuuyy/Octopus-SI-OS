@@ -60,6 +60,7 @@ type Props = {
   homeRunId: string;
   installedWidgetIds: string[];
   installedWidgetsReady: boolean;
+  onManageApplications?: (applicationId?: string) => void;
   onViewModeChange?: (mode: HomeViewMode) => void;
   welcomePhase?: HomeWelcomePhase;
   onWidgetsOpenChange?: (open: boolean) => void;
@@ -104,7 +105,7 @@ const LAB_INSIGHTS: InsightsWidget = {
   changeDetail: "vs last month",
   series: [2.1, 2.4, 3.6, 3.1, 4.2, 3.8, 5.1, 6.4],
 };
-export function VoiceView({ accessProfile, activity, builtinWidgetSources, commandsActive = true, homeRunId, installedWidgetIds, installedWidgetsReady, onViewModeChange, onWidgetsOpenChange, session, surfaces, topology, welcomePhase = null, widgetsOpen, workspace, viewMode }: Props) {
+export function VoiceView({ accessProfile, activity, builtinWidgetSources, commandsActive = true, homeRunId, installedWidgetIds, installedWidgetsReady, onManageApplications, onViewModeChange, onWidgetsOpenChange, session, surfaces, topology, welcomePhase = null, widgetsOpen, workspace, viewMode }: Props) {
   const storageKeys = voiceStorageKeys(accessProfile);
   const [hiddenSurfaceIds, setHiddenSurfaceIds] = useState(() => readStoredStringSet(storageKeys.hiddenSurfaces));
   useEffect(() => {
@@ -550,6 +551,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
               arriving={welcomePhase === "arriving"}
               callActive={callActive}
               commandsActive={commandsActive}
+              onManageApplications={onManageApplications}
               onVoiceStart={handlePrimaryAction}
               voiceStartDisabled={!callState.canStart || Boolean(voiceStartDisabledReason)}
               callControls={<HomeCallControls onSpeakerChange={setSpeakerEnabled} onStart={startVoice} session={session} speakerEnabled={speakerEnabled} />}
@@ -925,11 +927,12 @@ function formatResponseArtifactType(attachment: ChatAttachmentView): string {
   return attachment.label || "Artifact";
 }
 
-function HomeCommandDock({ arriving, awaitingClientResult, callActive, commandsActive, onVoiceStart, voiceStartDisabled, callControls, projectedFileSources, workspace }: {
+function HomeCommandDock({ arriving, awaitingClientResult, callActive, commandsActive, onManageApplications, onVoiceStart, voiceStartDisabled, callControls, projectedFileSources, workspace }: {
   arriving: boolean;
   awaitingClientResult: boolean;
   callActive: boolean;
   commandsActive: boolean;
+  onManageApplications?: (applicationId?: string) => void;
   onVoiceStart: () => void;
   voiceStartDisabled: boolean;
   callControls: ReactNode;
@@ -981,6 +984,7 @@ function HomeCommandDock({ arriving, awaitingClientResult, callActive, commandsA
           onFilesPicked={workspace.onFilesPicked}
           onKeyDown={workspace.onComposerKeyDown}
           onInterrupt={interrupt}
+          onManageApplications={onManageApplications}
           onResume={workspace.resumeActiveTurn}
           onProviderInterfaceChange={workspace.setProviderInterfaceId}
           onProviderModelChange={workspace.setProviderModel}

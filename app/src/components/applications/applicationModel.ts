@@ -11,6 +11,18 @@ export type ApplicationProjectState = {
   record_digest: string;
 };
 
+export type ApplicationTaskDestination = {
+  agentId: string;
+  agentName: string;
+  projectEeId: string;
+  projectName: string;
+};
+
+export type ApplicationTaskTargets = {
+  destinations: readonly ApplicationTaskDestination[];
+  unavailableReason: string;
+};
+
 export type ApplicationConfigurationField = {
   interface_id: string;
   name: string;
@@ -72,6 +84,10 @@ export type ApplicationRecord = {
   install_block_reason: string;
   removal_allowed: boolean;
   removal_block_reason: string;
+  receives_events: boolean;
+  has_task_tools: boolean;
+  requires_connection: boolean;
+  receiving_run_ids: string[];
   connected_run_ids: string[];
   partially_connected_run_ids?: string[];
   project_states: ApplicationProjectState[];

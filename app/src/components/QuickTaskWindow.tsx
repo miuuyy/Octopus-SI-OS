@@ -191,6 +191,7 @@ export function QuickTaskWindow({ accessProfile, runtimeReady, runtimeHome }: {
           agentPresets={chat.composerAgentPresets}
           attachments={chat.attachments}
           applicationIds={chat.applicationIds}
+          eventListeners={chat.eventListeners}
           applicationSelectionLocked={chat.applicationSelectionLocked}
           applicationSelectionLockReason={chat.applicationSelectionLockReason}
           canSubmit={chat.canSubmit}

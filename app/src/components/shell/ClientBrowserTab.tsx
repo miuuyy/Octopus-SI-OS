@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import type { ClientBrowserRequest, ClientBrowserState } from "../../clientBrowser";
+import { useEffect, useRef, useState, type Ref } from "react";
+import { resolveClientBrowserAddress, type ClientBrowserRequest, type ClientBrowserState } from "../../clientBrowser";
 import { OcIconButton } from "../../design-system/components";
 import { appToast } from "../../toasts";
 
-export function ClientBrowserTab({ id, active }: { id: string; active: boolean }) {
+export function ClientBrowserTab({ id, active, addressRef }: { id: string; active: boolean; addressRef?: Ref<HTMLInputElement> }) {
   const [state, setState] = useState<ClientBrowserState | null>(null);
   const [address, setAddress] = useState("");
+  const editingAddress = useRef(false);
   const viewport = useRef<HTMLDivElement>(null);
   const action = async (request: ClientBrowserRequest) => {
     try {
@@ -21,7 +22,7 @@ export function ClientBrowserTab({ id, active }: { id: string; active: boolean }
     void window.octopusTransport?.clientBrowser({ action: "state", id }).then(next => { if (next) update(next); }).catch(error => appToast.danger(String(error)));
     return () => { disposed = true; stop?.(); };
   }, [id]);
-  useEffect(() => { if (state) setAddress(state.url); }, [state?.url]);
+  useEffect(() => { if (state && !editingAddress.current) setAddress(state.url); }, [state?.url]);
   useEffect(() => {
     const element = viewport.current, transport = window.octopusTransport;
     if (!element || !transport) return;
@@ -58,12 +59,41 @@ export function ClientBrowserTab({ id, active }: { id: string; active: boolean }
   }, [active, id, state?.error]);
   return <div className="flex h-full min-h-0 flex-col" style={active ? undefined : { display: "none" }}>
     <form className="flex shrink-0 items-center gap-1 border-b border-token-border p-2" onSubmit={event => {
-      event.preventDefault(); void action({ action: "navigate", id, url: address });
+      event.preventDefault();
+      try {
+        const url = resolveClientBrowserAddress(address);
+        if (!url) return;
+        setAddress(url);
+        editingAddress.current = false;
+        void action({ action: "navigate", id, url });
+      } catch (error) { appToast.danger(error instanceof Error ? error.message : String(error)); }
     }}>
       <OcIconButton glyph="arrowLeft" label="Back" disabled={!state?.canGoBack} onClick={() => void action({ action: "back", id })} />
       <OcIconButton className="rotate-180" glyph="arrowLeft" label="Forward" disabled={!state?.canGoForward} onClick={() => void action({ action: "forward", id })} />
       <OcIconButton glyph={state?.loading ? "close" : "refresh"} label={state?.loading ? "Stop loading" : "Reload"} onClick={() => void action({ action: state?.loading ? "stop" : "reload", id })} />
-      <input aria-label="Web address" className="min-w-0 flex-1 rounded-lg border border-token-border bg-transparent px-3 py-1.5 text-sm" value={address} onChange={event => setAddress(event.target.value)} />
+      <input
+        aria-label="Search or enter a URL"
+        autoCapitalize="none"
+        autoComplete="off"
+        className="min-w-0 flex-1 rounded-lg border border-token-border bg-transparent px-3 py-1.5 text-sm"
+        onBlur={() => {
+          if (editingAddress.current && state) setAddress(state.url);
+          editingAddress.current = false;
+        }}
+        onChange={event => { editingAddress.current = true; setAddress(event.target.value); }}
+        onKeyDown={event => {
+          if (event.key !== "Escape" || !editingAddress.current) return;
+          event.preventDefault();
+          event.stopPropagation();
+          editingAddress.current = false;
+          setAddress(state?.url ?? "");
+          event.currentTarget.select();
+        }}
+        placeholder="Search or enter a URL"
+        ref={addressRef}
+        spellCheck={false}
+        value={address}
+      />
       <OcIconButton glyph="openExternal" label="Open in default browser" onClick={() => { if (state?.url) window.open(state.url, "_blank", "noopener,noreferrer"); }} />
     </form>
     <div className="relative min-h-0 flex-1" ref={viewport} aria-label="Browser page">

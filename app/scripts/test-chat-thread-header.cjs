@@ -63,6 +63,9 @@ test("task actions open the task menu for the exact run from the button, the key
     await show();
     const actions = query('button[aria-label="Task actions"]');
     assert.equal(actions.getAttribute("aria-haspopup"), "menu");
+    actions.focus();
+    await settle();
+    assert.equal(document.getElementById(actions.getAttribute("aria-describedby"))?.textContent, "Task actions");
     await press(actions, "click");
     await press(actions, "keydown", { key: "ArrowDown" });
     await press(actions, "keydown", { key: "Enter" });

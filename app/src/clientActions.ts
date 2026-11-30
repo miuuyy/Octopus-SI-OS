@@ -17,6 +17,8 @@ export type ClientCommandId =
   | "toggle_task_summary"
   | "open_terminal"
   | "open_browser"
+  | "new_workspace_tab"
+  | "focus_browser_address"
   | "open_changes"
   | "review_changes"
   | "start_dictation"
@@ -60,7 +62,9 @@ export const clientCommands: readonly ClientCommand[] = [
   { id: "toggle_split", label: "Toggle split view", detail: "Open or close the secondary workspace" },
   { id: "toggle_task_summary", label: "Toggle task summary", detail: "Open or close the projected task summary panel" },
   { id: "open_terminal", label: "Open terminal", detail: "Open a new user terminal in the secondary workspace" },
-  { id: "open_browser", label: "Open browser tab", detail: "Open the first projected Worker Environment browser" },
+  { id: "open_browser", label: "Open Worker Environment browser", detail: "Open the first browser projected by the active Worker Environment" },
+  { id: "new_workspace_tab", label: "New tab", detail: "Open a new tab in the secondary workspace" },
+  { id: "focus_browser_address", label: "Focus browser address", detail: "Focus the address field in the in-app browser" },
   { id: "open_changes", label: "Open review tab", detail: "Open the first projected Worker Environment changes surface" },
   { id: "review_changes", label: "Review changes in a new task", detail: "Open a read-only reviewer run with the active projected changes attached" },
   { id: "start_dictation", label: "Start dictation", detail: "Start or stop dictation in the active composer" },

@@ -8,7 +8,7 @@ const { JSDOM } = require("jsdom");
 const React = require("react");
 const dom = new JSDOM('<div id="header"></div><div id="root"></div>', { url: "http://fixture.invalid", pretendToBeVisual: true });
 const w = dom.window;
-for (const key of ["window", "document", "HTMLElement", "Element", "SVGElement", "Node", "Event", "MouseEvent", "KeyboardEvent", "AbortController", "navigator", "getComputedStyle"]) {
+for (const key of ["window", "document", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "Element", "SVGElement", "Node", "Event", "MouseEvent", "KeyboardEvent", "AbortController", "navigator", "getComputedStyle"]) {
   Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? w : key === "getComputedStyle" ? w[key].bind(w) : w[key] });
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -34,7 +34,22 @@ w.HTMLElement.prototype.releasePointerCapture = function () { capture.delete(thi
 const { createRoot } = require("react-dom/client");
 const { useMotionValue } = require("motion/react");
 const compiled = build({
-  stdin: { contents: "import './src/components/icon-glyphs/shell'; export * from './src/components/shell/WorkspaceSurfacePane'; export * from './src/components/worker-environment/workerEnvironmentPane'; export * from './src/components/shell/WorkspacePaneHeaderActions'; export * from './src/components/shell/paneTabs'; export * from './src/components/shell/WorkspacePaneManager'; export * from './src/components/shell/WindowPaneControls'; export * from './src/components/shell/PanelResizeHandle'; export * from './src/components/shell/useClientPaneWindowDrag';", resolveDir: path.resolve(__dirname, ".."), loader: "tsx" },
+  stdin: {
+    contents: [
+      "import './src/components/icon-glyphs/shell';",
+      "export { ClientPreferencesProvider } from './src/clientPreferences';",
+      "export { WorkspacePaneLauncher } from './src/components/shell/WorkspacePaneLauncher';",
+      "export * from './src/components/shell/WorkspaceSurfacePane';",
+      "export * from './src/components/worker-environment/workerEnvironmentPane';",
+      "export * from './src/components/shell/WorkspacePaneHeaderActions';",
+      "export * from './src/components/shell/paneTabs';",
+      "export * from './src/components/shell/WorkspacePaneManager';",
+      "export * from './src/components/shell/WindowPaneControls';",
+      "export * from './src/components/shell/PanelResizeHandle';",
+      "export * from './src/components/shell/useClientPaneWindowDrag';",
+    ].join("\n"),
+    resolveDir: path.resolve(__dirname, ".."), loader: "tsx",
+  },
   bundle: true, platform: "node", format: "cjs", write: false, loader: { ".css": "empty" }, external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "motion/react"], logLevel: "silent",
 }).then(result => { const module = { exports: {} }; Function("require", "module", "exports", result.outputFiles[0].text)(require, module, module.exports); return module.exports; });
 const errors = [];
@@ -43,8 +58,15 @@ const click = async element => React.act(() => element.click());
 const flush = async () => React.act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); });
 after(() => { assert.deepEqual(errors, []); dom.window.close(); });
 
-test("Tools groups task roots and connections while retaining exact targets and back navigation", async () => {
-  const { WorkspacePaneLauncher, workerEnvironmentPaneActions } = await compiled;
+async function renderLauncher(root, actions, onAction) {
+  const { ClientPreferencesProvider, WorkspacePaneLauncher } = await compiled;
+  await React.act(() => root.render(React.createElement(ClientPreferencesProvider, { profile: "live" },
+    React.createElement(WorkspacePaneLauncher, { actions, onAction, initialAddress: "", onAddressChange() {}, onClose() {} }),
+  )));
+}
+
+test("More tools groups task roots and connections while retaining exact targets and back navigation", async () => {
+  const { workerEnvironmentPaneActions } = await compiled;
   const rooms = ["room-a", "room-b"].map(id => ({ id, runId: "run-a", label: "Files", surfaces: [
     { id: "root", kind: "files", protocol: "filesystem", label: "Registry root", root: "/workspace/registry", data: {} },
     { id: "connection", kind: "connection", protocol: "local", label: "Connection", root: "", data: {} },
@@ -62,11 +84,11 @@ test("Tools groups task roots and connections while retaining exact targets and 
   const code = ts.transpileModule(`return (${expression.getText(source)})();`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const actions = Function("workerEnvironmentActions", "workerEnvironmentActionRunIds", "paneShortcut", "visibleSurfaces", code)(projected, ["run-a"], () => undefined, []);
   const selected = [], root = createRoot(document.getElementById("root"));
-  await React.act(() => root.render(React.createElement(WorkspacePaneLauncher, { actions, onAction: id => selected.push(id) })));
+  await renderLauncher(root, actions, id => selected.push(id));
   const menu = () => document.querySelector('[role="menu"][aria-label="More tools"]');
   const item = text => Array.from(menu().querySelectorAll('[role="menuitem"]')).find(button => button.dataset.textValue === text);
-  const more = () => Array.from(document.querySelectorAll(".workspace-pane-launcher-item")).find(button => button.textContent.includes("More tools"));
-  assert(!document.querySelector(".workspace-pane-launcher-list").textContent.includes("Registry root"));
+  const more = () => document.querySelector('button[aria-label="More tools"]');
+  assert(!document.querySelector(".workspace-pane-shortcut-grid").textContent.includes("Registry root"));
   await click(more());
   assert(item("Task files")); assert(item("Environment details"));
   assert(!menu().textContent.includes("Registry root"));
@@ -86,8 +108,8 @@ test("Tools groups task roots and connections while retaining exact targets and 
   await React.act(() => root.unmount());
 });
 
-test("the window header owns pane tabs and the Tools surface retains content, selection and focus", async () => {
-  const { WorkspaceSurfacePane, WorkspacePaneManager, WindowPaneControlsProvider, WorkspacePaneHeaderActions, useClientPaneWindowDrag, usePaneTabs } = await compiled;
+test("the window header owns pane tabs and New tab retains content, selection and focus", async (test) => {
+  const { ClientPreferencesProvider, WorkspaceSurfacePane, WorkspacePaneManager, WindowPaneControlsProvider, WorkspacePaneHeaderActions, useClientPaneWindowDrag, usePaneTabs } = await compiled;
   const actions = [], closed = [], reorders = [], transfers = [], focusChanges = [];
   let paneWidth;
   window.octopusTransport = { onClientPaneDragState: () => () => {}, beginClientPaneDrag: async () => {}, finishClientPaneDrag: async () => {}, cancelClientPaneDrag: async () => {} };
@@ -104,6 +126,8 @@ test("the window header owns pane tabs and the Tools surface retains content, se
   function Harness() {
     const width = useMotionValue(0);
     paneWidth = width;
+    const browserAddressRef = React.useRef(null);
+    const [launcherFocus, setLauncherFocus] = React.useState({ tabId: "", tick: 0 });
     const model = usePaneTabs({ tabs: [{ id: "a", title: "Files", glyph: "folder", showWhenSingle: true }, { id: "b", title: "Terminal", glyph: "terminal", showWhenSingle: true }], activeTabId: "a" });
     const { tabs, activeTabId, selectTab: select } = model;
     const drag = useClientPaneWindowDrag({ begin: id => { transfers.push(id); return { transferId: id }; }, onError: error => errors.push(error), onReorder: (...ids) => reorders.push(ids) });
@@ -112,8 +136,13 @@ test("the window header owns pane tabs and the Tools surface retains content, se
       onOpenChange() {}, onSecondaryFocusedChange() {}, onSecondaryWidthPercentChange() {},
       secondary: React.createElement(WorkspaceSurfacePane, {
         controlsInWindowHeader: true, activeTabId, tabs, focused: false, onFocusedChange: (next) => focusChanges.push(next),
+        browserAddressRef, launcherFocus, onNavigate: async () => {},
         addActions: [{ id: "files", title: "Files", glyph: "folder" }, { id: "terminal", title: "Terminal", glyph: "terminal", shortcut: "⌃`" }],
-        onNewTab() { model.openTab({ id: crypto.randomUUID(), title: "New tab", glyph: "browser", launcher: true, showWhenSingle: true }); },
+        onNewTab() {
+          const id = crypto.randomUUID();
+          model.openTab({ id, title: "New tab", glyph: "browser", launcher: true, showWhenSingle: true });
+          setLauncherFocus(current => ({ tabId: id, tick: current.tick + 1 }));
+        },
         onAddAction(id) { actions.push(id); model.openTab(tabs.find(tab => tab.id === (id === "files" ? "a" : "b")), activeTabId); },
         canNativeDrag: tab => !tab.launcher,
         onClose() { closed.push("pane"); }, onTabSelect: select,
@@ -123,7 +152,8 @@ test("the window header owns pane tabs and the Tools surface retains content, se
     }));
   }
   const root = createRoot(document.getElementById("root"));
-  await React.act(() => root.render(React.createElement(Harness))); await flush();
+  test.after(async () => { await React.act(() => root.unmount()); delete window.octopusTransport; });
+  await React.act(() => root.render(React.createElement(ClientPreferencesProvider, { profile: "live" }, React.createElement(Harness)))); await flush();
   const header = document.getElementById("header"), content = document.getElementById("retained");
   assert.equal(header.querySelectorAll(".workspace-surface-pane-header").length, 1);
   assert.ok(document.querySelector(".workspace-surface-pane .workspace-surface-pane-header") === null);
@@ -142,11 +172,13 @@ test("the window header owns pane tabs and the Tools surface retains content, se
   assert(content.closest("[hidden][inert]"));
   assert.equal(geometry(content, { emulatedSize: null }).visible, false);
   assert.equal(header.querySelector('[role="tab"][aria-selected="true"]').textContent, "New tab");
-  assert.equal(document.querySelectorAll(".workspace-pane-launcher-item").length, 2);
-  assert.equal(document.activeElement.getAttribute("aria-label"), "Files");
+  assert.equal(document.querySelectorAll(".workspace-pane-shortcut-card").length, 2);
+  const address = () => document.querySelector('input[aria-label="Search or enter a URL"]');
+  assert.equal(document.activeElement, address(), "the address receives focus when the titlebar opens a New tab");
   const firstLauncherId = header.querySelector('[role="tab"][aria-selected="true"]').closest('[data-pane-tab-id]').dataset.paneTabId;
   await click(add()); await flush();
   assert.equal(header.querySelectorAll('[role="tab"][aria-label="New tab"]').length, 2);
+  assert.equal(document.activeElement, address(), "the next New tab refocuses its own address");
   await click(header.querySelector(`[data-pane-tab-id="${firstLauncherId}"] [role="tab"]`));
   await click(header.querySelector('[aria-label="Close New tab tab"]')); await flush();
   assert.equal(header.querySelectorAll('[role="tab"][aria-label="New tab"]').length, 1);
@@ -163,7 +195,7 @@ test("the window header owns pane tabs and the Tools surface retains content, se
   await pointer(header.querySelector('[role="tab"][aria-label="Files"]'), "pointerdown", 5);
   await pointer(window, "pointermove", 40); await flush(); await pointer(window, "pointerup", 40); await flush();
   assert.deepEqual(transfers, ["a"]); assert.deepEqual(reorders, []);
-  await click(document.querySelector('.workspace-pane-launcher-item[aria-label="Terminal"]')); await flush();
+  await click(document.querySelector('.workspace-pane-shortcut-card[aria-label="Terminal"]')); await flush();
   assert.deepEqual(actions, ["terminal"]);
   assert.equal(header.querySelector('[role="tab"][aria-selected="true"]').textContent, "Terminal");
   assert.ok(document.querySelector(".workspace-pane-launcher") === null);
@@ -190,8 +222,6 @@ test("the window header owns pane tabs and the Tools surface retains content, se
   assert.equal(document.querySelector(".workspace-pane-secondary"), null, "closing the last tab removes the right pane before another frame");
   assert.equal(paneWidth.get(), 0, "the composer receives the released width immediately");
   assert.deepEqual(closed.slice(closedBefore), ["b"], "a middle click closes the tab");
-  await React.act(() => root.unmount());
-  delete window.octopusTransport;
 });
 
 test("resize cancellation uses the last captured position and ignores unrelated pointers", async () => {
@@ -222,21 +252,19 @@ test("resize cancellation uses the last captured position and ignores unrelated 
   await React.act(() => root.unmount());
 });
 
-test("the Tools launcher exposes overflow actions and an explicit empty projection", async () => {
-  const { WorkspacePaneLauncher } = await compiled;
+test("New tab exposes every tool in the menu and an explicit empty projection", async () => {
   const selected = [], actions = Array.from({ length: 8 }, (_, index) => ({ id: `surface-${index}`, title: `Surface ${index}`, glyph: "folder", section: index < 6 ? "workspace" : "surfaces", moreOnly: index === 0 }));
   const root = createRoot(document.getElementById("root"));
-  await React.act(() => root.render(React.createElement(WorkspacePaneLauncher, { actions, onAction: id => selected.push(id) })));
-  assert.equal(document.querySelectorAll(".workspace-pane-launcher-item").length, 6);
-  assert.ok(document.querySelector('.workspace-pane-launcher-item[aria-label="Surface 0"]') === null);
-  await click(document.querySelector('.workspace-pane-launcher-item[aria-haspopup="menu"]')); await flush();
+  await renderLauncher(root, actions, id => selected.push(id));
+  assert.deepEqual([...document.querySelectorAll(".workspace-pane-shortcut-card")].map(card => card.textContent), ["Surface 1", "Surface 2", "Surface 3", "Surface 4"]);
+  await click(document.querySelector('button[aria-label="More tools"]')); await flush();
   const menu = document.querySelector('[role="menu"][aria-label="More tools"]');
   assert(menu);
-  assert.equal(menu.querySelectorAll('[role="menuitem"]').length, 3);
-  await click(menu.querySelectorAll('[role="menuitem"]')[2]); await flush();
+  assert.deepEqual([...menu.querySelectorAll('[role="menuitem"]')].map(item => item.dataset.textValue), actions.map(action => action.title));
+  await click(menu.querySelector('[data-action-id="surface-0"]')); await flush();
   assert.deepEqual(selected, ["surface-0"]);
-  await React.act(() => root.render(React.createElement(WorkspacePaneLauncher, { actions: [], onAction: id => selected.push(id) })));
-  assert.equal(document.querySelectorAll(".workspace-pane-launcher-item").length, 0);
+  await renderLauncher(root, [], id => selected.push(id));
+  assert.equal(document.querySelectorAll(".workspace-pane-shortcut-card").length, 0);
   assert.match(document.querySelector(".workspace-pane-launcher-empty").textContent, /No tabs are available/);
   await React.act(() => root.unmount());
 });

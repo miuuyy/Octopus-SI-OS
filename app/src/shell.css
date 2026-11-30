@@ -647,8 +647,9 @@
 .app-titlebar-surface-title:focus-visible {
   color: var(--color-token-foreground);
   background: transparent;
-  outline: none;
 }
+
+.app-titlebar-surface-title:focus-visible { outline: 2px solid var(--color-ring); outline-offset: -1px; }
 
 .app-titlebar-surface-title > span {
   min-width: 0;
@@ -673,35 +674,29 @@
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-full);
   corner-shape: round;
-  background: transparent;
-  color: var(--color-text-tertiary);
+  background-color: transparent;
+  color: var(--color-icon-primary);
   cursor: var(--cursor-interaction);
-  transition: opacity .15s ease, color .15s ease;
+  transition: background-color var(--transition-duration-basic) ease, color var(--transition-duration-basic) ease;
 }
 
-.app-titlebar-action::before {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  corner-shape: inherit;
-  background: var(--color-background-secondary-ghost-hover);
-  content: "";
-  opacity: 0;
-  transition: opacity .15s ease, background-color .15s ease;
-  pointer-events: none;
+.app-titlebar-history .app-titlebar-action { border-radius: var(--radius-lg); }
+
+.app-titlebar-action:enabled:is([data-state=open], [aria-expanded=true], [aria-pressed=true], :focus-visible) {
+  background-color: var(--color-background-secondary-ghost-hover);
+  color: var(--color-text);
 }
 
-.app-titlebar-action > svg { position: relative; }
-.app-titlebar-action[data-state=open] { color: var(--color-text); }
-.app-titlebar-action[data-state=open]::before { opacity: 1; }
 .app-shell.is-sidebar-closed .app-titlebar-action[aria-label="Show sidebar"]:enabled { cursor: e-resize; }
 @media (hover: hover) {
-  .app-titlebar-action:enabled:hover { color: var(--color-text); }
-  .app-titlebar-action:enabled:hover::before { opacity: 1; }
+  .app-titlebar-action:enabled:hover {
+    background-color: var(--color-background-secondary-ghost-hover);
+    color: var(--color-text);
+  }
 }
-.app-titlebar-action:enabled:active::before { opacity: 1; background: var(--color-background-secondary-ghost-active); }
+.app-titlebar-action:enabled:active { background-color: var(--color-background-secondary-ghost-active); }
 .app-titlebar-action:focus { outline: none; }
 .app-titlebar-action:focus-visible { outline: 2px solid var(--color-ring); outline-offset: -1px; }
 .app-titlebar-action:disabled { opacity: .4; cursor: default; }
@@ -1677,12 +1672,15 @@
   :root:not(.full-motion) .workspace-surface-pane-header,
   :root:not(.full-motion) .topbar,
   :root:not(.full-motion) .app-titlebar-action,
-  :root:not(.full-motion) .app-titlebar-action::before,
   :root:not(.full-motion) .command-menu-list {
     animation: none;
     transition: none;
   }
 }
+
+:root.reduce-motion .app-titlebar-action,
+:root[data-reduced-motion="true"] .app-titlebar-action { transition: none; }
+
 .command-menu-overlay {
   z-index: 1050;
   background: var(--modal-backdrop-background, light-dark(#0000004d, #00000080));

@@ -331,7 +331,7 @@ function TitlebarButton({
   shortcut?: string;
 }) {
   return (
-    <ShellTooltip label={label} shortcut={shortcut} disabled={disabled}>
+    <ShellTooltip asChild label={label} shortcut={shortcut} disabled={disabled}>
       <button
         aria-label={label}
         className="app-titlebar-action no-drag"

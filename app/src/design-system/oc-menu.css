@@ -5,8 +5,8 @@
   corner-shape: round;
   -webkit-app-region: no-drag;
   color: var(--color-text);
-  background: color-mix(in oklab, var(--color-surface-elevated-secondary) 90%, transparent);
-  box-shadow: var(--menu-box-shadow, 0 0 0 var(--dropdown-overlay-ring-width, 0.5px) var(--color-border-overlay, var(--color-border-subtle)), var(--shadow-dropdown-overlay, var(--shadow-xl-spread)));
+  background: color-mix(in oklab, var(--color-surface-elevated-secondary) 96%, transparent);
+  box-shadow: var(--menu-box-shadow);
   backdrop-filter: blur(var(--blur-sm));
 }
 
@@ -24,6 +24,18 @@
   padding: 16px;
   box-shadow: 0 0 0 0.5px var(--color-border), var(--shadow-2xl);
   backdrop-filter: blur(var(--blur-lg));
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .oc-menu-surface,
+  .oc-menu-surface.is-panel {
+    background: var(--color-surface-elevated-secondary);
+    backdrop-filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .oc-menu-surface { outline: 1px solid CanvasText; }
 }
 
 .oc-menu-surface[data-floating-menu="entering"] {
@@ -84,7 +96,7 @@
   padding: 4px var(--padding-row-x);
   font-size: var(--text-sm);
   line-height: var(--text-sm--line-height);
-  color: var(--color-codex-description, var(--color-text-description));
+  color: var(--menu-secondary-color);
 }
 
 .oc-menu-item {
@@ -111,8 +123,8 @@
 
 .oc-menu-item.is-danger,
 .oc-menu-item[data-color="danger"] {
-  --menu-item-background-color: var(--color-background-danger-soft-alpha);
-  color: var(--menu-danger-color, var(--color-text-danger));
+  --menu-item-background-color: color-mix(in srgb, var(--menu-danger-color) 8%, transparent);
+  color: var(--menu-danger-color);
 }
 
 @media (hover: hover) {
@@ -125,6 +137,11 @@
 .oc-menu-item:enabled[data-highlighted],
 .oc-menu-item:enabled[data-state="open"] {
   background: var(--menu-item-background-color);
+}
+
+.oc-menu-item:enabled:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: -2px;
 }
 
 .oc-menu-item-content {
@@ -149,14 +166,15 @@
   flex-shrink: 0;
   padding-inline-end: var(--spacing);
   font-size: var(--text-xs);
-  color: var(--color-codex-description, var(--color-text-description));
+  color: var(--menu-secondary-color);
 }
 
 .oc-menu-item-shortcut {
   margin-inline-start: calc(var(--spacing) * 2);
   flex-shrink: 0;
+  color: var(--menu-secondary-color);
+  font: inherit;
   font-size: var(--text-xs);
-  color: var(--color-codex-description, var(--color-text-description));
 }
 
 .oc-menu-item .icon-xs {

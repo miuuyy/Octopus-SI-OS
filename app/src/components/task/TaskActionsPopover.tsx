@@ -114,25 +114,26 @@ export function TaskActionsPopover({ anchor, actions, title, onClose, onSelect }
       for (const [depth, current] of panels.entries()) {
         current.style.maxWidth = `${Math.max(0, window.innerWidth - 16)}px`;
         current.style.maxHeight = `${Math.max(0, window.innerHeight - 16)}px`;
-        const bounds = current.getBoundingClientRect();
+        const width = current.offsetWidth;
+        const height = current.offsetHeight;
         let left: number, top: number;
         let originX = "right";
         let originY = "top";
         if (depth === 0) {
           const trigger = anchor.anchorElement?.getBoundingClientRect();
-          left = anchor.pointer?.x ?? (trigger?.right ?? anchor.anchorRight) - bounds.width;
+          left = anchor.pointer?.x ?? (trigger?.right ?? anchor.anchorRight) - width;
           top = anchor.pointer?.y ?? (trigger?.bottom ?? anchor.anchorBottom) + 4;
           originX = anchor.pointer ? "left" : "right";
         } else {
           const trigger = parentItem(depth - 1)?.getBoundingClientRect();
           if (!trigger) continue;
-          const opensRight = trigger.right + 6 + bounds.width <= window.innerWidth - 8;
-          left = opensRight ? trigger.right + 6 : trigger.left - bounds.width - 6;
+          const opensRight = trigger.right + 6 + width <= window.innerWidth - 8;
+          left = opensRight ? trigger.right + 6 : trigger.left - width - 6;
           top = trigger.top - 4;
           originX = opensRight ? "left" : "right";
         }
-        const clampedLeft = Math.max(8, Math.min(left, window.innerWidth - bounds.width - 8));
-        const clampedTop = Math.max(8, Math.min(top, window.innerHeight - bounds.height - 8));
+        const clampedLeft = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+        const clampedTop = Math.max(8, Math.min(top, window.innerHeight - height - 8));
         if (clampedTop < top - 4) originY = "bottom";
         current.style.left = `${clampedLeft}px`;
         current.style.top = `${clampedTop}px`;
@@ -289,7 +290,8 @@ export function TaskActionsPopover({ anchor, actions, title, onClose, onSelect }
           aria-haspopup={action.submenu ? "menu" : undefined} aria-expanded={action.submenu ? path[depth] === action.id : undefined}
           aria-controls={action.submenu && path[depth] === action.id ? `${id}-${depth + 1}` : undefined}
           tone={action.tone} tabIndex={-1}
-          trailing={action.submenu ? <Glyph className="-rotate-90" name="chevronDown" size={16} /> : action.checked ? <Glyph name="check" size={16} /> : action.shortcuts?.length ? <span className="task-action-shortcut">{formatKeyboardShortcuts(action.shortcuts)}</span> : undefined}
+          keyboardShortcut={!action.submenu && !action.checked && action.shortcuts?.length ? formatKeyboardShortcuts(action.shortcuts) : undefined}
+          trailing={action.submenu ? <Glyph className="task-action-submenu-icon -rotate-90" name="chevronDown" size={16} /> : action.checked ? <Glyph name="check" size={16} /> : undefined}
           onPointerEnter={(event) => {
             if (event.pointerType !== "mouse" || action.enabled === false) return;
             handleItemPointer(depth, action, event.currentTarget, { x: event.clientX, y: event.clientY });

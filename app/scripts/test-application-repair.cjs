@@ -127,3 +127,49 @@ test("install review uses dialog sections and a catalogue refresh preserves the 
   await settle();
   assert.equal(container.querySelector(".surface-content-loading-state"), null);
 });
+
+test("channel details show the verified account and receiving tasks separately from tools and defaults", async () => {
+  const ApplicationsView = await compiled;
+  const calls = [];
+  const channel = application("channel", {
+    category: "plugin", installed: true, receives_events: true, has_task_tools: true, requires_connection: true,
+    connected_run_ids: ["receiving", "tools-only"], receiving_run_ids: ["receiving"],
+    connection_interfaces: ["world_channel"],
+    project_states: [{ ee_id: "ee.root", ceiling_allowed: true, policy_allowed: true, selected_by_default: true }],
+  });
+  w.octopusTransport = new Proxy({
+    projectionRead: async ({ method }) => method === "projection.operator.os.applications"
+      ? { applications: [channel], projects: [], root_ee_id: "ee.root", errors: [] }
+      : { packs: [], errors: [] },
+    applicationConnectionProbe: async () => ({ interfaces: [{
+      interfaceId: "world_channel", state: { state: "connected", account: { label: "@notices", detail: "Allowed members in Demo workspace" } },
+    }] }),
+    mutateOctopusOsWorkspace: async (request) => { calls.push(["mutate", request]); return { status: "complete" }; },
+  }, { get: (target, name) => target[name] ?? (typeof name === "string" && name.startsWith("on") ? () => () => {} : () => new Promise(() => {})) });
+  root.render(React.createElement(ApplicationsView, {
+    key: "channel", accessProfile: "live", searchFocusTick: 0,
+    runs: [
+      { runId: "receiving", title: "Support inbox", clientSurfaceRole: "task", eeId: "ee.root" },
+      { runId: "tools-only", title: "Ops actions", clientSurfaceRole: "task", eeId: "ee.root" },
+    ],
+    onOpenRun: (...args) => calls.push(["open", ...args]),
+    onUseApplication: (...args) => calls.push(["use", ...args]),
+    taskTargets: () => ({ destinations: [{ agentId: "agent", agentName: "Ops", projectEeId: "ee.root", projectName: "Home" }] }),
+  }));
+  await until(() => container.querySelector('[data-application-open]'), () => "channel is shown in the catalog");
+  assert.ok([...container.querySelectorAll("h2")].some((heading) => heading.textContent === "Channels"));
+  container.querySelector('[data-application-open]').click();
+  const useButton = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Use in new task");
+  await until(useButton, () => "use action appears after the account probe verifies the connection");
+  assert.match(container.textContent, /@notices.*Allowed members in Demo workspace/);
+  const messages = [...container.querySelectorAll("h2")].find((heading) => heading.textContent === "Messages and tasks").closest("section");
+  const parts = messages.querySelectorAll("ul");
+  assert.match(parts[0].textContent, /Support inbox/);
+  assert.doesNotMatch(parts[0].textContent, /Ops actions/);
+  assert.match(parts[1].textContent, /Ops actions/);
+  assert.match(messages.textContent, /Ops · Home/);
+  assert.equal(container.querySelector('[role="switch"][aria-label="Add to new tasks in Home by default"]').getAttribute("aria-checked"), "true");
+  messages.querySelector('[aria-label="Open task Support inbox"]').click();
+  useButton().click();
+  assert.deepEqual(calls, [["open", "receiving", "task"], ["use", "channel", "agent"]]);
+});

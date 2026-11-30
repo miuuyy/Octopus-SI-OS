@@ -52,7 +52,7 @@ export function TopSystemTray({
   return (
     <div className="top-system-tray no-drag">
       <GestureRailIndicator accessProfile={accessProfile} onOpenSettings={() => onOpenSettings("gestures")} />
-      <ShellTooltip label={settingsLabel} shortcut={settingsShortcut}>
+      <ShellTooltip asChild label={settingsLabel} shortcut={settingsShortcut}>
         <button
           aria-label={settingsLabel}
           aria-pressed={settingsOpen}
@@ -75,7 +75,7 @@ export function TopSystemTray({
       />
       {hasInbox ? (
         <div className="navigation-rail-item">
-          <ShellTooltip label={inboxActionLabel}>
+          <ShellTooltip asChild label={inboxActionLabel}>
             <button
               aria-label={inboxActionLabel}
               aria-pressed={inboxOpen}

@@ -3866,6 +3866,8 @@ ipcMain.handle("octopus:native-command-shortcuts", async (_event, token, shortcu
     "toggle_task_summary",
     "open_terminal",
     "open_browser",
+    "new_workspace_tab",
+    "focus_browser_address",
     "open_changes",
     "start_dictation",
     "attach_files",
@@ -5464,6 +5466,7 @@ function setApplicationMenu() {
       label: "File",
       submenu: [
         { label: "New Window", click: () => openNewClientWindowFromMenu() },
+        commandItem("New Tab", "new_workspace_tab"),
         { type: "separator" },
         commandItem("New Task", "new_chat"),
         commandItem("Attach Files…", "attach_files"),
@@ -5494,6 +5497,7 @@ function setApplicationMenu() {
       label: "View",
       submenu: [
         commandItem("Command Menu…", "open_command_menu"),
+        commandItem("Focus Browser Address", "focus_browser_address"),
         { type: "separator" },
         commandItem("Back", "navigate_back"),
         commandItem("Forward", "navigate_forward"),

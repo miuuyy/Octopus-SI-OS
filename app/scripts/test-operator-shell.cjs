@@ -21,6 +21,10 @@ const rect = (left, top, width, height) => ({ x: left, y: top, left, top, right:
 w.HTMLElement.prototype.getBoundingClientRect = function () {
   if (this.classList.contains("chat-tooltip")) return rect(Number.parseFloat(this.style.left) - 50 || 0, Number.parseFloat(this.style.top) || 0, 100, 20);
   if (this.dataset.paneTabId) return rect([...this.parentElement.children].indexOf(this) * 100, 0, 100, 30);
+  if (this.classList.contains("workspace-pane-shortcut-sortable")) {
+    const index = [...this.parentElement.children].indexOf(this);
+    return rect(index % 2 * 130, 240 + Math.floor(index / 2) * 100, 120, 88);
+  }
   if (this.classList.contains("workspace-pane-manager") && globalThis.paneManagerWidth) return rect(0, 0, globalThis.paneManagerWidth, 900);
   return rect(0, 0, 1440, 900);
 };
@@ -236,6 +240,7 @@ function fakeHost() {
       return { runId, chatInterfaceId: `chat.${runId}`, messageVerdict: { admitted: { seq } }, outboundCursor: null, messageRecovered: false };
     },
     windowState: async () => ({ fullScreen: false, nativeControlInset: 0 }),
+    windowZoomFactor: () => 1,
     registerClientWindowCloseGuard: async () => ({ windowId: host.windowId, generation: 1 }),
     pendingClientPaneTransfers: async () => [],
     pendingClientPaneSourceFinalizations: async () => [],
@@ -294,9 +299,11 @@ async function mount(host, { accessProfile = "live", clientWindow = {}, seed, ke
 const pane = (role) => document.querySelector(role === "primary" ? ".workspace-pane-primary" : ".workspace-pane-secondary");
 const stubIn = (role, kind) => pane(role)?.querySelector(`[data-stub="${kind}"]`) ?? null;
 const sidebarRow = (title) => [...document.querySelectorAll(".octopus-task-row")].find((row) => row.getAttribute("aria-label").startsWith(title)) ?? null;
-const secondaryTabs = () => [...document.querySelectorAll('[aria-label="Secondary workspace tabs"] [role="tab"]')];
+const secondaryTabButtons = () => [...document.querySelectorAll('[aria-label="Secondary workspace tabs"] [role="tab"]')];
+const secondaryTabs = () => secondaryTabButtons().filter((tab) => !tab.closest("[inert]"));
 const titlebarContext = () => document.querySelector(".app-titlebar-surface-context")?.textContent ?? "";
 const button = (label, scope = document) => scope.querySelector(`button[aria-label="${label}"]`);
+const newTabButton = () => pane("secondary").querySelector('.workspace-pane-tab-add button[aria-label="New tab"]');
 const pointer = (target, type, x = 10, y = 10) => {
   const event = new w.MouseEvent(type, { button: 0, clientX: x, clientY: y, bubbles: true, cancelable: true });
   Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true } });
@@ -321,7 +328,7 @@ test("the primary task owns the sidebar highlight and titlebar while commands fo
   await until(() => stubIn("secondary", "chat")?.dataset.run === "run-2", "the restored side task never opened");
   assert.ok(document.querySelector(".workspace-pane-secondary .workspace-surface-pane-header"), "the side pane's tabs live in its pane header");
   assert.equal(document.querySelector(".app-titlebar-secondary-pane"), null);
-  assert.deepEqual([stubIn("primary", "chat").dataset.headerMode, stubIn("secondary", "chat").dataset.headerMode], ["window", "none"]);
+  assert.deepEqual([stubIn("primary", "chat").dataset.headerMode, stubIn("secondary", "chat").dataset.headerMode], ["window", "tab"]);
   assert.equal(sidebarRow("Task run-1").getAttribute("aria-current"), "page");
   assert.equal(sidebarRow("Task run-2").getAttribute("aria-current"), null);
   assert.equal(titlebarContext(), "Tasks");
@@ -393,8 +400,8 @@ test("right-pane navigation opens the current task without changing the left pan
   await until(() => stubIn("secondary", "chat")?.dataset.run === "run-1", "the current left task could not open on the right");
   assert.equal(stubIn("primary", "chat").dataset.run, "run-1");
 
-  button("New tab").click(); await settle();
-  pane("secondary").querySelector('.workspace-pane-launcher-item[aria-haspopup="menu"]').click(); await settle();
+  newTabButton().click(); await settle();
+  button("More tools", pane("secondary")).click(); await settle();
   document.querySelector('[data-action-id="surface:octopus-os:scheduled"]').click();
   await until(() => stubIn("secondary", "scheduled"), "Triggers did not open on the right");
   assert.equal(typeof stubIn("secondary", "scheduled").props.onSelectChat, "function");
@@ -406,7 +413,7 @@ test("right-pane navigation opens the current task without changing the left pan
   stubIn("primary", "chat").props.workspace.selectRun("run-2");
   await until(() => !stubIn("primary", "chat"), "the primary task did not enter its loading state");
   pointer(pane("primary"), "pointerdown"); await settle();
-  button("New tab").click();
+  newTabButton().click();
   await until(() => pane("secondary").querySelector(".workspace-pane-launcher"), "the left task's loading state blocked opening a right tab");
 });
 
@@ -414,8 +421,8 @@ test("a new side task tab becomes the run its first message creates", { timeout:
   const host = await mount(fakeHost());
   await openTask("run-1");
   await command("toggle_split");
-  await until(() => document.querySelector('.workspace-pane-launcher-item[aria-label="New task"]'), "the empty side pane offers no launcher");
-  document.querySelector('.workspace-pane-launcher-item[aria-label="New task"]').click();
+  await until(() => button("New task", pane("secondary")), "the empty side pane offers no launcher");
+  button("New task", pane("secondary")).click();
   await until(() => stubIn("secondary", "chat"), "the new task tab never rendered its task");
   assert.deepEqual(secondaryTabs().map((tab) => tab.textContent), ["New task"]);
   const workspace = () => stubIn("secondary", "chat").props.workspace;
@@ -430,10 +437,117 @@ test("a new side task tab becomes the run its first message creates", { timeout:
   assert.equal(stubIn("primary", "chat").dataset.run, "run-1", "the primary task is untouched");
 });
 
-test("restored side tabs are dropped only after the registry and task list that would resolve them have loaded", { timeout: 20_000 }, async () => {
+test("the browser New tab navigates only on submit and replaces its own tab even after keyboard selection changes", { timeout: 20_000 }, async (test) => {
+  const host = fakeHost();
+  const opening = gate();
+  test.after(opening.open);
+  let page;
+  host.transport.clientBrowser = async (request) => {
+    if (request.action === "open") {
+      await opening.promise;
+      page = { id: "web-page", url: request.url, title: "Search result", loading: false, canGoBack: false, canGoForward: false, error: "" };
+    }
+    return page;
+  };
+  await mount(host);
+  const previousFocus = stubIn("primary", "home");
+  previousFocus.tabIndex = 0;
+  previousFocus.focus();
+  const addressField = () => pane("secondary")?.querySelector('input[aria-label="Search or enter a URL"]');
+  const setAddress = (value) => {
+    const input = addressField();
+    Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set.call(input, value);
+    input.dispatchEvent(new w.Event("input", { bubbles: true }));
+  };
+  const press = (target, key, options = {}) => target.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
+  const apple = /Mac|iPhone|iPad/.test(w.navigator.platform);
+  press(document.body, "t", { code: "KeyT", [apple ? "metaKey" : "ctrlKey"]: true });
+  await until(() => addressField() && document.activeElement === addressField(), "New tab did not focus its address field");
+  assert.deepEqual(secondaryTabs().map((tab) => tab.textContent), ["New tab"]);
+  setAddress("private draft");
+  newTabButton().click();
+  await until(() => secondaryTabs().length === 2 && addressField()?.value === "", "the second tab did not get its own address draft");
+  const [originalTab, submittedTab] = secondaryTabs();
+  const submittedId = submittedTab.id;
+  setAddress("project plans");
+  assert.deepEqual(host.called("clientBrowser"), [], "typing must make no browser requests");
+  addressField().form.requestSubmit();
+  await until(() => host.called("clientBrowser").length === 1, "submitting did not open the web address");
+  assert.deepEqual(host.called("clientBrowser"), [[{ action: "open", url: "https://www.google.com/search?q=project+plans" }]]);
+  submittedTab.focus();
+  press(submittedTab, "ArrowLeft");
+  await until(() => document.activeElement === originalTab && addressField()?.value === "private draft", "keyboard selection did not restore the original tab and its draft");
+  opening.open();
+  await until(() => secondaryTabs()[1]?.textContent === "Search result", "the browser page did not replace the submitted tab");
+  assert.equal(secondaryTabs()[1].id, submittedId, "the opened page takes the New tab's position and identity");
+  assert.equal(originalTab.getAttribute("aria-selected"), "true", "the late page must preserve selection");
+  press(originalTab, "End");
+  await until(() => document.activeElement?.textContent === "Search result" && addressField()?.value === page.url, "keyboard End did not switch to the opened browser tab");
+  const current = document.activeElement;
+  const panel = document.getElementById(current.getAttribute("aria-controls"));
+  assert.equal(panel.getAttribute("aria-labelledby"), current.id);
+  press(current, "l", { code: "KeyL", [apple ? "metaKey" : "ctrlKey"]: true });
+  assert.equal(document.activeElement, addressField());
+  current.focus();
+  press(current, "Delete");
+  await until(() => secondaryTabs().length === 1 && document.activeElement === originalTab, "closing the browser tab did not return focus to its neighbor");
+  assert.deepEqual(host.called("clientBrowser").filter(([request]) => request.action === "close"), [[{ action: "close", id: "web-page" }]]);
+  addressField().focus();
+  press(addressField(), "Escape");
+  await until(() => addressField()?.value === "", "Escape did not clear the New tab address");
+  press(addressField(), "Escape");
+  await until(() => !pane("secondary") && document.activeElement === previousFocus, "closing the last tab did not return focus to its opener");
+});
+
+test("shortcut customization uses keyboard and pointer order and saves its selected tiles on Done", { timeout: 20_000 }, async () => {
+  const storageKey = "octopus.client-preferences.v1";
+  await mount(fakeHost());
+  try {
+    await command("new_workspace_tab");
+    const launcher = () => pane("secondary").querySelector(".workspace-pane-launcher");
+    const tiles = () => [...launcher().querySelectorAll(".workspace-pane-shortcut-card")].map((tile) => tile.textContent);
+    launcher().querySelector(".workspace-pane-launcher-edit-button").click();
+    await until(() => launcher().querySelector('[role="checkbox"]'), "Customize did not show the real shortcuts");
+    assert.ok(launcher().querySelector('[role="checkbox"][aria-checked="true"]'));
+    const handle = (title) => button(`Move ${title}`, launcher());
+    const key = (target, value, code = value) => target.dispatchEvent(new w.KeyboardEvent("keydown", { key: value, code, bubbles: true, cancelable: true }));
+    handle("Terminal").focus();
+    key(handle("Terminal"), " ", "Space");
+    await settle(3);
+    key(handle("Terminal"), "ArrowRight");
+    await settle(3);
+    key(handle("Terminal"), " ", "Space");
+    await until(() => tiles().slice(0, 2).join() === "Files,Terminal", "keyboard drag did not move Terminal after Files");
+    pointer(handle("Files"), "pointerdown", 45, 275);
+    pointer(document, "pointermove", 60, 275); await settle(2);
+    pointer(document, "pointermove", 175, 275); await settle(2);
+    pointer(document, "pointerup", 175, 275);
+    await until(() => tiles().slice(0, 2).join() === "Terminal,Files", "pointer drag did not move Files after Terminal");
+    await settle(6);
+    const terminal = [...launcher().querySelectorAll('[role="checkbox"]')].find((tile) => tile.textContent === "Terminal");
+    terminal.click();
+    await until(() => terminal.getAttribute("aria-checked") === "false", "the shortcut selection did not change");
+    assert.equal(JSON.parse(window.localStorage.getItem(storageKey) ?? "{}").workspaceLauncherShortcuts ?? null, null, "changes are still a draft before Done");
+    launcher().querySelector(".workspace-pane-launcher-edit-button").click();
+    await until(() => !launcher().querySelector('[role="checkbox"]'), "Done did not exit editing");
+    const saved = JSON.parse(window.localStorage.getItem(storageKey)).workspaceLauncherShortcuts;
+    assert.deepEqual(saved.order.slice(0, 2), ["operator:terminal", "operator:files"]);
+    assert.ok(!saved.visible.includes("operator:terminal"), "unselected action is persisted as hidden");
+    assert.ok(!tiles().includes("Terminal"));
+    await command("new_workspace_tab");
+    assert.equal(tiles()[0], "Files", "a new tab reuses the saved selection and order");
+    assert.ok(!tiles().includes("Terminal"));
+  } finally {
+    window.localStorage.removeItem(storageKey);
+    w.dispatchEvent(new w.StorageEvent("storage", { key: storageKey, storageArea: w.localStorage }));
+  }
+});
+
+test("restored side tabs are dropped only after the registry and task list that would resolve them have loaded", { timeout: 20_000 }, async (test) => {
   const host = fakeHost();
   host.holdRuns = gate();
   host.holdSurfaces = gate();
+  test.after(() => { host.holdRuns?.open(); host.holdSurfaces?.open(); });
   const notes = { id: "surface:octopus-os:notes", target: { kind: "surface", runId: "", surfaceId: "notes", workspaceKey: "octopus-os" } };
   await mount(host, { seed: seedSecondary([chatTab("run-gone"), chatTab("run-1"), notes], chatTab("run-1").id) });
   await until(() => secondaryTabs().length === 3, () => `restored tabs were not shown while loading: ${secondaryTabs().map((tab) => tab.textContent)}`);
@@ -444,7 +558,8 @@ test("restored side tabs are dropped only after the registry and task list that 
   host.holdRuns.open(); host.holdRuns = null;
   await until(() => secondaryTabs().length === 1, () => `a tab for a run the loaded task list lacks was kept: ${secondaryTabs().map((tab) => tab.textContent)}`);
   assert.deepEqual(secondaryTabs().map((tab) => tab.textContent), ["Task run-1"]);
-  assert.deepEqual((await storedSecondary()).tabs.map((tab) => tab.id), [chatTab("run-1").id]);
+  await until(() => host.stored().tabs.map((tab) => tab.id).join() === chatTab("run-1").id,
+    () => `the removed tab remains in pane storage: ${host.stored().tabs.map((tab) => tab.id)}`);
 });
 
 test("task sources open as one Sources tab per task, prefer the loaded history, and survive the shell losing its surface", { timeout: 20_000 }, async () => {
@@ -534,13 +649,14 @@ test("the source window releases a moved tab only while it still holds that targ
   await settle();
   assert.deepEqual(host.called("acknowledgeClientPaneTransfer"), [[{ released: false, transferId: "transfer-1" }], [{ released: true, transferId: "transfer-2" }]]);
   assert.ok(toasts(host).includes("The source changed during handoff. It was retained and the destination move was cancelled."));
-  assert.deepEqual(secondaryTabs().map((tab) => tab.textContent), ["Task run-1"], "a released tab stays until the destination finalizes");
+  assert.deepEqual(secondaryTabButtons().map((tab) => tab.textContent), ["Task run-1"], "a released tab stays until the destination finalizes");
+  assert.deepEqual(secondaryTabs(), [], "the source tab is inert during handoff");
   assert.deepEqual((await storedSecondary()).tabs.map((tab) => tab.id), [chatTab("run-1").id]);
   emit("onClientPaneTransferFinalized", completion("transfer-2", "run-1"));
   await until(() => host.called("acknowledgeClientPaneSourceFinalization").length === 1, "the source never acknowledged finalization");
   assert.deepEqual(host.called("acknowledgeClientPaneSourceFinalization"), [[{ transferId: "transfer-2" }]]);
   assert.deepEqual(host.storedAtHandoff, [[]], "the source forgets the tab durably before acknowledging the handoff");
-  await until(() => secondaryTabs().length === 0, "the finalized tab stayed in the source window");
+  await until(() => secondaryTabButtons().length === 0, "the finalized tab stayed in the source window");
   assert.deepEqual(await storedSecondary(), { version: 3, open: false, activeTabId: "", tabs: [], layout: { ...sourceLayout, focused: false, activePane: "primary" } });
   assert.deepEqual(host.called("windowControl"), [], "the primary window never closes itself");
 });
@@ -558,6 +674,7 @@ test("an independent window hands over its whole surface from the titlebar and c
   assert.deepEqual(host.called("acknowledgeClientPaneTransfer"), [[{ released: true, transferId: "transfer-1" }], [{ released: false, transferId: "t-2" }]]);
   await command("toggle_split");
   await until(() => document.querySelector(".workspace-pane-launcher"), "the side pane never opened");
+  assert.deepEqual(host.stored().tabs, [], "opening the empty pane shows a launcher without creating a tab");
   pointer(stubIn("primary", "home"), "pointerdown"); await settle();
   await drag(document.querySelector(".app-titlebar-surface-context"));
   assert.equal(host.called("beginClientPaneTransfer").length, 1, "a window with an open side pane is not one surface");
@@ -763,8 +880,14 @@ test("a worker environment tab shows the code comments the loaded task's assista
   assert.deepEqual(comments(), [], "a room whose run is not loaded gets no comments from another task");
 });
 
-test("chat and Home surfaces show a content loading state while their renderer loads, and a side pane without tabs keeps the chat header", { timeout: 20_000 }, async () => {
+test("chat and Home surfaces show a content loading state while their renderer loads, and a side pane without tabs keeps the chat header", { timeout: 20_000 }, async (test) => {
   const chatGate = gate(), homeGate = gate();
+  test.after(() => {
+    globalThis.chatViewGate = null;
+    globalThis.homeViewGate = null;
+    chatGate.open();
+    homeGate.open();
+  });
   globalThis.homeViewGate = homeGate.promise;
   await mount(fakeHost());
   await until(() => pane("primary")?.querySelector('.surface-content-loading-state[aria-label="Opening Home"]'), "Home never showed its loading state");
@@ -780,18 +903,18 @@ test("chat and Home surfaces show a content loading state while their renderer l
   const host = document.createElement("div");
   document.body.append(host);
   const paneRoot = createRoot(host);
+  test.after(() => { paneRoot.unmount(); host.remove(); });
   const props = { accessProfile: "live", surface, topology: { environments: [], interfaceIndex: {}, projection: { mode: "offline" } }, query: "", onQueryChange() {}, searchPlaceholder: "", searchFocusTick: 0,
     dashboardScope: "System", dashboardTopologyMode: "drilldown", dashboardFilters: {}, selected: null, chatWorkspace: { activeRunId: "run-9", activeRun: null }, homeRunId: "home", voiceSession: {},
     homeViewMode: "voice", paneRole: "secondary", commandsActive: true, inspectorOpen: false, onSelect() {}, onCloseInspector() {}, onOpenFiles() {}, voiceSurfaces: [], installedVoiceWidgetIds: [],
     installedVoiceWidgetsReady: true, builtinVoiceWidgetSources: {}, workerEnvironmentSurfaces: [] };
+  const headerMode = () => host.querySelector('[data-stub="chat"]')?.dataset.headerMode;
   paneRoot.render(React.createElement(SurfaceHost, props));
-  await until(() => host.querySelector('[data-stub="chat"]'), "the standalone side surface never rendered");
-  assert.equal(host.querySelector('[data-stub="chat"]').dataset.headerMode, "pane");
-  paneRoot.render(React.createElement(SurfaceHost, { ...props, paneTabStripVisible: true })); await settle(2);
-  assert.equal(host.querySelector('[data-stub="chat"]').dataset.headerMode, "none");
-  paneRoot.render(React.createElement(SurfaceHost, { ...props, paneRole: "primary" })); await settle(2);
-  assert.equal(host.querySelector('[data-stub="chat"]').dataset.headerMode, "window");
-  paneRoot.unmount(); host.remove();
+  await until(() => headerMode() === "pane", "the standalone side surface did not render the pane header");
+  paneRoot.render(React.createElement(SurfaceHost, { ...props, paneTabStripVisible: true }));
+  await until(() => headerMode() === "tab", () => `the tab strip did not take over the chat header: ${headerMode()}`);
+  paneRoot.render(React.createElement(SurfaceHost, { ...props, paneRole: "primary" }));
+  await until(() => headerMode() === "window", () => `the primary surface did not restore the window header: ${headerMode()}`);
 });
 
 test("a side pane shows its tab strip only when tabs need it, lends a lone tab's drag to its surface and flips its focus control", { timeout: 20_000 }, async () => {
@@ -963,4 +1086,58 @@ test("watcher profile mounts 70 ledger-only runs without infinite update loops o
   const alerts = [...document.querySelectorAll('[role="alert"]')].map((node) => node.textContent);
   assert.deepEqual(alerts, [], `unexpected watcher alerts: ${JSON.stringify(alerts)}`);
   assert.equal(errors.length, 0, `unexpected watcher errors: ${errors.map(String).join("; ")}`);
+});
+
+test("Applications opens a compatible unsent draft and returns to it with its attachments", { timeout: 20_000 }, async () => {
+  const host = fakeHost();
+  const applicationId = "clock_events";
+  const worker = {
+    ...writerAgent, id: "worker.test", label: "Writer", applications: [{ id: applicationId }],
+    client_template_application_ids: [applicationId],
+    provider_interface_ids: [provider.id], interface_policy: { [provider.id]: { models: ["model-a"] } },
+  };
+  const project = { ee_id: "ee.root", is_os_root: true, display_name: "Root", agent_catalog_digest: "catalog-1" };
+  const read = host.transport.projectionRead;
+  host.transport.projectionRead = (request) => request.method === "projection.operator.chat.contexts" ? Promise.resolve({
+    application_catalog: [{ id: applicationId, name: "Clock", category: "connector", interfaces: ["world_clock"], receives_events: true, receiving_run_ids: ["run-2"] }],
+    contexts: [{ ...project, workers: [worker, {
+      ...worker, id: "worker.editor", client_agent_id: "agent-editor", client_agent_name: "Editor", client_template_application_ids: [],
+    }] }, { ...project, ee_id: "ee.research", is_os_root: false, display_name: "Research", workers: [{
+      ...worker, id: "worker.research", client_agent_id: "agent-research", client_agent_name: "Researcher",
+    }] }],
+  }) : read(request);
+  const catalogTab = { id: "surface:octopus-os:applications", target: { kind: "surface", surfaceId: "applications", workspaceKey: "octopus-os", runId: "" } };
+  await mount(host, { seed: seedSecondary([catalogTab], catalogTab.id, { surfaceId: "chat", runId: "run-1" }) });
+  await openTask("run-1");
+  const catalog = () => stubIn("secondary", "ApplicationsView")?.props;
+  await until(() => catalog()?.taskTargets(applicationId).destinations.length === 2,
+    () => `the app could not resolve its Agents: ${JSON.stringify(catalog()?.taskTargets(applicationId))}`);
+  assert.deepEqual(catalog().taskTargets(applicationId).destinations.map((target) => [target.agentId, target.projectEeId]),
+    [["agent-research", "ee.research"], ["agent-writer", "ee.root"]]);
+  catalog().onUseApplication(applicationId, "agent-writer");
+  const composer = () => stubIn("secondary", "chat")?.props;
+  await until(() => composer()?.workspace.applicationIds.includes(applicationId), "the application was never selected on the draft");
+  assert.equal(composer().workspace.activeRunId, "");
+  assert.equal(composer().workspace.agentPresetId, "agent-writer");
+  composer().workspace.setText("Unsent notes");
+  composer().workspace.onFilesPicked([new File(["Draft content"], "notes.txt", { type: "text/plain" })]);
+  await until(() => composer()?.workspace.text === "Unsent notes" && composer().workspace.attachments.length === 1, "the draft content was never added");
+
+  composer().onManageApplications(applicationId);
+  await until(() => catalog()?.focusApplication?.applicationId === applicationId, "Manage applications did not open the selected application");
+  catalog().onOpenRun("run-2", "task");
+  await until(() => composer()?.workspace.activeRunId === "run-2", "the existing recipient did not open");
+  secondaryTabs().find((tab) => tab.closest("[data-pane-tab-id]")?.dataset.paneTabId === catalogTab.id)
+    .dispatchEvent(new w.MouseEvent("mousedown", { button: 0, bubbles: true }));
+  await until(() => catalog()?.onReturnToTask, "the catalog lost its return destination");
+  catalog().onUseApplication(applicationId, "agent-research");
+  await until(() => toasts(host).includes("An unfinished draft uses another Agent. Open it or select its Agent here."), "another Agent was not blocked from replacing the draft");
+  catalog().onReturnToTask();
+  await until(() => composer()?.workspace.activeRunId === "", "the original draft did not reopen");
+  const draft = composer().workspace;
+  assert.deepEqual([draft.agentPresetId, draft.text, draft.attachments.map((file) => file.name), draft.applicationIds],
+    ["agent-writer", "Unsent notes", ["notes.txt"], [applicationId]]);
+  assert.equal(stubIn("primary", "chat").dataset.run, "run-1");
+  assert.deepEqual(host.turns, []);
+  assert.deepEqual(host.called("mutateOctopusOsWorkspace"), []);
 });

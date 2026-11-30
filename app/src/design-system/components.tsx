@@ -197,10 +197,7 @@ export function OcMenuItem({
 }: OcMenuItemProps) {
   const icon = leadingIcon ? (
     <Glyph
-      className={cx(
-        description ? "icon-sm" : "icon-xs",
-        "shrink-0 opacity-75 group-focus:opacity-100 group-hover:opacity-100",
-      )}
+      className={cx(description ? "icon-sm" : "icon-xs", "shrink-0")}
       name={leadingIcon}
       size={description ? 18 : 16}
     />
@@ -237,7 +234,7 @@ export function OcMenuItem({
           {icon ? <span className="oc-menu-item-icon">{icon}</span> : null}
           <span className={cx("min-w-0 flex-1", allowWrap ? "whitespace-normal" : "truncate")}>{label}</span>
           {rightText != null ? <span className="oc-menu-item-right-text">{rightText}</span> : null}
-          {keyboardShortcut != null ? <span className="oc-menu-item-shortcut">{keyboardShortcut}</span> : null}
+          {keyboardShortcut != null ? <kbd className="oc-menu-item-shortcut">{keyboardShortcut}</kbd> : null}
           {end}
         </span>
       ) : (
@@ -251,7 +248,7 @@ export function OcMenuItem({
             )}>{description}</span>
           </span>
           {rightText != null ? <span className="oc-menu-item-right-text">{rightText}</span> : null}
-          {keyboardShortcut != null ? <span className="oc-menu-item-shortcut">{keyboardShortcut}</span> : null}
+          {keyboardShortcut != null ? <kbd className="oc-menu-item-shortcut">{keyboardShortcut}</kbd> : null}
           {end}
         </span>
       )}

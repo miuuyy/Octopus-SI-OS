@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type SVGProps } from "react";
 import type { ClientAgentDefinition } from "../../agentPresets";
-import type { ChatApplicationChoice, ChatExecutionContext, ChatWorkerEnvironmentRoom } from "../../chatRuns";
+import type { ApplicationReceivers, ChatApplicationChoice, ChatExecutionContext, ChatWorkerEnvironmentRoom } from "../../chatRuns";
 import { OcDropdown } from "../../design-system/OcDropdown";
-import { OcMenuItem, OcMenuSectionLabel } from "../../design-system/components";
+import { OcMenuItem, OcMenuSectionLabel, OcMenuSeparator } from "../../design-system/components";
 import { AgentPresetLogo } from "../agent/AgentPresetLogo";
 import { ProjectLogo } from "../project/ProjectLogo";
 import { Glyph } from "../IconGlyphs";
@@ -34,6 +34,7 @@ type Props = {
   accessMode: TaskAccessMode;
   fullAccessUnavailableReason: string;
   applicationIds: string[];
+  eventListeners: ApplicationReceivers;
   applicationLocked: boolean;
   applicationLockReason: "" | "turn" | "saving" | "read-only";
   driverNames: string[];
@@ -46,6 +47,7 @@ type Props = {
   onAccessModeChange: (accessMode: TaskAccessMode) => void;
   onEeChange: (eeId: string) => void;
   onApplicationToggle: (applicationId: string) => void;
+  onManageApplications?: (applicationId?: string) => void;
   onDriverToggle: (driverName: string) => void;
 };
 
@@ -56,6 +58,7 @@ export function ComposerUtilityBar({
   accessMode,
   fullAccessUnavailableReason,
   applicationIds,
+  eventListeners,
   applicationLocked,
   applicationLockReason,
   driverNames,
@@ -68,6 +71,7 @@ export function ComposerUtilityBar({
   onAccessModeChange,
   onEeChange,
   onApplicationToggle,
+  onManageApplications,
   onDriverToggle,
 }: Props) {
   const selectedContext = contexts.find((context) => context.eeId === eeId) ?? null;
@@ -100,6 +104,11 @@ export function ComposerUtilityBar({
   const applications = workerApplications.filter((application) => selectedAgent
     ? selectedAgent.applicationIds.includes(application.id)
     : runId ? applicationIds.includes(application.id) : false);
+  const singleSelectedApp = applicationIds.length === 1 ? applications.find((app) => app.id === applicationIds[0]) : undefined;
+  const unavailable = applicationIds.filter((id) => !applications.some((app) => app.id === id));
+  const addableApplications = selectedAgent
+    ? workerApplications.filter((application) => !selectedAgent.applicationIds.includes(application.id))
+    : [];
   const drivers = workerDrivers.filter((driver) => selectedAgent
     ? selectedAgent.driverNames.includes(driver.name)
     : runId ? attachedRooms.some((room) => room.kind === driver.name) : false);
@@ -263,69 +272,97 @@ export function ComposerUtilityBar({
 
         <UtilityBarDropdown
           collapse="sm"
-          disabled={applicationLocked || !applications.length}
+          disabled={!onManageApplications && !applications.length && !addableApplications.length}
           icon={<Glyph name="storefront" size={16} />}
           indicator="collapsible-chevron"
           navigationTarget="workspace-applications"
-          title={applicationLocked
-            ? applicationLockReason === "turn"
-              ? "Applications can be changed after this turn settles"
-              : applicationLockReason === "saving"
-                ? "Application changes are being saved"
-                : "This task is read-only"
-            : applications.length
-              ? runId
-                ? "Choose applications for this task"
-                : "Choose which applications provided by this Agent this task can use"
-              : "No applications are available for this task"}
-          value={selectionLabel(
-            applicationIds,
-            applications.map((application) => ({
-              id: application.id,
-              label: application.name,
-              selectedByDefault: application.selectedByDefault,
-            })),
-            "applications",
-            false,
-          )}
+          title="Apps for this task"
+          value={applicationIds.length ? `Apps · ${applicationIds.length}` : "Apps"}
           valueClassName="max-w-40 text-sm"
         >
-          {(_close, query) => (
-            <div className={MENU_BODY_CLASS}>
-              <MenuSearch placeholder="Search applications" />
-              <div className={MENU_LIST_CLASS}>
-                {(["connector", "plugin", "artifact"] as const).map((category) => {
-                  const rows = applications.filter((application) => (
-                    application.category === category
-                    && matches(`${application.name} ${application.id} ${application.description}`, query)
-                  ));
-                  if (!rows.length) return null;
-                  return (
-                    <div className={MENU_SECTION_CLASS} key={category}>
-                      <OcMenuSectionLabel className="text-token-description-foreground">{applicationCategoryLabel(category)}</OcMenuSectionLabel>
-                      {rows.map((application) => (
-                        <UtilityBarItem
-                          icon={<ApplicationChoiceLogo application={application} />}
-                          keepOpen
-                          key={application.id}
-                          label={application.name}
-                          selected={applicationIds.includes(application.id)}
-                          subText={capabilityChoiceDescription(
-                            !runId && application.selectedByDefault,
-                            application.description || application.id,
-                          )}
-                          onSelect={() => onApplicationToggle(application.id)}
-                        />
-                      ))}
-                    </div>
-                  );
-                })}
-                {!applications.some((application) => matches(`${application.name} ${application.id} ${application.description}`, query))
-                  ? <UtilityBarDisabledItem label="No applications found" />
-                  : null}
+          {(close, query) => {
+            const match = (app: ChatApplicationChoice) => matches(`${app.name} ${app.id} ${app.description} ${applicationGroup(app)}`, query);
+            const choices = applications.filter(match);
+            const additions = addableApplications.filter(match);
+            return (
+              <div className={MENU_BODY_CLASS}>
+                <MenuSearch placeholder="Search apps" />
+                <div className={MENU_LIST_CLASS}>
+                  {applicationLocked && <div className="px-2 py-1 text-xs text-token-description-foreground" role="status">
+                    {applicationLockReason === "turn" ? "You can change apps after this turn."
+                      : applicationLockReason === "saving" ? "Saving your changes…" : "App access is read-only in this task."}
+                  </div>}
+                  {(["Tools", "Channels", "Context", "Other apps"] as const).map((group) => {
+                    const rows = choices.filter((app) => applicationGroup(app) === group);
+                    if (!rows.length) return null;
+                    return (
+                      <div className={MENU_SECTION_CLASS} key={group}>
+                        <OcMenuSectionLabel>{group}</OcMenuSectionLabel>
+                        {rows.map((app) => {
+                          const selected = applicationIds.includes(app.id);
+                          const description = app.receivesEvents
+                            ? channelDescription(eventListeners[app.id] ?? [], runId, selected)
+                            : capabilityChoiceDescription(!runId && app.selectedByDefault, app.description || app.name);
+                          return <UtilityBarItem
+                            checkable
+                            disabled={applicationLocked}
+                            icon={<ApplicationChoiceLogo application={app} />}
+                            keepOpen
+                            key={app.id}
+                            label={app.name}
+                            selected={selected}
+                            subText={description}
+                            title={app.receivesEvents ? `${app.name} · ${description}` : app.name}
+                            onSelect={() => onApplicationToggle(app.id)}
+                          />;
+                        })}
+                      </div>
+                    );
+                  })}
+                  {selectedAgent && additions.length > 0 && <div className={MENU_SECTION_CLASS}>
+                    <OcMenuSectionLabel>{runId ? `Outside ${selectedAgent.name}’s task access` : `Add to ${selectedAgent.name}`}</OcMenuSectionLabel>
+                    {additions.map((app) => {
+                      const description = runId ? "This task was created without this app"
+                        : app.receivesEvents ? `Adds to ${selectedAgent.name}. ${channelDescription(eventListeners[app.id] ?? [], "", true)}.`
+                        : `Adds to ${selectedAgent.name} and enables in this draft`;
+                      return <UtilityBarItem
+                        disabled={applicationLocked || Boolean(runId)}
+                        icon={<ApplicationChoiceLogo application={app} />}
+                        keepOpen
+                        key={app.id}
+                        label={app.name}
+                        selected={false}
+                        subText={description}
+                        title={description}
+                        onSelect={() => onApplicationToggle(app.id)}
+                      />;
+                    })}
+                  </div>}
+                  {unavailable.filter((id) => matches(id, query)).map((id) => (
+                    <UtilityBarDisabledItem key={id} label={`Unavailable selection: ${selectedWorker?.unavailableApplications?.find((app) => app.id === id)?.name || id}`} />
+                  ))}
+                  {!choices.length && !additions.length && !unavailable.some((id) => matches(id, query)) && <UtilityBarDisabledItem label={
+                    query.trim() ? "No matching apps" : selectedAgent || runId ? "No apps available for this task" : "Choose an agent to see its apps"
+                  } />}
+                </div>
+                {onManageApplications && <>
+                  <OcMenuSeparator />
+                  {singleSelectedApp && <OcMenuItem
+                    leading={<ApplicationChoiceLogo application={singleSelectedApp} />}
+                    label={`View ${singleSelectedApp.name}`}
+                    onClick={() => { close(); onManageApplications(singleSelectedApp.id); }}
+                    role="menuitem"
+                  />}
+                  <OcMenuItem
+                    leadingIcon="storefront"
+                    label="Manage applications"
+                    onClick={() => { close(); onManageApplications(); }}
+                    role="menuitem"
+                  />
+                </>}
               </div>
-            </div>
-          )}
+            );
+          }}
         </UtilityBarDropdown>
 
         <UtilityBarDropdown
@@ -660,14 +697,29 @@ function selectionLabel(
   return `${selected.length} ${pluralLabel}`;
 }
 
+function channelDescription(listeners: ApplicationReceivers[string], runId: string, selected: boolean): string {
+  const others = listeners.filter((task) => task.runId !== runId);
+  const here = runId ? listeners.some((task) => task.runId === runId) : selected;
+  if (!others.length) {
+    if (here) return runId ? "Messages arrive in this task" : "Messages will arrive in this task";
+    return "Enable to receive messages in this task";
+  }
+  const destination = others.length === 1
+    ? others[0].title ? `“${others[0].title}”` : "another task"
+    : `${others.length} other tasks`;
+  if (here) return runId ? `Messages arrive here and in ${destination}` : `Messages will arrive here and in ${destination}`;
+  return `Messages arrive in ${destination}`;
+}
+
 function capabilityChoiceDescription(selectedByDefault: boolean, description: string): string {
   return selectedByDefault ? `Project default · ${description}` : description;
 }
 
-function applicationCategoryLabel(category: "connector" | "plugin" | "artifact"): string {
-  if (category === "connector") return "Connectors";
-  if (category === "plugin") return "Plugins";
-  return "Artifacts";
+function applicationGroup(app: ChatApplicationChoice): "Tools" | "Channels" | "Context" | "Other apps" {
+  if (app.receivesEvents) return "Channels";
+  if (app.hasTaskTools) return "Tools";
+  if (app.category === "artifact") return "Context";
+  return "Other apps";
 }
 
 function collapseClass(collapse: "none" | "sm" | "xs"): string {
@@ -675,6 +727,8 @@ function collapseClass(collapse: "none" | "sm" | "xs"): string {
 }
 
 function UtilityBarItem({
+  checkable = false,
+  disabled = false,
   icon,
   keepOpen = false,
   label,
@@ -683,6 +737,8 @@ function UtilityBarItem({
   title,
   onSelect,
 }: {
+  checkable?: boolean;
+  disabled?: boolean;
   icon: ReactNode;
   keepOpen?: boolean;
   label: ReactNode;
@@ -695,6 +751,7 @@ function UtilityBarItem({
   return (
     <ShellTooltip className="w-full min-w-0" disabled={!tooltip} label={tooltip}>
       <OcMenuItem
+        disabled={disabled}
         data-text-value={tooltip || undefined}
         label={(
           <span className="flex w-full items-center gap-1.5">
@@ -713,7 +770,8 @@ function UtilityBarItem({
           if (keepOpen) event.preventDefault();
           onSelect();
         }}
-        role="menuitem"
+        aria-checked={checkable ? selected : undefined}
+        role={checkable ? "menuitemcheckbox" : "menuitem"}
         selected={selected}
       />
     </ShellTooltip>

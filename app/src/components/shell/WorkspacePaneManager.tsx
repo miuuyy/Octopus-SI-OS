@@ -110,17 +110,23 @@ export function WorkspacePaneManager({
   useEffect(() => {
     const rememberFocus = (event: FocusEvent) => {
       if (!(event.target instanceof HTMLElement) || event.target === document.body) return;
-      lastFocusRef.current = event.target;
       const pane = event.target.closest<HTMLElement>('[data-pane-manager-controls], .workspace-pane-secondary');
-      lastFocusOwnerRef.current = pane?.dataset.paneManagerId ?? pane?.closest<HTMLElement>('.workspace-pane-manager')?.dataset.paneManagerId ?? null;
+      const owner = pane?.dataset.paneManagerId ?? pane?.closest<HTMLElement>('.workspace-pane-manager')?.dataset.paneManagerId ?? null;
+      if (!previousOpenRef.current && owner === managerId && lastFocusOwnerRef.current !== managerId) {
+        returnFocusRef.current = lastFocusRef.current;
+      }
+      lastFocusRef.current = event.target;
+      lastFocusOwnerRef.current = owner;
     };
     window.addEventListener("focusin", rememberFocus);
     return () => window.removeEventListener("focusin", rememberFocus);
-  }, []);
+  }, [managerId]);
 
   useLayoutEffect(() => {
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (secondaryOpen && !previousOpenRef.current) returnFocusRef.current = active === document.body ? lastFocusRef.current : active;
+    if (secondaryOpen && !previousOpenRef.current && lastFocusOwnerRef.current !== managerId) {
+      returnFocusRef.current = active === document.body ? lastFocusRef.current : active;
+    }
     if (primaryBlocked && active && primaryRef.current?.contains(active)) {
       const target = [...secondaryRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]') ?? []]
         .find((element) => !element.closest('[inert], [hidden], [aria-hidden="true"]') && element.getClientRects().length > 0) ?? secondaryRef.current;

@@ -206,7 +206,9 @@ A workspace Driver operates in the chosen folder. A worktree Driver supplies a
 separate Git worktree. Choose according to where the work should happen;
 creating a task does not itself promise branch isolation.
 
-Web links in messages open in a browser tab inside the client. The toolbar retains an explicit **Open in default browser** action. These manually opened pages belong to the client window; opening one does not start a task or grant a model access to it.
+**New tab** opens the workspace launcher. In Live, enter a web address or type a search and press Enter. Search sends the submitted query to Google. On macOS, ⌘T opens a tab and ⌘L focuses its address field. **Customize** lets you choose the shortcuts on the new tab and reorder them by dragging. From a focused drag handle, use Space, the arrow keys, then Space to drop. **Done** saves the shortcuts in your client profile. **More tools** lists additional actions available in the current task.
+
+Web links in messages use the same personal browser. Its toolbar includes **Open in default browser**. The task's own browser is available separately through its worker environment.
 
 Artifacts opened from the tool trace, Sources, and Outputs use the right **Files**
 pane. A recorded read shows the content read at that point, including its recorded
@@ -253,7 +255,7 @@ Extensions let you arrange and extend how the client presents your work.
 
 | Catalog | What it adds | Example |
 | --- | --- | --- |
-| **Applications** | Interface or context packages a run can use. The catalog groups AI Providers, Connectors, Plugins, and Context. | A model provider, the Slack connector, an MCP server plugin. |
+| **Applications** | Interface or context packages a run can use. The catalog groups message channels separately from providers, connectors, plugins and context. | A model provider, the Slack connector, an MCP server plugin. |
 | **Drivers** | Worker-environment kinds, their doors, and tools. They supply the room where effects happen. | A browser session or a Git worktree. |
 | **Settings → Extensions** | Client widgets, tabs/panels, inputs, and guided repairs. Their declared sources and actions are reviewed during setup. | A Home widget, an additional workspace view, or Smart gestures. |
 
@@ -281,13 +283,12 @@ Installation and access are separate:
    and shows that account with its plan, which must be a paid one. Unity MCP
    connects to the local server MCP for Unity starts from the Unity Editor and
    shows the Editor project it serves.
-3. **Make available** admits it within Home or the chosen Project's ceiling.
-   Installing an application lets the Home and task workers and the Computer
-   Use Agent preset use it; there is no separate list to edit. An application outside an Agent's ceiling appears
-   disabled in the Agent dialog with the reason, and saving an Agent brings it
-   up to its template's current ceiling.
-4. **Select/connect** gives a task the relevant bindings. A default for new
-   tasks is not evidence that an existing task already uses it.
+3. Under **Availability for new tasks**, **Available** allows the app in the selected Home or Project. **By default** selects it for new tasks within that scope. The Agent’s template also determines which apps a task can use.
+4. Open **Apps** in the task composer to choose tools, incoming channels or context. In a draft, **Add to** followed by an Agent name lets you explicitly add an eligible app to that Agent and the draft. An existing task keeps the Agent configuration it was created with.
+
+In an application's details, **Use in new task** opens a draft. When several Agents can use the app, choose the Agent and Project. The message is sent when you press Send. From a task, **Apps → Manage applications** opens the catalog. **Back to chat** returns to the draft or conversation.
+
+Telegram, Slack and Email can deliver incoming messages to tasks. **Messages and tasks** shows which tasks currently have an incoming route. A message arriving on a shared channel can reach more than one task. New drafts leave a channel unselected when another task already receives its events. You can explicitly enable it to receive messages in the new task too. A reply in Octopus stays in the task history until a sending tool posts it to the external service.
 
 In a task with **Full access**, connected MCP applications never ask before a
 tool runs. In **Project access**, a tool asks for your approval in the chat

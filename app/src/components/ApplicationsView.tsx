@@ -4,6 +4,7 @@ import "./catalog/application-artwork.css";
 import {
   Fragment,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -58,6 +59,7 @@ import { ApplicationAvailabilityList, type ApplicationAvailabilityChange } from 
 import { ApplicationConnectDialog, type ApplicationConnectMode } from "./applications/ApplicationConnectDialog";
 import { ApplicationConnectionControl } from "./applications/ApplicationConnectionControl";
 import { ApplicationLogo, ApplicationMiniLogo } from "./applications/ApplicationLogo";
+import { ApplicationTaskUse, type ApplicationTaskRun } from "./applications/ApplicationTaskUse";
 import {
   applicationConnectionSummary,
   configurationFieldKey,
@@ -68,6 +70,7 @@ import {
   type ApplicationProject,
   type ApplicationProjectState,
   type ApplicationRecord,
+  type ApplicationTaskTargets,
 } from "./applications/applicationModel";
 import {
   CatalogInstalledRail,
@@ -158,14 +161,16 @@ type ApplicationPackLifecycleOperation = Omit<ApplicationLifecycleOperation, "op
 };
 
 type ApplicationCatalogView = "browse" | "manage";
+type ApplicationCatalogCategory = ApplicationCategory | "channel";
 
-const CATEGORY_ORDER: ApplicationCategory[] = ["provider", "connector", "plugin", "artifact"];
+const CATEGORY_ORDER: ApplicationCatalogCategory[] = ["channel", "plugin", "provider", "connector", "artifact"];
 const PACKS_SECTION_ID = "packs";
 const INSTALL_LOCKED = "Another installation is in progress.";
 const PAGE_LAYOUT_TRANSITION = { type: "spring", duration: 0.5, bounce: 0.1 } as const;
 const INSTALLED_SECTIONS_TRANSITION = { duration: 0.24, ease: [0.2, 0, 0, 1] } as const;
 const SHA256_DIGEST = /^[a-f0-9]{64}$/;
-const CATEGORY_COPY: Record<ApplicationCategory, { title: string }> = {
+const CATEGORY_COPY: Record<ApplicationCatalogCategory, { title: string }> = {
+  channel: { title: "Channels" },
   provider: { title: "AI Providers" },
   connector: { title: "Connectors" },
   plugin: { title: "Plugins" },
@@ -174,10 +179,22 @@ const CATEGORY_COPY: Record<ApplicationCategory, { title: string }> = {
 
 export function ApplicationsView({
   accessProfile,
+  focusApplication,
+  onOpenRun,
+  onReturnToTask,
+  onUseApplication,
+  runs = [],
   searchFocusTick,
+  taskTargets,
 }: {
   accessProfile: OctopusClientAccessProfile;
+  focusApplication?: { applicationId?: string };
+  onOpenRun?: (runId: string, role: "home" | "task") => void;
+  onReturnToTask?: () => void;
+  onUseApplication?: (applicationId: string, agentId: string) => void;
+  runs?: readonly ApplicationTaskRun[];
   searchFocusTick: number;
+  taskTargets?: (applicationId: string) => ApplicationTaskTargets;
 }) {
   const generation = useProjectionStructureGeneration();
   const reducedMotion = useReducedMotion();
@@ -194,6 +211,7 @@ export function ApplicationsView({
   const browsePackRefs = useRef(new Map<string, HTMLElement>());
   const manageCardRefs = useRef(new Map<string, HTMLElement>());
   const detailOriginRef = useRef<HTMLElement | null>(null);
+  const lastFocusRequest = useRef<typeof focusApplication>(undefined);
   const [projectedApplications, setApplications] = useState<ApplicationRecord[]>([]);
   const [projectedPacks, setApplicationPacks] = useState<ApplicationPackRecord[]>([]);
   const [projects, setProjects] = useState<ApplicationProject[]>([]);
@@ -209,7 +227,7 @@ export function ApplicationsView({
   const [manageQuery, setManageQuery] = useState("");
   const [catalogView, setCatalogView] = useState<ApplicationCatalogView>("browse");
   const [detailReturnView, setDetailReturnView] = useState<ApplicationCatalogView>("browse");
-  const [manageCategory, setManageCategory] = useState<ApplicationCategory>("connector");
+  const [manageCategory, setManageCategory] = useState<ApplicationCatalogCategory>("channel");
   const [selectedId, setSelectedId] = useState("");
   const [selectedPackId, setSelectedPackId] = useState("");
   const [highlightedId, setHighlightedId] = useState("");
@@ -409,7 +427,7 @@ export function ApplicationsView({
     }
   }, [probeKey]);
   const groups = CATEGORY_ORDER.flatMap((category) => {
-    const rows = visible.filter((application) => application.category === category);
+    const rows = visible.filter((application) => catalogApplicationCategory(application) === category);
     return rows.length ? [{ category, rows }] : [];
   });
   const browseSections = [
@@ -418,14 +436,14 @@ export function ApplicationsView({
   ];
   const shownBrowseSection = browseSection && browseSections.some((section) => section.id === browseSection) ? browseSection : null;
   const manageCategories = CATEGORY_ORDER
-    .map((category) => ({ category, count: applications.filter((application) => application.category === category).length }))
+    .map((category) => ({ category, count: applications.filter((application) => catalogApplicationCategory(application) === category).length }))
     .filter(({ count }) => count > 0);
   const shownManageCategory = manageCategories.some(({ category }) => category === manageCategory)
     ? manageCategory
     : manageCategories[0]?.category ?? manageCategory;
   const manageNeedle = manageQuery.trim().toLowerCase();
   const manageApplications = applications.filter((application) => (
-    application.category === shownManageCategory
+    catalogApplicationCategory(application) === shownManageCategory
     && (!manageNeedle || applicationSearchText(application).includes(manageNeedle))
   ));
   const setupStatusByInterface = useMemo(() => {
@@ -553,6 +571,21 @@ export function ApplicationsView({
   }
 
   useCatalogFocus("application", loadedProfile === accessProfile, (id) => openApplication(id, "manage"));
+
+  useEffect(() => {
+    if (!loaded || !focusApplication || lastFocusRequest.current === focusApplication) return;
+    lastFocusRequest.current = focusApplication;
+    const application = applications.find((entry) => entry.id === focusApplication.applicationId);
+    setCatalogView("manage");
+    if (application) {
+      setManageCategory(catalogApplicationCategory(application));
+      openApplication(application.id, "manage");
+    } else {
+      setSelectedId("");
+      setSelectedPackId("");
+      openManage();
+    }
+  }, [applications, focusApplication, loaded]);
 
   function openApplicationPack(id: string) {
     scrollOffsetRef.current = scrollRef.current?.scrollTop ?? 0;
@@ -889,6 +922,7 @@ export function ApplicationsView({
                   <CatalogToolbarBreadcrumb current="Applications" />
                 )}
                 <div className="no-drag flex min-w-0 items-center justify-end gap-2">
+                  {onReturnToTask ? <OcButton leadingIcon="navigateBack" onClick={onReturnToTask} size="sm" variant="ghost">Back to chat</OcButton> : null}
                   {catalogView === "browse" ? (
                     <OcIconButton glyph="settings" id="applications-browse-manage" label="Manage applications" onClick={openManage} size="sm" variant="ghost" />
                   ) : null}
@@ -910,7 +944,7 @@ export function ApplicationsView({
                             <div className="flex items-start justify-between gap-4 px-2">
                               <div className="flex min-w-0 flex-col gap-2">
                                 <h1 className="heading-xl font-normal text-default">Applications</h1>
-                                <div className="text-lg leading-6 text-secondary">Connect Octopus to the tools and context you use</div>
+                                <p className="text-base leading-6 text-secondary">Add plugins for tasks to use, or connect channels to receive messages in Octopus.</p>
                               </div>
                             </div>
                           </div>
@@ -946,8 +980,8 @@ export function ApplicationsView({
                     ) : null}
                     {loaded && shownError && applications.length ? <ApplicationProjectionIssue detail={shownError} /> : null}
                     {packsLoaded && shownPackError && applicationPacks.length ? <ApplicationProjectionIssue detail={shownPackError} /> : null}
-                    {shownError && applications.length === 0 && (catalogView === "manage" || shownPackError && applicationPacks.length === 0) ? (
-                      <SurfaceState compact title="Applications could not be projected" detail={[shownError, shownPackError].filter(Boolean).join("\n")} actionLabel="Retry" onAction={() => setReloadTick((current) => current + 1)} />
+                    {shownError && applications.length === 0 && (catalogView === "manage" || applicationPacks.length === 0) ? (
+                      <SurfaceState compact title="Applications could not be loaded" detail={[shownError, shownPackError].filter(Boolean).join("\n")} actionLabel="Retry" onAction={() => setReloadTick((current) => current + 1)} />
                     ) : applications.length === 0 && (catalogView === "manage" || applicationPacks.length === 0) ? (
                       <SurfaceState compact title="No application packages found" detail="No verified source or installed interface package is available." actionLabel="Refresh catalog" onAction={() => setReloadTick((current) => current + 1)} />
                     ) : (catalogView === "browse" && visible.length === 0 && visiblePacks.length === 0) || (catalogView === "manage" && manageApplications.length === 0 && manageNeedle) ? (
@@ -1063,11 +1097,16 @@ export function ApplicationsView({
                 onAvailabilityChange={(state, next) => void changeAvailability(selected, state, next)}
                 onBack={closeApplication}
                 onInstall={() => void installOrRepairApplication(selected)}
+                onOpenRun={onOpenRun}
                 onRemove={() => setRemoveId(selected.id)}
+                onReturnToTask={onReturnToTask}
                 onSaveConfiguration={(interfaceId, updates, clears) => void saveConfiguration(selected, interfaceId, updates, clears)}
+                onUseApplication={onUseApplication}
                 projects={projects}
                 rootEeId={rootEeId}
+                runs={runs}
                 setupStatus={applicationSetupStatus(selected, setupStatusByInterface)}
+                taskTargets={taskTargets?.(selected.id)}
               />
             ) : <div className="h-full min-h-0" />}
           </div>
@@ -1081,6 +1120,7 @@ export function ApplicationsView({
         onAvailabilityChange={(application, state, next) => void changeAvailability(application, state, next)}
         onChanged={connectionChanged}
         onClose={() => setConnectTarget(null)}
+        onShowApplication={(id) => { if (selectedId !== id) openApplication(id); }}
         projects={projects}
         rootEeId={rootEeId}
         sessionKey={connectTarget?.session ?? 0}
@@ -1460,74 +1500,64 @@ function ApplicationCard({
   setRef?: (node: HTMLDivElement | null) => void;
   view?: ApplicationCatalogView;
 }) {
+  const descriptionId = useId();
   const attention = applicationAttention(application, connection.summary, setupStatus);
+  const status = attention?.label || (application.installed && connection.summary.status === "none"
+    ? application.requires_connection ? "Connection required" : "Installed"
+    : "");
   return (
     <div
       className={cx(
-        "group flex cursor-interaction! flex-col justify-center gap-2.5 rounded-2xl border border-none border-border/40 p-2 outline-none select-none hover:bg-text/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0",
-        view === "manage" && "rounded-none! border-0!",
+        "group flex min-w-0 flex-wrap items-center gap-1 rounded-2xl p-1 select-none hover:bg-text/5",
+        view === "manage" && "rounded-none px-2",
         highlighted && "bg-text/5",
       )}
-      data-application-open
       data-search-result-active={highlighted || undefined}
-      onClick={() => onOpen(application.id)}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
-        event.preventDefault();
-        onOpen(application.id);
-      }}
       ref={setRef}
-      role="button"
-      tabIndex={0}
     >
-      <div className="flex items-center gap-3">
-        <span className="shrink-0">
-          <span className="flex h-10 w-10 shrink-0 cursor-interaction! items-center justify-center overflow-hidden rounded-lg border border-default bg-transparent">
-            <ApplicationLogo application={application} className="size-full" logoSize={24} />
+      <button
+        aria-describedby={descriptionId}
+        aria-label={application.name}
+        className="flex min-w-0 flex-1 cursor-interaction items-center gap-3 rounded-xl p-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        data-application-open
+        onClick={() => onOpen(application.id)}
+        type="button"
+      >
+        <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-default bg-transparent">
+          <ApplicationLogo application={application} className="size-full" logoSize={24} />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate font-medium text-default">{application.name}</span>
+          <span className="flex min-w-0 flex-col gap-0.5" id={descriptionId}>
+            <span className="line-clamp-1 text-sm leading-5 text-text-description">{application.description}</span>
+            {status ? <span className={cx("text-xs", attention?.tone === "danger" ? "text-danger" : "text-secondary")}>{status}</span> : null}
           </span>
         </span>
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <div className="truncate font-medium text-default">
-                  <span className="inline-flex max-w-full flex-wrap items-center gap-2"><span className="truncate">{application.name}</span></span>
-                </div>
-                {attention ? <div className="flex shrink-0 items-center gap-1"><span className="text-text-description">{attention.label}</span></div> : null}
-              </div>
-            </div>
-            <div className="flex flex-col gap-0.5 text-sm leading-relaxed text-text-description">
-              <div className="line-clamp-1">{application.description}</div>
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center">
-            <ApplicationCardActions accessProfile={accessProfile} application={application} installLocked={installLocked} lifecycle={lifecycle} onInstall={onInstall} onOpen={() => onOpen(application.id)} onRemove={onRemove} view={view} />
-          </div>
-        </div>
+      </button>
+      <div className="flex max-w-full flex-wrap items-center gap-1 pe-1">
+        <ApplicationCardActions accessProfile={accessProfile} application={application} connection={connection} installLocked={installLocked} lifecycle={lifecycle} onInstall={onInstall} onOpen={() => onOpen(application.id)} onRemove={onRemove} />
       </div>
     </div>
   );
 }
 
-function ApplicationCardActions({ accessProfile, application, installLocked, lifecycle, onInstall, onOpen, onRemove, view }: {
+function ApplicationCardActions({ accessProfile, application, connection, installLocked, lifecycle, onInstall, onOpen, onRemove }: {
   accessProfile: OctopusClientAccessProfile;
   application: ApplicationRecord;
+  connection: ApplicationConnectionActions;
   installLocked: boolean;
   lifecycle?: ApplicationLifecycleOperation;
   onInstall: () => void;
   onOpen: () => void;
   onRemove: () => void;
-  view: ApplicationCatalogView;
 }) {
   const repairable = Boolean(applicationRepairExpectation(application));
   if (lifecycle && lifecycleBusy(lifecycle)) return <ApplicationLifecycleButton operation={lifecycle} variant="ghost" />;
   if (!application.installed) return (
     <OcButton
+      aria-label={`${repairable ? "Repair" : "Install"} ${application.name}`}
       disabled={accessProfile !== "live" || installLocked || !repairable && Boolean(application.install_block_reason)}
-      onClick={(event) => {
-        event.stopPropagation();
-        onInstall();
-      }}
+      onClick={onInstall}
       size="sm"
       title={accessProfile !== "live"
         ? `${repairable ? "Repair" : "Install"} applications from the Administrator profile.`
@@ -1541,19 +1571,11 @@ function ApplicationCardActions({ accessProfile, application, installLocked, lif
       {lifecycle?.phase === "failed" ? `Retry ${repairable ? "repair" : "install"}` : repairable ? "Repair" : "Install"}
     </OcButton>
   );
-  const menu = <ApplicationMoreActions accessProfile={accessProfile} application={application} onManage={onOpen} onRemove={onRemove} />;
-  if (view === "manage") return (
-    <div className="flex items-center gap-2">
-      {application.developer ? <div className="w-28 truncate pe-3 text-end text-sm text-secondary">{application.developer}</div> : null}
-      <div className="invisible opacity-0 group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} role="presentation">
-        {menu}
-      </div>
-    </div>
-  );
   return (
-    <div className="flex h-7 shrink-0 items-center justify-end gap-2" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} role="presentation">
-      {menu}
-    </div>
+    <>
+      {application.valid ? <ApplicationConnectionControl {...connection} name={application.name} placement="card" /> : null}
+      <ApplicationMoreActions accessProfile={accessProfile} application={application} onManage={onOpen} onRemove={onRemove} />
+    </>
   );
 }
 
@@ -1571,7 +1593,7 @@ function ApplicationMoreActions({ accessProfile, application, onManage, onRemove
       <OcIconButton
         buttonRef={triggerRef}
         glyph="more"
-        label="More actions"
+        label={`More actions for ${application.name}`}
         onClick={(event) => {
           event.stopPropagation();
           setOpen(true);
@@ -1623,11 +1645,16 @@ function ApplicationDetail({
   onAvailabilityChange,
   onBack,
   onInstall,
+  onOpenRun,
   onRemove,
+  onReturnToTask,
   onSaveConfiguration,
+  onUseApplication,
   projects,
   rootEeId,
+  runs,
   setupStatus,
+  taskTargets,
 }: {
   accessProfile: OctopusClientAccessProfile;
   application: ApplicationRecord;
@@ -1639,11 +1666,16 @@ function ApplicationDetail({
   onAvailabilityChange: (state: ApplicationProjectState, next: ApplicationAvailabilityChange) => void;
   onBack: () => void;
   onInstall: () => void;
+  onOpenRun?: (runId: string, role: "home" | "task") => void;
   onRemove: () => void;
+  onReturnToTask?: () => void;
   onSaveConfiguration: (interfaceId: string, updates: Record<string, string>, clears: string[]) => void;
+  onUseApplication?: (applicationId: string, agentId: string) => void;
   projects: ApplicationProject[];
   rootEeId: string;
+  runs: readonly ApplicationTaskRun[];
   setupStatus?: ClientExtensionActionStatus;
+  taskTargets?: ApplicationTaskTargets;
 }) {
   const summary = connection.summary;
   const partiallyConnectedRunCount = application.partially_connected_run_ids?.length ?? 0;
@@ -1653,10 +1685,23 @@ function ApplicationDetail({
   const environmentFields = (application.configuration?.fields ?? []).filter((field) => field.authored === false);
   const help = application.connection?.help ?? null;
   const reducedMotion = useReducedMotion();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const hasTaskUse = application.receives_events || application.has_task_tools || application.category === "artifact";
+  const useUnavailableReason = !usable
+    ? application.installed
+      ? "Repair the installation to use this app in a task."
+      : application.requires_connection ? "Install and connect this app before using it in a task." : "Install this app before using it in a task."
+    : summary.status === "checking"
+      ? "Checking the connection…"
+      : summary.status === "connected" || (summary.status === "none" && !application.requires_connection)
+        ? ""
+        : "Connect this app before using it in a task.";
+  useEffect(() => { headingRef.current?.focus({ preventScroll: true }); }, []);
   return (
     <section className="flex h-full min-h-0 flex-col text-base select-none">
       <header className="surface-titlebar-spacer draggable flex h-toolbar shrink-0 items-center justify-between gap-2 px-panel">
         <CatalogToolbarBreadcrumb ancestors={[{ id: "applications", label: "Applications", onClick: onBack }]} current={application.name} />
+        {onReturnToTask ? <OcButton className="no-drag" leadingIcon="navigateBack" onClick={onReturnToTask} size="sm" variant="ghost">Back to chat</OcButton> : null}
       </header>
       <div className="plugins-surface-scroll vertical-scroll-fade-mask relative min-h-0 w-full flex-1 overflow-x-hidden overflow-y-auto [--edge-fade-distance:1rem] [scrollbar-gutter:stable]">
         <div className="mx-auto flex min-h-full w-full max-w-[var(--thread-content-max-width)] flex-col px-toolbar pt-panel pb-panel">
@@ -1665,10 +1710,11 @@ function ApplicationDetail({
               <ApplicationLogo application={application} className="size-[60px] overflow-hidden rounded-2xl border border-default bg-transparent" logoSize={28} />
               <div className="flex min-w-0 flex-wrap items-start justify-between gap-4">
                 <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1.5">
-                  <h1 className="heading-base min-w-0 break-words text-default electron:heading-lg">
-                    <span className="flex min-w-0 items-center gap-2">{application.name}<ApplicationFactBadges application={application} setupStatus={setupStatus} summary={summary} /></span>
-                  </h1>
-                  <div className="text-base text-secondary"><span id="application-description">{application.description}</span></div>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <h1 className="heading-base min-w-0 break-words text-default outline-none electron:heading-lg" ref={headingRef} tabIndex={-1}>{application.name}</h1>
+                    <ApplicationFactBadges application={application} setupStatus={setupStatus} summary={summary} />
+                  </div>
+                  <p className="text-base text-secondary">{application.description}</p>
                 </div>
                 <div className="flex max-w-full shrink-0 items-center gap-2">
                   <div className="flex flex-wrap items-center justify-end gap-2">
@@ -1710,6 +1756,44 @@ function ApplicationDetail({
                 <div className="mt-1 whitespace-pre-wrap text-xs opacity-90">{lifecycle.error}</div>
               </div>
             ) : null}
+            {usable && summary.status !== "none" ? (
+              <DetailSection title="Account and connection">
+                <OcCard>
+                  <OcFieldRow
+                    className="flex-wrap gap-2"
+                    control={<ConnectionStatusValue summary={summary} />}
+                    description={summary.account?.detail}
+                    label={summary.account?.label ?? "Account"}
+                    leading={<ApplicationLogo application={application} className="size-8 overflow-hidden rounded-lg border border-default bg-transparent" logoSize={16} />}
+                  />
+                  {summary.message && summary.status !== "connected" ? (
+                    <p className="px-4 py-2 text-sm text-secondary">{summary.message}</p>
+                  ) : null}
+                  {summary.fields.length ? (
+                    <details>
+                      <summary className="cursor-interaction px-4 py-3 text-sm font-medium text-default">Connection settings</summary>
+                      <div className="divide-y divide-token-border border-t border-default">
+                        {summary.fields.map((field) => (
+                          <OcFieldRow
+                            control={field.private_saved && summary.fieldInterfaces.includes(field.interface_id) ? (
+                              <OcButton disabled={configurationSaving || connection.disconnecting} onClick={() => onSaveConfiguration(field.interface_id, {}, [field.name])} size="sm" variant="ghost">Clear</OcButton>
+                            ) : null}
+                            description={[configurationFieldStatus(field), field.help].filter(Boolean).join(" · ")}
+                            key={configurationFieldKey(field)}
+                            label={field.label}
+                          />
+                        ))}
+                      </div>
+                    </details>
+                  ) : null}
+                </OcCard>
+              </DetailSection>
+            ) : null}
+            {hasTaskUse ? (
+              <DetailSection title={application.receives_events ? "Messages and tasks" : "Use in tasks"}>
+                <ApplicationTaskUse application={application} onOpenRun={onOpenRun} onUseApplication={onUseApplication} projects={projects} rootEeId={rootEeId} runs={runs} targets={taskTargets} unavailableReason={useUnavailableReason} />
+              </DetailSection>
+            ) : null}
             <AnimatePresence initial={false}>
               {usable ? (
                 <motion.div
@@ -1721,29 +1805,7 @@ function ApplicationDetail({
                   transition={reducedMotion ? { duration: 0 } : INSTALLED_SECTIONS_TRANSITION}
                 >
                   <div className="flex flex-col gap-[var(--detail-page-section-gap)] pt-[var(--detail-page-section-gap)]">
-                    {summary.status !== "none" ? (
-                      <DetailSection title="Connection">
-                        <OcCard>
-                          <OcFieldRow
-                            control={<ConnectionStatusValue summary={summary} />}
-                            description={summary.account?.detail || (summary.message && summary.status !== "connected" ? summary.message : undefined)}
-                            label={summary.account?.label ?? application.name}
-                            leading={<ApplicationLogo application={application} className="size-8 overflow-hidden rounded-lg border border-default bg-transparent" logoSize={16} />}
-                          />
-                          {summary.fields.map((field) => (
-                            <OcFieldRow
-                              control={field.private_saved && summary.fieldInterfaces.includes(field.interface_id) ? (
-                                <OcButton disabled={configurationSaving || connection.disconnecting} onClick={() => onSaveConfiguration(field.interface_id, {}, [field.name])} size="sm" variant="ghost">Clear</OcButton>
-                              ) : null}
-                              description={configurationFieldStatus(field)}
-                              key={configurationFieldKey(field)}
-                              label={field.label}
-                            />
-                          ))}
-                        </OcCard>
-                      </DetailSection>
-                    ) : null}
-                    <DetailSection title="Available in">
+                    <DetailSection title="Availability for new tasks">
                       <ApplicationAvailabilityList
                         application={application}
                         onChange={onAvailabilityChange}
@@ -1751,7 +1813,6 @@ function ApplicationDetail({
                         rootEeId={rootEeId}
                         savingEeId={availabilitySavingEeId}
                       />
-                      <p className="px-2 pt-2 text-xs leading-4 text-secondary">Existing tasks don't change. New tasks started where New tasks is on include {application.name}.</p>
                     </DetailSection>
                     {environmentFields.length ? (
                       <DetailSection title="Environment">
@@ -1772,43 +1833,49 @@ function ApplicationDetail({
                 </motion.div>
               ) : null}
             </AnimatePresence>
-            <DetailSection title="Includes">
-              {application.interfaces.map((interfaceId) => (
-                <IncludedItem description="Interface" glyph="interfaces" key={interfaceId} title={interfaceId} />
-              ))}
-              {application.artifact_bindings.map((binding) => (
-                <IncludedItem description="Guide for the model" glyph="artifact" key={binding.artifact_id} title={binding.label?.trim() || binding.artifact_id} />
-              ))}
-            </DetailSection>
-            <DetailSection title="Information">
-              <dl>
-                {application.developer ? <DetailRow label="Developer" value={application.developer} /> : null}
-                <DetailRow label="Category" value={CATEGORY_COPY[application.category].title} />
-                {application.version ? <DetailRow label="Version" value={application.version} /> : null}
-                {application.installed ? (
-                  <DetailRow label="Tasks" value={partiallyConnectedRunCount
-                    ? `Connection incomplete in ${partiallyConnectedRunCount} task${partiallyConnectedRunCount === 1 ? "" : "s"}`
-                    : application.connected_run_ids.length
-                      ? `Used in ${application.connected_run_ids.length} task${application.connected_run_ids.length === 1 ? "" : "s"}`
-                      : "Not used in a task yet"} />
-                ) : null}
-                {setupStatus && application.installed ? <DetailRow label="Provider setup" value={setupStatus.message} /> : null}
-                {!application.valid && (application.installed || application.materialized || application.partially_materialized) ? (
-                  <DetailRow label="Installation" value={application.missing_interface_ids.length
-                    ? `Missing interfaces: ${application.missing_interface_ids.join(", ")}`
-                    : application.receipt_state && application.receipt_state !== "valid"
-                      ? "The package files do not have one matching install receipt."
-                      : "The package manifest could not be admitted."} />
-                ) : null}
-                {application.installed && application.removal_block_reason ? <DetailRow label="Removal" value={application.removal_block_reason} /> : null}
-                {application.source_kind === "local" ? null : <DetailRow label="Package" value="This build ships no package for it, so it cannot be repaired or updated." />}
-              </dl>
-            </DetailSection>
-            <div className="flex flex-col gap-3 px-[var(--detail-page-inline-inset)] text-sm leading-5 text-tertiary select-text">
-              <p>A task gets {application.name} only when you connect it to that task.</p>
-              {(application.connection?.disclosure ?? []).map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
-              {help ? <p><a className="cursor-interaction underline underline-offset-2 hover:text-secondary" href={help.url} rel="noreferrer" target="_blank">{help.label}</a></p> : null}
-            </div>
+            {application.connection?.disclosure.length || help ? (
+              <DetailSection title="What this app can access">
+                <div className="flex flex-col gap-2 text-sm leading-5 text-secondary select-text">
+                  {(application.connection?.disclosure ?? []).map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+                  {help ? <p><a className="cursor-interaction underline underline-offset-2 hover:text-default" href={help.url} rel="noreferrer" target="_blank">{help.label}</a></p> : null}
+                </div>
+              </DetailSection>
+            ) : null}
+            <details className="mx-[var(--detail-page-inline-inset)] rounded-xl border border-default px-3 text-sm" open={application.valid ? undefined : true}>
+              <summary className="cursor-interaction py-3 font-medium text-default">Package details</summary>
+              <div className="flex flex-col gap-4 pb-3">
+                <dl>
+                  {application.developer ? <DetailRow label="Developer" value={application.developer} /> : null}
+                  <DetailRow label="Category" value={CATEGORY_COPY[catalogApplicationCategory(application)].title} />
+                  {application.version ? <DetailRow label="Version" value={application.version} /> : null}
+                  {application.installed && !hasTaskUse ? (
+                    <DetailRow label="Tasks" value={partiallyConnectedRunCount
+                      ? `Connection incomplete in ${partiallyConnectedRunCount} task${partiallyConnectedRunCount === 1 ? "" : "s"}`
+                      : application.connected_run_ids.length
+                        ? `Used in ${application.connected_run_ids.length} task${application.connected_run_ids.length === 1 ? "" : "s"}`
+                        : "No task uses this app yet"} />
+                  ) : null}
+                  {setupStatus && application.installed ? <DetailRow label="Provider setup" value={setupStatus.message} /> : null}
+                  {!application.valid && (application.installed || application.materialized || application.partially_materialized) ? (
+                    <DetailRow label="Installation" value={application.missing_interface_ids.length
+                      ? `Missing interfaces: ${application.missing_interface_ids.join(", ")}`
+                      : application.receipt_state && application.receipt_state !== "valid"
+                        ? "The package files do not have one matching install receipt."
+                        : "The package manifest could not be admitted."} />
+                  ) : null}
+                  {application.installed && application.removal_block_reason ? <DetailRow label="Removal" value={application.removal_block_reason} /> : null}
+                  {application.source_kind === "local" ? null : <DetailRow label="Package" value="This build ships no package for it, so it cannot be repaired or updated." />}
+                </dl>
+                <div className="border-t border-default pt-2">
+                  {application.interfaces.map((interfaceId) => (
+                    <IncludedItem description="Interface" glyph="interfaces" key={interfaceId} title={interfaceId} />
+                  ))}
+                  {application.artifact_bindings.map((binding) => (
+                    <IncludedItem description="Guide for the model" glyph="artifact" key={binding.artifact_id} title={binding.label?.trim() || binding.artifact_id} />
+                  ))}
+                </div>
+              </div>
+            </details>
           </div>
         </div>
       </div>
@@ -2108,9 +2175,15 @@ function applicationSearchText(application: ApplicationRecord): string {
     application.name,
     application.description,
     application.category,
+    CATEGORY_COPY[catalogApplicationCategory(application)].title,
+    application.receives_events ? "incoming messages" : "",
     application.developer,
     ...application.interfaces,
   ].join(" ").toLowerCase();
+}
+
+function catalogApplicationCategory(application: ApplicationRecord): ApplicationCatalogCategory {
+  return application.receives_events ? "channel" : application.category;
 }
 
 function applicationPackKey(packId: string): string {

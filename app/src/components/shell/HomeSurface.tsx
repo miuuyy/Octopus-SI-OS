@@ -32,7 +32,7 @@ type Props = Pick<SurfaceHostProps,
   | "builtinVoiceWidgetSources"
   | "workerEnvironmentSurfaces"
   | "topology"
->;
+> & { onManageApplications?: (applicationId?: string) => void };
 
 export function HomeSurface({
   accessProfile,
@@ -43,6 +43,7 @@ export function HomeSurface({
   onHomeViewModeChange,
   searchFocusTick,
   chatWorkspace,
+  onManageApplications,
   onOpenFiles,
   voiceSurfaces,
   installedVoiceWidgetIds,
@@ -78,7 +79,7 @@ export function HomeSurface({
         initial={false}
         transition={transition}
       >
-        <VoiceView accessProfile={accessProfile} activity={homeActivity} builtinWidgetSources={builtinVoiceWidgetSources} commandsActive={commandsActive && homeViewMode === "voice"} homeRunId={homeRunId} installedWidgetIds={installedVoiceWidgetIds} installedWidgetsReady={installedVoiceWidgetsReady} onViewModeChange={onHomeViewModeChange} onWidgetsOpenChange={setWidgetsOpen} session={voiceSession} surfaces={voiceSurfaces} topology={topology} welcomePhase={welcomePhase} widgetsOpen={widgetsOpen} workspace={chatWorkspace} viewMode="voice" />
+        <VoiceView accessProfile={accessProfile} activity={homeActivity} builtinWidgetSources={builtinVoiceWidgetSources} commandsActive={commandsActive && homeViewMode === "voice"} homeRunId={homeRunId} installedWidgetIds={installedVoiceWidgetIds} installedWidgetsReady={installedVoiceWidgetsReady} onManageApplications={onManageApplications} onViewModeChange={onHomeViewModeChange} onWidgetsOpenChange={setWidgetsOpen} session={voiceSession} surfaces={voiceSurfaces} topology={topology} welcomePhase={welcomePhase} widgetsOpen={widgetsOpen} workspace={chatWorkspace} viewMode="voice" />
       </motion.div>
       <div aria-hidden={!activityOpen} className="home-view-transition__surface" inert={!activityOpen}>
         <WorkspacePaneHeaderActionsProvider host={activityOpen ? swapActionHost : null}>
@@ -111,7 +112,7 @@ export function HomeSurface({
       <div className="home-surface-actions no-drag" data-home-surface-actions="true" data-ocean-obstacle="" data-voice-placement-obstacle="">
         <span className="home-pane-swap-action" ref={setSwapActionHost}>
           {!activityOpen ? (
-            <ShellTooltip label="Home widgets" side="bottom">
+            <ShellTooltip asChild label="Home widgets" side="bottom">
               <button aria-label="Home widgets" aria-expanded={widgetsOpen} className="app-titlebar-action no-drag"
                 data-state={widgetsOpen ? "open" : "closed"} data-titlebar-surface-action="home-widgets" type="button" onClick={() => {
                   onHomeViewModeChange?.("voice");
@@ -120,7 +121,7 @@ export function HomeSurface({
             </ShellTooltip>
           ) : null}
         </span>
-        <ShellTooltip label="Activity" side="bottom">
+        <ShellTooltip asChild label="Activity" side="bottom">
           <button aria-label="Activity" aria-expanded={activityOpen} className="app-titlebar-action no-drag"
             data-state={activityOpen ? "open" : "closed"} type="button" onClick={() => {
               setWidgetsOpen(false);

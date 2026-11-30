@@ -75,6 +75,7 @@ import type {
   ChatRenderMessage,
 } from "./types";
 import type { ReviewTaskSeed } from "./reviewTask";
+import type { ApplicationTaskDestination, ApplicationTaskTargets } from "../applications/applicationModel";
 import {
   defaultCapabilitySelection,
   executionContextAllowsProvider,
@@ -166,6 +167,8 @@ type TurnControlTarget = {
 };
 
 type PendingTurnControls = Record<string, { action: "resume" | "stop"; controlId: string; afterMovementSeq: number; requestPending?: boolean }>;
+
+type ApplicationDraftOptions = { applicationId: string; accessMode: TaskAccessMode };
 
 export function useChatWorkspace(
   accessProfile: OctopusClientAccessProfile,
@@ -356,6 +359,7 @@ export function useChatWorkspace(
     setPendingTurnControlsState(next);
   }, []);
   const [applicationMutationPending, setApplicationMutationPending] = useState("");
+  const agentApplicationAdditionRef = useRef<{ agentId: string; applicationId: string } | null>(null);
   const [pendingPausedQueueSubmission, setPendingPausedQueueSubmission] = useState<PendingPausedQueueSubmission | null>(null);
 
   useLayoutEffect(() => {
@@ -828,6 +832,24 @@ export function useChatWorkspace(
     runs,
     runsLoaded,
   ]);
+  const eventListeners = useMemo(() => {
+    const titles = new Map(runs.map((run) => [run.runId, run.title]));
+    const listeners: Record<string, Pick<ChatRun, "runId" | "title">[]> = {};
+    for (const context of executionContexts) {
+      for (const worker of context.workers) {
+        for (const app of worker.applications) {
+          if (app.receivesEvents && !Object.hasOwn(listeners, app.id)) {
+            listeners[app.id] = app.receivingRunIds.map((runId) => ({ runId, title: titles.get(runId) ?? "" }));
+          }
+        }
+      }
+    }
+    return listeners;
+  }, [executionContexts, runs]);
+
+  function newTaskApplicationIds(ids: readonly string[], explicitId?: string) {
+    return ids.filter((id) => id === explicitId || !eventListeners[id]?.length);
+  }
   const newTaskDefaults = activeRunId ? null : clientAgentDefaults;
   const allAgentPresets = useMemo(() => resolveClientAgents(executionContexts), [executionContexts]);
   const agentPresets = useMemo(() => visibleClientAgents(allAgentPresets), [allAgentPresets]);
@@ -961,7 +983,7 @@ export function useChatWorkspace(
   );
 
   useEffect(() => {
-    if (activeRunId || !executionContextsLoaded || !selectedExecutionContext || !selectedWorker) return;
+    if (activeRunId || !executionContextsLoaded || !runsLoaded && !runsError || !selectedExecutionContext || !selectedWorker) return;
     if (!selectedClientAgent || selectedClientAgent.projectEeId !== selectedExecutionContext.eeId
       || selectedClientAgent.workerInterfaceId !== selectedWorker.id || pendingNewTaskTargetRef.current) return;
     const owner = `${selectedExecutionContext.eeId}\0${selectedWorker.id}\0${selectedClientAgent?.id ?? ""}`;
@@ -975,13 +997,18 @@ export function useChatWorkspace(
       .filter((name) => agentDriverNames.has(name)));
     if (capabilitySelectionOwnerRef.current !== owner) {
       capabilitySelectionOwnerRef.current = owner;
-      setApplicationIds([...availableApplications].sort());
+      agentApplicationAdditionRef.current = null;
+      setApplicationIds(newTaskApplicationIds([...availableApplications]).sort());
       setDriverNames([...availableDrivers].sort());
       return;
     }
-    setApplicationIds((current) => current.filter((id) => availableApplications.has(id)));
+    const addition = agentApplicationAdditionRef.current;
+    const added = addition?.agentId === selectedClientAgent.id && availableApplications.has(addition.applicationId)
+      ? [addition.applicationId] : [];
+    if (added.length || addition && addition.agentId !== selectedClientAgent.id) agentApplicationAdditionRef.current = null;
+    setApplicationIds((current) => [...new Set([...current.filter((id) => availableApplications.has(id)), ...added])].sort());
     setDriverNames((current) => current.filter((name) => availableDrivers.has(name)));
-  }, [activeRunId, executionContextsLoaded, selectedClientAgent, selectedExecutionContext, selectedWorker]);
+  }, [activeRunId, executionContextsLoaded, runsError, runsLoaded, selectedClientAgent, selectedExecutionContext, selectedWorker]);
 
   useEffect(() => {
     if (
@@ -1334,19 +1361,22 @@ export function useChatWorkspace(
       providerModel: nextDraft?.providerModel || nextRun?.providerModel || "",
       reasoningEffort: nextDraft?.reasoningEffort || nextRun?.reasoningEffort || "",
       serviceTier: nextDraft?.serviceTier ?? nextRun?.serviceTier ?? "",
-      applicationIds: nextRun?.connectedApplicationIds ?? [],
+      applicationIds: nextRun?.connectedApplicationIds ?? nextDraft?.applicationIds ?? [],
       driverNames: nextDraft?.driverNames ?? [],
       accessMode: nextRun
         ? taskAccessModeFromDoorHostSlots(nextRun.doorHostSlots)
         : nextDraft?.accessMode ?? DEFAULT_TASK_ACCESS_MODE,
       continuation: nextDraft?.continuation ?? null,
     });
+    if (!runId && nextDraft) {
+      capabilitySelectionOwnerRef.current = `${nextDraft.eeId}\0${nextDraft.workerInterfaceId}\0${nextDraft.agentPresetId}`;
+    }
     setError("");
     setMessageQuery("");
     resetInputHistory();
   }
 
-  function createChat(targetEeId = "", targetAgentPresetId = "", initialText = "") {
+  function createChat(targetEeId = "", targetAgentPresetId = "", initialText = "", applicationDraft?: ApplicationDraftOptions) {
     saveCurrentDraft(activeRunId);
     deleteDraft("");
     activeRunIdRef.current = "";
@@ -1370,7 +1400,7 @@ export function useChatWorkspace(
       : defaultAgents.length === 1 ? defaultAgents[0] : null;
     const catalogReady = executionContextsLoaded && providerInterfacesLoaded;
     const selectedAgentFailure = selectedAgent && catalogReady
-      ? clientAgentSelectionFailure(selectedAgent)
+      ? clientAgentSelectionFailure(selectedAgent, applicationDraft)
       : "";
     const usableAgent = selectedAgent && catalogReady && !selectedAgentFailure ? selectedAgent : null;
     pendingNewTaskTargetRef.current = !catalogReady && (requestedEeId || targetAgentPresetId)
@@ -1405,9 +1435,9 @@ export function useChatWorkspace(
       providerModel: nextProviderModel,
       reasoningEffort: usableAgent?.reasoningEffort ?? defaults?.reasoningEffort ?? "",
       serviceTier: usableAgent?.serviceTier ?? defaults?.serviceTier ?? "",
-      applicationIds: usableAgent?.applicationIds ?? capabilityDefaults.applicationIds,
+      applicationIds: newTaskApplicationIds(usableAgent?.applicationIds ?? capabilityDefaults.applicationIds, applicationDraft?.applicationId),
       driverNames: usableAgent?.driverNames ?? capabilityDefaults.driverNames,
-      accessMode: agentTaskAccessMode(requestedContext, nextWorkerInterfaceId, usableAgent?.driverNames ?? capabilityDefaults.driverNames,
+      accessMode: applicationDraft?.accessMode ?? agentTaskAccessMode(requestedContext, nextWorkerInterfaceId, usableAgent?.driverNames ?? capabilityDefaults.driverNames,
         requestedContext?.defaultTaskAccessMode ?? DEFAULT_TASK_ACCESS_MODE),
       continuation: null,
     });
@@ -1418,7 +1448,89 @@ export function useChatWorkspace(
     setError(targetResolutionError);
     setMessageQuery("");
     resetInputHistory();
-    if (usableAgent) chooseAgentPreset(usableAgent.id);
+    if (usableAgent) chooseAgentPreset(usableAgent.id, applicationDraft);
+  }
+
+  function applicationTaskTargets(applicationId: string): ApplicationTaskTargets {
+    const unavailableReason = accessProfile === "watch"
+      ? "Switch to Administrator to draft a task."
+      : executionContextError || providerInterfaceError || runListError || (
+        !executionContextsLoaded || !providerInterfacesLoaded || providerInterfacesRefreshing || !runsLoaded
+          ? "Loading available Agents and Projects…"
+          : !clientAgentDefaults ? "A writable Home is required to start a task."
+            : ""
+      );
+    if (unavailableReason) return { destinations: [], unavailableReason };
+
+    const destinations: ApplicationTaskDestination[] = [];
+    let availableInAgent = false;
+    let configurationFailure = "";
+    for (const agent of agentPresets) {
+      const context = executionContexts.find((candidate) => candidate.eeId === agent.projectEeId);
+      const worker = context?.workers.find((candidate) => candidate.id === agent.workerInterfaceId);
+      if (!context || !worker?.applications.some((application) => application.id === applicationId)) continue;
+      availableInAgent = true;
+      if (!agent.applicationIds.includes(applicationId)) continue;
+      const mode = agentTaskAccessMode(context, worker.id, agent.driverNames, context.defaultTaskAccessMode);
+      const failure = clientAgentSelectionFailure(agent, { accessMode: mode });
+      if (failure) {
+        configurationFailure ||= `${agent.name} cannot start a task. ${failure}`;
+        continue;
+      }
+      destinations.push({
+        agentId: agent.id,
+        agentName: agent.name,
+        projectEeId: context.eeId,
+        projectName: context.displayName || (context.isOsRoot ? "Home" : context.eeId),
+      });
+    }
+    return {
+      destinations,
+      unavailableReason: destinations.length ? "" : configurationFailure || (availableInAgent
+        ? "Edit a compatible Agent and select this application under Applications."
+        : "Enable this application in a supported project under Availability, then select it in the Agent’s Applications."),
+    };
+  }
+
+  function openApplicationDraft(applicationId: string, agentId: string, onResumeDraft: () => void): boolean {
+    const { destinations, unavailableReason } = applicationTaskTargets(applicationId);
+    const destination = destinations.find((candidate) => candidate.agentId === agentId);
+    const agent = agentPresets.find((candidate) => candidate.id === agentId);
+    if (!destination || !agent) {
+      appToast.warning(unavailableReason || "That Agent can no longer use this application. Choose an available Agent.");
+      return false;
+    }
+    const draft = readDraft("");
+    const draftKey = chatDraftKey("");
+    const resumeDraft = { action: { label: "Open draft", onSelect: onResumeDraft } };
+    if (draft?.messageId || submitLockRef.current.has(draftKey) || composerActionRef.current.has(draftKey)) {
+      appToast.warning("Your new task is awaiting delivery confirmation.", undefined, resumeDraft);
+      return false;
+    }
+    const context = executionContexts.find((candidate) => candidate.eeId === destination.projectEeId);
+    if (!context) {
+      appToast.warning("This project is no longer available.");
+      return false;
+    }
+    if (draft && (draft.text || draft.attachments.length || draft.continuation)) {
+      if (draft.agentPresetId !== agentId || draft.eeId !== destination.projectEeId || draft.workerInterfaceId !== agent.workerInterfaceId) {
+        appToast.warning("An unfinished draft uses another Agent. Open it or select its Agent here.", undefined, resumeDraft);
+        return false;
+      }
+      const nextApplicationIds = [...new Set([...draft.applicationIds, applicationId])].sort();
+      const failure = clientAgentSelectionFailure(agent, { ...draft, applicationIds: nextApplicationIds });
+      if (failure) {
+        appToast.warning(failure, undefined, resumeDraft);
+        return false;
+      }
+      selectRun("");
+      setApplicationIds(nextApplicationIds);
+      setError("");
+      return true;
+    }
+    const nextAccessMode = agentTaskAccessMode(context, agent.workerInterfaceId, agent.driverNames, context.defaultTaskAccessMode);
+    createChat(destination.projectEeId, agentId, "", { applicationId, accessMode: nextAccessMode });
+    return true;
   }
 
   function continueInNewTask(message: ChatRenderMessage): boolean {
@@ -1465,7 +1577,7 @@ export function useChatWorkspace(
       providerInterfaceId: sourceAgent ? sourceRun.providerInterfaceId : "",
       providerModel: sourceAgent ? sourceRun.providerModel : "",
       reasoningEffort: sourceAgent ? sourceRun.reasoningEffort : "", serviceTier: sourceAgent ? sourceRun.serviceTier : "",
-      applicationIds: sourceAgent ? [...sourceAgent.applicationIds] : [],
+      applicationIds: sourceAgent ? newTaskApplicationIds(sourceAgent.applicationIds) : [],
       driverNames: sourceAgent ? [...sourceAgent.driverNames] : [],
       accessMode: taskAccessModeFromDoorHostSlots(sourceRun.doorHostSlots),
       continuation: nextContinuation,
@@ -1543,7 +1655,7 @@ export function useChatWorkspace(
       providerModel: sourceRun.providerModel || providerModel,
       reasoningEffort: nextReasoningEffort,
       serviceTier,
-      applicationIds: [...sourceAgent.applicationIds],
+      applicationIds: newTaskApplicationIds(sourceAgent.applicationIds),
       driverNames: [...sourceAgent.driverNames],
       accessMode: taskAccessModeFromDoorHostSlots(sourceRun.doorHostSlots),
       continuation: nextContinuation,
@@ -1771,7 +1883,10 @@ export function useChatWorkspace(
     setError("");
   }
 
-  function clientAgentSelectionFailure(preset: ClientAgentDefinition): string {
+  function clientAgentSelectionFailure(
+    preset: ClientAgentDefinition,
+    taskSelection?: { accessMode: TaskAccessMode; applicationIds?: readonly string[]; driverNames?: readonly string[] },
+  ): string {
     const context = executionContexts.find((candidate) => candidate.eeId === preset.projectEeId);
     const worker = context?.workers.find((candidate) => candidate.id === preset.workerInterfaceId);
     const declaredProvider = providerInterfaces.find((candidate) => candidate.id === preset.providerInterfaceId);
@@ -1797,25 +1912,32 @@ export function useChatWorkspace(
             ? `reasoning level '${preset.reasoningEffort}' is unavailable to that model interface`
             : "";
     if (unavailable || !worker) return unavailable;
-    const requestedAccessMode = agentTaskAccessMode(context, preset.workerInterfaceId, preset.driverNames, preset.projectEeId === eeId
+    const requestedAccessMode = taskSelection?.accessMode ?? agentTaskAccessMode(context, preset.workerInterfaceId, preset.driverNames, preset.projectEeId === eeId
       ? accessMode
       : context?.defaultTaskAccessMode ?? DEFAULT_TASK_ACCESS_MODE);
+    const selectedApplicationIds = taskSelection?.applicationIds ?? preset.applicationIds;
+    const selectedDriverNames = taskSelection?.driverNames ?? preset.driverNames;
+    if (taskSelection) {
+      const failure = clientAgentCapabilitySelectionFailure(preset, worker, selectedApplicationIds, selectedDriverNames, requestedAccessMode);
+      if (failure) return failure;
+    }
     try {
-      executionContextTaskCapabilities(
+      const capabilities = executionContextTaskCapabilities(
         executionContexts,
         preset.projectEeId,
         preset.workerInterfaceId,
-        preset.applicationIds,
-        preset.driverNames,
+        selectedApplicationIds,
+        selectedDriverNames,
         requestedAccessMode,
       );
+      if (taskSelection) return capabilities.workspaceSelectionError;
     } catch (failure) {
       return failure instanceof Error ? failure.message : String(failure);
     }
     return "";
   }
 
-  function chooseAgentPreset(nextAgentPresetId: string) {
+  function chooseAgentPreset(nextAgentPresetId: string, applicationDraft?: ApplicationDraftOptions) {
     if (activeRunIdRef.current) return;
     const preset = agentPresets.find((candidate) => candidate.id === nextAgentPresetId);
     pendingNewTaskTargetRef.current = null;
@@ -1841,10 +1963,10 @@ export function useChatWorkspace(
       return;
     }
     const presetContext = executionContexts.find((context) => context.eeId === preset.projectEeId);
-    const nextAccessMode = agentTaskAccessMode(presetContext, preset.workerInterfaceId, preset.driverNames, preset.projectEeId === eeId
+    const nextAccessMode = applicationDraft?.accessMode ?? agentTaskAccessMode(presetContext, preset.workerInterfaceId, preset.driverNames, preset.projectEeId === eeId
       ? accessMode
       : presetContext?.defaultTaskAccessMode ?? DEFAULT_TASK_ACCESS_MODE);
-    const unavailable = clientAgentSelectionFailure(preset);
+    const unavailable = clientAgentSelectionFailure(preset, applicationDraft);
     if (unavailable) {
       setAgentPresetId(preset.id);
       setEeId(preset.projectEeId);
@@ -1865,7 +1987,7 @@ export function useChatWorkspace(
     setProviderModel(preset.providerModel);
     setReasoningEffort(preset.reasoningEffort);
     setServiceTier(preset.serviceTier ?? "");
-    setApplicationIds([...preset.applicationIds]);
+    setApplicationIds(newTaskApplicationIds(preset.applicationIds, applicationDraft?.applicationId));
     setDriverNames([...preset.driverNames]);
     setAccessMode(nextAccessMode);
     setError("");
@@ -1875,7 +1997,11 @@ export function useChatWorkspace(
     if (!selectedWorker?.applications.some((application) => application.id === applicationId)) return;
     const run = runs.find((candidate) => candidate.runId === activeRunIdRef.current) ?? null;
     if (!run) {
-      if (!selectedClientAgent?.applicationIds.includes(applicationId)) return;
+      if (!selectedClientAgent) return;
+      if (!selectedClientAgent.applicationIds.includes(applicationId)) {
+        addApplicationToAgent(selectedClientAgent, applicationId);
+        return;
+      }
       setApplicationIds((current) => current.includes(applicationId)
         ? current.filter((id) => id !== applicationId)
         : [...current, applicationId].sort());
@@ -1907,6 +2033,33 @@ export function useChatWorkspace(
       setError("");
       await refreshRuns();
     }).catch((failure) => {
+      setError(formatRuntimeError(failure));
+    }).finally(() => {
+      setApplicationMutationPending("");
+    });
+  }
+
+  function addApplicationToAgent(agent: ClientAgentDefinition, applicationId: string) {
+    if (accessProfile !== "live" || applicationMutationPending || agentApplicationAdditionRef.current?.agentId === agent.id) return;
+    agentApplicationAdditionRef.current = { agentId: agent.id, applicationId };
+    setApplicationMutationPending(applicationId);
+    void mutateOctopusOsWorkspace({
+      action: "configure_agent_template",
+      agentId: agent.id,
+      projectEeId: agent.projectEeId,
+      workerInterfaceId: agent.workerInterfaceId,
+      name: agent.name,
+      icon: agent.icon,
+      providerInterfaceId: agent.providerInterfaceId,
+      providerModel: agent.providerModel,
+      reasoningEffort: agent.reasoningEffort,
+      serviceTier: agent.serviceTier,
+      applicationIds: [...agent.applicationIds, applicationId].sort(),
+      driverNames: agent.driverNames,
+      expectedClientTemplateDigest: agent.clientTemplateDigest,
+      expectedAgentCatalogDigest: agent.agentCatalogDigest,
+    }).then(() => setError("")).catch((failure) => {
+      agentApplicationAdditionRef.current = null;
       setError(formatRuntimeError(failure));
     }).finally(() => {
       setApplicationMutationPending("");
@@ -3142,6 +3295,7 @@ export function useChatWorkspace(
     artifactWriterAvailable,
     attachments,
     applicationIds,
+    applicationTaskTargets,
     applicationMutationPending: Boolean(applicationMutationPending),
     applicationSelectionLocked,
     applicationSelectionLockReason,
@@ -3182,6 +3336,7 @@ export function useChatWorkspace(
     pinningArtifactIds,
     prioritizeQueuedTurn: (...args: Parameters<typeof prioritizeQueuedTurn>) => prioritizeQueuedTurn(...args).catch((failure) => setError(formatRuntimeError(failure))),
     newTaskAuthoringError,
+    openApplicationDraft,
     providerInterfaceError,
     providerInterfaceId: resolvedProviderInterfaceId,
     providerModel,
@@ -3221,6 +3376,7 @@ export function useChatWorkspace(
     setProviderModel: chooseProviderModel,
     setReasoningEffort: chooseReasoningEffort,
     chooseServiceTier,
+    eventListeners,
     toggleApplication,
     toggleDriver,
     setText: setComposerText,

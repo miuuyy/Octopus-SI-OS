@@ -57,6 +57,7 @@ export function ChatView({
   activityPresentation = "conversation",
   composerVisible = true,
   headerMode = "window",
+  onManageApplications,
   onOpenFiles,
 }: {
   workspace: ChatWorkspace;
@@ -66,7 +67,8 @@ export function ChatView({
   surfaces: AdmittedClientSurfaceDocument[];
   activityPresentation?: "conversation" | "ledger";
   composerVisible?: boolean;
-  headerMode?: "window" | "pane" | "none";
+  headerMode?: "window" | "pane" | "tab" | "none";
+  onManageApplications?: (applicationId?: string) => void;
   onOpenFiles: (target: FilesOpenTarget) => void;
 }) {
   const headerActionsHost = useWorkspacePaneHeaderActionsHost();
@@ -411,6 +413,7 @@ export function ChatView({
         agentPresets={chat.composerAgentPresets}
         attachments={chat.attachments}
         applicationIds={chat.applicationIds}
+        eventListeners={chat.eventListeners}
         applicationSelectionLocked={chat.applicationSelectionLocked}
         applicationSelectionLockReason={chat.applicationSelectionLockReason}
         canSubmit={chat.canSubmit}
@@ -447,6 +450,7 @@ export function ChatView({
         onSteer={chat.steerCurrentTurn}
         onTextChange={chat.setText}
         onApplicationToggle={chat.toggleApplication}
+        onManageApplications={onManageApplications}
         onDriverToggle={chat.toggleDriver}
         providerInterfaceId={chat.providerInterfaceId}
         providerModel={chat.providerModel}
@@ -549,7 +553,7 @@ export function ChatView({
           onPinnedContextOpenChange={setPinnedContextOpen}
           onSummaryOpenChange={setSummaryPanelOpen}
         /> : null}
-        {headerMode === "pane" && headerActionsHost ? (
+        {(headerMode === "pane" || headerMode === "tab") && headerActionsHost ? (
           <WorkspacePaneHeaderActions>
             <ChatThreadHeaderActions
               activeRun={chat.activeRun}
@@ -664,7 +668,7 @@ export function ChatView({
   );
 }
 
-function chatViewClassName(composerVisible: boolean, headerMode: "window" | "pane" | "none"): string {
+function chatViewClassName(composerVisible: boolean, headerMode: "window" | "pane" | "tab" | "none"): string {
   return `chat-view${composerVisible ? "" : " is-read-only"}${headerMode === "pane" ? " has-pane-header" : " is-embedded"}`;
 }
 

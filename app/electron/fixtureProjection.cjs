@@ -5,6 +5,7 @@ const { operatorActivityRows } = require("./operatorActivity.cjs");
 const { createLabCatalog } = require("./labCatalog.cjs");
 const { connectionContext, connectionInput, createApplicationConnectionHost } = require("./applicationConnection.cjs");
 const fixtureConnectionModule = require("./fixtureConnectionModule.cjs");
+const { applicationInterfaceUsage, applicationUsage } = require("./projection/applicationCatalog.cjs");
 const { resolveJsonPointer } = require("./projection/privateConfiguration.cjs");
 
 const FIXTURE_ROOT_EE_ID = "lab_ee_home";
@@ -345,6 +346,9 @@ function createFixtureProjectionStore(options = {}) {
             logo_data_url: application.logo_data_url,
             logo_dark_data_url: application.logo_dark_data_url,
             interfaces: application.interfaces,
+            receives_events: application.receives_events,
+            receiving_run_ids: application.receiving_run_ids,
+            has_task_tools: application.has_task_tools,
             artifact_bindings: application.artifact_bindings,
             task_capabilities: application.task_capabilities ?? {},
           })),
@@ -2465,11 +2469,14 @@ function labApplicationRows(entries, data) {
   return entries.map(({ record, manifest: { descriptors, ...manifest } }) => {
     const installed = record.installed === true;
     const managed = record.release_status === "system";
-    const connected = installed
-      ? data.chats.filter((chat) => (chat.connected_application_ids ?? []).includes(manifest.id)).map((chat) => chat.run_id)
+    const usage = applicationUsage(manifest, manifest.interfaces.map((interfaceId) => applicationInterfaceUsage(interfaceId, descriptors[interfaceId])));
+    const connectedChats = installed
+      ? data.chats.filter((chat) => (chat.connected_application_ids ?? []).includes(manifest.id))
       : [];
+    const connected = connectedChats.map((chat) => chat.run_id);
     return fixtureRow({
       ...manifest,
+      ...usage,
       configuration: labApplicationConfiguration(manifest, descriptors, installed, data.privateValues),
       connection_interfaces: installed && manifest.id === LAB_CONNECTION_APPLICATION_ID
         ? manifest.interfaces.filter((interfaceId) => Object.prototype.hasOwnProperty.call(descriptors[interfaceId]?.interface_driver_config?.private_config ?? {}, "client_connection"))
@@ -2505,6 +2512,7 @@ function labApplicationRows(entries, data) {
             : "",
       connected_run_ids: connected,
       partially_connected_run_ids: [],
+      receiving_run_ids: usage.receives_events ? connectedChats.filter((chat) => !chat.archived).map((chat) => chat.run_id) : [],
       project_states: data.eeInstances.map((environment) => fixtureRow({
         ee_id: environment.ee_id,
         is_root: environment.ee_id === FIXTURE_ROOT_EE_ID,

@@ -857,13 +857,15 @@
   /* Overlays, tooltips, inputs, search & pinned file-type colors */
   --color-background-tooltip: light-dark(var(--color-background-neutral-solid), var(--color-surface-elevated-secondary));
   --color-text-tooltip: light-dark(var(--color-text-neutral-solid), var(--color-text));
+  --color-background-tooltip-shortcut: color-mix(in srgb, var(--color-text-tooltip) 26%, var(--color-background-tooltip));
   --scrollbar-color: var(--alpha-30);
   --color-background-search-result-hover: color-mix(in srgb, var(--color-background-secondary-ghost-hover) 25%, transparent);
   --dropdown-overlay-ring-width: 0.5px;
   --shadow-dropdown-overlay: var(--shadow-xl-spread);
   --menu-surface-margin: 1px;
-  --menu-danger-color: var(--color-text-danger);
-  --menu-box-shadow: 0 0 0 var(--dropdown-overlay-ring-width, 1px) var(--color-border-overlay, var(--color-border-subtle)), var(--shadow-dropdown-overlay, var(--shadow-xl));
+  --menu-secondary-color: color-mix(in srgb, var(--color-text) 70%, var(--color-surface-elevated-secondary));
+  --menu-danger-color: light-dark(var(--color-text-danger), var(--red-300));
+  --menu-box-shadow: 0 0 0 var(--dropdown-overlay-ring-width) var(--color-border-overlay), var(--shadow-xl);
   --input-soft-background-color: var(--color-background-neutral-soft-alpha);
   --input-soft-border-color-focus: var(--alpha-20);
   --input-outline-border-color: var(--color-border-secondary-outline);

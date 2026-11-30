@@ -17,6 +17,11 @@ export type IncomingAudioArtifactBehavior = "ask" | "play" | "never";
 export type DictationProvider = "codex";
 export type TechnicalDetailLevel = "detailed" | "concise";
 
+export type WorkspaceLauncherShortcuts = Readonly<{
+  order: readonly string[];
+  visible: readonly string[];
+}>;
+
 export type DictationHistoryEntry = Readonly<{
   id: string;
   text: string;
@@ -34,6 +39,7 @@ export type ClientPreferences = Readonly<{
   showInternalRuns: boolean;
   startupSurfaceId: string;
   secondaryTaskPaneWidthPercent: number;
+  workspaceLauncherShortcuts: WorkspaceLauncherShortcuts | null;
   spellcheckEnabled: boolean;
   markNotifications: MarkNotifications;
   markActivityMode: MarkActivityMode;
@@ -84,6 +90,7 @@ export const defaultClientPreferences: ClientPreferences = Object.freeze({
   showInternalRuns: false,
   startupSurfaceId: "voice",
   secondaryTaskPaneWidthPercent: 34,
+  workspaceLauncherShortcuts: null,
   spellcheckEnabled: true,
   markNotifications: "unfocused",
   markActivityMode: "attention",
@@ -169,6 +176,15 @@ function normalizeStringList(value: unknown): readonly string[] {
   )))]);
 }
 
+function normalizeWorkspaceLauncherShortcuts(value: unknown): WorkspaceLauncherShortcuts | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const shortcuts = value as Record<string, unknown>;
+  if (!Array.isArray(shortcuts.order) || !Array.isArray(shortcuts.visible)) return null;
+  const visible = normalizeStringList(shortcuts.visible);
+  const order = Object.freeze([...new Set([...normalizeStringList(shortcuts.order), ...visible])]);
+  return Object.freeze({ order, visible });
+}
+
 function normalizeDictationHistory(value: unknown): readonly DictationHistoryEntry[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -235,6 +251,7 @@ function normalizePreferences(value: unknown, transientSearch = ""): ClientPrefe
     ),
     startupSurfaceId: normalizeStartupSurfaceId(candidate.startupSurfaceId, defaultClientPreferences.startupSurfaceId),
     secondaryTaskPaneWidthPercent: normalizeSecondaryTaskPaneWidth(candidate.secondaryTaskPaneWidthPercent),
+    workspaceLauncherShortcuts: normalizeWorkspaceLauncherShortcuts(candidate.workspaceLauncherShortcuts),
     spellcheckEnabled: normalizeBoolean(
       candidate.spellcheckEnabled,
       defaultClientPreferences.spellcheckEnabled,
@@ -402,7 +419,9 @@ function ensureClientPreferencesStorageListener(): void {
 function updateClientPreferences(
   store: ClientPreferencesStore,
   partial: Partial<ClientPreferences>,
+  requirePersistence = false,
 ): ClientPreferences {
+  const previous = store.current;
   store.current = normalizePreferences(
     { ...store.current, ...partial },
     store.current.settingsSearch,
@@ -417,6 +436,7 @@ function updateClientPreferences(
           showInternalRuns: store.current.showInternalRuns,
           startupSurfaceId: store.current.startupSurfaceId,
           secondaryTaskPaneWidthPercent: store.current.secondaryTaskPaneWidthPercent,
+          workspaceLauncherShortcuts: store.current.workspaceLauncherShortcuts,
           spellcheckEnabled: store.current.spellcheckEnabled,
           markNotifications: store.current.markNotifications,
           markActivityMode: store.current.markActivityMode,
@@ -444,8 +464,11 @@ function updateClientPreferences(
         }),
       );
     }
-  } catch {
-    void 0;
+  } catch (error) {
+    if (requirePersistence) {
+      store.current = previous;
+      throw error;
+    }
   }
 
   for (const subscriber of [...store.subscribers]) subscriber();
@@ -493,7 +516,8 @@ export function useClientPreferences(): ClientPreferences {
 
 export function useSetClientPreferences(): (
   partial: Partial<ClientPreferences>,
+  options?: { requirePersistence?: boolean },
 ) => ClientPreferences {
   const store = useClientPreferencesStore();
-  return useCallback((partial) => updateClientPreferences(store, partial), [store]);
+  return useCallback((partial, options) => updateClientPreferences(store, partial, options?.requirePersistence), [store]);
 }

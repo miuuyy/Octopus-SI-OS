@@ -1,9 +1,8 @@
-import { useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { OcMenuItem } from "../../design-system/components";
-import { Glyph, type GlyphName } from "../IconGlyphs";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import {
+  paneTabControlId,
   PaneTabStrip,
   type PaneTabContextAction,
   type PaneTabPresentation,
@@ -15,42 +14,34 @@ import { WorkspacePaneHeaderActionsProvider } from "./WorkspacePaneHeaderActions
 import { secondaryPaneUsesTabStrip } from "./paneChromeOwnership";
 import { useWindowPaneControlsHost } from "./WindowPaneControls";
 import { useWorkspacePanePresentation } from "./WorkspacePaneManager";
-import { ShellTooltip } from "./ShellTooltip";
-import "./workspacePaneLauncher.css";
+import { WorkspacePaneActionMenu, WorkspacePaneLauncher, type WorkspacePaneAddAction } from "./WorkspacePaneLauncher";
 
 export type WorkspacePaneTab = PaneTabPresentation & {
   launcher?: boolean;
   showWhenSingle?: boolean;
 };
 
-export type WorkspacePaneAddAction = {
-  description?: string;
-  glyph: GlyphName;
-  group?: { id: string; title: string; glyph: GlyphName };
-  id: string;
-  moreOnly?: boolean;
-  section?: string;
-  shortcut?: string;
-  title: string;
-};
-
 type Props = {
   controlsInWindowHeader?: boolean;
   activeTabId: string;
   addActions: WorkspacePaneAddAction[];
+  browserAddressRef?: RefObject<HTMLInputElement | null>;
   canNativeDrag?: (tab: WorkspacePaneTab) => boolean;
   focused: boolean;
   handoffPending?: boolean;
+  launcherFocus?: { tabId: string; tick: number };
+  newTabShortcut?: string;
   tabs: WorkspacePaneTab[];
   contextActions?: (tab: WorkspacePaneTab) => PaneTabContextAction[];
   onAddAction: (actionId: string) => void;
+  onNavigate?: (address: string) => Promise<void>;
   onNewTab?: () => void;
   onClose: () => void;
   onCloseOtherTabs: (tabId: string) => void;
   onCloseTabsToRight: (tabId: string) => void;
   onFocusedChange: (focused: boolean) => void;
   onContextAction?: (actionId: string, tab: WorkspacePaneTab) => void;
-  onTabClose: (tabId: string) => void;
+  onTabClose: (tabId: string) => void | Promise<void>;
   onTabWindowPointerDown?: (tab: WorkspacePaneTab, event: PointerEvent<HTMLElement>) => void;
   onTabReorder: (activeTabId: string, overTabId: string) => void;
   onTabSelect: (tabId: string) => void;
@@ -61,12 +52,16 @@ export function WorkspaceSurfacePane({
   controlsInWindowHeader = false,
   activeTabId,
   addActions,
+  browserAddressRef,
   canNativeDrag,
   focused,
   handoffPending,
+  launcherFocus,
+  newTabShortcut,
   tabs,
   contextActions,
   onAddAction,
+  onNavigate,
   onNewTab,
   onClose,
   onCloseOtherTabs,
@@ -83,22 +78,50 @@ export function WorkspaceSurfacePane({
   const { compactOverlay, managerId } = useWorkspacePanePresentation();
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
+  const panelId = useId();
   const addButtonRef = useRef<HTMLButtonElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
   const launcherRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const showLauncher = tabs.length === 0 || tabs.some((tab) => tab.id === activeTabId && tab.launcher);
+  const launcherDrafts = useRef(new Map<string, string>());
+  const handledLauncherFocus = useRef(0);
+  const launcherTabId = tabs.find((tab) => tab.id === activeTabId && tab.launcher)?.id;
+  const showLauncher = tabs.length === 0 || Boolean(launcherTabId);
+  const wasShowingLauncher = useRef(showLauncher);
 
   useLayoutEffect(() => {
-    if (!showLauncher) return;
-    launcherRef.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
-  }, [activeTabId, showLauncher]);
+    const retained = new Set(tabs.filter((tab) => tab.launcher).map((tab) => tab.id));
+    for (const id of launcherDrafts.current.keys()) {
+      if (!retained.has(id) && id !== "") launcherDrafts.current.delete(id);
+    }
+  }, [tabs]);
+
+  useLayoutEffect(() => {
+    if (!showLauncher || !launcherFocus || launcherFocus.tabId !== activeTabId || launcherFocus.tick === handledLauncherFocus.current) return;
+    handledLauncherFocus.current = launcherFocus.tick;
+    const input = browserAddressRef?.current;
+    if (input && !input.disabled) {
+      input.focus({ preventScroll: true });
+      input.select();
+    } else launcherRef.current?.querySelector<HTMLButtonElement>(".workspace-pane-launcher-edit-button")?.focus({ preventScroll: true });
+  }, [activeTabId, browserAddressRef, launcherFocus, showLauncher]);
+
+  useLayoutEffect(() => {
+    if (wasShowingLauncher.current && !showLauncher && document.activeElement === document.body) {
+      contentRef.current?.focus({ preventScroll: true });
+    }
+    wasShowingLauncher.current = showLauncher;
+  }, [showLauncher]);
 
   const closeLauncher = () => {
     if (tabs.length === 0) onClose();
-    else {
-      onTabClose(activeTabId);
-      window.requestAnimationFrame(() => contentRef.current?.focus({ preventScroll: true }));
-    }
+    else void Promise.resolve(onTabClose(activeTabId)).then(() => {
+      window.requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return;
+        const selected = headerRef.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+        (selected ?? contentRef.current)?.focus({ preventScroll: true });
+      });
+    });
   };
   const selectAction = (actionId: string) => {
     setAddMenuOpen(false);
@@ -108,6 +131,7 @@ export function WorkspaceSurfacePane({
   const compactTab = tabs.length === 1 ? tabs[0] : null;
   const tabStripVisible = secondaryPaneUsesTabStrip(tabs);
   const showTabStrip = tabStripVisible || showLauncher;
+  const activeTabControlId = showTabStrip && activeTabId ? paneTabControlId(panelId, activeTabId) : undefined;
   const compactTabDrag: WorkspaceCompactTabDrag | null = compactTab && !tabStripVisible ? {
     tabId: compactTab.id,
     onPointerDown: onTabWindowPointerDown && (canNativeDrag?.(compactTab) ?? true) ? (event) => onTabWindowPointerDown(compactTab, event) : undefined,
@@ -117,6 +141,7 @@ export function WorkspaceSurfacePane({
       <PaneHeaderButton
         glyph="plus"
         label="New tab"
+        shortcut={newTabShortcut}
         buttonRef={addButtonRef}
         onClick={onNewTab}
         onContextMenu={(event) => { event.preventDefault(); setAddMenuOpen(true); }}
@@ -142,7 +167,7 @@ export function WorkspaceSurfacePane({
   );
   const header = (
     <header className={`workspace-surface-pane-header draggable${controlsInWindowHeader ? " is-window-header" : ""}`}
-      data-pane-role="secondary" data-pane-manager-controls="true" data-pane-manager-id={managerId} inert={handoffPending}>
+      data-pane-role="secondary" data-pane-manager-controls="true" data-pane-manager-id={managerId} inert={handoffPending} ref={headerRef}>
       {showTabStrip ? <PaneTabStrip
         afterSticky={addControl}
         activeTabId={activeTabId}
@@ -156,6 +181,7 @@ export function WorkspaceSurfacePane({
         onTabWindowPointerDown={onTabWindowPointerDown}
         onTabReorder={onTabReorder}
         onTabSelect={onTabSelect}
+        panelId={panelId}
         stretch
         tabs={tabs}
       /> : <div className="workspace-pane-compact-header-spacer" />}
@@ -179,13 +205,19 @@ export function WorkspaceSurfacePane({
             {paneControls}
           </div>
         ) : null}
-        {showLauncher ? <div className="workspace-pane-launcher-host" ref={launcherRef} onKeyDown={(event) => {
-          if (event.key !== "Escape" || event.defaultPrevented || !showLauncher) return;
-          event.preventDefault();
-          event.stopPropagation();
-          closeLauncher();
-        }}><WorkspacePaneLauncher actions={addActions} onAction={selectAction} /></div> : null}
-        <div className="workspace-surface-pane-content relative flex min-h-0 flex-1 flex-col overflow-hidden" hidden={showLauncher} inert={showLauncher || undefined} ref={contentRef} tabIndex={-1}>
+        {showLauncher ? <div aria-label={activeTabControlId ? undefined : "New tab"} aria-labelledby={activeTabControlId} className="workspace-pane-launcher-host" id={panelId} ref={launcherRef} role="tabpanel">
+          <WorkspacePaneLauncher
+            actions={addActions}
+            addressRef={browserAddressRef}
+            initialAddress={launcherDrafts.current.get(launcherTabId ?? "") ?? ""}
+            key={launcherTabId ?? ""}
+            onAction={selectAction}
+            onAddressChange={(address) => launcherDrafts.current.set(launcherTabId ?? "", address)}
+            onClose={closeLauncher}
+            onNavigate={onNavigate}
+          />
+        </div> : null}
+        <div aria-labelledby={showLauncher ? undefined : activeTabControlId} className="workspace-surface-pane-content relative flex min-h-0 flex-1 flex-col overflow-hidden" hidden={showLauncher} id={showLauncher ? undefined : panelId} inert={showLauncher || undefined} ref={contentRef} role={showTabStrip && !showLauncher ? "tabpanel" : undefined} tabIndex={-1}>
           <WorkspaceCompactTabProvider value={compactTabDrag}>
             <SurfaceRenderBoundary resetKey={activeTabId || "launcher"}>
               {children}
@@ -201,116 +233,4 @@ export function WorkspaceSurfacePane({
       </div>
     </WorkspacePaneHeaderActionsProvider>
   );
-}
-
-export function WorkspacePaneLauncher({ actions, onAction }: {
-  actions: WorkspacePaneAddAction[];
-  onAction: (actionId: string) => void;
-}) {
-  const headingId = useId();
-  const [moreOpen, setMoreOpen] = useState(false);
-  const moreButtonRef = useRef<HTMLButtonElement>(null);
-  const tools = actions.filter((action) => !action.moreOnly && !action.group);
-  const additionalActions = actions.filter((action) => action.moreOnly || action.group);
-  const visibleActions = tools.slice(0, tools.length > 6 || additionalActions.length ? 5 : 6);
-  const moreActions = [...tools.slice(visibleActions.length), ...additionalActions];
-  return (
-    <div className="workspace-pane-launcher">
-      <section className="workspace-pane-launcher-section" aria-labelledby={headingId}>
-        <h3 id={headingId}>Tools</h3>
-        <div className="workspace-pane-launcher-list">
-        {actions.length === 0 ? (
-          <span className="workspace-pane-launcher-empty">No tabs are available for this task</span>
-        ) : visibleActions.map((action) => (
-            <ShellTooltip className="min-w-0" key={action.id} label={action.title} shortcut={action.shortcut}>
-              <button
-                aria-label={action.title}
-                className="workspace-pane-launcher-item"
-                onClick={() => onAction(action.id)}
-                type="button"
-              >
-                <Glyph className="icon-xs shrink-0" name={action.glyph} size={16} />
-                <span>{action.title}</span>
-                {action.shortcut ? <kbd className="workspace-pane-shortcut">{action.shortcut}</kbd> : null}
-              </button>
-            </ShellTooltip>
-        ))}
-        {moreActions.length ? <button
-          aria-expanded={moreOpen}
-          aria-haspopup="menu"
-          className="workspace-pane-launcher-item"
-          onClick={() => setMoreOpen((open) => !open)}
-          ref={moreButtonRef}
-          type="button"
-        >
-          <Glyph name="more" size={16} />
-          <span>More tools…</span>
-          <Glyph name="chevronDown" size={14} />
-        </button> : null}
-        </div>
-        <OcDropdown anchorRef={moreButtonRef} align="end" aria-label="More tools" onOpenChange={setMoreOpen} open={moreOpen} style={{ width: 280 }}>
-          <WorkspacePaneActionMenu actions={moreActions} onAction={(id) => { setMoreOpen(false); onAction(id); }} />
-        </OcDropdown>
-      </section>
-    </div>
-  );
-}
-
-function WorkspacePaneActionMenu({ actions, onAction }: {
-  actions: WorkspacePaneAddAction[];
-  onAction: (actionId: string) => void;
-}) {
-  const [groupId, setGroupId] = useState<string | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const previousGroupRef = useRef<string | null>(null);
-  const groups = new Map<string, WorkspacePaneAddAction[]>();
-  const entries: WorkspacePaneAddAction[] = [];
-  for (const action of actions) {
-    if (!action.group) { entries.push(action); continue; }
-    const existing = groups.get(action.group.id);
-    if (existing) existing.push(action);
-    else {
-      groups.set(action.group.id, [action]);
-      entries.push({ ...action.group, id: `group:${action.group.id}`, group: action.group, section: action.section });
-    }
-  }
-  const selected = groupId ? groups.get(groupId) : undefined;
-  const group = selected?.[0].group;
-  const visible = selected ?? entries;
-
-  useLayoutEffect(() => {
-    const current = group?.id ?? null;
-    const previous = previousGroupRef.current;
-    if (previous === current) return;
-    previousGroupRef.current = current;
-    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
-    const target = current ? items[0] : items.find((item) => item.dataset.actionId === `group:${previous}`);
-    target?.focus({ preventScroll: true });
-  }, [group?.id]);
-
-  return <div ref={menuRef} onKeyDown={(event) => {
-    if (!group || !["Escape", "ArrowLeft"].includes(event.key)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    setGroupId(null);
-  }}>
-    {group ? <>
-      <OcMenuItem aria-label="Back to tools" label={group.title} leadingIcon="navigateBack" role="menuitem" onClick={(event) => {
-        event.preventDefault();
-        setGroupId(null);
-      }} />
-      <div aria-hidden="true" className="workspace-pane-tab-menu-separator" />
-    </> : null}
-    {visible.map((action, index) => <div key={action.id}>
-      {!group && index > 0 && action.section !== visible[index - 1].section ? <div aria-hidden="true" className="workspace-pane-tab-menu-separator" /> : null}
-      <OcMenuItem label={action.title} description={group ? action.description : undefined} leadingIcon={action.glyph} role="menuitem"
-        data-action-id={action.id} data-text-value={action.title} title={action.description ? `${action.title}\n${action.description}` : action.title}
-        onClick={(event) => {
-          if (!group && action.group) { event.preventDefault(); setGroupId(action.group.id); }
-          else onAction(action.id);
-        }}
-        trailing={!group && action.group ? <><span>{groups.get(action.group.id)?.length}</span><Glyph className="-rotate-90" name="chevronDown" size={14} /></>
-          : action.shortcut ? <kbd className="workspace-pane-shortcut">{action.shortcut}</kbd> : undefined} />
-    </div>)}
-  </div>;
 }

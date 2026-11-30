@@ -379,6 +379,7 @@ async function readRunRecords(runRecordsRoot, warnings = [], cache = null) {
         status: active.has(stringValue(checkpoint?.id)) ? "projected" : "made",
         interface: inboundInterface,
         interface_artifact_names: interfaceBindingArtifactNames(checkpoint?.interface_binding),
+        interface_artifact_policy: objectOrEmpty(checkpoint?.interface_binding?.config?.artifact_policy),
         epoch: numberValue(checkpoint?.epoch, 0),
         out_interfaces: outbound,
         artifact_label: stringValue(artifactBindings[0]?.label ?? artifactBindings[0]?.id),

@@ -24,7 +24,7 @@ import {
   scoreSuggestionQuery,
 } from "./ComposerSuggestionMenu";
 import { ComposerUtilityBar } from "./ComposerUtilityBar";
-import type { ChatExecutionContext, ChatWorkerEnvironmentRoom } from "../../chatRuns";
+import type { ApplicationReceivers, ChatExecutionContext, ChatWorkerEnvironmentRoom } from "../../chatRuns";
 import type { ClientAgentDefinition } from "../../agentPresets";
 import { DEFAULT_TASK_ACCESS_MODE, type TaskAccessMode } from "./taskAccess";
 import { ShellTooltip } from "../shell/ShellTooltip";
@@ -54,6 +54,7 @@ type Props = {
   accessMode?: TaskAccessMode;
   fullAccessUnavailableReason?: string;
   applicationIds?: string[];
+  eventListeners?: ApplicationReceivers;
   applicationSelectionLocked?: boolean;
   applicationSelectionLockReason?: "" | "turn" | "saving" | "read-only";
   driverNames?: string[];
@@ -89,6 +90,7 @@ type Props = {
   onAgentPresetChange?: (agentPresetId: string) => void;
   onAccessModeChange?: (accessMode: TaskAccessMode) => void;
   onApplicationToggle?: (applicationId: string) => void;
+  onManageApplications?: (applicationId?: string) => void;
   onDriverToggle?: (driverName: string) => void;
   onSubmit: (event?: FormEvent, textOverride?: string) => void;
   onKeyDown: (event: globalThis.KeyboardEvent, editor: HTMLElement) => void;
@@ -129,6 +131,7 @@ export function ChatComposer({
   accessMode,
   fullAccessUnavailableReason,
   applicationIds,
+  eventListeners,
   applicationSelectionLocked,
   applicationSelectionLockReason,
   driverNames,
@@ -164,6 +167,7 @@ export function ChatComposer({
   onAgentPresetChange,
   onAccessModeChange,
   onApplicationToggle,
+  onManageApplications,
   onDriverToggle,
   onSubmit,
   onKeyDown,
@@ -288,7 +292,15 @@ export function ChatComposer({
         setProjectedFilePickerOpen(true);
       },
     })),
-  ], [availableProjectedFileSources]);
+    ...(variant === "home" && onManageApplications ? [{
+      key: "applications",
+      icon: "storefront" as const,
+      title: "Manage applications",
+      description: undefined,
+      hasSubmenu: false,
+      onSelect: () => { setContextMenuOpen(false); onManageApplications(); },
+    }] : []),
+  ], [availableProjectedFileSources, onManageApplications, variant]);
   const dictation = useLocalDictation({
     accessProfile,
     composerId: `${runtimeHome}\0${runId ?? ""}`,
@@ -659,6 +671,7 @@ export function ChatComposer({
               accessMode={accessMode ?? DEFAULT_TASK_ACCESS_MODE}
               fullAccessUnavailableReason={fullAccessUnavailableReason ?? "Task capabilities are not ready."}
               applicationIds={applicationIds ?? []}
+              eventListeners={eventListeners ?? {}}
               applicationLocked={applicationSelectionLocked === true}
               applicationLockReason={applicationSelectionLockReason ?? ""}
               driverNames={driverNames ?? []}
@@ -671,6 +684,7 @@ export function ChatComposer({
               onAccessModeChange={onAccessModeChange ?? (() => undefined)}
               onEeChange={onEeChange ?? (() => undefined)}
               onApplicationToggle={onApplicationToggle ?? (() => undefined)}
+              onManageApplications={onManageApplications}
               onDriverToggle={onDriverToggle ?? (() => undefined)}
             />
           ) : null}

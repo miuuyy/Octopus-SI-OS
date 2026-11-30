@@ -2,11 +2,11 @@
   block-size: fit-content;
   inline-size: max-content;
   max-inline-size: min(20rem, calc(100vw - 16px));
-  border-radius: var(--radius-2xl);
-  padding: 5px 12px;
-  border-color: var(--tooltip-border-color, color-mix(in oklab, currentColor 5%, transparent));
+  border-radius: var(--radius-full);
+  padding: calc(var(--spacing) * 1.25) calc(var(--spacing) * 3);
+  border-color: var(--tooltip-border-color, color-mix(in srgb, currentColor 9%, transparent));
   corner-shape: round;
-  box-shadow: var(--tooltip-box-shadow, 0 8px 18px #0f172a33);
+  box-shadow: var(--tooltip-box-shadow, var(--shadow-lg));
   font-size: var(--tooltip-font-size, var(--text-sm));
   font-weight: var(--tooltip-font-weight, var(--font-ui-weight, 430));
   line-height: var(--tooltip-line-height, 18px);
@@ -14,30 +14,41 @@
   overflow-wrap: break-word;
 }
 
+.chat-tooltip.is-shell:has(.shell-tooltip-label kbd) {
+  padding-inline-end: calc(var(--spacing) * 1.5);
+}
+
 .shell-tooltip-label {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
+}
+
+.shell-tooltip-label > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .shell-tooltip-label kbd {
   display: inline-flex;
-  height: 18px;
-  min-width: 16px;
+  min-block-size: 18px;
+  min-inline-size: 16px;
+  max-inline-size: 50%;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  padding: 0 6px;
-  margin-inline-end: -7px;
+  padding-inline: calc(var(--spacing) * 1.5);
   border: 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-full);
   corner-shape: round;
-  background: var(--tooltip-shortcut-background-color, var(--color-background-tooltip-shortcut, color-mix(in oklab, currentColor 25%, transparent)));
+  background: var(--tooltip-shortcut-background-color, var(--color-background-tooltip-shortcut));
   color: inherit;
+  font: inherit;
   box-shadow: none;
-  font-family: var(--font-sans);
-  font-size: var(--tooltip-font-size, var(--text-sm));
-  font-weight: inherit;
   letter-spacing: normal;
-  line-height: 18px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+@media (forced-colors: active) {
+  .shell-tooltip-label kbd { border: 1px solid currentColor; }
 }

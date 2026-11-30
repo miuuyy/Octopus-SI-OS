@@ -48,7 +48,7 @@ const press = async (element) => {
 };
 const click = async (element) => { element.click(); await settle(); };
 const text = (element) => element.textContent.replace(/\s+/g, " ").trim();
-const menuRows = () => [...document.querySelectorAll('[role="menu"] [role="menuitem"]')];
+const menuRows = () => [...document.querySelectorAll('[role="menu"] :is([role="menuitem"], [role="menuitemcheckbox"])')];
 
 const application = (id, name) => ({ id, name, category: "connector", description: `${name} access`, interfaces: [], artifact_bindings: [], task_capabilities: { tools: [] } });
 const driverRows = [
@@ -56,7 +56,7 @@ const driverRows = [
   { name: "system_browser", capabilities: ["browser"], root_slots: [], door_interfaces: ["door.browser"], tools: [], host_slots: {} },
 ];
 const agentWorker = (id, agentId, name, createdAtMs) => ({ id, label: id, provider_interface_ids: ["provider.a"], interface_policy: { "provider.a": { models: ["alpha", "beta"] } },
-  applications: [application("app.notes", "Notes"), application("app.mail", "Mail")], drivers: driverRows,
+  applications: [{ ...application("app.notes", "Notes"), receives_events: true, receiving_run_ids: ["r-inbox"] }, application("app.mail", "Mail")], drivers: driverRows,
   client_agent_id: agentId, client_agent_name: name, client_agent_icon: "default", client_agent_created_at_ms: createdAtMs, client_agent_updated_at_ms: createdAtMs, client_agent_deleted_at_ms: 0,
   client_template_digest: `template-${agentId}`, client_template_provider_interface_id: "provider.a", client_template_provider_model: "beta", client_template_reasoning_effort: "high",
   client_template_application_ids: ["app.notes"], client_template_worker_environment_kinds: ["system_shell"] });
@@ -75,7 +75,7 @@ async function utilityBar(overrides = {}) {
   const record = (name) => (...args) => calls.push([name, ...args]);
   root.render(React.createElement(ComposerUtilityBar, {
     contexts, agentPresets: resolveClientAgents(contexts), agentPresetId: "agent-alpha", accessMode: "project_access", fullAccessUnavailableReason: "",
-    applicationIds: ["app.notes"], applicationLocked: false, applicationLockReason: "", driverNames: ["system_shell"], eeId: "ee.alpha", locked: false, rooms: [], runId: "",
+    applicationIds: ["app.notes"], eventListeners: {}, applicationLocked: false, applicationLockReason: "", driverNames: ["system_shell"], eeId: "ee.alpha", locked: false, rooms: [], runId: "",
     workerInterfaceId: "worker.alpha", onAgentChange: record("agent"), onAccessModeChange: record("access"), onEeChange: record("project"),
     onApplicationToggle: record("application"), onDriverToggle: record("driver"), ...overrides,
   }));
@@ -153,14 +153,29 @@ test("the access toggle switches between project and full access and says why fu
   assert.deepEqual(switched.calls, [["access", "project_access"]]);
 });
 
-test("a new task offers only its Agent's applications and Worker Environments, an open task only what it carries", async () => {
+test("a new task lists its Agent's applications, the rest it could be given, and its Worker Environments, an open task only what it carries", async () => {
   const labels = async (trigger) => { await press(trigger); const rows = menuRows().map((row) => text(row.querySelector(".text-left"))); await close(); return rows; };
   const chosen = await utilityBar();
-  assert.deepEqual([await labels(chosen.trigger("workspace-applications")), await labels(chosen.trigger("workspace-drivers"))], [["Notes"], ["Shell"]]);
+  assert.deepEqual([await labels(chosen.trigger("workspace-applications")), await labels(chosen.trigger("workspace-drivers"))], [["Notes", "Mail"], ["Shell"]]);
   await press(chosen.trigger("workspace-applications"));
   await click(menuRows()[0]);
   assert.deepEqual(chosen.calls, [["application", "app.notes"]]);
   await close();
+  const held = await utilityBar({ applicationIds: [], eventListeners: { "app.notes": [{ runId: "r-inbox", title: "Inbox" }] } });
+  await press(held.trigger("workspace-applications"));
+  assert.ok(text(menuRows()[0]).includes("Messages arrive in “Inbox”"));
+  await close();
+  const receiver = await utilityBar({ runId: "r-inbox", eventListeners: { "app.notes": [{ runId: "r-inbox", title: "Inbox" }] } });
+  await press(receiver.trigger("workspace-applications"));
+  const channel = document.querySelector('[role="menuitemcheckbox"]');
+  assert.equal(channel.getAttribute("aria-checked"), "true");
+  assert.ok(text(channel).includes("Messages arrive in this task"));
+  await close();
+  let managed = 0;
+  const empty = await utilityBar({ agentPresetId: "", applicationIds: [], driverNames: [], onManageApplications: () => { managed += 1; } });
+  await press(empty.trigger("workspace-applications"));
+  await click(menuRows().find((row) => text(row).includes("Manage applications")));
+  assert.equal(managed, 1);
   const unchosen = await utilityBar({ agentPresetId: "", applicationIds: [], driverNames: [] });
   assert.deepEqual([unchosen.trigger("workspace-applications").disabled, unchosen.trigger("workspace-drivers").disabled], [true, true]);
   const room = { workerEnvironmentId: "we-1", runId: "run-1", eeId: "ee.alpha", workerInterfaceId: "worker.alpha", doorInterfaceId: "door.browser", kind: "system_browser", live: true, status: "ready", lifecycle: "active", root: "/", lastActivityMovementSeq: 1 };

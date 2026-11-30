@@ -8,22 +8,40 @@
   padding: 0;
   gap: 4px;
   border: 1px solid transparent;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-full);
   corner-shape: round;
-  color: var(--color-text-tertiary);
+  color: var(--color-icon-primary);
   background: transparent;
   font: inherit;
   line-height: 18px;
   user-select: none;
   cursor: var(--cursor-interaction);
+  transition: background-color var(--transition-duration-basic) ease, color var(--transition-duration-basic) ease;
   -webkit-app-region: no-drag;
 }
-.pane-header-button:enabled:hover { background: var(--color-background-primary-ghost-hover); }
-.pane-header-button[data-state=open],
-.pane-header-button[data-state=open]:enabled:hover {
+
+.workspace-pane-tab-add .pane-header-button { border-radius: var(--radius-lg); }
+
+.pane-header-button:enabled:is([data-state=open], [aria-expanded=true], :focus-visible) {
   color: var(--color-text);
-  background: color-mix(in oklab, var(--color-text) 5%, transparent);
+  background: var(--color-background-secondary-ghost-hover);
 }
+
+@media (hover: hover) {
+  .pane-header-button:enabled:hover {
+    color: var(--color-text);
+    background: var(--color-background-secondary-ghost-hover);
+  }
+}
+
+.pane-header-button:enabled:active { background: var(--color-background-secondary-ghost-active); }
 .pane-header-button:focus { outline: none; }
-.pane-header-button:focus-visible { box-shadow: 0 0 0 2px var(--color-ring); }
+.pane-header-button:focus-visible { outline: 2px solid var(--color-ring); outline-offset: -1px; }
 .pane-header-button:disabled { cursor: default; opacity: .4; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not(.full-motion) .pane-header-button { transition: none; }
+}
+
+:root.reduce-motion .pane-header-button,
+:root[data-reduced-motion="true"] .pane-header-button { transition: none; }
