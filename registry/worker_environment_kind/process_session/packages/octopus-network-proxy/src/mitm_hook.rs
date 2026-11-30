@@ -11,6 +11,7 @@ use octopus_util_abspath::AbsolutePathBuf;
 use rama_http::HeaderValue;
 use rama_http::Request;
 use rama_http::header::HeaderName;
+use rama_net::uri::Uri;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -391,8 +392,11 @@ fn hook_matches(hook: &MitmHook, req: &Request) -> bool {
         return false;
     }
 
-    let path = req.uri().path_or_root();
-    if !path_matches(&hook.matcher.path_prefixes, &path) {
+    // Rama's path formatter percent-encodes literal characters needed for policy matching.
+    let target = req.uri().as_str();
+    if !request_path(req.uri(), &target)
+        .is_some_and(|path| path_matches(&hook.matcher.path_prefixes, path))
+    {
         return false;
     }
 
@@ -401,6 +405,21 @@ fn hook_matches(hook: &MitmHook, req: &Request) -> bool {
     }
 
     headers_match(&hook.matcher.headers, req)
+}
+
+fn request_path<'a>(uri: &Uri, target: &'a str) -> Option<&'a str> {
+    let mut path = target.split(['?', '#']).next()?;
+    if uri.scheme().is_some() {
+        path = path.split_once(':')?.1;
+    }
+    if uri.authority().is_some() {
+        let authority_and_path = path.strip_prefix("//")?;
+        let path_start = authority_and_path
+            .find('/')
+            .unwrap_or(authority_and_path.len());
+        path = &authority_and_path[path_start..];
+    }
+    Some(if path.is_empty() { "/" } else { path })
 }
 
 fn query_matches(query_constraints: &[QueryConstraint], req: &Request) -> bool {
@@ -935,29 +954,34 @@ mod tests {
             |_| Err(anyhow!("unexpected file lookup")),
         )
         .unwrap();
-        let exact_req = Request::builder()
-            .method(Method::POST)
-            .uri("/repos/[draft]/codex/issues?state=op*")
-            .header("x-github-api-version", "2022-11-28[preview]")
-            .body(Body::empty())
-            .unwrap();
-        let non_literal_req = Request::builder()
-            .method(Method::POST)
-            .uri("/repos/draft/codex/issues?state=open")
-            .header("x-github-api-version", "2022-11-28-preview")
-            .body(Body::empty())
-            .unwrap();
+        let matched = HookEvaluation::Matched {
+            actions: hooks.get("api.github.com").unwrap()[0].actions.clone(),
+        };
+        let denied = HookEvaluation::HookedHostNoMatch;
+        for (target, expected) in [
+            ("/repos/[draft]/codex/issues?state=op*", &matched),
+            (
+                "https://api.github.com/repos/[draft]/codex/issues?state=op*",
+                &matched,
+            ),
+            ("/repos/%5Bdraft%5D/codex/issues?state=op*", &denied),
+            ("/repos/[draft]?state=op*", &denied),
+            ("/repos/draft/codex/issues?state=op*", &denied),
+            ("/repos/[draft]/codex/issues?state=open", &denied),
+        ] {
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri(target)
+                .header("x-github-api-version", "2022-11-28[preview]")
+                .body(Body::empty())
+                .unwrap();
 
-        assert_eq!(
-            evaluate_mitm_hooks(&hooks, "api.github.com", &exact_req),
-            HookEvaluation::Matched {
-                actions: hooks.get("api.github.com").unwrap()[0].actions.clone(),
-            }
-        );
-        assert_eq!(
-            evaluate_mitm_hooks(&hooks, "api.github.com", &non_literal_req),
-            HookEvaluation::HookedHostNoMatch
-        );
+            assert_eq!(
+                &evaluate_mitm_hooks(&hooks, "api.github.com", &req),
+                expected,
+                "{target}"
+            );
+        }
     }
 
     #[test]
