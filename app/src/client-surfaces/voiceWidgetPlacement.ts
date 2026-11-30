@@ -71,7 +71,6 @@ function freeSpaces(
   const protectedRects = [conversationArea(stage), ...protectedAreas];
   let spaces = [domain];
   for (const rect of [...protectedRects, ...occupied]) {
-    // Forbidden top-left coordinates account for the whole widget, not just its anchor.
     const blocked = { left: rect.x - widget.width - gap, top: rect.y - widget.height - gap, right: rect.x + rect.width + gap, bottom: rect.y + rect.height + gap };
     spaces = spaces.flatMap((space) => subtractSpace(space, blocked));
   }

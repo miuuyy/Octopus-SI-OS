@@ -1,4 +1,4 @@
-import { clientExperimentsFor, useClientExperimentState, useSetClientExperiment } from "../../clientExperiments";
+import { clientExperiments, useClientExperimentState, useSetClientExperiment } from "../../clientExperiments";
 import { OcCard, OcSettingsRow, OcSwitch } from "../../design-system/components";
 import type { OctopusClientAccessProfile } from "../../electron";
 import { settingsTargetProps } from "./settingsCatalog";
@@ -14,7 +14,7 @@ export function ExperimentsSection({ accessProfile }: { accessProfile: OctopusCl
         title="Experiments"
       />
       <OcCard>
-        {clientExperimentsFor(accessProfile).map((experiment) => (
+        {clientExperiments.map((experiment) => (
           <OcSettingsRow
             control={(
               <OcSwitch

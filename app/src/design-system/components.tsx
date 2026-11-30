@@ -6,7 +6,6 @@ import type {
   CSSProperties,
   HTMLAttributes,
   InputHTMLAttributes,
-  KeyboardEvent as ReactKeyboardEvent,
   KeyboardEventHandler,
   ReactNode,
   Ref,

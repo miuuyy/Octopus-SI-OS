@@ -5,7 +5,6 @@ import type { OctopusClientAccessProfile } from "../../electron";
 import type { useRuntimeTopology } from "../../runtimeTopology";
 import {
   profileStorageKey,
-  surfaceBelongsToWorkspace,
   type ClientWorkspaceKey,
 } from "../../shell/clientWorkspaces";
 import type { ClientSurfaceDescriptor } from "../../shell/surfaceTypes";

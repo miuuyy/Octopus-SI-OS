@@ -238,7 +238,6 @@ function queryRouterProjection(store) {
             valid: application.valid === true,
             partially_connected_run_ids: arrayValue(application.partially_connected_run_ids),
             receives_events: application.receives_events === true,
-            receiving_run_ids: arrayValue(application.receiving_run_ids),
             message_routes: arrayValue(application.message_routes),
             has_task_tools: application.has_task_tools === true,
             artifact_bindings: arrayValue(application.artifact_bindings),

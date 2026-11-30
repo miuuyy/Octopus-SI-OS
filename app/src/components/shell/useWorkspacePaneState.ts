@@ -29,7 +29,6 @@ export function useWorkspacePaneState(scope: string, initialState: WorkspacePane
   const setLauncherAddressAt = useCallback((key: string, tabId: string, draft: LauncherAddressDraft) => {
     const pane = statesRef.current[key];
     if (!workspacePaneHasLauncher(pane, tabId)) return;
-    // A restored pane can receive an address before its first tab or layout change.
     setStates((current) => current[key] ? current : { ...current, [key]: pane });
     const next = new Map(launcherAddressesRef.current);
     next.set(launcherAddressKey(key, tabId), { scope: key, tabId, draft });

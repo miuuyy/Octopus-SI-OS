@@ -57,7 +57,7 @@ import { OcDropdown } from "../design-system/OcDropdown";
 import { ApplicationAvailabilityList, type ApplicationAvailabilityChange } from "./applications/ApplicationAvailability";
 import { ApplicationConnectDialog, type ApplicationConnectMode } from "./applications/ApplicationConnectDialog";
 import { ApplicationConnectionControl } from "./applications/ApplicationConnectionControl";
-import { ApplicationLogo, ApplicationMiniLogo } from "./applications/ApplicationLogo";
+import { ApplicationLogo } from "./applications/ApplicationLogo";
 import { ApplicationTaskUse, type ApplicationTaskRun } from "./applications/ApplicationTaskUse";
 import {
   applicationConnectionSummary,

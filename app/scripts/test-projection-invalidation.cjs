@@ -525,7 +525,7 @@ test("scoped applications and drivers projections cache independently and refres
     assert.equal(channel.receives_events, true);
     assert.equal(channel.has_task_tools, true);
     assert.equal(channel.requires_connection, true);
-    assert.deepEqual(channel.receiving_run_ids, []);
+    assert.deepEqual(channel.message_routes, []);
     assert.ok(packageDirScans > scansBeforeFull, "unfiltered catalog cache stays isolated from scoped reads");
   } finally {
     store.close();
@@ -588,7 +588,6 @@ test("application message routes preserve active and archived bindings and show 
   };
   const [application] = operatorOsProjection({ octopusHome: () => "/fixture" }).operatorOsApplications(projection).applications;
   assert.equal(application.receives_events, true);
-  assert.deepEqual(application.receiving_run_ids, ["all", "exact", "namespace", "partial-block", "project-block", "worker-block"]);
   assert.deepEqual(Object.fromEntries(application.message_routes.map((row) => [row.run_id, row.status])), {
     all: "configured", exact: "configured", namespace: "configured", archived: "archived",
     "partial-block": "project_partially_blocked", "project-block": "project_blocked", "worker-block": "project_blocked",

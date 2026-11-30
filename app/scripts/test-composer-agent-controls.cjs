@@ -56,7 +56,7 @@ const driverRows = [
   { name: "system_browser", capabilities: ["browser"], root_slots: [], door_interfaces: ["door.browser"], tools: [], host_slots: {} },
 ];
 const agentWorker = (id, agentId, name, createdAtMs) => ({ id, label: id, provider_interface_ids: ["provider.a"], interface_policy: { "provider.a": { models: ["alpha", "beta"] } },
-  applications: [{ ...application("app.notes", "Notes"), receives_events: true, receiving_run_ids: ["r-inbox"] }, application("app.mail", "Mail")], drivers: driverRows,
+  applications: [{ ...application("app.notes", "Notes"), receives_events: true }, application("app.mail", "Mail")], drivers: driverRows,
   client_agent_id: agentId, client_agent_name: name, client_agent_icon: "default", client_agent_created_at_ms: createdAtMs, client_agent_updated_at_ms: createdAtMs, client_agent_deleted_at_ms: 0,
   client_template_digest: `template-${agentId}`, client_template_provider_interface_id: "provider.a", client_template_provider_model: "beta", client_template_reasoning_effort: "high",
   client_template_application_ids: ["app.notes"], client_template_worker_environment_kinds: ["system_shell"] });

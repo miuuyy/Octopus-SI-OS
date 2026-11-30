@@ -6,8 +6,8 @@ import type { ApplicationCatalogTarget } from "../ApplicationsView";
 import { OcMenuItem, OcMenuSeparator } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { subscribeClientCommands } from "../../clientActions";
-import { requestCatalogFocus } from "../../shell/catalogFocus";
-import { clientNavigationDestinations, navigationSectionForSurface, type ClientNavigationSection } from "../../shell/navigation";
+import { requestDriverFocus } from "../../shell/catalogFocus";
+import { clientNavigationDestinations, type ClientNavigationSection } from "../../shell/navigation";
 import type { ClientSurfaceDescriptor } from "../../shell/surfaceTypes";
 import { ApplicationLogo } from "../applications/ApplicationLogo";
 import { dashboardViews } from "./DashboardViewMenu";
@@ -80,7 +80,7 @@ export function NavigationMenuBar({
       browseLabel="Browse drivers"
       items={drivers}
       onBrowse={() => onNavigate("drivers")}
-      onOpen={(id) => { requestCatalogFocus("driver", id); onNavigate("drivers"); }}
+      onOpen={(id) => { requestDriverFocus(id); onNavigate("drivers"); }}
     />,
     dashboard: <>{views.map((view) => <OcMenuItem
       aria-checked={activeSection === "dashboard" && view.id === activeSurfaceId}

@@ -102,7 +102,6 @@ type Props = {
   shownRunId: string;
   navigationSection: ClientNavigationSection;
   activeSurfaceId: string;
-  activeChatRunId: string;
   chatRuns: ChatRun[];
   chatRunsPhase: ProjectionResourcePhase;
   chatRunListError: string;
@@ -183,7 +182,6 @@ export function AppShell({
   shownRunId,
   navigationSection,
   activeSurfaceId,
-  activeChatRunId,
   chatRuns,
   chatRunsPhase,
   chatRunListError,

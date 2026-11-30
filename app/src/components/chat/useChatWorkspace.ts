@@ -10,7 +10,6 @@ import {
   type ChatRunMessage,
   type ChatPinnedContextItem,
   type ChatWorkerChoice,
-  type ChatWorkerEnvironmentRoom,
   type PartialTaskApplication,
 } from "../../chatRuns";
 import { useClientPreferences } from "../../clientPreferences";
@@ -55,7 +54,6 @@ import {
 import { operatorPermissionAnswer } from "./operator-permissions";
 import { attachmentLabel, fileToBridgeAttachment, randomId } from "./artifacts";
 import {
-  eventNumber,
   eventRecord,
   eventString,
   liveArtifactMessage,
@@ -89,7 +87,6 @@ import {
   providerInExecutionContext,
   providerModels,
   providerReasoningEfforts,
-  providerSelectedModel,
   providerServiceTierAvailable,
   providerSelectedServiceTier,
   resolveNewTaskDefaults,
@@ -275,7 +272,6 @@ export function useChatWorkspace(
     applicationIds,
     applyDraft,
     attachments,
-    clearSubmissionIntent,
     completeSubmissionIntent,
     consumeDraft,
     continuation,
@@ -2089,11 +2085,12 @@ export function useChatWorkspace(
       driverNames: agent.driverNames,
       expectedClientTemplateDigest: agent.clientTemplateDigest,
       expectedAgentCatalogDigest: agent.agentCatalogDigest,
-    }).then(() => setError("")).catch((failure) => {
+    }).then(() => { if (deliveryScopeCurrent()) setError(""); }).catch((failure) => {
+      if (!deliveryScopeCurrent()) return;
       agentApplicationAdditionRef.current = null;
       setError(formatRuntimeError(failure));
     }).finally(() => {
-      setApplicationMutationPending("");
+      if (deliveryScopeCurrent()) setApplicationMutationPending("");
     });
   }
 

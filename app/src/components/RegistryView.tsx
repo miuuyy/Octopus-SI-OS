@@ -932,13 +932,6 @@ function registryDisplayName(value: string): string {
   return words ? `${words[0].toUpperCase()}${words.slice(1)}` : value;
 }
 
-function registryEntryMeta(entry: OctopusOsFileEntry): string {
-  if (entry.kind === "directory") return "Folder";
-  if (entry.kind !== "file") return entry.kind;
-  const extension = entry.name.includes(".") ? entry.name.split(".").at(-1)?.toUpperCase() : "File";
-  return [extension, formatBytes(entry.size)].filter(Boolean).join(" · ");
-}
-
 function registrySectionDescription(sectionName: string): string {
   if (sectionName === "ee_template") return "Execution environment templates";
   if (sectionName === "worker_environment_kind") return "Worker environment drivers";

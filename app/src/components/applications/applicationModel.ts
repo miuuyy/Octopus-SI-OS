@@ -93,7 +93,6 @@ export type ApplicationRecord = {
   receives_events: boolean;
   has_task_tools: boolean;
   requires_connection: boolean;
-  receiving_run_ids: string[];
   message_routes: ApplicationMessageRoute[];
   connected_run_ids: string[];
   partially_connected_run_ids?: string[];

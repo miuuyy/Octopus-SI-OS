@@ -1,28 +1,26 @@
 import { useEffect, useRef } from "react";
 
-export type CatalogKind = "application" | "driver";
-
-const requests = new Map<CatalogKind, string>();
+let requested: string | null = null;
 const listeners = new Set<() => void>();
 
-export function requestCatalogFocus(kind: CatalogKind, id: string): void {
-  requests.set(kind, id);
+export function requestDriverFocus(name: string): void {
+  requested = name;
   for (const listener of listeners) listener();
 }
 
-export function useCatalogFocus(kind: CatalogKind, ready: boolean, open: (id: string) => void): void {
+export function useDriverFocus(ready: boolean, open: (name: string) => void): void {
   const openRef = useRef(open);
   openRef.current = open;
   useEffect(() => {
     if (!ready) return;
     const consume = () => {
-      const id = requests.get(kind);
-      if (id === undefined) return;
-      requests.delete(kind);
-      openRef.current(id);
+      if (requested === null) return;
+      const name = requested;
+      requested = null;
+      openRef.current(name);
     };
     consume();
     listeners.add(consume);
     return () => { listeners.delete(consume); };
-  }, [kind, ready]);
+  }, [ready]);
 }

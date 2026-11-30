@@ -1,6 +1,6 @@
 import { OcLoadingRows } from "../design-system/LoadingSkeleton";
 import type { DragEndEvent } from "@dnd-kit/core";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useFloatingMenu } from "../design-system/useFloatingMenu";
 import type { ChatExecutionContext, ChatRun } from "../chatRuns";
@@ -1274,26 +1274,6 @@ function TaskListState({
   );
 }
 
-function FadeLabel({ className, text }: { className?: string; text: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [overflowing, setOverflowing] = useState(false);
-
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const measure = () => setOverflowing(node.scrollWidth > node.clientWidth + 1);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [text]);
-
-  return (
-    <span className={`${overflowing ? "text-fade-truncate" : "block w-full truncate"}${className ? ` ${className}` : ""}`} ref={ref}>
-      {text}
-    </span>
-  );
-}
 
 function SidebarSectionTitle(props: {
   collapsed: boolean;
@@ -1346,15 +1326,6 @@ function SectionToggle({
 
 function surfaceGlyph(surface: ClientSurfaceDescriptor) {
   return surface.glyph;
-}
-
-function mergeVisiblePinnedOrder(
-  stored: string[],
-  visibleIds: Set<string>,
-  visibleOrder: string[],
-): string[] {
-  const hidden = stored.filter((id) => !visibleIds.has(id));
-  return [...visibleOrder, ...hidden.filter((id) => !visibleOrder.includes(id))];
 }
 
 function dragData(value: unknown): SidebarDragData | null {

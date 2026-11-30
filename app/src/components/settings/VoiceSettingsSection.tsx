@@ -2,7 +2,6 @@ import { settingsTargetProps } from "./settingsCatalog";
 import { useEffect, useMemo, useState } from "react";
 import { useClientPreferences, useSetClientPreferences, type DictationProvider } from "../../clientPreferences";
 import { OcButton, OcCard, OcGroup, OcSelect, OcSettingsRow, OcStatus, OcSwitch, OcTextField } from "../../design-system/components";
-import { Glyph } from "../IconGlyphs";
 import type { OctopusClientAccessProfile } from "../../electron";
 import { appToast, useAppErrorToast } from "../../toasts";
 import { SettingsHeading } from "./SettingsHeading";

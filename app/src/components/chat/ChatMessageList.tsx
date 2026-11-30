@@ -2081,35 +2081,6 @@ function SelectableMessageText({ children, message, onPinMessageExcerpt, taskAct
   );
 }
 
-function textRange(root: HTMLElement, start: number, end: number): Range | null {
-  if (end <= start) return null;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let offset = 0;
-  let startNode: Text | null = null;
-  let endNode: Text | null = null;
-  let startOffset = 0;
-  let endOffset = 0;
-  while (walker.nextNode()) {
-    const node = walker.currentNode as Text;
-    const next = offset + node.data.length;
-    if (!startNode && start >= offset && start <= next) {
-      startNode = node;
-      startOffset = Math.min(node.data.length, start - offset);
-    }
-    if (end >= offset && end <= next) {
-      endNode = node;
-      endOffset = Math.min(node.data.length, end - offset);
-      break;
-    }
-    offset = next;
-  }
-  if (!startNode || !endNode) return null;
-  const range = document.createRange();
-  range.setStart(startNode, startOffset);
-  range.setEnd(endNode, endOffset);
-  return range;
-}
-
 function AssistantEventContent({ find, message, onOpenAssistantReview, onOpenAssistantVisualization, onOpenFile, onOperatorRequestResponse, resolveAssistantVisualization, streaming = false, toolPresentations }: {
   find?: MessageFind;
   message: ChatRenderMessage;

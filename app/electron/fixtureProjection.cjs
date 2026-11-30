@@ -351,7 +351,6 @@ function createFixtureProjectionStore(options = {}) {
             valid: application.valid,
             partially_connected_run_ids: application.partially_connected_run_ids,
             receives_events: application.receives_events,
-            receiving_run_ids: application.receiving_run_ids,
             message_routes: application.message_routes,
             has_task_tools: application.has_task_tools,
             artifact_bindings: application.artifact_bindings,
@@ -2519,7 +2518,6 @@ function labApplicationRows(entries, data) {
             : "",
       connected_run_ids: connected,
       partially_connected_run_ids: [],
-      receiving_run_ids: usage.receives_events ? connectedChats.filter((chat) => !chat.archived).map((chat) => chat.run_id) : [],
       message_routes: usage.receives_events ? connectedChats.map((chat) => ({
         run_id: chat.run_id,
         ee_id: chat.ee_id,

@@ -8,7 +8,6 @@ export type ClientExperiment = Readonly<{
   title: string;
   description: string;
   question: string;
-  profile?: OctopusClientAccessProfile;
   signalLabel: string;
 }>;
 
@@ -35,10 +34,6 @@ export const clientExperiments: readonly ClientExperiment[] = [
     signalLabel: "places opened",
   },
 ];
-
-export function clientExperimentsFor(profile: OctopusClientAccessProfile): readonly ClientExperiment[] {
-  return clientExperiments.filter((experiment) => !experiment.profile || experiment.profile === profile);
-}
 
 export type ClientExperimentState = Readonly<{
   disabled: readonly ClientExperimentId[];
@@ -71,12 +66,11 @@ export function useClientExperimentState(profile: OctopusClientAccessProfile): C
 }
 
 export function useClientExperiment(profile: OctopusClientAccessProfile, id: ClientExperimentId): boolean {
-  const state = useClientExperimentState(profile);
-  return clientExperimentsFor(profile).some((experiment) => experiment.id === id) && !state.disabled.includes(id);
+  return !useClientExperimentState(profile).disabled.includes(id);
 }
 
 export function clientExperimentEnabled(profile: OctopusClientAccessProfile, id: ClientExperimentId): boolean {
-  return clientExperimentsFor(profile).some((experiment) => experiment.id === id) && !experimentStore(profile).current.disabled.includes(id);
+  return !experimentStore(profile).current.disabled.includes(id);
 }
 
 export function useSetClientExperiment(profile: OctopusClientAccessProfile) {

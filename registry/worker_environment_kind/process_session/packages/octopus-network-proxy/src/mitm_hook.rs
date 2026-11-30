@@ -392,7 +392,6 @@ fn hook_matches(hook: &MitmHook, req: &Request) -> bool {
         return false;
     }
 
-    // Rama's path formatter percent-encodes literal characters needed for policy matching.
     let target = req.uri().as_str();
     if !request_path(req.uri(), &target)
         .is_some_and(|path| path_matches(&hook.matcher.path_prefixes, path))

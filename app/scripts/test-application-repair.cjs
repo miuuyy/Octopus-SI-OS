@@ -133,7 +133,7 @@ test("channel details show the verified account and receiving tasks separately f
   const calls = [];
   const channel = application("channel", {
     category: "plugin", installed: true, receives_events: true, has_task_tools: true, requires_connection: true,
-    connected_run_ids: ["tools-only"], receiving_run_ids: ["receiving", "blocked"], partially_connected_run_ids: ["receiving"],
+    connected_run_ids: ["tools-only"], partially_connected_run_ids: ["receiving"],
     message_routes: [
       { run_id: "receiving", ee_id: "ee.root", status: "configured" },
       { run_id: "blocked", ee_id: "ee.root", status: "project_blocked" },

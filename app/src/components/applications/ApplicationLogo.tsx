@@ -25,10 +25,6 @@ export function ApplicationLogo({ application, className, logoSize }: { applicat
   );
 }
 
-export function ApplicationMiniLogo({ application }: { application: ApplicationRecord }) {
-  return <ApplicationLogo application={application} className="size-[13px] overflow-hidden rounded-[4px] bg-surface ring-1 ring-border ring-inset" logoSize={8} />;
-}
-
 export function ConnectLogoRow({ children }: { children: ReactNode }) {
   return (
     <div className="flex items-center gap-3">

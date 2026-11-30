@@ -442,7 +442,6 @@ function operatorOsProjection(store) {
         const messageRoutes = runApplicationReferences.filter((reference) => reference.runId && reference.messageRoute)
           .map((reference) => ({ run_id: reference.runId, ee_id: reference.eeId, status: reference.messageRoute }))
           .sort((left, right) => left.run_id.localeCompare(right.run_id));
-        const receivingRunIds = messageRoutes.filter((route) => route.status !== "archived").map((route) => route.run_id);
         const projectStates = environments.map((environment) => {
           const effective = objectOrEmpty(environment.formed_envelope);
           const allowedInterfaces = allowedInterfacesByEe.get(environment.ee_id);
@@ -561,7 +560,6 @@ function operatorOsProjection(store) {
           removal_block_reason: removalBlockReason,
           connected_run_ids: connectedRunIds,
           partially_connected_run_ids: partiallyConnectedRunIds,
-          receiving_run_ids: receivingRunIds,
           message_routes: messageRoutes,
           project_states: projectStates,
           configuration,

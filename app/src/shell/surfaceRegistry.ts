@@ -6,7 +6,6 @@ import {
   builtinClientExtensionSurfaceIds,
   materializeBuiltinClientExtensionSurface,
 } from "../extensions/builtinSurfaceContributions";
-import type { AdmittedClientSurfaceDocument } from "../client-surfaces/types";
 import type { ClientSurfaceDescriptor, SurfaceRegistryState } from "./surfaceTypes";
 
 export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [

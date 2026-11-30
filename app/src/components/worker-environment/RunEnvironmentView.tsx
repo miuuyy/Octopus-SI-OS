@@ -16,7 +16,6 @@ import type { GlyphName } from "../IconGlyphs";
 import { Glyph } from "../IconGlyphs";
 import "./worker-environment.css";
 import {
-  primaryWorkerEnvironmentSurface,
   workerEnvironmentProductSurfaces,
   workerEnvironmentGlyph,
   workerEnvironmentPanelKind,

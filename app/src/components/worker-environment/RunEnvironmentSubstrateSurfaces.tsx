@@ -18,7 +18,6 @@ import { workerEnvironmentPanelKind } from "./surfaceRegistry";
 import type { ProjectedAssistantCodeComment } from "../chat/assistantDirectives";
 import {
   LiveSurfaceEmpty,
-  ManualRoomControlWarning,
   dataOptionalNumber,
   dataRecordList,
   dataStringList,

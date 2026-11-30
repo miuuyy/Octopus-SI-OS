@@ -1,7 +1,7 @@
 import { OcSkeleton } from "../../design-system/LoadingSkeleton";
 import { Children, Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { OcButton, OcExpandableList, OcIconButton, OcMenuItem, cx } from "../../design-system/components";
+import { OcButton, OcExpandableList, OcIconButton, OcMenuItem } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { Glyph } from "../IconGlyphs";
 import "./catalog.css";

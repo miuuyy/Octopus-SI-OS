@@ -281,8 +281,6 @@ impl Target {
             ensure_same_request(&receipt, expected)?;
             return Ok(Some(receipt));
         }
-        // With the target lock held, history can gain a receipt only if settling
-        // the pending publication produced one.
         let Some(settled) = self.settle_pending(Some(&expected.operation_id))? else {
             return Ok(None);
         };

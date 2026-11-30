@@ -1,4 +1,4 @@
-import { useCatalogFocus } from "../shell/catalogFocus";
+import { useDriverFocus } from "../shell/catalogFocus";
 import {
   useEffect,
   useMemo,
@@ -397,7 +397,7 @@ export function DriversView({
     });
   }
 
-  useCatalogFocus("driver", loaded, (name) => openDriver(name, "manage"));
+  useDriverFocus(loaded, (name) => openDriver(name, "manage"));
 
   function openManage() {
     rememberScroll("browse");

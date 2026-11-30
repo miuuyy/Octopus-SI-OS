@@ -1180,7 +1180,7 @@ for (const homeDesktop of [true, false]) test(`Applications and tasks stay open 
   const project = { ee_id: "ee.root", is_os_root: true, display_name: "Root", agent_catalog_digest: "catalog-1" };
   const read = host.transport.projectionRead;
   host.transport.projectionRead = (request) => request.method === "projection.operator.chat.contexts" ? Promise.resolve({
-    application_catalog: [{ id: applicationId, name: "Clock", category: "connector", interfaces: ["world_clock"], receives_events: true, receiving_run_ids: ["run-2"] }],
+    application_catalog: [{ id: applicationId, name: "Clock", category: "connector", interfaces: ["world_clock"], receives_events: true }],
     contexts: [{ ...project, workers: [worker, {
       ...worker, id: "worker.editor", client_agent_id: "agent-editor", client_agent_name: "Editor", client_template_application_ids: [],
     }] }, { ...project, ee_id: "ee.research", is_os_root: false, display_name: "Research", workers: [{

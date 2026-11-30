@@ -15,14 +15,13 @@ import { markdownToPlainText } from "./chat/markdownPresentation";
 import type { ChatPinnedContextItem, ChatRun } from "../chatRuns";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
-import type { RunProjection, TopologySnapshot, WorkerEnvironmentProjection } from "../data/topology";
+import type { RunProjection, TopologySnapshot } from "../data/topology";
 import type { AdmittedClientSurfaceDocument } from "../client-surfaces/types";
 import { copyText } from "../runtimeFormat";
 import { appToast, useAppErrorToast } from "../toasts";
 import { Glyph } from "./IconGlyphs";
 import { clientDialogOwnsCommands } from "../keyboardShortcuts";
 import { workerEnvironmentPanelKind, type WorkerEnvironmentPanelKind } from "./worker-environment/surfaceRegistry";
-import { useClientPreferences } from "../clientPreferences";
 import { subscribeClientCommands } from "../clientActions";
 import { CHAT_MESSAGE_REVEAL_EVENT, consumeChatMessageReveal } from "../chatMessageReveal";
 import { OcButton, OcIconButton } from "../design-system/components";
@@ -72,7 +71,6 @@ export function ChatView({
   onOpenFiles: (target: FilesOpenTarget) => void;
 }) {
   const headerActionsHost = useWorkspacePaneHeaderActionsHost();
-  const clientPreferences = useClientPreferences();
   const { octopuses } = useAppearance();
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [headerEdgeScrolled, setHeaderEdgeScrolled] = useState(false);
@@ -363,14 +361,6 @@ export function ChatView({
       if (copied) appToast.success(roots.length === 1 ? "Working directory copied" : `${roots.length} working directories copied`);
       else appToast.danger(roots.length === 1 ? "Could not copy the working directory" : "Could not copy the working directories");
     });
-  }
-
-  async function copyActiveTaskMarkdown() {
-    if (!chat.activeRun) return;
-    const projected = chat.renderedMessages.filter((message) => !message.pending && message.runId === chat.activeRunId);
-    const content = taskMarkdown(chat.activeRun, projected);
-    if (await copyText(content)) appToast.success("Task copied as Markdown");
-    else appToast.danger("Could not copy task Markdown");
   }
 
   useAppErrorToast(chatProductError(chat));

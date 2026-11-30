@@ -2825,7 +2825,6 @@ export function OperatorShell({
         shownRunId={shownSecondarySurface?.id === "chat" ? secondaryChatWorkspace.activeRunId : primarySurfaceTarget.runId}
         navigationSection={activeNavigationSection}
         activeSurfaceId={primarySurfaceTarget.surfaceId}
-        activeChatRunId={primarySurfaceTarget.runId}
         chatRuns={listedTaskChatRuns}
         chatRunsPhase={chatWorkspace.runsPhase}
         chatRunListError={chatWorkspace.runListError}
