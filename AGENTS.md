@@ -18,6 +18,10 @@ that touches a primitive, read its page under
 the schemas, and the current diff are the portable context for this
 repository.
 
+**After any context compaction**, re-read all relevant skill files (`SKILL.md`)
+before acting or answering from memory — never rely on a compacted summary for
+rules, operational records, or repo/account facts.
+
 ## Core principles
 
 ### 1. The kernel is small and blind
