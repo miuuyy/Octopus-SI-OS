@@ -5032,6 +5032,7 @@ dependencies = [
 name = "octopus-code-mode-tool-runtime"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "octopus-code-mode-room",
  "octopus-descriptors",
  "octopus-interfaces",
@@ -5043,6 +5044,7 @@ dependencies = [
  "octopus-worker-env",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

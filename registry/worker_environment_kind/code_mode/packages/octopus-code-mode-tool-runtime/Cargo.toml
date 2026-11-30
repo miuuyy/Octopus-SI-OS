@@ -23,3 +23,10 @@ octopus-tool-handlers = { path = "../../../../../crates/octopus-tool-handlers" }
 octopus-worker-env = { path = "../../../../../crates/octopus-worker-env" }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+tokio = { workspace = true, features = ["net"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+tempfile = "3"

@@ -15,6 +15,7 @@ use octopus_descriptors::CheckpointId;
 use octopus_interfaces::InterfaceArtifactFile;
 use octopus_ledger::{ContentHash, Endpoint, Movement, MovementKind};
 use octopus_run_authoring::{CheckedRunEdit, CheckedRunError, CheckedRunEvidenceReader, RunAuthoringProfile};
+#[cfg(not(target_os = "macos"))]
 use octopus_tool_door_runtime::notify::{RecursiveMode, Watcher};
 use octopus_tool_door_runtime::{
     DeliveryVerdict, InterfaceLiftContext, LedgerTailReader, ToolDoorOutputCallback,
@@ -22,6 +23,10 @@ use octopus_tool_door_runtime::{
 };
 use octopus_tool_handlers::{ToolCallArtifact, ToolResultArtifact};
 use serde_json::{Value, json};
+
+#[cfg(target_os = "macos")]
+#[path = "owner_handoff/readiness_watch_macos.rs"]
+mod readiness_watch_macos;
 
 pub struct OwnerHandoff {
     observed_frontier: std::sync::Mutex<Option<u64>>,
@@ -486,6 +491,10 @@ impl OwnerHandoff {
         }
         if failure_run_hash.is_none() && state.authority.movement == state.initial_source {
             Self::prepare_output_authority(ctx, &root, state).await?;
+        }
+        #[cfg(target_os = "macos")]
+        if state.idle {
+            self.changed.notify_one();
         }
         state.idle = false;
         let captured = artifact
@@ -2027,27 +2036,36 @@ impl OwnerHandoff {
     }
 
     pub async fn observe(self: Arc<Self>, ctx: InterfaceLiftContext) -> Result<(), String> {
-        let watch_root = ctx.interface_var_dir();
-        let changed = Arc::clone(&self.changed);
-        let watch_error = Arc::new(std::sync::Mutex::new(None));
-        let capture_error = Arc::clone(&watch_error);
-        let mut watcher = octopus_tool_door_runtime::notify::recommended_watcher(
-            move |event: Result<
-                octopus_tool_door_runtime::notify::Event,
-                octopus_tool_door_runtime::notify::Error,
-            >| {
-                if let Err(error) = event {
-                    if let Ok(mut slot) = capture_error.lock() {
-                        *slot = Some(error.to_string());
+        #[cfg(target_os = "macos")]
+        let mut readiness_watch = readiness_watch_macos::ReadinessWatch::new()
+            .map_err(|error| format!("owner readiness observer could not start: {error}"))?;
+        #[cfg(not(target_os = "macos"))]
+        let (watch_error, _readiness_watch) = {
+            let watch_root = ctx.interface_var_dir();
+            let changed = Arc::clone(&self.changed);
+            let watch_error = Arc::new(std::sync::Mutex::new(None));
+            let capture_error = Arc::clone(&watch_error);
+            let mut watcher = octopus_tool_door_runtime::notify::recommended_watcher(
+                move |event: Result<
+                    octopus_tool_door_runtime::notify::Event,
+                    octopus_tool_door_runtime::notify::Error,
+                >| {
+                    if let Err(error) = event {
+                        if let Ok(mut slot) = capture_error.lock() {
+                            *slot = Some(error.to_string());
+                        }
                     }
-                }
-                changed.notify_one();
-            },
-        )
-        .map_err(|e| format!("owner readiness observer could not start: {e}"))?;
-        watcher
-            .watch(&watch_root, RecursiveMode::Recursive)
-            .map_err(|e| e.to_string())?;
+                    changed.notify_one();
+                },
+            )
+            .map_err(|error| format!("owner readiness observer could not start: {error}"))?;
+            watcher
+                .watch(&watch_root, RecursiveMode::Recursive)
+                .map_err(|error| {
+                    format!("owner readiness observer could not watch '{}': {error}", watch_root.display())
+                })?;
+            (watch_error, watcher)
+        };
         let cancel = ctx.owner_cancel();
         let mut reader = LedgerTailReader::open_named(&ctx, "code-mode-owner-failure-return")?;
         loop {
@@ -2071,6 +2089,10 @@ impl OwnerHandoff {
                     if !state.idle {
                         continue;
                     }
+                    #[cfg(target_os = "macos")]
+                    readiness_watch.watch(root).map_err(|error| {
+                        format!("owner readiness observer could not watch '{}': {error}", root.display())
+                    })?;
                     if let Some(ready) = continuation::ready_records(root)?.into_iter().next() {
                         if let Some(installed) = Self::reconcile_provider_advance(&ctx,root,&state.config,None).await? {
                             state.expected_hash = installed.after_hash;
@@ -2099,7 +2121,10 @@ impl OwnerHandoff {
                         }
                     }
                 }
+                #[cfg(target_os = "macos")]
+                readiness_watch.retain(|root| states.get(root).is_some_and(|state| state.idle));
             }
+            #[cfg(not(target_os = "macos"))]
             if let Some(error) = watch_error
                 .lock()
                 .map_err(|_| "readiness observer error lock poisoned")?
@@ -2113,7 +2138,24 @@ impl OwnerHandoff {
                 .observed_frontier
                 .lock()
                 .map_err(|_| "owner observer frontier lock poisoned")? = Some(reader.next_seq());
-            tokio::select! { _ = cancel.cancelled() => return Ok(()), _ = &mut notified => {}, changed = reader.wait_for_change(&cancel) => changed? }
+            let filesystem_changed = async {
+                #[cfg(target_os = "macos")]
+                {
+                    readiness_watch.wait().await.map_err(|error| {
+                        format!("owner readiness observation failed: {error}")
+                    })
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    std::future::pending::<Result<(), String>>().await
+                }
+            };
+            tokio::select! {
+                _ = cancel.cancelled() => return Ok(()),
+                _ = &mut notified => {},
+                changed = reader.wait_for_change(&cancel) => changed?,
+                changed = filesystem_changed => changed?,
+            }
         }
     }
 }
