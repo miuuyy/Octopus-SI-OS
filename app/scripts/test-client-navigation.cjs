@@ -179,6 +179,8 @@ function railFixture({ remembered = { surfaceId: "chat", runId: "task-b" }, runs
   let inboxOpen = false;
   const open = callback("openNavigationSection", {
     homeIsDesktop: false,
+    primaryPaneBlocked: false,
+    openApplicationCatalogTarget: (pane, target) => calls.push(["applications", pane, target]),
     secondaryChatWorkspace: { activeRunId: "" },
     setHomeWidgetsOpen: () => {},
     setSettingsOpen: (value) => calls.push(["settings", value]),
@@ -278,10 +280,13 @@ test("Home opens its surface, Dashboard restores its view, Inbox toggles its ove
   assert.deepEqual(home.calls, [["settings", false], ["inbox", false], ["home"], ["home-mode", "voice"]]);
   const inbox = railFixture(); inbox.open("inbox"); inbox.open("inbox");
   assert.deepEqual(inbox.calls, [["settings", false], ["inbox", true], ["settings", false], ["inbox", false]]);
-  for (const [section, surfaceId] of [["dashboard", "registry"], ["applications", "applications"], ["drivers", "drivers"]]) {
+  for (const [section, surfaceId] of [["dashboard", "registry"], ["drivers", "drivers"]]) {
     const fixture = railFixture(); fixture.open(section);
     assert.deepEqual(fixture.calls, [["settings", false], ["inbox", false], ["surface", surfaceId]]);
   }
+  const applications = railFixture();
+  applications.open("applications");
+  assert.deepEqual(applications.calls, [["settings", false], ["inbox", false], ["applications", "primary", { view: "browse" }]]);
   assert.equal(navigation.navigationSectionForSurface(surfaces.find(({ id }) => id === "custom-home")), "tasks");
   assert.equal(navigation.navigationSectionForSurface(surfaces.find(({ id }) => id === "custom-dashboard")), "dashboard");
 });
