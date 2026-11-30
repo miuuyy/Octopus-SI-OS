@@ -112,7 +112,7 @@ test("Antigravity stderr scanner emits each authorization URL once across split 
 
 test("Antigravity flushes trailing text while a turn stays open and still suppresses SDK error chunks", async () => {
   const directory = await mkdtemp(join(tmpdir(), "octopus-acp-flush-"));
-  const runCase = async (scenario: "timer" | "tool-call" | "sdk-error" | "invalid-argument" | "quoted-error") => {
+  const runCase = async (scenario: "timer" | "tool-call" | "sdk-error" | "refused-overflow" | "invalid-argument" | "quoted-error") => {
     const entered = Promise.withResolvers<void>(), finished = Promise.withResolvers<Record<string, unknown>>(), closed = Promise.withResolvers<number | null>();
     const connection: AcpConnection = {
       authenticate: async () => {}, kill: () => closed.resolve(0), closed: closed.promise,
@@ -143,15 +143,18 @@ test("Antigravity flushes trailing text while a turn stays open and still suppre
       connection.onDiagnostic(`E1128 10:53:13.579982 1954399 server.py:5737] Antigravity SDK error processing prompt for session ${session}`);
       connection.onDiagnostic('google.antigravity.types.AntigravityConnectionError: Agent execution terminated due to error. ("agent executor error: Error 400, Message: Request contains an invalid argument., Status: INVALID_ARGUMENT, Details: []")');
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Request contains an invalid argument." } });
+    } else if (scenario === "refused-overflow") {
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The input token count exceeds the maximum number of tokens allowed (1048576); input token count: 1143442." } });
+      await Bun.sleep(60);
     } else {
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The input token count exceeds the maximum number of tokens allowed (1048576)" } });
       connection.onDiagnostic(`E1124 04:20:00.000 12345 server.py:5737] Antigravity SDK error processing prompt for session s-${scenario}`);
       await Bun.sleep(60);
       expect(texts()).toEqual([]);
     }
-    finished.resolve({ stopReason: "end_turn" });
+    finished.resolve({ stopReason: scenario === "refused-overflow" ? "refusal" : "end_turn" });
     await running;
-    if (scenario === "sdk-error") expect(events.find(e => e.type === "error")).toMatchObject({ type: "error", code: "context_length_exceeded" });
+    if (scenario === "sdk-error" || scenario === "refused-overflow") expect(events.find(e => e.type === "error")).toMatchObject({ type: "error", code: "context_length_exceeded" });
     else if (scenario === "invalid-argument") {
       expect(events.filter(e => e.type === "error")).toEqual([{
         type: "error", status: 400, code: "INVALID_ARGUMENT", errorType: "invalid_request_error",
@@ -166,7 +169,7 @@ test("Antigravity flushes trailing text while a turn stays open and still suppre
     }
     else if (scenario === "timer") expect(texts()).toEqual(["first ", "tail."]);
   };
-  try { for (const scenario of ["timer", "tool-call", "sdk-error", "invalid-argument", "quoted-error"] as const) await runCase(scenario); }
+  try { for (const scenario of ["timer", "tool-call", "sdk-error", "refused-overflow", "invalid-argument", "quoted-error"] as const) await runCase(scenario); }
   finally { await closeAntigravityConversations(directory); await rm(directory, { recursive: true, force: true }); }
 });
 

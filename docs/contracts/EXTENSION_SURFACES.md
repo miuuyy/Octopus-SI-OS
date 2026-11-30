@@ -248,8 +248,9 @@ provenance and coverage remain visible. This lets the caller compact retained
 text even when ACP has already compacted its own trajectory. The ACP prompt
 total can span several model calls.
 Its breakdown is included only when it agrees with a tool-free exchange's
-occupancy. An SDK-confirmed input overflow becomes `context_length_exceeded`
-so the caller can enter its native compaction path.
+occupancy. An input overflow becomes `context_length_exceeded` when the SDK confirms it or
+ACP refuses the turn with that message, so the caller can enter its native
+compaction path.
 
 After a completed turn the process exits. The next input resumes the session
 when the caller's history extends the recorded response. Replacing history

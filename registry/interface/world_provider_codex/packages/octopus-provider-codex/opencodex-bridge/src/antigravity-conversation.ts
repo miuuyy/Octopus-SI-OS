@@ -285,11 +285,13 @@ class Conversation {
       native.connection.kill();
       await native.connection.closed;
       if (this.native !== native) return;
+      const reported = this.active?.text || this.active?.lastText;
+      if ((native.sdkError || result.stopReason === "refusal") && reported
+        && /\binput token count(?:\s*\([\d,]+\))? exceeds the maximum number of tokens allowed\b/i.test(reported)) {
+        throw new AcpFailure(reported, "context_length_exceeded", 400);
+      }
       if (native.sdkError) {
-        const message = this.active?.text || this.active?.lastText || "Antigravity's agent failed during this turn.";
-        if (/\binput token count(?:\s*\([\d,]+\))? exceeds the maximum number of tokens allowed\b/i.test(message)) {
-          throw new AcpFailure(message, "context_length_exceeded", 400);
-        }
+        const message = reported || "Antigravity's agent failed during this turn.";
         const { status, code } = native.sdkError;
         if (status && code) {
           throw new AcpFailure(`Google HTTP ${status} (${code}): ${message}`, code, status, true);
