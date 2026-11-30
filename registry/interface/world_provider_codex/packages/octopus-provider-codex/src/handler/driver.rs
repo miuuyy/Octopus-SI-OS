@@ -12,6 +12,7 @@ pub struct CodexAppServerInterfaceDriver {
     pub(crate) auth_manager: Option<Arc<AuthManager>>,
     pub(crate) auth_store_home: Option<PathBuf>,
     pub(crate) connected_auth_owner_revision: Option<u64>,
+    pub(crate) stream_agent_message_deltas: bool,
 }
 
 impl CodexAppServerInterfaceDriver {
@@ -68,6 +69,7 @@ impl CodexAppServerInterfaceDriver {
             .map(|config| config.private_config.clone())
             .unwrap_or_default();
         let connected_auth_owner_revision = auth_manager.as_deref().map(AuthManager::owner_revision);
+        let stream_agent_message_deltas = client.request_handle().streams_agent_message_deltas();
         Self {
             life_context: std::sync::OnceLock::new(),
             client: Mutex::new(client),
@@ -80,6 +82,7 @@ impl CodexAppServerInterfaceDriver {
             auth_manager,
             auth_store_home,
             connected_auth_owner_revision,
+            stream_agent_message_deltas,
         }
     }
 

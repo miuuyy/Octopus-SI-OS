@@ -545,11 +545,11 @@ mod tests {
         let arguments=serde_json::json!({"reservation_id":"a".repeat(32),"file_chooser_id":"b".repeat(32),"files":[{"artifact_ref":selected_ref,"filename":"chosen.bin"}]});
         let original=serde_json::json!({"run":"run-1","ee":"ee-1","worker":"system_worker_test","door_interface":"system_browser_test","tool":"browser.filechooser_set_files__approval_task","correlation_id":"upload-1","arguments":arguments,"source_movement_seq":3,"source_artifact":template.artifact});
         let scope=serde_json::json!({"worker_environment_id":"browser-room","formation_pin":"browser-pin","host_generation":"c".repeat(32)});
-        let upload=serde_json::json!({"browser_context_id":"retained-context","target_id":"retained-tab","reservation_id":"a".repeat(32),"file_chooser_id":"b".repeat(32),"document_token":"d".repeat(32),"backend_node_id":21,"top_level_origin":"https://example.test","files":[{"artifact_ref":selected_ref,"filename":"chosen.bin","payload_sha256":format!("{:x}",Sha256::digest(file_bytes)),"size_bytes":file_bytes.len()}]});
+        let upload=serde_json::json!({"browser_context_id":"retained-context","target_id":"retained-tab","reservation_id":"a".repeat(32),"file_chooser_id":"b".repeat(32),"document_token":"d".repeat(32),"backend_node_id":21,"top_level_origin":"https://example.test","files":[{"artifact_ref":selected_ref,"filename":"chosen.bin","payload_sha256":hex::encode(Sha256::digest(file_bytes)),"size_bytes":file_bytes.len()}]});
         let offer=serde_json::json!({"client_interface":"world_client_test","offered_choices":[
             {"decision":"accept","persistence":"session"},{"decision":"accept","persistence":"always"},{"decision":"decline","persistence":"once"}]});
         let commitment=serde_json::json!({"schema_version":1,"original":original,"scope":scope,"approval_scope":"browser_file_upload","upload":upload,"permission_offer":offer});
-        let digest=format!("{:x}",Sha256::digest(octopus_descriptors::canonical_bytes(&commitment)));
+        let digest=hex::encode(Sha256::digest(octopus_descriptors::canonical_bytes(&commitment)));
         let wire=serde_json::json!({"schema_version":1,"request_id":format!("sha256:{digest}"),"call_id":"upload-1","original":original,"scope":scope,"approval_scope":"browser_file_upload","upload":upload,"permission_offer":offer,"resume":{"tool":"browser.filechooser_resume__approval_task","correlation_id":format!("browser-upload-resume:{digest}")}});
         let request:ToolOperatorRequest=serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(serde_json::to_value(&request).unwrap(),wire);

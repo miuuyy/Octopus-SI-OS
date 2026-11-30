@@ -1173,8 +1173,11 @@ impl CodexAppServerInterfaceDriver {
                     .request_typed::<TurnInterruptResponse>(interrupt)
                     .await
                     .map_err(typed_error)?;
-                let mut drain =
-                    InterruptedTurnDrainState::new(refresh.source_thread.clone(), turn_id.into());
+                let mut drain = InterruptedTurnDrainState::new(
+                    refresh.source_thread.clone(),
+                    turn_id.into(),
+                    handle.streams_agent_message_deltas(),
+                );
                 let mut client = self.client.lock().await;
                 loop {
                     if let InterruptedDrainDecision::Complete(evidence) =

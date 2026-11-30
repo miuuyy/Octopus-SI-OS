@@ -182,6 +182,7 @@ done
     let collect = async {
         let mut labels = Vec::new();
         let mut call = None;
+        let mut turn_dispatch = None;
         while let Some(output) = output_rx.recv().await {
             match output {
                 ProviderStreamEmission::Turn(emission) | ProviderStreamEmission::Progress(emission) | ProviderStreamEmission::TerminalGroup { terminal: emission, .. } => {
@@ -191,14 +192,26 @@ done
                     }
                     labels.push(label);
                 }
-                ProviderStreamEmission::TransportDispatch { admitted, .. } => admitted.send(Ok(())).unwrap(),
+                ProviderStreamEmission::TransportDispatch { artifact, admitted } => {
+                    let evidence = serde_json::from_slice::<serde_json::Value>(
+                        &artifact.read_payload_bytes().unwrap(),
+                    )
+                    .unwrap();
+                    if evidence["method"] == "turn/start" {
+                        assert!(!std::fs::read_to_string(&requests)
+                            .unwrap()
+                            .contains(r#""method":"turn/start""#));
+                        assert!(turn_dispatch.replace(evidence).is_none());
+                    }
+                    admitted.send(Ok(())).unwrap();
+                }
                 ProviderStreamEmission::InterruptedResult { .. } => panic!("a turn cut by process death must continue, not close"),
                 _ => panic!("unexpected output family for a cut turn continuation"),
             }
         }
-        (labels, call)
+        (labels, call, turn_dispatch)
     };
-    let (invoked, (labels, call)) = tokio::join!(invocation, collect);
+    let (invoked, (labels, call, turn_dispatch)) = tokio::join!(invocation, collect);
     invoked.unwrap();
     assert!(!labels.iter().any(|label| label == TURN_INTERRUPTED_RESULT_LABEL), "{labels:?}");
     let requests = std::fs::read_to_string(&requests).unwrap();
@@ -207,9 +220,17 @@ done
     ).unwrap();
     assert!(injection["params"]["items"].as_array().unwrap().iter().all(|item| item["type"] == "message"),
         "a cut turn continues with context messages, never a fabricated tool result");
-    let start: serde_json::Value = serde_json::from_str(
-        requests.lines().find(|line| line.contains(r#""method":"turn/start""#)).expect("the provider starts the continuation itself"),
-    ).unwrap();
+    let start_frame = requests
+        .split_inclusive('\n')
+        .find(|line| line.contains(r#""method":"turn/start""#))
+        .expect("the provider starts the continuation itself");
+    let dispatch = turn_dispatch.expect("the turn start has an admitted dispatch");
+    assert_eq!(dispatch["request"]["bytes"], start_frame.len());
+    assert_eq!(
+        dispatch["request"]["blake3"],
+        octopus_ledger::ContentHash::of_bytes(start_frame.as_bytes()).to_hex()
+    );
+    let start: serde_json::Value = serde_json::from_str(start_frame).unwrap();
     assert_eq!(start["params"]["threadId"], "thr-exact");
     assert_eq!(start["params"]["input"], serde_json::json!([]));
     assert_eq!(start["params"]["turnTrigger"], TURN_TRIGGER_RESUME_INTERRUPTED_TASK);

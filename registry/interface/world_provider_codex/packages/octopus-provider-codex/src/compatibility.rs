@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::SpawnAppServerClient;
 
-pub const CODEX_SCHEMA_BASELINE: &str = "rust-v0.166.0";
+pub const CODEX_SCHEMA_BASELINE: &str = "rust-v0.172.0";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -148,7 +148,7 @@ impl CodexCompatibilityRequirements {
                         )),
                         params: ExperimentalFeatureListParams {
                             cursor,
-                            limit: Some(100),
+                            limit: None,
                             thread_id: None,
                         },
                     },

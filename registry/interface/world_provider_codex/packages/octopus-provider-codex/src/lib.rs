@@ -76,7 +76,7 @@ pub type RequestResult = std::result::Result<JsonRpcResult, JSONRPCErrorError>;
 pub enum AppServerEvent {
     Lagged { skipped: usize },
     ServerNotification(ServerNotification),
-    UnknownServerNotification(JSONRPCNotification),
+    UnknownServerNotification { notification: JSONRPCNotification, error: String },
     ServerRequest(ServerRequest),
     Disconnected { message: String },
 }
@@ -85,7 +85,7 @@ impl AppServerEvent {
     pub(crate) fn from_notification(notification: JSONRPCNotification) -> Self {
         match ServerNotification::try_from(notification.clone()) {
             Ok(notification) => Self::ServerNotification(notification),
-            Err(_) => Self::UnknownServerNotification(notification),
+            Err(error) => Self::UnknownServerNotification { notification, error: error.to_string() },
         }
     }
 }
@@ -199,6 +199,10 @@ pub enum AppServerRequestHandle {
 }
 
 impl AppServerRequestHandle {
+    pub(crate) fn streams_agent_message_deltas(&self) -> bool {
+        matches!(self, Self::Spawn(handle) if handle.stream_agent_message_deltas)
+    }
+
     fn unavailable_io_error(request: &ClientRequest) -> IoError {
         IoError::other(format!(
             "{}: no remote app-server transport (PURE-EMBEDDED boot — the embedded spine drives turns \

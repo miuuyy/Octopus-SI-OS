@@ -332,7 +332,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
         let forged=artifact(&ctx.interface_var_dir().join(format!("snapshot-{fault}")),TURN_INTERRUPTED_RESULT_LABEL,payload);
         let reference=cache_artifact(&ctx,&forged);
         let old=pending["items"][0]["artifact_id"].as_str().unwrap();
-        let prefix=|id:&str| {use sha2::{Digest,Sha256};let mut h=Sha256::new();h.update(run.as_str().as_bytes());h.update([0]);h.update(id.as_bytes());h.update([0]);h.update(changed["interface_state"][descriptor.id.as_str()]["authoring_generation"].as_u64().unwrap().to_le_bytes());format!("cp_{}",&format!("{:x}",h.finalize())[..20])};
+        let prefix=|id:&str| {use sha2::{Digest,Sha256};let mut h=Sha256::new();h.update(run.as_str().as_bytes());h.update([0]);h.update(id.as_bytes());h.update([0]);h.update(changed["interface_state"][descriptor.id.as_str()]["authoring_generation"].as_u64().unwrap().to_le_bytes());format!("cp_{}",&hex::encode(h.finalize())[..20])};
         let encoded=serde_json::to_string(&changed).unwrap().replace(&prefix(old),&prefix(reference.id.as_str())).replace(old,reference.id.as_str());
         changed=serde_json::from_str(&encoded).unwrap();
         let item=&mut changed["interface_state"][descriptor.id.as_str()]["pending_handoff"]["items"][0];
@@ -1115,7 +1115,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
                         let forged=artifact(&ctx.interface_var_dir().join("forged-settlement"),TURN_INTERRUPTED_RESULT_LABEL,payload);
                         let reference=cache_artifact(ctx,&forged);
                         let old=candidate["interface_state"][descriptor.id.as_str()]["pending_handoff"]["items"][0]["artifact_id"].as_str().unwrap();
-                        let prefix=|id:&str| {use sha2::{Digest,Sha256};let mut hash=Sha256::new();hash.update(run.as_str().as_bytes());hash.update([0]);hash.update(id.as_bytes());hash.update([0]);hash.update(candidate["interface_state"][descriptor.id.as_str()]["authoring_generation"].as_u64().unwrap().to_le_bytes());format!("cp_{}",&format!("{:x}",hash.finalize())[..20])};
+                        let prefix=|id:&str| {use sha2::{Digest,Sha256};let mut hash=Sha256::new();hash.update(run.as_str().as_bytes());hash.update([0]);hash.update(id.as_bytes());hash.update([0]);hash.update(candidate["interface_state"][descriptor.id.as_str()]["authoring_generation"].as_u64().unwrap().to_le_bytes());format!("cp_{}",&hex::encode(hash.finalize())[..20])};
                         let encoded=serde_json::to_string(&candidate).unwrap().replace(&prefix(old),&prefix(reference.id.as_str())).replace(old,reference.id.as_str());candidate=serde_json::from_str(&encoded).unwrap();
                         let item=&mut candidate["interface_state"][descriptor.id.as_str()]["pending_handoff"]["items"][0];
                         item["artifact_content_hash"]=json!(reference.content.to_hex());item["manifest_relative_path"]=json!(forged.manifest_path().canonicalize().unwrap().strip_prefix(ctx.interface_var_dir().canonicalize().unwrap()).unwrap());
@@ -1289,7 +1289,19 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
         let recorded_late_result = matches!(settlement_phase, Some(33 | 34));
         let parallel_late_result = settlement_phase == Some(32) || recorded_late_result;
         let terminal_has_answer = with_answer || parallel_late_result;
-        let native=serde_json::to_value(octopus_appserver_proto::Turn { id:"turn-a".into(),items:if terminal_has_answer {vec![octopus_appserver_proto::ThreadItem::AgentMessage{delivery:None,id:"answer-a".into(),text:"Retained native answer".into(),phase:Some(octopus_protocol::models::MessagePhase::FinalAnswer)}]} else {vec![]},items_view:octopus_appserver_proto::TurnItemsView::Full,status:if terminal_has_answer {octopus_appserver_proto::TurnStatus::Completed} else if native_interrupted {octopus_appserver_proto::TurnStatus::Interrupted} else {octopus_appserver_proto::TurnStatus::Failed},error:None,started_at:Some(10),completed_at:Some(20),duration_ms:Some(10_000) }).unwrap();
+        let native = json!({
+            "id": "turn-a",
+            "items": if terminal_has_answer {
+                vec![json!({
+                    "type": "agentMessage", "id": "answer-a", "text": "Retained native answer",
+                    "phase": "final_answer",
+                    "moderation": {"moderated":false,"display":{"version":1,"mode":"show","trustedContacts":"skip"}},
+                })]
+            } else { vec![] },
+            "itemsView": "full",
+            "status": if terminal_has_answer { "completed" } else if native_interrupted { "interrupted" } else { "failed" },
+            "error": null, "startedAt": 10, "completedAt": 20, "durationMs": 10_000,
+        });
         let before_context=record.interface_state[&descriptor.id]["context_generation"].as_u64().unwrap();
         let mut state=serde_json::to_value(continuity(before_context,Some(if with_stop {"interrupted_pending"}else{"pending"}))).unwrap();
         state["provider_interface"]=json!(descriptor.id); state["run"]=json!(run);

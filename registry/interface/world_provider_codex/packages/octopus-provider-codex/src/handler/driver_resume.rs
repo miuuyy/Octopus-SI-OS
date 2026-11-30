@@ -682,8 +682,11 @@ impl CodexAppServerInterfaceDriver {
         }
         self.remove_pending_request(context.scope, &pending).await?;
         self.publish_interrupted_drain_target(context)?;
-        let mut state =
-            InterruptedTurnDrainState::new(pending.thread_id.clone(), pending.turn_id.clone());
+        let mut state = InterruptedTurnDrainState::new(
+            pending.thread_id.clone(),
+            pending.turn_id.clone(),
+            self.stream_agent_message_deltas,
+        );
         let mut client = self.client.lock().await;
         let handle = client.request_handle();
         loop {

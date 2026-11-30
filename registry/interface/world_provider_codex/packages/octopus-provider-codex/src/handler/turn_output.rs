@@ -33,16 +33,18 @@ pub(crate) enum InterruptedDrainDecision {
 pub(crate) struct InterruptedTurnDrainState {
     pub(crate) thread_id: String,
     pub(crate) turn_id: String,
+    stream_agent_message_deltas: bool,
     pub(crate) provider_error: Option<serde_json::Value>,
     pub(crate) retained_events: Vec<serde_json::Value>,
     pub(crate) deferred_events: Vec<AppServerEvent>,
 }
 
 impl InterruptedTurnDrainState {
-    pub(crate) fn new(thread_id: String, turn_id: String) -> Self {
+    pub(crate) fn new(thread_id: String, turn_id: String, stream_agent_message_deltas: bool) -> Self {
         Self {
             thread_id,
             turn_id,
+            stream_agent_message_deltas,
             provider_error: None,
             retained_events: Vec::new(),
             deferred_events: Vec::new(),
@@ -52,7 +54,7 @@ impl InterruptedTurnDrainState {
     pub(crate) fn observe(&mut self, event: Option<AppServerEvent>) -> InterruptedDrainDecision {
         match event {
             Some(AppServerEvent::ServerNotification(notification)) => {
-                let frame = match serde_json::to_value(&notification) {
+                let mut frame = match serde_json::to_value(&notification) {
                     Ok(frame) => frame,
                     Err(error) => {
                         return InterruptedDrainDecision::Complete(
@@ -68,6 +70,18 @@ impl InterruptedTurnDrainState {
                     return InterruptedDrainDecision::Continue;
                 }
                 match notification {
+                    ServerNotification::TurnModerationMetadata(metadata) => {
+                        match require_displayable_answer(&metadata) {
+                            Ok(()) => InterruptedDrainDecision::Continue,
+                            Err(error) => {
+                                self.retained_events.clear();
+                                InterruptedDrainDecision::Complete(InterruptedTurnDrainEvidence::transport(
+                                    "answer_presentation_refused",
+                                    Some(serde_json::json!({"message": error.to_string()})),
+                                ))
+                            }
+                        }
+                    }
                     ServerNotification::Error(error) if error.thread_id == self.thread_id => {
                         match serde_json::to_value(error) {
                             Ok(error) => {
@@ -85,6 +99,9 @@ impl InterruptedTurnDrainState {
                     ServerNotification::TurnCompleted(turn)
                         if turn.thread_id == self.thread_id && turn.turn.id == self.turn_id =>
                     {
+                        if !self.stream_agent_message_deltas {
+                            omit_retained_agent_messages(&mut frame);
+                        }
                         if !self.retained_events.is_empty() { self.retained_events.push(frame); }
                         let disposition = if self.provider_error.is_some() {
                             "turn_completed_after_provider_error"
@@ -116,10 +133,10 @@ impl InterruptedTurnDrainState {
                     )),
                 }
             }
-            Some(AppServerEvent::UnknownServerNotification(notification)) => {
+            Some(AppServerEvent::UnknownServerNotification { notification, error }) => {
                 InterruptedDrainDecision::Complete(InterruptedTurnDrainEvidence::transport(
                     "unknown_server_notification",
-                    Some(serde_json::json!({"method": notification.method})),
+                    Some(serde_json::json!({"method": notification.method, "error": error})),
                 ))
             }
             Some(AppServerEvent::Disconnected { message }) => {

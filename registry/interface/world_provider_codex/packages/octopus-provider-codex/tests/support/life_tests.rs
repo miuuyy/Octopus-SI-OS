@@ -382,6 +382,143 @@
         server.await.unwrap();
     }
 
+    #[tokio::test]
+    async fn codex_answer_moderation_precedes_native_text_publication_and_replay() {
+        use crate::handler::{DrainStep, NativeTerminalEvidence, TurnContext, TurnDrain, TurnSink, require_recoverable_answer, take_native_terminal_events};
+        use octopus_appserver_proto::{JSONRPCNotification, ServerNotification};
+
+        let root = tempfile::tempdir().unwrap();
+        let (mut driver, _release, _methods, server) = interrupted_drain_driver(root.path(), &descriptor()).await;
+        let provider = InterfaceId::new("world_provider_codex");
+        let scope = crate::handler::TransportStateScope::Run("run-a".into());
+        let control = CodexTurnControlBroker::new(Some(7));
+        let source = bound("operator.message:fixture", json!({"text":"Answer"}));
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let interrupted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let barrier = ProviderHandoffBarrier::new();
+        let operations = BTreeMap::new();
+        let tools = BTreeMap::new();
+        let (emit, mut outputs) = ProviderOutputStream::channel();
+        let sink = TurnSink {
+            emit: &emit, output_root: root.path(), live_stream_root: root.path(),
+            provider_interface: &provider, run: "run-a", source_movement_seq: 7, attempt: 1,
+            context_output_labels: &BTreeSet::new(),
+            client_projection_output_labels: &BTreeSet::from([
+                "agent.message.delta".into(), "turn.agent_message".into(), "turn.token_usage".into(),
+                "turn.started".into(), "turn.completed".into(), "interface.artifact.output".into(),
+            ]),
+            live_stream_rules: &crate::live_stream::LiveStreamRules::from_private_config_or_disabled(&serde_json::Map::new()).unwrap(),
+            live_stream: std::sync::Mutex::new(None), continuity: emit.continuity.clone(),
+        };
+        let context = TurnContext {
+            run_invocation: None, scope: &scope, sink: &sink, control: &control,
+            interface_operations: &operations, tool_names: &tools, source_artifact: &source.artifact,
+            handoff_barrier: &barrier, effect_gate: &gate, turn_interrupted: &interrupted,
+            lifecycle: None, lifecycle_prompt: None,
+        };
+        let event = |method: &str, params: serde_json::Value| -> ServerNotification {
+            ServerNotification::try_from(JSONRPCNotification { method: method.into(), params: Some(params) }).unwrap()
+        };
+        let answer = json!({"type":"agentMessage", "id":"answer", "text":"unpublished text", "phase":"final_answer"});
+        let delta = event("item/agentMessage/delta", json!({
+            "threadId":"thread-a", "turnId":"turn-a", "itemId":"answer", "delta":"unpublished text",
+        }));
+        let item_done = event("item/completed", json!({
+            "threadId":"thread-a", "turnId":"turn-a", "item":answer, "completedAtMs":10,
+        }));
+        let decision = |display: serde_json::Value| event("turn/moderationMetadata", json!({
+            "threadId":"thread-a", "turnId":"turn-a", "metadata":{"final_answer_moderation":{
+                "item_id":"answer", "moderated":true, "display":display,
+            }},
+        }));
+        let hide = json!({"version":1, "mode":"hide", "replacement":{"kind":"wellbeingPromptHelpline"}});
+        let show = json!({"version":1, "mode":"show", "trustedContacts":"skip"});
+        let done = json!({"id":"turn-a", "items":[answer], "itemsView":"full", "status":"completed"});
+
+        let mut drain = TurnDrain::default();
+        for notification in [delta.clone(), item_done.clone()] {
+            assert!(matches!(driver.drain_notification(context, "thread-a", "turn-a", false, &mut drain, notification).await.unwrap(), DrainStep::Next));
+            assert!(outputs.try_recv().is_err(), "the native answer remains unpublished until the turn is resolved");
+        }
+        let refusal = driver.drain_notification(context, "thread-a", "turn-a", false, &mut drain, decision(hide.clone())).await;
+        assert!(matches!(refusal, Err(error) if error.to_string().contains("marked the answer as hidden")));
+        assert!(outputs.try_recv().is_err());
+
+        let mut interrupted_turn = done.clone();
+        interrupted_turn["status"] = json!("interrupted");
+        let mut interrupted_drain = TurnDrain::default();
+        let interrupted_control = CodexTurnControlBroker::new(Some(7));
+        let interrupted_context = TurnContext { control: &interrupted_control, ..context };
+        for (method, turn) in [("turn/started", {
+            let mut started = done.clone();
+            started["status"] = json!("inProgress");
+            started
+        }), ("turn/completed", interrupted_turn)] {
+            let notification = event(method, json!({"threadId":"thread-a", "turn":turn}));
+            driver.drain_notification(interrupted_context, "thread-a", "turn-a", false, &mut interrupted_drain, notification).await.unwrap();
+            let output = match outputs.try_recv().unwrap() {
+                ProviderStreamEmission::Progress(output) | ProviderStreamEmission::Turn(output) => output,
+                _ => panic!("unexpected emission"),
+            };
+            let value: serde_json::Value = serde_json::from_slice(&output.artifact.read_payload_bytes().unwrap()).unwrap();
+            assert_eq!(value["turn"]["items"], json!([]));
+        }
+
+        let mut client = driver.client.lock().await;
+        client.restore_ready_events(vec![delta.clone(), item_done.clone(), decision(hide.clone())].into_iter().map(crate::AppServerEvent::ServerNotification).collect());
+        let recovery = NativeTerminalEvidence { thread_id: "thread-a".into(), turn: done.clone() };
+        assert!(matches!(require_recoverable_answer(&recovery.exact_turn("thread-a", Some("turn-a")).unwrap()),
+            Err(error) if error.to_string().contains("lost the display decision")));
+        assert!(matches!(take_native_terminal_events(&mut client, &recovery, "thread-a", "turn-a"),
+            Err(error) if error.to_string().contains("marked the answer as hidden")));
+        drop(client);
+        for display in [hide, json!({"version":1,"mode":"block","reason":{"kind":"protection","protectionType":"fixture"}}),
+            json!({"version":1,"mode":"show","trustedContacts":"check"}), json!({"version":2,"mode":"show","trustedContacts":"skip"})] {
+            let mut withheld = done.clone();
+            withheld["items"][0]["moderation"] = json!({"moderated":true, "display":display});
+            let rejected = NativeTerminalEvidence { thread_id: "thread-a".into(), turn: withheld };
+            assert!(rejected.exact_turn("thread-a", Some("turn-a")).is_err());
+        }
+
+        let mut drain = TurnDrain::default();
+        let tokens = json!({"totalTokens":3,"inputTokens":1,"cachedInputTokens":0,"outputTokens":2,"reasoningOutputTokens":0});
+        for notification in [item_done.clone(), decision(show.clone()), event("thread/tokenUsage/updated", json!({
+            "threadId":"thread-a", "turnId":"turn-a", "tokenUsage":{"total":tokens,"last":tokens,"modelContextWindow":400000},
+        }))] {
+            driver.drain_notification(context, "thread-a", "turn-a", false, &mut drain, notification).await.unwrap();
+        }
+        let mut shown = done;
+        shown["items"][0]["moderation"] = json!({"moderated":true, "display":show});
+        assert!(require_recoverable_answer(&serde_json::from_value(shown.clone()).unwrap()).is_ok());
+        let completed = event("turn/completed", json!({"threadId":"thread-a", "turn":shown}));
+        let mut client = driver.client.lock().await;
+        client.restore_ready_events(vec![delta.clone(), item_done, completed.clone()].into_iter()
+            .map(crate::AppServerEvent::ServerNotification).collect());
+        let admitted = NativeTerminalEvidence { thread_id: "thread-a".into(), turn: shown };
+        let retained = take_native_terminal_events(&mut client, &admitted, "thread-a", "turn-a").unwrap();
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0]["params"]["turn"]["items"], json!([]));
+        drop(client);
+        assert!(matches!(driver.drain_notification(context, "thread-a", "turn-a", false, &mut drain,
+            completed).await.unwrap(), DrainStep::Done(_)));
+        let mut labels = Vec::new();
+        while let Ok(emission) = outputs.try_recv() {
+            match emission {
+                ProviderStreamEmission::Progress(output) | ProviderStreamEmission::Turn(output) =>
+                    labels.push(output.artifact.read_manifest().unwrap().label),
+                _ => panic!("unexpected emission"),
+            }
+        }
+        assert_eq!(labels, ["turn.token_usage", "turn.agent_message", "turn.completed", "interface.artifact.output"]);
+        Arc::get_mut(&mut driver).unwrap().stream_agent_message_deltas = true;
+        let mut bridge_drain = TurnDrain::default();
+        driver.drain_notification(context, "thread-a", "turn-a", false, &mut bridge_drain, delta).await.unwrap();
+        assert_eq!(bridge_drain.pending_delta.text, "unpublished text");
+
+        Arc::try_unwrap(driver).ok().unwrap().shutdown().await.unwrap();
+        server.await.unwrap();
+    }
+
     fn context(root: &Path, descriptor: &InterfaceDescriptor) -> InterfaceLiftContext {
         let (arrivals, _) = tokio::sync::mpsc::channel(1);
         let record = pinned_test_run_record();
@@ -1764,7 +1901,7 @@
             let file_ref = cache_artifact(&ctx, &file);
             let attachment = json!({"name":"résumé.zip","label":"operator.file.binary","mime_type":"application/zip",
                 "size":file_bytes.len(),"payload_path":file.read_manifest().unwrap().payload_path,
-                "payload_content_hash":format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&file_bytes)),"last_modified":0});
+                "payload_content_hash":hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&file_bytes)),"last_modified":0});
             let message = artifact(
                 &root.join("message"),
                 "operator.message",

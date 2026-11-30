@@ -1707,7 +1707,7 @@ fn validate_hex_256(value: &str, field: &str) -> Result<(), String> {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn handler_content_sha256(handler: &LifecycleHandlerDestination) -> Result<String, String> {

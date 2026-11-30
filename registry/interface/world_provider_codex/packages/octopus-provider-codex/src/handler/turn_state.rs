@@ -421,6 +421,9 @@ pub(crate) async fn read_exact_terminal_turn(
         .collect::<Vec<_>>();
     turn.items = entries.into_iter().map(|entry| entry.item).collect();
     turn.items_view = TurnItemsView::Full;
+    if !handle.streams_agent_message_deltas() {
+        require_recoverable_answer(&turn).map_err(|error| error.to_string())?;
+    }
     let mut turn = serde_json::to_value(turn).map_err(|error| error.to_string())?;
     let items = turn.get_mut("items").and_then(serde_json::Value::as_array_mut)
         .ok_or("terminal turn encoded without items")?;
@@ -437,6 +440,28 @@ pub(crate) async fn read_exact_terminal_turn(
     Ok(Some(evidence))
 }
 
+pub(crate) fn require_recoverable_answer(turn: &octopus_appserver_proto::Turn) -> Result<(), InterfaceDriverError> {
+    for item in &turn.items {
+        if let ThreadItem::AgentMessage { id, text, phase, moderation, .. } = item
+            && !text.is_empty()
+            && !matches!(phase, Some(MessagePhase::Commentary | MessagePhase::PartialAnswer))
+            && !moderation.as_ref().is_some_and(|decision| decision.display.is_some())
+        {
+            return Err(InterfaceDriverError::FailedClosed(format!(
+                "Codex transport lost the display decision for turn '{}', item '{id}'; its previous answer cannot be recovered",
+                turn.id,
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn omit_retained_agent_messages(frame: &mut serde_json::Value) {
+    if let Some(items) = frame.pointer_mut("/params/turn/items").and_then(serde_json::Value::as_array_mut) {
+        items.retain(|item| item.get("type").and_then(serde_json::Value::as_str) != Some("agentMessage"));
+    }
+}
+
 pub(crate) fn take_native_terminal_events(
     client: &mut AppServerClient,
     terminal: &NativeTerminalEvidence,
@@ -444,16 +469,33 @@ pub(crate) fn take_native_terminal_events(
     turn_id: &str,
 ) -> Result<Vec<serde_json::Value>, InterfaceDriverError> {
     let turn = terminal.exact_turn(thread_id, Some(turn_id))?;
+    let stream_agent_message_deltas = client.request_handle().streams_agent_message_deltas();
     let mut deferred = Vec::new();
     let mut events = Vec::new();
     let mut terminal_conflict = false;
+    let mut refused = None;
     for event in client.take_ready_events() {
         match event {
             AppServerEvent::ServerNotification(notification) => {
-                let frame = serde_json::to_value(&notification).map_err(|error| InterfaceDriverError::Protocol(error.to_string()))?;
+                let mut frame = serde_json::to_value(&notification).map_err(|error| InterfaceDriverError::Protocol(error.to_string()))?;
                 if !native_frame_matches_turn(&frame, thread_id, turn_id) {
                     deferred.push(AppServerEvent::ServerNotification(notification));
                     continue;
+                }
+                match &notification {
+                    ServerNotification::TurnModerationMetadata(metadata) => {
+                        if let Err(error) = require_displayable_answer(metadata) {
+                            refused = Some(error);
+                        }
+                        continue;
+                    }
+                    ServerNotification::AgentMessageDelta(_) | ServerNotification::RawResponseItemCompleted(_)
+                        if !stream_agent_message_deltas => continue,
+                    ServerNotification::ItemStarted(started)
+                        if !stream_agent_message_deltas && matches!(started.item, ThreadItem::AgentMessage { .. }) => continue,
+                    ServerNotification::ItemCompleted(completed)
+                        if !stream_agent_message_deltas && matches!(completed.item, ThreadItem::AgentMessage { .. }) => continue,
+                    _ => {}
                 }
                 if let ServerNotification::TurnCompleted(completed) = &notification {
                     if completed.turn.status != turn.status {
@@ -462,7 +504,18 @@ pub(crate) fn take_native_terminal_events(
                         continue;
                     }
                 }
+                if !stream_agent_message_deltas {
+                    omit_retained_agent_messages(&mut frame);
+                }
                 events.push(frame);
+            }
+            AppServerEvent::UnknownServerNotification { ref notification, ref error }
+                if native_frame_matches_turn(&serde_json::json!({"params": notification.params}), thread_id, turn_id) =>
+            {
+                refused = Some(InterfaceDriverError::FailedClosed(format!(
+                    "Codex app-server notification '{}' could not be admitted: {error}",
+                    notification.method,
+                )));
             }
             AppServerEvent::ServerRequest(request) => {
                 let frame = serde_json::to_value(&request).map_err(|error| InterfaceDriverError::Protocol(error.to_string()))?;
@@ -476,6 +529,9 @@ pub(crate) fn take_native_terminal_events(
         }
     }
     client.restore_ready_events(deferred);
+    if let Some(error) = refused {
+        return Err(error);
+    }
     if terminal_conflict {
         return Err(InterfaceDriverError::FailedClosed("native terminal notification conflicts with the exact thread/read evidence".into()));
     }

@@ -111,7 +111,7 @@ pub fn verify_managed_cli(binary: &Path) -> Result<ManagedCliReceipt, String> {
             return Err(fail("upstream attribution must be a bounded regular file"));
         }
         let bytes = std::fs::read(path).map_err(|error| fail(&error.to_string()))?;
-        if format!("{:x}", Sha256::digest(bytes)) != *expected {
+        if hex::encode(Sha256::digest(bytes)) != *expected {
             return Err(fail(
                 "upstream attribution differs from its attested SHA-256",
             ));
@@ -172,7 +172,7 @@ fn verify_executable(
     if before.len() != after.len()
         || before.modified().ok() != after.modified().ok()
         || !after.is_file()
-        || format!("{:x}", hash.finalize()) != expected_hash
+        || hex::encode(hash.finalize()) != expected_hash
     {
         return Err(fail("binary changed or differs from its attested SHA-256"));
     }

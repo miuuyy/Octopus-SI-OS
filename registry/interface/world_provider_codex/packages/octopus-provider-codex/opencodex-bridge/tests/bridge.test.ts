@@ -82,23 +82,29 @@ async function spawnBridge(value: unknown, env?: Record<string, string>, cwd?: s
   return { child, origin: `http://127.0.0.1:${ready.port}` };
 }
 
-test("actual OpenCodex chat adapter and Responses bridge preserve exact model and stream", async () => {
+test("the OpenCodex chat adapter preserves the exact model and completes a stream at [DONE]", async () => {
   let observed: Record<string, unknown> | undefined;
+  let requests = 0;
   const upstream = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
+      requests += 1;
       observed = {
         path: new URL(request.url).pathname,
         authorization: request.headers.get("authorization"),
         marker: request.headers.get("x-octopus-test"),
         body: await request.json(),
       };
-      return new Response([
+      const frames = [
         'data: {"id":"chatcmpl_test","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}]}\n\n',
         'data: {"id":"chatcmpl_test","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}\n\n',
         "data: [DONE]\n\n",
-      ].join(""), { headers: { "Content-Type": "text/event-stream" } });
+      ].join("");
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode(frames)); },
+      });
+      return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
     },
   });
   servers.push(upstream);
@@ -118,6 +124,7 @@ test("actual OpenCodex chat adapter and Responses bridge preserve exact model an
   expect(text).toContain("response.output_text.delta");
   expect(text).toContain("hello");
   expect(text).toContain("response.completed");
+  expect(requests).toBe(1);
   expect(observed).toEqual({
     path: "/v1/chat/completions",
     authorization: "Bearer test-secret",

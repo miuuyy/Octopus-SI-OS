@@ -51,7 +51,8 @@ pub struct SpawnConfig {
 
 enum SpawnClientCommand {
     Request {
-        request: Box<JSONRPCRequest>,
+        request_id: RequestId,
+        bytes: Vec<u8>,
         response_tx: oneshot::Sender<IoResult<RequestResult>>,
     },
     Notify {
@@ -73,6 +74,36 @@ enum SpawnClientCommand {
     },
 }
 
+pub(crate) struct SpawnRequestFrame {
+    id: RequestId,
+    method: String,
+    bytes: Vec<u8>,
+}
+
+impl SpawnRequestFrame {
+    pub(crate) fn encode(request: &ClientRequest) -> Result<Self, serde_json::Error> {
+        Self::from_json_rpc(serde_json::from_value(serde_json::to_value(request)?)?)
+    }
+
+    fn from_json_rpc(request: JSONRPCRequest) -> Result<Self, serde_json::Error> {
+        let mut bytes = serde_json::to_vec(&request)?;
+        bytes.push(b'\n');
+        Ok(Self {
+            id: request.id,
+            method: request.method,
+            bytes,
+        })
+    }
+
+    pub(crate) fn method(&self) -> &str {
+        &self.method
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
 pub struct SpawnAppServerClient {
     command_tx: mpsc::Sender<SpawnClientCommand>,
     event_rx: crate::AppServerEventReceiver,
@@ -80,12 +111,14 @@ pub struct SpawnAppServerClient {
     server_version: Option<String>,
     compatibility: Option<crate::CodexCompatibilityEvidence>,
     codex_home: Option<String>,
+    stream_agent_message_deltas: bool,
     worker_handle: tokio::task::JoinHandle<()>,
 }
 
 #[derive(Clone)]
 pub struct SpawnAppServerRequestHandle {
     command_tx: mpsc::Sender<SpawnClientCommand>,
+    pub(crate) stream_agent_message_deltas: bool,
 }
 
 impl SpawnAppServerClient {
@@ -114,6 +147,7 @@ impl SpawnAppServerClient {
         }
         let channel_capacity = config.channel_capacity.max(1);
         let label = spawn_label(&config.bin, &config.args);
+        let stream_agent_message_deltas = auxiliary.is_some();
 
         let mut command = build_child_command(&config);
 
@@ -162,8 +196,7 @@ impl SpawnAppServerClient {
                             break;
                         };
                         match command {
-                            SpawnClientCommand::Request { request, response_tx } => {
-                                let request_id = request.id.clone();
+                            SpawnClientCommand::Request { request_id, bytes, response_tx } => {
                                 if pending_requests.contains_key(&request_id) {
                                     let _ = response_tx.send(Err(IoError::new(
                                         ErrorKind::InvalidInput,
@@ -172,12 +205,7 @@ impl SpawnAppServerClient {
                                     continue;
                                 }
                                 pending_requests.insert(request_id.clone(), response_tx);
-                                if let Err(err) = write_jsonrpc_line(
-                                    &mut stdin,
-                                    JSONRPCMessage::Request(*request),
-                                    &label,
-                                )
-                                .await
+                                if let Err(err) = write_rpc_frame(&mut stdin, &bytes, &label).await
                                 {
                                     let message = err.to_string();
                                     if let Some(response_tx) = pending_requests.remove(&request_id) {
@@ -377,6 +405,7 @@ impl SpawnAppServerClient {
             server_version,
             compatibility: None,
             codex_home,
+            stream_agent_message_deltas,
             worker_handle,
         };
         if let Some(requirements) = config.compatibility {
@@ -406,6 +435,7 @@ impl SpawnAppServerClient {
     pub fn request_handle(&self) -> SpawnAppServerRequestHandle {
         SpawnAppServerRequestHandle {
             command_tx: self.command_tx.clone(),
+            stream_agent_message_deltas: self.stream_agent_message_deltas,
         }
     }
 
@@ -499,6 +529,7 @@ impl SpawnAppServerClient {
             server_version: _server_version,
             compatibility: _compatibility,
             codex_home: _codex_home,
+            stream_agent_message_deltas: _,
             worker_handle,
         } = self;
         let mut worker_handle = worker_handle;
@@ -544,15 +575,22 @@ async fn wait_auxiliary(auxiliary: &mut Option<Child>) -> IoResult<std::process:
 
 impl SpawnAppServerRequestHandle {
     pub async fn request(&self, request: ClientRequest) -> IoResult<RequestResult> {
-        self.request_json_rpc(jsonrpc_request_from_client_request(request))
-            .await
+        let frame = SpawnRequestFrame::encode(&request).map_err(IoError::other)?;
+        drop(request);
+        self.request_frame(frame.id, frame.bytes).await
     }
 
     pub async fn request_json_rpc(&self, request: JSONRPCRequest) -> IoResult<RequestResult> {
+        let frame = SpawnRequestFrame::from_json_rpc(request).map_err(IoError::other)?;
+        self.request_frame(frame.id, frame.bytes).await
+    }
+
+    async fn request_frame(&self, request_id: RequestId, bytes: Vec<u8>) -> IoResult<RequestResult> {
         let (response_tx, response_rx) = oneshot::channel();
         self.command_tx
             .send(SpawnClientCommand::Request {
-                request: Box::new(request),
+                request_id,
+                bytes,
                 response_tx,
             })
             .await
@@ -564,9 +602,26 @@ impl SpawnAppServerRequestHandle {
     where
         T: DeserializeOwned,
     {
-        let method = request_method_name(&request);
+        let frame = SpawnRequestFrame::encode(&request).map_err(|source| {
+            TypedRequestError::Transport {
+                method: request_method_name(&request),
+                source: IoError::other(source),
+            }
+        })?;
+        drop(request);
+        self.request_frame_typed(frame).await
+    }
+
+    pub(crate) async fn request_frame_typed<T>(
+        &self,
+        frame: SpawnRequestFrame,
+    ) -> Result<T, TypedRequestError>
+    where
+        T: DeserializeOwned,
+    {
+        let SpawnRequestFrame { id, method, bytes } = frame;
         let response =
-            self.request(request)
+            self.request_frame(id, bytes)
                 .await
                 .map_err(|source| TypedRequestError::Transport {
                     method: method.clone(),
@@ -638,17 +693,12 @@ where
     let mut server_version = None;
     let mut codex_home = None;
 
-    write_jsonrpc_line(
-        stdin,
-        JSONRPCMessage::Request(jsonrpc_request_from_client_request(
-            ClientRequest::Initialize {
-                request_id: initialize_request_id.clone(),
-                params,
-            },
-        )),
-        label,
-    )
-    .await?;
+    let frame = SpawnRequestFrame::encode(&ClientRequest::Initialize {
+        request_id: initialize_request_id.clone(),
+        params,
+    })
+    .map_err(IoError::other)?;
+    write_rpc_frame(stdin, frame.bytes(), label).await?;
 
     timeout(initialize_timeout, async {
         loop {
@@ -760,9 +810,13 @@ async fn write_jsonrpc_line(
     message: JSONRPCMessage,
     label: &str,
 ) -> IoResult<()> {
-    let mut payload = serde_json::to_string(&message).map_err(IoError::other)?;
-    payload.push('\n');
-    stdin.write_all(payload.as_bytes()).await.map_err(|err| {
+    let mut payload = serde_json::to_vec(&message).map_err(IoError::other)?;
+    payload.push(b'\n');
+    write_rpc_frame(stdin, &payload, label).await
+}
+
+async fn write_rpc_frame(stdin: &mut ChildStdin, bytes: &[u8], label: &str) -> IoResult<()> {
+    stdin.write_all(bytes).await.map_err(|err| {
         IoError::other(format!(
             "failed to write to app-server `{label}` stdin: {err}"
         ))
@@ -783,17 +837,6 @@ fn deliver_event(
             "spawn app-server event consumer channel is closed",
         )
     })
-}
-
-fn jsonrpc_request_from_client_request(request: ClientRequest) -> JSONRPCRequest {
-    let value = match serde_json::to_value(request) {
-        Ok(value) => value,
-        Err(err) => panic!("client request should serialize: {err}"),
-    };
-    match serde_json::from_value(value) {
-        Ok(request) => request,
-        Err(err) => panic!("client request should encode as JSON-RPC request: {err}"),
-    }
 }
 
 fn jsonrpc_notification_from_client_notification(
@@ -835,22 +878,22 @@ mod tests {
 
     #[tokio::test]
     async fn codec_round_trips_a_framed_jsonrpc_line() {
-        let request = jsonrpc_request_from_client_request(ClientRequest::Initialize {
+        let request = ClientRequest::Initialize {
             request_id: RequestId::String("initialize".to_string()),
             params: sample_initialize_params(),
-        });
-        let message = JSONRPCMessage::Request(request);
-
-        let mut framed = serde_json::to_string(&message).expect("serialize");
-        framed.push('\n');
-        assert!(framed.ends_with('\n'), "frame must be newline-terminated");
+        };
+        let frame = SpawnRequestFrame::encode(&request).expect("encode");
+        assert!(
+            frame.bytes().ends_with(b"\n"),
+            "frame must be newline-terminated"
+        );
         assert_eq!(
-            framed.matches('\n').count(),
+            frame.bytes().iter().filter(|&&byte| byte == b'\n').count(),
             1,
             "a single message frames as exactly one line (no embedded newlines)"
         );
 
-        let cursor = std::io::Cursor::new(framed.into_bytes());
+        let cursor = std::io::Cursor::new(frame.bytes());
         let mut lines = BufReader::new(cursor).lines();
         let line = lines
             .next_line()
@@ -860,8 +903,8 @@ mod tests {
         let decoded: JSONRPCMessage = serde_json::from_str(&line).expect("decode");
 
         assert_eq!(
-            decoded, message,
-            "the codec must round-trip the message byte-for-byte"
+            serde_json::to_value(decoded).unwrap(),
+            serde_json::to_value(request).unwrap()
         );
     }
 
@@ -871,12 +914,13 @@ mod tests {
             method: "future/provider/event".to_string(),
             params: Some(serde_json::json!({ "value": 1 })),
         };
-        let AppServerEvent::UnknownServerNotification(observed) =
+        let AppServerEvent::UnknownServerNotification { notification: observed, error } =
             AppServerEvent::from_notification(notification.clone())
         else {
             panic!("unknown notification must not disappear before the provider handler");
         };
         assert_eq!(observed, notification);
+        assert!(error.contains("future/provider/event"));
     }
 
     #[test]

@@ -446,7 +446,7 @@ impl ThreadHistoryBuilder {
         }
 
         let id = self.next_item_id();
-        self.push_item_in_current_turn(ThreadItem::AgentMessage { id, text, phase, delivery });
+        self.push_item_in_current_turn(ThreadItem::AgentMessage { id, text, phase, delivery, moderation: None });
     }
 
     fn handle_agent_reasoning(&mut self, payload: &AgentReasoningEvent) {
@@ -1614,6 +1614,7 @@ mod tests {
         assert_eq!(
             first.items[1],
             ThreadItem::AgentMessage {
+                moderation: None,
                 delivery: None,
                 id: "item-2".into(),
                 text: "Hi there".into(),
@@ -1647,6 +1648,7 @@ mod tests {
         assert_eq!(
             second.items[1],
             ThreadItem::AgentMessage {
+                moderation: None,
                 delivery: None,
                 id: "item-5".into(),
                 text: "Reply two".into(),
@@ -1880,6 +1882,7 @@ mod tests {
         assert_eq!(
             turns[0].items[0],
             ThreadItem::AgentMessage {
+                moderation: None,
                 delivery: None,
                 id: "item-1".into(),
                 text: "Final reply".into(),
@@ -2070,6 +2073,7 @@ mod tests {
         assert_eq!(
             first_turn.items[1],
             ThreadItem::AgentMessage {
+                moderation: None,
                 delivery: None,
                 id: "item-2".into(),
                 text: "Working...".into(),
@@ -2094,6 +2098,7 @@ mod tests {
         assert_eq!(
             second_turn.items[1],
             ThreadItem::AgentMessage {
+                moderation: None,
                 delivery: None,
                 id: "item-4".into(),
                 text: "Second attempt complete.".into(),
@@ -2170,6 +2175,7 @@ mod tests {
                     }],
                 },
                 ThreadItem::AgentMessage {
+                    moderation: None,
                     delivery: None,
                     id: "item-2".into(),
                     text: "A1".into(),
@@ -2189,6 +2195,7 @@ mod tests {
                     }],
                 },
                 ThreadItem::AgentMessage {
+                    moderation: None,
                     delivery: None,
                     id: "item-4".into(),
                     text: "A3".into(),

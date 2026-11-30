@@ -1,8 +1,8 @@
 diff --git a/src/adapters/anthropic.ts b/src/adapters/anthropic.ts
-index 87a4071..869ac7c 100644
+index 04ff84f..6634c9f 100644
 --- a/src/adapters/anthropic.ts
 +++ b/src/adapters/anthropic.ts
-@@ -784,7 +784,9 @@ function messagesToAnthropicFormat(
+@@ -840,7 +840,9 @@ function messagesToAnthropicFormat(
        callIds.reserve((message as OcxToolResultMessage).toolCallId);
      }
    }
@@ -13,8 +13,8 @@ index 87a4071..869ac7c 100644
      anthropicDeclaredTools(parsed),
      undefined,
      tool => toolNames.toWire(namespacedToolName(tool.namespace, tool.name)),
-@@ -792,12 +794,12 @@ function messagesToAnthropicFormat(
-   const systemParts = [...(parsed.context.systemPrompt ?? []), ...(toolCatalogNudge ? [toolCatalogNudge] : [])];
+@@ -858,12 +860,12 @@ function messagesToAnthropicFormat(
+   const systemParts = relocateCallerSystem ? promptParts : [...promptParts, ...toolGuidance];
    // End a block at the caller's cached prefix so its breakpoint skips the per-turn tail.
    const prefix = parsed._anthropicSystemCachePrefix
 -    ? identifyRoutedModel(parsed._anthropicSystemCachePrefix, parsed.modelId) : undefined;
@@ -24,16 +24,26 @@ index 87a4071..869ac7c 100644
    const texts = prefix && head?.startsWith(`${prefix}\n\n`)
      ? [prefix, [head.slice(prefix.length + 2), ...systemParts.slice(1)].join("\n\n")]
      : [systemParts.join("\n\n")];
--  const system = texts.map(text => identifyRoutedModel(text, parsed.modelId)).filter(Boolean);
-+  const system = texts.map(identity).filter(Boolean);
-   const messages: unknown[] = [];
- 
-   for (let i = 0; i < parsed.context.messages.length; i++) {
+-  const normalized = texts.map(text => identifyRoutedModel(text, parsed.modelId)).filter(Boolean);
++  const normalized = texts.map(identity).filter(Boolean);
+   const callerSystem = relocateCallerSystem ? normalized : [];
+   const system = relocateCallerSystem
+     ? [...proxySystemPrompt.map(({ suffix }) => suffix.trimStart()), ...toolGuidance]
+@@ -1068,7 +1070,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
+       const serverToolPlan = planAnthropicServerTools(provider, parsed._anthropicServerTools, parsed._anthropicServerReplay,
+         new Set(parsed.context.tools?.map(tool => tool.name)), usesNativeAnthropicEndpoint(provider));
+       const { system, callerSystem, messages } = messagesToAnthropicFormat(parsed, toolNames,
+-        serverToolPlan.replay, isOAuth && provider.anthropicOAuthUserInstructions === true && !parsed._proxyOwnedSystemPrompt);
++        serverToolPlan.replay, !parsed.context.preserveCallerContext
++          && isOAuth && provider.anthropicOAuthUserInstructions === true && !parsed._proxyOwnedSystemPrompt);
+       // Before image normalization, so the framing block is present for every downstream pass.
+       if (isAgentRouterEndpoint(provider.baseUrl)) applyAgentRouterLanguageFraming(messages);
+       // Primary image layer: resize/re-encode to fit Anthropic limits without dropping
 diff --git a/src/adapters/google.ts b/src/adapters/google.ts
-index 97d6167..9066c96 100644
+index 9dd3e02..c63135d 100644
 --- a/src/adapters/google.ts
 +++ b/src/adapters/google.ts
-@@ -385,8 +385,9 @@ function messagesToGeminiFormat(
+@@ -363,8 +363,9 @@ function messagesToGeminiFormat(
  ): { systemInstruction?: unknown; contents: unknown[]; replayedCallIds: string[] } {
    // Neutralize Codex's GPT-5 identity line (Gemini/Antigravity share this path) so a routed model
    // never misreports as GPT-5/OpenAI, and never leaks the proxy identity upstream.
@@ -45,7 +55,7 @@ index 97d6167..9066c96 100644
      ...(parsed.context.systemPrompt ?? []),
      ...(toolCatalogNudge ? [toolCatalogNudge] : []),
      GOOGLE_BREVITY_INSTRUCTION,
-@@ -397,7 +398,7 @@ function messagesToGeminiFormat(
+@@ -375,7 +376,7 @@ function messagesToGeminiFormat(
    if (stripRejectedClaudeSdkParagraph) {
      systemText = stripAntigravityRejectedClaudeSdkParagraph(systemText);
    }
@@ -54,7 +64,7 @@ index 97d6167..9066c96 100644
  
    const contents: unknown[] = [];
    const replayedCallIds: string[] = [];
-@@ -481,7 +482,7 @@ function messagesToGeminiFormat(
+@@ -474,7 +475,7 @@ function messagesToGeminiFormat(
          const toolCalls: Array<{ wireCallId: string; wireName: string }> = [];
          // Progress text before a Gemini tool call replays as its lead sentence, so planning the
          // model leaked into visible text is not copied forward (google-progress-history.ts).
@@ -64,10 +74,10 @@ index 97d6167..9066c96 100644
            && aMsg.content.some(part => part.type === "toolCall");
          let progressLeadKept = false;
 diff --git a/src/adapters/openai-chat/messages.ts b/src/adapters/openai-chat/messages.ts
-index f4c1f3e..ac65ab6 100644
+index f2af919..46f7c66 100644
 --- a/src/adapters/openai-chat/messages.ts
 +++ b/src/adapters/openai-chat/messages.ts
-@@ -210,7 +210,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
+@@ -200,7 +200,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
    // id, because hoisting a newly appended reminder rewrites the reusable prompt prefix. That is
    // a property of prompt-prefix caching rather than of that destination, and it is now what
    // every destination gets.
@@ -76,7 +86,7 @@ index f4c1f3e..ac65ab6 100644
      ? buildNonOpenAIToolCatalogNudgeForTools(context.tools, options.toolChoice)
      : undefined;
    const systemParts = [
-@@ -221,7 +221,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
+@@ -211,7 +211,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
      const wireModelId = provider.modelSuffixBracketStrip
        ? stripBracketedModelSuffix(parsed.modelId)
        : parsed.modelId;
@@ -86,10 +96,10 @@ index f4c1f3e..ac65ab6 100644
    }
  
 diff --git a/src/adapters/openai-responses/passthrough.ts b/src/adapters/openai-responses/passthrough.ts
-index 0484f2f..56579ad 100644
+index 157d90e..cbe25ad 100644
 --- a/src/adapters/openai-responses/passthrough.ts
 +++ b/src/adapters/openai-responses/passthrough.ts
-@@ -207,7 +207,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig):
+@@ -209,7 +209,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig):
        // destination our sentence is dropped, because Codex's own identity wording (sent in the
        // client's model_switch block) is the correct one there. Text the proxy did not generate —
        // user turns, tool output, fenced code, provider-native blocks — is untouched.
@@ -98,6 +108,17 @@ index 0484f2f..56579ad 100644
          outBody,
          forward ? stripRoutedIdentity : (text: string) => nameRoutedIdentity(text, parsed.modelId),
        );
+@@ -325,7 +325,9 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig):
+         // Placed before the routed compaction body is built and before serialization, so the HTTP,
+         // routed-compaction and WebSocket outbounds are all covered by this one call.
+         if (!isOpenAiOperatedResponsesDestination(provider)) {
+-          if (parsed._compactionRequest !== true && isPlainObject(outBody)) outBody = frameCompactionHistory(outBody);
++          if (!parsed.context.preserveCallerContext && parsed._compactionRequest !== true && isPlainObject(outBody)) {
++            outBody = frameCompactionHistory(outBody);
++          }
+           outBody = stripCanonicalOnlyTopLevelFields(outBody);
+           outBody = stripCanonicalOnlyInputItems(outBody);
+         }
 diff --git a/src/adapters/responses-code-mode.ts b/src/adapters/responses-code-mode.ts
 index 8e53481..581d24a 100644
 --- a/src/adapters/responses-code-mode.ts
@@ -111,10 +132,10 @@ index 8e53481..581d24a 100644
    const visible = parsed.context.tools?.filter(toolChoiceToolPredicate(parsed.options.toolChoice, parsed.context.tools));
    if (!visible?.some(isCodexCodeModeExecTool) || visible.some(isBareShellBridgeTool)) return body;
 diff --git a/src/responses/parser.ts b/src/responses/parser.ts
-index 2f9355e..e39d946 100644
+index a191c20..4ce7929 100644
 --- a/src/responses/parser.ts
 +++ b/src/responses/parser.ts
-@@ -225,8 +225,9 @@ function nameDestinationContent(
+@@ -225,15 +225,16 @@ function nameDestinationContent(
   */
  export function parseRequest(
    body: unknown,
@@ -125,16 +146,24 @@ index 2f9355e..e39d946 100644
    const replayCacheScope = parseOptions?.replayCacheScope;
    const replayedInputPrefixLength = previousResponseReplayPrefixLength(body);
    const parsed = responsesRequestSchema.safeParse(body);
-@@ -281,7 +282,7 @@ export function parseRequest(
+   if (!parsed.success) {
+     throw new Error(`responses parse error: ${parsed.error.message}`);
+   }
+-  const data = frameCompactionHistory(parsed.data);
++  const data = preserveCallerContext ? parsed.data : frameCompactionHistory(parsed.data);
+   const now = Date.now();
+   const messages: OcxMessage[] = [];
+   // Built before the item loop: a custom_tool_call echoed back in `input` needs the
+@@ -283,7 +284,7 @@ export function parseRequest(
      // #5217: this is the stored session instruction block. A sub-agent spawned on a DIFFERENT model
      // receives the parent's copy verbatim, so the identity sentence inside it names the parent
      // unless it is renamed here, where the destination model is known.
 -    systemPrompt.push(nameDestinationText(data.instructions, data.model));
 +    systemPrompt.push(preserveCallerContext ? data.instructions : nameDestinationText(data.instructions, data.model));
-   }
- 
-   if (typeof data.input === "string") {
-@@ -409,7 +410,7 @@ export function parseRequest(
+     // The plaintext checkpoint framer can append the note to the caller's instructions.
+     // Keep that block intact for other adapters and record only the suffix the proxy added.
+     if (data.instructions !== parsed.data.instructions) {
+@@ -422,7 +423,7 @@ export function parseRequest(
              // #5217: a system-role item is instruction text, exactly like `instructions` and a
              // developer item, so it needs the same request-time naming — it lands in the system
              // block verbatim, and Codex replays the parent's copy to a sub-agent on another model.
@@ -143,7 +172,7 @@ index 2f9355e..e39d946 100644
              break;
            }
            case "user":
-@@ -422,7 +423,7 @@ export function parseRequest(
+@@ -435,7 +436,7 @@ export function parseRequest(
                // developer message, so a sub-agent on another model inherits an identity sentence
                // naming the parent. Only this proxy's own sentence is rewritten, and only on a
                // developer item; user turns are the caller's content and stay byte-identical.
@@ -152,14 +181,20 @@ index 2f9355e..e39d946 100644
                timestamp: now,
              });
              break;
-@@ -694,6 +695,7 @@ export function parseRequest(
+@@ -705,11 +706,12 @@ export function parseRequest(
+   // #6764: the decoded checkpoint is ordinary user text on this route. Say in the system prompt
+   // what it is, so a retained earlier request that it reports as completed is not repeated.
    // A compaction request is a summarizer turn and must not be told to continue.
-   if (decodedCheckpoint && !compactionRequest) systemPrompt.push(CHECKPOINT_CONTINUATION_NOTE);
+-  if (decodedCheckpoint && !compactionRequest) {
++  if (!preserveCallerContext && decodedCheckpoint && !compactionRequest) {
+     proxySystemPrompt.push({ blockIndex: systemPrompt.length, suffix: CHECKPOINT_CONTINUATION_NOTE });
+     systemPrompt.push(CHECKPOINT_CONTINUATION_NOTE);
+   }
    const context: OcxContext = {
 +    ...(preserveCallerContext ? { preserveCallerContext } : {}),
      ...(systemPrompt.length > 0 ? { systemPrompt } : {}),
+     ...(proxySystemPrompt.length > 0 ? { proxySystemPrompt } : {}),
      messages,
-     ...(mergedTools.length > 0 ? { tools: mergedTools } : {}),
 diff --git a/src/responses/visualization-directives.ts b/src/responses/visualization-directives.ts
 index 01e64c9..7ff5f2b 100644
 --- a/src/responses/visualization-directives.ts
@@ -173,15 +208,14 @@ index 01e64c9..7ff5f2b 100644
    const systemPrompt = context.systemPrompt?.map((text) => {
      const normalized = normalizeVisualizationText(text);
 diff --git a/src/types/request.ts b/src/types/request.ts
-index 227625b..e60ca9f 100644
+index ae59d2e..b0cd374 100644
 --- a/src/types/request.ts
 +++ b/src/types/request.ts
-@@ -234,6 +234,8 @@ export interface OcxParsedRequest {
+@@ -269,6 +269,7 @@ export interface OcxParsedRequest {
  }
  
  export interface OcxContext {
-+  /** The embedding caller owns instructions and history: no prompt is added, renamed or trimmed. */
 +  preserveCallerContext?: boolean;
    systemPrompt?: string[];
-   messages: OcxMessage[];
-   tools?: OcxTool[];
+   /** Proxy-authored suffixes in systemPrompt (including any joining separator). Keeping their
+    * provenance lets adapters relocate caller text while preserving the original system layout. */

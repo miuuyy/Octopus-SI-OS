@@ -884,17 +884,9 @@ impl CodexAppServerInterfaceDriver {
                 )
             },
         };
-        self.require_local_process_transport("turn").await?;
-        sink.admit_app_server_dispatch(&turn, None).await?;
-        let (turn_response, request_handle) = {
-            let client = self.client.lock().await;
-            let request_handle = client.request_handle();
-            let response = client
-                .request_typed::<octopus_appserver_proto::TurnStartResponse>(turn)
-                .await
-                .map_err(typed_error)?;
-            (response, request_handle)
-        };
+        let (turn_response, request_handle) = self
+            .dispatch_local_request::<octopus_appserver_proto::TurnStartResponse>(&sink, turn, "turn")
+            .await?;
         if turn_response.turn.id.trim().is_empty()
             || turn_response.turn.status != TurnStatus::InProgress
         {

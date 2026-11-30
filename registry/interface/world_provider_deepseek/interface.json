@@ -26,8 +26,6 @@
       "models": {
         "reduce": "intersection",
         "default": [
-          "deepseek-chat",
-          "deepseek-reasoner",
           "deepseek-flash",
           "deepseek-v4-flash",
           "deepseek-v4-pro",
@@ -2413,48 +2411,6 @@
       },
       "model_catalog": [
         {
-          "model": "deepseek-chat",
-          "display_name": "Deepseek Chat",
-          "description": "Deepseek Chat through DeepSeek.",
-          "input_modalities": [
-            "text"
-          ],
-          "output_modalities": [
-            "text"
-          ],
-          "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
-          "supported_reasoning_efforts": [
-            {
-              "effort": "none",
-              "description": "No reasoning"
-            }
-          ],
-          "show_in_picker": true
-        },
-        {
-          "model": "deepseek-reasoner",
-          "display_name": "Deepseek Reasoner",
-          "description": "Deepseek Reasoner through DeepSeek.",
-          "input_modalities": [
-            "text"
-          ],
-          "output_modalities": [
-            "text"
-          ],
-          "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
-          "supported_reasoning_efforts": [
-            {
-              "effort": "none",
-              "description": "No reasoning"
-            }
-          ],
-          "show_in_picker": true
-        },
-        {
           "model": "deepseek-flash",
           "display_name": "Deepseek Flash",
           "description": "Deepseek Flash through DeepSeek.",
@@ -2720,72 +2676,6 @@
         "model_catalog": {
           "models": [
             {
-              "slug": "deepseek-chat",
-              "display_name": "Deepseek Chat",
-              "description": "Deepseek Chat through DeepSeek.",
-              "default_reasoning_level": "none",
-              "supported_reasoning_levels": [
-                {
-                  "effort": "none",
-                  "description": "No reasoning"
-                }
-              ],
-              "shell_type": "shell_command",
-              "visibility": "list",
-              "supported_in_api": true,
-              "priority": 0,
-              "base_instructions": "",
-              "supports_reasoning_summaries": false,
-              "default_reasoning_summary": "auto",
-              "support_verbosity": false,
-              "truncation_policy": {
-                "mode": "tokens",
-                "limit": 10000
-              },
-              "supports_parallel_tool_calls": false,
-              "context_window": 400000,
-              "effective_context_window_percent": 95,
-              "experimental_supported_tools": [],
-              "input_modalities": [
-                "text"
-              ],
-              "supports_search_tool": false,
-              "use_responses_lite": false
-            },
-            {
-              "slug": "deepseek-reasoner",
-              "display_name": "Deepseek Reasoner",
-              "description": "Deepseek Reasoner through DeepSeek.",
-              "default_reasoning_level": "none",
-              "supported_reasoning_levels": [
-                {
-                  "effort": "none",
-                  "description": "No reasoning"
-                }
-              ],
-              "shell_type": "shell_command",
-              "visibility": "list",
-              "supported_in_api": true,
-              "priority": 1,
-              "base_instructions": "",
-              "supports_reasoning_summaries": false,
-              "default_reasoning_summary": "auto",
-              "support_verbosity": false,
-              "truncation_policy": {
-                "mode": "tokens",
-                "limit": 10000
-              },
-              "supports_parallel_tool_calls": false,
-              "context_window": 400000,
-              "effective_context_window_percent": 95,
-              "experimental_supported_tools": [],
-              "input_modalities": [
-                "text"
-              ],
-              "supports_search_tool": false,
-              "use_responses_lite": false
-            },
-            {
               "slug": "deepseek-flash",
               "display_name": "Deepseek Flash",
               "description": "Deepseek Flash through DeepSeek.",
@@ -2807,7 +2697,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 2,
+              "priority": 0,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -2850,7 +2740,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 3,
+              "priority": 1,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -2892,7 +2782,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 4,
+              "priority": 2,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -2926,7 +2816,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 5,
+              "priority": 3,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -2961,13 +2851,12 @@
           "executable": "interface://world_provider_codex/packages/bin/codex"
         },
         "compatibility": {
-          "minimum_version": "0.166.0",
+          "minimum_version": "0.172.0",
           "required_features": {
             "code_mode_host": true,
             "code_mode_interrupt": true,
             "incremental_tools": true,
             "instant_interrupt": true,
-            "plugin_discovery_prefetch": false,
             "reasoning_effort_override": true
           }
         },
@@ -2993,7 +2882,6 @@
           "features.computer_use=false",
           "features.remote_plugin=false",
           "features.plugin_sharing=false",
-          "features.plugin_discovery_prefetch=false",
           "features.skill_mcp_dependency_install=false",
           "features.skill_search=false",
           "features.mentions_v2=false",

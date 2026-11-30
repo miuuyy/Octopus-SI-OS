@@ -25,7 +25,7 @@ fn managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes() {
         release_url: "https://github.com/openai/codex/releases/tag/rust-v0.166.0".into(),
         archive_sha256: "a".repeat(64),
         executable: "codex".into(),
-        executable_sha256: format!("{:x}", Sha256::digest(bytes)),
+        executable_sha256: hex::encode(Sha256::digest(bytes)),
         executable_bytes: bytes.len() as u64,
         schema_baseline: "rust-v0.166.0".into(),
         schemas: std::collections::BTreeMap::from([(
@@ -34,14 +34,14 @@ fn managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes() {
         )]),
         legal: std::collections::BTreeMap::from([(
             "LICENSE".into(),
-            format!("{:x}", Sha256::digest(license)),
+            hex::encode(Sha256::digest(license)),
         )]),
         companions: std::collections::BTreeMap::from([(
             "codex-code-mode-host".into(),
             ManagedCliCompanion {
                 archive_sha256: "c".repeat(64),
                 executable: "codex-code-mode-host".into(),
-                executable_sha256: format!("{:x}", Sha256::digest(bytes)),
+                executable_sha256: hex::encode(Sha256::digest(bytes)),
                 executable_bytes: bytes.len() as u64,
                 signing: None,
             },

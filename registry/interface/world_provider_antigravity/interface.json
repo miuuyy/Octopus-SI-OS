@@ -2967,13 +2967,12 @@
           "executable": "interface://world_provider_codex/packages/bin/codex"
         },
         "compatibility": {
-          "minimum_version": "0.166.0",
+          "minimum_version": "0.172.0",
           "required_features": {
             "code_mode_host": true,
             "code_mode_interrupt": true,
             "incremental_tools": true,
             "instant_interrupt": true,
-            "plugin_discovery_prefetch": false,
             "reasoning_effort_override": true
           }
         },
@@ -2999,7 +2998,6 @@
           "features.computer_use=false",
           "features.remote_plugin=false",
           "features.plugin_sharing=false",
-          "features.plugin_discovery_prefetch=false",
           "features.skill_mcp_dependency_install=false",
           "features.skill_search=false",
           "features.mentions_v2=false",

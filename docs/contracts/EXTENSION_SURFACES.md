@@ -192,7 +192,18 @@ the caller's instructions and tool descriptions as written. The managed Codex
 CLI each provider starts carries an empty base prompt and
 `include_permissions_instructions=false`: the bound role is the only behavior
 text. What Codex adds that cannot be turned off is listed in the descriptor's
-`residual_ambient.residual_sources`. An answer no retry can change (401, 402,
+`residual_ambient.residual_sources`.
+
+For native Codex and ChatGPT turns, reasoning and tool activity stream as they
+arrive. Assistant text is published from completed items. A final answer or a
+message without a phase waits for the turn's completion, since the provider may
+send its display decision after an item completes. A hidden or blocked answer,
+or a display instruction Octopus cannot present, ends the turn with a provider
+error. The OpenCodex bridge continues to stream assistant text as it arrives.
+Recovery from a native snapshot requires the provider's explicit display
+decision for final text that Octopus has yet to publish.
+
+An answer no retry can change (401, 402,
 403, 404, a 429 with exhausted quota) ends the turn with the provider's reason;
 the bridge reports exhausted quota separately from temporary rate limits and carries
 provider-supplied retry timing. Codex retries transient failures within the descriptor's

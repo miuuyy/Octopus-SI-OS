@@ -9,12 +9,17 @@
     "postinstall": "node ./scripts/prepare-upstream.mjs"
   },
   "dependencies": {
-    "@bitkyc08/opencodex": "2.100.1"
+    "@bitkyc08/opencodex": "2.100.11"
   },
   "devDependencies": {
-    "bun": "1.4.4"
+    "bun": "1.4.5"
+  },
+  "overrides": {
+    "@bitkyc08/opencodex": {
+      "bun": "$bun"
+    }
   },
   "allowScripts": {
-    "bun@1.4.4": true
+    "bun@1.4.5": true
   }
 }

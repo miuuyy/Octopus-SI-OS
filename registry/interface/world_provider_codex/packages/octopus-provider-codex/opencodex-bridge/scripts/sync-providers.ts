@@ -404,7 +404,7 @@ function localPackage(spec: ProviderSpec, requiredPackage: string) {
     schema: "octopus.local_package",
     schema_version: 1,
     id: spec.interface,
-    version: "1.0.0",
+    version: "1.0.1",
     product_kind: "application",
     product_id: spec.interface,
     release_status: "optional",

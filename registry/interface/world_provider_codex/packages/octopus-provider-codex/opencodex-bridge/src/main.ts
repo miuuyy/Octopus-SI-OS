@@ -532,9 +532,8 @@ function boundedStream(response: Response, limit: number, abort: AbortController
         controller.error(error);
       }
     },
-    async cancel(reason) {
-      abort.abort(reason);
-      await reader.cancel(reason);
+    cancel(reason) {
+      return reader.cancel(reason);
     },
   });
   return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });

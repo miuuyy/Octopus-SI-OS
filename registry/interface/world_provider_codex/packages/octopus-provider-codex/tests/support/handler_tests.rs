@@ -1,4 +1,5 @@
     use super::*;
+    use octopus_appserver_proto::JSONRPCMessage;
     include!("context_refresh.rs");
     include!("cut_turn_continuation.rs");
     include!("retained_instruction_turn.rs");
@@ -2434,9 +2435,17 @@
                         Err("refused".into())
                     })
                     .unwrap();
+                payload
             };
-            let (result, ()) = tokio::join!(dispatch, receipt);
+            let (result, payload) = tokio::join!(dispatch, receipt);
             assert_eq!(result.is_ok(), accepted);
+            if let Ok(frame) = result {
+                assert_eq!(payload["request"]["bytes"], frame.bytes().len());
+                assert_eq!(
+                    payload["request"]["blake3"],
+                    octopus_ledger::ContentHash::of_bytes(frame.bytes()).to_hex()
+                );
+            }
             assert_eq!(
                 warm_sink.continuity_snapshot().unwrap().context_generation,
                 if accepted { 6 } else { 5 }
@@ -6291,6 +6300,7 @@ while IFS= read -r _; do :; done
     fn unmapped_items_are_skipped_not_fabricated() {
         assert!(
             rich_item_output(ThreadItem::AgentMessage {
+                moderation: None,
                 delivery: None,
                 id: "msg-1".into(),
                 text: "hello".into(),
@@ -6398,6 +6408,12 @@ while IFS= read -r _; do :; done
                 "provider_quota_exhausted", "usage_limit_exceeded", false),
             (serde_json::json!("usageLimitExceeded"), None, None, false,
                 "provider_quota_exhausted", "usage_limit_exceeded", false),
+            (serde_json::json!("apiKeySpendLimitExceeded"), Some(429), None, true,
+                "provider_quota_exhausted", "api_key_spend_limit_exceeded", false),
+            (serde_json::json!("projectSpendLimitExceeded"), None, None, true,
+                "provider_quota_exhausted", "project_spend_limit_exceeded", false),
+            (serde_json::json!("organizationSpendLimitExceeded"), None, None, true,
+                "provider_quota_exhausted", "organization_spend_limit_exceeded", false),
             (serde_json::json!("rateLimitExceeded"), Some(429), Some(15), true,
                 "provider_rate_limited", "rate_limit_exceeded", true),
             (serde_json::json!({"responseTooManyFailedAttempts":{"httpStatusCode":429}}), None, Some(0), false,
@@ -6553,7 +6569,7 @@ while IFS= read -r _; do :; done
     #[tokio::test]
     async fn suspended_stop_requires_exact_terminal_proof_and_preserves_late_result() {
         use futures::{SinkExt, StreamExt};
-        use octopus_appserver_proto::{Thread, ThreadStatus, SessionSource};
+        use octopus_appserver_proto::{AgentMessageDisplay, AgentMessageModeration, AgentMessageTrustedContacts, Thread, ThreadStatus, SessionSource};
         for (with_stop, cold, mode) in [
             (true, false, "completed"), (true, false, "completed_no_events"),
             (true, false, "drained"), (true, false, "drained_conflict"),
@@ -6572,7 +6588,18 @@ while IFS= read -r _; do :; done
             let turn = octopus_appserver_proto::Turn {
                 id: if mode == "wrong_turn" { "other-turn" } else { "turn-a" }.into(),
                 items: vec![ThreadItem::Reasoning { id: "reason-a".into(), summary: vec!["Actual progress".into()], content: vec![] },
-                    ThreadItem::AgentMessage { delivery: None, id: "final-a".into(), text: "Already produced native answer.".into(), phase: Some(MessagePhase::FinalAnswer) }],
+                    ThreadItem::AgentMessage {
+                        moderation: Some(AgentMessageModeration {
+                            moderated: false,
+                            display: Some(AgentMessageDisplay::Show {
+                                version: 1,
+                                annotation: None,
+                                trusted_contacts: AgentMessageTrustedContacts::Skip,
+                            }),
+                        }),
+                        delivery: None, id: "final-a".into(), text: "Already produced native answer.".into(),
+                        phase: Some(MessagePhase::FinalAnswer),
+                    }],
                 items_view: TurnItemsView::Full,
                 status: match mode { "live" => TurnStatus::InProgress, "drained" | "drained_conflict" => TurnStatus::Interrupted, _ => TurnStatus::Completed },
                 error: None, started_at: Some(10), completed_at: Some(20), duration_ms: Some(10_000),

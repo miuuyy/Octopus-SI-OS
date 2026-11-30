@@ -65,16 +65,28 @@ impl TurnStartTriggers<'_, '_> {
 }
 
 impl CodexAppServerInterfaceDriver {
-    pub(crate) async fn require_local_process_transport(
+    pub(crate) async fn dispatch_local_request<T: serde::de::DeserializeOwned>(
         &self,
+        sink: &TurnSink<'_>,
+        request: ClientRequest,
         dispatch: &str,
-    ) -> Result<(), InterfaceDriverError> {
-        if matches!(&*self.client.lock().await, AppServerClient::Spawn(_)) {
-            return Ok(());
-        }
-        Err(InterfaceDriverError::FailedClosed(format!(
-            "Codex {dispatch} dispatch evidence only supports the exact local process transport"
-        )))
+    ) -> Result<(T, AppServerRequestHandle), InterfaceDriverError> {
+        let handle = {
+            let client = self.client.lock().await;
+            let AppServerClient::Spawn(local) = &*client else {
+                return Err(InterfaceDriverError::FailedClosed(format!(
+                    "Codex {dispatch} dispatch evidence only supports the exact local process transport"
+                )));
+            };
+            local.request_handle()
+        };
+        let frame = sink.admit_app_server_dispatch(&request, None).await?;
+        drop(request);
+        let response = {
+            let _client = self.client.lock().await;
+            handle.request_frame_typed(frame).await.map_err(typed_error)?
+        };
+        Ok((response, AppServerRequestHandle::Spawn(handle)))
     }
 
     pub(crate) async fn inject_recovered_item(
@@ -92,16 +104,8 @@ impl CodexAppServerInterfaceDriver {
                 items: vec![item.clone()],
             },
         };
-        self.require_local_process_transport("result recovery")
+        self.dispatch_local_request::<ThreadInjectItemsResponse>(sink, inject, "result recovery")
             .await?;
-        sink.admit_app_server_dispatch(&inject, None).await?;
-        {
-            let client = self.client.lock().await;
-            client
-                .request_typed::<ThreadInjectItemsResponse>(inject)
-                .await
-                .map_err(typed_error)?;
-        }
 
         Ok(())
     }

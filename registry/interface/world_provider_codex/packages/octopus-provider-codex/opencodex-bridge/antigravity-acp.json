@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "agent": "antigravity-acp",
-  "version": "1.5.0",
+  "version": "1.5.2",
   "executable": "agy_acp_server.par",
   "harness": "localharness_external",
   "auth_method": "oauth-personal",
@@ -11,38 +11,38 @@
   },
   "assets": {
     "darwin-arm64": {
-      "url": "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.0-darwin-arm64.zip",
-      "sha256": "c82ecb4ef476bfc35cbe5b2745cdddef873b99c9f5bd7fd11e5ca1fc1667a3fc",
-      "archive_bytes": 100401185,
-      "executable_bytes": 179756208,
-      "harness_bytes": 129572384,
+      "url": "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.2-darwin-arm64.zip",
+      "sha256": "123a16d5c40a8ac99e20f01a62b68dd860fd96b1c528dfb8eaa37ca8733d4845",
+      "archive_bytes": 100309778,
+      "executable_bytes": 179921328,
+      "harness_bytes": 129208672,
       "args": []
     },
     "darwin-x64": {
-      "url": "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.0-darwin-x86_64.zip",
-      "sha256": "86a94e33b25d4a38ff30526ad844546860aa9ed98698498d9e87d30eb794426e",
-      "archive_bytes": 106461356,
-      "executable_bytes": 184151792,
-      "harness_bytes": 134730544,
+      "url": "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.2-darwin-x86_64.zip",
+      "sha256": "92addb5580577b5356d35484d72d1a113d9c5312ad766bcb304983aa8e3fbb06",
+      "archive_bytes": 106351992,
+      "executable_bytes": 184312784,
+      "harness_bytes": 134350320,
       "args": []
     },
     "linux-arm64": {
-      "url": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.0-linux-arm64.zip",
-      "sha256": "1e184f439477b54138e94440056b26a78c0a8075a8fd2ffda637ec31267c6459",
-      "archive_bytes": 264366319,
-      "executable_bytes": 721489411,
-      "harness_bytes": 132951888,
+      "url": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-arm64.zip",
+      "sha256": "e729e05ef54ef0763e48900032466b47fa7c9939cde257f93ba49410ab577acb",
+      "archive_bytes": 264270419,
+      "executable_bytes": 721649155,
+      "harness_bytes": 132598576,
       "args": [
         "--uid=",
         "--stderrthreshold=2"
       ]
     },
     "linux-x64": {
-      "url": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.0-linux-x86_64.zip",
-      "sha256": "36f373e8948edf1727b39c7d62b5722d6a4474bdfd72b04ad3d6def571808c9f",
-      "archive_bytes": 274069093,
-      "executable_bytes": 714224576,
-      "harness_bytes": 139570072,
+      "url": "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-x86_64.zip",
+      "sha256": "99dd8612450805011619d7b8447ce374c289e00549d8557f36790e1dd6256852",
+      "archive_bytes": 273964075,
+      "executable_bytes": 714384320,
+      "harness_bytes": 139194456,
       "args": [
         "--uid=",
         "--stderrthreshold=2"

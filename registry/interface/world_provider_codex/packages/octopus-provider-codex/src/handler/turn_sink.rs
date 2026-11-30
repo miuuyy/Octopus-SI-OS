@@ -187,20 +187,24 @@ impl TurnSink<'_> {
         &self,
         request: &ClientRequest,
         credential_handle_fingerprint: Option<String>,
-    ) -> Result<(), InterfaceDriverError> {
-        let frame = codex_app_server_request_frame(request)?;
+    ) -> Result<crate::spawn::SpawnRequestFrame, InterfaceDriverError> {
+        let frame = crate::spawn::SpawnRequestFrame::encode(request).map_err(|error| {
+            InterfaceDriverError::Protocol(format!(
+                "Codex app-server request could not be encoded for dispatch evidence: {error}"
+            ))
+        })?;
         let artifact = materialize_codex_transport_dispatch(
             self.output_root,
             self.provider_interface,
             self.source_movement_seq,
             self.attempt,
-            &frame.method,
-            &frame.bytes,
+            frame.method(),
+            frame.bytes(),
             credential_handle_fingerprint,
         )?;
         self.emit.clone().hand_transport_dispatch(artifact).await?;
         self.advance_continuity(false)?;
-        Ok(())
+        Ok(frame)
     }
 
     pub(crate) fn advance_continuity(

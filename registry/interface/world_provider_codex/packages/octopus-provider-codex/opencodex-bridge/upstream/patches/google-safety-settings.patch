@@ -1,6 +1,8 @@
+diff --git a/src/types/provider.ts b/src/types/provider.ts
+index 85f1571..f80046f 100644
 --- a/src/types/provider.ts
 +++ b/src/types/provider.ts
-@@ -571,6 +571,7 @@
+@@ -626,6 +626,7 @@ export interface OcxProviderConfig {
     * serves the bare ids. Absent (default) keeps the rename.
     */
    directGeminiWireRenames?: boolean;
@@ -8,9 +10,11 @@
    /** Keep provider settings on disk but exclude it from routing and model/catalog listings. */
    disabled?: boolean;
    /**
+diff --git a/src/adapters/google-wire-compiler.ts b/src/adapters/google-wire-compiler.ts
+index 5f4ccd6..7821332 100644
 --- a/src/adapters/google-wire-compiler.ts
 +++ b/src/adapters/google-wire-compiler.ts
-@@ -233,6 +233,10 @@
+@@ -233,6 +233,10 @@ export function compileGoogleWireBody(
    const contents = compileContents(source.contents, names.toWire);
    if (contents) body.contents = contents;
    if (isObject(source.systemInstruction)) body.systemInstruction = source.systemInstruction;
@@ -21,13 +25,24 @@
    const tools = compileTools(source.tools, names.toWire, profile, toolSchemaLossReport);
    if (tools) body.tools = tools;
    // Strict mode refuses proven loss and bounded-comparison indeterminacy alike: an exhausted
+diff --git a/src/adapters/google.ts b/src/adapters/google.ts
+index c63135d..6beca0c 100644
 --- a/src/adapters/google.ts
 +++ b/src/adapters/google.ts
-@@ -798,6 +798,25 @@
+@@ -25,7 +25,7 @@ import { isProviderApiKeyPaused, ProviderApiKeyPausedError } from "../providers/
+ import { fetchAntigravityWithRetry, fetchVertexWithRetry, GOOGLE_HOSTED_ITERATION_SEND_LIMIT } from "./google-http";
+ import { safeAntigravityHttpErrorMessage, safeVertexHttpErrorMessage } from "./google-errors";
+ import { readDisplaySafeErrorPayloadText } from "./upstream-http-error";
+-import { googleModeLabel, googlePromptBlockedEvent, googleStopReason, isGoogleTruncatedTurn, vertexTruncationErrorEvent } from "./google-truncation";
++import { googleModeLabel, googleStopReason, isGoogleTruncatedTurn, vertexTruncationErrorEvent } from "./google-truncation";
+ import { antigravitySessionAnchor, antigravityUserAgentForWireModel, antigravitySessionId, isLikelyRealThoughtSignature, sanitizeAntigravityClaudeSignatures } from "./google-antigravity-wire";
+ import { summarizeGoogleWireShape } from "./google-wire-shape";
+ import { usageFromGemini } from "./google-usage";
+@@ -781,6 +781,25 @@ function isGoogleRecord(value: unknown): value is Record<string, unknown> {
    return value !== null && typeof value === "object" && !Array.isArray(value);
  }
  
-+function googleContentBlockEvent(root: Record<string, unknown>): Extract<AdapterEvent, { type: "error" }> | undefined {
++function googleContentBlockEvent(root: Record<string, unknown>, usage?: OcxUsage): Extract<AdapterEvent, { type: "error" }> | undefined {
 +  const feedback = isGoogleRecord(root.promptFeedback) ? root.promptFeedback : undefined;
 +  const candidate = Array.isArray(root.candidates) && isGoogleRecord(root.candidates[0]) ? root.candidates[0] : undefined;
 +  const finishReason = candidate?.finishReason;
@@ -40,7 +55,7 @@
 +    errorType: "invalid_request_error",
 +    code: "content_filter",
 +    retryable: false,
-+    usage: usageFromGemini(root.usageMetadata as Record<string, number> | undefined),
++    usage: usage ?? usageFromGemini(root.usageMetadata),
 +    message: `Google blocked content: ${JSON.stringify({ promptFeedback: feedback, finishReason,
 +      finishMessage: candidate?.finishMessage, safetyRatings: candidate?.safetyRatings })}`,
 +  };
@@ -49,7 +64,7 @@
  function googleStructuralValueType(value: unknown): string {
    if (value === null) return "null";
    return Array.isArray(value) ? "array" : typeof value;
-@@ -1079,6 +1098,7 @@
+@@ -1063,6 +1082,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
        const tools = toolsToGeminiFormat(parsed);
  
        const body: Record<string, unknown> = { contents };
@@ -57,19 +72,33 @@
        if (systemInstruction) body.systemInstruction = systemInstruction;
        if (tools) body.tools = tools;
        // Only meaningful with declarations on the wire: mode ANY with an empty
-@@ -1418,6 +1438,11 @@
-           // dropped on EOF and the stream never yields two `done` events.
-           pendingUsage = usageFromGemini(usageMeta);
+@@ -1410,6 +1430,11 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
+           pendingUsage = usageFromGemini(root.usageMetadata) ?? pendingUsage;
            sawTerminalSignal = true;
-+        }
-+        const blocked = googleContentBlockEvent(root);
+         }
++        const blocked = googleContentBlockEvent(root, pendingUsage);
 +        if (blocked) {
 +          yield blocked;
 +          return "terminate";
-         }
++        }
          const rawCandidates = root.candidates;
          // `null` is an absence encoding, not corruption, and terminating on it is the #1219
-@@ -1719,6 +1744,8 @@
+         // failure mode one rung in: a `{"candidates":null}` frame arriving between a content
+@@ -1417,13 +1442,6 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
+         // absent key and an empty array are already skipped here; `null` joins them. A non-null
+         // non-array container is still claimed structure the parser cannot read, and stays
+         // terminal.
+-        // A prompt Google refused before generating arrives as promptFeedback with no candidates.
+-        const feedback = root.promptFeedback;
+-        if ((rawCandidates === undefined || rawCandidates === null || (Array.isArray(rawCandidates) && rawCandidates.length === 0))
+-          && isGoogleRecord(feedback) && typeof feedback.blockReason === "string" && feedback.blockReason) {
+-          yield googlePromptBlockedEvent(googleModeLabel(provider.googleMode), feedback.blockReason, pendingUsage);
+-          return "terminate";
+-        }
+         if (rawCandidates === undefined || rawCandidates === null) return "continue";
+         if (!Array.isArray(rawCandidates)) {
+           yield invalidGoogleShapeEvent({
+@@ -1718,6 +1736,8 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
          }
          json = wrapped as Record<string, unknown>;
        }
@@ -78,3 +107,15 @@
        const events: AdapterEvent[] = [];
  
        const rawCandidates: unknown = json.candidates;
+@@ -1733,11 +1753,6 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
+       }
+       const candidates = rawCandidates as { finishReason?: string }[] | undefined;
+       if (!candidates?.length) {
+-        const feedback = (json as { promptFeedback?: unknown }).promptFeedback;
+-        if (isGoogleRecord(feedback) && typeof feedback.blockReason === "string" && feedback.blockReason) {
+-          return finish([googlePromptBlockedEvent(googleModeLabel(provider.googleMode), feedback.blockReason,
+-            usageFromGemini(json.usageMetadata))]);
+-        }
+         return finish([{ type: "error", message: "google response contained no candidates" }]);
+       }
+       const rawCandidate: unknown = candidates[0];

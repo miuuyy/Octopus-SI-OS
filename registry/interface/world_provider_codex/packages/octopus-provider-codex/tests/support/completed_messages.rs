@@ -11,7 +11,7 @@ fn completed_message_identity_preserves_interleaved_native_items() {
         ]
     })).unwrap();
     for item in &turn.items {
-        let ThreadItem::AgentMessage { id, text, phase, delivery } = item else { unreachable!() };
+        let ThreadItem::AgentMessage { id, text, phase, delivery, .. } = item else { unreachable!() };
         let snapshot = completed_agent_message_output(id, text, phase.clone(), *delivery, "thread-a", &turn.id, 123);
         assert_eq!(snapshot.value["item_id"], *id);
         assert_eq!(snapshot.value["delivery"], serde_json::to_value(delivery).unwrap());

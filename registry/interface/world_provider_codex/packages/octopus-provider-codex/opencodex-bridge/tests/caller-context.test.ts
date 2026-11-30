@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseRequest } from "../node_modules/@bitkyc08/opencodex/src/responses/parser.ts";
+import { SUMMARY_PREFIX } from "../node_modules/@bitkyc08/opencodex/src/responses/compaction.ts";
 import { createRegisteredAdapter } from "../node_modules/@bitkyc08/opencodex/src/adapters/registry.ts";
 import { createTranslatorBudget } from "../node_modules/@bitkyc08/opencodex/src/lib/translator-budget.ts";
 import type { OcxParsedRequest, OcxProviderConfig } from "../node_modules/@bitkyc08/opencodex/src/types.ts";
@@ -37,13 +38,18 @@ async function wire(family: typeof families[number], parsed: OcxParsedRequest) {
 
 for (const family of families) {
   test(`${family}: the caller's instructions, tool descriptions and history reach the wire as written`, async () => {
-    const body = await wire(family, parseRequest(request(), caller));
+    const input = request();
+    input.input.splice(1, 0, { role: "user", content: `${SUMMARY_PREFIX}\nSaved checkpoint.` });
+    const parsed = parseRequest(input, caller);
+    expect(parsed.context.messages[0]).toMatchObject({ role: "user", content: "Original request." });
+    const body = await wire(family, parsed);
     const prompt = family === "google" ? body.systemInstruction.parts.map((part: any) => part.text).join("")
       : family === "anthropic" ? body.system.map((part: any) => part.text).join("")
       : family === "openai-chat" ? body.messages[0].content : body.instructions;
     expect(prompt).toBe(instruction);
     const text = JSON.stringify(body);
     for (const exact of [instruction, narration, description]) expect(text).toContain(JSON.stringify(exact).slice(1, -1));
+    expect(text).toContain(JSON.stringify("Original request."));
     expect(text).not.toContain("Output style for this session");
   });
 

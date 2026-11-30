@@ -98,34 +98,6 @@ pub(crate) struct CodexProviderInvocation<'a> {
     pub handoff_barrier: Arc<ProviderHandoffBarrier>,
 }
 
-pub(crate) struct CodexAppServerDispatchFrame {
-    pub(crate) method: String,
-    pub(crate) bytes: Vec<u8>,
-}
-
-pub(crate) fn codex_app_server_request_frame(
-    request: &ClientRequest,
-) -> Result<CodexAppServerDispatchFrame, InterfaceDriverError> {
-    let value = serde_json::to_value(request).map_err(|error| {
-        InterfaceDriverError::Protocol(format!(
-            "Codex app-server request could not be encoded for dispatch evidence: {error}"
-        ))
-    })?;
-    let request: JSONRPCRequest = serde_json::from_value(value).map_err(|error| {
-        InterfaceDriverError::Protocol(format!(
-            "Codex app-server request is not a valid JSON-RPC request: {error}"
-        ))
-    })?;
-    let method = request.method.clone();
-    let mut bytes = serde_json::to_vec(&JSONRPCMessage::Request(request)).map_err(|error| {
-        InterfaceDriverError::Protocol(format!(
-            "Codex app-server JSON-RPC frame could not be encoded: {error}"
-        ))
-    })?;
-    bytes.push(b'\n');
-    Ok(CodexAppServerDispatchFrame { method, bytes })
-}
-
 pub(crate) fn materialize_codex_transport_dispatch(
     output_root: &Path,
     provider_interface: &InterfaceId,

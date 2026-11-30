@@ -101,9 +101,18 @@ impl CodexAppServerInterfaceDriver {
                 Some(AppServerEvent::ServerRequest(request)) => {
                     self.drain_server_request(context, thread_id, turn_id, &mut drain, &mut client, request).await?
                 }
-                Some(AppServerEvent::UnknownServerNotification(notification)) => {
+                Some(AppServerEvent::UnknownServerNotification { notification, error }) => {
+                    if let Some(params) = &notification.params
+                        && (params.get("threadId").and_then(serde_json::Value::as_str)
+                            .is_some_and(|candidate| candidate != thread_id)
+                            || params.get("turnId").or_else(|| params.pointer("/turn/id"))
+                                .and_then(serde_json::Value::as_str)
+                                .is_some_and(|candidate| candidate != turn_id))
+                    {
+                        continue;
+                    }
                     return Err(InterfaceDriverError::FailedClosed(format!(
-                        "Codex emitted unknown app-server notification '{}'; provider protocol drift cannot be dropped silently",
+                        "Codex app-server notification '{}' could not be admitted: {error}",
                         notification.method
                     )));
                 }

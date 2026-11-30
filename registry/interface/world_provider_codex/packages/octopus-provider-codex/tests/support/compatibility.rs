@@ -12,14 +12,14 @@ fn declared_compatibility_proves_release_and_feature_state() {
     .unwrap();
     for version in [
         None,
-        Some("0.165.0"),
-        Some("0.166.0-alpha.1"),
-        Some("1.166.0"),
-        Some("00.166.0"),
+        Some("0.166.0"),
+        Some("0.172.0-alpha.1"),
+        Some("1.172.0"),
+        Some("00.172.0"),
     ] {
         assert!(requirements.check_version(version).is_err());
     }
-    let version = requirements.check_version(Some("0.166.0")).unwrap();
+    let version = requirements.check_version(release["version"].as_str()).unwrap();
     let feature = |name: &str, enabled| ExperimentalFeature {
         name: name.into(),
         enabled,
@@ -39,7 +39,7 @@ fn declared_compatibility_proves_release_and_feature_state() {
     let proof = requirements
         .evidence(version.clone(), features.clone())
         .unwrap();
-    assert_eq!(proof.schema_baseline, "rust-v0.166.0");
+    assert_eq!(proof.schema_baseline, release["tag"]);
     assert_eq!(proof.steering.method, "turn/steer");
     assert!(!proof.steering.consumption_proven_by_acknowledgement);
     assert!(!proof.steering.responses_api_steering);

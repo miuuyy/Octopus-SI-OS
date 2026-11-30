@@ -90,6 +90,81 @@ pub enum FileChangeApprovalDecision {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct AgentMessageModeration {
+    pub moderated: bool,
+    pub display: Option<AgentMessageDisplay>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "v2/")]
+pub enum AgentMessageDisplay {
+    Show {
+        version: u8,
+        annotation: Option<serde_json::Value>,
+        #[serde(rename = "trustedContacts")]
+        trusted_contacts: AgentMessageTrustedContacts,
+    },
+    Hide {
+        version: u8,
+        replacement: serde_json::Value,
+    },
+    Block {
+        version: u8,
+        reason: serde_json::Value,
+    },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub enum AgentMessageTrustedContacts {
+    Check,
+    Skip,
+}
+
+impl AgentMessageModeration {
+    pub fn require_displayable(&self) -> Result<(), &'static str> {
+        match &self.display {
+            Some(AgentMessageDisplay::Show {
+                version: 1,
+                annotation: None,
+                trusted_contacts: AgentMessageTrustedContacts::Skip,
+            }) => Ok(()),
+            Some(AgentMessageDisplay::Hide { .. }) => {
+                Err("Codex provider marked the answer as hidden")
+            }
+            Some(AgentMessageDisplay::Block { .. }) => Err("Codex provider blocked the answer"),
+            Some(AgentMessageDisplay::Show { .. }) => {
+                Err("Codex provider requires an unsupported answer presentation")
+            }
+            None if self.moderated => {
+                Err("Codex provider restricted the answer without a display instruction")
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+fn deserialize_displayable_agent_message_moderation<'de, D>(
+    deserializer: D,
+) -> Result<Option<AgentMessageModeration>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let moderation = Option::<AgentMessageModeration>::deserialize(deserializer)
+        .map_err(|_| serde::de::Error::custom("Codex provider returned unreadable answer moderation"))?;
+    if let Some(decision) = &moderation {
+        decision
+            .require_displayable()
+            .map_err(serde::de::Error::custom)?;
+    }
+    Ok(moderation)
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 #[ts(tag = "type")]
 #[ts(export_to = "v2/")]
@@ -178,6 +253,12 @@ pub enum ThreadItem {
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
     AgentMessage {
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_displayable_agent_message_moderation"
+        )]
+        moderation: Option<AgentMessageModeration>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         delivery: Option<octopus_protocol::models::AgentMessageDelivery>,
         id: String,
@@ -341,7 +422,7 @@ pub struct HookPromptFragment {
 impl ThreadItem {
     pub fn final_answer(&self) -> Option<(&str, &str)> {
         match self {
-            Self::AgentMessage { id, text, phase: Some(MessagePhase::FinalAnswer), delivery: None } => Some((id, text)),
+            Self::AgentMessage { id, text, phase: Some(MessagePhase::FinalAnswer), delivery: None, .. } => Some((id, text)),
             _ => None,
         }
     }
@@ -769,6 +850,7 @@ impl From<CoreTurnItem> for ThreadItem {
                     })
                     .collect::<String>();
                 ThreadItem::AgentMessage {
+                    moderation: None,
                     id: agent.id,
                     text,
                     phase: agent.phase,

@@ -36,20 +36,9 @@ impl CodexAppServerInterfaceDriver {
                 thread_id: thread_id.to_string(),
             },
         };
-        self.require_local_process_transport("compact").await?;
-        context
-            .sink
-            .admit_app_server_dispatch(&request, None)
+        let (_, request_handle) = self
+            .dispatch_local_request::<ThreadCompactStartResponse>(context.sink, request, "compact")
             .await?;
-        let request_handle = {
-            let client = self.client.lock().await;
-            let request_handle = client.request_handle();
-            client
-                .request_typed::<ThreadCompactStartResponse>(request)
-                .await
-                .map_err(typed_error)?;
-            request_handle
-        };
         let turn_id = self
             .await_manual_compaction_turn_started(context.sink, thread_id)
             .await?;
@@ -109,9 +98,9 @@ impl CodexAppServerInterfaceDriver {
                         server_request_method(&request)
                     )));
                 }
-                Some(AppServerEvent::UnknownServerNotification(notification)) => {
+                Some(AppServerEvent::UnknownServerNotification { notification, error }) => {
                     return Err(InterfaceDriverError::FailedClosed(format!(
-                        "Codex emitted unknown app-server notification '{}' before manual compact started",
+                        "Codex app-server notification '{}' could not be admitted before manual compact started: {error}",
                         notification.method
                     )));
                 }
@@ -403,9 +392,9 @@ impl CodexAppServerInterfaceDriver {
                         server_request_method(&request)
                     )));
                 }
-                Some(AppServerEvent::UnknownServerNotification(notification)) => {
+                Some(AppServerEvent::UnknownServerNotification { notification, error }) => {
                     return Err(InterfaceDriverError::FailedClosed(format!(
-                        "Codex emitted unknown app-server notification '{}' during manual compact",
+                        "Codex app-server notification '{}' could not be admitted during manual compact: {error}",
                         notification.method
                     )));
                 }

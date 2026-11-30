@@ -1,9 +1,35 @@
 use super::*;
+use octopus_appserver_proto::{AgentMessageModeration, TurnModerationMetadataNotification};
+
+#[derive(serde::Deserialize)]
+struct TargetedAnswerModeration {
+    item_id: String,
+    #[serde(flatten)]
+    decision: AgentMessageModeration,
+}
+
+pub(crate) fn require_displayable_answer(
+    notification: &TurnModerationMetadataNotification,
+) -> Result<(), InterfaceDriverError> {
+    let Some(decision) = notification.metadata.get("final_answer_moderation") else {
+        return Ok(());
+    };
+    let target: TargetedAnswerModeration = serde_json::from_value(decision.clone())
+        .map_err(|_| InterfaceDriverError::FailedClosed(format!(
+            "Codex turn '{}' returned unreadable answer moderation", notification.turn_id,
+        )))?;
+    target.decision.require_displayable().map_err(|reason| {
+        InterfaceDriverError::FailedClosed(format!(
+            "{reason} (turn '{}', item '{}')", notification.turn_id, target.item_id,
+        ))
+    })
+}
 
 #[derive(Default)]
 pub(crate) struct TurnDrain {
     pub(crate) message_items: BTreeMap<String, (Option<MessagePhase>, Option<octopus_protocol::models::AgentMessageDelivery>)>,
     pub(crate) completed_final_answer: Option<(String, String)>,
+    pub(crate) pending_agent_messages: Vec<CodexTurnOutput>,
     pub(crate) latest_context_window_usage: Option<ContextWindowUsage>,
     pub(crate) latest_provider_token_usage: Option<ProviderTokenUsageEvidence>,
     pub(crate) terminal_error: Option<CodexTurnOutput>,
@@ -33,6 +59,7 @@ impl CodexAppServerInterfaceDriver {
         let TurnDrain {
             message_items,
             completed_final_answer,
+            pending_agent_messages,
             latest_context_window_usage,
             latest_provider_token_usage,
             terminal_error,
@@ -46,12 +73,18 @@ impl CodexAppServerInterfaceDriver {
             return Ok(DrainStep::Next);
         }
         match notification {
-            ServerNotification::TurnStarted(turn) if turn.thread_id == thread_id => {
+            ServerNotification::TurnStarted(mut turn) if turn.thread_id == thread_id => {
                 flush_pending_delta(sink, pending_delta, delta_seq)?;
                 *flush_deadline = None;
+                if !self.stream_agent_message_deltas {
+                    turn.turn.items.retain(|item| !matches!(item, ThreadItem::AgentMessage { .. }));
+                }
                 sink.send_progress(serialized_client_output(TURN_STARTED_LABEL, &turn)?)?;
             }
             ServerNotification::AgentMessageDelta(delta) if delta.thread_id == thread_id => {
+                if !self.stream_agent_message_deltas {
+                    return Ok(DrainStep::Next);
+                }
                 let (phase, delivery) = message_items.get(&delta.item_id).cloned().unwrap_or_default();
                 if queue_client_delta(
                     sink,
@@ -78,7 +111,9 @@ impl CodexAppServerInterfaceDriver {
                     self.native_web_search_mode()?,
                     self.native_mcp_resource_discovery()?,
                 )?;
-                if let ThreadItem::AgentMessage { id, phase, delivery, .. } = &started.item {
+                if self.stream_agent_message_deltas
+                    && let ThreadItem::AgentMessage { id, phase, delivery, .. } = &started.item
+                {
                     message_items.insert(id.clone(), (phase.clone(), *delivery));
                 }
                 sink.record_input_item(
@@ -232,9 +267,11 @@ impl CodexAppServerInterfaceDriver {
                     )));
                 }
                 let completed_output = match item {
-                    ThreadItem::AgentMessage { id, text, phase, delivery } => {
+                    ThreadItem::AgentMessage { id, text, phase, delivery, .. } => {
                         message_items.remove(&id);
-                        Some(completed_agent_message_output(
+                        let needs_terminal = !self.stream_agent_message_deltas
+                            && !matches!(phase, Some(MessagePhase::Commentary | MessagePhase::PartialAnswer));
+                        let output = completed_agent_message_output(
                             &id,
                             &text,
                             phase,
@@ -242,7 +279,13 @@ impl CodexAppServerInterfaceDriver {
                             item_thread.as_str(),
                             turn_id.as_str(),
                             completed_at_ms,
-                        ))
+                        );
+                        if needs_terminal {
+                            pending_agent_messages.push(output);
+                            None
+                        } else {
+                            Some(output)
+                        }
                     }
                     item => completed_item_output(
                         item,
@@ -254,6 +297,9 @@ impl CodexAppServerInterfaceDriver {
                 if let Some(output) = completed_output {
                     sink.send_progress(output)?;
                 }
+            }
+            ServerNotification::TurnModerationMetadata(notification) => {
+                require_displayable_answer(&notification)?;
             }
             ServerNotification::TurnPlanUpdated(plan) if plan.thread_id == thread_id => {
                 flush_pending_delta(sink, pending_delta, delta_seq)?;
@@ -468,7 +514,7 @@ impl CodexAppServerInterfaceDriver {
                     ProviderErrorOutput::Retrying(output) => sink.send_progress(output)?,
                 }
             }
-            ServerNotification::TurnCompleted(turn)
+            ServerNotification::TurnCompleted(mut turn)
                 if turn.thread_id == thread_id && turn.turn.id == turn_id =>
             {
                 flush_pending_delta(sink, pending_delta, delta_seq)?;
@@ -488,6 +534,13 @@ impl CodexAppServerInterfaceDriver {
                         sink.send_terminal(error)?;
                         return Ok(DrainStep::Done(TurnDrainOutcome::Complete));
                     }
+                }
+                if turn.turn.status == TurnStatus::Completed && terminal_error.is_none() {
+                    for output in std::mem::take(pending_agent_messages) {
+                        sink.send_progress(output)?;
+                    }
+                } else if !self.stream_agent_message_deltas {
+                    turn.turn.items.retain(|item| !matches!(item, ThreadItem::AgentMessage { .. }));
                 }
                 let completion = serialized_client_output(TURN_COMPLETED_LABEL, &turn)?;
                 if turn.turn.status == TurnStatus::Interrupted && terminal_error.is_none() {

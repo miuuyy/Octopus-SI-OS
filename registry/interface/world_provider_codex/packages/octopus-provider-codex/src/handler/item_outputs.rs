@@ -34,6 +34,9 @@ pub(crate) fn provider_turn_error_output(
     let status = nested_status.or(error.http_status_code).filter(|status| (100..=599).contains(status));
     let failure = match info {
         Some(UsageLimitExceeded) => Some((QUOTA_EXHAUSTED, "Provider quota exhausted")),
+        Some(ApiKeySpendLimitExceeded) => Some((QUOTA_EXHAUSTED, "Provider API key spend limit reached")),
+        Some(ProjectSpendLimitExceeded) => Some((QUOTA_EXHAUSTED, "Provider project spend limit reached")),
+        Some(OrganizationSpendLimitExceeded) => Some((QUOTA_EXHAUSTED, "Provider organization spend limit reached")),
         Some(RateLimitExceeded) => Some((RATE_LIMITED, "Provider rate limit reached")),
         Some(ServerOverloaded | PolicyCapacityUnavailable | FlexUnavailable) => {
             Some((OVERLOADED, "Provider is overloaded"))
@@ -48,7 +51,9 @@ pub(crate) fn provider_turn_error_output(
         }
         _ => None,
     };
-    let will_retry = retry_requested && !matches!(failure, Some((QUOTA_EXHAUSTED | PROVIDER_AUTHENTICATION_FAILURE_CODE, _)));
+    let will_retry = retry_requested
+        && !matches!(failure, Some((QUOTA_EXHAUSTED | PROVIDER_AUTHENTICATION_FAILURE_CODE, _)))
+        && !matches!(info, Some(BioPolicy | CyberPolicy | InferenceHookDenied));
     let mut value = if let Some((code, message)) = failure {
         serde_json::json!({ "message": message, "will_retry": will_retry, "failure_code": code })
     } else {
