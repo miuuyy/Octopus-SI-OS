@@ -14,6 +14,7 @@ import { OctopusLoadingState } from "../OctopusLoadingLogo";
 import { SurfaceLoadingState, SurfaceRenderBoundary } from "./SurfaceBoundary";
 import type { InboxSurfaceState } from "../activity/InboxSurface";
 import type { ApplicationTaskTargets } from "../applications/applicationModel";
+import type { ApplicationCatalogTarget } from "../ApplicationsView";
 
 const InboxSurface = lazy(() => import("../activity/InboxSurface").then((module) => ({ default: module.InboxSurface })));
 
@@ -49,9 +50,10 @@ export type SurfaceHostProps = {
   selected: SelectionRef | null;
   chatWorkspace: ChatWorkspace;
   applicationsNavigation?: {
-    focusApplication?: { applicationId?: string };
+    active?: boolean;
+    focusApplication?: ApplicationCatalogTarget;
+    onCatalogFocusApplied?: () => void;
     onManageApplications?: (applicationId?: string) => void;
-    onReturnToTask?: () => void;
     onUseApplication?: (applicationId: string, agentId: string) => void;
     taskTargets?: (applicationId: string) => ApplicationTaskTargets;
   };

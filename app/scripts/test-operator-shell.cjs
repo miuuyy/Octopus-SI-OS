@@ -104,6 +104,8 @@ const compiled = build({
     contents: [
       'import "./src/components/icon-glyphs/shell"; import "./src/components/icon-glyphs/chat";',
       'export { OperatorShell } from "./src/components/shell/OperatorShell"; export { ClientPreferencesProvider } from "./src/clientPreferences";',
+      'export { useSetClientExperiment } from "./src/clientExperiments";',
+      'export { appToast } from "./src/toasts";',
       'export { dispatchClientCommand } from "./src/clientActions"; export { dispatchOpenTaskSourcesPane, OPEN_TASK_SOURCES_PANE_EVENT } from "./src/components/chat/taskSourcesPane";',
       'export { dispatchOpenClientTaskActionsMenu } from "./src/shell/taskActionsMenu"; export { CLIENT_PANE_DRAG_MIME, clientWindowStateKey, clientWindowStateStorage } from "./src/shell/clientWindowModel";',
       'export { activeDestinationStorageKey } from "./src/shell/navigation";',
@@ -269,10 +271,11 @@ const until = async (predicate, message) => {
   assert.fail(typeof message === "function" ? message() : message);
 };
 
-async function mount(host, { accessProfile = "live", clientWindow = {}, seed, keepStorage = false, home } = {}) {
+async function mount(host, { accessProfile = "live", clientWindow = {}, seed, keepStorage = false, home, homeDesktop } = {}) {
   const bundle = await compiled;
   const { OperatorShell, ClientPreferencesProvider } = bundle;
   root?.unmount();
+  bundle.appToast.closeAll();
   host.home = home ?? (keepStorage ? currentHost?.home : undefined) ?? `/home/${Math.random().toString(16).slice(2)}`;
   if (!keepStorage) { window.localStorage.clear(); window.sessionStorage.clear(); }
   window.localStorage.setItem("octopus.client-experiments.v1:live", JSON.stringify({ disabled: ["home_desktop"], signals: {}, menuCommandUses: {} }));
@@ -286,6 +289,14 @@ async function mount(host, { accessProfile = "live", clientWindow = {}, seed, ke
   };
   seed?.(bundle, host);
   root = createRoot(container);
+  if (homeDesktop !== undefined) {
+    function SetLayout() {
+      const setExperiment = bundle.useSetClientExperiment(accessProfile);
+      React.useLayoutEffect(() => setExperiment("home_desktop", homeDesktop), [setExperiment]);
+      return null;
+    }
+    require("react-dom").flushSync(() => root.render(React.createElement(SetLayout)));
+  }
   const props = {
     accessProfile, onLogOut() {},
     clientWindow: { schema: "octopus.client-window", schemaVersion: 1, primary: true, scope: "main", windowId: "main", ...clientWindow },
@@ -1158,7 +1169,7 @@ test("watcher profile mounts 70 ledger-only runs without infinite update loops o
   assert.equal(errors.length, 0, `unexpected watcher errors: ${errors.map(String).join("; ")}`);
 });
 
-test("Applications opens a compatible unsent draft and returns to it with its attachments", { timeout: 20_000 }, async () => {
+for (const homeDesktop of [true, false]) test(`Applications and tasks stay open when switching tabs with Home stays open ${homeDesktop ? "on" : "off"}`, { timeout: 20_000 }, async () => {
   const host = fakeHost();
   const applicationId = "clock_events";
   const worker = {
@@ -1176,10 +1187,18 @@ test("Applications opens a compatible unsent draft and returns to it with its at
       ...worker, id: "worker.research", client_agent_id: "agent-research", client_agent_name: "Researcher",
     }] }],
   }) : read(request);
-  const catalogTab = { id: "surface:octopus-os:applications", target: { kind: "surface", surfaceId: "applications", workspaceKey: "octopus-os", runId: "" } };
-  await mount(host, { seed: seedSecondary([catalogTab], catalogTab.id, { surfaceId: "chat", runId: "run-1" }) });
-  await openTask("run-1");
+  await mount(host, { homeDesktop });
+  emit("onOpenRunRequested", "run-1");
+  const sourcePane = homeDesktop ? "secondary" : "primary";
+  await until(() => stubIn(sourcePane, "chat")?.dataset.run === "run-1", "the source task did not open");
+  stubIn(sourcePane, "chat").props.onManageApplications();
   const catalog = () => stubIn("secondary", "ApplicationsView")?.props;
+  const tabFor = (id) => secondaryTabs().find((tab) => tab.closest("[data-pane-tab-id]")?.dataset.paneTabId === id);
+  const selectTab = (id) => {
+    const tab = tabFor(id);
+    assert.ok(tab, `the ${id} tab must stay open`);
+    tab.dispatchEvent(new w.MouseEvent("mousedown", { button: 0, bubbles: true }));
+  };
   await until(() => catalog()?.taskTargets(applicationId).destinations.length === 2,
     () => `the app could not resolve its Agents: ${JSON.stringify(catalog()?.taskTargets(applicationId))}`);
   assert.deepEqual(catalog().taskTargets(applicationId).destinations.map((target) => [target.agentId, target.projectEeId]),
@@ -1197,17 +1216,20 @@ test("Applications opens a compatible unsent draft and returns to it with its at
   await until(() => catalog()?.focusApplication?.applicationId === applicationId, "Manage applications did not open the selected application");
   catalog().onOpenRun("run-2", "task");
   await until(() => composer()?.workspace.activeRunId === "run-2", "the existing recipient did not open");
-  secondaryTabs().find((tab) => tab.closest("[data-pane-tab-id]")?.dataset.paneTabId === catalogTab.id)
-    .dispatchEvent(new w.MouseEvent("mousedown", { button: 0, bubbles: true }));
-  await until(() => catalog()?.onReturnToTask, "the catalog lost its return destination");
+  selectTab("surface:octopus-os:applications");
+  await until(() => catalog()?.active, "the catalog tab did not reopen");
   catalog().onUseApplication(applicationId, "agent-research");
   await until(() => toasts(host).includes("An unfinished draft uses another Agent. Open it or select its Agent here."), "another Agent was not blocked from replacing the draft");
-  catalog().onReturnToTask();
+  selectTab("chat:octopus-os:new");
   await until(() => composer()?.workspace.activeRunId === "", "the original draft did not reopen");
   const draft = composer().workspace;
   assert.deepEqual([draft.agentPresetId, draft.text, draft.attachments.map((file) => file.name), draft.applicationIds],
     ["agent-writer", "Unsent notes", ["notes.txt"], [applicationId]]);
-  assert.equal(stubIn("primary", "chat").dataset.run, "run-1");
+  if (homeDesktop) {
+    selectTab(chatTab("run-1").id);
+    await until(() => composer()?.workspace.activeRunId === "run-1", "the original task tab did not reopen");
+    assert.ok(stubIn("primary", "home"));
+  } else assert.equal(stubIn("primary", "chat").dataset.run, "run-1");
   assert.deepEqual(host.turns, []);
   assert.deepEqual(host.called("mutateOctopusOsWorkspace"), []);
 });

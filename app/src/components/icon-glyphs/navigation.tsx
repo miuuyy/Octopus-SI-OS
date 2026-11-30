@@ -1,6 +1,23 @@
+import { useId } from "react";
 import { outlineProps, registerGlyphPack, type GlyphDef, type GlyphName } from "../IconGlyphs";
 
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.33, strokeLinecap: "round", strokeLinejoin: "round" } as const;
+
+function InboxFilledGlyph() {
+  const maskId = `inbox-filled-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+
+  return (
+    <>
+      <defs>
+        <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20">
+          <rect width="20" height="20" fill="#fff" />
+          <path d="M1 11.2h5.1c.6 0 1 .3 1.2.8.4 1 1.4 1.8 2.7 1.8s2.3-.8 2.7-1.8c.2-.5.6-.8 1.2-.8H19" fill="none" stroke="#000" strokeWidth="1.5" />
+        </mask>
+      </defs>
+      <rect mask={`url(#${maskId})`} x="2.6" y="2.6" width="14.8" height="14.8" rx="4.5" fill="currentColor" />
+    </>
+  );
+}
 
 const glyphs = {
   archive: {
@@ -44,11 +61,16 @@ const glyphs = {
   },
   inbox: {
     viewBox: "0 0 20 20",
-    node: <><path {...stroke} d="M3.3 10.7 5.1 4.5a1.8 1.8 0 0 1 1.7-1.3h6.4a1.8 1.8 0 0 1 1.7 1.3l1.8 6.2v4.4a1.8 1.8 0 0 1-1.8 1.8H5.1a1.8 1.8 0 0 1-1.8-1.8z" /><path {...stroke} d="M3.4 10.7h4l1 2h3.2l1-2h4" /></>,
+    node: (
+      <>
+        <rect {...outlineProps} x="3.2" y="3.2" width="13.6" height="13.6" rx="4" />
+        <path {...outlineProps} d="M3.2 11.2h2.9c.6 0 1 .3 1.2.8.4 1 1.4 1.8 2.7 1.8s2.3-.8 2.7-1.8c.2-.5.6-.8 1.2-.8h2.9" />
+      </>
+    ),
   },
   inboxFilled: {
     viewBox: "0 0 20 20",
-    node: <path fill="currentColor" d="M6.8 2.5h6.4a2.5 2.5 0 0 1 2.3 1.8l1.6 5.7h-4.9l-1 2H8.8l-1-2H2.9l1.6-5.7a2.5 2.5 0 0 1 2.3-1.8Zm-4.2 8.8H7l1 2h4l1-2h4.4v3.8a2.5 2.5 0 0 1-2.5 2.5H5.1a2.5 2.5 0 0 1-2.5-2.5v-3.8Z" />,
+    node: <InboxFilledGlyph />,
   },
   applicationsRail: {
     viewBox: "0 0 20 20",

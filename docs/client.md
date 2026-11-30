@@ -286,7 +286,9 @@ Installation and access are separate:
 3. Under **Project availability**, choose where the app is allowed. This policy applies to existing and new tasks. Each Agent supplies its own initial app selection. **CLI Agent defaults** applies when you create an Agent with `octopus agent create` and omit `--application`.
 4. Open **Apps** in the task composer to choose tools, incoming channels or context. In a draft, **Add to** followed by an Agent name lets you explicitly add an eligible app to that Agent and the draft. An existing task keeps the Agent configuration it was created with.
 
-In an application's details, **Use in new task** opens a draft. When several Agents can use the app, choose the Agent and Project. The message is sent when you press Send. From a task, **Apps → Manage applications** opens the catalog. **Back to chat** returns to the draft or conversation.
+From the composer, **Apps → Manage applications** opens Applications alongside your task. **View** opens the selected app in the same catalog. Switch tabs to continue a task or draft with its text and attachments. The catalog keeps the application you were viewing.
+
+On an application's detail page, **Use in new task** opens a draft in a task tab. When several Agents can use the app, choose the Agent and Project. Send the message when you're ready.
 
 Telegram, Slack and Email can deliver incoming messages to tasks. **Messages and tasks** shows configured routes and identifies routes blocked by Project policy. A partial connection in the composer offers separate actions to finish setup or disconnect. A message arriving on a shared channel can reach more than one task. New drafts leave a channel unselected when another task already receives its events. You can explicitly enable it to receive messages in the new task too. A reply in Octopus stays in the task history until a sending tool posts it to the external service.
 

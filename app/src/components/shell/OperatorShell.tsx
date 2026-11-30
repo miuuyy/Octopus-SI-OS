@@ -14,6 +14,7 @@ import { ScheduledWorkspaceProvider } from "../scheduled/ScheduledWorkspace";
 import type { MarkActivityItem } from "../activity/markActivity";
 import { CLIENT_NOTIFICATION_ACTIVATE_EVENT, type ClientNotificationTarget } from "../../clientNotifications";
 import { SurfaceHost, type SurfaceHostProps } from "./SurfaceHost";
+import type { ApplicationCatalogTarget } from "../ApplicationsView";
 import { taskDraftActions } from "./taskDraftActions";
 import { RetainedTerminalTabs } from "./RetainedTerminalTabs";
 import { RetainedWorkerEnvironmentTabs } from "./RetainedWorkerEnvironmentTabs";
@@ -207,19 +208,10 @@ type WorkspacePaneOwner = {
   write: (state: WorkspacePaneState) => void;
 };
 
-type ApplicationCatalogOrigin = {
-  pane: "primary" | "secondary";
-  surfaceId: "chat" | "voice";
-  runId: string;
-};
-
-type ApplicationCatalogNavigation = {
+type ApplicationCatalogFocus = {
   scope: string;
-  pane: "primary" | "secondary";
-  paneStateKey: string;
-  origin: ApplicationCatalogOrigin;
-  focus: { applicationId?: string };
-};
+  target: ApplicationCatalogTarget;
+} & ({ pane: "primary" } | { pane: "secondary"; tab: SecondaryPaneTabState });
 
 export function OperatorShell({
   accessProfile,
@@ -289,7 +281,7 @@ export function OperatorShell({
     ready: surfaceRegistry.hydrated && !surfaceRegistry.errors.length && !agentProjectWorkspace.error,
   });
   const [primaryPaneBlocked, setPrimaryPaneBlocked] = useState(false);
-  const [applicationCatalogNavigation, setApplicationCatalogNavigation] = useState<ApplicationCatalogNavigation | null>(null);
+  const [applicationCatalogFocus, setApplicationCatalogFocus] = useState<ApplicationCatalogFocus | null>(null);
   const chatWorkspace = useChatWorkspace(
     accessProfile,
     true,
@@ -376,7 +368,7 @@ export function OperatorShell({
   const getWorkspacePaneStates = workspacePane.getStates;
   const secondaryChatWorkspace = useChatWorkspace(
     accessProfile,
-    secondaryPaneOpen,
+    secondaryPaneOpen || activeDestination.surfaceId === "applications",
     runtimeHost.ready,
     clientWindowChatStorageScope(clientWindow.scope, "secondary"),
     "task",
@@ -1351,86 +1343,62 @@ export function OperatorShell({
   }, [homeChatWorkspace, openSecondaryChatTab, openSecondaryTab]);
 
   const applicationCatalogSurface = visibleSurfaces.find((surface) => surface.rendererKind === "builtin.applications");
-  const applicationCatalogScope = JSON.stringify([accessProfile, runtimeHost.home]);
-  const activeApplicationCatalogNavigation = applicationCatalogNavigation?.scope === applicationCatalogScope
-    && (applicationCatalogNavigation.pane === "primary" || applicationCatalogNavigation.paneStateKey === paneStateKey)
-    ? applicationCatalogNavigation : null;
-
-  function openApplicationCatalog(origin: ApplicationCatalogOrigin, applicationId?: string) {
+  const secondaryApplicationTab = applicationCatalogSurface && secondaryTabs.find((tab) => (
+    tab.target.kind === "surface" && tab.target.surfaceId === applicationCatalogSurface.id
+  ));
+  const applicationCatalogScope = JSON.stringify([accessProfile, runtimeHost.home, clientWindow.scope]);
+  const openApplicationCatalogTarget = useCallback((pane: "primary" | "secondary", target: ApplicationCatalogTarget) => {
     if (!applicationCatalogSurface) return;
-    const pane = origin.pane === "secondary" || homeIsDesktop ? "secondary" : "primary";
-    setApplicationCatalogNavigation({ scope: applicationCatalogScope, pane, paneStateKey, origin, focus: { applicationId } });
-    closeSystemOverlays();
-    if (pane === "secondary") {
-      openSecondaryTab(secondaryPaneTab(workspaceForSurface(applicationCatalogSurface), applicationCatalogSurface.id, ""));
-    } else selectDestination(clientDestination(applicationCatalogSurface.id));
-  }
+    if (pane === "primary") {
+      setApplicationCatalogFocus({ scope: applicationCatalogScope, pane, target });
+      if (activeSurfaceId === applicationCatalogSurface.id) setActivePane("primary");
+      else selectDestination(clientDestination(applicationCatalogSurface.id));
+      return;
+    }
+    const tab = secondaryPaneTab(workspaceForSurface(applicationCatalogSurface), applicationCatalogSurface.id, "");
+    setApplicationCatalogFocus({ scope: applicationCatalogScope, pane, target, tab });
+    openSecondaryTab(tab);
+  }, [activeSurfaceId, applicationCatalogScope, applicationCatalogSurface, openSecondaryTab, selectDestination, setActivePane]);
 
-  function returnFromApplicationCatalog(navigation: ApplicationCatalogNavigation) {
-    const { origin } = navigation;
-    const surface = visibleSurfaces.find((candidate) => candidate.id === origin.surfaceId);
-    if (!surface) {
-      appToast.warning("The composer you came from is unavailable.");
-      return;
-    }
-    const workspace = origin.pane === "secondary" ? secondaryChatWorkspace : chatWorkspace;
-    if (origin.surfaceId === "chat" && origin.runId && workspace.runsPhase === "ready"
-      && !workspace.runs.some((run) => run.runId === origin.runId)) {
-      appToast.warning("The task you came from is no longer available.");
-      return;
-    }
-    setApplicationCatalogNavigation(null);
-    if (origin.pane === "secondary") {
-      openSecondaryTab(secondaryPaneTab(workspaceForSurface(surface), surface.id, origin.runId));
-    } else {
-      if (origin.surfaceId === "chat") chatWorkspace.selectRun(origin.runId);
-      selectDestination(clientDestination(origin.surfaceId, origin.runId));
-      setSecondaryPaneFocused(false);
-      setActivePane("primary");
-    }
+  function openApplicationCatalog(applicationId?: string) {
+    if (!applicationCatalogSurface) return;
+    closeSystemOverlays();
+    const pane = !primaryPaneBlocked && activeSurface?.id === applicationCatalogSurface.id ? "primary" : "secondary";
+    openApplicationCatalogTarget(pane, applicationId === undefined ? { view: "manage" } : { applicationId });
   }
 
   function applicationsNavigationForSurface(
     pane: "primary" | "secondary",
     surface: ClientSurfaceDescriptor,
-    runId: string,
+    active = true,
   ): SurfaceHostProps["applicationsNavigation"] {
     if (surface.rendererKind === "builtin.applications") {
-      const navigation = activeApplicationCatalogNavigation?.pane === pane ? activeApplicationCatalogNavigation : null;
-      const secondary = pane === "secondary" || homeIsDesktop;
-      const workspace = secondary ? secondaryChatWorkspace : chatWorkspace;
+      const request = active && applicationCatalogFocus?.pane === pane && applicationCatalogFocus.scope === applicationCatalogScope
+        && (applicationCatalogFocus.pane === "primary" || applicationCatalogFocus.tab === secondaryApplicationTab) ? applicationCatalogFocus : null;
       return {
-        focusApplication: navigation?.focus,
-        onReturnToTask: navigation ? () => returnFromApplicationCatalog(navigation) : undefined,
-        taskTargets: workspace.applicationTaskTargets,
+        active,
+        focusApplication: request?.target,
+        onCatalogFocusApplied: request ? () => setApplicationCatalogFocus((current) => current === request ? null : current) : undefined,
+        taskTargets: secondaryChatWorkspace.applicationTaskTargets,
         onUseApplication: (applicationId, agentId) => {
           if (!visibleSurfaces.some((candidate) => candidate.id === "chat")) {
             appToast.warning("Tasks are unavailable.");
             return;
           }
-          const showDraft = () => {
-            if (secondary) openSecondaryChatTab("");
-            else {
-              chatWorkspace.selectRun("");
-              selectSurface("chat", "");
-            }
-          };
-          if (!workspace.openApplicationDraft(applicationId, agentId, showDraft)) return;
-          setProjectFilterEeId("");
+          const showDraft = () => openSecondaryChatTab("");
+          if (!secondaryChatWorkspace.openApplicationDraft(applicationId, agentId, showDraft)) return;
+          newTaskArgumentsRef.current = "prepared";
           showDraft();
         },
       };
     }
     if (applicationCatalogSurface && (surface.rendererKind === "builtin.chat" || surface.rendererKind === "builtin.voice")) {
-      const origin: ApplicationCatalogOrigin = surface.rendererKind === "builtin.voice"
-        ? { pane, surfaceId: "voice", runId: "" }
-        : { pane, surfaceId: "chat", runId };
-      return { onManageApplications: (applicationId) => openApplicationCatalog(origin, applicationId) };
+      return { onManageApplications: openApplicationCatalog };
     }
     return undefined;
   }
 
-  const openNavigationSection = useCallback((section: ClientNavigationSection) => {
+  const openNavigationSection = useCallback((section: ClientNavigationSection, application?: ApplicationCatalogTarget) => {
     if (section === "inbox") {
       setSettingsOpen(false);
       setInboxOpen((open) => !open);
@@ -1438,6 +1406,12 @@ export function OperatorShell({
     }
     setSettingsOpen(false);
     setInboxOpen(false);
+    if (section === "applications") {
+      if (homeIsDesktop) recordClientExperimentSignal(accessProfile, "home_desktop");
+      const pane = homeIsDesktop || (primaryPaneBlocked && activeSurfaceId === applicationCatalogSurface?.id) ? "secondary" : "primary";
+      openApplicationCatalogTarget(pane, application ?? { view: "browse" });
+      return;
+    }
     if (section === "home") {
       openVoice();
       setHomeViewMode("voice");
@@ -1475,7 +1449,7 @@ export function OperatorShell({
       return surface && navigationSectionForSurface(surface) === "dashboard";
     }) : undefined;
     selectSurface(previous?.surfaceId || destination.surfaceId);
-  }, [chatWorkspace, homeIsDesktop, openChat, openVoice, secondaryChatWorkspace.activeRunId, selectSurface, setSettingsOpen, surfaceNavigation.entries, taskChatRuns, visibleSurfaces]);
+  }, [accessProfile, activeSurfaceId, applicationCatalogSurface?.id, chatWorkspace, homeIsDesktop, openApplicationCatalogTarget, openChat, openVoice, primaryPaneBlocked, secondaryChatWorkspace.activeRunId, selectSurface, setSettingsOpen, surfaceNavigation.entries, taskChatRuns, visibleSurfaces]);
 
   const openPrimarySurface = useCallback((surface: ClientSurfaceDescriptor, exactTarget = false) => {
     if (surface.id === "inbox") {
@@ -2680,44 +2654,48 @@ export function OperatorShell({
   const secondaryBrowserRunId = secondarySurfaceId === "voice" ? homeRunId
     : secondarySurfaceId === "chat" && secondaryRunIdentityReady ? secondaryChatWorkspace.activeRunId : "";
   const secondaryBrowserKey = JSON.stringify([accessProfile, runtimeHost.home, secondaryBrowserRunId]);
-  const secondarySurfaceContent = secondarySurface ? (
+  const secondaryApplicationActive = secondaryPaneOpen && secondaryApplicationTab !== undefined
+    && secondaryApplicationTab.id === activeSecondaryTabId;
+  const renderSecondarySurface = (surface: ClientSurfaceDescriptor, active = true) => (
     <SurfaceHost
-    commandsActive={secondaryCommandsActive}
-    key={secondarySurface.id}
-    accessProfile={accessProfile}
-    surface={secondarySurface}
-    inbox={{ activity: markActivity, selected: activitySelection, selectedGroup: activitySelectionGroup, onSelect: selectInboxItem, onOpen: openActivityMark }}
-    topology={topology}
-    query={secondaryQuery}
-    focusedMovement={secondaryMovementSelection}
-    onClearMovement={() => setSecondaryMovementSelection(null)}
-    onQueryChange={(value) => { setSecondaryMovementSelection(null); setSecondaryQuery(value); }}
-    searchPlaceholder={secondarySurface.chrome.searchPlaceholder ?? "Search surface..."}
-    searchFocusTick={secondarySearchFocusTick}
-    dashboardScope={secondaryDashboardScope}
-    dashboardTopologyMode={secondaryDashboardScope === "World" ? secondaryDashboardWorldTopologyMode : secondaryDashboardTopologyMode}
-    dashboardFilters={secondaryDashboardFilters}
-    selected={effectiveSecondarySelection}
-    chatWorkspace={workspaceWithTaskDraftActions(secondarySurface?.rendererKind === "builtin.voice" ? homeChatWorkspace : secondaryChatWorkspace)}
-    applicationsNavigation={applicationsNavigationForSurface("secondary", secondarySurface, secondaryChatWorkspace.activeRunId)}
-    homeRunId={homeRunId}
-    voiceSession={voiceSession}
-    homeViewMode={secondaryHomeViewMode}
-    onHomeViewModeChange={setSecondaryHomeViewMode}
-    paneRole="secondary"
-    paneTabStripVisible={secondaryPaneTabStripVisible}
-    inspectorOpen={secondaryInspectorOpen}
-    onSelect={handleSecondarySelect}
-    onCloseInspector={() => setSecondaryInspectorOpen(false)}
-    onOpenFiles={(target) => openFilesTab(target, secondaryWorkspaceKey)}
-    voiceSurfaces={surfaceRegistry.voiceSurfaces}
-    installedVoiceWidgetIds={installedHomeWidgetIds}
-    installedVoiceWidgetsReady={surfaceRegistry.extensions.hydrated}
-    builtinVoiceWidgetSources={surfaceRegistry.extensions.builtinWidgetSources}
-    workerEnvironmentSurfaces={surfaceRegistry.workerEnvironmentSurfaces}
-    onOpenRun={openSecondarySurfaceRun}
-          />
-  ) : null;
+      commandsActive={active && secondaryCommandsActive}
+      key={surface.id}
+      accessProfile={accessProfile}
+      surface={surface}
+      inbox={{ activity: markActivity, selected: activitySelection, selectedGroup: activitySelectionGroup, onSelect: selectInboxItem, onOpen: openActivityMark }}
+      topology={topology}
+      query={secondaryQuery}
+      focusedMovement={secondaryMovementSelection}
+      onClearMovement={() => setSecondaryMovementSelection(null)}
+      onQueryChange={(value) => { setSecondaryMovementSelection(null); setSecondaryQuery(value); }}
+      searchPlaceholder={surface.chrome.searchPlaceholder ?? "Search surface..."}
+      searchFocusTick={active ? secondarySearchFocusTick : 0}
+      dashboardScope={secondaryDashboardScope}
+      dashboardTopologyMode={secondaryDashboardScope === "World" ? secondaryDashboardWorldTopologyMode : secondaryDashboardTopologyMode}
+      dashboardFilters={secondaryDashboardFilters}
+      selected={effectiveSecondarySelection}
+      chatWorkspace={workspaceWithTaskDraftActions(surface.rendererKind === "builtin.voice" ? homeChatWorkspace : secondaryChatWorkspace)}
+      applicationsNavigation={applicationsNavigationForSurface("secondary", surface, active)}
+      homeRunId={homeRunId}
+      voiceSession={voiceSession}
+      homeViewMode={secondaryHomeViewMode}
+      onHomeViewModeChange={setSecondaryHomeViewMode}
+      paneRole="secondary"
+      paneTabStripVisible={secondaryPaneTabStripVisible}
+      inspectorOpen={secondaryInspectorOpen}
+      onSelect={handleSecondarySelect}
+      onCloseInspector={() => setSecondaryInspectorOpen(false)}
+      onOpenFiles={(target) => openFilesTab(target, secondaryWorkspaceKey)}
+      voiceSurfaces={surfaceRegistry.voiceSurfaces}
+      installedVoiceWidgetIds={installedHomeWidgetIds}
+      installedVoiceWidgetsReady={surfaceRegistry.extensions.hydrated}
+      builtinVoiceWidgetSources={surfaceRegistry.extensions.builtinWidgetSources}
+      workerEnvironmentSurfaces={surfaceRegistry.workerEnvironmentSurfaces}
+      onOpenRun={openSecondarySurfaceRun}
+    />
+  );
+  const secondarySurfaceContent = secondarySurface && secondarySurface.rendererKind !== "builtin.applications"
+    ? renderSecondarySurface(secondarySurface) : null;
   const secondaryPane = secondarySurface || secondaryPaneOpen ? (
     <WorkspaceSurfacePane
       activeTabId={activeSecondaryTabId}
@@ -2777,10 +2755,15 @@ export function OperatorShell({
         surfaces={surfaceRegistry.workerEnvironmentSurfaces}
         tabs={secondaryTabs}
       />
+      {applicationCatalogSurface && secondaryApplicationTab ? (
+        <div className="h-full min-h-0" hidden={!secondaryApplicationActive} inert={!secondaryApplicationActive || undefined} key={paneStateKey}>
+          <SurfacePage>{renderSecondarySurface(applicationCatalogSurface, secondaryApplicationActive)}</SurfacePage>
+        </div>
+      ) : null}
       <Suspense fallback={<SurfaceLoadingState label={`Loading ${activeSecondaryPanePresentation?.title || "tab"}…`} />}>
       {activeSecondaryTab?.target.kind === "client_browser" || activeSecondaryTab?.target.kind === "terminal" || activeSecondaryTab?.target.kind === "files" || activeSecondaryTab?.target.kind === "worker_environment" ? null : activeSecondaryTab?.target.kind === "task_sources" ? (
         <TaskSourcesPaneTab onOpenFiles={(target) => openFilesTab(target, secondaryWorkspaceKey)} sources={activeTaskSources} />
-      ) : !secondarySurface ? null : secondarySurface.rendererKind === "builtin.chat" && !secondaryRunIdentityReady ? (
+      ) : !secondarySurface || secondarySurface.rendererKind === "builtin.applications" ? null : secondarySurface.rendererKind === "builtin.chat" && !secondaryRunIdentityReady ? (
         <SurfaceLoadingState label="Opening task…" />
       ) : (
         <SurfacePage>
@@ -2974,7 +2957,7 @@ export function OperatorShell({
             dashboardFilters={dashboardFilters}
             selected={effectiveSelection}
             chatWorkspace={workspaceWithTaskDraftActions(activeSurface.rendererKind === "builtin.voice" ? homeChatWorkspace : chatWorkspace)}
-            applicationsNavigation={applicationsNavigationForSurface("primary", activeSurface, primarySurfaceTarget.runId)}
+            applicationsNavigation={applicationsNavigationForSurface("primary", activeSurface)}
             homeRunId={homeRunId}
             voiceSession={voiceSession}
             homeViewMode={homeViewMode}
@@ -2989,7 +2972,7 @@ export function OperatorShell({
             installedVoiceWidgetsReady={surfaceRegistry.extensions.hydrated}
             builtinVoiceWidgetSources={surfaceRegistry.extensions.builtinWidgetSources}
             workerEnvironmentSurfaces={surfaceRegistry.workerEnvironmentSurfaces}
-            onOpenRun={openSurfaceRun}
+            onOpenRun={activeSurface.rendererKind === "builtin.applications" ? openSecondarySurfaceRun : openSurfaceRun}
           />}
         </SurfaceRenderBoundary>
       </AppShell>

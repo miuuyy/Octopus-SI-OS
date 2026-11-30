@@ -431,9 +431,9 @@ connectors, plugins and context artifacts. Browse groups applications that
 declare incoming task events under **Channels**. Installation makes the
 interface files available for setup. The client shows the connected account,
 Project availability and the tasks whose active input bindings admit the
-declared events. **Use in new task** opens an unsent draft for an eligible
-Agent. A plugin is a
-service the model calls through its interface, such as an MCP server, together
+declared events. A task can open Applications alongside its composer.
+**Use in new task** opens an unsent draft for an eligible Agent in a task tab.
+A plugin is a service the model calls through its interface, such as an MCP server, together
 with the context artifact that teaches the model its contract. An application
 pack groups packages for setup without a new runtime identity.
 

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, typ
 import "../icon-glyphs/navigation";
 import "../icon-glyphs/shell";
 import type { ChatExecutionContext, ChatRun } from "../../chatRuns";
+import type { ApplicationCatalogTarget } from "../ApplicationsView";
 import { OcMenuItem, OcMenuSeparator } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { subscribeClientCommands } from "../../clientActions";
@@ -43,7 +44,7 @@ export function NavigationMenuBar({
   runs: readonly ChatRun[];
   surfaces: readonly ClientSurfaceDescriptor[];
   pinnedViewIds: readonly string[];
-  onNavigate: (section: ClientNavigationSection) => void;
+  onNavigate: (section: ClientNavigationSection, application?: ApplicationCatalogTarget) => void;
   onPinnedViewIdsChange: (surfaceIds: string[]) => void;
   onSelectSurface: (surfaceId: string) => void;
   onTasksOpenChange: (open: boolean) => void;
@@ -72,8 +73,8 @@ export function NavigationMenuBar({
     applications: <CatalogMenu
       browseLabel="Browse applications"
       items={applications}
-      onBrowse={() => onNavigate("applications")}
-      onOpen={(id) => { requestCatalogFocus("application", id); onNavigate("applications"); }}
+      onBrowse={() => onNavigate("applications", { view: "browse" })}
+      onOpen={(applicationId) => onNavigate("applications", { applicationId })}
     />,
     drivers: <CatalogMenu
       browseLabel="Browse drivers"

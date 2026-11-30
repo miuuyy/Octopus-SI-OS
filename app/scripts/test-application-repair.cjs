@@ -202,10 +202,11 @@ test("Test profile keeps a channel route visible when project availability is sw
   w.octopusTransport = new Proxy({ projectionRead: (request) => store.read(request),
     applicationConnectionProbe: (request) => store.applicationConnectionProbe(request),
   }, { get: (target, name) => target[name] ?? (typeof name === "string" && name.startsWith("on") ? () => () => {} : () => new Promise(() => {})) });
-  root.render(React.createElement(ApplicationsView, { key: "lab-route", accessProfile: "lab", searchFocusTick: 0,
-    focusApplication: { applicationId: channel.id }, runs: chats.map((chat) => ({ runId: chat.run_id, title: chat.title,
+  const renderCatalog = (focusApplication) => root.render(React.createElement(ApplicationsView, { key: "lab-route", accessProfile: "lab", searchFocusTick: 0,
+    focusApplication, runs: chats.map((chat) => ({ runId: chat.run_id, title: chat.title,
       clientSurfaceRole: chat.client_surface_role, eeId: chat.ee_id, archived: chat.archived })),
   }));
+  renderCatalog({ applicationId: channel.id });
   const row = () => [...container.querySelectorAll('[aria-label="Incoming task routes"] li')].find((entry) => entry.textContent.includes(task.title));
   await until(row, () => "the Test fixture presents its Slack route");
   assert.match(row().textContent, /Route configured/);
@@ -215,4 +216,6 @@ test("Test profile keeps a channel route visible when project availability is sw
   assert.equal(availability().getAttribute("aria-checked"), "false");
   availability().click();
   await until(() => row()?.textContent.includes("Route configured"), () => "restoring project availability restores the route status");
+  renderCatalog({ view: "browse" });
+  await until(() => !row() && container.querySelector("h1")?.textContent === "Applications", () => "Browse applications should show the catalog");
 });

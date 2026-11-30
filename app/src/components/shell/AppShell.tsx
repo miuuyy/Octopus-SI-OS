@@ -23,6 +23,7 @@ import { WorkspacePaneHeaderActionsProvider } from "./WorkspacePaneHeaderActions
 import { SurfacePage } from "./SurfacePage";
 import { TaskActionsController } from "../task/TaskActionsController";
 import { NAVIGATION_RAIL_WIDTH, clientNavigationDestinations, type ClientNavigationSection } from "../../shell/navigation";
+import type { ApplicationCatalogTarget } from "../ApplicationsView";
 import { DesktopTitleBar } from "./DesktopTitleBar";
 import { OverlaySidebarResizeProvider, PanelContent, PanelResizeHandle, useAnimatedPanelSize } from "./PanelResizeHandle";
 import { WorkspacePaneManager } from "./WorkspacePaneManager";
@@ -132,7 +133,7 @@ type Props = {
   titlebarSurfaceContext?: TitlebarSurfaceContext;
   titlebarSurfaceTitle?: string;
   surfaceErrors?: string[];
-  onNavigationChange: (section: ClientNavigationSection) => void;
+  onNavigationChange: (section: ClientNavigationSection, application?: ApplicationCatalogTarget) => void;
   onClientPaneDragOver: (event: DragEvent<HTMLDivElement>) => void;
   onClientPaneDrop: (event: DragEvent<HTMLDivElement>) => void;
   onSurfaceChange: (surfaceId: string) => void;

@@ -1,4 +1,3 @@
-import { useCatalogFocus } from "../shell/catalogFocus";
 import "./icon-glyphs/chat";
 import "./catalog/application-artwork.css";
 import {
@@ -38,7 +37,7 @@ import {
   readCurrentClientSetup,
   readProjection,
 } from "../projectionClient";
-import { useProjectionStructureGeneration } from "../projectionLive";
+import { useProjectionGeneration } from "../projectionLive";
 import {
   OcAnimatedActionSlot,
   OcButton,
@@ -161,6 +160,7 @@ type ApplicationPackLifecycleOperation = Omit<ApplicationLifecycleOperation, "op
 };
 
 type ApplicationCatalogView = "browse" | "manage";
+export type ApplicationCatalogTarget = { view: ApplicationCatalogView } | { applicationId: string };
 type ApplicationCatalogCategory = ApplicationCategory | "channel";
 
 const CATEGORY_ORDER: ApplicationCatalogCategory[] = ["channel", "plugin", "provider", "connector", "artifact"];
@@ -179,24 +179,26 @@ const CATEGORY_COPY: Record<ApplicationCatalogCategory, { title: string }> = {
 
 export function ApplicationsView({
   accessProfile,
+  active = true,
   focusApplication,
+  onCatalogFocusApplied,
   onOpenRun,
-  onReturnToTask,
   onUseApplication,
   runs = [],
   searchFocusTick,
   taskTargets,
 }: {
   accessProfile: OctopusClientAccessProfile;
-  focusApplication?: { applicationId?: string };
+  active?: boolean;
+  focusApplication?: ApplicationCatalogTarget;
+  onCatalogFocusApplied?: () => void;
   onOpenRun?: (runId: string, role: "home" | "task") => void;
-  onReturnToTask?: () => void;
   onUseApplication?: (applicationId: string, agentId: string) => void;
   runs?: readonly ApplicationTaskRun[];
   searchFocusTick: number;
   taskTargets?: (applicationId: string) => ApplicationTaskTargets;
 }) {
-  const generation = useProjectionStructureGeneration();
+  const generation = useProjectionGeneration(false, active);
   const reducedMotion = useReducedMotion();
   const extensionRegistry = useClientExtensions(accessProfile);
   const extensionIncidents = useSyncExternalStore(
@@ -204,6 +206,7 @@ export function ApplicationsView({
     clientExtensionIncidentSnapshot,
   );
   const browseSearchRef = useRef<HTMLInputElement>(null);
+  const browseManageButtonRef = useRef<HTMLButtonElement>(null);
   const manageSearchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollOffsetRef = useRef(0);
@@ -258,7 +261,7 @@ export function ApplicationsView({
   const [heldErrors, setHeldErrors] = useState({ application: "", pack: "" });
   const shownError = operationActive ? heldErrors.application : error;
   const shownPackError = operationActive ? heldErrors.pack : packError;
-  useAppErrorToast(shownError || shownPackError || clientSetupError);
+  useAppErrorToast(active ? shownError || shownPackError || clientSetupError : "");
   const applicationsReadSequence = useRef(0);
   const applicationsReadLanded = useRef(0);
   const packsReadSequence = useRef(0);
@@ -267,6 +270,7 @@ export function ApplicationsView({
   const packsLoaded = packsLoadedProfile === accessProfile;
 
   useEffect(() => {
+    if (!active) return;
     if (!hasProjectionBridge()) {
       setLoadedProfile(accessProfile);
       return;
@@ -298,9 +302,10 @@ export function ApplicationsView({
         setLoadedProfile(accessProfile);
       });
     return () => { cancelled = true; };
-  }, [accessProfile, generation, reloadTick]);
+  }, [accessProfile, active, generation, reloadTick]);
 
   useEffect(() => {
+    if (!active) return;
     if (accessProfile !== "live" || !window.octopusTransport?.clientSetupReadCurrent) {
       setClientSetup(null);
       setClientSetupError("");
@@ -319,9 +324,10 @@ export function ApplicationsView({
         setClientSetupError("Application Pack setup status could not be verified.");
       });
     return () => { cancelled = true; };
-  }, [accessProfile, generation, reloadTick]);
+  }, [accessProfile, active, generation, reloadTick]);
 
   useEffect(() => {
+    if (!active) return;
     if (!hasProjectionBridge()) {
       setPacksLoadedProfile(accessProfile);
       return;
@@ -344,7 +350,7 @@ export function ApplicationsView({
         setPacksLoadedProfile(accessProfile);
       });
     return () => { cancelled = true; };
-  }, [accessProfile, generation, reloadTick]);
+  }, [accessProfile, active, generation, reloadTick]);
 
   useEffect(() => onApplicationLifecycleProgress((progress) => {
     const applicationId = applications.find((application) => application.package_id === progress.packageId)?.id
@@ -396,15 +402,15 @@ export function ApplicationsView({
   }, [applicationPacks, browseQuery]);
   const selected = applications.find((application) => application.id === selectedId) ?? null;
   const selectedPack = applicationPacks.find((pack) => pack.id === selectedPackId) ?? null;
-  const connectApplication = connectTarget ? applications.find((application) => application.id === connectTarget.applicationId) ?? null : null;
-  const removeApplication = applications.find((application) => application.id === removeId) ?? null;
+  const connectApplication = active && connectTarget ? applications.find((application) => application.id === connectTarget.applicationId) ?? null : null;
+  const removeApplication = active ? applications.find((application) => application.id === removeId) ?? null : null;
   const installReview = applications.find((application) => application.id === installReviewId && !application.installed) ?? null;
   const connectionSummaries = useMemo(() => new Map(applications.map((application) => [
     application.id,
     applicationConnectionSummary(application, connectionProbes[application.id]),
   ])), [applications, connectionProbes]);
   const summaryOf = (application: ApplicationRecord) => connectionSummaries.get(application.id) ?? applicationConnectionSummary(application, undefined);
-  const probeKey = loaded
+  const probeKey = active && loaded
     ? applications
         .filter((application) => application.installed && (application.connection_interfaces?.length ?? 0) > 0)
         .map((application) => `${application.id}:${(application.connection_interfaces ?? []).join(",")}:${application.installed_digest}`)
@@ -562,7 +568,8 @@ export function ApplicationsView({
 
   function openApplication(id: string, returnView: ApplicationCatalogView = catalogView) {
     scrollOffsetRef.current = scrollRef.current?.scrollTop ?? 0;
-    detailOriginRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const origin = document.activeElement;
+    detailOriginRef.current = origin instanceof HTMLElement && scrollRef.current?.contains(origin) ? origin : null;
     setDetailReturnView(returnView);
     setSelectedPackId("");
     setSelectedId(id);
@@ -570,22 +577,25 @@ export function ApplicationsView({
     if (application?.installed && connectionProbes[id] && !connectionProbes[id].checking) refreshConnection(application);
   }
 
-  useCatalogFocus("application", loadedProfile === accessProfile, (id) => openApplication(id, "manage"));
-
   useEffect(() => {
-    if (!loaded || !focusApplication || lastFocusRequest.current === focusApplication) return;
+    if (!active || !loaded || !focusApplication || lastFocusRequest.current === focusApplication) return;
     lastFocusRequest.current = focusApplication;
-    const application = applications.find((entry) => entry.id === focusApplication.applicationId);
-    setCatalogView("manage");
-    if (application) {
-      setManageCategory(catalogApplicationCategory(application));
-      openApplication(application.id, "manage");
+    if ("applicationId" in focusApplication) {
+      const application = applications.find((entry) => entry.id === focusApplication.applicationId);
+      setCatalogView("manage");
+      if (application) setManageCategory(catalogApplicationCategory(application));
+      openApplication(focusApplication.applicationId, "manage");
     } else {
       setSelectedId("");
       setSelectedPackId("");
-      openManage();
+      if (focusApplication.view === "manage") openManage();
+      else {
+        setHighlightedId("");
+        setCatalogView("browse");
+      }
     }
-  }, [applications, focusApplication, loaded]);
+    onCatalogFocusApplied?.();
+  }, [active, applications, focusApplication, loaded, onCatalogFocusApplied]);
 
   function openApplicationPack(id: string) {
     scrollOffsetRef.current = scrollRef.current?.scrollTop ?? 0;
@@ -637,7 +647,7 @@ export function ApplicationsView({
   function closeManage() {
     setHighlightedId("");
     setCatalogView("browse");
-    window.requestAnimationFrame(() => document.getElementById("applications-browse-manage")?.focus());
+    window.requestAnimationFrame(() => browseManageButtonRef.current?.focus());
   }
 
   async function saveConfiguration(application: ApplicationRecord, interfaceId: string, updates: Record<string, string>, clears: string[]) {
@@ -911,7 +921,7 @@ export function ApplicationsView({
   }
 
   if (!hasProjectionBridge()) return <SurfaceState title="Applications are unavailable" detail="Start Octopus to manage installed applications." />;
-  const detailOpen = Boolean(selected || selectedPack);
+  const detailOpen = Boolean(selectedId || selectedPack);
   return (
     <>
       <div className="relative h-full min-h-0">
@@ -926,12 +936,11 @@ export function ApplicationsView({
                 ) : (
                   <CatalogToolbarBreadcrumb current="Applications" />
                 )}
-                <div className="no-drag flex min-w-0 items-center justify-end gap-2">
-                  {onReturnToTask ? <OcButton leadingIcon="navigateBack" onClick={onReturnToTask} size="sm" variant="ghost">Back to chat</OcButton> : null}
-                  {catalogView === "browse" ? (
-                    <OcIconButton glyph="settings" id="applications-browse-manage" label="Manage applications" onClick={openManage} size="sm" variant="ghost" />
-                  ) : null}
-                </div>
+                {catalogView === "browse" ? (
+                  <div className="no-drag flex min-w-0 items-center justify-end gap-2">
+                    <OcIconButton buttonRef={browseManageButtonRef} glyph="settings" label="Manage applications" onClick={openManage} size="sm" variant="ghost" />
+                  </div>
+                ) : null}
               </header>
               <div className="plugins-surface-scroll relative h-full min-h-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]" ref={scrollRef}>
                 <div className="flex min-h-full w-full flex-col">
@@ -1071,7 +1080,7 @@ export function ApplicationsView({
           </div>
         </div>
         <div aria-hidden={!detailOpen || undefined} className={cx("h-full min-h-0", !detailOpen && "pointer-events-none invisible absolute inset-0")}>
-          <div className="h-full min-h-0" key={selectedPack ? `application-pack-detail:${selectedPack.id}` : selected ? `application-detail:${selected.id}` : "application-detail-empty"}>
+          <div className="h-full min-h-0" key={selectedPack ? `application-pack-detail:${selectedPack.id}` : `application-detail:${selectedId}`}>
             {selectedPack ? (
               <ApplicationPackDetail
                 accessProfile={accessProfile}
@@ -1104,7 +1113,6 @@ export function ApplicationsView({
                 onInstall={() => void installOrRepairApplication(selected)}
                 onOpenRun={onOpenRun}
                 onRemove={() => setRemoveId(selected.id)}
-                onReturnToTask={onReturnToTask}
                 onSaveConfiguration={(interfaceId, updates, clears) => void saveConfiguration(selected, interfaceId, updates, clears)}
                 onUseApplication={onUseApplication}
                 projects={projects}
@@ -1113,6 +1121,18 @@ export function ApplicationsView({
                 setupStatus={applicationSetupStatus(selected, setupStatusByInterface)}
                 taskTargets={taskTargets?.(selected.id)}
               />
+            ) : selectedId ? (
+              <section className="flex h-full min-h-0 flex-col text-base select-none">
+                <header className="surface-titlebar-spacer draggable flex h-toolbar shrink-0 items-center gap-2 px-panel">
+                  <CatalogToolbarBreadcrumb ancestors={[{ id: "applications", label: "Applications", onClick: closeApplication }]} current={selectedId} />
+                </header>
+                <div className="min-h-0 flex-1" role="status">
+                  <SurfaceState
+                    title="Application unavailable"
+                    detail={shownError ? `The catalog could not verify '${selectedId}'.` : `No application with ID '${selectedId}' is in this catalog.`}
+                  />
+                </div>
+              </section>
             ) : <div className="h-full min-h-0" />}
           </div>
         </div>
@@ -1140,7 +1160,7 @@ export function ApplicationsView({
           setInstallReviewId("");
           if (application) void installApplication(application);
         }}
-        review={installReview ? {
+        review={active && installReview ? {
           developer: installReview.developer,
           logo: <ApplicationLogo application={installReview} className="size-14 overflow-hidden rounded-xl border border-default shadow-sm" logoSize={26} />,
           name: installReview.name,
@@ -1653,7 +1673,6 @@ function ApplicationDetail({
   onInstall,
   onOpenRun,
   onRemove,
-  onReturnToTask,
   onSaveConfiguration,
   onUseApplication,
   projects,
@@ -1674,7 +1693,6 @@ function ApplicationDetail({
   onInstall: () => void;
   onOpenRun?: (runId: string, role: "home" | "task") => void;
   onRemove: () => void;
-  onReturnToTask?: () => void;
   onSaveConfiguration: (interfaceId: string, updates: Record<string, string>, clears: string[]) => void;
   onUseApplication?: (applicationId: string, agentId: string) => void;
   projects: ApplicationProject[];
@@ -1707,7 +1725,6 @@ function ApplicationDetail({
     <section className="flex h-full min-h-0 flex-col text-base select-none">
       <header className="surface-titlebar-spacer draggable flex h-toolbar shrink-0 items-center justify-between gap-2 px-panel">
         <CatalogToolbarBreadcrumb ancestors={[{ id: "applications", label: "Applications", onClick: onBack }]} current={application.name} />
-        {onReturnToTask ? <OcButton className="no-drag" leadingIcon="navigateBack" onClick={onReturnToTask} size="sm" variant="ghost">Back to chat</OcButton> : null}
       </header>
       <div className="plugins-surface-scroll vertical-scroll-fade-mask relative min-h-0 w-full flex-1 overflow-x-hidden overflow-y-auto [--edge-fade-distance:1rem] [scrollbar-gutter:stable]">
         <div className="mx-auto flex min-h-full w-full max-w-[var(--thread-content-max-width)] flex-col px-toolbar pt-panel pb-panel">
