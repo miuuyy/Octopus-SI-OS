@@ -151,10 +151,15 @@ mod tests {
             return;
         }
         let root = tempfile::tempdir().unwrap();
+        let test = concat!(
+            module_path!(),
+            "::observes_immutable_publication_under_seatbelt"
+        );
+        let (_, test) = test.split_once("::").unwrap();
         let output = std::process::Command::new("/usr/bin/sandbox-exec")
             .args(["-p", "(version 1) (allow default) (deny mach-lookup)"])
             .arg(std::env::current_exe().unwrap())
-            .args(["--exact", "owner_handoff::readiness_watch_macos::tests::observes_immutable_publication_under_seatbelt"])
+            .args(["--exact", test])
             .env(ROOT, root.path())
             .output()
             .unwrap();

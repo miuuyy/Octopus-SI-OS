@@ -516,4 +516,4 @@ jobs:
 
       - name: Tool receipt and Code Mode continuation contracts
         run: |
-          cargo nextest run --locked -p octopus-process-session-tool-runtime -p octopus-code-mode-room -p octopus-code-mode-tool-runtime --lib
+          cargo nextest run --locked -p octopus-process-session-tool-runtime -p octopus-code-mode-room -p octopus-code-mode-tool-runtime --lib --bin octopus-code-mode-tool-door-life
