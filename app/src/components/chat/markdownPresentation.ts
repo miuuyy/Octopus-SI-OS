@@ -21,12 +21,16 @@ export function prepareStreamingMarkdown(source: string): string {
         resolveAll(events, context) {
           const resolved = attention.resolveAll!(events, context);
           let depth = 0;
+          let escapedAsteriskEnd = -1;
           for (const [direction, token] of resolved) {
             if (token.type === "strong" || token.type === "emphasis") {
               depth += direction === "enter" ? 1 : -1;
             }
+            if (direction === "exit" && token.type === "characterEscape" && source[token.end.offset - 1] === "*") {
+              escapedAsteriskEnd = token.end.offset;
+            }
             if (direction === "enter" && depth === 0 && token.type === "data"
-              && token._open && !token._close && source[token.start.offset] === "*") {
+              && token._open && !token._close && source[token.start.offset] === "*" && token.start.offset !== escapedAsteriskEnd) {
               openers.set(token.start.offset, { ...token, start: { ...token.start }, end: { ...token.end } });
             }
           }

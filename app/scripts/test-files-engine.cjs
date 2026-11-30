@@ -481,20 +481,25 @@ test("Files alias isolates package resolution, highlighters and unchanged theme 
   navigator: { userAgent: "Files isolation", platform: "MacIntel", maxTouchPoints: 0 },
 }, async () => {
   const { createRequire } = require("node:module");
-  for (const [name, pierreVersion, shikiVersion] of [["@pierre/diffs", "1.2.12", "4.3.1"], ["@octopus/files-diffs", "1.5.2", "3.20.0"]]) {
+  const { dependencies: declared, overrides } = require(path.join(app, "package.json"));
+  const renderers = [
+    ["@pierre/diffs", declared["@pierre/diffs"], overrides[`@pierre/diffs@${declared["@pierre/diffs"]}`].shiki],
+    ["@octopus/files-diffs", declared["@octopus/files-diffs"].split("@").at(-1), overrides["@octopus/files-diffs"].shiki],
+  ];
+  for (const [name, pierreVersion, shikiVersion] of renderers) {
     const packagePath = path.join(app, "node_modules", name, "package.json");
     const consumer = createRequire(packagePath);
     assert.equal(JSON.parse(fs.readFileSync(packagePath)).version, pierreVersion);
     assert.equal(JSON.parse(fs.readFileSync(consumer.resolve("shiki/package.json"))).version, shikiVersion);
   }
-  assert.equal(JSON.parse(fs.readFileSync(path.join(app, "node_modules/@shikijs/themes/package.json"))).version, "4.3.1");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(app, "node_modules/@shikijs/themes/package.json"))).version, declared["@shikijs/themes"]);
   const regular = await import("@pierre/diffs"), files = await import("@octopus/files-diffs");
   const filename = path.join(app, "src/components/settings/octopusDiffThemes.ts");
   const dependencies = { "@pierre/diffs": regular };
   for (const kind of ["dark", "light"]) {
     for (const family of ["codex", "raycast"]) {
       const loader = path.join(app, `src/components/settings/code-themes/${kind}-${family}.ts`);
-      dependencies[`./code-themes/${kind}-${family}`] = await import(require("node:url").pathToFileURL(loader).href);
+      dependencies[`./code-themes/${kind}-${family}`] = require(loader);
     }
   }
   const themes = evaluate(fs.readFileSync(filename, "utf8"), filename, dependencies);

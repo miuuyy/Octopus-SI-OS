@@ -6,17 +6,17 @@
   "runtime_activation": "held",
   "native_compiled": false,
   "native_accepted": false,
-  "foundation_patch_sha256": "09c3d3b1b38b71b3af132acb64456a4e6a1a3cda2571940eec8c14170070ef2c",
+  "foundation_patch_sha256": "5138466de7e737dfc4a8e9b94aacabcdf4603386476fc0f9732a10e7e718bfb5",
   "production_patch_sha256": "6a410a8023470626446620eaf9420e0a833cf82cc6f693b8bc0f99ce4eeeccbd",
   "patch": {
-    "path": "patches/electron-45.2.1-owned-download-history.patch",
+    "path": "patches/electron-45.5.0-owned-download-history.patch",
     "sha256": "7d7892ab1c3cf15af42f0d33f8672ebc982507446dd6688257c012db684975b4"
   },
   "files": [
     {
       "path": "electron/BUILD.gn",
-      "before_sha256": "cba41e0a0766e9dced6c8be052bd5b3ffba3cbdc3b516dbbc69468143a4bc99a",
-      "after_sha256": "599e97c4a5696e56b16c0d363426a0a5efbc008301722cd010d8798aa2a909e4"
+      "before_sha256": "196f76bba91ceb882ac3814171b82c205d1d8a5945553e5d18129ed745e39443",
+      "after_sha256": "89efe691c71abdadf6368babc8051e8256bf7b083a5803b68039a9f5190da126"
     },
     {
       "path": "electron/lib/browser/api/session.ts",
@@ -105,12 +105,12 @@
   },
   "upstream": {
     "electron": {
-      "version": "45.2.1",
-      "commit": "f81ca3d4f09f57667238120adacb01239d5ecd89"
+      "version": "45.5.0",
+      "commit": "432a0b266147fa71bca3bbc1300746c9ace2340b"
     },
     "chromium": {
-      "version": "156.0.8078.75",
-      "commit": "861389936bf33ea77529ee5dcc0605e68f6bb620"
+      "version": "156.0.8078.109",
+      "commit": "f8ec2e9b4054b80e455132faba2ce1a3548be61b"
     },
     "proof_files": {
       "chromium/gin/per_isolate_data.h": "6c095f8579f05d6da1e3fcf5442649e4d3129a2e551b61356a97dfb7c9fa5b2d",

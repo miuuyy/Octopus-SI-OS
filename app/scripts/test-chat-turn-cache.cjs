@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { blake3 } = require('@noble/hashes/blake3');
+const { blake3 } = require('@noble/hashes/blake3.js');
 const { createProjectionContext } = require('../electron/projection.cjs');
 
 test('persisted task status is an exact incremental fold and rejects changed evidence', async (t) => {

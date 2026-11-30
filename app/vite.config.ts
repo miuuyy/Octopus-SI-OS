@@ -561,7 +561,7 @@ export default defineConfig({
     },
   }],
   worker: { format: "es" },
-  build: { rollupOptions: { input: { main: path.resolve(APP_DIR, "index.html"), support: path.resolve(APP_DIR, "support.html") } } },
+  build: { rolldownOptions: { input: { main: path.resolve(APP_DIR, "index.html"), support: path.resolve(APP_DIR, "support.html") } } },
   server: { host: "127.0.0.1", port: 5174, fs: { strict: true, allow: [APP_DIR] } },
   preview: { host: "127.0.0.1", port: 4174 },
 });

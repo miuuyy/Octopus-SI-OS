@@ -10,7 +10,7 @@ const { createBrowserEngineHost: createHost } = require('../electron-host.cjs');
 const { createRequire } = require('node:module');
 const path = require('node:path');
 const repo = path.resolve(__dirname, '../../../../../../../');
-const { blake3 } = createRequire(path.join(repo, 'app/package.json'))('@noble/hashes/blake3');
+const { blake3 } = createRequire(path.join(repo, 'app/package.json'))('@noble/hashes/blake3.js');
 const descriptorHash = bytes => Buffer.from(blake3(bytes)).toString('hex');
 const createBrowserEngineHost = options => createHost({ ...options, descriptorHash });
 const canonical = value => Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object' ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value);

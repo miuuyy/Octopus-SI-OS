@@ -710,6 +710,8 @@ function MermaidBlock({ reveal = NO_STREAMING_REVEAL, value }: { reveal?: Stream
         startOnLoad: false,
         securityLevel: "strict",
         suppressErrorRendering: true,
+        layout: "dagre",
+        look: "classic",
         theme: "base",
         themeVariables: {
           background: token("--color-token-bg-primary", theme === "dark" ? "#181818" : "#ffffff"),

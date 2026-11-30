@@ -309,7 +309,7 @@ function createNativeBrowserSurfaceAdapter({ getHost, getHome, requireHome, reso
 
 
 function createBrowserPresentationHost(options) {
-  const { blake3 } = require('@noble/hashes/blake3');
+  const { blake3 } = require('@noble/hashes/blake3.js');
   for (const name of ['homePath', 'requireAccess', 'readActivity', 'readArtifact', 'readToolDescriptor', 'currentRoom', 'currentTarget', 'getNativeHost', 'focusTarget']) {
     if (typeof options?.[name] !== 'function') throw new Error(`Browser preview requires ${name}`);
   }
@@ -440,7 +440,7 @@ function createBrowserPresentationHost(options) {
 
 
 function browserToolDescriptorPin(input) {
-  const { blake3 } = require('@noble/hashes/blake3');
+  const { blake3 } = require('@noble/hashes/blake3.js');
   const compare = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
   const canonical = value => Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object'
     ? `{${Object.keys(value).sort(compare).map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value);

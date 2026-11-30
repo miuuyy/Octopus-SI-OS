@@ -1013,7 +1013,7 @@ async function verifyConditionedPublicationRecovery(temporary) {
 async function verifyPreludeSnapshotSetup(temporary) {
   const home = path.join(await fs.realpath(temporary), "prelude-snapshot-setup"), registry = path.join(home, "registry");
   await createFixture(home, registry);
-  const { blake3 } = require("@noble/hashes/blake3");
+  const { blake3 } = require("@noble/hashes/blake3.js");
   const canonical = (value) => JSON.stringify(value, function (_key, entry) {
     return entry && !Array.isArray(entry) && typeof entry === "object"
       ? Object.fromEntries(Object.keys(entry).sort().map((key) => [key, entry[key]])) : entry;
@@ -1568,7 +1568,7 @@ async function verifyTaskArchive(temporary) {
     original.interface_state[intakeId].frontier_checkpoint_ids = [];
     original.interface_state[intakeId].writer_run = { run: writerId, initial_record: initialWriter, initial_record_format: "compact", role_artifact_bindings: [] };
     await writeRun(original);
-    const { blake3 } = require("@noble/hashes/blake3");
+    const { blake3 } = require("@noble/hashes/blake3.js");
     const canonical = (value) => JSON.stringify(value, function (_key, entry) {
       return entry && !Array.isArray(entry) && typeof entry === "object"
         ? Object.fromEntries(Object.keys(entry).sort().map((key) => [key, entry[key]])) : entry;
@@ -1761,7 +1761,7 @@ async function fixturePolicyProjection(octopusHomeRoot) {
 }
 
 async function materializeFixtureMovement(home, movement, payload = {}) {
-  const root = path.join(home, "ledger", "blobs"), blake3 = require("@noble/hashes/blake3").blake3;
+  const root = path.join(home, "ledger", "blobs"), blake3 = require("@noble/hashes/blake3.js").blake3;
   await fs.mkdir(root, { recursive: true });
   const payloadBytes = Buffer.isBuffer(payload) ? payload : Buffer.from(JSON.stringify(payload)), payloadHash = Buffer.from(blake3(payloadBytes)).toString("hex");
   const label = movement.invocation_metadata.checkpoint_admission.artifact_label;

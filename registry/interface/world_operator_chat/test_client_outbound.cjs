@@ -240,7 +240,7 @@ test("live compaction batch stays on the active turn", async (t) => {
   assert.equal(batch.artifacts[0].terminal, false);
   const readerPath = path.join(__dirname, "../../../app/electron/contentAddressedArtifact.cjs");
   const { readContentAddressedArtifactPayload: raw, readContentAddressedArtifactProjection: projected } = require(readerPath);
-  const blake3 = moduleApi.createRequire(readerPath)("@noble/hashes/blake3").blake3;
+  const blake3 = moduleApi.createRequire(readerPath)("@noble/hashes/blake3.js").blake3;
   const blobsRoot = path.join(ledgerRoot, "blobs"), ledger = path.join(ledgerRoot, "movements.jsonl");
   const base = JSON.parse((await fs.promises.readFile(ledger, "utf8")).trim());
   const decoded = new Map();

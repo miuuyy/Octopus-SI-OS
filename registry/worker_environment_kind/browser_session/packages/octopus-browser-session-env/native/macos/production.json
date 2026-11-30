@@ -5,9 +5,9 @@
   "source_only": true,
   "native_compiled": false,
   "native_accepted": false,
-  "foundation_patch_sha256": "09c3d3b1b38b71b3af132acb64456a4e6a1a3cda2571940eec8c14170070ef2c",
+  "foundation_patch_sha256": "5138466de7e737dfc4a8e9b94aacabcdf4603386476fc0f9732a10e7e718bfb5",
   "patch": {
-    "path": "patches/electron-45.2.1-owned-guest-production.patch",
+    "path": "patches/electron-45.5.0-owned-guest-production.patch",
     "sha256": "6a410a8023470626446620eaf9420e0a833cf82cc6f693b8bc0f99ce4eeeccbd"
   },
   "build_arguments": {
@@ -32,13 +32,13 @@
   "files": [
     {
       "path": "content/browser/web_contents/web_contents_impl.cc",
-      "before_sha256": "e551b400ae68665f06ce6f00807728763192866024be92e1507370d0db0a4199",
-      "after_sha256": "b549d440eed6f734b24d9ba15818289999053e5c9c853902f43cc9b1b3e6a83b"
+      "before_sha256": "debf4bbfb70d0339256b39bf5b4221f9055eda8077c42b91eaa05b323516246f",
+      "after_sha256": "3085dd5d557c8fa86372436d4da9586a08ad89cbe2695fbcc398bad7d7b750a1"
     },
     {
       "path": "content/browser/web_contents/web_contents_impl.h",
-      "before_sha256": "3e72392bb48eefc9433b931f038994ac46b5f979608e1f0bb58db8c729190240",
-      "after_sha256": "caad85bb2a08df1b814c9ce99241dc12464b44b88120161fae6e66f59d99d8ed"
+      "before_sha256": "787e83b1dc32665d821030f4db2290b243062dec33e17ebac3fc551ede5039d5",
+      "after_sha256": "f1226d26a437adc495bee2a408912171910db3c91c7d6109dcd141c4c21ce1e9"
     },
     {
       "path": "content/public/browser/content_browser_client.cc",
@@ -67,13 +67,13 @@
     },
     {
       "path": "electron/shell/browser/electron_browser_client.cc",
-      "before_sha256": "4ccc0bc71772483c19560b3b5fb486f70fea2e92a9a33a2c79c7211537e63480",
-      "after_sha256": "85677379adec3f5bcea510bc85b7acd986003cee7a99be824043510dcb21a14d"
+      "before_sha256": "a9583b2ab0ae0e3be5b3d16ebe368b221fbd882d49f46708489be1759c7972ab",
+      "after_sha256": "092484e6212db0a5cab362bfaab57991a9945d67f387570843d256c78ba32470"
     },
     {
       "path": "electron/shell/browser/electron_browser_client.h",
-      "before_sha256": "ac38b479e20df9805d9598f7a3e5d6c0735e82449ec3d696029886fea89098fe",
-      "after_sha256": "82056c9cb73a1ebb4eeefc44fe49405cd4adf52661e90ffb22ea69d681b7fdc1"
+      "before_sha256": "4d7b5aae5bd2a62637607cf29dd6a668f99d8dc6a4ee4dabb2c5b951e0d0978a",
+      "after_sha256": "3d24f0f31edb37d8e7695fed5aea5e6d719b54d153f44fb056a9d524f253f90b"
     },
     {
       "path": "electron/spec/api-owned-guest-spec.ts",
@@ -87,7 +87,7 @@
     "native_history": "Third required held source patch. Native SQLite/GUID reader and Session writer are consumed by the package observer in source. Native core/spec and current consumer tests remain unexecuted; existing bundles and Home are untouched.",
     "navigation_history": "Fourth required held source patch: optional explicit source collector, actual native commit/title evidence, isolated room Sessions, independent admitted reads. No native build/spec/activation performed."
   },
-  "canonical_release_patch_list_sha256": "a863f0ce4e5ae23d49957a0223c127dd1eb746d3e1705d38fbd9c43f77de1ca5",
+  "canonical_release_patch_list_sha256": "8a330652224677cd9ca96dbc73db219d9d755a6e79212ac63d637acb94adf4a9",
   "source_prepare": "verifySourceCheckout replays the pinned canonical Electron Chromium patch series plus foundation+production+download-history+navigation-history in private temporary Git indexes AND object stores, using actual base objects read-only as alternates. It compares tracked source composition without changing real indexes/objects. Full checkout dependency preparation/native compilation is still unperformed.",
   "recipe": {
     "module": "engine-artifact.cjs",
@@ -110,15 +110,15 @@
       "accept validates actual native spec result and separately owner-accepted physical input evidence, then publishes owned-engine.json",
       "package-macos.cjs requires OCTOPUS_OWNED_ELECTRON_RECEIPT; stock engine is not selected"
     ],
-    "native_spec_runner_sha256": "58dc0b4ee3bd9ae7545889dc69136473674b844c64a0d70bd778fbd2e3588301",
+    "native_spec_runner_sha256": "c30e7be8c37a626a3a4b54a3d1359aee363ea3617175fbbb96a565762c2375a6",
     "status": "source implemented; no full checkout composition/build/spec/acceptance performed"
   },
   "download_history": {
     "path": "download-history.json",
-    "sha256": "44ea5a7e5b7fedcf1bbdbe08d8ea5deac3b1c6fd4bf38dbeb679d9a162e75425"
+    "sha256": "8a04ef56ed5668b8aac1cbbc5cf83482ef4b828292cbf7169fc55bc3a6c6b004"
   },
   "navigation_history": {
     "path": "navigation-history.json",
-    "sha256": "4e5029e1011bfe94fede28a24279921a06c94f1e0372385d1b2a3c8f0e525040"
+    "sha256": "61519065f0550c22bf6189c1e8990db1833c5e1d841da287956818966786fd02"
   }
 }

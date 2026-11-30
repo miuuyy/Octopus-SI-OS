@@ -1,16 +1,18 @@
 diff --git a/electron/BUILD.gn b/electron/BUILD.gn
 --- a/electron/BUILD.gn
 +++ b/electron/BUILD.gn
-@@ -640,7 +640,11 @@ source_set("electron_lib") {
+@@ -737,8 +737,14 @@ source_set("electron_lib") {
  
    deps += [ "//electron/build/config:generate_mas_config" ]
  
--  sources = filenames.lib_sources
 +  deps += [ "//components/guest_contents/browser" ]
-+  sources = filenames.lib_sources + [
+   sources = filenames.lib_sources +
+             get_target_outputs(":electron_generate_preload_realm_bindings")
++  sources += [
 +    "shell/browser/api/owned_guest_presentation.cc",
 +    "shell/browser/api/owned_guest_presentation.h",
 +  ]
++
    if (is_win) {
      sources += filenames.lib_sources_win
    }

@@ -182,8 +182,8 @@ records to force a retry.
 - **`Packaging native PiP requires explicit OCTOPUS_NATIVE_NODE_HEADERS`**  - 
   run `node app/native/runtime.cjs headers` and set the variable to the
   directory it prints, as shown in [Getting started](docs/getting-started.md#build).
-  `Native headers must be exactly Node 24.22.1` means the variable points at
-  headers of another Node.
+  If the error starts with `Native headers must be exactly Node`, use the
+  headers for the version shown in the error.
 - **Native rebuild or SQLite check errors** - you are on Node 20 or 22. Use
   Node 24.
 - **Rust errors about the edition or a locked dependency** - update to current

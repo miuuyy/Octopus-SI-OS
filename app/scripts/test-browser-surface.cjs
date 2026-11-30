@@ -45,7 +45,7 @@ const rustBrowserToolEvidence = {
 };
 
 function browserToolFixture(sourceId) {
-  const { blake3 } = require("@noble/hashes/blake3");
+  const { blake3 } = require("@noble/hashes/blake3.js");
   const { browserToolDescriptorPin } = require("../electron/browserSurface.cjs");
   const evidence = rustBrowserToolEvidence.pairs.find(pair => pair.source_id === sourceId);
   assert.ok(evidence);
@@ -245,7 +245,7 @@ async function startupChecks() {
 }
 
 async function browserPreviewChecks() {
-  const { blake3 } = require("@noble/hashes/blake3");
+  const { blake3 } = require("@noble/hashes/blake3.js");
   const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN5cAAAAASUVORK5CYII=", "base64"), calls = [], live = new Set(["A", "B"]);
   const { browserToolDescriptorPin } = require("../electron/browserSurface.cjs");
   const evidence = browserToolFixture("browser.screenshot"), clone = evidence.descriptor;
@@ -433,11 +433,14 @@ async function rendererChecks(mode = "owned") {
     assert.equal(calls.at(-1)[1].action, "zoom"); assert.equal(calls.at(-1)[1].params.zoomFactor, 0.9);
     assert.equal(calls.at(-1)[1].attachmentId, current.attachmentId);
     if (mode === "standard") {
-      const clipped = dom.window.document.createElement("div"), stage = clipped.appendChild(dom.window.document.createElement("div")); clipped.style.overflowX = "hidden";
+      const clipped = dom.window.document.body.appendChild(dom.window.document.createElement("div"));
+      const stage = clipped.appendChild(dom.window.document.createElement("div"));
+      clipped.style.overflowX = "hidden";
       const measured = { x: 478.5714416503906, y: 200.68080139160156, width: 431.0044860839844, height: 366.02679443359375 }; clipped.getBoundingClientRect = () => ({ left: 477.8571472167969, right: 909.5758972167969, top: 83.99553680419922, bottom: 566.7076034545898 }); dom.window.devicePixelRatio = 1.4;
       assert.equal(module.exports.nativeBrowserStageFits(stage, measured), true); assert.equal(module.exports.nativeBrowserStageFits(stage, { ...measured, width: measured.width + 1 }), false);
       dom.window.innerHeight = 514; visualViewport.height = 514.2857055664062;
       assert.equal(module.exports.nativeBrowserStageFits(clipped, { x: 0, y: 0, width: 800, height: visualViewport.height }), true); assert.equal(module.exports.nativeBrowserStageFits(clipped, { x: 0, y: 0, width: 800, height: visualViewport.height + 1 }), false); dom.window.innerHeight = visualViewport.height = 768;
+      clipped.remove();
       dom.window.devicePixelRatio = 1;
       assert.equal(typeof guestElement.adoptOwnedGuest, "undefined"); assert.equal(layout.scale, 1); assert.equal(layout.visible, true);
       assert.equal(layout.pageBounds.width, 640); assert.equal(layout.visualBounds.width, 640);

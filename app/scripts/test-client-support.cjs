@@ -43,7 +43,7 @@ test("reports disclose only selected technical evidence; error text requires exp
 });
 
 test("runtime reports retain the failure, exact call coordinates and authored context without exporting content or touching a preserved Home", async () => {
-  const { blake3 } = require("@noble/hashes/blake3");
+  const { blake3 } = require("@noble/hashes/blake3.js");
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "octopus-old-support-"));
   const hash = bytes => Buffer.from(blake3(bytes)).toString("hex");
   const write = async (relative, bytes) => { const file = path.join(home, relative); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, bytes); };

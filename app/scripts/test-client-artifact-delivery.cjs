@@ -6,7 +6,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { submitClientInterfaceArtifact, createClientArtifactStreamStore } = require('../electron/clientArtifacts.cjs');
 const { createProjectionStore } = require('../electron/projection.cjs');
-const { blake3 } = require('@noble/hashes/blake3');
+const { blake3 } = require('@noble/hashes/blake3.js');
 const { prepareContentAddressedPayloadBindings } = require('../electron/contentAddressedArtifact.cjs');
 const { createClientAttachmentStagingStore } = require('../electron/clientAttachments.cjs');
 

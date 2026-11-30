@@ -442,11 +442,9 @@ for (const [hadAttachments, attachments, recoverPreparedMessage] of [
     const event = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers });
     await act(async () => target.dispatchEvent(event)); return event;
   };
-  const markdownDependencies = Object.fromEntries(await Promise.all(["micromark", "micromark-core-commonmark", "remark-parse", "remark-gfm", "remark-math", "unified"].map(async (id) => [id, await import(id)])));
-  const markdown = load("src/components/chat/markdownPresentation.ts", markdownDependencies);
+  const markdown = load("src/components/chat/markdownPresentation.ts");
   const messageContent = load("src/components/chat/MessageContent.tsx", {
     "../../clientBrowser": load("src/clientBrowser.ts", { "./toasts": { appToast: { danger: noop } } }),
-    "react-markdown": await import("react-markdown"), "rehype-katex": await import("rehype-katex"),
     "../../appearance": { useAppearance: () => ({}) }, "../../runtimeFormat": { copyText: noop },
     "../../design-system/components": { OcButton: empty, OcDialog: empty, OcDialogFooter: empty, OcDialogHeader: empty },
     "../IconGlyphs": { Glyph: empty }, "./markdownPresentation": markdown,
@@ -650,6 +648,7 @@ for (const [hadAttachments, attachments, recoverPreparedMessage] of [
   const pendingQueueButton = document.querySelector('[data-text-value="Queue message"]');
   assert.equal(pendingQueueButton.disabled, false);
   await act(async () => pendingQueueButton.click()); assert.equal(queued, 2); assert.equal(sends, 1);
+  await act(async () => pendingSend.blur());
   await act(async () => host.render(React.createElement(composer, { ...props, text: "" })));
   assert.ok(document.querySelector('button[aria-label="Send"]') === null); assert.ok(document.querySelector('button[aria-label="Stop"]'));
   const primary = () => document.querySelector(".composer-primary-action");

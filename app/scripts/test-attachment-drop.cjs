@@ -174,7 +174,7 @@ test("actual draft hook rejects a stale drop after navigation and retains existi
 
 test("selected binary attachments preserve exact cached manifest refs without JSON payload wrapping", async () => {
   const {materializeContentAddressedAttachment, prepareContentAddressedPayloadBindings, payloadArtifactBindings, readContentAddressedArtifactPayload} = require("../electron/contentAddressedArtifact.cjs");
-  const {blake3} = require("@noble/hashes/blake3");
+  const {blake3} = require("@noble/hashes/blake3.js");
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "octopus-selected-payload-")));
   const store = createClientAttachmentStagingStore({root:() => path.join(root,"stages")});
   const blobsRoot = path.join(root,"blobs"), bytes = Buffer.from([0,255,128,1,13,10]);

@@ -780,7 +780,7 @@ async function startNativeBrowserEngine() {
       const { createBrowserEngineHost } = require(modulePath);
       if (typeof createBrowserEngineHost !== "function") throw new Error("The installed browser kind has no native engine host export.");
       nativeBrowserModuleLoaded = true;
-      const host = createBrowserEngineHost({ electron: require("electron"), hostRoot, engineMode: browserEngine.mode, engineProof: browserEngine.engineProof, descriptorHash: (bytes) => Buffer.from(require("@noble/hashes/blake3").blake3(bytes)).toString("hex"), onEvent: (event) => {
+      const host = createBrowserEngineHost({ electron: require("electron"), hostRoot, engineMode: browserEngine.mode, engineProof: browserEngine.engineProof, descriptorHash: (bytes) => Buffer.from(require("@noble/hashes/blake3.js").blake3(bytes)).toString("hex"), onEvent: (event) => {
         if (["targets", "downloads", "human-download", "download-history-error"].includes(event.type)) projectionStores.get("live")?.invalidate();
         else getNativeBrowserSurface().onEvent(event);
       } });

@@ -307,7 +307,7 @@ test("clearing the latest message never reveals older messages and a new receipt
 test("actual client terminal/request decoders and content-addressed receipts produce attention without marks or error-message substitutes", async () => {
   const audited = require("../electron/projection.cjs").createProjectionContext({ resolveRepoRoot: () => path.resolve(appRoot, ".."), octopusHome: () => temporary });
   const ledger = path.join(temporary, "attention-ledger"), blobs = path.join(ledger, "blobs"); fs.mkdirSync(blobs, { recursive: true });
-  const { blake3 } = require("@noble/hashes/blake3");
+  const { blake3 } = require("@noble/hashes/blake3.js");
   const validate = new (require("ajv"))({ strict: false, logger: false }).compile(require("../../schemas/movement.schema.json"));
   function artifact(label, bytes) {
     const payloadHash = Buffer.from(blake3(bytes)).toString("hex");

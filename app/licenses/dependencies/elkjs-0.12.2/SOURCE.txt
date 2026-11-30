@@ -1,0 +1,10 @@
+The source code for elkjs 0.12.2 is available under the Eclipse Public
+License 2.0. The source for this npm release is available from its
+upstream repository.
+
+https://github.com/kieler/elkjs/tree/0.12.2
+
+The Eclipse Layout Kernel repository contains the Java layout algorithms
+used by elkjs.
+
+https://github.com/eclipse-elk/elk

@@ -1,61 +1,61 @@
 {
   "schema_version": 1,
-  "retrieved_at_utc": "2026-10-07T06:00:15.842734+00:00",
-  "scope": "Exact-version supplemental original notice evidence for eight npm dependencies and one existing model asset; parent owns generator integration.",
+  "retrieved_at_utc": "2026-11-30T04:23:53.057Z",
+  "scope": "Exact-version supplemental notices for npm dependencies and the bundled hand landmark model.",
   "limitations": "Recovered evidence is not legal clearance. Dependency declarations are preserved verbatim, including absent khroma declaration. SHA256 covers saved original bytes; tarballs were verified against package-lock SHA512 and not retained.",
   "entries": [
     {
       "name": "@mediapipe/tasks-vision",
-      "version": "1.2.0",
-      "package": "@mediapipe/tasks-vision@1.2.0",
+      "version": "1.2.3",
+      "package": "@mediapipe/tasks-vision@1.2.3",
       "declared_license": "Apache-2.0",
       "status": "notice-recovered",
       "npm_release": {
-        "upstream_url": "https://registry.npmjs.org/@mediapipe%2ftasks-vision/1.2.0",
-        "tarball_url": "https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-1.2.0.tgz",
-        "tarball_sha256": "535175845f4ef8509b0240a0831abe8bcb3fa882accda6d080a4ede562a50a71",
-        "integrity": "sha512-7+dr9GbGyTtcuLh11wE5TOn4dNFRncIT9oAWs72620WX99KW5FfzF6rFJ/ChTgXG9vJ6dCiE9FrEEY4CnwPWKQ==",
+        "upstream_url": "https://registry.npmjs.org/@mediapipe%2ftasks-vision/1.2.3",
+        "tarball_url": "https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-1.2.3.tgz",
+        "tarball_sha256": "469602650dab70256df387983ea44e85fa66020335bae85a54fa8fda062ca0a0",
+        "integrity": "sha512-sxJyfhbN+EamexhaaCmUlw7v8vWWMum7VDsORe6d4c8Dk/xlI4qiIgoSw9cE9hpvYhVRRVLIA8y605FbqWkNeQ==",
         "git_head": null,
         "package_manifest_matches_installed": true
       },
       "upstream": {
         "repository_url": "https://github.com/google-ai-edge/mediapipe",
-        "revision": "f329091f2f20a9143209897d7081e629421b9c9a",
-        "tag": "v1.2.0"
+        "revision": "1b9800ed7baddd397b888eaaaf0c841fe0358241",
+        "tag": "v1.2.3"
       },
       "notices": [
         {
-          "path": "app/licenses/dependencies/mediapipe-tasks-vision-1.2.0/LICENSE",
+          "path": "app/licenses/dependencies/mediapipe-tasks-vision-1.2.3/LICENSE",
           "sha256": "8707eef0533987efc5b155d64761eeb6e20793f50b9bd1a68dad1cf4719d0ed8",
           "bytes": 12331,
-          "upstream_url": "https://raw.githubusercontent.com/google-ai-edge/mediapipe/f329091f2f20a9143209897d7081e629421b9c9a/LICENSE",
-          "upstream_revision": "f329091f2f20a9143209897d7081e629421b9c9a",
+          "upstream_url": "https://raw.githubusercontent.com/google-ai-edge/mediapipe/1b9800ed7baddd397b888eaaaf0c841fe0358241/LICENSE",
+          "upstream_revision": "1b9800ed7baddd397b888eaaaf0c841fe0358241",
           "source_path": "LICENSE"
         }
       ],
       "evidence": [
         {
-          "path": "app/licenses/dependencies/mediapipe-tasks-vision-1.2.0/npm-release.json",
-          "sha256": "42dbaef52ebf7c32d35fe4c4d8a861113eebb0b31d24bef998924b218fe1fb5f",
-          "bytes": 2547,
-          "upstream_url": "https://registry.npmjs.org/@mediapipe%2ftasks-vision/1.2.0",
-          "upstream_revision": "npm:@mediapipe/tasks-vision@1.2.0",
+          "path": "app/licenses/dependencies/mediapipe-tasks-vision-1.2.3/npm-release.json",
+          "sha256": "b5ff127f82e025461cb7699a9165ccfa4828e9354d553ee91da9601cc52a5822",
+          "bytes": 2394,
+          "upstream_url": "https://registry.npmjs.org/@mediapipe%2ftasks-vision/1.2.3",
+          "upstream_revision": "npm:@mediapipe/tasks-vision@1.2.3",
           "source_path": null
         },
         {
-          "path": "app/licenses/dependencies/mediapipe-tasks-vision-1.2.0/package.json",
-          "sha256": "bf558f63285c8b46b8a6ce6344f38453dcfec741e79dc2ebf124feac74a7288b",
-          "bytes": 1192,
-          "upstream_url": "https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-1.2.0.tgz",
-          "upstream_revision": "npm:@mediapipe/tasks-vision@1.2.0",
+          "path": "app/licenses/dependencies/mediapipe-tasks-vision-1.2.3/package.json",
+          "sha256": "03da833503d1240a22cc1ef117979c9e8cd714d292a12213dbfe682b2a441b26",
+          "bytes": 1026,
+          "upstream_url": "https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-1.2.3.tgz",
+          "upstream_revision": "npm:@mediapipe/tasks-vision@1.2.3",
           "source_path": "package/package.json"
         },
         {
-          "path": "app/licenses/dependencies/mediapipe-tasks-vision-1.2.0/upstream-tag.json",
-          "sha256": "27be802469686cc229b51ac0da90f85ef739951208bacaf87627b29c14550701",
-          "bytes": 396,
-          "upstream_url": "https://api.github.com/repos/google-ai-edge/mediapipe/git/ref/tags/v1.2.0",
-          "upstream_revision": "f329091f2f20a9143209897d7081e629421b9c9a",
+          "path": "app/licenses/dependencies/mediapipe-tasks-vision-1.2.3/upstream-tag.json",
+          "sha256": "bed04d1807d73afe8d2d300fc5a1640166860c311501701e4db48b0136a93cab",
+          "bytes": 357,
+          "upstream_url": "https://api.github.com/repos/google-ai-edge/mediapipe/git/refs/tags/v1.2.3",
+          "upstream_revision": "1b9800ed7baddd397b888eaaaf0c841fe0358241",
           "source_path": null
         }
       ],
@@ -416,123 +416,25 @@
       ]
     },
     {
-      "name": "fastdom",
-      "version": "1.0.12",
-      "package": "fastdom@1.0.12",
-      "declared_license": "MIT",
-      "status": "notice-recovered",
-      "npm_release": {
-        "upstream_url": "https://registry.npmjs.org/fastdom/1.0.12",
-        "tarball_url": "https://registry.npmjs.org/fastdom/-/fastdom-1.0.12.tgz",
-        "tarball_sha256": "15e452be64ae3661c3cc9d736524ebb689c23f162765d60741dcc518ec182265",
-        "integrity": "sha512-LB+xjSTEbjHE1cWsxu+tN2Xqr1kpi+V9aADI7sVM5ZMaXyYGPHULQMzpJMYqOTULK/73pUkWVzzObFRBkPr+hg==",
-        "git_head": "a7b9044d58952b970c8b918dcf0e7c8824ba0ff5",
-        "package_manifest_matches_installed": true
-      },
+      "name": "elkjs",
+      "version": "0.12.2",
+      "package": "elkjs@0.12.2",
+      "declared_license": "EPL-2.0 OR GPL-3.0-or-later",
+      "status": "source-availability",
       "upstream": {
-        "repository_url": "https://github.com/wilsonpage/fastdom",
-        "revision": "a7b9044d58952b970c8b918dcf0e7c8824ba0ff5",
-        "tag": null
+        "repository_url": "https://github.com/kieler/elkjs",
+        "revision": "4ef2a1def157aab8a5ba6ae0807f888c982f8f7d",
+        "tag": "0.12.2"
       },
       "notices": [
         {
-          "path": "app/licenses/dependencies/fastdom-1.0.12/LICENSE",
-          "sha256": "df2ae14f12f31864acef768195afe4584b08a257f25925f49884619279f02f37",
-          "bytes": 1106,
-          "upstream_url": "https://registry.npmjs.org/fastdom/-/fastdom-1.0.12.tgz",
-          "upstream_revision": "npm:fastdom@1.0.12",
-          "source_path": "package/README.md",
-          "derivation": "Exact byte suffix beginning at authored ## License heading of the published README.md; no license text synthesized."
+          "path": "app/licenses/dependencies/elkjs-0.12.2/SOURCE.txt",
+          "sha256": "9876c015edefa33da0c9ba167ebf66286b731408481fe2b37107bba9585eee80",
+          "bytes": 329,
+          "upstream_url": "https://github.com/kieler/elkjs/tree/0.12.2",
+          "upstream_revision": "4ef2a1def157aab8a5ba6ae0807f888c982f8f7d",
+          "kind": "source-availability"
         }
-      ],
-      "evidence": [
-        {
-          "path": "app/licenses/dependencies/fastdom-1.0.12/npm-release.json",
-          "sha256": "5a2cee4f117bc194bb923afd460dec3e86967c38cc65f939efc8c9c966d215a1",
-          "bytes": 2235,
-          "upstream_url": "https://registry.npmjs.org/fastdom/1.0.12",
-          "upstream_revision": "npm:fastdom@1.0.12",
-          "source_path": null
-        },
-        {
-          "path": "app/licenses/dependencies/fastdom-1.0.12/package.json",
-          "sha256": "59d7cb811e170491bac1d4bc3c881a2fa3f23f50691ed60e6bd9bb9a1e197858",
-          "bytes": 1534,
-          "upstream_url": "https://registry.npmjs.org/fastdom/-/fastdom-1.0.12.tgz",
-          "upstream_revision": "npm:fastdom@1.0.12",
-          "source_path": "package/package.json"
-        },
-        {
-          "path": "app/licenses/dependencies/fastdom-1.0.12/README.md",
-          "sha256": "cc5669ab6f7741bb061c8a7244addc8e3af1f84ec7d2445744b59d0169a87d11",
-          "bytes": 7525,
-          "upstream_url": "https://registry.npmjs.org/fastdom/-/fastdom-1.0.12.tgz",
-          "upstream_revision": "npm:fastdom@1.0.12",
-          "source_path": "package/README.md"
-        }
-      ],
-      "limitations": [
-        "The published package contains no license file; its MIT notice is the License section of the published README.md."
-      ]
-    },
-    {
-      "name": "strictdom",
-      "version": "1.0.1",
-      "package": "strictdom@1.0.1",
-      "declared_license": "MIT",
-      "status": "notice-recovered",
-      "npm_release": {
-        "upstream_url": "https://registry.npmjs.org/strictdom/1.0.1",
-        "tarball_url": "https://registry.npmjs.org/strictdom/-/strictdom-1.0.1.tgz",
-        "tarball_sha256": "824b654d671c79365e96c87687dba8ce7bf36c45f2214365313c0a2d3e3ffbbb",
-        "integrity": "sha512-cEmp9QeXXRmjj/rVp9oyiqcvyocWab/HaoN4+bwFeZ7QzykJD6L3yD4v12K1x0tHpqRqVpJevN3gW7kyM39Bqg==",
-        "git_head": "a3bbf19013ecc9c9d165dd4ed89e94757161443e",
-        "package_manifest_matches_installed": true
-      },
-      "upstream": {
-        "repository_url": "https://github.com/wilsonpage/strictdom",
-        "revision": "a3bbf19013ecc9c9d165dd4ed89e94757161443e",
-        "tag": null
-      },
-      "notices": [
-        {
-          "path": "app/licenses/dependencies/strictdom-1.0.1/LICENSE",
-          "sha256": "eec385fa29ca410bf6bdbb5ddd5939af2067f474d3cd6d3fd46a4488656d8cbf",
-          "bytes": 1106,
-          "upstream_url": "https://registry.npmjs.org/strictdom/-/strictdom-1.0.1.tgz",
-          "upstream_revision": "npm:strictdom@1.0.1",
-          "source_path": "package/README.md",
-          "derivation": "Exact byte suffix beginning at authored ## License heading of the published README.md; no license text synthesized."
-        }
-      ],
-      "evidence": [
-        {
-          "path": "app/licenses/dependencies/strictdom-1.0.1/npm-release.json",
-          "sha256": "9b8386e4e6f5d8b1accd028fa75f4812cdbd16d82d842f08203f62cc0f5bf4b7",
-          "bytes": 1763,
-          "upstream_url": "https://registry.npmjs.org/strictdom/1.0.1",
-          "upstream_revision": "npm:strictdom@1.0.1",
-          "source_path": null
-        },
-        {
-          "path": "app/licenses/dependencies/strictdom-1.0.1/package.json",
-          "sha256": "41768059f064f33500a89c2777f6231bf69a8d32664d09ba675006ae0ed8f282",
-          "bytes": 989,
-          "upstream_url": "https://registry.npmjs.org/strictdom/-/strictdom-1.0.1.tgz",
-          "upstream_revision": "npm:strictdom@1.0.1",
-          "source_path": "package/package.json"
-        },
-        {
-          "path": "app/licenses/dependencies/strictdom-1.0.1/README.md",
-          "sha256": "9280accadb9c4d0aa2de2b304da7f477eacb0823504964b71370eb7ab99c202d",
-          "bytes": 4146,
-          "upstream_url": "https://registry.npmjs.org/strictdom/-/strictdom-1.0.1.tgz",
-          "upstream_revision": "npm:strictdom@1.0.1",
-          "source_path": "package/README.md"
-        }
-      ],
-      "limitations": [
-        "The published package contains no license file; its MIT notice is the License section of the published README.md."
       ]
     }
   ],

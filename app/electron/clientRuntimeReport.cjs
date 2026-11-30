@@ -1,5 +1,5 @@
 const path = require("node:path");
-const { blake3 } = require("@noble/hashes/blake3");
+const { blake3 } = require("@noble/hashes/blake3.js");
 const { readBounded, supportEntries, sourceFailure } = require("./clientSupportFiles.cjs");
 
 const LABELS = new Set(["operator.input", "operator.message", "operator.turn.control", "tool.call", "tool.result", "turn.error", "turn.completed", "turn.final", "turn.stream", "turn.dynamic_tool_call", "turn.interrupted.result", "turn.control.acknowledged", "turn.control.failed", "turn.input.acknowledged", "interface.artifact.output", "interface.context.updated", "turn.context.compaction", "turn.agent_message", "turn.reasoning", "turn.plan.update", "operator.approval.request", "operator.elicitation.request", "operator.user_input.request", "provider.transport.dispatch", "provider.operation.error", "workspace.exec.result", "workspace.write_stdin.result", "workspace.fs.result", "memory.capture.error"]);

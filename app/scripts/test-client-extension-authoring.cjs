@@ -4,7 +4,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { test, after } = require("node:test");
-const { blake3 } = require("@noble/hashes/blake3");
+const { blake3 } = require("@noble/hashes/blake3.js");
 const { createClientExtensionStore } = require("../electron/clientExtensions.cjs");
 const { createProjectionStore } = require("../electron/projection.cjs");
 

@@ -3,7 +3,7 @@ const { constants } = require("node:fs");
 const crypto = require("node:crypto");
 const path = require("node:path");
 const { TextDecoder } = require("node:util");
-const { blake3 } = require("@noble/hashes/blake3");
+const { blake3 } = require("@noble/hashes/blake3.js");
 const { BoundedJsonProjection, parseArtifactReadProjection } = require("./boundedJsonProjection.cjs");
 
 const DEFAULT_MAX_MANIFEST_BYTES = 2 * 1024 * 1024;

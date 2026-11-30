@@ -227,14 +227,35 @@ function requirePackagedEngine(proof) {
 
 function verifySourceCheckout(sourceRoot) {
   const { spawnSync } = require('node:child_process');
+  const { StringDecoder } = require('node:string_decoder');
   const root = canonical(sourceRoot), contract = sourceContract();
   const electron = path.join(root, 'electron'); canonical(electron);
   const temporary = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'octopus-engine-source-index-'));
-  const command = (cwd, args, index, binary = false) => {
-    const result = spawnSync('git', args, { cwd, env: { ...process.env, ...(index ? { GIT_INDEX_FILE: index.path, GIT_OBJECT_DIRECTORY: index.objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(index.alternate) } : {}) }, encoding: binary ? null : 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 60000 });
+  const command = (cwd, args, index, binary = false, stdout = 'pipe') => {
+    const result = spawnSync('git', args, { cwd, env: { ...process.env, ...(index ? { GIT_INDEX_FILE: index.path, GIT_OBJECT_DIRECTORY: index.objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(index.alternate) } : {}) }, stdio: ['ignore', stdout, 'pipe'], encoding: binary ? null : 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 60000 });
     if (result.error) throw result.error;
     requireValue(result.status === 0, `Pinned native source command failed: git ${args.join(' ')}: ${String(result.stderr).slice(0, 4096)}`);
-    return binary ? result.stdout : result.stdout.trim();
+    return binary ? result.stdout : result.stdout?.trim();
+  };
+  const indexDigest = (cwd, index) => {
+    const output = fs.openSync(path.join(temporary, 'index-listing'), 'w+');
+    try {
+      command(cwd, ['ls-files', '--stage'], index, false, output);
+      const hash = crypto.createHash('sha256'), decoder = new StringDecoder('utf8'), buffer = Buffer.alloc(1024 * 1024);
+      let trailing = '';
+      for (let offset = 0, count; (count = fs.readSync(output, buffer, 0, buffer.length, offset)) > 0; offset += count) {
+        const chunk = decoder.write(buffer.subarray(0, count)), content = chunk.trimEnd();
+        if (content.length) {
+          hash.update(trailing).update(content);
+          trailing = chunk.slice(content.length);
+        } else {
+          trailing += chunk;
+        }
+      }
+      const tail = decoder.end().trimEnd();
+      if (tail.length) hash.update(trailing).update(tail);
+      return hash.digest('hex');
+    } finally { fs.closeSync(output); }
   };
   const indexFor = (directory, commit, name) => {
     command(directory, ['cat-file', '-e', `${commit}^{commit}`]);
@@ -267,7 +288,7 @@ function verifySourceCheckout(sourceRoot) {
     for (const name of new Set([...contract.foundation.files, ...contract.production.files, ...contract.history.files, ...contract.navigation.files].map(value => value.path))) sourceFiles[name] = hashFile(path.join(root, name));
     return { schema_version: 1, electron_commit: contract.foundation.electron.commit, chromium_commit: contract.foundation.chromium.commit,
       patch_list_sha256: sha(list), patches, applied: true, source_tree_clean: true, source_files: sourceFiles,
-      expected_chromium_index_sha256: sha(command(root, ['ls-files', '--stage'], ci)), expected_electron_index_sha256: sha(command(electron, ['ls-files', '--stage'], ei)) };
+      expected_chromium_index_sha256: indexDigest(root, ci), expected_electron_index_sha256: indexDigest(electron, ei) };
   } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
 }
 function buildOwnedEngine(request) {

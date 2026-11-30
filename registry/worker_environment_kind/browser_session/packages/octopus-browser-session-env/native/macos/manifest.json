@@ -10,23 +10,23 @@
   "runtime_activation": "held",
   "native_compile_validated": false,
   "electron": {
-    "version": "45.2.1",
-    "commit": "f81ca3d4f09f57667238120adacb01239d5ecd89"
+    "version": "45.5.0",
+    "commit": "432a0b266147fa71bca3bbc1300746c9ace2340b"
   },
   "chromium": {
-    "version": "156.0.8078.75",
-    "commit": "861389936bf33ea77529ee5dcc0605e68f6bb620"
+    "version": "156.0.8078.109",
+    "commit": "f8ec2e9b4054b80e455132faba2ce1a3548be61b"
   },
-  "node_version": "24.22.1",
+  "node_version": "24.22.3",
   "patch": {
-    "path": "patches/electron-45.2.1-owned-guest.patch",
-    "sha256": "09c3d3b1b38b71b3af132acb64456a4e6a1a3cda2571940eec8c14170070ef2c"
+    "path": "patches/electron-45.5.0-owned-guest.patch",
+    "sha256": "5138466de7e737dfc4a8e9b94aacabcdf4603386476fc0f9732a10e7e718bfb5"
   },
   "files": [
     {
       "path": "electron/BUILD.gn",
-      "before_sha256": "c6cc36f64bc87319014da7b0eecbd16ad70967e0d034e2d7e3686aa616bb3f4d",
-      "after_sha256": "cba41e0a0766e9dced6c8be052bd5b3ffba3cbdc3b516dbbc69468143a4bc99a"
+      "before_sha256": "c22d6e17d6c867befed979b13f1b2296df3f72eea5191868a400ad88eb37d2f0",
+      "after_sha256": "196f76bba91ceb882ac3814171b82c205d1d8a5945553e5d18129ed745e39443"
     },
     {
       "path": "electron/lib/browser/api/web-contents.ts",
@@ -60,13 +60,13 @@
     },
     {
       "path": "electron/shell/browser/api/electron_api_web_contents.cc",
-      "before_sha256": "f3dfc1059ed20c5dfb83fabad484505a6601be6c2b64a26cac5b1f7eb140decf",
-      "after_sha256": "e4d14cc210a813a7f71f0ccb410536cac1da642d18b72649d8207c2b52903a68"
+      "before_sha256": "26ce3da59bfdff73ef4a0c61bec4333ab546ae3760f1d424c5f30c8a0f93e2c5",
+      "after_sha256": "68e45d20d36aa5b2055cde2135aa5fa8386236fe5d64a83048994b61e2d8a5c9"
     },
     {
       "path": "electron/shell/browser/api/electron_api_web_contents.h",
-      "before_sha256": "31a6389da0678dffb2c372f0d1ed98f0e7bc8c9e2099df97bfcf2ace6db5186d",
-      "after_sha256": "76b636154ee6b34646ec7abac134df01316ec8f2121bc6dbd07dea522fc08346"
+      "before_sha256": "2c2614b35a15c864c2c0e54a26de90e73854653e9794055c9732b2007f3414e5",
+      "after_sha256": "02db65411ab6e22f6fcb2f9fdaf77cb6b5059e6941fcc7e1aff66616b0735bae"
     },
     {
       "path": "electron/shell/browser/api/electron_api_web_contents_impl.cc",
@@ -75,8 +75,8 @@
     },
     {
       "path": "electron/shell/browser/api/electron_api_web_contents_view.cc",
-      "before_sha256": "55082ef26044d288e2a145ec3eaa3ada9df2c5ab9d80d56daab3953e0b6e69ec",
-      "after_sha256": "13b72f698ad1bfd5e75ac7579a51914b692383e3cbe61bdf45546d7d02eaa595"
+      "before_sha256": "86c4a62047b8f53a81d2342084e7506c8371d42fba032be559a3def67f52cacd",
+      "after_sha256": "fc33ea398b04ce053b28d35ea0f8c703b8850d4b039f9ebb3f6e810ef7cc0cf7"
     },
     {
       "path": "electron/shell/browser/api/owned_guest_presentation.cc",
@@ -157,8 +157,8 @@
     "components/guest_contents/browser/guest_contents_handle.cc": "7258bbba52df83b770eb992c6c5720e4b37491e000e65c992378d4b396aa6ff0",
     "components/guest_contents/browser/guest_contents_handle.h": "c6e091065a67505c043c4b9f018391053a3da814c1ed792643b6f9cabd5c6443",
     "electron/build/args/release.gn": "b4490cee911e0ed136a6d095c69a7914cb3f4aa2d5517e3f987a2b5f45d3cd56",
-    "content/browser/web_contents/web_contents_impl.cc": "e551b400ae68665f06ce6f00807728763192866024be92e1507370d0db0a4199",
-    "content/browser/web_contents/web_contents_impl.h": "3e72392bb48eefc9433b931f038994ac46b5f979608e1f0bb58db8c729190240",
+    "content/browser/web_contents/web_contents_impl.cc": "debf4bbfb70d0339256b39bf5b4221f9055eda8077c42b91eaa05b323516246f",
+    "content/browser/web_contents/web_contents_impl.h": "787e83b1dc32665d821030f4db2290b243062dec33e17ebac3fc551ede5039d5",
     "content/browser/web_contents/web_contents_view_mac.mm": "068b7938942a1e5feb54917b31fc4827d2a1de749a811219f5b0bcfda851d329",
     "content/browser/renderer_host/render_widget_host_view_child_frame.cc": "c63bdf80c77eb28a12b64ab7db1a52abfd03011064311251155c24b6e5b3e0e0",
     "content/browser/renderer_host/render_widget_host_view_mac.mm": "17b9ac1271936dc3dcc2840544c556edf680cd5c54642115c5c8c24fd6b650df"
@@ -184,7 +184,7 @@
   },
   "production_variant": {
     "manifest": "production.json",
-    "patch": "patches/electron-45.2.1-owned-guest-production.patch",
+    "patch": "patches/electron-45.5.0-owned-guest-production.patch",
     "artifact_verifier": "engine-artifact.cjs",
     "status": "source_implemented_native_uncompiled_unaccepted",
     "activation": "explicit GN enable_owned_guest_embedder=true; Chromium default feature unchanged; exact owned native wrapper callback only",
