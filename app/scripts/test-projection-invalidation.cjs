@@ -535,15 +535,17 @@ test("scoped applications and drivers projections cache independently and refres
   }
 });
 
-test("application message routes exclude results, outbound-only bindings and inactive checkpoints", () => {
+test("application message routes preserve active and archived bindings and show effective project restrictions", () => {
   const { operatorOsProjection } = require("../electron/projection/operatorOs.cjs");
   const appId = "sample_app";
+  const extraId = "sample_extra";
   const homeInterface = "operator_home";
-  const run = (id, checkpoint) => ({
-    run_id: id, ee_id: "workspace", checkpoints: [{ status: "projected", interface: appId, ...checkpoint }],
-    record_path: `/fixture/${id}.json`, record_digest: "fixture-digest",
+  const run = (id, checkpoint, extra = {}) => ({
+    run_id: id, ee_id: "workspace", worker: "worker", checkpoints: [{ status: "projected", interface: appId, ...checkpoint }],
+    record_path: `/fixture/${id}.json`, record_digest: "fixture-digest", ...extra,
   });
   const allow = (names = [], namespaces = []) => ({ mode: "allow", names, namespaces });
+  const all = { mode: "all" };
   const homeRun = {
     ...run("home", { interface: homeInterface }),
     interface_state: { [homeInterface]: { client_surface_role: "home" } },
@@ -554,27 +556,43 @@ test("application message routes exclude results, outbound-only bindings and ina
       { id: homeInterface, octopus_os_sidecar: { workspace: "octopus_os", component: "client", surface_role: "home" } },
       {
         id: appId,
-        application_manifest: { id: appId, interfaces: [appId], artifact_bindings: [], category: "connector", task_capabilities: { tools: [] } },
+        application_manifest: { id: appId, interfaces: [appId, extraId], artifact_bindings: [], category: "connector", task_capabilities: { tools: [] } },
         interface_driver_config: { private_config: { task_input_labels: ["sample.message"] } },
       },
+      { id: extraId, interface_driver_config: { private_config: { task_input_labels: ["extra.message"] } } },
     ] },
-    eeInstances: [{ ee_id: "workspace" }],
-    eePolicyProjection: { environments: [{ ee_id: "workspace", formed_envelope: {}, boundary_envelope: {} }] },
+    eeInstances: [{ ee_id: "workspace" }, { ee_id: "restricted", parent_ee_id: "workspace" }, { ee_id: "limited", parent_ee_id: "workspace" }],
+    eePolicyProjection: { environments: [
+      ["workspace", [homeInterface, "worker", appId, extraId]],
+      ["restricted", [homeInterface, "worker"]],
+      ["limited", [homeInterface, "worker", appId]],
+    ].map(([id, interfaces]) => ({ ee_id: id, formed_envelope: { allowed_interfaces: interfaces }, boundary_envelope: {} })) },
     clientAgentCatalog: { document: { agents: [], project_sources: [] } },
     runRecords: [
       homeRun,
       run("exact", { interface_artifact_policy: allow(["sample.message"]) }),
       run("namespace", { interface_artifact_policy: allow([], ["sample"]) }),
-      run("all", { interface_artifact_policy: { mode: "all" } }),
-      run("result", { interface_artifact_policy: allow(["sample.operation.result"]) }),
-      run("outbound", { interface: homeInterface, out_interfaces: [appId], interface_artifact_policy: { mode: "all" } }),
-      run("inactive", { status: "made", interface_artifact_policy: { mode: "all" } }),
-      run("waits-for-result", { interface_artifact_policy: { mode: "all" }, required_verified_artifacts: [{ artifact_label: "sample.operation.result" }] }),
+      run("all", { interface_artifact_policy: all }),
+      run("result", { interface_artifact_policy: allow(["sample.operation.result"]), out_interfaces: [extraId] }),
+      run("outbound", { interface: homeInterface, out_interfaces: [appId], interface_artifact_policy: all }),
+      run("inactive", { status: "made", interface_artifact_policy: all }),
+      run("waits-for-result", { interface_artifact_policy: all, required_verified_artifacts: [{ artifact_label: "sample.operation.result" }] }),
+      run("project-block", { interface_artifact_policy: all }, { ee_id: "restricted" }),
+      run("worker-block", { interface_artifact_policy: all }, { worker: "outside-project" }),
+      run("partial-block", {}, { ee_id: "limited", checkpoints: [appId, extraId].map((id) => ({ status: "projected", interface: id, interface_artifact_policy: all })) }),
+      run("archived", { status: "made", checkpoint_id: "saved-input", interface_artifact_policy: all }, {
+        archived_client_interface_ids: ["archived-chat"], interface_state: { "archived-chat": { client_archive: { active_checkpoints: ["saved-input"] } } },
+      }),
     ],
     localPackages: { packages: [{ id: appId, product_id: appId, product_kind: "application", installed: true, receipt_state: "valid" }] },
   };
   const [application] = operatorOsProjection({ octopusHome: () => "/fixture" }).operatorOsApplications(projection).applications;
   assert.equal(application.receives_events, true);
-  assert.deepEqual(application.receiving_run_ids, ["all", "exact", "namespace"]);
+  assert.deepEqual(application.receiving_run_ids, ["all", "exact", "namespace", "partial-block", "project-block", "worker-block"]);
+  assert.deepEqual(Object.fromEntries(application.message_routes.map((row) => [row.run_id, row.status])), {
+    all: "configured", exact: "configured", namespace: "configured", archived: "archived",
+    "partial-block": "project_partially_blocked", "project-block": "project_blocked", "worker-block": "project_blocked",
+  });
+  assert.ok(application.partially_connected_run_ids.includes("exact"));
   assert.ok(application.connected_run_ids.includes("result"));
 });

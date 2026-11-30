@@ -16,6 +16,26 @@ function checkpointAdmitsEvent(checkpoint, label) {
   ));
 }
 
+function applicationMessageRoute(record, activeCheckpoints, eventLabelsByInterface, allowedInterfaces) {
+  const admitsEvent = (checkpoint) => eventLabelsByInterface.get(checkpoint.interface)
+    ?.some((label) => checkpointAdmitsEvent(checkpoint, label));
+  const activeRoutes = activeCheckpoints.filter(admitsEvent);
+  if (activeRoutes.length) {
+    if (allowedInterfaces === null) return "configured";
+    const eligible = allowedInterfaces.has(record.worker)
+      ? activeRoutes.filter((checkpoint) => allowedInterfaces.has(checkpoint.interface)).length
+      : 0;
+    if (!eligible) return "project_blocked";
+    return eligible < activeRoutes.length ? "project_partially_blocked" : "configured";
+  }
+  const savedFrontier = new Set(arrayValue(record.archived_client_interface_ids).flatMap((id) => (
+    arrayValue(record.interface_state?.[id]?.client_archive?.active_checkpoints)
+  )));
+  return savedFrontier.size && arrayValue(record.checkpoints).some((checkpoint) => (
+    savedFrontier.has(checkpoint.checkpoint_id) && admitsEvent(checkpoint)
+  )) ? "archived" : "";
+}
+
 function operatorOsProjection(store) {
   function operatorOsScope(projection) {
     return projectionMemo(projection, "structure", "operatorOsScope", () => {
@@ -299,8 +319,13 @@ function operatorOsProjection(store) {
     return projectionMemo(projection, "structure", "operatorOsApplications", () => {
       const scope = operatorOsScope(projection);
       const environments = arrayValue(scope.environments);
-      const scopeEeIds = new Set(environments.map((environment) => stringValue(environment.ee_id)).filter(Boolean));
-      const runRecords = arrayValue(projection.runRecords).filter((record) => scopeEeIds.has(stringValue(record.ee_id)));
+      const allowedInterfacesByEe = new Map(environments.map((environment) => [
+        environment.ee_id,
+        Array.isArray(environment.formed_envelope?.allowed_interfaces)
+          ? new Set(environment.formed_envelope.allowed_interfaces)
+          : null,
+      ]));
+      const runRecords = arrayValue(projection.runRecords).filter((record) => allowedInterfacesByEe.has(record.ee_id));
       const taskProfilesByRun = new Map(arrayValue(scope.client_runs).map((run) => [
         stringValue(run?.run_id),
         objectOrEmpty(run?.authoring_profile),
@@ -398,9 +423,10 @@ function operatorOsProjection(store) {
               && selectedTaskCapabilities.complete,
             referenced: interfaceIds.some((interfaceId) => projectedInterfaces.has(interfaceId))
               || artifactIds.some((artifactId) => projectedArtifactIds.has(artifactId)),
-            receiving: ownerFoldersPresent && usage.receives_events && activeCheckpoints.some((checkpoint) => (
-              eventLabelsByInterface.get(checkpoint.interface)?.some((label) => checkpointAdmitsEvent(checkpoint, label))
-            )),
+            eeId: record.ee_id,
+            messageRoute: ownerFoldersPresent && usage.receives_events
+              ? applicationMessageRoute(record, activeCheckpoints, eventLabelsByInterface, allowedInterfacesByEe.get(record.ee_id))
+              : "",
           };
         });
         const connectedRunIds = runApplicationReferences
@@ -413,14 +439,13 @@ function operatorOsProjection(store) {
           .sort();
         const connectedRunIdSet = new Set(connectedRunIds);
         const partiallyConnectedRunIds = referencedRunIds.filter((runId) => !connectedRunIdSet.has(runId));
-        const receivingRunIds = runApplicationReferences.filter((reference) => reference.runId && reference.receiving)
-          .map((reference) => reference.runId)
-          .sort();
+        const messageRoutes = runApplicationReferences.filter((reference) => reference.runId && reference.messageRoute)
+          .map((reference) => ({ run_id: reference.runId, ee_id: reference.eeId, status: reference.messageRoute }))
+          .sort((left, right) => left.run_id.localeCompare(right.run_id));
+        const receivingRunIds = messageRoutes.filter((route) => route.status !== "archived").map((route) => route.run_id);
         const projectStates = environments.map((environment) => {
           const effective = objectOrEmpty(environment.formed_envelope);
-          const allowedInterfaces = Array.isArray(effective.allowed_interfaces)
-            ? new Set(effective.allowed_interfaces.map(stringValue).filter(Boolean))
-            : null;
+          const allowedInterfaces = allowedInterfacesByEe.get(environment.ee_id);
           const ceiling = objectOrEmpty(environment.boundary_envelope);
           const ceilingInterfaces = Array.isArray(ceiling.allowed_interfaces)
             ? new Set(ceiling.allowed_interfaces.map(stringValue).filter(Boolean))
@@ -505,6 +530,7 @@ function operatorOsProjection(store) {
           logo_data_url: stringValue(presentation?.logo_data_url),
           logo_dark_data_url: stringValue(presentation?.logo_dark_data_url),
           installed,
+          manifest_installed: ownerFoldersPresent,
           materialized,
           partially_materialized: partiallyMaterialized,
           valid: installed
@@ -536,6 +562,7 @@ function operatorOsProjection(store) {
           connected_run_ids: connectedRunIds,
           partially_connected_run_ids: partiallyConnectedRunIds,
           receiving_run_ids: receivingRunIds,
+          message_routes: messageRoutes,
           project_states: projectStates,
           configuration,
           ...usage,

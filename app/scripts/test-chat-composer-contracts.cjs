@@ -24,16 +24,16 @@ async function verifyTemplateFiles() {
     ));
     return module.exports;
   }
-  const { loadChatExecutionContexts } = load("src/chatRuns.ts");
+  const { loadChatCapabilityCatalog } = load("src/chatRuns.ts");
   const { executionContextTaskCapabilities } = load("src/components/chat/chatWorkspaceCapabilities.ts");
-  const contexts = await loadChatExecutionContexts();
+  const { executionContexts: contexts } = await loadChatCapabilityCatalog();
   const selected = executionContextTaskCapabilities(contexts, "ee", "worker", [], []);
   assert.deepEqual(selected.payloadArtifactBindings, files);
   selected.payloadArtifactBindings[0].content[0] = 0;
   assert.equal(files[0].content[0], 170);
   assert.equal(contexts[0].workers[0].payloadArtifactBindings[0].content[0], 170);
   worker.payload_artifact_bindings = [{ ...files[0], content: [170] }];
-  await assert.rejects(loadChatExecutionContexts(), /invalid file reference/);
+  await assert.rejects(loadChatCapabilityCatalog(), /invalid file reference/);
 }
 
 async function verifyDictationAndComposer261120Contracts() {

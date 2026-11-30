@@ -136,7 +136,8 @@ test("the window header owns pane tabs and New tab retains content, selection an
       onOpenChange() {}, onSecondaryFocusedChange() {}, onSecondaryWidthPercentChange() {},
       secondary: React.createElement(WorkspaceSurfacePane, {
         controlsInWindowHeader: true, activeTabId, tabs, focused: false, onFocusedChange: (next) => focusChanges.push(next),
-        browserAddressRef, launcherFocus, onNavigate: async () => {},
+        browserAddressRef, launcherFocus,
+        launcherAddress: { value: "", error: "", pending: false, onChange() {}, onSubmit() {} },
         addActions: [{ id: "files", title: "Files", glyph: "folder" }, { id: "terminal", title: "Terminal", glyph: "terminal", shortcut: "⌃`" }],
         onNewTab() {
           const id = crypto.randomUUID();

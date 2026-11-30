@@ -14,7 +14,7 @@ import { WorkspacePaneHeaderActionsProvider } from "./WorkspacePaneHeaderActions
 import { secondaryPaneUsesTabStrip } from "./paneChromeOwnership";
 import { useWindowPaneControlsHost } from "./WindowPaneControls";
 import { useWorkspacePanePresentation } from "./WorkspacePaneManager";
-import { WorkspacePaneActionMenu, WorkspacePaneLauncher, type WorkspacePaneAddAction } from "./WorkspacePaneLauncher";
+import { WorkspacePaneActionMenu, WorkspacePaneLauncher, type WorkspacePaneAddAction, type WorkspacePaneLauncherAddress } from "./WorkspacePaneLauncher";
 
 export type WorkspacePaneTab = PaneTabPresentation & {
   launcher?: boolean;
@@ -29,12 +29,12 @@ type Props = {
   canNativeDrag?: (tab: WorkspacePaneTab) => boolean;
   focused: boolean;
   handoffPending?: boolean;
+  launcherAddress?: WorkspacePaneLauncherAddress;
   launcherFocus?: { tabId: string; tick: number };
   newTabShortcut?: string;
   tabs: WorkspacePaneTab[];
   contextActions?: (tab: WorkspacePaneTab) => PaneTabContextAction[];
   onAddAction: (actionId: string) => void;
-  onNavigate?: (address: string) => Promise<void>;
   onNewTab?: () => void;
   onClose: () => void;
   onCloseOtherTabs: (tabId: string) => void;
@@ -56,12 +56,12 @@ export function WorkspaceSurfacePane({
   canNativeDrag,
   focused,
   handoffPending,
+  launcherAddress,
   launcherFocus,
   newTabShortcut,
   tabs,
   contextActions,
   onAddAction,
-  onNavigate,
   onNewTab,
   onClose,
   onCloseOtherTabs,
@@ -83,18 +83,10 @@ export function WorkspaceSurfacePane({
   const headerRef = useRef<HTMLElement>(null);
   const launcherRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const launcherDrafts = useRef(new Map<string, string>());
   const handledLauncherFocus = useRef(0);
   const launcherTabId = tabs.find((tab) => tab.id === activeTabId && tab.launcher)?.id;
   const showLauncher = tabs.length === 0 || Boolean(launcherTabId);
   const wasShowingLauncher = useRef(showLauncher);
-
-  useLayoutEffect(() => {
-    const retained = new Set(tabs.filter((tab) => tab.launcher).map((tab) => tab.id));
-    for (const id of launcherDrafts.current.keys()) {
-      if (!retained.has(id) && id !== "") launcherDrafts.current.delete(id);
-    }
-  }, [tabs]);
 
   useLayoutEffect(() => {
     if (!showLauncher || !launcherFocus || launcherFocus.tabId !== activeTabId || launcherFocus.tick === handledLauncherFocus.current) return;
@@ -208,13 +200,11 @@ export function WorkspaceSurfacePane({
         {showLauncher ? <div aria-label={activeTabControlId ? undefined : "New tab"} aria-labelledby={activeTabControlId} className="workspace-pane-launcher-host" id={panelId} ref={launcherRef} role="tabpanel">
           <WorkspacePaneLauncher
             actions={addActions}
+            address={launcherAddress}
             addressRef={browserAddressRef}
-            initialAddress={launcherDrafts.current.get(launcherTabId ?? "") ?? ""}
             key={launcherTabId ?? ""}
             onAction={selectAction}
-            onAddressChange={(address) => launcherDrafts.current.set(launcherTabId ?? "", address)}
             onClose={closeLauncher}
-            onNavigate={onNavigate}
           />
         </div> : null}
         <div aria-labelledby={showLauncher ? undefined : activeTabControlId} className="workspace-surface-pane-content relative flex min-h-0 flex-1 flex-col overflow-hidden" hidden={showLauncher} id={showLauncher ? undefined : panelId} inert={showLauncher || undefined} ref={contentRef} role={showTabStrip && !showLauncher ? "tabpanel" : undefined} tabIndex={-1}>

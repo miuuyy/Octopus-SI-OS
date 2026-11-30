@@ -898,11 +898,14 @@ function capableHost(contexts = [rootContext([{ id: "worker.test" }]), projectCo
   const host = fakeHost();
   if (home) host.runs.push(runRow("home", { client_surface_role: "home", title: "Home", os_root_ee_id: "ee.root" }));
   host.mutations = [];
+  host.contexts = contexts;
+  host.applicationCatalog = [...new Map(contexts.flatMap((context) => context.workers.flatMap((worker) => worker.applications ?? []))
+    .map((application) => [application.id, { ...application, installed: true, manifest_installed: true, valid: true }])).values()];
   host.transport.providerInterfaces = async () => ({ repoRoot: "/repo", providers: structuredClone([capableProvider, otherProvider]) });
   host.transport.mutateOctopusOsWorkspace = async (request) => { host.mutations.push(structuredClone(request)); return { ok: true }; };
   const read = host.transport.projectionRead;
   host.transport.projectionRead = async (request) => request.method === "projection.operator.chat.contexts"
-    ? (host.reads.push(request.method), { contexts: structuredClone(contexts) }) : read(request);
+    ? (host.reads.push(request.method), { contexts: structuredClone(host.contexts), application_catalog: structuredClone(host.applicationCatalog) }) : read(request);
   return host;
 }
 const choose = async (view, agentId) => {
@@ -1033,7 +1036,8 @@ test("a Home default adopts its Agent and then takes that Agent's applications a
 
 test("a live task connects only applications its Agent's template provides", { timeout: 15_000 }, async () => {
   const host = capableHost();
-  host.runs = [runRow("run-1", { ee_id: "ee.proj", worker_interface_id: "worker.research", record_digest: "digest-1", connected_application_ids: [] }), ...host.runs.slice(1)];
+  host.runs = [runRow("run-1", { ee_id: "ee.proj", worker_interface_id: "worker.research", record_digest: "digest-1",
+    connected_application_ids: [], selected_worker_environment_kinds: ["system_shell"] }), ...host.runs.slice(1)];
   const view = await openTask(host, "live");
   view.current.toggleApplication("app.mail");
   await until(() => view.current.error === "Application 'app.mail' is outside this Task's immutable Agent template.", () => `unexpected error: ${view.current.error}`);
@@ -1041,6 +1045,81 @@ test("a live task connects only applications its Agent's template provides", { t
   view.current.toggleApplication("app.notes");
   await until(() => host.mutations.length === 1, "the template application was not connected");
   assert.deepEqual(host.mutations[0], { action: "configure_task_application", runId: "run-1", applicationId: "app.notes", connected: true, expectedDigest: "digest-1" });
+});
+
+test("an incomplete task connection requires an explicit action and displays the projected result", { timeout: 15_000 }, async () => {
+  const host = capableHost();
+  Object.assign(host.run("run-1"), { ee_id: "ee.proj", worker_interface_id: "worker.research", record_digest: "digest-1" });
+  const notes = host.applicationCatalog.find((application) => application.id === "app.notes");
+  notes.partially_connected_run_ids = ["run-1"];
+  const view = await openTask(host, "live");
+  assert.deepEqual(view.current.partialTaskApplications.map(({ application }) => application.id), ["app.notes"]);
+  view.current.toggleApplication("app.notes");
+  await until(() => /finish connecting or disconnect/.test(view.current.error), "the toggle accepted an incomplete connection");
+  view.current.setDesiredApplicationConnected("app.notes", true);
+  await until(() => /does not provide Worker Environment 'system_shell'/.test(view.current.error), "the task's Worker Environment was not checked");
+  assert.deepEqual(host.mutations, []);
+
+  Object.assign(host.run("run-1"), { record_digest: "digest-2", selected_worker_environment_kinds: ["system_shell"] });
+  host.changed("runs");
+  await until(() => view.current.partialTaskApplications[0]?.completionBlockReason === "", "the exact task could not complete its connection");
+  view.current.setDesiredApplicationConnected("app.notes", true);
+  view.current.setDesiredApplicationConnected("app.notes", true);
+  await until(() => host.mutations.length && !view.current.applicationMutationPending, "the explicit completion did not settle");
+  assert.deepEqual(host.mutations, [{ action: "configure_task_application", runId: "run-1", applicationId: "app.notes", connected: true, expectedDigest: "digest-2" }]);
+  assert.deepEqual(view.current.applicationIds, []);
+  assert.equal(view.current.partialTaskApplications.length, 1);
+
+  notes.partially_connected_run_ids = [];
+  Object.assign(host.run("run-1"), { record_digest: "digest-3", connected_application_ids: ["app.notes"] });
+  host.changed("structure");
+  await until(() => view.current.partialTaskApplications.length === 0 && view.current.applicationIds.includes("app.notes"), "the client did not reflect the completed connection");
+});
+
+test("a stale channel connection can be disconnected without reauthorizing an Agent or Worker", { timeout: 15_000 }, async () => {
+  const staleWorker = { ...researcher, applications: [notesApp] };
+  const host = capableHost([rootContext([{ id: "worker.test" }]), { ...projectContext, workers: [staleWorker] }]);
+  Object.assign(host.run("run-1"), { ee_id: "ee.proj", worker_interface_id: "worker.research", record_digest: "digest-1" });
+  const mail = { ...mailApp, receives_events: true, message_routes: [], partially_connected_run_ids: ["run-1"],
+    installed: false, manifest_installed: false, valid: true };
+  host.applicationCatalog.push(mail);
+  const view = await openTask(host, "live");
+  const partial = () => view.current.partialTaskApplications[0];
+  assert.equal(partial().application.id, "app.mail");
+  assert.match(partial().completionBlockReason, /outside this Task's immutable Agent template/);
+  assert.match(partial().removalBlockReason, /manifest is unavailable/);
+  view.current.setDesiredApplicationConnected("app.mail", false);
+  await until(() => /manifest is unavailable/.test(view.current.error), "a missing manifest did not block removal");
+
+  mail.manifest_installed = true;
+  mail.message_routes = [{ run_id: "run-1", status: "project_blocked" }];
+  host.changed("structure");
+  await until(() => partial()?.removalBlockReason === "", "the installed manifest did not allow removal");
+  assert.deepEqual(partial().application.messageRoutes, [{ runId: "run-1", status: "project_blocked" }]);
+  view.current.setDesiredApplicationConnected("app.mail", true);
+  await until(() => /outside this Task's immutable Agent template/.test(view.current.error), "the stale Agent was allowed to reconnect");
+  assert.deepEqual(host.mutations, []);
+  host.transport.mutateOctopusOsWorkspace = async (request) => {
+    host.mutations.push(structuredClone(request));
+    return { action: request.action, connected: request.connected, changed: false };
+  };
+  view.current.setDesiredApplicationConnected("app.mail", false);
+  await until(() => /Task connections for 'Mail' could not be changed/.test(view.current.error) && !view.current.applicationMutationPending, "a no-op was reported as a disconnection");
+  assert.deepEqual(host.mutations, [{ action: "configure_task_application", runId: "run-1", applicationId: "app.mail", connected: false, expectedDigest: "digest-1" }]);
+  assert.equal(partial().application.id, "app.mail");
+
+  host.transport.mutateOctopusOsWorkspace = async (request) => {
+    host.mutations.push(structuredClone(request));
+    mail.message_routes = [];
+    mail.partially_connected_run_ids = [];
+    host.run("run-1").record_digest = "digest-2";
+    host.changed("structure");
+    return { action: request.action, connected: request.connected, changed: true };
+  };
+  view.current.setDesiredApplicationConnected("app.mail", false);
+  await until(() => !partial() && !view.current.applicationMutationPending, "the disconnected route was still listed");
+  assert.equal(view.current.error, "");
+  assert.deepEqual(host.mutations, [host.mutations[0], host.mutations[0]]);
 });
 
 test("text written in a starting task's composer follows that task once the host creates it", { timeout: 15_000 }, async () => {

@@ -163,6 +163,7 @@ function operatorChatListProjection(store) {
         continued_from: objectOrEmpty(chatState.continued_from),
         record_digest: stringValue(record?.record_digest),
         connected_application_ids: (connectedApplicationsByRun.get(entry.runId) ?? []).sort(),
+        selected_worker_environment_kinds: arrayValue(clientSidecars.get(chatInterfaceId)?.authoring_profile?.selected_worker_environment_kinds),
         last_terminal_message: lastTerminalMessage,
         agent_id: activityAgent?.id ?? null,
         agent_name: activityAgent?.name ?? null,

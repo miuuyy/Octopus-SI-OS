@@ -47,7 +47,7 @@ window.octopusTransport = {
 const live = load("projectionLive.ts");
 const { useChatCapabilityCatalog } = load("components/chat/useChatCapabilityCatalog.ts", {
   "../../shell/latestProjectionRead": load("shell/latestProjectionRead.ts"),
-  "../../chatRuns": { formatProjectionError: String, loadChatExecutionContexts: () => deferred(contextReads), loadChatWorkerEnvironmentRooms: () => deferred(roomReads) },
+  "../../chatRuns": { formatProjectionError: String, loadChatCapabilityCatalog: async () => ({ executionContexts: await deferred(contextReads), applications: [] }), loadChatWorkerEnvironmentRooms: () => deferred(roomReads) },
   "../../projectionClient": { hasProjectionBridge: () => true, readProjection: async () => ({}), readRuntimeProviderInterfaces: () => deferred(catalogReads), readProviderInterfaceRateLimits: () => deferred(usageReads) },
   "../../projectionLive": live, "../../runtimeClient": { formatRuntimeError: (error) => error.message },
   "../../shell/clientWorkspaces": { readClientChatProjects: () => [], subscribeClientChatProjects: () => () => {} },

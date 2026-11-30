@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { flushSync } from "react-dom";
 import { AnimatePresence } from "motion/react";
 import { recordClientExperimentSignal, useClientExperiment } from "../../clientExperiments";
 import { AppShell, readSidebarOpen, readSidebarWidth, writeSidebarWidth } from "./AppShell";
@@ -42,7 +43,7 @@ import {
 import type { WorkspacePaneAddAction } from "./WorkspacePaneLauncher";
 import { rollbackDestinationPaneTransfer } from "../../shell/paneTransferState";
 import { useClientPaneDropZone } from "../../shell/useClientPaneDropZone";
-import { useWorkspacePaneState, type WorkspacePaneState } from "./useWorkspacePaneState";
+import { useWorkspacePaneState, workspacePaneHasLauncher, type WorkspacePaneState } from "./useWorkspacePaneState";
 import { anchorClientPaneDrop, useClientPaneWindowDrag } from "./useClientPaneWindowDrag";
 import { paneOwnsWindowTitlebar, secondaryPaneUsesTabStrip } from "./paneChromeOwnership";
 import {
@@ -331,7 +332,6 @@ export function OperatorShell({
   const activePaneStateKeyRef = useRef(paneStateKey);
   activePaneStateKeyRef.current = paneStateKey;
   const browserAddressRef = useRef<HTMLInputElement>(null);
-  const pendingLauncherBrowsers = useRef(new Set<string>());
   const [launcherFocus, setLauncherFocus] = useState({ tabId: "", tick: 0 });
   const initialWorkspacePaneState = useMemo<WorkspacePaneState>(() => {
     const restored = readSecondaryPaneState(accessProfile, homeRunId, clientWindow.scope, paneScope);
@@ -1003,37 +1003,47 @@ export function OperatorShell({
   const browserAccessScope = JSON.stringify([accessProfile, runtimeHost.home]);
   const browserAccessScopeRef = useRef(browserAccessScope);
   browserAccessScopeRef.current = browserAccessScope;
+  const launcherTab = activeSecondaryTab?.target.kind === "launcher" ? activeSecondaryTab : null;
+  const launcherTabId = launcherTab?.id ?? "";
+  const launcherWorkspaceKey = launcherTab?.target.workspaceKey ?? activeClientSurfaceIdentity.workspaceKey;
 
-  const openLauncherAddress = useCallback(async (address: string) => {
-    const bridge = window.octopusTransport;
-    if (accessProfile !== "live" || !bridge?.clientBrowser) throw new Error("The in-app browser is unavailable.");
-    const url = resolveClientBrowserAddress(address);
-    if (!url) return;
-    const launcher = activeSecondaryTab?.target.kind === "launcher" ? activeSecondaryTab : null;
-    const requestKey = JSON.stringify([paneStateKey, launcher?.id ?? ""]);
-    if (pendingLauncherBrowsers.current.has(requestKey)) throw new Error("This tab is already opening a page.");
-    const sourceExists = (state: WorkspacePaneState | undefined) => Boolean(state && (launcher
-      ? state.tabs.some((tab) => tab.id === launcher.id && tab.target.kind === "launcher")
-      : state.open && state.tabs.length === 0));
-    if (!sourceExists(workspacePane.getStateAt(paneStateKey))) throw new Error("This New tab is closed.");
-    pendingLauncherBrowsers.current.add(requestKey);
+  const changeLauncherAddress = useCallback((value: string) => {
+    const draft = workspacePane.getLauncherAddressAt(paneStateKey, launcherTabId);
+    if (!draft || draft.pending) return;
+    workspacePane.setLauncherAddressAt(paneStateKey, launcherTabId, { value, pending: false, error: "" });
+  }, [launcherTabId, paneStateKey, workspacePane.getLauncherAddressAt, workspacePane.setLauncherAddressAt]);
+
+  const openLauncherAddress = useCallback(async () => {
+    const draft = workspacePane.getLauncherAddressAt(paneStateKey, launcherTabId);
+    if (!draft || draft.pending || !draft.value.trim()) return;
+    const pending = { ...draft, pending: true, error: "" };
+    workspacePane.setLauncherAddressAt(paneStateKey, launcherTabId, pending);
+    const isCurrentRequest = () => workspacePane.getLauncherAddressAt(paneStateKey, launcherTabId) === pending;
+    const finish = (error: string) => {
+      if (isCurrentRequest()) workspacePane.setLauncherAddressAt(paneStateKey, launcherTabId, { ...pending, pending: false, error });
+    };
     try {
+      const bridge = window.octopusTransport;
+      if (accessProfile !== "live" || !bridge?.clientBrowser) throw new Error("The in-app browser is unavailable.");
+      const url = resolveClientBrowserAddress(draft.value);
       const page = await bridge.clientBrowser({ action: "open", url });
       if (!page) throw new Error("The in-app browser did not open a page.");
-      if (browserAccessScopeRef.current !== browserAccessScope || !sourceExists(workspacePane.getStateAt(paneStateKey))) {
-        await bridge.clientBrowser({ action: "close", id: page.id });
-        return;
+      if (browserAccessScopeRef.current === browserAccessScope && isCurrentRequest()) {
+        const tab = clientBrowserPaneTab(page, launcherWorkspaceKey, launcherTabId || undefined);
+        flushSync(() => workspacePane.setStateAt(paneStateKey, (current) => {
+          if (!workspacePaneHasLauncher(current, launcherTabId)) return current;
+          if (launcherTabId) return { ...current, tabs: current.tabs.map((candidate) => candidate.id === launcherTabId ? tab : candidate) };
+          return { ...current, activeTabId: tab.id, tabs: [tab] };
+        }));
+        if (workspacePane.getStateAt(paneStateKey)?.tabs.includes(tab)) return;
       }
-      const tab = clientBrowserPaneTab(page, launcher?.target.workspaceKey ?? activeClientSurfaceIdentity.workspaceKey, launcher?.id);
-      workspacePane.setStateAt(paneStateKey, (current) => {
-        if (!sourceExists(current)) return current;
-        if (launcher) return { ...current, tabs: current.tabs.map((candidate) => candidate.id === launcher.id ? tab : candidate) };
-        return { ...current, activeTabId: tab.id, tabs: [tab] };
-      });
-    } finally {
-      pendingLauncherBrowsers.current.delete(requestKey);
+      await bridge.clientBrowser({ action: "close", id: page.id });
+      finish("");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      finish(browserAccessScopeRef.current === browserAccessScope ? message : "");
     }
-  }, [accessProfile, activeClientSurfaceIdentity.workspaceKey, activeSecondaryTab, browserAccessScope, paneStateKey, workspacePane.getStateAt, workspacePane.setStateAt]);
+  }, [accessProfile, browserAccessScope, launcherTabId, launcherWorkspaceKey, paneStateKey, workspacePane.getLauncherAddressAt, workspacePane.getStateAt, workspacePane.setLauncherAddressAt, workspacePane.setStateAt]);
 
   useEffect(() => {
     let disposed = false;
@@ -2716,11 +2726,13 @@ export function OperatorShell({
       canNativeDrag={secondaryTabCanNativeDrag}
       contextActions={secondaryTabContextActions}
       focused={secondaryPaneFocused}
+      launcherAddress={accessProfile === "live" && Boolean(window.octopusTransport?.clientBrowser) ? {
+        ...workspacePane.launcherAddress, onChange: changeLauncherAddress, onSubmit: openLauncherAddress,
+      } : undefined}
       launcherFocus={launcherFocus}
       newTabShortcut={paneShortcut("new_workspace_tab")}
       onClose={closeSecondaryPane}
       onAddAction={addSecondaryTab}
-      onNavigate={accessProfile === "live" && Boolean(window.octopusTransport?.clientBrowser) ? openLauncherAddress : undefined}
       onNewTab={openLauncherTab}
       onCloseOtherTabs={closeOtherSecondaryTabs}
       onCloseTabsToRight={closeSecondaryTabsToRight}

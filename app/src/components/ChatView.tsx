@@ -414,6 +414,8 @@ export function ChatView({
         attachments={chat.attachments}
         applicationIds={chat.applicationIds}
         eventListeners={chat.eventListeners}
+        partialTaskApplications={chat.partialTaskApplications}
+        onSetApplicationConnected={chat.setDesiredApplicationConnected}
         applicationSelectionLocked={chat.applicationSelectionLocked}
         applicationSelectionLockReason={chat.applicationSelectionLockReason}
         canSubmit={chat.canSubmit}

@@ -4,12 +4,14 @@ import {
   loadChatRunMessages,
   loadChatRunStatuses,
   loadChatRuns,
+  type ChatApplicationChoice,
   type ChatRun,
   type ChatRunStatus,
   type ChatRunMessage,
   type ChatPinnedContextItem,
   type ChatWorkerChoice,
   type ChatWorkerEnvironmentRoom,
+  type PartialTaskApplication,
 } from "../../chatRuns";
 import { useClientPreferences } from "../../clientPreferences";
 import type { ProjectionResourcePhase } from "../projectionResource";
@@ -186,6 +188,8 @@ export function useChatWorkspace(
   const clientPreferences = useClientPreferences();
   const [activeRunId, setActiveRunId] = useState("");
   const {
+    applicationCatalog,
+    applicationCatalogReady,
     executionContextError,
     executionContexts,
     executionContextsLoaded,
@@ -359,6 +363,7 @@ export function useChatWorkspace(
     setPendingTurnControlsState(next);
   }, []);
   const [applicationMutationPending, setApplicationMutationPending] = useState("");
+  const applicationMutation = useMemo(() => ({ pending: false }), [accessProfile, runtimeHome]);
   const agentApplicationAdditionRef = useRef<{ agentId: string; applicationId: string } | null>(null);
   const [pendingPausedQueueSubmission, setPendingPausedQueueSubmission] = useState<PendingPausedQueueSubmission | null>(null);
 
@@ -370,7 +375,7 @@ export function useChatWorkspace(
     setActiveRunId(""); setRuns([]); setMessages([]); setRunsLoaded(false); setRunListError("");
     setPendingByRunKey({}); setPendingSteeringMessages([]); setInFlightRunKeys([]);
     setInFlightTurnControlTargets({}); setSteeringComposerPendingRunKeys([]); setPendingTurnControls({});
-    setPendingPausedQueueSubmission(null); setError("");
+    setPendingPausedQueueSubmission(null); setApplicationMutationPending(""); setError("");
   }, [accessProfile, runtimeHome]);
 
   const replaceRunPending = useCallback((runKey: string, nextMessages: ChatRenderMessage[]) => {
@@ -805,7 +810,9 @@ export function useChatWorkspace(
   const replyRunKey = replyOpen ? activeRunKey : "";
   const applicationSelectionLocked = Boolean(activeRunId) && !(
     accessProfile === "live"
+    && activeRun?.clientSurfaceRole === "task"
     && activeRun?.writable === true
+    && !activeRun.archived
     && Boolean(activeRun.recordDigest)
     && !replyOpen
     && !applicationMutationPending
@@ -834,18 +841,11 @@ export function useChatWorkspace(
   ]);
   const eventListeners = useMemo(() => {
     const titles = new Map(runs.map((run) => [run.runId, run.title]));
-    const listeners: Record<string, Pick<ChatRun, "runId" | "title">[]> = {};
-    for (const context of executionContexts) {
-      for (const worker of context.workers) {
-        for (const app of worker.applications) {
-          if (app.receivesEvents && !Object.hasOwn(listeners, app.id)) {
-            listeners[app.id] = app.receivingRunIds.map((runId) => ({ runId, title: titles.get(runId) ?? "" }));
-          }
-        }
-      }
-    }
-    return listeners;
-  }, [executionContexts, runs]);
+    return Object.fromEntries(applicationCatalog.filter((app) => app.receivesEvents).map((app) => [
+      app.id,
+      app.messageRoutes.filter((route) => route.status !== "archived").map((route) => ({ ...route, title: titles.get(route.runId) ?? "" })),
+    ]));
+  }, [applicationCatalog, runs]);
 
   function newTaskApplicationIds(ids: readonly string[], explicitId?: string) {
     return ids.filter((id) => id === explicitId || !eventListeners[id]?.length);
@@ -865,6 +865,21 @@ export function useChatWorkspace(
     ? null
     : agentPresets.find((agent) => agent.id === agentPresetId) ?? null;
   const activeTaskAgent = activeRun ? clientAgentForRun(allAgentPresets, activeRun) : null;
+  const activeTaskWorker = activeRun
+    ? executionContexts.find((context) => context.eeId === activeRun.eeId)?.workers
+      .find((worker) => worker.id === (activeRun.workerChoiceInterfaceId || activeRun.workerInterfaceId)) ?? null
+    : null;
+  const applicationCatalogBlockReason = applicationCatalogReady ? "" : executionContextError || "Task applications are refreshing.";
+  const partialTaskApplications = useMemo<PartialTaskApplication[]>(() => (
+    activeRun?.clientSurfaceRole === "task" ? applicationCatalog
+      .filter((application) => application.partialRunIds.includes(activeRun.runId))
+      .map((application) => ({
+        application,
+        completionBlockReason: applicationCatalogBlockReason
+          || taskApplicationCompletionBlockReason(application.id, application, activeRun, activeTaskAgent, activeTaskWorker),
+        removalBlockReason: applicationCatalogBlockReason || taskApplicationRemovalBlockReason(application),
+      })) : []
+  ), [activeRun, activeTaskAgent, activeTaskWorker, applicationCatalog, applicationCatalogBlockReason]);
   const capabilitySelectionReady = Boolean(
     executionContextsLoaded && providerInterfacesLoaded
     && !pendingNewTaskTargetRef.current && !newTaskTargetResolutionBlocked
@@ -1994,31 +2009,45 @@ export function useChatWorkspace(
   }
 
   function toggleApplication(applicationId: string) {
-    if (!selectedWorker?.applications.some((application) => application.id === applicationId)) return;
-    const run = runs.find((candidate) => candidate.runId === activeRunIdRef.current) ?? null;
-    if (!run) {
-      if (!selectedClientAgent) return;
-      if (!selectedClientAgent.applicationIds.includes(applicationId)) {
-        addApplicationToAgent(selectedClientAgent, applicationId);
+    if (activeRunIdRef.current) {
+      if (activeRun?.runId !== activeRunIdRef.current || applicationSelectionLocked) return;
+      if (partialTaskApplications.some(({ application }) => application.id === applicationId)) {
+        setError("Choose whether to finish connecting or disconnect this application.");
         return;
       }
-      setApplicationIds((current) => current.includes(applicationId)
-        ? current.filter((id) => id !== applicationId)
-        : [...current, applicationId].sort());
+      setDesiredApplicationConnected(applicationId, !activeRun.connectedApplicationIds.includes(applicationId));
       return;
     }
-    if (
-      accessProfile !== "live"
-      || run.turnOpen
-      || replyOpen
-      || applicationMutationPending
-      || !run.recordDigest
-    ) return;
-    const connected = !run.connectedApplicationIds.includes(applicationId);
-    if (connected && !activeTaskAgent?.applicationIds.includes(applicationId)) {
-      setError(`Application '${applicationId}' is outside this Task's immutable Agent template.`);
+    if (!selectedClientAgent || !selectedWorker?.applications.some((application) => application.id === applicationId)) return;
+    if (!selectedClientAgent.applicationIds.includes(applicationId)) {
+      addApplicationToAgent(selectedClientAgent, applicationId);
       return;
     }
+    setApplicationIds((current) => current.includes(applicationId)
+      ? current.filter((id) => id !== applicationId)
+      : [...current, applicationId].sort());
+  }
+
+  function setDesiredApplicationConnected(applicationId: string, connected: boolean) {
+    const run = activeRun;
+    if (!run || run.runId !== activeRunIdRef.current || !deliveryScopeCurrent()
+      || applicationSelectionLocked || run.turnOpen || applicationMutation.pending) return;
+    if (applicationCatalogBlockReason) {
+      setError(applicationCatalogBlockReason);
+      return;
+    }
+    const application = applicationCatalog.find((candidate) => candidate.id === applicationId);
+    const partiallyConnected = application?.partialRunIds.includes(run.runId) === true;
+    const fullyConnected = run.connectedApplicationIds.includes(applicationId) && !partiallyConnected;
+    if (connected ? fullyConnected : !fullyConnected && !partiallyConnected) return;
+    const blockReason = connected
+      ? taskApplicationCompletionBlockReason(applicationId, application, run, activeTaskAgent, activeTaskWorker)
+      : taskApplicationRemovalBlockReason(application);
+    if (blockReason) {
+      setError(blockReason);
+      return;
+    }
+    applicationMutation.pending = true;
     setApplicationMutationPending(applicationId);
     void mutateOctopusOsWorkspace({
       action: "configure_task_application",
@@ -2026,21 +2055,23 @@ export function useChatWorkspace(
       applicationId,
       connected,
       expectedDigest: run.recordDigest,
-    }).then(async () => {
-      setApplicationIds((current) => connected
-        ? [...new Set([...current, applicationId])].sort()
-        : current.filter((id) => id !== applicationId));
-      setError("");
+    }).then(async (outcome) => {
+      if (deliveryScopeCurrent() && activeRunIdRef.current === run.runId) {
+        setError(outcome.changed === false
+          ? `Task connections for '${application?.name ?? applicationId}' could not be changed.`
+          : "");
+      }
       await refreshRuns();
     }).catch((failure) => {
-      setError(formatRuntimeError(failure));
+      if (deliveryScopeCurrent() && activeRunIdRef.current === run.runId) setError(formatRuntimeError(failure));
     }).finally(() => {
-      setApplicationMutationPending("");
+      applicationMutation.pending = false;
+      if (deliveryScopeCurrent()) setApplicationMutationPending("");
     });
   }
 
   function addApplicationToAgent(agent: ClientAgentDefinition, applicationId: string) {
-    if (accessProfile !== "live" || applicationMutationPending || agentApplicationAdditionRef.current?.agentId === agent.id) return;
+    if (accessProfile !== "live" || applicationMutationPending || applicationMutation.pending || agentApplicationAdditionRef.current?.agentId === agent.id) return;
     agentApplicationAdditionRef.current = { agentId: agent.id, applicationId };
     setApplicationMutationPending(applicationId);
     void mutateOctopusOsWorkspace({
@@ -3294,7 +3325,8 @@ export function useChatWorkspace(
     composerAgentPresets,
     artifactWriterAvailable,
     attachments,
-    applicationIds,
+    applicationIds: activeRunId ? activeRun?.connectedApplicationIds ?? [] : applicationIds,
+    partialTaskApplications,
     applicationTaskTargets,
     applicationMutationPending: Boolean(applicationMutationPending),
     applicationSelectionLocked,
@@ -3378,6 +3410,7 @@ export function useChatWorkspace(
     chooseServiceTier,
     eventListeners,
     toggleApplication,
+    setDesiredApplicationConnected,
     toggleDriver,
     setText: setComposerText,
     submit,
@@ -3446,6 +3479,31 @@ function clientAgentForRun(
     && agent.workerInterfaceId === workerInterfaceId
   ));
   return projectedCandidates.length === 1 ? projectedCandidates[0] : null;
+}
+
+function taskApplicationCompletionBlockReason(
+  applicationId: string,
+  application: ChatApplicationChoice | undefined,
+  run: ChatRun,
+  agent: ClientAgentDefinition | null,
+  worker: ChatWorkerChoice | null,
+): string {
+  if (!agent?.applicationIds.includes(applicationId)) {
+    return `Application '${applicationId}' is outside this Task's immutable Agent template.`;
+  }
+  if (!application?.installed || !application.valid) return "Install or repair the application in Manage applications.";
+  if (!worker?.applications.some((candidate) => candidate.id === applicationId)) {
+    return "This application is unavailable to the task's Worker in this Project.";
+  }
+  const missingTool = application.taskCapabilities.tools.find(({ workerEnvironmentKind }) => (
+    !run.selectedWorkerEnvironmentKinds.includes(workerEnvironmentKind)
+    || !worker.drivers.some((driver) => driver.name === workerEnvironmentKind)
+  ));
+  return missingTool ? `This task does not provide Worker Environment '${missingTool.workerEnvironmentKind}'.` : "";
+}
+
+function taskApplicationRemovalBlockReason(application: ChatApplicationChoice | undefined): string {
+  return application?.manifestInstalled ? "" : "The installed application manifest is unavailable. Restore it in Manage applications to disconnect.";
 }
 
 function sameAttachmentSelection(

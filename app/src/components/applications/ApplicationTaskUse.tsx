@@ -1,11 +1,18 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { ChatRun } from "../../chatRuns";
 import { OcButton, OcCard, OcFieldRow, OcMenuItem } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { Glyph } from "../IconGlyphs";
-import { projectLabel, type ApplicationProject, type ApplicationRecord, type ApplicationTaskDestination, type ApplicationTaskTargets } from "./applicationModel";
+import { projectLabel, type ApplicationMessageRoute, type ApplicationProject, type ApplicationRecord, type ApplicationTaskDestination, type ApplicationTaskTargets } from "./applicationModel";
 
 export type ApplicationTaskRun = Pick<ChatRun, "runId" | "title" | "archived" | "clientSurfaceRole" | "eeId">;
+
+const MESSAGE_ROUTE_STATUS: Record<ApplicationMessageRoute["status"], string> = {
+  configured: "Route configured",
+  project_blocked: "Blocked by project policy",
+  project_partially_blocked: "Partly blocked by project policy",
+  archived: "Paused while archived",
+};
 
 export function ApplicationTaskUse({ application, onOpenRun, onUseApplication, projects, rootEeId, runs, targets, unavailableReason }: {
   application: ApplicationRecord;
@@ -17,10 +24,13 @@ export function ApplicationTaskUse({ application, onOpenRun, onUseApplication, p
   targets?: ApplicationTaskTargets;
   unavailableReason: string;
 }) {
-  const receivingIds = application.receiving_run_ids ?? [];
-  const receivingSet = new Set(receivingIds);
-  const otherRunIds = application.connected_run_ids.filter((id) => !receivingSet.has(id));
-  const incompleteCount = application.partially_connected_run_ids?.length ?? 0;
+  const routeWarningId = useId();
+  const routes = application.message_routes ?? [];
+  const routeByRunId = new Map(routes.map((route) => [route.run_id, route]));
+  const otherRunIds = application.connected_run_ids.filter((id) => !routeByRunId.has(id));
+  const incompleteRunIds = new Set(application.partially_connected_run_ids);
+  const otherIncompleteCount = [...incompleteRunIds].filter((id) => !routeByRunId.has(id)).length;
+  const mayReceive = routes.some((route) => route.status === "configured" || route.status === "project_partially_blocked");
   const destinations = targets?.destinations ?? [];
   const singleDestination = destinations.length === 1 ? destinations[0] : null;
   const reason = unavailableReason || (destinations.length === 0 ? targets?.unavailableReason : "");
@@ -31,16 +41,27 @@ export function ApplicationTaskUse({ application, onOpenRun, onUseApplication, p
 
   return (
     <div className="flex flex-col gap-3">
+      {chooseDestination ? (
+        <div className="flex flex-col gap-2 px-1">
+          {mayReceive ? <p className="text-xs text-secondary" id={routeWarningId}>When several tasks have access to this channel, each can receive the same message.</p> : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <UseInNewTask describedBy={mayReceive ? routeWarningId : undefined} destinations={destinations} onChoose={chooseDestination} />
+            {singleDestination ? <p className="text-xs text-secondary">{singleDestination.agentName} · {singleDestination.projectName}</p> : null}
+          </div>
+        </div>
+      ) : reason ? <p className="px-1 text-sm text-secondary">{reason}</p> : null}
       <OcCard>
         {application.receives_events ? (
           <div>
             <OcFieldRow
-              description="Allowed incoming messages can start a turn in each task listed here, in its Octopus chat history."
+              description="Messages admitted by a route appear in the receiving task’s Octopus chat. Access depends on the channel and task policies."
               label="Incoming messages"
               leading={<Glyph className="text-secondary" name="inbox" size={17} />}
             />
-            {receivingIds.length ? <ApplicationRunList ids={receivingIds} {...taskListProps} /> : application.installed ? (
-              <p className="mx-4 mb-3 text-sm text-secondary">No task is set up to receive messages.</p>
+            {routes.length ? (
+              <ApplicationRunList ids={routes.map((route) => route.run_id)} incompleteRunIds={incompleteRunIds} routes={routeByRunId} {...taskListProps} />
+            ) : application.installed ? (
+              <p className="mx-4 mb-3 text-sm text-secondary">{application.message_routes ? "No task has an incoming route from this channel." : "Incoming routes could not be read."}</p>
             ) : null}
           </div>
         ) : null}
@@ -61,42 +82,38 @@ export function ApplicationTaskUse({ application, onOpenRun, onUseApplication, p
           </div>
         ) : null}
       </OcCard>
-      {incompleteCount ? (
-        <p className="px-1 text-sm text-secondary">{incompleteCount === 1 ? "One task has" : `${incompleteCount} tasks have`} incomplete bindings for this app.</p>
+      {otherIncompleteCount ? (
+        <p className="px-1 text-sm text-secondary">{otherIncompleteCount === 1 ? "One task has" : `${otherIncompleteCount} tasks have`} incomplete bindings for this app.</p>
       ) : null}
-      {chooseDestination ? (
-        <div className="flex flex-col gap-2 px-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <UseInNewTask destinations={destinations} onChoose={chooseDestination} />
-            {singleDestination ? <p className="text-xs text-secondary">{singleDestination.agentName} · {singleDestination.projectName}</p> : null}
-          </div>
-          {receivingIds.length ? <p className="text-xs text-secondary">Adding another receiving task also sends it each incoming message.</p> : null}
-        </div>
-      ) : reason ? <p className="px-1 text-sm text-secondary">{reason}</p> : null}
     </div>
   );
 }
 
-function ApplicationRunList({ ids, onOpenRun, projects, rootEeId, runs }: {
+function ApplicationRunList({ ids, incompleteRunIds, onOpenRun, projects, rootEeId, routes, runs }: {
   ids: string[];
+  incompleteRunIds?: Set<string>;
   onOpenRun?: (runId: string, role: "home" | "task") => void;
   projects: ApplicationProject[];
   rootEeId: string;
+  routes?: Map<string, ApplicationMessageRoute>;
   runs: readonly ApplicationTaskRun[];
 }) {
   const runById = new Map(runs.map((run) => [run.runId, run]));
   const projectById = new Map(projects.map((project) => [project.ee_id, project]));
   return (
-    <ul className="mx-4 mb-3 divide-y divide-token-border rounded-lg border border-default" aria-label="Tasks">
+    <ul className="mx-4 mb-3 divide-y divide-token-border rounded-lg border border-default" aria-label={routes ? "Incoming task routes" : "Tasks using this app"}>
       {ids.map((runId) => {
         const run = runById.get(runId);
+        const route = routes?.get(runId);
         const name = run?.clientSurfaceRole === "home" ? "Home" : run?.title || runId;
-        const project = run && run.clientSurfaceRole === "task" ? projectLabel(projectById.get(run.eeId), run.eeId, rootEeId) : "";
+        const eeId = route?.ee_id ?? run?.eeId;
+        const project = eeId && run?.clientSurfaceRole !== "home" ? projectLabel(projectById.get(eeId), eeId, rootEeId) : "";
+        const details = [project, route ? MESSAGE_ROUTE_STATUS[route.status] : "", run?.archived && route?.status !== "archived" ? "Archived" : "", incompleteRunIds?.has(runId) ? "Incomplete app binding" : ""].filter(Boolean);
         return (
           <li className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2" key={runId}>
             <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
               <div className="text-sm font-medium text-default">{name}</div>
-              {project ? <div className="text-xs text-secondary">{project}{run?.archived ? " · Archived" : ""}</div> : null}
+              {details.length ? <div className="text-xs text-secondary">{details.join(" · ")}</div> : null}
             </div>
             {run && onOpenRun ? (
               <OcButton aria-label={run.clientSurfaceRole === "home" ? "Open Home" : `Open task ${name}`} onClick={() => onOpenRun(runId, run.clientSurfaceRole)} size="sm" variant="ghost">
@@ -110,7 +127,8 @@ function ApplicationRunList({ ids, onOpenRun, projects, rootEeId, runs }: {
   );
 }
 
-function UseInNewTask({ destinations, onChoose }: {
+function UseInNewTask({ describedBy, destinations, onChoose }: {
+  describedBy?: string;
   destinations: readonly ApplicationTaskDestination[];
   onChoose: (destination: ApplicationTaskDestination) => void;
 }) {
@@ -119,6 +137,7 @@ function UseInNewTask({ destinations, onChoose }: {
   return (
     <>
       <OcButton
+        aria-describedby={describedBy}
         buttonRef={anchorRef}
         leadingIcon="newTask"
         onClick={() => destinations.length === 1 ? onChoose(destinations[0]) : setOpen(true)}

@@ -696,7 +696,8 @@ export function ApplicationsView({
   }
 
   async function changeAvailability(application: ApplicationRecord, state: ApplicationProjectState, next: ApplicationAvailabilityChange) {
-    if (accessProfile !== "live") {
+    if (accessProfile === "watch" || (next.available === state.policy_allowed && next.selected === state.selected_by_default)) return;
+    if (accessProfile === "lab") {
       setApplications((current) => current.map((candidate) => candidate.id !== application.id
         ? candidate
         : {
@@ -704,10 +705,14 @@ export function ApplicationsView({
             project_states: candidate.project_states.map((projectState) => projectState.ee_id !== state.ee_id
               ? projectState
               : { ...projectState, policy_allowed: next.available, selected_by_default: next.available && next.selected }),
+            message_routes: state.policy_allowed === next.available ? candidate.message_routes : candidate.message_routes.map((route) => (
+              route.ee_id === state.ee_id && route.status !== "archived"
+                ? { ...route, status: next.available ? "configured" : "project_blocked" }
+                : route
+            )),
           }));
       return;
     }
-    if (next.available === state.policy_allowed && next.selected === state.selected_by_default) return;
     setAvailabilitySaving({ applicationId: application.id, eeId: state.ee_id });
     try {
       await mutateOctopusOsWorkspace({
@@ -1122,6 +1127,7 @@ export function ApplicationsView({
         onClose={() => setConnectTarget(null)}
         onShowApplication={(id) => { if (selectedId !== id) openApplication(id); }}
         projects={projects}
+        readOnlyAvailability={accessProfile === "watch"}
         rootEeId={rootEeId}
         sessionKey={connectTarget?.session ?? 0}
         summary={connectApplication ? summaryOf(connectApplication) : null}
@@ -1805,11 +1811,12 @@ function ApplicationDetail({
                   transition={reducedMotion ? { duration: 0 } : INSTALLED_SECTIONS_TRANSITION}
                 >
                   <div className="flex flex-col gap-[var(--detail-page-section-gap)] pt-[var(--detail-page-section-gap)]">
-                    <DetailSection title="Availability for new tasks">
+                    <DetailSection title="Project availability">
                       <ApplicationAvailabilityList
                         application={application}
                         onChange={onAvailabilityChange}
                         projects={projects}
+                        readOnly={accessProfile === "watch"}
                         rootEeId={rootEeId}
                         savingEeId={availabilitySavingEeId}
                       />

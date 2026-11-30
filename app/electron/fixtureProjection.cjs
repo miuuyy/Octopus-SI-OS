@@ -346,8 +346,13 @@ function createFixtureProjectionStore(options = {}) {
             logo_data_url: application.logo_data_url,
             logo_dark_data_url: application.logo_dark_data_url,
             interfaces: application.interfaces,
+            installed: application.installed,
+            manifest_installed: application.manifest_installed,
+            valid: application.valid,
+            partially_connected_run_ids: application.partially_connected_run_ids,
             receives_events: application.receives_events,
             receiving_run_ids: application.receiving_run_ids,
+            message_routes: application.message_routes,
             has_task_tools: application.has_task_tools,
             artifact_bindings: application.artifact_bindings,
             task_capabilities: application.task_capabilities ?? {},
@@ -1153,6 +1158,7 @@ function buildFixtureProjection() {
       record_digest: fixtureDigest(`lab-run-record:${seed.runId}`),
       ...fixtureChatAgent(chatEnvironment.ee_id, projectPresentations),
       connected_application_ids: LAB_CHAT_APPLICATIONS[seed.runId] ?? [],
+      selected_worker_environment_kinds: fixtureSelectedDriverNames(chatEnvironment.ee_id),
     });
   });
   let chatMovementSeq = 1;
@@ -2482,6 +2488,7 @@ function labApplicationRows(entries, data) {
         ? manifest.interfaces.filter((interfaceId) => Object.prototype.hasOwnProperty.call(descriptors[interfaceId]?.interface_driver_config?.private_config ?? {}, "client_connection"))
         : [],
       installed,
+      manifest_installed: installed,
       materialized: installed,
       partially_materialized: false,
       valid: true,
@@ -2513,6 +2520,11 @@ function labApplicationRows(entries, data) {
       connected_run_ids: connected,
       partially_connected_run_ids: [],
       receiving_run_ids: usage.receives_events ? connectedChats.filter((chat) => !chat.archived).map((chat) => chat.run_id) : [],
+      message_routes: usage.receives_events ? connectedChats.map((chat) => ({
+        run_id: chat.run_id,
+        ee_id: chat.ee_id,
+        status: chat.archived ? "archived" : "configured",
+      })) : [],
       project_states: data.eeInstances.map((environment) => fixtureRow({
         ee_id: environment.ee_id,
         is_root: environment.ee_id === FIXTURE_ROOT_EE_ID,

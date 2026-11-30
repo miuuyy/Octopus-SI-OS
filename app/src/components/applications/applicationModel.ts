@@ -23,6 +23,12 @@ export type ApplicationTaskTargets = {
   unavailableReason: string;
 };
 
+export type ApplicationMessageRoute = {
+  run_id: string;
+  ee_id: string;
+  status: "configured" | "project_blocked" | "project_partially_blocked" | "archived";
+};
+
 export type ApplicationConfigurationField = {
   interface_id: string;
   name: string;
@@ -88,6 +94,7 @@ export type ApplicationRecord = {
   has_task_tools: boolean;
   requires_connection: boolean;
   receiving_run_ids: string[];
+  message_routes: ApplicationMessageRoute[];
   connected_run_ids: string[];
   partially_connected_run_ids?: string[];
   project_states: ApplicationProjectState[];

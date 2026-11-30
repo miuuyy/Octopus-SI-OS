@@ -304,6 +304,12 @@ const secondaryTabs = () => secondaryTabButtons().filter((tab) => !tab.closest("
 const titlebarContext = () => document.querySelector(".app-titlebar-surface-context")?.textContent ?? "";
 const button = (label, scope = document) => scope.querySelector(`button[aria-label="${label}"]`);
 const newTabButton = () => pane("secondary").querySelector('.workspace-pane-tab-add button[aria-label="New tab"]');
+const browserAddressField = () => pane("secondary")?.querySelector('input[aria-label="Search or enter a URL"]');
+function setBrowserAddress(value) {
+  const input = browserAddressField();
+  Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set.call(input, value);
+  input.dispatchEvent(new w.Event("input", { bubbles: true }));
+}
 const pointer = (target, type, x = 10, y = 10) => {
   const event = new w.MouseEvent(type, { button: 0, clientX: x, clientY: y, bubbles: true, cancelable: true });
   Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true } });
@@ -453,23 +459,18 @@ test("the browser New tab navigates only on submit and replaces its own tab even
   const previousFocus = stubIn("primary", "home");
   previousFocus.tabIndex = 0;
   previousFocus.focus();
-  const addressField = () => pane("secondary")?.querySelector('input[aria-label="Search or enter a URL"]');
-  const setAddress = (value) => {
-    const input = addressField();
-    Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set.call(input, value);
-    input.dispatchEvent(new w.Event("input", { bubbles: true }));
-  };
+  const addressField = browserAddressField;
   const press = (target, key, options = {}) => target.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
   const apple = /Mac|iPhone|iPad/.test(w.navigator.platform);
   press(document.body, "t", { code: "KeyT", [apple ? "metaKey" : "ctrlKey"]: true });
   await until(() => addressField() && document.activeElement === addressField(), "New tab did not focus its address field");
   assert.deepEqual(secondaryTabs().map((tab) => tab.textContent), ["New tab"]);
-  setAddress("private draft");
+  setBrowserAddress("private draft");
   newTabButton().click();
   await until(() => secondaryTabs().length === 2 && addressField()?.value === "", "the second tab did not get its own address draft");
   const [originalTab, submittedTab] = secondaryTabs();
   const submittedId = submittedTab.id;
-  setAddress("project plans");
+  setBrowserAddress("project plans");
   assert.deepEqual(host.called("clientBrowser"), [], "typing must make no browser requests");
   addressField().form.requestSubmit();
   await until(() => host.called("clientBrowser").length === 1, "submitting did not open the web address");
@@ -497,6 +498,75 @@ test("the browser New tab navigates only on submit and replaces its own tab even
   await until(() => addressField()?.value === "", "Escape did not clear the New tab address");
   press(addressField(), "Escape");
   await until(() => !pane("secondary") && document.activeElement === previousFocus, "closing the last tab did not return focus to its opener");
+});
+
+test("New tab keeps address failures scoped to their source and does not dispatch file paths", { timeout: 20_000 }, async (test) => {
+  const host = fakeHost();
+  const rejectFirst = gate();
+  const finishSecond = gate();
+  test.after(() => { rejectFirst.open(); finishSecond.open(); });
+  let attempts = 0;
+  host.transport.clientBrowser = async (request) => {
+    if (request.action !== "open") return null;
+    if (++attempts === 1) {
+      await rejectFirst.promise;
+      throw new Error("Could not open the intranet");
+    }
+    await finishSecond.promise;
+    return { id: "late-page", url: request.url, title: "Late page", loading: false, canGoBack: false, canGoForward: false, error: "" };
+  };
+  await mount(host);
+  await openTask("run-1");
+  await command("new_workspace_tab");
+  const addressError = () => browserAddressField()?.form.querySelector('[role="alert"]')?.textContent;
+  const submit = () => browserAddressField().form.requestSubmit();
+  for (const input of ["\\\\server\\share\\budget.xlsx", "//server/share/budget.xlsx", "//server.example.org/share\\budget.xlsx"]) {
+    setBrowserAddress(input);
+    await until(() => browserAddressField()?.value === input && !addressError(), "editing must clear the previous address error");
+    submit();
+    await until(() => addressError()?.includes("Local files open in Files"), "the launcher did not explain why it rejected a file path");
+    assert.deepEqual(host.called("clientBrowser"), []);
+  }
+
+  const paneTabId = (tab) => tab.closest("[data-pane-tab-id]").dataset.paneTabId;
+  const sourceId = paneTabId(secondaryTabs()[0]);
+  const origin = () => secondaryTabs().find((tab) => paneTabId(tab) === sourceId);
+  const address = "http://intranet/share";
+  setBrowserAddress(address);
+  submit();
+  await until(() => browserAddressField()?.readOnly, "a submitted address should be pending");
+  newTabButton().click();
+  await until(() => secondaryTabs().length === 2 && browserAddressField()?.value === "", "the next tab inherited the submitted address");
+  assert.equal(browserAddressField().readOnly, false);
+  assert.equal(addressError(), undefined);
+  origin().click();
+  await until(() => browserAddressField()?.value === address && browserAddressField()?.readOnly, "the source tab lost its pending state");
+  submit();
+  assert.deepEqual(host.called("clientBrowser"), [[{ action: "open", url: address }]], "returning to a pending tab must not reopen the page");
+
+  await openTask("run-2");
+  await command("new_workspace_tab");
+  rejectFirst.open();
+  await settle();
+  assert.equal(browserAddressField().value, "");
+  assert.equal(addressError(), undefined, "the failure should never appear in another task");
+  await openTask("run-1");
+  await until(() => addressError() === "Could not open the intranet", "returning to the source did not show its rejected request");
+  assert.equal(browserAddressField().value, address);
+  assert.equal(browserAddressField().readOnly, false);
+  assert.equal(browserAddressField().getAttribute("aria-invalid"), "true");
+
+  setBrowserAddress("//example.org/retry");
+  await until(() => !addressError(), "editing did not clear the rejected request");
+  submit();
+  await until(() => browserAddressField()?.readOnly, "the edited address did not submit");
+  assert.deepEqual(host.called("clientBrowser").at(-1), [{ action: "open", url: "https://example.org/retry" }]);
+  origin().dispatchEvent(new w.KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+  await until(() => !origin() && browserAddressField()?.value === "", "deleting the source did not clear its draft");
+  finishSecond.open();
+  await until(() => host.called("clientBrowser").some(([request]) => request.action === "close" && request.id === "late-page"), "the removed tab's late page was not closed");
+  assert.equal(addressError(), undefined);
+  assert.equal(browserAddressField().readOnly, false);
 });
 
 test("shortcut customization uses keyboard and pointer order and saves its selected tiles on Done", { timeout: 20_000 }, async () => {

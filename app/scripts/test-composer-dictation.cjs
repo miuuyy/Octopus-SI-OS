@@ -86,7 +86,9 @@ globalThis.AudioContext = class {
 const speak = (level) => media.processors.at(-1).onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(7200).fill(level) } });
 
 const React = require("react");
+const { act } = React;
 const { createRoot } = require("react-dom/client");
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const stubbed = {
   ProviderModelPicker: "export function ProviderModelPicker() { return null; }",
   RichComposerEditor: 'import { forwardRef, useImperativeHandle, useRef } from "react"; export const RichComposerEditor = forwardRef(function RichComposerEditor({ text, onKeyDown, onTextChange }, ref) { const field = useRef(null); useImperativeHandle(ref, () => ({ startDictation() {}, updateDictation(value) { field.current.dataset.dictationDraft = value; }, cancelDictation() { delete field.current.dataset.dictationDraft; }, finishDictation(value) { delete field.current.dataset.dictationDraft; onTextChange(value); return value; } })); return createElement("textarea", { ref: field, readOnly: true, value: text, onKeyDown }); });',
@@ -118,36 +120,29 @@ const compiled = build({
 
 const container = document.getElementById("root");
 const root = createRoot(container);
-after(() => { root.unmount(); w.close(); });
-const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+after(async () => { await act(async () => root.unmount()); w.close(); });
 const query = (selector) => container.querySelector(selector);
 const noop = () => {};
 async function showComposer(texts, submissions = []) {
   const { ChatComposer, ClientPreferencesProvider } = await compiled;
-  root.render(null);
-  await settle();
-  root.render(React.createElement(ClientPreferencesProvider, { profile: "live" }, React.createElement(ChatComposer, {
+  await act(async () => root.render(null));
+  await act(async () => root.render(React.createElement(ClientPreferencesProvider, { profile: "live" }, React.createElement(ChatComposer, {
     accessProfile: "live", runtimeHome: "/fixture/home", text: "", attachments: [], providerInterfaces: [], providerInterfaceId: "provider", providerModel: "model", reasoningEffort: "high",
     submissionMode: "send", canSubmit: false, onSubmit: (...args) => submissions.push(args), onKeyDown: noop, onTextChange: (text) => texts.push(text), onFilesPicked: noop, onRemoveAttachment: noop,
     onProviderInterfaceChange: noop, onProviderModelChange: noop, onReasoningEffortChange: noop, fileInputRef: { current: null },
-  })));
-  await settle();
+  }))));
 }
 const press = async (label) => {
   const button = query(`button[aria-label="${label}"]`);
   assert.ok(button, label);
-  button.click();
-  await settle();
+  await act(async () => button.click());
 };
 const startDictation = async () => {
   await press("Dictate");
-  const deadline = performance.now() + 2_000;
-  while (!query('button[aria-label="Stop dictation"] canvas[data-mode="text"]') && performance.now() < deadline) await settle(10);
   assert.ok(query('button[aria-label="Stop dictation"] canvas[data-mode="text"]'), "dictation capture has rendered its Stop control");
 };
 const cancelDictation = async () => {
-  query("textarea").dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  await settle();
+  await act(async () => { query("textarea").dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
 };
 const latestBars = () => draws.at(-1).splice(0).map(({ x, width, height }) => ({ x: Math.round(x * 100) / 100, width, height }));
 
@@ -159,13 +154,10 @@ test("initial mount effects preserve dictation started immediately after commit"
     React.useLayoutEffect(() => { void dictation.startDictation(); }, [dictation.startDictation]);
     return React.createElement("span", { "data-capture": dictation.isDictating ? "recording" : dictation.isStarting ? "starting" : "idle" });
   }
-  root.render(React.createElement(ClientPreferencesProvider, { profile: "live" }, React.createElement(CaptureOnCommit)));
-  const deadline = performance.now() + 2_000;
-  while (!query('[data-capture="recording"]') && performance.now() < deadline) await settle(10);
+  await act(async () => root.render(React.createElement(ClientPreferencesProvider, { profile: "live" }, React.createElement(CaptureOnCommit))));
   assert.ok(query('[data-capture="recording"]'), "initial passive effects must preserve the microphone startup operation");
   assert.equal(media.tracks.at(-1).stopped, false);
-  root.render(null);
-  await settle();
+  await act(async () => root.render(null));
   assert.equal(media.tracks.at(-1).stopped, true, "unmount still releases the microphone");
 });
 
@@ -182,8 +174,9 @@ test("streaming dictation keeps the composer controls and shows six responsive b
   assert.equal(bars.length, 6);
   assert.ok(bars.every((bar) => bar.width === 2 && bar.height > 3));
   assert.ok(streamedAudio.at(-1).bytes instanceof ArrayBuffer);
-  streamListeners.forEach((listener) => listener({ attemptId: activeAttempt, type: "transcript", text: "Words appearing while speaking" }));
-  await settle();
+  await act(async () => {
+    streamListeners.forEach((listener) => listener({ attemptId: activeAttempt, type: "transcript", text: "Words appearing while speaking" }));
+  });
   assert.equal(query("textarea").dataset.dictationDraft, "Words appearing while speaking");
   assert.deepEqual(texts, [], "intermediate speech is not published as a saved draft");
   await cancelDictation();
@@ -199,26 +192,23 @@ test("cancelling dictation preserves its audio without inserting text while Stop
   assert.ok(query('button[aria-label="Add files and more"]'));
   assert.ok(query('.composer-footer button[aria-label="Send"]'));
   speak(0.2);
-  await settle(280);
   await cancelDictation();
   assert.ok(!query(".composer-voice-footer"));
   assert.ok(media.tracks.at(-1).stopped);
-  await settle(750);
   assert.deepEqual(texts, [], "a cancelled dictation is never transcribed");
   assert.equal(saved.length, countBefore + 1, "cancelled audio remains in Recent recordings");
   await startDictation();
   speak(0.2);
-  await settle(280);
   await press("Stop dictation");
-  await settle(750);
   assert.deepEqual(texts, ["A recognized dictation."]);
 });
 
 test("ten-minute dictation stops capture and its full WAV fits the transcription boundary", async () => {
   await showComposer([]);
   await startDictation();
-  await settle(260);
-  media.processors.at(-1).onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(24_000 * 600 + 1) } });
+  await act(async () => {
+    media.processors.at(-1).onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(24_000 * 600 + 1) } });
+  });
   assert.ok(media.tracks.at(-1).stopped);
   const bytes = Buffer.alloc(44 + 24_000 * 600 * 2);
   bytes.write("RIFF"); bytes.write("WAVE", 8);
@@ -226,7 +216,6 @@ test("ten-minute dictation stops capture and its full WAV fits the transcription
   assert.equal(decodeAudio(request).byteLength, bytes.length);
   assert.throws(() => decodeAudio({ ...request, durationMs: 600_001 }), /10 minutes/);
   assert.throws(() => decodeAudio({ ...request, bytes: Buffer.alloc(bytes.length + 1) }), /10 minutes/);
-  await settle(750);
 });
 
 test("a failed dictation opens its exact recording in Voice settings and retries without sending", async () => {
@@ -241,8 +230,9 @@ test("a failed dictation opens its exact recording in Voice settings and retries
   const destinations = [];
   const receive = (event) => destinations.push(event.detail);
   w.addEventListener("octopus:client-command", receive);
-  [...container.querySelectorAll("button")].find((button) => button.textContent === "View recording").click();
-  await settle();
+  await act(async () => {
+    [...container.querySelectorAll("button")].find((button) => button.textContent === "View recording").click();
+  });
   w.removeEventListener("octopus:client-command", receive);
   assert.deepEqual(destinations, [{ id: "open_settings", source: "surface", settingsDestination: { sectionId: "voice-audio", dictationRecordingId: saved.at(-1).entry.id } }]);
   assert.equal(document.querySelector('[role="dialog"]'), null);
@@ -255,13 +245,6 @@ test("a failed dictation opens its exact recording in Voice settings and retries
   assert.equal(query(".composer-voice-recovery"), null, "successful transcription adds no saved notice");
 });
 
-async function pressDocument(label) {
-  const button = document.querySelector(`button[aria-label="${label}"]`);
-  assert.ok(button, label);
-  button.click();
-  await settle();
-}
-
 test("cancelling a pending transcription rejects its late result and releases the microphone", async () => {
   const texts = [];
   await showComposer(texts);
@@ -271,8 +254,7 @@ test("cancelling a pending transcription rejects its late result and releases th
   speak(0.2);
   await press("Stop dictation");
   await cancelDictation();
-  finish({ ok: true, value: { provider: "codex", model: "fixture", text: "Late result" } });
-  await settle();
+  await act(async () => finish({ ok: true, value: { provider: "codex", model: "fixture", text: "Late result" } }));
   assert.deepEqual(texts, []);
   assert.ok(media.tracks.at(-1).stopped);
 });
@@ -290,17 +272,17 @@ test("the dictation send arrow transcribes and submits its text while the stop b
 
 test("recent recordings render inline in Voice settings with exact-record recovery and recording actions", async () => {
   const { DictationRecordings, ClientPreferencesProvider } = await compiled;
-  const entry = { version: 1, id: require("node:crypto").randomUUID(), createdAtMs: Date.now(), durationMs: 1_000,
+  const entry = { version: 1, id: crypto.randomUUID(), createdAtMs: Date.now(), durationMs: 1_000,
     byteLength: 48_044, text: "A saved dictation.", status: "transcribed" };
-  saved.push({ entry, bytes: new Uint8Array(entry.byteLength) });
+  const other = { ...entry, id: crypto.randomUUID(), createdAtMs: entry.createdAtMs + 1, text: "A different recording." };
+  saved.push({ entry, bytes: new Uint8Array(entry.byteLength) }, { entry: other, bytes: new Uint8Array(other.byteLength) });
   const recordingId = entry.id;
   let showedAll = false;
-  root.render(React.createElement(ClientPreferencesProvider, { profile: "live" }, React.createElement(DictationRecordings, { recordingId, onShowAll: () => { showedAll = true; } })));
-  await settle();
+  await act(async () => root.render(React.createElement(ClientPreferencesProvider, { profile: "live" }, React.createElement(DictationRecordings, { recordingId, onShowAll: () => { showedAll = true; } }))));
   assert.match(container.textContent, /Recent recordings/);
   assert.match(container.textContent, /Your last 20 recordings are saved on this device/);
   assert.equal(container.querySelectorAll(".dictation-recording-row").length, 1);
-  assert.ok(query(".dictation-recording-text.is-selected"));
+  assert.equal(query(".dictation-recording-text.is-selected")?.textContent, entry.text);
   assert.equal(document.querySelector('[role="dialog"], audio, [role="switch"]'), null);
   const copied = [];
   w.octopusTransport.copyText = async (text) => { copied.push(text); };
@@ -310,8 +292,7 @@ test("recent recordings render inline in Voice settings with exact-record recove
   await press("Recording actions");
   assert.ok([...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent.includes("Download recording")));
   assert.ok([...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent.includes("Delete recording")));
-  document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  await settle();
-  [...container.querySelectorAll("button")].find((button) => button.textContent === "Show all recordings").click();
+  await act(async () => { document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await act(async () => { [...container.querySelectorAll("button")].find((button) => button.textContent === "Show all recordings").click(); });
   assert.equal(showedAll, true);
 });

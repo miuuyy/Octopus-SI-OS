@@ -163,13 +163,13 @@ test("a new task lists its Agent's applications, the rest it could be given, and
   await close();
   const held = await utilityBar({ applicationIds: [], eventListeners: { "app.notes": [{ runId: "r-inbox", title: "Inbox" }] } });
   await press(held.trigger("workspace-applications"));
-  assert.ok(text(menuRows()[0]).includes("Messages arrive in “Inbox”"));
+  assert.ok(text(menuRows()[0]).includes("Set up to receive messages in “Inbox”"));
   await close();
   const receiver = await utilityBar({ runId: "r-inbox", eventListeners: { "app.notes": [{ runId: "r-inbox", title: "Inbox" }] } });
   await press(receiver.trigger("workspace-applications"));
   const channel = document.querySelector('[role="menuitemcheckbox"]');
   assert.equal(channel.getAttribute("aria-checked"), "true");
-  assert.ok(text(channel).includes("Messages arrive in this task"));
+  assert.ok(text(channel).includes("This task is set up to receive messages"));
   await close();
   let managed = 0;
   const empty = await utilityBar({ agentPresetId: "", applicationIds: [], driverNames: [], onManageApplications: () => { managed += 1; } });
@@ -209,6 +209,27 @@ async function dialog(workers, overrides = {}) {
   };
   return { submitted, panel, select, name, alert: () => text(panel.querySelector('[role="alert"]') ?? panel) };
 }
+
+test("partial app connections show explicit completion and removal even outside the Agent", async () => {
+  const requests = [];
+  const partial = {
+    application: { id: "app.mail", name: "Mail", description: "Incoming mail", category: "connector", receivesEvents: true },
+    completionBlockReason: "This Agent does not have access to Mail.",
+    removalBlockReason: "",
+  };
+  const view = await utilityBar({ runId: "r-old", applicationIds: [], partialTaskApplications: [partial],
+    onSetApplicationConnected: (id, connected) => requests.push([id, connected]) });
+  const trigger = view.trigger("workspace-applications");
+  assert.match(text(trigger), /incomplete/);
+  await press(trigger);
+  const items = menuRows();
+  assert.equal(items.filter((row) => row.textContent.includes("Finish connecting Mail")).length, 1);
+  assert.equal(items.find((row) => row.textContent.includes("Finish connecting Mail")).disabled, true);
+  await click(items.find((row) => row.textContent.includes("Disconnect Mail")));
+  assert.deepEqual(requests, [["app.mail", false]]);
+  assert.deepEqual(view.calls, []);
+  await close();
+});
 
 test("a new Agent starts from its project's one reusable worker, offers only admitted visible models, and submits exactly the choice", async () => {
   const view = await dialog([sourceWorker("worker.source"), sourceWorker("worker.other", false)]);

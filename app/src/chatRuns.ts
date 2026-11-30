@@ -1,3 +1,4 @@
+import type { ApplicationMessageRoute } from "./components/applications/applicationModel";
 import type { VoiceCallBinding } from "./components/voice/voiceCallArtifacts";
 import { formatProjectionError, readProjection } from "./projectionClient";
 import { normalizeTaskAccessMode, type TaskAccessMode } from "./components/chat/taskAccess";
@@ -46,6 +47,7 @@ export type ChatRun = {
   } | null;
   recordDigest: string;
   connectedApplicationIds: string[];
+  selectedWorkerEnvironmentKinds: string[];
   lastTerminalMessage: ChatTerminalMessage | null;
 };
 
@@ -147,7 +149,8 @@ export type ChatModelOutput = {
   };
 };
 
-export type ApplicationReceivers = Readonly<Record<string, readonly Pick<ChatRun, "runId" | "title">[]>>;
+export type TaskMessageRoute = { runId: string; status: ApplicationMessageRoute["status"] };
+export type ApplicationReceivers = Readonly<Record<string, readonly (TaskMessageRoute & { title: string })[]>>;
 
 export type ChatApplicationChoice = {
   id: string;
@@ -158,14 +161,29 @@ export type ChatApplicationChoice = {
   logoDataUrl: string;
   logoDarkDataUrl: string;
   interfaces: string[];
+  installed: boolean;
+  manifestInstalled: boolean;
+  valid: boolean;
+  partialRunIds: string[];
   receivesEvents: boolean;
-  receivingRunIds: string[];
+  messageRoutes: TaskMessageRoute[];
   hasTaskTools: boolean;
   artifactBindings: Array<{ artifactId: string; label: string }>;
   taskCapabilities: {
     tools: ChatApplicationToolCapability[];
   };
   selectedByDefault: boolean;
+};
+
+export type PartialTaskApplication = {
+  application: ChatApplicationChoice;
+  completionBlockReason: string;
+  removalBlockReason: string;
+};
+
+export type ChatCapabilityCatalog = {
+  executionContexts: ChatExecutionContext[];
+  applications: ChatApplicationChoice[];
 };
 
 export type ChatUnavailableApplicationChoice = ChatApplicationChoice & {
@@ -354,6 +372,7 @@ type RawChatRunRow = {
   continued_from?: unknown;
   record_digest?: unknown;
   connected_application_ids?: unknown;
+  selected_worker_environment_kinds?: unknown;
   last_terminal_message?: unknown;
 };
 
@@ -460,6 +479,7 @@ export function projectChatRuns(response: { chats?: RawChatRunRow[] }): ChatRun[
       continuedFrom: asContinuation(row.continued_from),
       recordDigest: asString(row.record_digest),
       connectedApplicationIds: asStringArray(row.connected_application_ids),
+      selectedWorkerEnvironmentKinds: asStringArray(row.selected_worker_environment_kinds),
       lastTerminalMessage: asTerminalMessage(row.last_terminal_message),
     }))
     .filter((run) => Boolean(run.runId))
@@ -504,27 +524,38 @@ function asTerminalMessage(value: unknown): ChatTerminalMessage | null {
   };
 }
 
-export async function loadChatExecutionContexts(
+type ChatCapabilityProjectionResponse = { application_catalog?: unknown[]; contexts?: unknown[] };
+
+export async function loadChatCapabilityCatalog(
   displayNames: ReadonlyMap<string, string> = new Map(),
   presentationColors: ReadonlyMap<string, string> = new Map(),
   presentationIcons: ReadonlyMap<string, string> = new Map(),
-): Promise<ChatExecutionContext[]> {
-  const response = await readProjection<{ application_catalog?: unknown[]; contexts?: unknown[] }>("projection.operator.chat.contexts");
-  return projectChatExecutionContexts(response, displayNames, presentationColors, presentationIcons);
+): Promise<ChatCapabilityCatalog> {
+  const response = await readProjection<ChatCapabilityProjectionResponse>("projection.operator.chat.contexts");
+  return projectChatCapabilityCatalog(response, displayNames, presentationColors, presentationIcons);
 }
 
 export function projectChatExecutionContexts(
-  response: { application_catalog?: unknown[]; contexts?: unknown[] },
+  response: ChatCapabilityProjectionResponse,
   displayNames: ReadonlyMap<string, string> = new Map(),
   presentationColors: ReadonlyMap<string, string> = new Map(),
   presentationIcons: ReadonlyMap<string, string> = new Map(),
 ): ChatExecutionContext[] {
+  return projectChatCapabilityCatalog(response, displayNames, presentationColors, presentationIcons).executionContexts;
+}
+
+function projectChatCapabilityCatalog(
+  response: ChatCapabilityProjectionResponse,
+  displayNames: ReadonlyMap<string, string>,
+  presentationColors: ReadonlyMap<string, string>,
+  presentationIcons: ReadonlyMap<string, string>,
+): ChatCapabilityCatalog {
   const applicationCatalog = new Map((Array.isArray(response.application_catalog) ? response.application_catalog : []).flatMap((value) => {
     const application = asRecord(value);
     const id = asString(application.id);
     return id ? [[id, application] as const] : [];
   }));
-  return (Array.isArray(response.contexts) ? response.contexts : []).flatMap((value) => {
+  const executionContexts = (Array.isArray(response.contexts) ? response.contexts : []).flatMap((value) => {
     const row = asRecord(value);
     const eeId = asString(row.ee_id);
     if (!eeId) return [];
@@ -588,6 +619,7 @@ export function projectChatExecutionContexts(
       workers,
     }];
   });
+  return { executionContexts, applications: asApplicationChoices([...applicationCatalog.values()], applicationCatalog) };
 }
 
 export async function loadChatWorkerEnvironmentRooms(): Promise<ChatWorkerEnvironmentRoom[]> {
@@ -731,8 +763,12 @@ function asApplicationChoices(
       logoDataUrl: asString(application.logo_data_url),
       logoDarkDataUrl: asString(application.logo_dark_data_url),
       interfaces: asStringArray(application.interfaces),
+      installed: application.installed === true,
+      manifestInstalled: application.manifest_installed === true,
+      valid: application.valid === true,
+      partialRunIds: asStringArray(application.partially_connected_run_ids),
       receivesEvents: application.receives_events === true,
-      receivingRunIds: asStringArray(application.receiving_run_ids),
+      messageRoutes: asTaskMessageRoutes(application.message_routes),
       hasTaskTools: application.has_task_tools === true,
       artifactBindings: (Array.isArray(application.artifact_bindings)
         ? application.artifact_bindings
@@ -744,6 +780,16 @@ function asApplicationChoices(
       taskCapabilities: asApplicationTaskCapabilities(application.task_capabilities),
       selectedByDefault: selection.selected_by_default === true,
     }];
+  });
+}
+
+function asTaskMessageRoutes(value: unknown): TaskMessageRoute[] {
+  return (Array.isArray(value) ? value : []).flatMap((entry) => {
+    const row = asRecord(entry);
+    const runId = asString(row.run_id);
+    const status = row.status;
+    return runId && (status === "configured" || status === "project_blocked" || status === "project_partially_blocked" || status === "archived")
+      ? [{ runId, status }] : [];
   });
 }
 

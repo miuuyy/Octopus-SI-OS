@@ -2,9 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createLatestProjectionRead } from "../../shell/latestProjectionRead";
 import {
   formatProjectionError,
-  loadChatExecutionContexts,
+  loadChatCapabilityCatalog,
   loadChatWorkerEnvironmentRooms,
-  type ChatExecutionContext,
+  type ChatCapabilityCatalog,
   type ChatWorkerEnvironmentRoom,
 } from "../../chatRuns";
 import type { OctopusClientAccessProfile, OctopusProviderInterface } from "../../electron";
@@ -14,7 +14,7 @@ import {
   readProjection,
   readProviderInterfaceRateLimits,
 } from "../../projectionClient";
-import { useProjectionChange, useProjectionRegistryGeneration, useProjectionStructureGeneration } from "../../projectionLive";
+import { useProjectionRegistryGeneration, useProjectionStructureGeneration } from "../../projectionLive";
 import { formatRuntimeError } from "../../runtimeClient";
 import { readClientChatProjects, subscribeClientChatProjects } from "../../shell/clientWorkspaces";
 import { toolPresentationsFromProjection } from "./chatActivityProjection";
@@ -35,9 +35,7 @@ export function useChatCapabilityCatalog(
   const providerUsageReadRef = useRef<ProviderRead | null>(null);
   const capabilityCatalogScopeRef = useRef("");
   const [projectPresentationGeneration, setProjectPresentationGeneration] = useState(0);
-  const [executionContexts, setExecutionContexts] = useState<ChatExecutionContext[]>([]);
-  const [executionContextsLoaded, setExecutionContextsLoaded] = useState(false);
-  const [completedCapabilityReadKey, setCompletedCapabilityReadKey] = useState("");
+  const [capabilityRead, setCapabilityRead] = useState<{ catalog: ChatCapabilityCatalog; key: string; providerKey: string } | null>(null);
   const [roomRead, setRoomRead] = useState<{ scope: string; rooms: ChatWorkerEnvironmentRoom[]; error: string } | null>(null);
   const [toolPresentations, setToolPresentations] = useState<ChatToolPresentationIndex>({});
   const [executionContextError, setExecutionContextError] = useState("");
@@ -49,19 +47,14 @@ export function useChatCapabilityCatalog(
   const [providerUsageError, setProviderUsageError] = useState("");
   const projectionStructureGeneration = useProjectionStructureGeneration();
   const projectionRegistryGeneration = useProjectionRegistryGeneration();
-  const projectionChange = useProjectionChange();
-  const capabilityConfigurationGeneration = useRef(0);
-  if (projectionChange.kind === "structure" || projectionChange.kind === "files") {
-    capabilityConfigurationGeneration.current = projectionChange.generation;
-  }
   const scope = JSON.stringify([accessProfile, enabled, runtimeReady, runtimeHome]);
   const roomScope = JSON.stringify([scope, taskRunId]);
   const selectedRooms = taskRunId && roomRead?.scope === roomScope ? roomRead : null;
   const providerReadKey = JSON.stringify([scope, projectionRegistryGeneration]);
-  const capabilityReadKey = JSON.stringify([providerReadKey, projectPresentationGeneration, capabilityConfigurationGeneration.current]);
+  const capabilityReadKey = JSON.stringify([providerReadKey, projectPresentationGeneration, projectionStructureGeneration]);
   const capabilityContextRef = useRef(capabilityReadKey);
   useLayoutEffect(() => { capabilityContextRef.current = capabilityReadKey; }, [capabilityReadKey]);
-  const capabilityReads = useMemo(() => createLatestProjectionRead<ChatExecutionContext[]>(), [capabilityReadKey]);
+  const capabilityReads = useMemo(() => createLatestProjectionRead<ChatCapabilityCatalog>(), [capabilityReadKey]);
   useEffect(() => () => capabilityReads.invalidate(), [capabilityReads]);
   const roomReads = useMemo(() => createLatestProjectionRead<ChatWorkerEnvironmentRoom[]>(), [roomScope]);
   useEffect(() => () => roomReads.invalidate(), [roomReads]);
@@ -171,37 +164,32 @@ export function useChatCapabilityCatalog(
   useEffect(() => {
     if (!enabled || !hasProjectionBridge()) {
       capabilityCatalogScopeRef.current = "";
-      setExecutionContexts([]);
-      setExecutionContextsLoaded(false);
+      setCapabilityRead(null);
       setToolPresentations({});
       setExecutionContextError("");
       return;
     }
     if (capabilityCatalogScopeRef.current !== scope) {
       capabilityCatalogScopeRef.current = scope;
-      setExecutionContexts([]);
-      setExecutionContextsLoaded(false);
+      setCapabilityRead(null);
       setExecutionContextError("");
     }
     const projectPresentations = readClientChatProjects(accessProfile);
     const projectDisplayNames = new Map(projectPresentations.map((project) => [project.id, project.name]));
     const projectColors = new Map(projectPresentations.map((project) => [project.id, project.color]));
     const projectIcons = new Map(projectPresentations.map((project) => [project.id, project.icon]));
-    void capabilityReads.request(() => loadChatExecutionContexts(projectDisplayNames, projectColors, projectIcons))
-      .then((contexts) => {
-        if (!contexts || capabilityContextRef.current !== capabilityReadKey) return;
-        setExecutionContexts(contexts);
-        setCompletedCapabilityReadKey(providerReadKey);
-        setExecutionContextsLoaded(true);
+    void capabilityReads.request(() => loadChatCapabilityCatalog(projectDisplayNames, projectColors, projectIcons))
+      .then((catalog) => {
+        if (!catalog || capabilityContextRef.current !== capabilityReadKey) return;
+        setCapabilityRead({ catalog, key: capabilityReadKey, providerKey: providerReadKey });
         setExecutionContextError("");
       })
       .catch((failure) => {
         if (capabilityContextRef.current === capabilityReadKey) {
-          setExecutionContextsLoaded(false);
           setExecutionContextError(formatProjectionError(failure));
         }
       });
-  }, [accessProfile, enabled, projectPresentationGeneration, projectionStructureGeneration, providerReadKey, scope, capabilityReads, capabilityReadKey]);
+  }, [accessProfile, enabled, providerReadKey, scope, capabilityReads, capabilityReadKey]);
 
   useEffect(() => {
     if (!enabled || !taskRunId || !hasProjectionBridge()) return;
@@ -234,10 +222,13 @@ export function useChatCapabilityCatalog(
     };
   }, [enabled, projectionRegistryGeneration]);
 
+  const scopedRead = capabilityCatalogScopeRef.current === scope ? capabilityRead : null;
   return {
     executionContextError: capabilityCatalogScopeRef.current === scope ? executionContextError : "",
-    executionContexts: capabilityCatalogScopeRef.current === scope ? executionContexts : [],
-    executionContextsLoaded: capabilityCatalogScopeRef.current === scope && executionContextsLoaded && completedCapabilityReadKey === providerReadKey,
+    executionContexts: scopedRead?.catalog.executionContexts ?? [],
+    executionContextsLoaded: scopedRead?.providerKey === providerReadKey && !executionContextError,
+    applicationCatalog: scopedRead?.catalog.applications ?? [],
+    applicationCatalogReady: scopedRead?.key === capabilityReadKey && !executionContextError,
     providerInterfaceError: providerReadScopeRef.current === scope ? providerInterfaceError : "",
     providerInterfaces: providerReadScopeRef.current === scope ? providerInterfaces : [],
     providerInterfacesLoaded: providerReadScopeRef.current === scope && providerInterfacesLoaded,

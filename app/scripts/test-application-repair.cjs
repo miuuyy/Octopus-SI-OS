@@ -133,7 +133,12 @@ test("channel details show the verified account and receiving tasks separately f
   const calls = [];
   const channel = application("channel", {
     category: "plugin", installed: true, receives_events: true, has_task_tools: true, requires_connection: true,
-    connected_run_ids: ["receiving", "tools-only"], receiving_run_ids: ["receiving"],
+    connected_run_ids: ["tools-only"], receiving_run_ids: ["receiving", "blocked"], partially_connected_run_ids: ["receiving"],
+    message_routes: [
+      { run_id: "receiving", ee_id: "ee.root", status: "configured" },
+      { run_id: "blocked", ee_id: "ee.root", status: "project_blocked" },
+      { run_id: "archived", ee_id: "ee.root", status: "archived" },
+    ],
     connection_interfaces: ["world_channel"],
     project_states: [{ ee_id: "ee.root", ceiling_allowed: true, policy_allowed: true, selected_by_default: true }],
   });
@@ -151,6 +156,8 @@ test("channel details show the verified account and receiving tasks separately f
     runs: [
       { runId: "receiving", title: "Support inbox", clientSurfaceRole: "task", eeId: "ee.root" },
       { runId: "tools-only", title: "Ops actions", clientSurfaceRole: "task", eeId: "ee.root" },
+      { runId: "blocked", title: "Project feed", clientSurfaceRole: "task", eeId: "ee.root" },
+      { runId: "archived", title: "Retired feed", clientSurfaceRole: "task", eeId: "ee.root", archived: true },
     ],
     onOpenRun: (...args) => calls.push(["open", ...args]),
     onUseApplication: (...args) => calls.push(["use", ...args]),
@@ -165,11 +172,47 @@ test("channel details show the verified account and receiving tasks separately f
   const messages = [...container.querySelectorAll("h2")].find((heading) => heading.textContent === "Messages and tasks").closest("section");
   const parts = messages.querySelectorAll("ul");
   assert.match(parts[0].textContent, /Support inbox/);
+  assert.match(parts[0].textContent, /Route configured · Incomplete app binding/);
+  assert.match(parts[0].textContent, /Project feed.*Blocked by project policy/);
+  assert.match(parts[0].textContent, /Retired feed.*Paused while archived/);
   assert.doesNotMatch(parts[0].textContent, /Ops actions/);
   assert.match(parts[1].textContent, /Ops actions/);
   assert.match(messages.textContent, /Ops · Home/);
-  assert.equal(container.querySelector('[role="switch"][aria-label="Add to new tasks in Home by default"]').getAttribute("aria-checked"), "true");
+  assert.ok(useButton().compareDocumentPosition(parts[0]) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const cliDefault = container.querySelector('[role="switch"][aria-label="CLI Agent default in Home"]');
+  assert.equal(cliDefault.getAttribute("aria-checked"), "true");
+  assert.equal(cliDefault.closest("details").open, false);
+  assert.match(cliDefault.closest("details").textContent, /octopus agent create.*omit --application/);
   messages.querySelector('[aria-label="Open task Support inbox"]').click();
   useButton().click();
   assert.deepEqual(calls, [["open", "receiving", "task"], ["use", "channel", "agent"]]);
+});
+
+test("Test profile keeps a channel route visible when project availability is switched off", async () => {
+  const ApplicationsView = await compiled;
+  const store = require("../electron/fixtureProjection.cjs").createFixtureProjectionStore();
+  const { projectionReadRequest } = require("../electron/projectionReadContract.cjs");
+  const { applications, projects } = await store.read(projectionReadRequest("projection.operator.os.applications"));
+  const channel = applications.find((row) => row.id === "world_slack");
+  assert.ok(channel.installed && channel.message_routes.length);
+  const route = channel.message_routes[0];
+  const project = projects.find((row) => row.ee_id === route.ee_id);
+  const { chats } = await store.read(projectionReadRequest("projection.operator.chats.list"));
+  const task = chats.find((chat) => chat.run_id === route.run_id);
+  w.octopusTransport = new Proxy({ projectionRead: (request) => store.read(request),
+    applicationConnectionProbe: (request) => store.applicationConnectionProbe(request),
+  }, { get: (target, name) => target[name] ?? (typeof name === "string" && name.startsWith("on") ? () => () => {} : () => new Promise(() => {})) });
+  root.render(React.createElement(ApplicationsView, { key: "lab-route", accessProfile: "lab", searchFocusTick: 0,
+    focusApplication: { applicationId: channel.id }, runs: chats.map((chat) => ({ runId: chat.run_id, title: chat.title,
+      clientSurfaceRole: chat.client_surface_role, eeId: chat.ee_id, archived: chat.archived })),
+  }));
+  const row = () => [...container.querySelectorAll('[aria-label="Incoming task routes"] li')].find((entry) => entry.textContent.includes(task.title));
+  await until(row, () => "the Test fixture presents its Slack route");
+  assert.match(row().textContent, /Route configured/);
+  const availability = () => [...container.querySelectorAll('[role="switch"]')].find((entry) => entry.getAttribute("aria-label") === `Available in ${project.name}`);
+  availability().click();
+  await until(() => row()?.textContent.includes("Blocked by project policy"), () => "the configured route names the new restriction");
+  assert.equal(availability().getAttribute("aria-checked"), "false");
+  availability().click();
+  await until(() => row()?.textContent.includes("Route configured"), () => "restoring project availability restores the route status");
 });

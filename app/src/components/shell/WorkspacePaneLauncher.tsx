@@ -8,6 +8,7 @@ import { OcButton, OcIconButton, OcMenuItem } from "../../design-system/componen
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import { ShellTooltip } from "./ShellTooltip";
+import type { LauncherAddressDraft } from "./useWorkspacePaneState";
 import "./workspacePaneLauncher.css";
 
 export type WorkspacePaneAddAction = {
@@ -23,14 +24,17 @@ export type WorkspacePaneAddAction = {
 
 const ADDRESS_LABEL = "Search or enter a URL";
 
-export function WorkspacePaneLauncher({ actions, addressRef, initialAddress, onAction, onAddressChange, onClose, onNavigate }: {
+export type WorkspacePaneLauncherAddress = LauncherAddressDraft & {
+  onChange: (value: string) => void;
+  onSubmit: () => void;
+};
+
+export function WorkspacePaneLauncher({ actions, address, addressRef, onAction, onClose }: {
   actions: WorkspacePaneAddAction[];
+  address?: WorkspacePaneLauncherAddress;
   addressRef?: Ref<HTMLInputElement>;
-  initialAddress: string;
   onAction: (actionId: string) => void;
-  onAddressChange: (address: string) => void;
   onClose: () => void;
-  onNavigate?: (address: string) => Promise<void>;
 }) {
   const headingId = useId();
   const errorId = useId();
@@ -39,14 +43,11 @@ export function WorkspacePaneLauncher({ actions, addressRef, initialAddress, onA
   const reduceMotion = useShouldReduceMotion();
   const [draft, setDraft] = useState<WorkspaceLauncherShortcuts | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [address, setAddress] = useState(initialAddress);
-  const [navigationPending, setNavigationPending] = useState(false);
-  const [addressError, setAddressError] = useState("");
   const [customizeError, setCustomizeError] = useState("");
   const [sorting, setSorting] = useState(false);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const customizeButtonRef = useRef<HTMLButtonElement>(null);
-  const navigationPendingRef = useRef(false);
+  const { value: addressValue = "", pending: navigationPending = false, error: addressError = "" } = address ?? {};
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -59,27 +60,6 @@ export function WorkspacePaneLauncher({ actions, addressRef, initialAddress, onA
   const orderedActions = order.flatMap((id) => actionsById.get(id) ?? []);
   const selected = new Set(config?.visible ?? actions.filter((action) => !action.moreOnly && !action.group).slice(0, 4).map((action) => action.id));
   const visible = orderedActions.filter((action) => selected.has(action.id));
-
-  async function navigate() {
-    if (!onNavigate || !address.trim() || navigationPendingRef.current) return;
-    navigationPendingRef.current = true;
-    setNavigationPending(true);
-    setAddressError("");
-    try {
-      await onNavigate(address);
-    } catch (error) {
-      setAddressError(error instanceof Error ? error.message : String(error));
-    } finally {
-      navigationPendingRef.current = false;
-      setNavigationPending(false);
-    }
-  }
-
-  function setAddressDraft(value: string) {
-    setAddress(value);
-    onAddressChange(value);
-    setAddressError("");
-  }
 
   function toggleShortcut(id: string) {
     if (selected.has(id)) selected.delete(id);
@@ -122,7 +102,7 @@ export function WorkspacePaneLauncher({ actions, addressRef, initialAddress, onA
     <div className="workspace-pane-launcher-content">
       {addressRef ? <form aria-busy={navigationPending} className="workspace-pane-launcher-address-form" role="search" onSubmit={(event) => {
         event.preventDefault();
-        void navigate();
+        address?.onSubmit();
       }}>
         <div className="workspace-pane-launcher-address">
           <Glyph name="search" size={18} />
@@ -132,21 +112,21 @@ export function WorkspacePaneLauncher({ actions, addressRef, initialAddress, onA
             aria-label={ADDRESS_LABEL}
             autoCapitalize="none"
             autoComplete="off"
-            disabled={!onNavigate}
-            onChange={(event) => setAddressDraft(event.target.value)}
+            disabled={!address}
+            onChange={(event) => address?.onChange(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Escape" || event.nativeEvent.isComposing || !(address || addressError) || navigationPending) return;
+              if (event.key !== "Escape" || event.nativeEvent.isComposing || !(addressValue || addressError) || navigationPending) return;
               event.preventDefault();
               event.stopPropagation();
-              setAddressDraft("");
+              address?.onChange("");
             }}
-            placeholder={onNavigate ? ADDRESS_LABEL : "Browser available in Live"}
+            placeholder={address ? ADDRESS_LABEL : "Browser available in Live"}
             readOnly={navigationPending}
             ref={addressRef}
             spellCheck={false}
-            value={address}
+            value={addressValue}
           />
-          <OcIconButton className="workspace-pane-launcher-go" disabled={!onNavigate || !address.trim() || navigationPending} glyph="arrowLeft" label="Go" size="xs" type="submit" variant="ghost" />
+          <OcIconButton className="workspace-pane-launcher-go" disabled={!address || !addressValue.trim() || navigationPending} glyph="arrowLeft" label="Go" size="xs" type="submit" variant="ghost" />
         </div>
         {addressError ? <p className="workspace-pane-launcher-error" id={errorId} role="alert">{addressError}</p> : null}
       </form> : null}

@@ -24,7 +24,7 @@ import {
   scoreSuggestionQuery,
 } from "./ComposerSuggestionMenu";
 import { ComposerUtilityBar } from "./ComposerUtilityBar";
-import type { ApplicationReceivers, ChatExecutionContext, ChatWorkerEnvironmentRoom } from "../../chatRuns";
+import type { ApplicationReceivers, PartialTaskApplication, ChatExecutionContext, ChatWorkerEnvironmentRoom } from "../../chatRuns";
 import type { ClientAgentDefinition } from "../../agentPresets";
 import { DEFAULT_TASK_ACCESS_MODE, type TaskAccessMode } from "./taskAccess";
 import { ShellTooltip } from "../shell/ShellTooltip";
@@ -55,6 +55,8 @@ type Props = {
   fullAccessUnavailableReason?: string;
   applicationIds?: string[];
   eventListeners?: ApplicationReceivers;
+  partialTaskApplications?: readonly PartialTaskApplication[];
+  onSetApplicationConnected?: (id: string, connected: boolean) => void;
   applicationSelectionLocked?: boolean;
   applicationSelectionLockReason?: "" | "turn" | "saving" | "read-only";
   driverNames?: string[];
@@ -132,6 +134,8 @@ export function ChatComposer({
   fullAccessUnavailableReason,
   applicationIds,
   eventListeners,
+  partialTaskApplications,
+  onSetApplicationConnected,
   applicationSelectionLocked,
   applicationSelectionLockReason,
   driverNames,
@@ -672,6 +676,8 @@ export function ChatComposer({
               fullAccessUnavailableReason={fullAccessUnavailableReason ?? "Task capabilities are not ready."}
               applicationIds={applicationIds ?? []}
               eventListeners={eventListeners ?? {}}
+              partialTaskApplications={partialTaskApplications}
+              onSetApplicationConnected={onSetApplicationConnected}
               applicationLocked={applicationSelectionLocked === true}
               applicationLockReason={applicationSelectionLockReason ?? ""}
               driverNames={driverNames ?? []}

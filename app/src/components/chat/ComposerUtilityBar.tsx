@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type SVGProps } from "react";
 import type { ClientAgentDefinition } from "../../agentPresets";
-import type { ApplicationReceivers, ChatApplicationChoice, ChatExecutionContext, ChatWorkerEnvironmentRoom } from "../../chatRuns";
+import type { ApplicationReceivers, PartialTaskApplication, ChatApplicationChoice, ChatExecutionContext, ChatWorkerEnvironmentRoom } from "../../chatRuns";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { OcMenuItem, OcMenuSectionLabel, OcMenuSeparator } from "../../design-system/components";
 import { AgentPresetLogo } from "../agent/AgentPresetLogo";
@@ -35,6 +35,8 @@ type Props = {
   fullAccessUnavailableReason: string;
   applicationIds: string[];
   eventListeners: ApplicationReceivers;
+  partialTaskApplications?: readonly PartialTaskApplication[];
+  onSetApplicationConnected?: (id: string, connected: boolean) => void;
   applicationLocked: boolean;
   applicationLockReason: "" | "turn" | "saving" | "read-only";
   driverNames: string[];
@@ -59,6 +61,8 @@ export function ComposerUtilityBar({
   fullAccessUnavailableReason,
   applicationIds,
   eventListeners,
+  partialTaskApplications = [],
+  onSetApplicationConnected,
   applicationLocked,
   applicationLockReason,
   driverNames,
@@ -101,13 +105,14 @@ export function ComposerUtilityBar({
   const workerApplications = selectedWorker?.applications ?? [];
   const workerDrivers = selectedWorker?.drivers ?? [];
   const attachedRooms = uniqueRooms(rooms.filter((room) => room.runId === runId && roomIsAvailable(room)));
-  const applications = workerApplications.filter((application) => selectedAgent
+  const partialIds = new Set(partialTaskApplications.map(({ application }) => application.id));
+  const applications = workerApplications.filter((application) => !partialIds.has(application.id) && (selectedAgent
     ? selectedAgent.applicationIds.includes(application.id)
-    : runId ? applicationIds.includes(application.id) : false);
+    : runId ? applicationIds.includes(application.id) : false));
   const singleSelectedApp = applicationIds.length === 1 ? applications.find((app) => app.id === applicationIds[0]) : undefined;
-  const unavailable = applicationIds.filter((id) => !applications.some((app) => app.id === id));
+  const unavailable = applicationIds.filter((id) => !partialIds.has(id) && !applications.some((app) => app.id === id));
   const addableApplications = selectedAgent
-    ? workerApplications.filter((application) => !selectedAgent.applicationIds.includes(application.id))
+    ? workerApplications.filter((application) => !partialIds.has(application.id) && !selectedAgent.applicationIds.includes(application.id))
     : [];
   const drivers = workerDrivers.filter((driver) => selectedAgent
     ? selectedAgent.driverNames.includes(driver.name)
@@ -272,18 +277,19 @@ export function ComposerUtilityBar({
 
         <UtilityBarDropdown
           collapse="sm"
-          disabled={!onManageApplications && !applications.length && !addableApplications.length}
+          disabled={!onManageApplications && !applications.length && !addableApplications.length && !partialIds.size}
           icon={<Glyph name="storefront" size={16} />}
           indicator="collapsible-chevron"
           navigationTarget="workspace-applications"
           title="Apps for this task"
-          value={applicationIds.length ? `Apps · ${applicationIds.length}` : "Apps"}
+          value={partialIds.size ? `Apps · ${partialIds.size} incomplete` : applicationIds.length ? `Apps · ${applicationIds.length}` : "Apps"}
           valueClassName="max-w-40 text-sm"
         >
           {(close, query) => {
             const match = (app: ChatApplicationChoice) => matches(`${app.name} ${app.id} ${app.description} ${applicationGroup(app)}`, query);
             const choices = applications.filter(match);
             const additions = addableApplications.filter(match);
+            const partial = partialTaskApplications.filter(({ application }) => match(application));
             return (
               <div className={MENU_BODY_CLASS}>
                 <MenuSearch placeholder="Search apps" />
@@ -292,6 +298,27 @@ export function ComposerUtilityBar({
                     {applicationLockReason === "turn" ? "You can change apps after this turn."
                       : applicationLockReason === "saving" ? "Saving your changes…" : "App access is read-only in this task."}
                   </div>}
+                  {partial.map(({ application, completionBlockReason, removalBlockReason }) => (
+                    <div className={MENU_SECTION_CLASS} key={application.id}>
+                      <OcMenuSectionLabel>{application.name} · Incomplete connection</OcMenuSectionLabel>
+                      <UtilityBarItem
+                        disabled={applicationLocked || Boolean(completionBlockReason) || !onSetApplicationConnected}
+                        icon={<ApplicationChoiceLogo application={application} />}
+                        label={`Finish connecting ${application.name}`}
+                        selected={false}
+                        subText={completionBlockReason || "Add the missing connections to this task"}
+                        onSelect={() => onSetApplicationConnected?.(application.id, true)}
+                      />
+                      <UtilityBarItem
+                        disabled={applicationLocked || Boolean(removalBlockReason) || !onSetApplicationConnected}
+                        icon={<Glyph name="close" size={16} />}
+                        label={`Disconnect ${application.name}`}
+                        selected={false}
+                        subText={removalBlockReason || "Remove the remaining connections from this task"}
+                        onSelect={() => onSetApplicationConnected?.(application.id, false)}
+                      />
+                    </div>
+                  ))}
                   {(["Tools", "Channels", "Context", "Other apps"] as const).map((group) => {
                     const rows = choices.filter((app) => applicationGroup(app) === group);
                     if (!rows.length) return null;
@@ -302,7 +329,7 @@ export function ComposerUtilityBar({
                           const selected = applicationIds.includes(app.id);
                           const description = app.receivesEvents
                             ? channelDescription(eventListeners[app.id] ?? [], runId, selected)
-                            : capabilityChoiceDescription(!runId && app.selectedByDefault, app.description || app.name);
+                            : app.description || app.name;
                           return <UtilityBarItem
                             checkable
                             disabled={applicationLocked}
@@ -341,7 +368,7 @@ export function ComposerUtilityBar({
                   {unavailable.filter((id) => matches(id, query)).map((id) => (
                     <UtilityBarDisabledItem key={id} label={`Unavailable selection: ${selectedWorker?.unavailableApplications?.find((app) => app.id === id)?.name || id}`} />
                   ))}
-                  {!choices.length && !additions.length && !unavailable.some((id) => matches(id, query)) && <UtilityBarDisabledItem label={
+                  {!choices.length && !additions.length && !partial.length && !unavailable.some((id) => matches(id, query)) && <UtilityBarDisabledItem label={
                     query.trim() ? "No matching apps" : selectedAgent || runId ? "No apps available for this task" : "Choose an agent to see its apps"
                   } />}
                 </div>
@@ -698,17 +725,22 @@ function selectionLabel(
 }
 
 function channelDescription(listeners: ApplicationReceivers[string], runId: string, selected: boolean): string {
+  const own = listeners.find((task) => task.runId === runId);
   const others = listeners.filter((task) => task.runId !== runId);
-  const here = runId ? listeners.some((task) => task.runId === runId) : selected;
+  if (own?.status === "project_blocked") return "Incoming messages are blocked by this project’s access settings";
+  if (own?.status === "project_partially_blocked") return "Some incoming routes are blocked by this project’s access settings";
+  const here = runId ? Boolean(own) : selected;
   if (!others.length) {
-    if (here) return runId ? "Messages arrive in this task" : "Messages will arrive in this task";
+    if (here) return runId ? "This task is set up to receive messages" : "Receive messages in this task";
     return "Enable to receive messages in this task";
   }
   const destination = others.length === 1
     ? others[0].title ? `“${others[0].title}”` : "another task"
     : `${others.length} other tasks`;
-  if (here) return runId ? `Messages arrive here and in ${destination}` : `Messages will arrive here and in ${destination}`;
-  return `Messages arrive in ${destination}`;
+  const blocked = others.some((task) => task.status === "project_blocked" || task.status === "project_partially_blocked");
+  if (blocked) return `Incoming routes in ${destination} are limited by project access`;
+  if (here) return runId ? `Set up to receive here and in ${destination}` : `Receive here too. Already set up in ${destination}`;
+  return `Set up to receive messages in ${destination}`;
 }
 
 function capabilityChoiceDescription(selectedByDefault: boolean, description: string): string {

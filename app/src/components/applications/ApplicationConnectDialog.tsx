@@ -53,6 +53,7 @@ export function ApplicationConnectDialog({
   onClose,
   onShowApplication,
   projects,
+  readOnlyAvailability,
   rootEeId,
   sessionKey,
   summary,
@@ -66,6 +67,7 @@ export function ApplicationConnectDialog({
   onClose: () => void;
   onShowApplication: (applicationId: string) => void;
   projects: ApplicationProject[];
+  readOnlyAvailability: boolean;
   rootEeId: string;
   sessionKey: number;
   summary: ApplicationConnectionSummary | null;
@@ -87,6 +89,7 @@ export function ApplicationConnectDialog({
           onClose={onClose}
           onShowApplication={onShowApplication}
           projects={projects}
+          readOnlyAvailability={readOnlyAvailability}
           rootEeId={rootEeId}
           summary={summary}
           titleId={titleId}
@@ -107,6 +110,7 @@ function ConnectDialogContent({
   onClose,
   onShowApplication,
   projects,
+  readOnlyAvailability,
   rootEeId,
   summary,
   titleId,
@@ -121,6 +125,7 @@ function ConnectDialogContent({
   onClose: () => void;
   onShowApplication: (applicationId: string) => void;
   projects: ApplicationProject[];
+  readOnlyAvailability: boolean;
   rootEeId: string;
   summary: ApplicationConnectionSummary;
   titleId: string;
@@ -286,11 +291,12 @@ function ConnectDialogContent({
         <div className="vertical-scroll-fade-mask min-h-0 overflow-y-auto [--edge-fade-distance:1rem]">
           {phase === "success" ? (
             <div className="flex flex-col gap-2">
-              <div className="text-sm font-medium text-default select-none">Availability for new tasks</div>
+              <div className="text-sm font-medium text-default select-none">Project availability</div>
               <ApplicationAvailabilityList
                 application={application}
                 onChange={(state, next) => onAvailabilityChange(application, state, next)}
                 projects={projects}
+                readOnly={readOnlyAvailability}
                 rootEeId={rootEeId}
                 savingEeId={availabilitySavingEeId}
               />
