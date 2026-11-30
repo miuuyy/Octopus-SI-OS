@@ -689,7 +689,7 @@ function useReasoningElapsed(entry: ActivityEntry): number | null {
     || (timing.startedAtMs && (entry.active ? clock : timing.completedAtMs)
       ? Math.max(0, (entry.active ? clock : timing.completedAtMs) - timing.startedAtMs)
       : 0);
-  return elapsed > 0 ? elapsed : null;
+  return elapsed >= 1_000 ? elapsed : null;
 }
 
 function reasoningTiming(entry: ActivityEntry): {
@@ -970,16 +970,22 @@ function providerRetryAdvice(data: Record<string, unknown>) {
     ? formatElapsed(seconds * 1000) : "";
 }
 
+export function providerFailureCopy(data: Record<string, unknown>) {
+  const kind = providerFailureKind(data);
+  if (!kind) return null;
+  const retry = providerRetryAdvice(data);
+  return {
+    title: kind === "quota" ? "Provider quota exhausted"
+      : kind === "rate" ? "Provider rate limit exceeded" : "Provider is overloaded",
+    advice: `${kind === "quota" ? "Check your provider’s plan or billing limits." : "Try again later."}${retry ? ` Provider reported a ${retry} retry delay.` : ""}`,
+  };
+}
+
 export function TerminalErrorActivity({ message, renderActivity }: {
   message: ChatRenderMessage;
   renderActivity: Props["renderActivity"];
 }) {
-  const data = record(message.eventData);
-  const kind = providerFailureKind(data);
-  const title = kind === "quota" ? "Provider quota exhausted"
-    : kind === "rate" ? "Provider rate limit exceeded"
-    : kind === "overload" ? "Provider is overloaded" : "";
-  const retry = providerRetryAdvice(data);
+  const known = providerFailureCopy(record(message.eventData));
   return (
     <aside className="octopus-turn-error">
       <div aria-hidden="true" className="octopus-turn-error-background" />
@@ -988,10 +994,9 @@ export function TerminalErrorActivity({ message, renderActivity }: {
       </div>
       <div className="octopus-turn-error-content">
         <div className="octopus-turn-error-copy">
-          {title ? <>
-            <strong>{title}</strong>
-            <div>{kind === "quota" ? "Check your provider’s plan or billing limits." : "Try again later."}
-              {retry ? ` Provider reported a ${retry} retry delay.` : ""}</div>
+          {known ? <>
+            <strong>{known.title}</strong>
+            <div>{known.advice}</div>
           </> : renderActivity(message)}
         </div>
       </div>
@@ -2156,8 +2161,4 @@ function record(value: unknown): Record<string, unknown> {
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
-}
-
-function stringArray(value: unknown): string[] {
-  return Array.isArray(value) ? value.map(text).filter(Boolean) : [];
 }

@@ -4,7 +4,6 @@ import "../icon-glyphs/chat";
 import "../icon-glyphs/voice";
 import "../icon-glyphs/worker";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { subscribeClientCommands } from "../../clientActions";
 import type { RuntimeTopologyState } from "../../runtimeTopology";
 import { OcLoadingText } from "../../design-system/LoadingSkeleton";
@@ -32,6 +31,7 @@ import { ChatComposer } from "../chat/ChatComposer";
 import type { ProjectedFileSource } from "../chat/ProjectedFilePicker";
 import { HomeCallControls } from "./HomeCallControls";
 import { HomeTurnActivity, homeTurnActivity, homeTurnAwaitsClientResult, homeTurnAwaitsFinalReply, homeTurnTerminalNotice } from "./HomeTurnActivity";
+import { providerFailureCopy } from "../chat/TurnActivity";
 import { projectHomeVoiceContext } from "./voiceCallArtifacts";
 import { isVoiceCallActive, voicePresentation } from "./voicePresentation";
 import { useAppearance } from "../../appearance";
@@ -635,6 +635,16 @@ function formatVoiceBytes(bytes: number): string {
   return `${(bytes / 1_048_576).toFixed(bytes < 10_485_760 ? 1 : 0)} MB`;
 }
 
+function HomeResponseFailure({ failure }: { failure: ChatRenderMessage }) {
+  const known = providerFailureCopy(failure.eventData ?? {});
+  return (
+    <div className="home-response-failure" data-ocean-obstacle="" data-voice-placement-obstacle="" role="alert">
+      <strong>{known?.title ?? "Home could not finish this reply"}</strong>
+      <p>{known?.advice ?? (failure.text || failure.label || "Review the failed turn in Home history.")}</p>
+    </div>
+  );
+}
+
 function VoiceSessionTitle({ editable, onChange, title }: {
   editable: boolean;
   onChange: (title: string) => void;
@@ -833,7 +843,7 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
           tabIndex={hasResponse ? 0 : undefined}
         >
           <div className="home-response-stage__content">
-            {failure ? <div className="home-response-failure" role="alert"><strong>Home could not finish this reply</strong><p>{failure.text || failure.label || "Review the failed turn in Home history."}</p></div> : null}
+            {failure ? <HomeResponseFailure failure={failure} /> : null}
             {operatorRequests.map((message) => <OperatorRequestSurface key={message.id} message={message} onRespond={onOperatorRequestResponse} />)}
             {responseStreaming || finalVisible ? (
               <article
@@ -1333,11 +1343,6 @@ function homeEnvironmentStatus(target: ProjectionTarget, loading: boolean): { la
   if (environment?.status === "blocked") return { label, tone: "error" };
   if (environment?.status === "idle") return { label, tone: "muted" };
   return { label, tone: "idle" };
-}
-
-function shortLabel(value: string, limit: number): string {
-  const compact = value.trim();
-  return compact.length > limit ? `${compact.slice(0, Math.max(1, limit - 1))}…` : compact;
 }
 
 function readStoredText(key: string, fallback: string): string {

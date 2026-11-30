@@ -132,7 +132,22 @@ export type VoiceCall = {
   remoteClosed: boolean;
   closedPayload?: Record<string, unknown>;
   clientContext?: OctopusClientContext;
+  providerFailure?: VoiceProviderFailure;
 };
+
+export type VoiceProviderFailure = Readonly<{ kind: "limit" | "other"; message: string }>;
+
+const LIMIT_CODES = new Set(["rate_limit_exceeded", "rate_limit_error", "insufficient_quota", "usage_limit_reached"]);
+
+export function retainProviderFailure(call: VoiceCall, value: unknown): VoiceProviderFailure | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const error = value as Record<string, unknown>;
+  const limited = error.status === 429 || [error.code, error.type].some((code) => typeof code === "string" && LIMIT_CODES.has(code));
+  const message = typeof error.message === "string" ? error.message.trim() : "";
+  if (!limited && !message) return null;
+  call.providerFailure = { kind: limited ? "limit" : "other", message: message || "The voice provider reported a usage limit." };
+  return call.providerFailure;
+}
 
 export async function assertVoiceControlReady(binding: VoiceCallBinding): Promise<void> {
   for (const name of ["runId", "controlInterfaceId", "providerId", "delegationInterfaceId"] as const) {
@@ -242,7 +257,8 @@ export function openVoiceCall(call: VoiceCall, offerSdp: string, initialItems: V
     if (clientContext) assertVoiceContextAdmitted(submitted);
     const answer = await waitForArtifact(call, "realtime.session.answer", () => true);
     retainOfferEvidence(call, answer);
-    if (answer.ok !== true) throw new Error(typeof answer.error === "string" ? answer.error : "Voice provider refused the call.");
+    if (answer.ok !== true) throw new Error(retainProviderFailure(call, answer.provider_error)?.message
+      ?? (typeof answer.error === "string" ? answer.error : "Voice provider refused the call."));
     if (!call.callId) throw new Error("Voice provider returned no call identity.");
     call.clientContext = clientContext;
     return answer;
@@ -274,7 +290,12 @@ export async function updateVoiceClientContext(call: VoiceCall, clientContext: O
 export async function waitForVoiceProviderReady(call: VoiceCall, signal: AbortSignal): Promise<void> {
   const state = await waitForArtifact(call, "realtime.session.state", payload => payload.call_id === call.callId
     && (payload.state === "failed" || payload.sideband_connected === true || payload.provider_event === "session.started" || payload.provider_event === "session.updated"), signal);
-  if (state.state !== "attached") throw new Error(typeof state.reason === "string" ? state.reason : "Voice provider did not become ready.");
+  if (state.state !== "attached") throw new Error(voiceStateFailure(call, state, "Voice provider did not become ready."));
+}
+
+export function voiceStateFailure(call: VoiceCall, state: Record<string, unknown>, fallback: string): string {
+  return retainProviderFailure(call, state.provider_error)?.message
+    ?? (typeof state.reason === "string" ? state.reason : fallback);
 }
 
 export function deliverVoiceRecording(call: VoiceCall, handIn: () => Promise<unknown>): Promise<void> {
@@ -381,6 +402,7 @@ export function closeVoiceCall(call: VoiceCall): Promise<void> {
       if (!closed) return;
       call.closedPayload = closed;
       if (closed.remote_closed !== true) {
+        if (call.providerFailure && closed.provider_close_sent === true) return;
         throw new Error(typeof closed.error === "string" ? closed.error : "Your microphone is off, but the provider has not confirmed call closure.");
       }
       call.remoteClosed = true;
@@ -415,7 +437,8 @@ function offerWasNotCreated(call: VoiceCall): boolean {
 }
 
 export function canRetireVoiceCall(call: VoiceCall): boolean {
-  return !call.answer || offerWasNotCreated(call) || call.remoteClosed;
+  return !call.answer || offerWasNotCreated(call) || call.remoteClosed
+    || Boolean(call.providerFailure) && call.closedPayload?.provider_close_sent === true;
 }
 
 function retainOfferEvidence(call: VoiceCall, payload: Record<string, unknown>): void {

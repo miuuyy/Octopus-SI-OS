@@ -59,6 +59,7 @@ pub struct CallCreationFailure {
     pub error: String,
     pub creation_disposition: CreationDisposition,
     pub call_id: Option<String>,
+    pub provider_error: Option<Value>,
 }
 
 impl CallCreationFailure {
@@ -67,6 +68,7 @@ impl CallCreationFailure {
             error: error.into(),
             creation_disposition: CreationDisposition::NotCreated,
             call_id: None,
+            provider_error: None,
         }
     }
 
@@ -75,6 +77,7 @@ impl CallCreationFailure {
             error: error.into(),
             creation_disposition: CreationDisposition::Unconfirmed,
             call_id: None,
+            provider_error: None,
         }
     }
 
@@ -83,6 +86,7 @@ impl CallCreationFailure {
             error: error.into(),
             creation_disposition: CreationDisposition::Created,
             call_id: Some(call_id),
+            provider_error: None,
         }
     }
 
@@ -306,12 +310,16 @@ impl LiveClient {
             bytes.extend_from_slice(&part);
         }
         if !status.is_success() {
-            return Err(failure.with_error(self.http_refusal(
+            let mut failure = failure.with_error(self.http_refusal(
                 "call",
                 status.as_u16(),
                 &headers,
                 &bytes,
-            )));
+            ));
+            let mut provider_error = self.refusal_detail(&headers, &bytes);
+            provider_error.insert("status".into(), json!(status.as_u16()));
+            failure.provider_error = Some(Value::Object(provider_error));
+            return Err(failure);
         }
         let answer_sdp = match self.config.private.protocol {
             LiveProtocol::CodexLive => std::str::from_utf8(&bytes)
@@ -377,6 +385,18 @@ impl LiveClient {
         headers: &HeaderMap,
         bytes: &[u8],
     ) -> String {
+        let detail = self.refusal_detail(headers, bytes);
+        if detail.is_empty() {
+            format!("Live {operation} refused: HTTP {status}; no safe structured error detail")
+        } else {
+            format!(
+                "Live {operation} refused: HTTP {status}; {}",
+                Value::Object(detail)
+            )
+        }
+    }
+
+    fn refusal_detail(&self, headers: &HeaderMap, bytes: &[u8]) -> serde_json::Map<String, Value> {
         let mut detail = serde_json::Map::new();
         if let Some(id) = headers
             .get("x-request-id")
@@ -427,14 +447,7 @@ impl LiveClient {
                 }
             }
         }
-        if detail.is_empty() {
-            format!("Live {operation} refused: HTTP {status}; no safe structured error detail")
-        } else {
-            format!(
-                "Live {operation} refused: HTTP {status}; {}",
-                Value::Object(detail)
-            )
-        }
+        detail
     }
 
     async fn socket(&self, call_id: &str) -> Result<Socket, SocketFailure> {

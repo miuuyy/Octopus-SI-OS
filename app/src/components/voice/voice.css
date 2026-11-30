@@ -2427,6 +2427,14 @@
   line-height: 1.5;
 }
 
+.home-call__reason {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+  color: var(--voice-text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .home-call__retry.oc-button-root {
   min-height: 30px;
   flex: 0 0 auto;

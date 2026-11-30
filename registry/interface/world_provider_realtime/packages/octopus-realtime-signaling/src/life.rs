@@ -769,7 +769,7 @@ async fn offer_call(
         Err(error) => {
             call.status = "failed".into();
             call.event_body(
-                json!({"ok":false,"creation_disposition":error.creation_disposition,"error":error.error,"sideband_connected":false,"remote_closed":false}),
+                json!({"ok":false,"creation_disposition":error.creation_disposition,"error":error.error,"provider_error":error.provider_error,"sideband_connected":false,"remote_closed":false}),
             )
         }
     };

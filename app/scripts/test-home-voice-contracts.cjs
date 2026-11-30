@@ -110,6 +110,22 @@ test('output cursor crosses other calls and refuses sent-only close evidence', a
   assert.equal(current.remoteClosed, false);
 });
 
+test('a provider usage limit keeps its own message and retires the call once the close request is written', async () => {
+  let stopId;
+  const current = call();
+  const closed = () => ({ correlation_id: 'offer-1', call_id: 'rtc_exact', stop_id: stopId, provider_close_sent: true, remote_closed: false });
+  const api = host(async (_, params) => ({ artifacts: [{ seq: 1, artifact_id: 'receipt', label: params.labels[0], payload:
+    params.labels[0] === 'realtime.session.answer' ? { correlation_id: 'offer-1', ok: true, call_id: 'rtc_exact' } : closed() }] }), async request => { stopId = request.payload.stop_id; });
+  await api.openVoiceCall(current, 'v=0');
+  const limit = { code: 'rate_limit_exceeded', type: 'rate_limit_error', message: 'You have reached your usage limit.' };
+  assert.equal(api.voiceStateFailure(current, { state: 'failed', reason: 'provider_error', provider_error: limit }, ''), limit.message);
+  assert.deepEqual(current.providerFailure, { kind: 'limit', message: limit.message });
+  assert.equal(api.canRetireVoiceCall(current), false);
+  await api.closeVoiceCall(current);
+  assert.equal(current.remoteClosed, false);
+  assert.equal(api.canRetireVoiceCall(current), true);
+});
+
 test('failed attachment preserves the created call for one exact confirmed cleanup', async () => {
   const writes = [], current = call();
   const api = host(async (_, params) => ({ artifacts: params.labels[0] === 'realtime.session.closed' && writes.at(-1)?.label !== 'realtime.session.stop' ? [] : [{ seq: 1, artifact_id: 'receipt', label: params.labels[0], payload: {

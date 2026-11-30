@@ -160,14 +160,17 @@ export function HomeCallControls({ session, onStart, speakerEnabled, onSpeakerCh
       {showFailure ? (
         <div className="home-call__failure">
           <div className="home-call__failure-row">
-            <p className="home-call__error" role="alert">{session.error ? session.phase === "closure_unconfirmed" ? "Call closure is unconfirmed." : "Voice call failed." : "Check your audio devices."}</p>
+            <p className="home-call__error" role="alert">{!session.error ? "Check your audio devices."
+              : session.providerFailure?.kind === "limit" ? "Voice usage limit reached."
+              : session.phase === "closure_unconfirmed" ? "Call closure is unconfirmed." : "Voice call failed."}</p>
             {session.phase === "error" ? <OcButton className="home-call__retry" leadingIcon="retry" onClick={() => { setPanel(null); onStart(); }} size="sm" variant="ghost">Retry call</OcButton> : null}
             {live ? null : <OcIconButton className="home-call__dismiss" glyph="close" label="Dismiss" onClick={() => { setDismissedFailure(failure); session.dismissError(); }} size="xs" variant="ghost" />}
           </div>
-          <details className="home-call__diagnostics">
+          {session.error && session.providerFailure ? <p className="home-call__reason">{session.providerFailure.message}</p> : null}
+          {failure === session.providerFailure?.message ? null : <details className="home-call__diagnostics">
             <summary>Error details</summary>
             <pre>{failure}</pre>
-          </details>
+          </details>}
         </div>
       ) : null}
     </>}</HomeCallTransition> : null}</AnimatePresence>

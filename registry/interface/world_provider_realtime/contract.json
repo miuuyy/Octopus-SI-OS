@@ -64,13 +64,15 @@
       "sideband_connected",
       "model",
       "protocol",
-      "error"
+      "error",
+      "provider_error"
     ],
     "realtime.session.state": [
       "correlation_id",
       "call_id",
       "state",
-      "reason"
+      "reason",
+      "provider_error"
     ],
     "realtime.transcript": [
       "id",

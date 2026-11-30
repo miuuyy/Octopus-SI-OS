@@ -113,6 +113,9 @@ There are two distinct audio features:
   The controls include microphone mute, speaker output, device selection,
   transcript, and ending the call. Calls require a configured voice provider
   and microphone permission; text-provider sign-in alone is not enough.
+  When the voice provider ends a call with an error, such as a usage limit, the
+  call shows the provider's reason. The call then ends once the close request has
+  been sent, without waiting for a separate closure confirmation.
 
 **Settings → Voice** contains device choices, dictation settings and
 dictionary, and the floating call controls used outside Home. A selectable
@@ -138,20 +141,15 @@ nearest edge and dissolve, while the waves gather into the call orb exactly as
 they do without octopuses. When the call ends and the orb returns to the waves,
 the octopuses swim back in from open edges one after another.
 
-**Settings → Appearance → Voice orb** chooses between **Classic** and
-**Digits**. Both turn one way at a steady pace. When a call starts, the Home
-waves bow and turn in depth until they close into the sphere; when it ends, the
-sphere opens back into the waves.
-
-- Classic is a glass sphere with a twisted veil of silk inside, white on dark
-  themes and blue on light ones. Thinking stirs the folds; speech runs through
-  them as light from the center outward.
-- Digits is a sphere of plain marks without glow or fill, white on dark themes
-  and blue on light ones. At rest the marks are points; while Octopus thinks they
-  become digits and a wave of brighter ones sweeps around the sphere; while it
-  speaks rows of points grow from the surface, carrying the voice outward from
-  the front of the sphere; while it listens they ripple with the operator's
-  voice.
+**Settings → Appearance → Voice orb** chooses between **Classic**, the shaded
+orb, and **Digits**. The Digits orb is a sphere of plain marks without glow or
+fill, white on dark themes and blue on light ones. It turns one way at a steady
+pace. When a call starts, the Home waves bow and turn in depth until they close
+into the sphere; when it ends, the sphere opens back into the waves. At rest the
+marks are points; while Octopus thinks they become digits and a wave of brighter
+ones sweeps around the sphere; while it speaks rows of points grow from the
+surface, carrying the voice outward from the front of the sphere; while it
+listens they ripple with the operator's voice.
 
 Audio exchanged through runtime interfaces remains part of the artifact contract:
 microphone or speech interfaces produce audio or transcript artifacts; receiving interfaces decide how to

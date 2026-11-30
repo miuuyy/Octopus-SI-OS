@@ -11,7 +11,7 @@ import { nextProjectionChange } from "../../projectionLive";
 import { useClientPreferences, useSetClientPreferences } from "../../clientPreferences";
 import { isVoiceCallActive, voiceTranscriptActivity, type VoiceTranscriptEntry } from "./voicePresentation";
 import { createVoiceTranscript } from "./voiceTranscript";
-import { assertVoiceControlReady, canRetireVoiceCall, closeVoiceCall, deliverVoiceRecording, openVoiceCall, readVoiceArtifacts, updateVoiceClientContext, updateVoiceContext, voiceContextDelta, waitForVoiceProviderReady, type VoiceCall, type VoiceCallBinding, type VoiceContextMessage, type VoiceContextSelection } from "./voiceCallArtifacts";
+import { assertVoiceControlReady, canRetireVoiceCall, closeVoiceCall, deliverVoiceRecording, openVoiceCall, readVoiceArtifacts, updateVoiceClientContext, updateVoiceContext, voiceContextDelta, voiceStateFailure, waitForVoiceProviderReady, type VoiceCall, type VoiceCallBinding, type VoiceContextMessage, type VoiceContextSelection, type VoiceProviderFailure } from "./voiceCallArtifacts";
 
 export type VoicePhase = "idle" | "requesting" | "connecting" | "listening" | "muted" | "recovering" | "ending" | "closure_unconfirmed" | "ended" | "error";
 
@@ -70,6 +70,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
   const setClientPreferences = useSetClientPreferences();
   const [phase, setPhase] = useState<VoicePhase>("idle");
   const [error, setError] = useState("");
+  const [providerFailure, setProviderFailure] = useState<VoiceProviderFailure | null>(null);
   const [transcript, setTranscript] = useState<readonly VoiceTranscriptEntry[]>([]);
   const [waitingForReply, setWaitingForReply] = useState(false);
   const waitingForReplyRef = useRef(false);
@@ -272,6 +273,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
         level: "error", event: "renderer.voice_closure", message: `${call.correlationId}: ${message}`,
       }).catch(() => undefined);
       setError(message);
+      setProviderFailure(call.providerFailure ?? null);
       setPhase(unresolved ? "closure_unconfirmed" : message ? "error" : "ended");
       saveRecordingRef.current = false;
     })();
@@ -302,6 +304,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
     captionsRef.current = captions;
     setContext(nextContext);
     setError("");
+    setProviderFailure(null);
     setDeviceError("");
     setTranscript([]);
     setStartedAtMs(0);
@@ -480,7 +483,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
               }
             }
             if (artifact.label === "realtime.session.state") {
-              if (payload.state === "failed") throw new Error(typeof payload.reason === "string" ? payload.reason : "Voice provider connection failed.");
+              if (payload.state === "failed") throw new Error(voiceStateFailure(call, payload, "Voice provider connection failed."));
               if (payload.state === "reconnecting") providerReadyRef.current = false;
               if (payload.state === "attached") providerReadyRef.current = true;
               updateConnection();
@@ -714,6 +717,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
   const dismissError = useCallback(() => {
     if (phase !== "error") return;
     setError("");
+    setProviderFailure(null);
     setPhase("ended");
   }, [phase]);
 
@@ -725,6 +729,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
     setContext(null);
     setTranscript([]);
     setError(retained ? "Your previous call's closure is unconfirmed. Retry closure before starting another call." : "");
+    setProviderFailure(null);
     setDeviceError("");
     setStartedAtMs(0);
     return () => {
@@ -819,6 +824,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
     getOutputMeterSnapshot: outputMeter.getSnapshot,
     inputDevices,
     phase,
+    providerFailure,
     providerActivity: (phase === "listening" || phase === "muted") && (waitingForReply || pendingContextCount > 0),
     outputDevices,
     pendingAudioArtifact,
