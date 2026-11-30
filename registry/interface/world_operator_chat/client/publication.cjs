@@ -4,6 +4,7 @@ const fs = require("node:fs/promises");
 const net = require("node:net");
 const path = require("node:path");
 const { runAuthoringLocks, workspaceTopologyAuthoringLocks } = require("./constants.cjs");
+const { watchLedgerChange } = require("./liveCursors.cjs");
 const { runOperatorRevisionCommand } = require("./operatorTurns.cjs");
 const { readConfig, resolveInstallationRoot, resolvePackageExecutable } = require("./roots.cjs");
 const { interfaceSocketIdentity, interfaceSocketPath } = require("./topologyPlan.cjs");
@@ -102,15 +103,21 @@ async function syncDirectory(directory) {
 async function waitForInterfaceSocket(octopusHome, interfaceId, timeoutMs, previousSocket = null) {
   const socketPath = interfaceSocketPath(octopusHome, interfaceId);
   const deadline = Date.now() + timeoutMs;
+  const ready = async () => {
+    if (previousSocket === null) return socketAcceptsConnections(socketPath);
+    const current = await interfaceSocketIdentity(octopusHome, interfaceId);
+    return current !== null && current !== previousSocket && await socketAcceptsConnections(socketPath)
+      && await interfaceSocketIdentity(octopusHome, interfaceId) === current;
+  };
+  if (Date.now() < deadline && await ready()) return;
   while (Date.now() < deadline) {
-    if (previousSocket === null) {
-      if (await socketAcceptsConnections(socketPath)) return;
-    } else {
-      const current = await interfaceSocketIdentity(octopusHome, interfaceId);
-      if (current !== null && current !== previousSocket && await socketAcceptsConnections(socketPath)
-        && await interfaceSocketIdentity(octopusHome, interfaceId) === current) return;
+    const change = watchLedgerChange(path.dirname(socketPath), Math.min(200, deadline - Date.now()));
+    try {
+      if (await ready()) return;
+      await change.promise;
+    } finally {
+      change.cancel();
     }
-    await new Promise((resolve) => setTimeout(resolve, 200));
   }
   throw new Error(
     `chat interface socket ${socketPath} did not ${previousSocket ? "replace its prior listener" : "appear"} within ${timeoutMs}ms; the activation reconciler lifts it from the chat folder's activation.json`,

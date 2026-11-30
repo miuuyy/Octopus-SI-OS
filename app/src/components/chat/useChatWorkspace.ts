@@ -181,6 +181,7 @@ export function useChatWorkspace(
   const clientContextRef = useRef(clientContext);
   clientContextRef.current = clientContext;
   const clientPreferences = useClientPreferences();
+  const [activeRunId, setActiveRunId] = useState("");
   const {
     executionContextError,
     executionContexts,
@@ -194,7 +195,8 @@ export function useChatWorkspace(
     refreshProviderUsage,
     toolPresentations,
     workerEnvironmentRooms,
-  } = useChatCapabilityCatalog(accessProfile, enabled, runtimeReady, runtimeHome);
+    workerEnvironmentRoomsError,
+  } = useChatCapabilityCatalog(accessProfile, enabled, runtimeReady, runtimeHome, clientSurfaceRole === "task" ? activeRunId : "");
   const {
     queueStore,
     queueOwner,
@@ -258,7 +260,6 @@ export function useChatWorkspace(
   const runsPhase: ProjectionResourcePhase = !runsLoaded
     ? runListError ? "failed" : "initial-loading"
     : runListError ? "degraded" : loadingRuns ? "refreshing" : "ready";
-  const [activeRunId, setActiveRunId] = useState("");
   const projectedActiveRun = useMemo(() => runs.find((run) => run.runId === activeRunId) ?? null, [activeRunId, runs]);
   const [error, setError] = useState("");
   const {
@@ -3163,7 +3164,7 @@ export function useChatWorkspace(
     steerableMessageId,
     endpoint,
     eeId,
-    error: error || providerUsageError || (turnStoppedByRuntime ? "The Octopus runtime is not running, so this task stopped." : ""),
+    error: error || providerUsageError || (turnStoppedByRuntime ? "The Octopus runtime is not running, so this task stopped." : "") || workerEnvironmentRoomsError,
     executionContextError,
     fullAccessUnavailableReason,
     executionContexts,

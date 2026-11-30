@@ -36,8 +36,8 @@ const { chatDraftKey } = (() => {
 })();
 const model = { model: "model", showInPicker: true, supportedReasoningEfforts: ["low"], defaultReasoningEffort: "low", serviceTiers: [{ id: "priority", name: "Fast" }] };
 const provider = { id: "provider", model: "model", models: [model] };
-const catalogReads = [], usageReads = [], contextReads = [], traces = [];
-let projectionChanged, accountChanged, current, latestGate, gateInput, home = "fixture-a", replyOpen = false;
+const catalogReads = [], usageReads = [], contextReads = [], roomReads = [], traces = [];
+let projectionChanged, accountChanged, current, latestGate, gateInput, home = "fixture-a", replyOpen = false, taskRunId = "";
 const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
 Object.assign(global, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
 window.octopusTransport = {
@@ -47,14 +47,14 @@ window.octopusTransport = {
 const live = load("projectionLive.ts");
 const { useChatCapabilityCatalog } = load("components/chat/useChatCapabilityCatalog.ts", {
   "../../shell/latestProjectionRead": load("shell/latestProjectionRead.ts"),
-  "../../chatRuns": { formatProjectionError: String, loadChatExecutionContexts: () => deferred(contextReads), loadChatWorkerEnvironmentRooms: async () => [] },
+  "../../chatRuns": { formatProjectionError: String, loadChatExecutionContexts: () => deferred(contextReads), loadChatWorkerEnvironmentRooms: () => deferred(roomReads) },
   "../../projectionClient": { hasProjectionBridge: () => true, readProjection: async () => ({}), readRuntimeProviderInterfaces: () => deferred(catalogReads), readProviderInterfaceRateLimits: () => deferred(usageReads) },
   "../../projectionLive": live, "../../runtimeClient": { formatRuntimeError: (error) => error.message },
   "../../shell/clientWorkspaces": { readClientChatProjects: () => [], subscribeClientChatProjects: () => () => {} },
   "./chatActivityProjection": { toolPresentationsFromProjection: () => ({}) },
 });
 function Host() {
-  current = useChatCapabilityCatalog("live", true, true, home);
+  current = useChatCapabilityCatalog("live", true, true, home, taskRunId);
   gateInput = { ...capabilities, ...current, chatDraftKey, accessProfile: "live", enabled: true, runtimeReady: true, runtimeBlockReason: "", queueReady: true, queueError: "", loadingMessages: false,
     artifactWriterAvailable: true, activeRun: { writable: true }, activeRunId: "run", activeRunKey: "run", replyOpen, replyRunKey: replyOpen ? "run" : "",
     activeRunSteeringPending: false, queuedTurns: [], applicationMutationPending: "", clientAgentSelectionReady: true,
@@ -77,6 +77,16 @@ async function main() {
   await settle(catalogReads[0], { providers: [provider] }); await settle(usageReads[0], new Map()); assert.equal(latestGate.canSubmit, true);
   assert.equal(gate({ ...gateInput, accessProfile: "watch" }).canSubmit, false);
   assert.equal(newTaskGate().canSubmit, false); await settle(contextReads[0], []); assert.equal(newTaskGate().canSubmit, true);
+  assert.equal(roomReads.length, 0);
+  taskRunId = "run"; await render(); assert.equal(roomReads.length, 1);
+  assert.equal(current.executionContextsLoaded, true);
+  await settle(roomReads[0], [{ runId: "run" }, { runId: "other" }]);
+  assert.deepEqual(current.workerEnvironmentRooms, [{ runId: "run" }]);
+  taskRunId = "other"; await render(); assert.deepEqual(current.workerEnvironmentRooms, []);
+  await settle(roomReads[1], new Error("Rooms offline"), true);
+  assert.match(current.workerEnvironmentRoomsError, /Rooms offline/);
+  assert.equal(current.executionContextsLoaded, true);
+  taskRunId = ""; await render(); assert.equal(current.workerEnvironmentRoomsError, "");
   replyOpen = true; await render(); const beforeUsage = traces.length;
   await telemetry(0); await telemetry(1); assert.equal(usageReads.length, 2); assert.equal(catalogReads.length, 1);
   assert.equal(latestGate.canQueue, true); await settle(usageReads[1], new Map([[provider.id, { movementSeq: 20 }]]));
