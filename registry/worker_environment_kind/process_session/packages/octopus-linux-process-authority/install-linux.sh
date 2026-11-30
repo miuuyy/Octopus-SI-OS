@@ -22,6 +22,7 @@ test -x /usr/sbin/apparmor_parser
 test -f /etc/apparmor.d/abi/4.0
 test "$(cat /sys/module/apparmor/parameters/enabled)" = Y
 test -f /sys/fs/cgroup/cgroup.controllers
+"$authority_binary" check
 
 authority_source_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if ! getent group octopus-process >/dev/null; then

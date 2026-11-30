@@ -208,7 +208,9 @@ Preparation ownership and cgroup population retain the profile independently
 of the launching process. A surviving keeper therefore keeps its confinement;
 release requires both a closed preparation and an empty cgroup. Platform-service
 restart retains those cgroups and profiles and recovers their own records.
-Unavailable enforcement refuses launch. Full-host and explicitly disabled
+The service compiles the base process
+profiles against the running kernel before it accepts requests and refuses to
+start when a rule cannot be enforced. Unavailable enforcement refuses launch. Full-host and explicitly disabled
 sandbox modes keep their existing semantics. Installation and requirements are
 described in [Process isolation on Linux](../linux.md).
 

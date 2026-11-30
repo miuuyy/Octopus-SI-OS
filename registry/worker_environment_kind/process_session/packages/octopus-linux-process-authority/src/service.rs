@@ -53,7 +53,7 @@ pub fn serve() -> Result<(), String> {
     {
         return Err("AppArmor is not enabled".into());
     }
-    secure_file(Path::new(PARSER), false)?;
+    check_enforcement()?;
     secure_directory(Path::new("/run/octopus-process-authority"))?;
     let _ownership = service_lock()?;
     if !Path::new(STATE).exists() {
@@ -475,6 +475,60 @@ fn own_cgroup() -> Result<PathBuf, String> {
     Ok(root)
 }
 
+pub fn check_enforcement() -> Result<(), String> {
+    secure_file(Path::new(PARSER), false)?;
+    for (index, policy) in base_policies().into_iter().enumerate() {
+        let profile = policy.apparmor_profile(&format!("octopus-0-{index:064x}"), 0)?;
+        let mut child = Command::new(PARSER)
+            .env_clear()
+            .args([
+                "--config-file=/dev/null",
+                "--skip-cache",
+                "--skip-kernel-load",
+                "--warn=all",
+                "--Werror",
+                "--jobs=1",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(display)?;
+        let written = child
+            .stdin
+            .take()
+            .ok_or("AppArmor parser has no input")?
+            .write_all(profile.as_bytes());
+        let output = child.wait_with_output().map_err(display)?;
+        if !output.status.success() {
+            return Err(format!(
+                "this kernel and AppArmor cannot enforce Octopus process profiles (see the requirements in docs/linux.md): {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        written.map_err(display)?;
+    }
+    Ok(())
+}
+
+fn base_policies() -> Vec<LinuxProcessPolicy> {
+    [(false, false), (false, true), (true, false), (true, true)]
+        .into_iter()
+        .flat_map(|(allow_network, allow_local_ipc)| {
+            [false, true].map(|allow_sandbox_delegation| LinuxProcessPolicy {
+                files: Vec::new(),
+                read_only: Vec::new(),
+                quiet_deny_write_exact: Vec::new(),
+                allow_network,
+                allow_local_ipc,
+                allow_application_launch: false,
+                allow_sandbox_delegation,
+                allow_process_signals: false,
+            })
+        })
+        .collect()
+}
+
 fn parser(operation: &str, policy: &Path) -> Result<(), String> {
     secure_file(policy, true)?;
     let output = Command::new(PARSER)
@@ -622,12 +676,19 @@ fn display(error: impl std::fmt::Display) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{enforced_profile_name, read_request_frame};
+    use super::{check_enforcement, enforced_profile_name, read_request_frame, PARSER};
     use octopus_verifiers::process_authority::linux::{
         FileAccess, FileRule, FileSelector, LinuxProcessPolicy, MAX_REQUEST_BYTES,
     };
     use std::io::Cursor;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn the_base_profiles_compile_against_the_running_kernel() {
+        if Path::new(PARSER).is_file() && Path::new("/etc/apparmor.d/abi/4.0").is_file() {
+            check_enforcement().unwrap();
+        }
+    }
 
     #[test]
     fn accepts_plain_and_unconfined_stacked_enforced_labels() {

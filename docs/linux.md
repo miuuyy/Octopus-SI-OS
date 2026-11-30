@@ -214,6 +214,17 @@ branch. The installation must provide `/usr/sbin/apparmor_parser`,
 `/etc/apparmor.d/abi/4.0` and `apparmor.service`. Enforced launches are unavailable
 on systems without these prerequisites.
 
+The kernel must also mediate unix sockets through AppArmor. A version number does
+not establish this: on a kernel without that feature the profile compiler would
+have to replace a unix socket rule with a general network rule, and Octopus
+refuses the weaker profile. The installer and the service compile the base
+process profiles against the running kernel first and stop with the compiler's
+reason. Check a host before installing:
+
+```sh
+bin/octopus-linux-process-authority check
+```
+
 Install the distribution's AppArmor package as an administrator. For example,
 on Ubuntu:
 

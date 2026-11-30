@@ -11,6 +11,10 @@ It accepts no command to execute, no caller-selected PID, no raw AppArmor text
 and no change to another user's profile. A restart retains confinement and
 resumes collection from the service's own records.
 
+Before it accepts requests, the service compiles the base process profiles
+against the running kernel and refuses to start when any rule cannot be
+enforced. `check` reports the same verdict without installing or loading anything.
+
 The installed executable also supplies an unprivileged `exec` entry point for
 formed workspace commands. That process requests a profile through the same
 service and replaces itself with the command, preserving its PID and streams.

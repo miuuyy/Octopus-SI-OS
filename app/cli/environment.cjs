@@ -212,7 +212,10 @@ async function status(environment, options = {}, currentProjection) {
   requireSocketLength(result.endpoint.slice(7));
   result.clientReady = await socketAccepts(result.endpoint.slice(7), options.probeTimeoutMs ?? 250);
   result.ready = result.runtimeReady && result.clientReady;
-  result.reason = result.clientReady ? null : `Home interface '${interfaceId}' is not accepting connections yet.`;
+  const failure = result.interfaceFailures?.find((entry) => entry.interfaceId === interfaceId);
+  result.reason = result.clientReady ? null : failure
+    ? `Home interface '${interfaceId}' failed: ${failure.message}`
+    : `Home interface '${interfaceId}' is not accepting connections yet.`;
   if (result.clientReady) {
     const confirmed = await host.probe();
     if (!confirmed.ready || confirmed.pid !== result.pid) {

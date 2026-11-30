@@ -23,6 +23,7 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     match args.next() {
         None => service::serve(),
+        Some(operation) if operation == "check" => service::check_enforcement(),
         Some(operation) if operation == "exec" => {
             if unsafe { libc::geteuid() } == 0 {
                 return Err("room commands must run as the ordinary Octopus user".into());
@@ -43,7 +44,7 @@ fn run() -> Result<(), String> {
             ))
         }
         Some(_) => {
-            Err("usage: octopus-linux-process-authority [exec POLICY -- COMMAND ...]".into())
+            Err("usage: octopus-linux-process-authority [check | exec POLICY -- COMMAND ...]".into())
         }
     }
 }
