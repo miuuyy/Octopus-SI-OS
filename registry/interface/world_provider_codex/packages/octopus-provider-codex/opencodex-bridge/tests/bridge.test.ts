@@ -799,10 +799,14 @@ const { createInterface } = require("node:readline");
 const root = require("node:path").dirname(process.env.GEMINI_HOME);
 const log = (value) => fs.appendFileSync(root + "/acp-log.jsonl", JSON.stringify(value) + "\n");
 const send = (value) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...value }) + "\n");
-let session, mcp;
+let session, mcp, exactToolPermissionReply;
 async function receive(message) {
   const { id, method, params } = message;
-  if (!method) { log({ id, outcome: message.result?.outcome }); return; }
+  if (!method) {
+    log({ id, outcome: message.result?.outcome });
+    if (id === "exact_tool") exactToolPermissionReply?.resolve();
+    return;
+  }
   if (method === "initialize") return send({ id, result: { protocolVersion: 1 } });
   if (method === "authenticate" && fs.existsSync(process.env.GEMINI_HOME + "/signed-out")) {
     process.stderr.write("Open the following link to authenticate the ACP server: https://accounts.google.com/signin\n"); return;
@@ -835,14 +839,17 @@ async function receive(message) {
     say(text.includes("native-overflow") ? overflow : "Agent execution error: trajectory converted to zero chat messages");
     process.stderr.write("E1117 01:02:03.004 12345 server.py:5737] Antigravity SDK error processing prompt for session " + session + "\n");
   } else if (text.includes("call-inspect") && !text.includes("TOOL RESULT")) {
+    update({ sessionUpdate: "usage_update", used: 41, size: 1048576 });
+    exactToolPermissionReply = Promise.withResolvers();
     for (const [id, server, tool] of [["exact_tool", "opencodex", "exact_tool"], ["unoffered", "opencodex", "workspace_build"], ["other_server", "other", "exact_tool"]]) {
       send({ id, method: "session/request_permission", params: { sessionId: session,
         toolCall: { _meta: { mcp: { server, tool } } }, options: [{ kind: "allow_once", optionId: "yes" }] } });
     }
+    await exactToolPermissionReply.promise;
+    exactToolPermissionReply = undefined;
     const unknown = await fetch(mcp.url, { method: "POST", headers: { "content-type": "application/json", authorization: mcp.headers[0].value },
       body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "workspace_build" } }) }).then(r => r.json());
     log({ unknown: unknown.error });
-    update({ sessionUpdate: "usage_update", used: 41, size: 1048576 });
     const response = await fetch(mcp.url, { method: "POST", headers: { "content-type": "application/json", authorization: mcp.headers[0].value },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "exact_tool", arguments: { value: "a" } } }) });
     const returned = (await response.json()).result;
