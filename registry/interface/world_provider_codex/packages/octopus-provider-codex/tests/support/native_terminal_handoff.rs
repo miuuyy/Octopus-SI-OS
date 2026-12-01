@@ -1270,7 +1270,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
             let compatibility = canonical.interface_driver_config.as_ref().unwrap().residual_ambient.as_ref().unwrap()["spawn"]["compatibility"].clone();
             descriptor.interface_driver_config.as_mut().unwrap().residual_ambient = Some(json!({"spawn":{"compatibility":compatibility}}));
         }
-        for key in ["context_output_labels","client_projection_output_labels","session_snapshot_labels","live_stream"] {
+        for key in ["context_output_labels","client_projection_output_labels","session_snapshot_labels","live_stream","instruction_artifacts","worker_instruction_artifacts"] {
             descriptor.interface_driver_config.as_mut().unwrap().private_config.insert(key.into(), canonical.interface_driver_config.as_ref().unwrap().private_config[key].clone());
         }
         if settlement_phase.is_some_and(|phase|phase>=14) {

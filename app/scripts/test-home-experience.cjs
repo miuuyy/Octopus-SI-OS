@@ -65,6 +65,7 @@ function loader(mocks = {}) {
       const target = path.resolve(path.dirname(filename), id);
       const candidate = [target, `${target}.ts`, `${target}.tsx`].find(file => fs.existsSync(file) && fs.statSync(file).isFile());
       assert.ok(candidate, `Missing test import ${id}`);
+      if (candidate.endsWith(".mjs")) return localRequire(candidate);
       return load(candidate);
     });
     return module.exports;
