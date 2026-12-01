@@ -7,7 +7,8 @@ import { crc32, deflateRawSync } from "node:zlib";
 import release from "../antigravity-acp.json" with { type: "json" };
 import { parseRequest } from "../node_modules/@bitkyc08/opencodex/src/responses/parser.ts";
 import type { AdapterEvent } from "../node_modules/@bitkyc08/opencodex/src/types.ts";
-import { acpPrompt } from "../src/antigravity-content.ts";
+import { acpPrompt, mcpResult } from "../src/antigravity-content.ts";
+import { contextBlocks, currentContext, withoutContextBlocks } from "../src/client-context.ts";
 import {
   AntigravityAccountError,
   antigravityReleaseAsset,
@@ -39,6 +40,21 @@ test("Antigravity replays typed assistant history without prose tool-call syntax
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test("A hoisted prompt carries only the current content of each client context block", () => {
+  const developer = (text: string) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
+  const block = (value: string) => `<octopus_attached_artifact-kept>${value}</octopus_attached_artifact-kept>`;
+  const { context: { messages } } = parseRequest({ model: "test-model", input: [
+    developer("instructions"), developer(block("one")), { type: "message", role: "user", content: "hello" }, developer(block("two")),
+  ] });
+  expect(contextBlocks(messages)).toEqual(new Map([["octopus_attached_artifact-kept", block("two")]]));
+  expect(JSON.stringify(currentContext(messages))).not.toContain(block("one"));
+  expect(JSON.stringify(currentContext(messages)).split(block("two")).length).toBe(2);
+  expect(JSON.stringify(withoutContextBlocks(messages))).not.toContain("octopus_attached");
+  expect(JSON.stringify(withoutContextBlocks(messages))).toContain("instructions");
+  const result = mcpResult({ role: "toolResult", toolCallId: "call", toolName: "tool", content: "done", isError: false, timestamp: 0 }, [block("two")]);
+  expect(result.content).toEqual([{ type: "text", text: "done" }, { type: "text", text: block("two") }]);
+});
+
 test("Antigravity forwards live ACP progress without replaying heartbeats or executing textual calls", async () => {
   const directory = await mkdtemp(join(tmpdir(), "octopus-acp-progress-"));
   const entered = Promise.withResolvers<void>();
@@ -57,7 +73,7 @@ test("Antigravity forwards live ACP progress without replaying heartbeats or exe
   const events: AdapterEvent[] = [];
   const host = { directory, account: directory, owner: "owner", thread: "thread", serverName: "opencodex",
     maxRequestBytes: 1048576, idleTimeoutMs: 10000, start: () => connection };
-  const input = { parsed: parseRequest({ model: "test-model", input: "hello" }), systemPrompt: "role", tools: [],
+  const input = { parsed: parseRequest({ model: "test-model", input: "hello" }), systemPrompt: "role", instructions: "role", context: new Map<string, string>(), tools: [],
     wireByName: new Map<string, string>(), requireToolCall: false, incoming: { headers: new Headers() },
     emit: (event: AdapterEvent) => { events.push(event); } };
   try {
@@ -123,7 +139,7 @@ test("Antigravity flushes trailing text while a turn stays open and still suppre
     const events: AdapterEvent[] = [];
     const running = runAntigravityConversation(
       { directory, account: directory, owner: "owner", thread: scenario, serverName: "opencodex", maxRequestBytes: 1048576, idleTimeoutMs: 10000, textHoldMs: 25, start: () => connection },
-      { parsed: parseRequest({ model: "test-model", input: scenario }), systemPrompt: "role", tools: [], wireByName: new Map(), requireToolCall: false, incoming: { headers: new Headers() }, emit: (e) => { events.push(e); } },
+      { parsed: parseRequest({ model: "test-model", input: scenario }), systemPrompt: "role", instructions: "role", context: new Map<string, string>(), tools: [], wireByName: new Map(), requireToolCall: false, incoming: { headers: new Headers() }, emit: (e) => { events.push(e); } },
     );
     await entered.promise;
     const update = (u: Record<string, unknown>) => connection.onNotification("session/update", { sessionId: `s-${scenario}`, update: u });

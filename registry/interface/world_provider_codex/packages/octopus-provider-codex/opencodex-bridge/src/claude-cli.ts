@@ -10,6 +10,7 @@ import { stableClaudeToolBridge, CLAUDE_REPLAY_SYSTEM_PROMPT } from "../node_mod
 import { buildCodeBuddyToolBridge, CODEBUDDY_MCP_SERVER_NAME, CODEBUDDY_TOOL_LIMITS } from "../node_modules/@bitkyc08/opencodex/src/adapters/codebuddy/tool-bridge.ts";
 import { buildSystemPrompt } from "../node_modules/@bitkyc08/opencodex/src/adapters/coding-agent/protocol.ts";
 import { runCodingAgentTurn, type CodingAgentToolBridgeInput } from "../node_modules/@bitkyc08/opencodex/src/adapters/coding-agent/turn.ts";
+import { currentContext } from "./client-context.ts";
 import { buildClaudeConversationInput } from "./claude-replay.ts";
 import { FrameTrace, tracedSpawn, withFrameTrace } from "./frame-trace.ts";
 
@@ -49,7 +50,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           "External tool names map to these exact MCP names:",
           JSON.stringify(Object.fromEntries([...bridge.emittedNameMap].map(([cli, wire]) => [wire, cli]))),
         ].join("\n") : "";
-        await writeFile(prompt, [buildSystemPrompt(parsed), CLAUDE_REPLAY_SYSTEM_PROMPT, tools].filter(Boolean).join("\n\n"), { encoding: "utf8", mode: 0o600, flag: "wx" });
+        await writeFile(prompt, [buildSystemPrompt({ ...parsed, context: { ...parsed.context, messages: currentContext(parsed.context.messages) } }), CLAUDE_REPLAY_SYSTEM_PROMPT, tools].filter(Boolean).join("\n\n"), { encoding: "utf8", mode: 0o600, flag: "wx" });
         const trace = new FrameTrace();
         await runCodingAgentTurn({
           profiles: CLAUDE_CLI_PROFILES, provider, parsed, incoming,

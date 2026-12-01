@@ -240,6 +240,11 @@ private MCP endpoint. The provider checks its server and function name against
 the current grant. Codex executes the call through its declared route.
 The admitted result answers that same MCP request. Large text travels as a
 `text/plain` document, including inside a function result.
+The Antigravity, Claude and Grok providers carry developer messages in their
+system prompt. Of a client context block (`octopus_...`: the formed policy, the
+checkpoint bindings, each attached artifact) only the current content is kept
+there. A block that changes while Antigravity waits for a tool comes with that
+tool's result, in the same ACP session.
 
 The bridge accounts for both the current ACP trajectory and the caller history
 required to reconstruct it. The context count uses the greater of the current

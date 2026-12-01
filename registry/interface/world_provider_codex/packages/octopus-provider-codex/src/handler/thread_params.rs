@@ -298,9 +298,13 @@ pub(crate) fn native_turn_context(
     .collect()
 }
 
+pub(crate) fn attached_context_name(id: &str) -> String {
+    format!("octopus_attached_{id}")
+}
+
 pub(crate) fn attached_turn_context(attached: Vec<(String, String)>) -> Option<HashMap<String, AdditionalContextEntry>> {
     (!attached.is_empty()).then(|| attached.into_iter().map(|(id, value)| {
-        (id, AdditionalContextEntry { value, kind: AdditionalContextKind::Application })
+        (attached_context_name(&id), AdditionalContextEntry { value, kind: AdditionalContextKind::Application })
     }).collect())
 }
 

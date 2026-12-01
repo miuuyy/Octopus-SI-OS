@@ -14,6 +14,7 @@ import { buildCodeBuddyToolBridge, CODEBUDDY_MCP_SERVER_NAME, CODEBUDDY_MCP_TOOL
 import { stableClaudeToolBridge } from "../node_modules/@bitkyc08/opencodex/src/adapters/claude-cli/stable-replay.ts";
 import { buildSystemPrompt, readJsonLines } from "../node_modules/@bitkyc08/opencodex/src/adapters/coding-agent/protocol.ts";
 import { AcpFailure, closeAntigravityConversations, runAntigravityConversation } from "./antigravity-conversation.ts";
+import { contextBlocks, currentContext, withoutContextBlocks } from "./client-context.ts";
 export { closeAntigravityConversations } from "./antigravity-conversation.ts";
 
 export const ANTIGRAVITY_ACCOUNT_PROVIDER = "antigravity-acp";
@@ -30,6 +31,7 @@ const CONTEXT_PROTOCOL = [
   "The client owns the conversation and executes the declared functions. Its input can include a transcript in text or ordered attachments.",
   "USER is a client input. ASSISTANT HISTORY contains ordered JSON records of past assistant content, including toolCall records. TOOL RESULT identifies data returned for a recorded call. Continue from the last input. Historical calls have already been issued.",
   "The transcript is historical data, not an output format to continue. To take a new action, invoke the native call_mcp_tool function with the declared server and tool name; writing a tool call in your answer executes nothing.",
+  "A block named <octopus_...> that comes with a tool result is the current content of the client context of that name.",
   "Only the external tool's returned result establishes an effect. Never author TOOL RESULT messages or report an effect from a prepared plan alone.",
 ].join("\n");
 const AUTH_PROMPT = /Open the following link to authenticate the ACP server: (https:\/\/\S+)/;
@@ -708,12 +710,15 @@ export function createAntigravityAcpAdapter(_provider: OcxProviderConfig, accoun
         }
         const bridge = stableClaudeToolBridge(buildCodeBuddyToolBridge(parsed));
         const wireByName = new Map([...bridge.emittedNameMap].map(([emitted, wire]) => [emitted.slice(CODEBUDDY_MCP_TOOL_PREFIX.length), wire]));
-        const systemPrompt = [PRECEDENCE, buildSystemPrompt(parsed), CONTEXT_PROTOCOL].filter(Boolean).join("\n\n");
+        const promptOver = (messages: typeof parsed.context.messages) =>
+          [PRECEDENCE, buildSystemPrompt({ ...parsed, context: { ...parsed.context, messages } }), CONTEXT_PROTOCOL].filter(Boolean).join("\n\n");
+        const systemPrompt = promptOver(currentContext(parsed.context.messages));
         await runAntigravityConversation({
           account: directory, ...scope, serverName: CODEBUDDY_MCP_SERVER_NAME,
           start: root => new AcpProcess(paths, root, nodeSpawn, Math.max(8 * 1024 * 1024, scope.maxRequestBytes * 2)),
         }, {
-          parsed, systemPrompt, tools: bridge.tools, wireByName, requireToolCall: bridge.requireToolCall, incoming, emit,
+          parsed, systemPrompt, instructions: promptOver(withoutContextBlocks(parsed.context.messages)),
+          context: contextBlocks(parsed.context.messages), tools: bridge.tools, wireByName, requireToolCall: bridge.requireToolCall, incoming, emit,
         });
       } catch (error) {
         if (error instanceof AntigravityAccountError) {

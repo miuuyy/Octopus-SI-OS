@@ -142,8 +142,8 @@ export async function acpPrompt(messages: OcxMessage[], vendorNames: ReadonlyMap
   return blocks;
 }
 
-export function mcpResult(message: ToolResult): Row {
-  const parts = contentParts(message.content);
+export function mcpResult(message: ToolResult, context: string[] = []): Row {
+  const parts = [...contentParts(message.content), ...context.map(text => ({ type: "text" as const, text }))];
   const attachText = parts.some(part => part.type === "media") || textBytes(parts) + parts.length > release.inline_text_bytes.tool_result;
   const content = parts.map((part, index) => {
     if (part.type === "text" && !attachText) return part;

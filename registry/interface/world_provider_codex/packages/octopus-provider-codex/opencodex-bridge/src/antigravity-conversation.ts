@@ -22,7 +22,7 @@ export type ConversationHost = {
   start(directory: string): AcpConnection;
 };
 export type ConversationInput = {
-  parsed: OcxParsedRequest; systemPrompt: string; tools: Row[]; wireByName: ReadonlyMap<string, string>;
+  parsed: OcxParsedRequest; systemPrompt: string; instructions: string; context: ReadonlyMap<string, string>; tools: Row[]; wireByName: ReadonlyMap<string, string>;
   requireToolCall: boolean; incoming: IncomingMeta; emit(event: AdapterEvent): void;
 };
 
@@ -44,7 +44,7 @@ type Exchange = {
 };
 type LiveCall = { call: Call; result: ReturnType<typeof Promise.withResolvers<Row>> };
 type Native = {
-  connection: AcpConnection; configuration: string; endpoint?: ReturnType<typeof openToolEndpoint>;
+  connection: AcpConnection; configuration: string; context: ReadonlyMap<string, string>; endpoint?: ReturnType<typeof openToolEndpoint>;
   session: string; calls: LiveCall[]; waiting?: LiveCall; finished: boolean; sdkError?: { status?: number; code?: string };
   used?: number; offered: number;
 };
@@ -186,7 +186,7 @@ class Conversation {
     await this.disconnect();
     this.checkAbort(input);
     const connection = this.host.start(this.root);
-    const native: Native = { connection, configuration, session: resume ?? "", calls: [], offered: 0, finished: false };
+    const native: Native = { connection, configuration, context: input.context, session: resume ?? "", calls: [], offered: 0, finished: false };
     this.native = native;
     const { tools, wireByName } = input;
     if (tools.length) {
@@ -344,9 +344,11 @@ class Conversation {
     const store = this.store;
     const history = conversationMessages(input.parsed.context.messages);
     const keys = history.map(messageKey);
-    const configuration = digest([input.parsed.modelId, input.parsed.options.reasoning, input.systemPrompt, input.tools, [...input.wireByName], input.requireToolCall]);
+    const configured = (prompt: string) =>
+      digest([input.parsed.modelId, input.parsed.options.reasoning, prompt, input.tools, [...input.wireByName], input.requireToolCall]);
+    const configuration = configured(input.instructions);
     const estimate = replayEstimate(input.systemPrompt, input.tools, history, input.wireByName);
-    const request = digest([configuration, keys]);
+    const request = digest([configured(input.systemPrompt), keys]);
     const replay = store.reply(request);
     if (replay) {
       for (const event of replyEvents(replay, estimate)) input.emit(event);
@@ -369,7 +371,9 @@ class Conversation {
       // Session setup and previous tool exchanges can report an earlier checkpoint.
       native.used = undefined;
       if (step.kind === "tool") {
-        const result = mcpResult(step.result);
+        const changed = [...input.context].filter(([name, text]) => native.context.get(name) !== text).map(([, text]) => text);
+        const result = mcpResult(step.result, changed);
+        native.context = input.context;
         store.beginGeneration();
         input.incoming.onPhysicalSend?.({ ordinal: 1 });
         native.waiting = undefined;

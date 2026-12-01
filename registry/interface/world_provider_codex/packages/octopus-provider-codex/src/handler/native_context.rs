@@ -108,10 +108,13 @@ fn recorded_native_context(path: &Path, thread: &str, items: &[serde_json::Value
 }
 
 pub(crate) fn attachment_items(attached: &[(String, String)]) -> Vec<serde_json::Value> {
-    attached.iter().map(|(id, text)| serde_json::json!({
-        "type":"message", "role":"developer",
-        "content":[{"type":"input_text", "text":format!("<{id}>{text}</{id}>")}],
-    })).collect()
+    attached.iter().map(|(id, text)| {
+        let name = attached_context_name(id);
+        serde_json::json!({
+            "type":"message", "role":"developer",
+            "content":[{"type":"input_text", "text":format!("<{name}>{text}</{name}>")}],
+        })
+    }).collect()
 }
 
 impl CodexAppServerInterfaceDriver {

@@ -9,6 +9,7 @@ import { buildCodeBuddyToolBridge, CODEBUDDY_MCP_SERVER_NAME, CODEBUDDY_MCP_TOOL
 import { CLAUDE_REPLAY_SYSTEM_PROMPT, stableClaudeToolBridge } from "../node_modules/@bitkyc08/opencodex/src/adapters/claude-cli/stable-replay.ts";
 import { buildSystemPrompt, readJsonLines, usageFromResult } from "../node_modules/@bitkyc08/opencodex/src/adapters/coding-agent/protocol.ts";
 import { isStandaloneBinary } from "../node_modules/@bitkyc08/opencodex/src/lib/standalone.ts";
+import { currentContext } from "./client-context.ts";
 import { buildClaudeConversationInput } from "./claude-replay.ts";
 
 const GROK_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -100,7 +101,7 @@ export function createGrokCliAdapter(provider: OcxProviderConfig, deps: GrokCliA
           "Catalog:",
           JSON.stringify(bridge.tools.map(tool => ({ ...tool, name: `${CODEBUDDY_MCP_SERVER_NAME}__${tool.name}` }))),
         ].join("\n") : "";
-        const systemPrompt = [buildSystemPrompt(parsed), CLAUDE_REPLAY_SYSTEM_PROMPT, tools].filter(Boolean).join("\n\n");
+        const systemPrompt = [buildSystemPrompt({ ...parsed, context: { ...parsed.context, messages: currentContext(parsed.context.messages) } }), CLAUDE_REPLAY_SYSTEM_PROMPT, tools].filter(Boolean).join("\n\n");
         await writeFile(promptPath, prompt, { encoding: "utf8", mode: 0o600, flag: "wx" });
         await writeFile(profilePath, agentProfile(systemPrompt), { encoding: "utf8", mode: 0o600, flag: "wx" });
         if (bridge.tools.length) {
