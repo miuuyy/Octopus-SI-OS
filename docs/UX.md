@@ -186,6 +186,14 @@ does not set anything up by itself. A file that names a component or a model
 this Octopus does not offer is refused with that name, never trimmed silently.
 The file carries no keys, accounts, runs or history.
 
+A setup can carry a whole workflow: project folders and the files in them,
+skills, attached artifacts, Agents and triggers with their text. Setup creates
+the folders that are missing and never replaces a file that exists. Nothing new
+exists in the runtime for it: the skills are library entries, the attachments
+are registry artifacts, an Agent is a worker pin, and a trigger is a copy of
+the clock bound to an ordinary task. The review step lists all of it before
+anything is created.
+
 **States stay honest.** Available, installed, configured, available in a
 project, connected to a task, and live are separate facts. No earlier one is
 presented as proof of the next.

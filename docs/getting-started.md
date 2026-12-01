@@ -180,15 +180,22 @@ permissions.
 
 A setup file (`<name>.octopus-setup.json`) is plain JSON with what the setup
 wizard asks for: the space, the projects, the capabilities and where each one
-is available, and optionally the model. It never carries keys, accounts, tasks,
-history or memory.
+is available, and optionally the model. It can also carry a whole workflow:
+folders and the files in them, skills, attached artifacts, Agents and triggers.
+It never carries keys, accounts, tasks, history or memory.
 
 - **Import:** **Import setup…** on the wizard's first step fills every step
   from the file. Check the steps and select **Set up Octopus**, then connect
   accounts in **Applications**. A file that needs a component or model this
-  Octopus does not offer is refused, with the reason under the button.
+  Octopus does not offer is refused, with the reason under the button. The
+  review step lists everything else the setup creates. A trigger in it starts
+  work by itself, so import only setups you trust.
+- **Ready-made:** the import dialog opens in the app's `setups` folder, which
+  holds [Math research](../app/distribution/setups/math-research/README.md).
 - **Export:** **Export setup…** on the wizard's review step, or
-  **Settings → General → Setup file** in a running Home.
+  **Settings → General → Setup file** in a running Home. The review step
+  exports everything; a running Home exports the space, projects,
+  capabilities and model.
 
 <details>
 <summary><b>The format</b></summary>
@@ -223,6 +230,44 @@ Octopus reads exactly these fields. `parent` is another project's `id` or
 `null`. `projects` on a capability lists where it is offered, for the ones the
 wizard lets you limit to projects, such as drivers. `model` is optional. Icons
 and colors are the ones the project editor offers.
+
+A workflow adds these optional fields:
+
+```json
+{
+  "projects": [
+    { "id": "site", "parent": null, "name": "Site", "goal": "Keep the site live", "icon": "globe", "color": "teal",
+      "folders": ["~/site/code", "~/site/notes"] }
+  ],
+  "files": [{ "path": "~/site/notes/brief.md", "text": "…" }],
+  "artifacts": [{ "id": "house-rules", "description": "How this Home works.", "from": "texts/house-rules.md" }],
+  "skills": [{ "id": "site-release", "title": "Release the site", "description": "…", "applicability": "…",
+    "from": "skills/site-release.md", "projects": ["site"] }],
+  "agents": [{ "id": "editor", "project": "site", "name": "Editor", "icon": "strict",
+    "model": { "provider": "world_provider_codex", "id": "gpt-6.2-sol", "reasoning_effort": "high" }, "artifacts": ["house-rules"] }],
+  "triggers": [{ "id": "morning-check", "project": "site", "schedule": { "cron": "0 9 * * *" }, "text": "…",
+    "artifacts": ["house-rules"] }]
+}
+```
+
+- **Folders** are paths in your user folder (`~/…`), not hidden and not in
+  `Library`. Setup creates the missing ones and makes them the project's
+  source folders.
+- **Files** go inside those folders. A file that already exists is kept.
+- **Artifacts** are attached: the Agents and triggers that name one always have
+  its current text in context. Each becomes `artifact-<id>` in the registry.
+- **Skills** become entries of the Home's library. `projects` limits one to
+  those projects; an empty list offers it everywhere.
+- **Agents** belong to a project and name their model.
+- **Triggers** are copies of the clock (`world_<id>`), each bound to its own
+  task. `schedule` is one of `once_after_seconds` (from the end of setup),
+  `interval_seconds` or `cron` (local time). `project` is a project's `id`, or
+  `null` for the space; a trigger in the space can name the `folder` it works
+  in. Without `model` it uses Home's. Another provider must already be
+  connected.
+
+`from` names a text file beside the setup file and replaces `text`, so a large
+setup can be a folder. The file and everything it brings may hold up to 1 MiB.
 
 </details>
 

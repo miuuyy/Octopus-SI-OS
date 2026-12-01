@@ -362,7 +362,10 @@ restarts its quiet period on the artifact movements of the runs it selects by
 descriptor match, optionally within one EE subtree, one exact EE or a named set of runs, and can filter activity by artifact name and direction. It fires once per quiet
 period, or keeps firing every `repeat_seconds` while selected runs go on working. A disabled clock folder that no run binds is a template; an Application
 Pack's `workspace_setup.triggers` arms templates at setup together with the task
-that pins them. A trigger task that declares `home_display` is also planned with
+that pins them. Its `workspace_setup.additions` names the clock template and the
+library collection that a setup file's own triggers and skills are written to:
+each trigger becomes a copy of that template, each skill an entry of that
+collection. A trigger task that declares `home_display` is also planned with
 Home's delivery artifact: it receives an outbound binding to Home's display
 interface (a copy of `system_worker_home_display`) and a label-limited return of
 `client.action.result` from Home's client interface to its own room. Home's

@@ -2336,7 +2336,8 @@ async function verifyRootFirstSetup(temporary) {
   const filename = path.resolve(__dirname, "../src/onboarding/workspaceSetup.ts"), ts = require("typescript"), compiled = { exports: {} };
   const code = ts.transpileModule(await fs.readFile(filename, "utf8"), { fileName: filename,
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  Function("module", "exports", "require", code)(compiled, compiled.exports, require("node:module").createRequire(filename));
+  const additions = await import("../electron/setupAdditions.mjs");
+  Function("module", "exports", "require", code)(compiled, compiled.exports, (id) => id.endsWith("setupAdditions.mjs") ? additions : require(id));
   const { createWorkspaceSetupDraft, validateWorkspaceSetupDraft, compileWorkspaceInitializeRequest, workspaceInitializeRequestDigest } = compiled.exports;
   let sequence = 0;
   const draft = createWorkspaceSetupDraft("founder", () => `root_first_${++sequence}`);
@@ -2777,6 +2778,61 @@ async function verifyProjectPolicies() {
   } finally { await fs.rm(home, { recursive: true, force: true }); }
 }
 
+async function verifySetupAdditions(files, setup, base, catalog, ids) {
+  const { readSetupFile, createSetupFolders } = require("../electron/setupWorkspace.cjs");
+  const { parseSetupAdditions, setupFolders } = await import("../electron/setupAdditions.mjs");
+  const shipped = path.resolve(__dirname, "../distribution/setups/math-research/math-research.octopus-setup.json");
+  const file = files.parseSetupFile(await readSetupFile(shipped));
+  assert.deepEqual(files.parseSetupFile(files.serializeSetupFile(file)), file, "a setup survives export");
+  const models = [["world_provider_antigravity", "gemini-4-neon"]].map(([id, model]) => ({ id, models: [{ model, displayName: model, description: "",
+    defaultReasoningEffort: "low", supportedReasoningEfforts: ["low", "high"], showInPicker: true, isDefault: true }] }));
+  const offered = [...catalog, ...file.capabilities.filter((entry) => entry.kind !== "pack")
+    .map((entry) => ({ id: entry.id, kind: entry.kind, name: entry.id, included: true, projectSelectable: true }))];
+  const draft = files.draftFromSetupFile(file, base, offered, models, ids);
+  const research = draft.projects.find((project) => project.name === "Math Research");
+  assert.deepEqual(draft.additions.agents.map((agent) => [agent.name, agent.project_key, agent.model.reasoning_effort]),
+    [["Portfolio Coordinator", research.key, "high"], ["Publisher", research.key, "high"]]);
+  assert.deepEqual(draft.additions.triggers.map((trigger) => [trigger.project_key, trigger.schedule]), [[null, { once_after_seconds: 120 }]]);
+  assert.deepEqual(setup.compileWorkspaceSetupDraft(draft).projects.find((project) => project.key === research.key).folders, research.folders);
+  assert.deepEqual(files.setupFileFromDraft(draft).skills, file.skills);
+  assert.throws(() => files.draftFromSetupFile({ ...file, agents: [{ ...file.agents[0], model: { provider: "world_provider_codex", id: "gemini-4-neon" } }] }, base, offered, models, ids),
+    /provider 'world_provider_codex', which is not available here/);
+  assert.equal(Object.hasOwn(setup.replaceWorkspaceSetupPreset(draft, "life", ids), "additions"), false);
+
+  const projects = [{ key: "one", folders: ["~/work/one"] }];
+  const text = "text";
+  for (const [additions, error] of [
+    [{ files: [{ path: "~/work/two/a.md", text }] }, /outside the folders this setup declares/],
+    [{ files: [{ path: "~/work/one/../../.zshrc", text }] }, /not a plain path/],
+    [{ files: [{ path: "/etc/hosts", text }] }, /starts with ~\//],
+    [{ files: [{ path: "~/work/one/.GIT/config", text }] }, /inside a \.git folder/],
+    [{ triggers: [{ id: "t", project_key: null, schedule: { once_after_seconds: 60 }, text, folder: "~/.ssh", artifact_ids: [] }] }, /hidden folder/],
+    [{ triggers: [{ id: "t", project_key: null, schedule: { once_after_seconds: 60 }, text, folder: "~/library/LaunchAgents", artifact_ids: [] }] }, /Library folder/],
+    [{ triggers: [{ id: "t", project_key: null, schedule: { once_after_seconds: 1 }, text, artifact_ids: [] }] }, /between one minute and one year/],
+    [{ triggers: [{ id: "t", project_key: null, schedule: { cron: "0 9 * * *" }, text, artifact_ids: ["missing"] }] }, /which the setup does not define/],
+    [{ skills: [{ id: "s", title: "S", description: "S", applicability: "S", text, project_keys: ["two"] }] }, /which the setup does not define/],
+  ]) assert.throws(() => parseSetupAdditions(additions, projects), error);
+
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "octopus-setup-folders-")));
+  try {
+    const folders = setupFolders(draft.additions, draft.projects);
+    await fs.mkdir(path.join(root, "math-research", "briefs"), { recursive: true });
+    await fs.writeFile(path.join(root, "math-research", "briefs", "GLOBAL_BRIEF.md"), "kept");
+    await createSetupFolders(folders, draft.additions.files, root);
+    await createSetupFolders(folders, draft.additions.files, root);
+    assert.equal(await fs.readFile(path.join(root, "math-research", "briefs", "GLOBAL_BRIEF.md"), "utf8"), "kept", "setup never replaces an existing file");
+    assert.equal((await fs.stat(path.join(root, "math-research", "worktrees"))).isDirectory(), true);
+    assert.equal(await fs.readFile(path.join(root, "math-research", "math-killer", ".gitignore"), "utf8"),
+      draft.additions.files.find((entry) => entry.path.endsWith("/.gitignore")).text);
+    await fs.mkdir(path.join(root, "elsewhere"));
+    await fs.symlink(path.join(root, "elsewhere"), path.join(root, "linked"));
+    await assert.rejects(createSetupFolders(["~/linked/inside"], [], root), /not a plain folder/);
+    assert.deepEqual(await fs.readdir(path.join(root, "elsewhere")), []);
+    await fs.writeFile(path.join(root, "escape.octopus-setup.json"), JSON.stringify({ skills: [{ from: "../secret" }] }));
+    await assert.rejects(readSetupFile(path.join(root, "escape.octopus-setup.json")), /not a file beside the setup file/);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+}
+
 async function verifySetupFile() {
   const ts = require("typescript"), moduleApi = require("node:module");
   const compile = async (relative, mocks = {}) => {
@@ -2787,12 +2843,13 @@ async function verifySetupFile() {
     Function("module", "exports", "require", code)(compiled, compiled.exports, (id) => id in mocks ? mocks[id] : local(id));
     return compiled.exports;
   };
-  const setup = await compile("../src/onboarding/workspaceSetup.ts");
+  const semantics = { "../../electron/setupAdditions.mjs": await import("../electron/setupAdditions.mjs") };
+  const setup = await compile("../src/onboarding/workspaceSetup.ts", semantics);
   const packsRoot = path.resolve(__dirname, "../distribution/local-packages/packs");
   const shippedPacks = await Promise.all((await fs.readdir(packsRoot)).map(async (name) => JSON.parse(await fs.readFile(path.join(packsRoot, name), "utf8"))));
   assert.deepEqual(shippedPacks.filter(setup.offeredByDesktop).map((pack) => pack.id), ["codex"], "desktop setup offers exactly one shipped pack");
   const colors = await compile("../src/design-system/projectColors.ts");
-  const files = await compile("../src/onboarding/setupFile.ts", { "./workspaceSetup": setup, "../design-system/projectColors": colors });
+  const files = await compile("../src/onboarding/setupFile.ts", { ...semantics, "./workspaceSetup": setup, "../design-system/projectColors": colors });
   let sequence = 0;
   const ids = () => `setup_file_${++sequence}`;
   const source = setup.createWorkspaceSetupDraft("founder", ids);
@@ -2829,6 +2886,7 @@ async function verifySetupFile() {
   assert.throws(() => files.draftFromSetupFile({ ...file, model: { id: "missing-model" } }, base, catalog, provider, ids), /model 'missing-model', which is not available here/);
   assert.throws(() => files.parseSetupFile(JSON.stringify({ ...file, schema: "other" })), /not an Octopus setup file/);
   assert.throws(() => files.parseSetupFile(JSON.stringify({ ...file, extra: true })), /fields Octopus does not read: extra/);
+  await verifySetupAdditions(files, setup, base, catalog, ids);
   const home = files.setupFileFromHome({
     scope: { status: "ready", root_ee_id: "ee_root", root_environment: { name: "Lab", goal: "Run experiments" }, projects: [
       { ee_id: "ee_root", parent_ee_id: "", name: "Lab", goal: "Run experiments" },

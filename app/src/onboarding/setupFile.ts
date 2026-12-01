@@ -1,4 +1,12 @@
 import type { OctopusProviderInterface } from "../electron";
+import {
+  parseSetupAdditions,
+  parseSetupFolders,
+  SETUP_ADDITIONS_LIMITS,
+  type SetupAdditions,
+  type SetupModelChoice,
+  type SetupSchedule,
+} from "../../electron/setupAdditions.mjs";
 import { DEFAULT_PROJECT_COLOR, projectColorKey } from "../design-system/projectColors";
 import {
   CAPABILITY_KINDS,
@@ -15,7 +23,9 @@ import {
 
 export const SETUP_FILE_SCHEMA = "octopus.setup";
 export const SETUP_FILE_VERSION = 1;
-export const SETUP_FILE_MAX_BYTES = 256 * 1024;
+export const SETUP_FILE_MAX_BYTES = SETUP_ADDITIONS_LIMITS.bytes;
+
+const ADDITION_FIELDS = ["files", "skills", "artifacts", "agents", "triggers"];
 
 export type SetupFileProject = {
   id: string;
@@ -24,6 +34,7 @@ export type SetupFileProject = {
   goal: string;
   icon: string;
   color: string;
+  folders?: string[];
 };
 
 export type SetupFileCapability = {
@@ -40,6 +51,34 @@ export type SetupFileModel = {
   voice_model?: string;
 };
 
+export type SetupFileSkill = {
+  id: string;
+  title: string;
+  description: string;
+  applicability: string;
+  text: string;
+  projects: string[];
+};
+
+export type SetupFileAgent = {
+  id: string;
+  project: string;
+  name: string;
+  icon: string;
+  model: SetupModelChoice;
+  artifacts: string[];
+};
+
+export type SetupFileTrigger = {
+  id: string;
+  project: string | null;
+  schedule: SetupSchedule;
+  text: string;
+  model?: SetupModelChoice;
+  folder?: string;
+  artifacts: string[];
+};
+
 export type SetupFile = {
   schema: typeof SETUP_FILE_SCHEMA;
   schema_version: typeof SETUP_FILE_VERSION;
@@ -47,6 +86,11 @@ export type SetupFile = {
   projects: SetupFileProject[];
   capabilities: SetupFileCapability[];
   model?: SetupFileModel;
+  files?: NonNullable<SetupAdditions["files"]>;
+  skills?: SetupFileSkill[];
+  artifacts?: NonNullable<SetupAdditions["artifacts"]>;
+  agents?: SetupFileAgent[];
+  triggers?: SetupFileTrigger[];
 };
 
 export type SetupFileCatalogItem = {
@@ -67,7 +111,12 @@ export function parseSetupFile(source: string): SetupFile {
   } catch {
     throw new Error("This file is not valid JSON.");
   }
-  const root = exact(value, ["schema", "schema_version", "space", "projects", "capabilities", "model"], ["model"], "The setup file");
+  const root = exact(
+    value,
+    ["schema", "schema_version", "space", "projects", "capabilities", "model", ...ADDITION_FIELDS],
+    ["model", ...ADDITION_FIELDS],
+    "The setup file",
+  );
   if (root.schema !== SETUP_FILE_SCHEMA) throw new Error("This is not an Octopus setup file.");
   if (root.schema_version !== SETUP_FILE_VERSION) {
     throw new Error(`This setup file uses format version ${String(root.schema_version)}, which this Octopus cannot read.`);
@@ -92,6 +141,10 @@ export function parseSetupFile(source: string): SetupFile {
     if (seen.has(identity)) throw new Error(`The setup file lists '${capability.id}' twice.`);
     seen.add(identity);
   }
+  const additions = parseSetupAdditions(
+    additionsFromFile(root, (id) => id),
+    projects.map((project) => ({ key: project.id, ...(project.folders ? { folders: project.folders } : {}) })),
+  );
   return {
     schema: SETUP_FILE_SCHEMA,
     schema_version: SETUP_FILE_VERSION,
@@ -99,6 +152,7 @@ export function parseSetupFile(source: string): SetupFile {
     projects,
     capabilities,
     ...(root.model === undefined ? {} : { model: parseModel(root.model) }),
+    ...additionsToFile(additions, (id) => id),
   };
 }
 
@@ -116,6 +170,7 @@ export function setupFileFromDraft(value: WorkspaceSetupDraft): SetupFile {
     goal: project.goal,
     icon: project.icon,
     color: project.color,
+    ...(project.folders?.length ? { folders: project.folders } : {}),
   }));
   const capabilities = draft.capabilities
     .filter((capability) => capability.selected || capability.included)
@@ -140,6 +195,7 @@ export function setupFileFromDraft(value: WorkspaceSetupDraft): SetupFile {
         ...(draft.voiceProviderModel ? { voice_model: draft.voiceProviderModel } : {}),
       },
     }),
+    ...additionsToFile(draft.additions ?? {}, (key) => required(fileIds.get(key))),
   };
 }
 
@@ -171,6 +227,7 @@ export function draftFromSetupFile(
     goal: project.goal,
     icon: project.icon,
     color: project.color,
+    ...(project.folders?.length ? { folders: project.folders } : {}),
   }));
   const listed = new Map(file.capabilities.map((capability) => [`${capability.kind}:${capability.id}`, capability]));
   const capabilities: WorkspaceSetupCapability[] = catalog.map((item) => {
@@ -196,6 +253,10 @@ export function draftFromSetupFile(
     ...(base.serviceTier === undefined ? {} : { serviceTier: base.serviceTier }),
     ...(base.voiceProviderModel === undefined ? {} : { voiceProviderModel: base.voiceProviderModel }),
   };
+  const additions = parseSetupAdditions(additionsFromFile(file, (id) => required(keys.get(id))), projects);
+  for (const row of [...(additions.agents ?? []), ...(additions.triggers ?? [])]) {
+    if (row.model) row.model = resolvedModel(row.model, providers);
+  }
   return validateWorkspaceSetupDraft({
     schemaVersion: 1,
     operationId: base.operationId,
@@ -205,6 +266,7 @@ export function draftFromSetupFile(
     spaceGoal: file.space.goal,
     projects,
     capabilities,
+    ...(Object.keys(additions).length ? { additions } : {}),
     updatedAt: timestamp,
     ...model,
   });
@@ -341,9 +403,56 @@ function chosenModel(
   };
 }
 
+function resolvedModel(model: SetupModelChoice, providers: readonly OctopusProviderInterface[]): SetupModelChoice {
+  const chosen = chosenModel(model, providers, null);
+  return {
+    provider: required(chosen.providerInterfaceId),
+    id: required(chosen.providerModel),
+    ...(chosen.reasoningEffort ? { reasoning_effort: chosen.reasoningEffort } : {}),
+    ...(chosen.serviceTier ? { service_tier: chosen.serviceTier } : {}),
+  };
+}
+
+function additionsFromFile(root: Record<string, unknown>, projectKey: (id: string) => string): unknown {
+  return {
+    ...(root.files === undefined ? {} : { files: root.files }),
+    ...(root.artifacts === undefined ? {} : { artifacts: root.artifacts }),
+    ...(root.skills === undefined ? {} : { skills: list(root.skills, "Skills", SETUP_ADDITIONS_LIMITS.skills).map((value, index) => {
+      const { projects, ...row } = exact(value, ["id", "title", "description", "applicability", "text", "projects"], ["projects"], `Skill ${index + 1}`);
+      return { ...row, project_keys: projectIds(projects ?? [], `Skill ${index + 1} projects`).map(projectKey) };
+    }) }),
+    ...(root.agents === undefined ? {} : { agents: list(root.agents, "Agents", SETUP_ADDITIONS_LIMITS.agents).map((value, index) => {
+      const { project, artifacts, ...row } = exact(value, ["id", "project", "name", "icon", "model", "artifacts"], ["artifacts"], `Agent ${index + 1}`);
+      return { ...row, project_key: projectKey(identifier(project, `Agent ${index + 1} project`)), artifact_ids: artifacts ?? [] };
+    }) }),
+    ...(root.triggers === undefined ? {} : { triggers: list(root.triggers, "Triggers", SETUP_ADDITIONS_LIMITS.triggers).map((value, index) => {
+      const { project, artifacts, ...row } = exact(value, ["id", "project", "schedule", "text", "model", "folder", "artifacts"], ["model", "folder", "artifacts"], `Trigger ${index + 1}`);
+      return { ...row, project_key: project === null ? null : projectKey(identifier(project, `Trigger ${index + 1} project`)), artifact_ids: artifacts ?? [] };
+    }) }),
+  };
+}
+
+function additionsToFile(additions: SetupAdditions, projectId: (key: string) => string): Partial<SetupFile> {
+  return {
+    ...(additions.files ? { files: additions.files } : {}),
+    ...(additions.artifacts ? { artifacts: additions.artifacts } : {}),
+    ...(additions.skills ? { skills: additions.skills.map(({ project_keys, ...skill }) => ({ ...skill, projects: project_keys.map(projectId).sort() })) } : {}),
+    ...(additions.agents ? { agents: additions.agents.map(({ project_key, artifact_ids, ...agent }) => ({
+      ...agent, project: projectId(project_key), artifacts: artifact_ids,
+    })) } : {}),
+    ...(additions.triggers ? { triggers: additions.triggers.map(({ project_key, artifact_ids, ...trigger }) => ({
+      ...trigger, project: project_key === null ? null : projectId(project_key), artifacts: artifact_ids,
+    })) } : {}),
+  };
+}
+
+function projectIds(value: unknown, label: string): string[] {
+  return list(value, label, 24).map((entry) => identifier(entry, label));
+}
+
 function parseProject(value: unknown, index: number): SetupFileProject {
   const label = `Project ${index + 1}`;
-  const row = exact(value, ["id", "parent", "name", "goal", "icon", "color"], [], label);
+  const row = exact(value, ["id", "parent", "name", "goal", "icon", "color", "folders"], ["folders"], label);
   const name = text(row.name, `${label} name`, 80);
   const icon = text(row.icon, `Project '${name}' icon`, 40);
   const color = text(row.color, `Project '${name}' color`, 40);
@@ -356,6 +465,7 @@ function parseProject(value: unknown, index: number): SetupFileProject {
     goal: text(row.goal, `Project '${name}' goal`, 240),
     icon,
     color,
+    ...(row.folders === undefined ? {} : { folders: parseSetupFolders(row.folders, `Project '${name}' folders`) }),
   };
 }
 

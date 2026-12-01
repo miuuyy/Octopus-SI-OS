@@ -1691,6 +1691,7 @@ export type OctopusOsWorkspaceMutationRequest =
         name: string;
         goal: string;
         presentation: { icon: string; color: string };
+        folders?: string[];
       }>;
     }
   | {
@@ -1989,6 +1990,7 @@ export type OctopusClientSetupPlan = {
   workspace: {
     request_digest: string;
     request: Extract<OctopusOsWorkspaceMutationRequest, { action: "initialize_workspace" }>;
+    additions?: import("../electron/setupAdditions.mjs").SetupAdditions;
     project_defaults: Array<{
       package_id: string;
       product_kind: "application" | "driver";

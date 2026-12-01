@@ -108,6 +108,7 @@
           "properties": {
             "request_digest": { "$ref": "#/$defs/digest" },
             "request": { "type": "object" },
+            "additions": { "type": "object", "minProperties": 1 },
             "project_defaults": {
               "type": "array",
               "maxItems": 128,

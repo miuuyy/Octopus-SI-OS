@@ -1,3 +1,5 @@
+import { parseSetupAdditions, parseSetupFolders, type SetupAdditions } from "../../electron/setupAdditions.mjs";
+
 export const WORKSPACE_SETUP_STORAGE_KEY = "octopus.workspace-setup.v1";
 
 export type WorkspaceSetupPreset = "life" | "work" | "founder" | "custom";
@@ -10,6 +12,7 @@ export type WorkspaceSetupProject = {
   goal: string;
   icon: string;
   color: string;
+  folders?: string[];
 };
 
 export type WorkspaceSetupCapabilityKind = "application" | "driver" | "artifact" | "extension" | "pack";
@@ -36,6 +39,7 @@ export type WorkspaceSetupDraft = {
   spaceGoal: string;
   projects: WorkspaceSetupProject[];
   capabilities: WorkspaceSetupCapability[];
+  additions?: SetupAdditions;
   updatedAt: string;
 };
 
@@ -60,6 +64,7 @@ export type WorkspaceSetupIntent = {
       icon: string;
       color: string;
     };
+    folders?: string[];
   }>;
   capabilities: Array<{
     id: string;
@@ -255,9 +260,9 @@ export function replaceWorkspaceSetupPreset(
 export function validateWorkspaceSetupDraft(value: unknown): WorkspaceSetupDraft {
   const record = exactRecord(
     value,
-    ["schemaVersion", "operationId", "preset", "step", "spaceName", "spaceGoal", "projects", "capabilities", "updatedAt", "providerInterfaceId", "providerModel", "reasoningEffort", "serviceTier", "voiceProviderModel"],
+    ["schemaVersion", "operationId", "preset", "step", "spaceName", "spaceGoal", "projects", "capabilities", "additions", "updatedAt", "providerInterfaceId", "providerModel", "reasoningEffort", "serviceTier", "voiceProviderModel"],
     "Workspace setup draft",
-    ["providerInterfaceId", "providerModel", "reasoningEffort", "serviceTier", "voiceProviderModel"],
+    ["additions", "providerInterfaceId", "providerModel", "reasoningEffort", "serviceTier", "voiceProviderModel"],
   );
   if (record.schemaVersion !== 1) throw new Error("Workspace setup draft has an unsupported schema version");
   const preset = requiredPreset(record.preset);
@@ -273,6 +278,7 @@ export function validateWorkspaceSetupDraft(value: unknown): WorkspaceSetupDraft
   if (!Array.isArray(record.capabilities)) throw new Error("Workspace setup capabilities must be an array");
   const capabilities = record.capabilities.map((capability, index) => parseCapability(capability, index));
   validateCapabilities(capabilities, new Set(projects.map((project) => project.key)));
+  const additions = record.additions === undefined ? {} : parseSetupAdditions(record.additions, projects);
   if (record.serviceTier !== undefined && (typeof record.serviceTier !== "string" || record.serviceTier.trim() !== record.serviceTier || record.serviceTier.length > 80 || /[\u0000-\u001f\u007f]/.test(record.serviceTier))) throw new Error("Invalid service tier");
   if (record.reasoningEffort !== undefined && (typeof record.reasoningEffort !== "string" || record.reasoningEffort.length > 80)) throw new Error("Invalid reasoning effort");
   return {
@@ -284,6 +290,7 @@ export function validateWorkspaceSetupDraft(value: unknown): WorkspaceSetupDraft
     spaceGoal,
     projects,
     capabilities,
+    ...(Object.keys(additions).length ? { additions } : {}),
     updatedAt,
     ...(record.providerInterfaceId !== undefined ? { providerInterfaceId: requiredId(record.providerInterfaceId, "Selected provider") } : {}),
     ...(record.providerModel !== undefined ? { providerModel: requiredText(record.providerModel, "Selected model", 256) } : {}),
@@ -315,6 +322,7 @@ export function compileWorkspaceSetupDraft(value: WorkspaceSetupDraft): Workspac
         icon: project.icon,
         color: project.color,
       },
+      ...(project.folders?.length ? { folders: project.folders } : {}),
     })),
     capabilities: draft.capabilities
       .filter((capability) => capability.selected || capability.included)
@@ -552,8 +560,9 @@ function stableJson(value: unknown): string {
 function parseProject(value: unknown, index: number): WorkspaceSetupProject {
   const project = exactRecord(
     value,
-    ["key", "parentKey", "name", "goal", "icon", "color"],
+    ["key", "parentKey", "name", "goal", "icon", "color", "folders"],
     `Workspace project ${index + 1}`,
+    ["folders"],
   );
   const key = requiredId(project.key, `Workspace project ${index + 1} key`);
   const parentKey = project.parentKey === null
@@ -565,7 +574,8 @@ function parseProject(value: unknown, index: number): WorkspaceSetupProject {
   const color = requiredText(project.color, `Workspace project ${index + 1} color`, 40);
   if (!PROJECT_ICONS.has(icon)) throw new Error(`Workspace project '${name}' has an unsupported icon`);
   if (!PROJECT_COLORS.has(color)) throw new Error(`Workspace project '${name}' has an unsupported color`);
-  return { key, parentKey, name, goal, icon, color };
+  const folders = project.folders === undefined ? [] : parseSetupFolders(project.folders, `Workspace project '${name}' folders`);
+  return { key, parentKey, name, goal, icon, color, ...(folders.length ? { folders } : {}) };
 }
 
 function parseCapability(value: unknown, index: number): WorkspaceSetupCapability {

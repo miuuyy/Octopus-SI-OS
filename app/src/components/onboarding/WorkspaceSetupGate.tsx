@@ -932,6 +932,7 @@ function compileClientSetupPlanWithDigest(
     workspace: {
       request_digest: workspaceRequestDigest,
       request: workspaceRequest,
+      ...(draft.additions ? { additions: draft.additions } : {}),
       project_defaults: projectDefaults.sort((left, right) => left.package_id.localeCompare(right.package_id)),
     },
   };

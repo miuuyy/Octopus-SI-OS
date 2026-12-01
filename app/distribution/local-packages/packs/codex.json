@@ -2,7 +2,7 @@
   "schema": "octopus.local_application_pack",
   "schema_version": 1,
   "id": "codex",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "name": "Codex Pack",
   "description": "Antigravity and Codex providers, live voice, agent working context, and local environments for browser, desktop, files, terminal, and git worktrees.",
   "components": [
@@ -209,6 +209,10 @@
         "desktop_session",
         "system_room"
       ]
+    },
+    "additions": {
+      "library_artifact_id": "artifact-system-library",
+      "trigger_template_interface_id": "world_cron"
     },
     "project_defaults": [
       {

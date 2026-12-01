@@ -8,6 +8,7 @@ const { blake3 } = require("@noble/hashes/blake3.js");
 const runRecordSchema = require("../../schemas/run_record.schema.json");
 const { parseHomeVoiceContext } = require("./homeVoiceProjection.cjs");
 const { payloadArtifactBindings } = require("./contentAddressedArtifact.cjs");
+const { expandSetupPath } = require("./setupPaths.cjs");
 const {
   clientAgentCatalogPath,
   emptyClientAgentCatalog,
@@ -57,6 +58,7 @@ async function initializeWorkspace(options) {
       ? await readExistingWorkspaceRoot(roots, request.root) : null;
     const bootstrap = existingRoot ? null : await readBootstrapRoot(roots);
     const materialized = materializeWorkspaceIntent(request, bootstrap, existingRoot);
+    for (const write of materialized.eeWrites) await validateProjectSourceFolders(write.config?.octopus_os?.source_folders ?? []);
     await validateWorkspaceTemplates(roots, materialized);
     const overlay = await createEeOverlay(roots, materialized.eeWrites);
     let plan;
@@ -1328,7 +1330,7 @@ function parseTaskIntent(value) {
 function parseProjectIntent(value, index) {
   const project = exactObject(
     value,
-    ["key", "parentKey", "templateName", "name", "goal", "presentation"],
+    ["key", "parentKey", "templateName", "name", "goal", "presentation", "folders"],
     ["key", "parentKey", "templateName", "name", "goal", "presentation"],
     `Workspace project ${index + 1}`,
   );
@@ -1351,7 +1353,15 @@ function parseProjectIntent(value, index) {
       icon: requiredHumanText(presentation.icon, `Workspace project ${index + 1} icon`, 64),
       color: requiredHumanText(presentation.color, `Workspace project ${index + 1} color`, 64),
     },
+    ...(project.folders === undefined ? {} : { folders: parseProjectIntentFolders(project.folders, `Workspace project ${index + 1} folders`) }),
   };
+}
+
+function parseProjectIntentFolders(value, label) {
+  if (!Array.isArray(value) || !value.length || value.length > 64) throw new Error(`${label} must be a bounded array`);
+  for (const folder of value) expandSetupPath(folder);
+  if (new Set(value).size !== value.length) throw new Error(`${label} repeat a folder`);
+  return [...value];
 }
 
 function validateProjectIntents(projects) {
@@ -1459,6 +1469,7 @@ function materializeWorkspaceIntent(request, bootstrap, existingRoot) {
     templateName: project.templateName,
     parentEeId: project.parentKey === "root" ? rootEeId : requiredMapValue(projectEeIds, project.parentKey),
     goal: project.goal,
+    ...(project.folders ? { config: { octopus_os: { source_folders: project.folders.map((folder) => expandSetupPath(folder)) } } } : {}),
   }))];
   const suffix = sha256(Buffer.from(`${request.operationId}\u0000home`)).slice(0, 24);
   return {

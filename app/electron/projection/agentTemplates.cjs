@@ -97,6 +97,7 @@ async function createOctopusOsAgentTemplate(
   if (sourceProfile.length !== 1) {
     throw new Error(`Home sidecar no longer exposes one source profile for '${sourceWorkerInterfaceId}' in '${projectEeId}'`);
   }
+  const agentProfile = profileWithContext(sourceProfile[0], request?.contextArtifactBindings);
   const agentCatalog = await readClientAgentCatalog(octopusHomeRoot);
   if (
     !agentCatalog.exists
@@ -147,7 +148,7 @@ async function createOctopusOsAgentTemplate(
     }
     const expectedInterface = { ...structuredClone(sourceInterface.document), id: workerInterfaceId, copy_of: sourceInterface.document.copy_of ?? sourceInterface.document.id };
     const expectedPolicy = { ...structuredClone(sourcePolicy.document), id: workerInterfaceId };
-    const expectedProfile = { ...structuredClone(sourceProfile[0]), worker_choice_interface: workerInterfaceId };
+    const expectedProfile = { ...structuredClone(agentProfile), worker_choice_interface: workerInterfaceId };
     const expectedClientTemplate = {
       ...clientTemplate,
       worker_interface: workerInterfaceId,
@@ -191,7 +192,7 @@ async function createOctopusOsAgentTemplate(
   const nextClientTemplate = { ...clientTemplate, worker_interface: workerInterfaceId };
   const materialized = planClientAgentTemplate({
     operationId, projectEeId, sourceInterface: sourceInterface.document, sourcePolicy: sourcePolicy.document,
-    sourceProfile: sourceProfile[0], settings: clientTemplate, name: request.name, icon: request.icon,
+    sourceProfile: agentProfile, settings: clientTemplate, name: request.name, icon: request.icon,
   });
   const nextProfile = materialized.profile;
   const nextHomeSidecar = structuredClone(homeSidecar.document);
@@ -583,6 +584,20 @@ async function planAgentWorkerAdmission(
     )),
     ...instanceWrites,
   ];
+}
+
+function profileWithContext(profile, bindings) {
+  if (bindings === undefined) return profile;
+  if (!Array.isArray(bindings)) throw new Error("Agent context artifact bindings must be an array");
+  const current = arrayValue(profile.context_artifact_bindings);
+  const bound = new Set(current.map((binding) => stringValue(binding?.id)));
+  const added = bindings.map((binding) => {
+    const id = requiredSafeRegistryId(binding?.id, "Agent context artifact");
+    if (bound.has(id)) throw new Error(`Agent context repeats artifact '${id}'`);
+    bound.add(id);
+    return { id };
+  });
+  return { ...structuredClone(profile), context_artifact_bindings: [...structuredClone(current), ...added] };
 }
 
 function sourceProfileForWorker(profiles, eeId, workerInterfaceId) {

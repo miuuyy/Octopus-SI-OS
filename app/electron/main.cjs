@@ -38,6 +38,7 @@ const {
   armSetupTriggers,
   setupTriggerTaskPlanner,
 } = require("./projection.cjs");
+const { SETUP_FILE_MAX_BYTES, createSetupAdditions, readSetupFile } = require("./setupWorkspace.cjs");
 const { projectionReadRequest } = require("./projectionReadContract.cjs");
 const { createClientAccessController } = require("./clientAccess.cjs");
 const { createWatchProfileStore, probeWatchSource } = require("./watchProfiles.cjs");
@@ -1382,6 +1383,9 @@ function createClientSetupOwners() {
         const registryRoot = path.join(octopusHome, "registry");
         const { withOperatorWorkspaceTopologyLock } = await loadOperatorChatClient();
         await withOperatorWorkspaceTopologyLock(octopusHome, async () => {
+          const pack = requireClientSetupPack(await readLocalPackageCatalog(clientSetupPackageRoots()), plan);
+          const additions = clientSetupAdditions();
+          await additions.prepare(plan, pack);
           const state = await readWorkspaceSetupState({ octopusHomeRoot: octopusHome, registryRoot });
           if (state.status === "configured") {
             if (
@@ -1410,11 +1414,28 @@ function createClientSetupOwners() {
           getProjectionStore("live").invalidate();
           await applyClientSetupProjectDefaults(plan, context.operationId);
           await applyClientSetupTriggers(plan, context.operationId);
+          const configured = await readWorkspaceSetupState({ octopusHomeRoot: octopusHome, registryRoot });
+          await additions.apply(plan, pack, configured.receipt);
+          if (!await additions.proof(plan, pack, configured.receipt)) throw new Error("Setup additions were applied without canonical read-back proof.");
         });
         getProjectionStore("live").invalidate();
       },
     },
   };
+}
+
+function clientSetupAdditions() {
+  const octopusHomeRoot = resolveOctopusHome();
+  const registryRoot = path.join(octopusHomeRoot, "registry");
+  return createSetupAdditions({
+    octopusHomeRoot,
+    registryRoot,
+    commitClientAuthoring: (request) => commitProjectionClientAuthoring(octopusHomeRoot, registryRoot, request),
+    invalidate: () => getProjectionStore("live").invalidate(),
+    readScope: () => getProjectionStore("live").read(projectionReadRequest("projection.operator.os.scope")),
+    readContexts: () => getProjectionStore("live").read(projectionReadRequest("projection.operator.chat.contexts")),
+    planSurface: planWorkspaceHomeSurface,
+  });
 }
 
 function clientSetupPackageRoots() {
@@ -1454,7 +1475,7 @@ async function clientSetupPackageProof(plan) {
 async function validateClientSetupPlan(plan) {
   if (!plan || typeof plan !== "object" || Array.isArray(plan)) throw new Error("Client setup plan must be an object.");
   const catalog = await readLocalPackageCatalog(clientSetupPackageRoots());
-  requireClientSetupPack(catalog, plan);
+  await clientSetupAdditions().validate(plan, requireClientSetupPack(catalog, plan));
   const extensionStore = getClientExtensionStore();
   const snapshot = await extensionStore.snapshot();
   if (snapshot.stateStatus !== "valid") throw new Error("Client Extension state is degraded and cannot begin setup.");
@@ -1638,10 +1659,14 @@ async function clientSetupWorkspaceProof(plan, operationId) {
   if (!defaultReferences) return null;
   const triggers = await setupTriggerProof(path.join(resolveOctopusHome(), "registry"), resolveOctopusHome(), await clientSetupTriggerEntries(plan));
   if (!triggers) return null;
+  const pack = requireClientSetupPack(await readLocalPackageCatalog(clientSetupPackageRoots()), plan);
+  const additions = await clientSetupAdditions().proof(plan, pack, state.receipt);
+  if (!additions) return null;
   return [
     clientSetupReference("workspace_receipt", operationId, state.receipt),
     ...defaultReferences,
     ...triggers.map((trigger) => clientSetupReference("workspace_receipt", `trigger.${trigger.interface_id}`, trigger)),
+    ...additions.map((entry) => clientSetupReference("workspace_receipt", entry.id, entry.evidence)),
   ];
 }
 
@@ -4245,8 +4270,6 @@ ipcMain.handle("octopus:projection-read", async (_event, token, request) => {
   return result;
 });
 
-const SETUP_FILE_MAX_BYTES = 256 * 1024;
-
 ipcMain.handle("octopus:setup-file-save", async (event, token, request) => {
   getClientAccessController().requireSession(token, ["live"]);
   if (!request || typeof request.text !== "string" || typeof request.suggestedName !== "string") {
@@ -4277,20 +4300,13 @@ ipcMain.handle("octopus:setup-file-open", async (event, token) => {
   getClientAccessController().requireSession(token, ["live"]);
   const selected = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender) ?? undefined, {
     title: "Import setup",
+    defaultPath: resolveSetupsDirectory(),
     properties: ["openFile"],
     filters: [{ name: "Octopus setup", extensions: ["json"] }],
   });
   if (selected.canceled || !selected.filePaths.length) return { opened: false };
   const filePath = selected.filePaths[0];
-  const handle = await fs.promises.open(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile()) throw new Error("Choose a setup file, not a folder.");
-    if (stat.size > SETUP_FILE_MAX_BYTES) throw new Error("This setup file is larger than Octopus accepts.");
-    return { opened: true, name: path.basename(filePath), text: await handle.readFile("utf8") };
-  } finally {
-    await handle.close();
-  }
+  return { opened: true, name: path.basename(filePath), text: await readSetupFile(filePath) };
 });
 
 ipcMain.handle("octopus:workspace-setup-state", async (_event, token) => {
@@ -5598,6 +5614,10 @@ function resolveLocalPackageRegistry() {
     throw new Error(`local package registry '${root}' is incomplete`);
   }
   return root;
+}
+
+function resolveSetupsDirectory() {
+  return path.join(app.isPackaged ? app.getAppPath() : path.join(resolveRepoRoot(), "app"), "distribution", "setups");
 }
 
 function resolveLocalPackageLibrary() {

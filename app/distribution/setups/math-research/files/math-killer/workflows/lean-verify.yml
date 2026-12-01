@@ -1,0 +1,89 @@
+name: Lean 4 Proof Verification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "lean/**"
+      - "scripts/check_catalog.py"
+      - "scripts/replay_lean.py"
+      - ".github/workflows/lean-verify.yml"
+  push:
+    branches: [main]
+    paths:
+      - "lean/**"
+      - "scripts/check_catalog.py"
+      - "scripts/replay_lean.py"
+      - ".github/workflows/lean-verify.yml"
+
+concurrency:
+  group: lean-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lean-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Static Lean hygiene & anti-cheat check
+        run: python3 scripts/check_catalog.py --lean-only
+
+      - name: Materialize manifest packages cleanly
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, shutil, subprocess
+          manifest = json.loads(pathlib.Path("lean/lake-manifest.json").read_text())
+          pkg_dir = pathlib.Path("lean/.lake/packages")
+          pkg_dir.mkdir(parents=True, exist_ok=True)
+          for pkg in manifest.get("packages", []):
+              dest = pkg_dir / pkg["name"]
+              if (dest / ".git").exists():
+                  continue
+              rev = pkg["rev"]
+              input_rev = pkg.get("inputRev")
+              if input_rev:
+                  r = subprocess.run(
+                      ["git", "clone", "--depth", "1", "--branch", input_rev, pkg["url"], str(dest)],
+                      check=False,
+                  )
+                  if r.returncode == 0:
+                      head = subprocess.check_output(
+                          ["git", "-C", str(dest), "rev-parse", "HEAD"], text=True
+                      ).strip()
+                      if head == rev:
+                          continue
+                  shutil.rmtree(dest, ignore_errors=True)
+              subprocess.run(["git", "clone", "--no-checkout", pkg["url"], str(dest)], check=True)
+              subprocess.run(["git", "-C", str(dest), "fetch", "--tags", "origin"], check=True)
+              subprocess.run(["git", "-C", str(dest), "checkout", "--detach", rev], check=True)
+          PY
+
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          auto-config: false
+          use-mathlib-cache: true
+          build: false
+          test: false
+          lint: false
+
+      - name: Build and audit Lean targets
+        working-directory: lean
+        run: |
+          lake exe cache get
+          lake build Warmup Conjectures ProofAudit
+
+      - name: Kernel replay via leanchecker
+        run: python3 scripts/replay_lean.py

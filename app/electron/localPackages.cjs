@@ -1121,6 +1121,15 @@ function validatePackWorkspaceSetup(pack, packageById) {
       throw new Error(`Application Pack '${pack.id}' workspace worker environment '${kind}' is not supplied by a Driver component`);
     }
   }
+  const additions = pack.workspace_setup.additions;
+  if (additions !== undefined) {
+    if (!artifactOwners.has(additions.library_artifact_id)) {
+      throw new Error(`Application Pack '${pack.id}' workspace_setup.additions.library_artifact_id is not supplied by a component`);
+    }
+    if (!interfaceOwners.has(additions.trigger_template_interface_id)) {
+      throw new Error(`Application Pack '${pack.id}' workspace_setup.additions.trigger_template_interface_id is not supplied by a component`);
+    }
+  }
   const projectDefaults = pack.workspace_setup.project_defaults.map((entry) => entry.package_id);
   const repeatedDefaults = repeatedValues(projectDefaults);
   if (repeatedDefaults.length) {

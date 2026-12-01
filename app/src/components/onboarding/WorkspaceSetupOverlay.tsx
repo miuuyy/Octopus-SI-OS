@@ -16,6 +16,7 @@ import {
   type WorkspaceSetupProject,
   type WorkspaceSetupStep,
 } from "../../onboarding/workspaceSetup";
+import { setupFolders, type SetupAdditions, type SetupSchedule } from "../../../electron/setupAdditions.mjs";
 import { OcCheckbox } from "../../design-system/components";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import { OctopusLoadingLogo } from "../OctopusLoadingLogo";
@@ -775,8 +776,49 @@ function ReviewStep({
           ) : null;
         })}
       </section>
+      <AdditionsReview draft={draft} />
     </div>
   );
+}
+
+function AdditionsReview({ draft }: { draft: WorkspaceSetupDraft }) {
+  const additions = draft.additions ?? {};
+  const projects = new Map(draft.projects.map((project) => [project.key, project.name]));
+  const place = (key: string | null) => key === null ? draft.spaceName : projects.get(key) ?? "";
+  const folders = setupFolders(additions, draft.projects);
+  const rows = [
+    ...(additions.triggers ?? []).map((trigger) => ({ key: `trigger:${trigger.id}`, name: trigger.id, note: `Trigger · ${scheduleLabel(trigger.schedule)} · ${place(trigger.project_key)}` })),
+    ...(additions.agents ?? []).map((agent) => ({ key: `agent:${agent.id}`, name: agent.name, note: `Agent · ${place(agent.project_key)}` })),
+    ...(additions.skills ?? []).map((skill) => ({ key: `skill:${skill.id}`, name: skill.title, note: "Skill" })),
+    ...(additions.artifacts ?? []).map((artifact) => ({ key: `artifact:${artifact.id}`, name: artifact.id, note: "Attached artifact" })),
+    ...folders.map((folder) => {
+      const files = (additions.files ?? []).filter((file) => closestFolder(folders, file.path) === folder).length;
+      return { key: `folder:${folder}`, name: folder, note: files ? `Folder · ${files} files` : "Folder" };
+    }),
+  ];
+  if (!rows.length) return null;
+  return (
+    <section className="welcome-card setup-review-card" style={{ "--i": 2 } as React.CSSProperties}>
+      <span className="welcome-card-title">This setup also creates</span>
+      {rows.map((row) => (
+        <div className="setup-review-line" key={row.key}>
+          <span className="setup-review-name">{row.name}</span>
+          <span className="setup-row-note">{row.note}</span>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function closestFolder(folders: readonly string[], file: string): string {
+  return folders.filter((folder) => file.startsWith(`${folder}/`)).sort((left, right) => right.length - left.length)[0] ?? "";
+}
+
+function scheduleLabel(schedule: SetupSchedule): string {
+  if ("cron" in schedule) return schedule.cron;
+  const seconds = "interval_seconds" in schedule ? schedule.interval_seconds : schedule.once_after_seconds;
+  const length = seconds % 3600 === 0 ? `${seconds / 3600} h` : `${Math.round(seconds / 60)} min`;
+  return "interval_seconds" in schedule ? `every ${length}` : `once, ${length} after setup`;
 }
 
 export function WorkspaceSetupProgress({
@@ -1086,7 +1128,24 @@ function removeProject(draft: WorkspaceSetupDraft, key: string): WorkspaceSetupD
       ...capability,
       projectKeys: capability.projectKeys.filter((projectKey) => projectKey !== key),
     })),
+    ...(draft.additions ? { additions: additionsWithoutProject(draft.additions, project, draft.projects.filter((candidate) => candidate.key !== key)) } : {}),
     updatedAt: new Date().toISOString(),
+  };
+}
+
+function additionsWithoutProject(additions: SetupAdditions, project: WorkspaceSetupProject, projects: readonly WorkspaceSetupProject[]): SetupAdditions {
+  const triggers = additions.triggers?.filter((trigger) => trigger.project_key !== project.key);
+  const folders = setupFolders({ triggers }, projects);
+  return {
+    ...additions,
+    files: additions.files?.filter((file) => folders.some((folder) => file.path.startsWith(`${folder}/`))),
+    agents: additions.agents?.filter((agent) => agent.project_key !== project.key),
+    triggers,
+    skills: additions.skills?.flatMap((skill) => {
+      if (!skill.project_keys.includes(project.key)) return [skill];
+      const projectKeys = skill.project_keys.filter((projectKey) => projectKey !== project.key);
+      return projectKeys.length ? [{ ...skill, project_keys: projectKeys }] : [];
+    }),
   };
 }
 

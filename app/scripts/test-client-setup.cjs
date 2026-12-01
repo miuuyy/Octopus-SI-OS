@@ -75,7 +75,8 @@ async function rendererPlanAdmission(root) {
   const code = ts.transpileModule(await source("src/onboarding/workspaceSetup.ts"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const storage = new Map();
   const window = { localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) } };
-  Function("module", "exports", "crypto", "window", code)(module, module.exports, crypto.webcrypto, window);
+  const additions = await import("../electron/setupAdditions.mjs");
+  Function("module", "exports", "crypto", "window", "require", code)(module, module.exports, crypto.webcrypto, window, () => additions);
   const renderer = module.exports;
   const completedDraft = renderer.saveWorkspaceSetupDraft({ ...renderer.createWorkspaceSetupDraft("custom"), step: "applying" });
   for (const [key, value] of storage) storage.set(key, JSON.stringify({ ...JSON.parse(value), updatedAt: "2026-11-10T00:00:00.000Z" }));

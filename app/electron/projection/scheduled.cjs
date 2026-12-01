@@ -1,4 +1,4 @@
-module.exports = { applyScheduledDraft, armSetupTriggers, homeDeliveryArtifact, mutateScheduledInterface, setupTriggerEntries, setupTriggerProof, setupTriggerState, setupTriggerTaskPlanner, withScheduleEditLock };
+module.exports = { applyScheduledDraft, armSetupTriggers, homeDeliveryArtifact, mutateScheduledInterface, setupScheduleEntries, setupTriggerEntries, setupTriggerProof, setupTriggerState, setupTriggerTaskPlanner, withScheduleEditLock };
 
 const { parseScheduledDueAt } = require("../scheduledTime.cjs");
 const fs = require("node:fs/promises");
@@ -103,6 +103,66 @@ function setupTriggerEntries(pack, selectedRecommended) {
     .sort((left, right) => left.interface_id.localeCompare(right.interface_id));
 }
 
+function setupScheduleEntries(pack, additions, { eeIdFor, interfaceIdFor, artifactIdFor, expandPath, projectDefaults }) {
+  const triggers = arrayValue(additions?.triggers);
+  if (!triggers.length) return [];
+  const recipe = pack?.workspace_setup;
+  const template = requiredSafeRegistryId(recipe?.additions?.trigger_template_interface_id, "setup trigger template");
+  return triggers.map((trigger) => {
+    const drivers = arrayValue(projectDefaults).filter((entry) => entry.product_kind === "driver");
+    const offered = (entry) => trigger.project_key === null || entry.project_keys.includes(trigger.project_key);
+    const withheld = new Set(drivers.filter((entry) => !offered(entry)).map((entry) => entry.product_id));
+    const kinds = new Set(arrayValue(recipe.task.selected_worker_environment_kinds).filter((kind) => !withheld.has(kind)));
+    for (const entry of drivers) if (entry.default_for_new_tasks && offered(entry)) kinds.add(entry.product_id);
+    const slots = {};
+    if (trigger.folder) {
+      for (const [door, declared] of Object.entries(recipe.home.door_host_slots ?? {})) {
+        slots[door] = { ...declared, ...(Object.hasOwn(declared, "workspace_root") ? { workspace_root: expandPath(trigger.folder) } : {}) };
+      }
+    }
+    return {
+      interface_id: interfaceIdFor(trigger.id),
+      template_interface_id: template,
+      schedule: trigger.schedule,
+      instructions: trigger.text,
+      ee_id: trigger.project_key === null ? null : eeIdFor(trigger.project_key),
+      ...(trigger.model ? { model: trigger.model } : {}),
+      task: {
+        worker_interface_id: recipe.task.worker_interface_id,
+        context_artifact_bindings: [
+          ...recipe.task.context_artifact_bindings,
+          ...trigger.artifact_ids.map((id) => ({ id: artifactIdFor(id) })),
+        ],
+        selected_worker_environment_kinds: [...kinds].sort(),
+        door_host_slots: slots,
+      },
+    };
+  }).sort((left, right) => left.interface_id.localeCompare(right.interface_id));
+}
+
+function setupTriggerDraft(entry, schedule) {
+  const common = { timezone: schedule.timezone || "local", fireOnStart: false };
+  if (entry.schedule === undefined) {
+    if (!schedule.inactivity) throw new Error(`setup trigger template ${entry.template_interface_id} is not a quiet-period trigger`);
+    if (!Number.isSafeInteger(entry.quiet_period_seconds) || entry.quiet_period_seconds < 60) throw new Error(`setup trigger ${entry.interface_id} quiet period must be at least one minute`);
+    return { ...common, type: "inactivity", inactivity: { ...structuredClone(schedule.inactivity), seconds: entry.quiet_period_seconds }, instructions: schedule.reminder_default };
+  }
+  const declared = { ...common, timezone: "local", instructions: entry.instructions };
+  if (entry.schedule.cron !== undefined) return { ...declared, type: "cron", cron: entry.schedule.cron };
+  if (entry.schedule.interval_seconds !== undefined) return { ...declared, type: "interval", intervalSeconds: entry.schedule.interval_seconds };
+  return { ...declared, type: "once", dueAt: new Date(Date.now() + entry.schedule.once_after_seconds * 1000).toISOString() };
+}
+
+async function rearmUnboundTrigger(interfaceRoot, entry) {
+  const interfaceId = entry.interface_id;
+  const file = path.join(interfaceRoot, interfaceId, "activation.json");
+  const { document } = await readRegularJsonDocument(file, `setup trigger ${interfaceId} activation`);
+  const parsed = parseCronActivationDocument(document, interfaceId);
+  applyScheduledDraft(parsed.config.schedule, setupTriggerDraft(entry, parsed.config.schedule), true);
+  parsed.activation.enabled = true;
+  await atomicWriteJson(file, document);
+}
+
 async function boundTriggerRuns(octopusHomeRoot, interfaceId) {
   const runRoot = path.join(octopusHomeRoot, "state", "runs");
   const runs = [];
@@ -120,7 +180,12 @@ async function setupTriggerState(interfaceRoot, octopusHomeRoot, entry) {
   if (!directory) return null;
   const activation = await readRegularJsonDocument(path.join(interfaceRoot, interfaceId, "activation.json"), `setup trigger ${interfaceId} activation`);
   const parsed = parseCronActivationDocument(activation.document, interfaceId);
-  if (parsed.activation.enabled !== true || parsed.config.schedule.inactivity?.seconds !== entry.quiet_period_seconds) {
+  if (entry.schedule !== undefined) {
+    const descriptor = await readRegularJsonDocument(path.join(interfaceRoot, interfaceId, "interface.json"), `setup trigger ${interfaceId}`);
+    if (descriptor.document.copy_of !== entry.template_interface_id || parsed.config.schedule.reminder_default !== entry.instructions) {
+      throw new Error(`setup trigger ${interfaceId} would replace another trigger of this Home`);
+    }
+  } else if (parsed.activation.enabled !== true || parsed.config.schedule.inactivity?.seconds !== entry.quiet_period_seconds) {
     throw new Error(`setup trigger ${interfaceId} exists but is not the enabled quiet-period trigger the pack declares`);
   }
   const runs = await boundTriggerRuns(octopusHomeRoot, interfaceId);
@@ -129,7 +194,7 @@ async function setupTriggerState(interfaceRoot, octopusHomeRoot, entry) {
     interface_id: interfaceId,
     template_interface_id: entry.template_interface_id,
     run_ids: runs,
-    quiet_period_seconds: entry.quiet_period_seconds,
+    ...(entry.schedule !== undefined ? { schedule: entry.schedule } : { quiet_period_seconds: entry.quiet_period_seconds }),
     activation_digest: activation.digest,
   };
 }
@@ -158,11 +223,11 @@ function setupTriggerTaskPlanner(planSurface, { eeInstancesRoot, rootEeId, home,
         chatId: `trigger_${entry.interface_id}`,
         cycle: `trigger_${entry.interface_id}`,
         clientSurfaceRole: "task",
-        eeId: required(rootEeId, "Home root EE"),
-        providerInterfaceId: required(home?.providerInterfaceId, "Home provider interface"),
-        providerModel: required(home?.providerModel, "Home provider model"),
-        reasoningEffort: home?.reasoningEffort,
-        serviceTier: home?.serviceTier,
+        eeId: required(entry.ee_id ?? rootEeId, "trigger EE"),
+        providerInterfaceId: required(entry.model?.provider ?? home?.providerInterfaceId, "trigger provider interface"),
+        providerModel: required(entry.model?.id ?? home?.providerModel, "trigger provider model"),
+        reasoningEffort: entry.model ? entry.model.reasoning_effort ?? "" : home?.reasoningEffort,
+        serviceTier: entry.model ? entry.model.service_tier ?? "default" : home?.serviceTier,
         workerInterfaceId: entry.task.worker_interface_id,
         doorHostSlots: entry.task.door_host_slots ?? {},
         contextArtifactBindings: entry.task.context_artifact_bindings,
@@ -196,16 +261,10 @@ async function armSetupTriggers(registryRoot, octopusHomeRoot, entries, hooks = 
     if (!await fs.lstat(path.join(interfaceRoot, interfaceId)).catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error))) {
       const source = await readRegularJsonDocument(path.join(interfaceRoot, sourceInterfaceId, "activation.json"), `setup trigger template ${sourceInterfaceId}`);
       const schedule = parseCronActivationDocument(source.document, sourceInterfaceId).config.schedule;
-      if (!schedule.inactivity) throw new Error(`setup trigger template ${sourceInterfaceId} is not a quiet-period trigger`);
-      if (!Number.isSafeInteger(entry.quiet_period_seconds) || entry.quiet_period_seconds < 60) throw new Error(`setup trigger ${interfaceId} quiet period must be at least one minute`);
-      const writes = await triggerCopyWrites(interfaceRoot, sourceInterfaceId, interfaceId, {
-        type: "inactivity",
-        inactivity: { ...structuredClone(schedule.inactivity), seconds: entry.quiet_period_seconds },
-        timezone: schedule.timezone || "local",
-        fireOnStart: false,
-        instructions: schedule.reminder_default,
-      });
+      const writes = await triggerCopyWrites(interfaceRoot, sourceInterfaceId, interfaceId, setupTriggerDraft(entry, schedule));
       await hooks.commitClientAuthoring({ label: `create trigger ${interfaceId}`, writes, removals: [], publishBarrierPath: writes.at(-1).file });
+    } else if (entry.schedule?.once_after_seconds !== undefined) {
+      await rearmUnboundTrigger(interfaceRoot, entry);
     }
     const task = await hooks.planTriggerTask(entry, {
       checkpointId: `cp_${interfaceId}`,

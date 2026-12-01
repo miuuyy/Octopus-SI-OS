@@ -222,6 +222,15 @@
             "additionalProperties": false
           }
         },
+        "additions": {
+          "type": "object",
+          "required": ["library_artifact_id", "trigger_template_interface_id"],
+          "properties": {
+            "library_artifact_id": { "$ref": "#/$defs/id" },
+            "trigger_template_interface_id": { "$ref": "#/$defs/id" }
+          },
+          "additionalProperties": false
+        },
         "project_defaults": {
           "type": "array",
           "maxItems": 128,
