@@ -269,16 +269,16 @@ A concept-named runtime primitive is not.
 3. **Delegation.** A run that should not hold write grants emits an artifact
    through a System-interface binding to a run that does.
 
-## Standing artifacts
+## What is attached to a run
 
-A run keeps what it must never forget in a standing artifact: a
-`context.reference` artifact with `"standing": true` and its own `text`. The run
-writes the descriptor and binds it to itself with `amend_current_run`; any other
-run sees it only through its own binding. At each turn the provider sends the
-current text beside the input, outside the instructions: an unchanged text is
-not repeated, an edit replaces the earlier one without opening a new provider
-thread, and a context compaction keeps it whole. Codex cuts a text past 10,000
-tokens in the middle.
+A run's bound artifacts are its context apart from the conversation. The worker's
+own role artifacts and the ids a provider descriptor lists in
+`instruction_artifacts` are the instructions. Every other `context.reference`
+artifact the run binds is sent whole beside its turns. An unchanged text is not
+repeated, an edit arrives with the next turn without opening a new provider
+thread, and a compaction keeps the current text. Codex cuts one artifact past
+10,000 tokens in the middle. Roles of other workers the grant depends on are only
+listed by name.
 
 ## The two-layer rule
 

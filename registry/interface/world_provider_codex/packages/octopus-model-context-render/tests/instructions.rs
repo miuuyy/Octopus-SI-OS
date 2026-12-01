@@ -49,7 +49,14 @@ fn explicit_instruction_sources_preserve_order_deduplicate_and_refuse_leaks() {
     assert_eq!(resolved.source_artifacts.len(), 3);
     let own_role = resolved.render(&["role".into()]).unwrap().join("\n");
     assert!(own_role.contains("Act on verified evidence."));
-    assert!(own_role.contains("- capability"));
+    assert!(!own_role.contains("capability"));
+    assert_eq!(
+        resolved.attached(&["role".into()]),
+        [("capability".to_string(), "Use the declared room.\n\n# Universal instructions\nAct on verified evidence.".to_string())]
+    );
+    assert!(!resolved.instruction_sources(&["role".into()]).contains(&payloads[0].artifact));
+    assert!(resolved.instruction_sources(&["role".into()]).contains(&payloads[1].artifact));
+    assert!(resolved.attached(&["role".into(), "capability".into()]).is_empty());
     assert!(!own_role.contains("Use the declared room."));
     assert!(resolved.render(&["unbound".into()]).is_err());
     assert!(resolved.render(&["role".into(), "role".into()]).is_err());
@@ -92,34 +99,4 @@ fn explicit_instruction_sources_preserve_order_deduplicate_and_refuse_leaks() {
         admitted.grant.artifact_access.get_mut(old.artifact.id.as_str()).unwrap().read = false;
         assert!(resolve_instruction_context(&admitted, &all).is_err());
     }
-}
-
-#[test]
-fn a_standing_artifact_is_rendered_by_itself_and_never_enters_the_instruction_fingerprint() {
-    let role = payload("role", br#"{"label":"context.reference","text":"Act."}"#);
-    let resolve = |text: &str| {
-        let note = payload(
-            "note",
-            &serde_json::to_vec(&json!({"label":"context.reference","standing":true,"text":text})).unwrap(),
-        );
-        let payloads = vec![role.clone(), note];
-        let mut metadata = InvocationMetadata::new(GrantProjection::default());
-        metadata.grant.role_artifacts = vec!["role".into()];
-        metadata.artifact_binding_refs = payloads.iter().map(|p| p.artifact.clone()).collect();
-        for p in &payloads {
-            metadata
-                .grant
-                .artifact_access
-                .insert(p.artifact.id.as_str().into(), Default::default());
-        }
-        resolve_instruction_context(&metadata, &payloads).unwrap()
-    };
-    let (first, second, empty) = (resolve("Why I began."), resolve("What I want now."), resolve(""));
-    assert_eq!(first.render_standing().unwrap(), "note:\nWhy I began.");
-    assert_eq!(second.render_standing().unwrap(), "note:\nWhat I want now.");
-    assert!(empty.render_standing().is_none());
-    assert_eq!(first.render(&["role".into()]).unwrap(), ["Act."]);
-    assert_eq!(first.fingerprint_bytes, second.fingerprint_bytes);
-    assert_eq!(first.source_artifacts, second.source_artifacts);
-    assert!(first.remaining_payloads.is_empty());
 }

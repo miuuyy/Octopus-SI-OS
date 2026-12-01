@@ -298,11 +298,10 @@ pub(crate) fn native_turn_context(
     .collect()
 }
 
-pub(crate) fn standing_turn_context(standing: Option<String>) -> Option<HashMap<String, AdditionalContextEntry>> {
-    standing.map(|value| HashMap::from([(
-        "octopus_standing_context".to_string(),
-        AdditionalContextEntry { value, kind: AdditionalContextKind::Application },
-    )]))
+pub(crate) fn attached_turn_context(attached: Vec<(String, String)>) -> Option<HashMap<String, AdditionalContextEntry>> {
+    (!attached.is_empty()).then(|| attached.into_iter().map(|(id, value)| {
+        (id, AdditionalContextEntry { value, kind: AdditionalContextKind::Application })
+    }).collect())
 }
 
 pub(crate) fn encode_tool_name(name: &str) -> String {

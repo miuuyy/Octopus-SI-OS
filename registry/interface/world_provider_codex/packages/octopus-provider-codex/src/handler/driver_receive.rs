@@ -427,8 +427,9 @@ impl CodexAppServerInterfaceDriver {
             .map_err(InterfaceDriverError::FailedClosed)?;
         assembled_context.role = instruction_text;
         assembled_context.static_context_bytes.clear();
+        let instruction_sources = instructions.instruction_sources(&instruction_artifacts);
         for bound in &complete_context_payloads {
-            if instructions.source_artifacts.contains(&bound.artifact) {
+            if instruction_sources.contains(&bound.artifact) {
                 append_static_context_source(&mut assembled_context.static_context_bytes, bound)?;
             }
         }
@@ -535,7 +536,7 @@ impl CodexAppServerInterfaceDriver {
                     static_fingerprint: &model_context.static_context_fingerprint,
                     conversation: model_context.conversation_block.as_deref(), obligations: model_context.obligations_grant_block.as_deref(),
                     checkpoint_bindings: model_context.checkpoint_bindings_block.as_deref(),
-                    standing: instructions.render_standing(),
+                    attached: instructions.attached(&instruction_artifacts),
                     session_available: assembled_context.session_context_available,
                     reasoning_effort: model_context.reasoning_effort.clone(), reasoning_summary: model_context.reasoning_summary.clone(),
                     recovered_dispatches: &recovered_turn_start_dispatches,
@@ -868,7 +869,7 @@ impl CodexAppServerInterfaceDriver {
             request_id: self.mint_request_id(),
             params: TurnStartParams {
                 tool_output: tool_output.map(Box::new),
-                additional_context: standing_turn_context(instructions.render_standing()),
+                additional_context: attached_turn_context(instructions.attached(&instruction_artifacts)),
                 ..fresh_turn_start_params(
                     thread_id.clone(),
                     turn_input,

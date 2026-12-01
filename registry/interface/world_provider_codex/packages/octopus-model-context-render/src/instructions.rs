@@ -8,7 +8,6 @@ use serde::Deserialize;
 #[derive(Debug, Default)]
 pub struct ResolvedInstructionContext {
     entries: Vec<ResolvedInstructionArtifact>,
-    standing: Vec<(String, String)>,
     pub source_artifacts: Vec<ArtifactRef>,
     pub remaining_payloads: Vec<ArtifactBindingPayload>,
     pub fingerprint_bytes: Vec<u8>,
@@ -19,6 +18,8 @@ struct ResolvedInstructionArtifact {
     id: String,
     description: Option<String>,
     sections: Vec<(String, String)>,
+    references: Vec<ArtifactRef>,
+    role: bool,
 }
 
 impl ResolvedInstructionContext {
@@ -38,7 +39,7 @@ impl ResolvedInstructionContext {
                 }
             }
         }
-        let references = self.entries.iter().filter(|entry| !selected.contains(entry.id.as_str()))
+        let references = self.entries.iter().filter(|entry| entry.role && !selected.contains(entry.id.as_str()))
             .map(|entry| match &entry.description {
                 Some(description) => format!("- {}: {description}", entry.id),
                 None => format!("- {}", entry.id),
@@ -49,14 +50,26 @@ impl ResolvedInstructionContext {
         Ok(text)
     }
 
-    pub fn render_standing(&self) -> Option<String> {
-        (!self.standing.is_empty()).then(|| {
-            self.standing
-                .iter()
-                .map(|(id, text)| format!("{id}:\n{}", text.trim()))
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        })
+    pub fn attached(&self, inline_artifacts: &[String]) -> Vec<(String, String)> {
+        self.attached_entries(inline_artifacts)
+            .filter_map(|entry| {
+                let text = entry.sections.iter().map(|(_, body)| body.trim())
+                    .filter(|body| !body.is_empty()).collect::<Vec<_>>().join("\n\n");
+                (!text.is_empty()).then(|| (entry.id.clone(), text))
+            })
+            .collect()
+    }
+
+    pub fn instruction_sources(&self, inline_artifacts: &[String]) -> Vec<ArtifactRef> {
+        let attached = self.attached_entries(inline_artifacts).map(|entry| entry.id.as_str()).collect::<BTreeSet<_>>();
+        self.source_artifacts.iter().filter(|source| {
+            let mut owners = self.entries.iter().filter(|entry| entry.references.contains(source)).peekable();
+            owners.peek().is_none() || owners.any(|entry| !attached.contains(entry.id.as_str()))
+        }).cloned().collect()
+    }
+
+    fn attached_entries<'a>(&'a self, inline_artifacts: &'a [String]) -> impl Iterator<Item = &'a ResolvedInstructionArtifact> {
+        self.entries.iter().filter(move |entry| !entry.role && !inline_artifacts.contains(&entry.id))
     }
 }
 
@@ -68,8 +81,6 @@ struct InstructionArtifact {
     sources: Vec<ArtifactRef>,
     #[serde(default)]
     description: Option<String>,
-    #[serde(default)]
-    standing: bool,
 }
 
 pub fn resolve_instruction_context(
@@ -104,14 +115,12 @@ pub fn resolve_instruction_context(
                     serde_json::from_value(value).map_err(|error| {
                         format!("instruction artifact '{id}' is malformed: {error}")
                     })?;
-                if instruction.standing && !instruction.sources.is_empty() {
-                    return Err(format!("standing artifact '{id}' carries its own text and no sources"));
-                }
-                if !instruction.standing && (instruction
+                if metadata.grant().role_artifacts.iter().any(|role| role.as_str() == id)
+                    && instruction
                     .text
                     .as_ref()
                     .is_some_and(|text| text.trim().is_empty())
-                    || (instruction.text.is_none() && instruction.sources.is_empty()))
+                    || (instruction.text.is_none() && instruction.sources.is_empty())
                 {
                     return Err(format!(
                         "instruction artifact '{id}' needs nonempty text or explicit sources"
@@ -146,15 +155,9 @@ pub fn resolve_instruction_context(
     for id in order {
         let instruction = &instructions[id];
         validate_instruction_binding(metadata, &admitted, bound[id])?;
-        if instruction.standing {
-            consumed.insert(id.to_string());
-            if let Some(text) = instruction.text.as_ref().filter(|text| !text.trim().is_empty()) {
-                result.standing.push((id.to_string(), text.clone()));
-            }
-            continue;
-        }
         retain_source(&mut result, &mut consumed, bound[id])?;
         let mut sections = Vec::new();
+        let mut references = vec![bound[id].artifact.clone()];
         if let Some(text) = &instruction.text {
             sections.push((id.to_string(), text.clone()));
         }
@@ -177,10 +180,12 @@ pub fn resolve_instruction_context(
             validate_instruction_binding(metadata, &admitted, payload)?;
             let text = validate_instruction_text(payload)?;
             retain_source(&mut result, &mut consumed, payload)?;
+            references.push(payload.artifact.clone());
             sections.push((source_id.to_string(), text.to_string()));
         }
         result.entries.push(ResolvedInstructionArtifact {
-            id: id.to_string(), description: instruction.description.clone(), sections,
+            id: id.to_string(), description: instruction.description.clone(), sections, references,
+            role: metadata.grant().role_artifacts.iter().any(|role| role.as_str() == id),
         });
     }
     for payload in text_payloads {

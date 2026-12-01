@@ -183,7 +183,7 @@ pub(super) struct CurrentNativeContext<'a> {
     pub conversation: Option<&'a str>,
     pub obligations: Option<&'a str>,
     pub checkpoint_bindings: Option<&'a str>,
-    pub standing: Option<String>,
+    pub attached: Vec<(String, String)>,
     pub session_available: bool,
     pub reasoning_effort: Option<ReasoningEffort>,
     pub reasoning_summary: ReasoningSummary,
@@ -1374,7 +1374,7 @@ impl CodexAppServerInterfaceDriver {
         let request = ClientRequest::TurnStart {
             request_id: self.mint_request_id(),
             params: TurnStartParams {
-                additional_context: standing_turn_context(current.standing),
+                additional_context: attached_turn_context(current.attached),
                 ..fresh_turn_start_params(
                     thread_id.clone(),
                     Vec::new(),

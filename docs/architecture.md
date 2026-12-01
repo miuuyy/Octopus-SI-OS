@@ -566,8 +566,8 @@ ships interfaces written in Rust and in Python.
 
 ## Memory and skills
 
-Memory is an artifact. A skill is an artifact. What a run must never forget is a
-standing artifact it binds to itself.
+Memory is an artifact. A skill is an artifact. What a run must always
+remember is an artifact attached to it.
 
 A run sees only what it holds a binding for. "Give me relevant memory" is an
 artifact binding, not a query against a global store. Updating a skill after
