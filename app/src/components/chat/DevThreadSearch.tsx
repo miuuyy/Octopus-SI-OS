@@ -9,7 +9,6 @@ export type DevThreadSearchHost = {
 type Hit = {
   turnKey: string;
   messageId: string;
-  family: "reasoning" | "other";
   pre: string;
   post: string;
   preview: string;
@@ -147,7 +146,7 @@ export function DevThreadSearch({
               move(event.shiftKey ? -1 : 1);
             }
           }}
-          placeholder="Search messages, thoughts, tools"
+          placeholder="Search messages, tools"
           ref={inputRef}
           spellCheck={false}
           style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", outline: "none", color: "inherit", padding: "4px 6px" }}
@@ -162,7 +161,7 @@ export function DevThreadSearch({
       </div>
       {hit ? (
         <div style={{ padding: "0 6px 2px", fontSize: 11, opacity: 0.65, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {hit.family === "reasoning" ? "Thought · " : ""}{hit.preview}{status && status !== "found" ? ` · ${status}` : ""}
+          {hit.preview}{status && status !== "found" ? ` · ${status}` : ""}
         </div>
       ) : null}
     </div>
@@ -212,7 +211,7 @@ function searchTurns(
     const key = turnKeyOf(turn, turnIndex);
     const seen = new Set<string>();
     for (const message of turn) {
-      const family = message.eventKind === "reasoning" || message.eventKind === "reasoning_delta" ? "reasoning" : "other";
+      if (message.eventKind === "reasoning" || message.eventKind === "reasoning_delta") continue;
       for (const { display, field } of messageFields(message)) {
         const source = display.length === field.length ? display : field;
         for (const needle of needles) {
@@ -228,7 +227,6 @@ function searchTurns(
               hits.push({
                 turnKey: key,
                 messageId: message.id,
-                family,
                 pre,
                 post,
                 preview: source.slice(Math.max(0, cursor - CONTEXT_CHARS), cursor + needle.length + CONTEXT_CHARS).trim(),

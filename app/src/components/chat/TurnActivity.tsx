@@ -84,6 +84,8 @@ const GROUPABLE_FAMILIES = new Set<ActivityFamily>([
   "dynamic_tool",
 ]);
 
+type HistorySegment = { id: string; kept: boolean; units: ActivityUnit[] };
+
 type DisclosureState = "collapsed" | "opening" | "expanded" | "closing";
 type ActivityGlyph = Parameters<typeof Glyph>[0]["name"];
 type CompletedGroupSegment = {
@@ -263,17 +265,19 @@ export function TurnActivity({ activityWindow = "all", activities, finalStartedA
   const elapsed = working
     ? Math.max(0, Date.now() - workStartedAtMs)
     : Math.max(0, completedAtMs - workStartedAtMs);
-  const activityContent = (
+  const activityContent = (contentUnits: ActivityUnit[]) => (
     <ActivityUnits
       activeGroupId={activeGroupId}
       renderActivity={renderActivity}
       showThinkingFallback={showThinkingFallback}
       thinkingFallbackMessage={thinkingFallbackMessage}
       toolPresentations={toolPresentations}
-      units={units}
+      units={contentUnits}
     />
   );
-  const collapsibleHistory = statusBoundaryVisible && finalStarted && !failed && !stopped && hasWork;
+  const settledSegments = statusBoundaryVisible && finalStarted && !failed && !stopped ? turnHistorySegments(units) : [];
+  const collapsibleHistory = settledSegments.some((segment) => !segment.kept);
+  const segments = collapsibleHistory ? settledSegments : [{ id: "activity-content", kept: false, units }];
   const contentsExpanded = !collapsibleHistory || historyFullyExpanded;
   return (
     <section
@@ -299,9 +303,14 @@ export function TurnActivity({ activityWindow = "all", activities, finalStartedA
           status={working ? "working" : stopped ? stoppedByOperator ? "stopped" : "interrupted" : "worked"}
         />
       ) : null}
-      {!collapsibleHistory || historyDisclosureState !== "collapsed" ? (
+      {segments.map((segment) => segment.kept ? (
+        <div className="octopus-turn-kept" key={segment.id}>
+          <ActivityGap />
+          {activityContent(segment.units)}
+        </div>
+      ) : !collapsibleHistory || historyDisclosureState !== "collapsed" ? (
         <motion.div
-          key="activity-content"
+          key={segment.id}
           animate={contentsExpanded ? { height: "auto", opacity: 1 } : { height: 0, opacity: 0 }}
           aria-hidden={!contentsExpanded}
           className="octopus-turn-history"
@@ -314,9 +323,9 @@ export function TurnActivity({ activityWindow = "all", activities, finalStartedA
           transition={{ duration: reducedMotion ? 0 : 0.3, ease: [0.19, 1, 0.22, 1] }}
         >
           {showWorkedForBoundary && (hasWork || showThinkingFallback) ? <ActivityGap /> : null}
-          <ShimmerActivityScope active={working}>{activityContent}</ShimmerActivityScope>
+          <ShimmerActivityScope active={working}>{activityContent(segment.units)}</ShimmerActivityScope>
         </motion.div>
-      ) : null}
+      ) : null)}
       {failed && terminalTraceError ? (
         <>
           {units.length > 0 ? <ActivityGap /> : null}
@@ -1036,6 +1045,29 @@ function buildActivityUnits(
   flushMultiAgent();
   flushSubagents();
   return units;
+}
+
+function turnHistorySegments(units: ActivityUnit[]): HistorySegment[] {
+  const kept = new Set<string>();
+  let reply = "";
+  for (const unit of units) {
+    const message = unit.kind === "standalone" ? unit.entry.messages.at(-1) : undefined;
+    if (message?.role === "user") {
+      kept.add(unit.id);
+      reply = "";
+    } else if (unit.kind === "standalone" && unit.entry.family === "commentary") {
+      if (text(record(message?.eventData).delivery) === "async") kept.add(unit.id);
+      else if (!reply) kept.add(reply = unit.id);
+    }
+  }
+  kept.delete(reply);
+  const segments: HistorySegment[] = [];
+  for (const unit of units) {
+    const last = segments.at(-1);
+    if (last && last.kept === kept.has(unit.id)) last.units.push(unit);
+    else segments.push({ id: `history:${unit.id}`, kept: kept.has(unit.id), units: [unit] });
+  }
+  return segments;
 }
 
 function latestContextActivityUnits(units: ActivityUnit[]): ActivityUnit[] {

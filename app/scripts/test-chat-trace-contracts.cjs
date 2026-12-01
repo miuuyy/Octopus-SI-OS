@@ -855,7 +855,7 @@ async function verifyTranscriptLayout() {
     await React.act(async () => root.render(React.createElement(turn.TurnActivity, {
       key: turnKey,
       activities, activityWindow, turnInProgress, response, startedAtMs: 1, presentation: "conversation", statusBoundaryVisible, toolPresentations: {},
-      renderActivity: (message) => React.createElement(events.AssistantEventContent, { message, toolPresentations: {} }),
+      renderActivity: (message) => message.role === "user" ? React.createElement("p", null, message.text) : React.createElement(events.AssistantEventContent, { message, toolPresentations: {} }),
     })));
   };
   const click = async (node) => { assert.ok(node); await React.act(async () => node.click()); await settle(); };
@@ -993,6 +993,20 @@ async function verifyTranscriptLayout() {
     await render([], false); await render([operation, message("thought", "reasoning", "", { summary: ["Comparing the two files"] }), read], false, finalResponse, true);
     await click(historyToggle());
     assert.equal(all(".octopus-turn-history .octopus-agent-activity-header").length, 1, "a thought between operations does not split their group");
+    const steer = { ...message("steer", "steering", "Are you waiting for something?"), role: "user" };
+    const answer = message("answer", "commentary", "Yes, for the checks", { phase: "final_answer", delivery: "async", lifecycle: "completed" });
+    const turnText = () => query(".octopus-turn-activity").textContent;
+    await render([], false); await render([operation, commentary, steer, answer, nextNote, read], false, finalResponse, true);
+    assert.equal(history(), null);
+    assert.match(turnText(), /Progress explained.*Are you waiting for something\?.*Yes, for the checks$/, "a message sent during the turn and its answer stay outside the collapsed work");
+    await click(historyToggle());
+    assert.match(turnText(), /Progress explained.*Are you waiting for something\?.*Yes, for the checks.*Checking the totals next/);
+    await click(historyToggle());
+    assert.equal(history(), null);
+    assert.match(turnText(), /Yes, for the checks$/);
+    await render([], false); await render([steer, answer], false, finalResponse, true);
+    assert.equal(historyToggle(), null, "kept messages alone leave nothing to collapse");
+    assert.match(turnText(), /Are you waiting for something\?Yes, for the checks$/);
     await render([], false); await render([], false, finalResponse, true);
     assert.equal(container.childElementCount, 0, "a turn without work or thought renders nothing");
     await render([operation, message("interrupted", "interrupted_result", "", {})], false, undefined, true);
