@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { useAppearance, type AppearanceSettings } from "../appearance";
 import { formatProjectionError, hasProjectionBridge, readProjection } from "../projectionClient";
+import { useProjectionResource } from "../components/projectionResource";
 import { useProjectionGeneration } from "../projectionLive";
 import { readPath } from "../runtimeFormat";
 import { readClientExtensionFilesystemSource } from "../extensions/transport";
@@ -76,7 +77,7 @@ export function ClientSurfaceRenderer({ accessProfile, admitted, onAction, onDis
   const appearance = useAppearance();
   const document = admitted.document;
   const densityClass = document.render.kind === "native" ? ` density-${document.render.density ?? "standard"}` : "";
-  const dataState = useSurfaceData(admitted);
+  const dataState = useSurfaceData(admitted, accessProfile);
   useEffect(() => {
     if (dataState.loading) return;
     const scope = { extensionId: admitted.sourceExtensionId, documentId: document.id, sourceDigest: admitted.sourceDigest };
@@ -802,8 +803,8 @@ function initializeWidgetGeometry(
   }, policy);
 }
 
-function useSurfaceData(admitted: AdmittedClientSurfaceDocument): DataState {
-  const projection = useProjectionSurfaceData(admitted.document.sources ?? EMPTY_PROJECTION_SOURCES);
+function useSurfaceData(admitted: AdmittedClientSurfaceDocument, accessProfile: OctopusClientAccessProfile): DataState {
+  const projection = useProjectionSurfaceData(admitted.document.sources ?? EMPTY_PROJECTION_SOURCES, accessProfile);
   const host = useHostSurfaceData(admitted.hostSources ?? EMPTY_HOST_SOURCES);
   return {
     loading: projection.loading || host.loading,
@@ -812,42 +813,27 @@ function useSurfaceData(admitted: AdmittedClientSurfaceDocument): DataState {
   };
 }
 
-function useProjectionSurfaceData(sources: NonNullable<ClientSurfaceDocument["sources"]>): DataState {
+function useProjectionSurfaceData(
+  sources: NonNullable<ClientSurfaceDocument["sources"]>,
+  accessProfile: OctopusClientAccessProfile,
+): DataState {
   const generation = useProjectionGeneration();
-  const hasSources = sources.length > 0;
-  const [state, setState] = useState<DataState>({
-    loading: hasSources,
-    sources: {},
-    error: "",
-  });
-
-  useEffect(() => {
-    if (!sources.length) {
-      setState({ loading: false, sources: {}, error: "" });
-      return;
-    }
-    if (!hasProjectionBridge()) {
-      setState({ loading: false, sources: {}, error: "Projection reader is unavailable" });
-      return;
-    }
-    let cancelled = false;
-    setState((current) => refreshState(current));
-    void Promise.all(sources.map(async (source) => {
+  const load = useCallback(async () => {
+    if (!hasProjectionBridge()) throw new Error("Projection reader is unavailable");
+    const entries = await Promise.all(sources.map(async (source) => {
       const payload = await readProjection(source.method, source.params);
       return [source.id, source.path ? readPath(payload, source.path) : payload] as const;
-    }))
-      .then((entries) => {
-        if (!cancelled) setState({ loading: false, sources: Object.fromEntries(entries), error: "" });
-      })
-      .catch((error) => {
-        if (!cancelled) setState({ loading: false, sources: {}, error: formatProjectionError(error) });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [generation, sources]);
-
-  return state;
+    }));
+    return { data: Object.fromEntries(entries) };
+  }, [sources]);
+  const resource = useProjectionResource({
+    enabled: sources.length > 0,
+    resourceKey: JSON.stringify([accessProfile, sources]),
+    refreshKey: generation,
+    load,
+  });
+  if (!sources.length) return { loading: false, sources: {}, error: "" };
+  return { loading: resource.phase === "initial-loading", sources: resource.data ?? {}, error: resource.error };
 }
 
 function useHostSurfaceData(sources: ClientSurfaceHostSource[]): DataState {

@@ -294,3 +294,45 @@ test("widgets opened together reserve their positions, keep them on remount, and
   assert.deepEqual(positions(), first, "Undo layout reset must restore the saved positions");
   root.render(null); await settle();
 });
+
+test("a Home message widget publishes a completed read during ledger traffic", async () => {
+  const { ClientSurfaceRenderer, buildVoiceWidgetDocuments } = await widgetBundle;
+  const template = buildVoiceWidgetDocuments(widgetInput)[0];
+  const reads = [];
+  let changed;
+  const previous = w.octopusTransport;
+  w.octopusTransport = {
+    onProjectionChanged(fn) { changed = fn; return () => { changed = null; }; },
+    projectionRead(request) {
+      assert.equal(request.method, "projection.operator.chat.messages");
+      return new Promise(resolve => reads.push({ run: request.params.run_id, resolve }));
+    },
+  };
+  const render = async run => {
+    const admitted = { ...template, document: { ...template.document,
+      sources: [{ id: "feed", kind: "projection", method: "projection.operator.chat.messages", params: { run_id: run }, path: "messages" }],
+      render: { kind: "native", root: { type: "text", value: { path: "sources.feed.0.text" } } },
+    } };
+    root.render(React.createElement("div", { className: "voice-widget-canvas" },
+      React.createElement(ClientSurfaceRenderer, { accessProfile: "live", admitted })));
+    await settle();
+  };
+  const finish = async (index, text) => { reads[index].resolve({ messages: [{ text }] }); await settle(); };
+  try {
+    await render("task-a");
+    for (let i = 0; i < 3; i++) { changed({ kind: "ledger" }); await settle(); }
+    await finish(0, "First public update");
+    assert.match(container.textContent, /First public update/);
+    assert.deepEqual(reads.map(row => row.run), ["task-a", "task-a"]);
+    await finish(1, "Caught up");
+    assert.match(container.textContent, /Caught up/);
+    changed({ kind: "ledger" }); await settle();
+    await render("task-b");
+    await finish(2, "Obsolete task A");
+    assert.doesNotMatch(container.textContent, /Caught up|Obsolete task A/);
+    await finish(3, "Task B update");
+    assert.match(container.textContent, /Task B update/);
+  } finally {
+    root.render(null); await settle(); w.octopusTransport = previous;
+  }
+});
