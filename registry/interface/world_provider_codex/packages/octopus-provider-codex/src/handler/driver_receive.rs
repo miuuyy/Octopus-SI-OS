@@ -628,6 +628,9 @@ impl CodexAppServerInterfaceDriver {
             interrupted_after_artifact: &interrupted_after_artifact,
             source_interface: &source_interface,
         };
+        if matches!(&provider_input, ProviderInput::ToolResult(_) | ProviderInput::InterfaceOperationResult(_) | ProviderInput::OperatorResponse(_)) {
+            self.refresh_attachments(&scope, instructions.attached(&instruction_artifacts)).await?;
+        }
         if let Arrival::Settled = self.arrive(frame, &provider_input, &mut continuations).await? {
             return Ok(());
         }
@@ -865,11 +868,13 @@ impl CodexAppServerInterfaceDriver {
                 serde_json::from_slice::<serde_json::Value>(&artifact.payload)
                     .is_ok_and(|value| value["method"] == "thread/inject_items")
             })).await?;
+        let attached = instructions.attached(&instruction_artifacts);
+        self.start_attachments(&scope, &attached).await;
         let turn = ClientRequest::TurnStart {
             request_id: self.mint_request_id(),
             params: TurnStartParams {
                 tool_output: tool_output.map(Box::new),
-                additional_context: attached_turn_context(instructions.attached(&instruction_artifacts)),
+                additional_context: attached_turn_context(attached),
                 ..fresh_turn_start_params(
                     thread_id.clone(),
                     turn_input,

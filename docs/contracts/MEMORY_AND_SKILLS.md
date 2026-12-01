@@ -274,11 +274,13 @@ A concept-named runtime primitive is not.
 A run's bound artifacts are its context apart from the conversation. The worker's
 own role artifacts and the ids a provider descriptor lists in
 `instruction_artifacts` are the instructions. Every other `context.reference`
-artifact the run binds is sent whole beside its turns. An unchanged text is not
-repeated, an edit arrives with the next turn without opening a new provider
-thread, and a compaction keeps the current text. Codex cuts one artifact past
-10,000 tokens in the middle. Roles of other workers the grant depends on are only
-listed by name.
+artifact is bound on the run's checkpoints: each arrival carries its current
+content, and the provider places it whole in the model's context. An edit, or a
+newly bound artifact, takes effect at the next checkpoint, a tool result
+included, and the conversation stays as it is. An unchanged text is not repeated
+and a compaction does not remove it. Codex cuts one artifact past 10,000 tokens
+in the middle. Roles of other workers the grant depends on are only listed by
+name.
 
 ## The two-layer rule
 

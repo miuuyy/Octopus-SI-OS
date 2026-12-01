@@ -266,6 +266,11 @@ impl CodexAppServerInterfaceDriver {
                         "Codex turn '{turn_id}' completed more than one final-answer item",
                     )));
                 }
+                if matches!(item, ThreadItem::ContextCompaction { .. })
+                    && let Some(state) = self.transport_state.lock().await.get_mut(context.scope)
+                {
+                    state.attachments.compacted();
+                }
                 let completed_output = match item {
                     ThreadItem::AgentMessage { id, text, phase, delivery, .. } => {
                         message_items.remove(&id);

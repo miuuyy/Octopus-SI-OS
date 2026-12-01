@@ -70,6 +70,31 @@ impl TransportStateScope {
 }
 
 #[derive(Default)]
+pub(crate) struct DeliveredAttachments {
+    turn: BTreeMap<String, String>,
+    current: BTreeMap<String, String>,
+}
+
+impl DeliveredAttachments {
+    pub(crate) fn at_turn_start(attached: &[(String, String)]) -> Self {
+        let turn = attached.iter().cloned().collect::<BTreeMap<_, _>>();
+        Self { current: turn.clone(), turn }
+    }
+
+    pub(crate) fn compacted(&mut self) {
+        self.current = self.turn.clone();
+    }
+
+    pub(crate) fn changed(&self, attached: &[(String, String)]) -> Vec<(String, String)> {
+        attached.iter().filter(|(id, text)| self.current.get(id) != Some(text)).cloned().collect()
+    }
+
+    pub(crate) fn deliver(&mut self, attached: Vec<(String, String)>) {
+        self.current.extend(attached);
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct TransportState {
     pub(crate) context_generation: u64,
     pub(crate) hooks_catalog_emitted: bool,
@@ -77,6 +102,7 @@ pub(crate) struct TransportState {
     pub(crate) thread_shape_fingerprint: Option<String>,
     pub(crate) static_context_fingerprint: Option<String>,
     pub(crate) native_context_fingerprint: Option<String>,
+    pub(crate) attachments: DeliveredAttachments,
     pub(crate) rollout_path: Option<PathBuf>,
 }
 

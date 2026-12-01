@@ -107,7 +107,46 @@ fn recorded_native_context(path: &Path, thread: &str, items: &[serde_json::Value
     Ok(found.len() == items.len())
 }
 
+pub(crate) fn attachment_items(attached: &[(String, String)]) -> Vec<serde_json::Value> {
+    attached.iter().map(|(id, text)| serde_json::json!({
+        "type":"message", "role":"developer",
+        "content":[{"type":"input_text", "text":format!("<{id}>{text}</{id}>")}],
+    })).collect()
+}
+
 impl CodexAppServerInterfaceDriver {
+    pub(crate) async fn start_attachments(&self, scope: &TransportStateScope, attached: &[(String, String)]) {
+        if let Some(state) = self.transport_state.lock().await.get_mut(scope) {
+            state.attachments = DeliveredAttachments::at_turn_start(attached);
+        }
+    }
+
+    pub(crate) async fn refresh_attachments(
+        &self,
+        scope: &TransportStateScope,
+        attached: Vec<(String, String)>,
+    ) -> Result<(), InterfaceDriverError> {
+        if !self.has_pending_request(scope).await {
+            return Ok(());
+        }
+        let (thread_id, changed) = match self.transport_state.lock().await.get(scope) {
+            Some(TransportState { thread_id: Some(thread), attachments, .. }) => (thread.clone(), attachments.changed(&attached)),
+            _ => return Ok(()),
+        };
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let request = ClientRequest::ThreadInjectItems {
+            request_id: self.mint_request_id(),
+            params: ThreadInjectItemsParams { thread_id, items: attachment_items(&changed) },
+        };
+        self.client.lock().await.request_typed::<ThreadInjectItemsResponse>(request).await.map_err(typed_error)?;
+        if let Some(state) = self.transport_state.lock().await.get_mut(scope) {
+            state.attachments.deliver(changed);
+        }
+        Ok(())
+    }
+
     pub(crate) async fn inject_native_context(
         &self,
         sink: &TurnSink<'_>,
@@ -153,6 +192,18 @@ impl CodexAppServerInterfaceDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edited_attachment_is_due_at_the_next_checkpoint_and_again_after_compaction() {
+        let bound = |text: &str| vec![("artifact-kept".to_string(), text.to_string())];
+        let mut delivered = DeliveredAttachments::at_turn_start(&bound("one"));
+        assert!(delivered.changed(&bound("one")).is_empty());
+        assert_eq!(delivered.changed(&bound("two")), bound("two"));
+        delivered.deliver(bound("two"));
+        assert!(delivered.changed(&bound("two")).is_empty());
+        delivered.compacted();
+        assert_eq!(delivered.changed(&bound("two")), bound("two"));
+    }
 
     #[test]
     fn legacy_fingerprint_cannot_bypass_versioned_recovery_validation() {
