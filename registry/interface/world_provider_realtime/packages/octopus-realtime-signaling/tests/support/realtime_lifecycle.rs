@@ -329,7 +329,7 @@ async fn http_and_sideband_contracts_preserve_call_and_operation_identity() {
                 bytes.extend_from_slice(&buf[..n]);
             }
             let body: Value = serde_json::from_slice(&bytes[offset..]).unwrap();
-            assert_eq!(body["session"]["model"], "gpt-live-1-codex");
+            assert_eq!(body["session"]["model"], "gpt-live-1.1-codex");
             assert_eq!(body["session"]["delegation"]["type"], "client");
             assert_eq!(body["session"]["audio"]["output"]["voice"], "ember");
             assert_eq!(body["session"]["instructions"], "Custom accepted voice instructions");

@@ -469,7 +469,7 @@ pub(crate) async fn read_exact_terminal_turn(
 
 pub(crate) fn require_recoverable_answer(turn: &octopus_appserver_proto::Turn) -> Result<(), InterfaceDriverError> {
     for item in &turn.items {
-        if let ThreadItem::AgentMessage { id, text, phase, moderation, .. } = item
+        if let ThreadItem::AgentMessage { id, text, phase, delivery: None, moderation, .. } = item
             && !text.is_empty()
             && !matches!(phase, Some(MessagePhase::Commentary | MessagePhase::PartialAnswer))
             && !moderation.as_ref().is_some_and(|decision| decision.display.is_some())

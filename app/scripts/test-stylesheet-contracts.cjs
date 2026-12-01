@@ -34,9 +34,9 @@ test("an activity row toggles from anywhere on its header while its file link st
 });
 
 test("an expanding activity body carries no block spacing and its detail is never height-capped", () => {
-  const $ = fixture(`<div class="octopus-agent-activity"><div class="octopus-agent-activity-body"><div class="octopus-agent-activity-viewport"><div class="octopus-reasoning-detail"></div></div></div></div>`);
+  const $ = fixture(`<div class="octopus-agent-activity"><div class="octopus-agent-activity-body"><div class="octopus-agent-activity-viewport"></div></div></div>`);
   assert.deepEqual(application.properties($(".octopus-agent-activity-body")).filter((property) => /padding|margin|gap|height/.test(property)), []);
-  for (const selector of [".octopus-agent-activity-viewport", ".octopus-reasoning-detail"]) assert.equal(application.value($(selector), "max-height") ?? "none", "none", selector);
+  assert.equal(application.value($(".octopus-agent-activity-viewport"), "max-height") ?? "none", "none");
 });
 
 test("thread content and the floating summary clear the toolbar only in a standalone thread", () => {

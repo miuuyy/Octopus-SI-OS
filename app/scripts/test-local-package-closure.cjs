@@ -350,7 +350,7 @@ async function run(preparedExecutable) {
       providerInterfaceId: home.provider_interface_id,
       providerModel: home.default_model,
       reasoningEffort: home.default_reasoning_effort,
-      voiceModel: "gpt-live-1-codex",
+      voiceModel: "gpt-live-1.1-codex",
       workerInterfaceId: home.worker_interface_id,
       eeId: "ee_existence",
       clientSurfaceRole: "home",

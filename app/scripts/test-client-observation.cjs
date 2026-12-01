@@ -39,9 +39,9 @@ test('client observation keeps exact arbitrary inventory rows, hidden state and 
   const pane = observeRightPane({ open: true, activeTabId: 'page', tabs: [
     { id: 'file', target: { kind: 'files', workspaceKey: 'dashboard', openTarget: { kind: 'file', path: 'private.md' } } },
     { id: 'page', target: { kind: 'worker_environment', workspaceKey: 'dashboard', target: { schemaVersion: 1, workerEnvironmentId: 'room', panelKind: 'browser' } } },
-    { id: 'own', target: { kind: 'client_browser', workspaceKey: 'dashboard', pageId: 'own', title: 'Private page' } },
+    { id: 'own', target: { kind: 'client_browser', workspaceKey: 'dashboard', pageId: 'own', title: 'Own page', url: 'https://example.test/feed' } },
   ] });
-  assert.deepEqual(pane, { open: true, active: 'browser', tabs: ['files', 'browser', 'operator_browser'] });
+  assert.deepEqual(pane, { open: true, active: 'browser', tabs: ['files', 'browser', 'operator_browser'], operator_browser_urls: ['https://example.test/feed'] });
   assert.deepEqual(JSON.parse(clientObservationContext({ ...options, rightPane: pane })[0].text).right_pane, pane);
   saveHomeWidgetStrings(homeWidgetHiddenKey('live'), new Set(['widget.vendor.1']));
   snapshot = clientObservationContext(options); data = JSON.parse(snapshot[0].text);

@@ -5,19 +5,27 @@ import { readHomeWidgetInventory, type HomeWidgetControls } from "./homeWidgetCo
 
 export const CLIENT_OBSERVATION_BYTES = 4 * 1024;
 const RIGHT_PANE_TABS = 8;
+const RIGHT_PANE_URLS = 3;
+const RIGHT_PANE_URL_LENGTH = 300;
 
 export type RightPaneObservation = {
   open: boolean;
   active: string | null;
   tabs: string[];
+  operator_browser_urls?: string[];
 };
 
 export function observeRightPane(state: { open: boolean; activeTabId: string; tabs: readonly WorkspacePaneTabState[] }): RightPaneObservation {
   const active = state.tabs.find((tab) => tab.id === state.activeTabId);
+  const pages = state.tabs.filter((tab) => tab.target.kind === "client_browser");
+  const urls = [...new Set((active && pages.includes(active) ? [active, ...pages] : pages)
+    .flatMap((tab) => tab.target.kind === "client_browser" && tab.target.url.length <= RIGHT_PANE_URL_LENGTH ? [tab.target.url] : []))]
+    .slice(0, RIGHT_PANE_URLS);
   return {
     open: state.open,
     active: state.open && active ? paneContent(active.target) : null,
     tabs: [...new Set(state.tabs.map((tab) => paneContent(tab.target)))].slice(0, RIGHT_PANE_TABS),
+    ...(urls.length ? { operator_browser_urls: urls } : {}),
   };
 }
 

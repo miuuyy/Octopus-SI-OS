@@ -440,6 +440,16 @@
             assert!(matches!(driver.drain_notification(context, "thread-a", "turn-a", false, &mut drain, notification).await.unwrap(), DrainStep::Next));
             assert!(outputs.try_recv().is_err(), "the native answer remains unpublished until the turn is resolved");
         }
+        let update = json!({"type":"agentMessage", "id":"update", "text":"still working", "phase":"final_answer", "delivery":"async"});
+        driver.drain_notification(context, "thread-a", "turn-a", false, &mut drain, event("item/completed", json!({
+            "threadId":"thread-a", "turnId":"turn-a", "item":update, "completedAtMs":11,
+        }))).await.unwrap();
+        let ProviderStreamEmission::Progress(sent) = outputs.try_recv().unwrap() else { panic!("unexpected emission") };
+        let sent: serde_json::Value = serde_json::from_slice(&sent.artifact.read_payload_bytes().unwrap()).unwrap();
+        assert_eq!((&sent["text"], &sent["delivery"]), (&json!("still working"), &json!("async")));
+        assert!(outputs.try_recv().is_err(), "the final answer is still held");
+        let updated = json!({"id":"turn-a", "items":[update], "itemsView":"full", "status":"completed"});
+        assert!(require_recoverable_answer(&serde_json::from_value(updated).unwrap()).is_ok());
         let refusal = driver.drain_notification(context, "thread-a", "turn-a", false, &mut drain, decision(hide.clone())).await;
         assert!(matches!(refusal, Err(error) if error.to_string().contains("marked the answer as hidden")));
         assert!(outputs.try_recv().is_err());

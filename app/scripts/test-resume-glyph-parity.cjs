@@ -32,15 +32,13 @@ const composer = ts.createSourceFile('ChatComposer.tsx', read('src/components/ch
 let glyphAttributes;
 function visit(node) {
   if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(composer) === 'Glyph'
-    && node.attributes.getText(composer).includes('resumeActionAvailable')) glyphAttributes = node.attributes.properties;
+    && node.attributes.getText(composer).includes('"resume"')) glyphAttributes = node.attributes.properties;
   ts.forEachChild(node, visit);
 }
 visit(composer);
 assert.ok(glyphAttributes, 'Composer must render a glyph for its Resume action');
 const props = Object.fromEntries(glyphAttributes.map(attribute => [attribute.name.text,
-  vm.runInNewContext(attribute.initializer.expression.getText(composer), {
-    stopAvailable: false, resumeActionAvailable: true, isSubmitting: false, submissionMode: 'send',
-  }),
+  ts.isStringLiteral(attribute.initializer) ? attribute.initializer.text : vm.runInNewContext(attribute.initializer.expression.getText(composer), {}),
 ]));
 assert.equal(props.name, 'resume');
 assert.equal(props.size, 20);

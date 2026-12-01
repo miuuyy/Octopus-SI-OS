@@ -9,7 +9,7 @@
   "interface_driver_ref": "realtime_webrtc",
   "interface_driver_config": {
     "private_config": {
-      "model": "gpt-live-1-codex",
+      "model": "gpt-live-1.1-codex",
       "protocol": "codex_live",
       "sideband_url": "wss://api.openai.com/v1/live",
       "auth": {
@@ -45,8 +45,8 @@
       ],
       "model_catalog": [
         {
-          "model": "gpt-live-1-codex",
-          "display_name": "gpt-live-1-codex",
+          "model": "gpt-live-1.1-codex",
+          "display_name": "gpt-live-1.1-codex",
           "description": "Realtime voice model.",
           "default_reasoning_effort": "",
           "supported_reasoning_efforts": [],
@@ -69,7 +69,7 @@
       "models": {
         "reduce": "intersection",
         "default": [
-          "gpt-live-1-codex"
+          "gpt-live-1.1-codex"
         ]
       }
     }

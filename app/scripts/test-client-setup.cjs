@@ -109,14 +109,14 @@ async function rendererPlanAdmission(root) {
     compileWorkspaceInitializeRequest: renderer.compileWorkspaceInitializeRequest, DIGEST: /^[a-f0-9]{64}$/, ProductSetupError: Error,
   });
   const draft = renderer.createWorkspaceSetupDraft("custom");
-  Object.assign(draft, { providerInterfaceId: "world_provider_antigravity", providerModel: "gemini-4-neon", reasoningEffort: "low", serviceTier: "default", voiceProviderModel: "gpt-live-1-codex" });
+  Object.assign(draft, { providerInterfaceId: "world_provider_antigravity", providerModel: "gemini-4-neon", reasoningEffort: "low", serviceTier: "default", voiceProviderModel: "gpt-live-1.1-codex" });
   const selection = { packageIds: components.map((entry) => entry.packageId),
     selectedRecommended: native.components.filter((entry) => entry.selection === "recommended").map((entry) => entry.package_id),
     extensions: (native.extensions ?? []).map((entry) => ({ extensionId: entry.extension_id, version: "1.0.0", sourceDigest: "sha256:" + "3".repeat(64), desiredState: "available" })),
     projectKeysByPackage: Object.fromEntries(components.map((entry) => [entry.packageId, draft.projects.map((project) => project.key)])) };
   const request = renderer.compileWorkspaceInitializeRequest(draft, pack.recipe, pack);
   assert.equal(request.home.providerInterfaceId, "world_provider_antigravity");
-  assert.equal(request.home.voiceModel, "gpt-live-1-codex");
+  assert.equal(request.home.voiceModel, "gpt-live-1.1-codex");
   assert.deepEqual(request.home.doorHostSlots, { system_workspace_env: { workspace_root: "/", host_filesystem_root: "/" } });
   assert.ok(request.home.selectedWorkerEnvironmentKinds.includes("filesystem_workspace"));
   const codexDraft = { ...draft, providerInterfaceId: "world_provider_codex", providerModel: "gpt-6-astra", reasoningEffort: "high", serviceTier: "ultrafast" };

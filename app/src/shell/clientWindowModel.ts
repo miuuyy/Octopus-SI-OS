@@ -53,7 +53,7 @@ export type TransferableWorkspacePaneTarget =
   | WorkspaceWorkerEnvironmentPaneTarget;
 
 export type WorkspaceClientBrowserPaneTarget = {
-  kind: "client_browser"; pageId: string; title: string; workspaceKey: ClientWorkspaceKey;
+  kind: "client_browser"; pageId: string; title: string; url: string; workspaceKey: ClientWorkspaceKey;
 };
 
 export type WorkspacePaneTarget =

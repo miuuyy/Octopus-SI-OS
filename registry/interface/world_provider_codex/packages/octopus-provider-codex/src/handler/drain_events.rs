@@ -275,6 +275,7 @@ impl CodexAppServerInterfaceDriver {
                     ThreadItem::AgentMessage { id, text, phase, delivery, .. } => {
                         message_items.remove(&id);
                         let needs_terminal = !self.stream_agent_message_deltas
+                            && delivery.is_none()
                             && !matches!(phase, Some(MessagePhase::Commentary | MessagePhase::PartialAnswer));
                         let output = completed_agent_message_output(
                             &id,

@@ -41,23 +41,6 @@ test('Home voice resolves its exact independent Run and refuses crossed ownershi
   assert.throws(() => parseHomeVoiceContext({ ...declaration, provider_id: declaration.control_interface_id }), /separate/);
 });
 
-test('speech without a transcript is reported once with its wait, and a transcript in time is not', async () => {
-  const { createVoiceInputWatch, describeVoiceTransport } = load('voiceInputWatch.ts');
-  const reports = [], watch = createVoiceInputWatch(report => reports.push(report));
-  const speak = (from, until) => { for (let at = from; at <= until; at += 40) watch.level(0.4, at); };
-  const quiet = (from, until) => { for (let at = from; at <= until; at += 40) watch.level(0.01, at); };
-  speak(1_000, 1_400); quiet(1_440, 9_000); assert.deepEqual(reports, [], 'a short sound is not speech');
-  speak(10_000, 12_000); quiet(12_040, 14_000); watch.transcribed(14_000); quiet(14_040, 24_000); assert.deepEqual(reports, []);
-  speak(30_000, 33_000); quiet(33_040, 50_000); assert.equal(reports.length, 1); assert.equal(reports[0].heard, false);
-  assert.ok(reports[0].waitedMs >= 6_000 && reports[0].waitedMs < 6_100);
-  watch.transcribed(60_000); assert.equal(reports.length, 2); assert.equal(reports[1].heard, true); assert.ok(reports[1].waitedMs > 29_000);
-  const stats = new Map([['t', { type: 'transport', selectedCandidatePairId: 'p' }], ['p', { id: 'p', type: 'candidate-pair', localCandidateId: 'l', currentRoundTripTime: 0.2, timestamp: 5 }],
-    ['l', { id: 'l', type: 'local-candidate', protocol: 'udp', candidateType: 'host', address: '10.0.0.1' }], ['o', { type: 'outbound-rtp', kind: 'audio', packetsSent: 7 }]]);
-  const described = await describeVoiceTransport({ connectionState: 'connected', getStats: async () => stats });
-  assert.deepEqual(JSON.parse(described), { connection: 'connected', protocol: 'udp', relay: false, round_trip_s: 0.2, packets_sent: 7, packets_lost: null, last_packet_received_ms: null, measured_ms: 5 });
-  assert.doesNotMatch(described, /10\.0\.0\.1/);
-});
-
 test('joining an existing voice call needs its own connected sideband, not a new-session event', async () => {
   const current = call(); current.callId = 'rtc_exact';
   const payloads = [
@@ -349,6 +332,16 @@ test('voice context includes only exact admitted Home text, with bounded omissio
   await assert.rejects(api.updateVoiceContext(current, { id: 'message-32', role: 'user', text: 'Another correction' }, new AbortController().signal), /did not accept/);
 });
 
+test('a live reply reaches the delegation it answers before its projected copy arrives', () => {
+  const api = host();
+  const base = { runId: 'home', createdAtMs: 1, terminal: true };
+  const spoken = { ...base, id: 'spoken', artifactId: 'realtime.delegation:aa', interfaceId: 'voice', role: 'user', direction: 'in', label: 'realtime.delegation', eventKind: 'message', text: 'Weather?', eventData: { voice: { correlation_id: 'offer-1', delegation_id: 'native-request' } } };
+  const reply = { ...base, id: 'reply', artifactId: 'answer-ref', interfaceId: 'client', role: 'assistant', direction: 'out', eventKind: 'message', text: 'Sunny', eventData: { in_reply_to: { id: spoken.artifactId } } };
+  const answer = api.projectHomeVoiceContext([spoken, reply], 'home', 'client', 'voice').messages.at(-1);
+  assert.deepEqual({ ...answer.voiceRequest }, { correlationId: 'offer-1', delegationId: 'native-request' });
+  assert.deepEqual(api.projectHomeVoiceContext([reply], 'home', 'client', 'voice').messages, [], 'a reply waits for the spoken request it answers');
+});
+
 test('voice routes progress and answers to their exact delegation without replaying text', async () => {
   const writes = [];
   const api = host(async () => ({ artifacts: [{ seq: 1, label: 'realtime.session.updated', payload: { correlation_id: 'offer-1', call_id: 'rtc_exact', update_id: writes.at(-1)?.payload.update_id, status: 'transport_written' } }] }), async request => writes.push(request));
@@ -433,7 +426,6 @@ async function hookHarness() {
     voiceContextDelta: host(async () => {}, async () => {}).voiceContextDelta,
   };
   const { useVoiceSession } = load('useVoiceSession.ts', {
-    './voiceInputWatch': load('voiceInputWatch.ts'),
     react: React,
     '../../projectionClient': { readProjection: async (_, params) => params?.labels?.[0] === 'realtime.session.audio' && h.mediaRead ? h.mediaRead.promise : { artifacts: [] } },
     '../../projectionLive': { nextProjectionChange: () => new Promise(resolve => setTimeout(resolve, 2)) },

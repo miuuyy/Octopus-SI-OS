@@ -86,8 +86,9 @@ answers. Larger results can use several widgets. For longer text, Home can save
 a text or Markdown document and open it in the right Files pane. It can also
 show its own browser there: Home opens, reads, scrolls and clicks in the page you
 see, you can sign in or take over in the same page, and Home can close the pane.
-Home knows whether the right pane is open and what kind of content its tabs hold,
-not the addresses or titles of pages you opened yourself.
+Home knows whether the right pane is open, what kind of content its tabs hold and
+the addresses of pages you opened there yourself. It does not read or control
+those pages; it can open the same address in its own browser.
 
 ![Home conversation beside a Files pane showing a local client configuration](images/client/home-files.png)
 

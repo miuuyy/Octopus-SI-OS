@@ -27,9 +27,12 @@ const CONTEXT_TEXT_BYTES = 24_000;
 
 export function projectHomeVoiceContext(messages: readonly ChatRenderMessage[], runId: string, interfaceId: string, delegationInterfaceId = "", clientContext?: OctopusClientContext): VoiceContextSelection {
   const admitted = new Map<string, VoiceContextMessage>();
+  const isVoiceInput = (message: ChatRenderMessage) => Boolean(delegationInterfaceId) && message.interfaceId === delegationInterfaceId
+    && message.role === "user" && message.direction === "in" && message.label === "realtime.delegation";
+  const voiceRequests = new Map(messages.filter((message) => isVoiceInput(message) && message.runId === runId && message.artifactId)
+    .map((message) => [message.artifactId, voiceRequestOf(message.eventData?.voice)]));
   for (const message of messages) {
-    const voiceInput = Boolean(delegationInterfaceId) && message.interfaceId === delegationInterfaceId
-      && message.role === "user" && message.direction === "in" && message.label === "realtime.delegation";
+    const voiceInput = isVoiceInput(message);
     if (!runId || !interfaceId || message.runId !== runId || message.interfaceId !== interfaceId && !voiceInput || message.pending) continue;
     const rawStream = message.eventData?._stream as VoiceContextMessage["stream"];
     const stream = rawStream && typeof rawStream.stream_id === "string" && rawStream.stream_id
@@ -47,10 +50,9 @@ export function projectHomeVoiceContext(messages: readonly ChatRenderMessage[], 
       : message.eventKind?.startsWith("commentary") ? "progress" : "reply";
     const complete = !message.eventKind?.endsWith("_delta")
       && (user || phase === "progress" || identity?.lifecycle === "completed" || message.terminal === true);
-    const voice = message.eventData?.voice as Record<string, unknown> | undefined;
-    const voiceRequest = typeof voice?.correlation_id === "string" && voice.correlation_id
-      && typeof voice.delegation_id === "string" && voice.delegation_id
-      ? { correlationId: voice.correlation_id, delegationId: voice.delegation_id } : undefined;
+    const repliesTo = (message.eventData?.in_reply_to as Record<string, unknown> | undefined)?.id;
+    const voiceRequest = voiceRequestOf(message.eventData?.voice) ?? (typeof repliesTo === "string" ? voiceRequests.get(repliesTo) : undefined);
+    if (assistant && delegationInterfaceId && !voiceRequest && typeof repliesTo === "string" && repliesTo.startsWith("realtime.delegation:")) continue;
     if (!item || !complete && (!stream || item === message.artifactId)) continue;
     admitted.set(item, user
       ? { id: item, role: "user", text: message.text, ...(voiceInput ? { inputOrigin: "voice" } as const : {}) }
@@ -82,6 +84,13 @@ export function projectHomeVoiceContext(messages: readonly ChatRenderMessage[], 
       ] },
     ],
   };
+}
+
+function voiceRequestOf(value: unknown): VoiceContextMessage["voiceRequest"] {
+  const voice = value as Record<string, unknown> | undefined;
+  return typeof voice?.correlation_id === "string" && voice.correlation_id
+    && typeof voice.delegation_id === "string" && voice.delegation_id
+    ? { correlationId: voice.correlation_id, delegationId: voice.delegation_id } : undefined;
 }
 
 export function voiceContextDelta(previous: VoiceContextMessage | undefined, message: VoiceContextMessage): VoiceContextMessage | null {

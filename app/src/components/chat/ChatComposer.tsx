@@ -824,9 +824,7 @@ export function ChatComposer({
                                 ? "stop"
                                 : resumeActionAvailable
                                   ? null
-                                  : isSubmitting || submissionMode === "send"
-                                    ? "send"
-                                    : null;
+                                  : "send";
                           return (
                             <ShellTooltip label={primaryTooltip} disabled={primaryTooltipDisabled}>
                               <button
@@ -864,9 +862,9 @@ export function ChatComposer({
                                   : primaryMorphState !== null
                                     ? <ComposerPrimaryActionIcon className="icon-xs" state={primaryMorphState} />
                                     : <Glyph
-                                        className={resumeActionAvailable ? "icon-primary-action" : "icon-xs"}
-                                        name={resumeActionAvailable ? "resume" : submissionMode === "steer" ? "sendNow" : "steer"}
-                                        size={resumeActionAvailable ? 20 : 16}
+                                        className="icon-primary-action"
+                                        name="resume"
+                                        size={20}
                                       />}
                               </button>
                             </ShellTooltip>

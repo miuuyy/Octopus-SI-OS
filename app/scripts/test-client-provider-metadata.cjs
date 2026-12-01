@@ -255,11 +255,11 @@ test("client_connection providers verify and connect through the application con
     };
     const voiceDescriptor = {
       id: "world_provider_voice", interface_type: "world", role: "provider",
-      interface_policy: { variables: { models: { default: ["gpt-live-1-codex"] } } },
+      interface_policy: { variables: { models: { default: ["gpt-live-1.1-codex"] } } },
       interface_driver_config: {
         private_config: {
-          model: "gpt-live-1-codex",
-          model_catalog: [{ model: "gpt-live-1-codex", display_name: "gpt-live-1-codex", default_reasoning_effort: "", supported_reasoning_efforts: [], show_in_picker: true }],
+          model: "gpt-live-1.1-codex",
+          model_catalog: [{ model: "gpt-live-1.1-codex", display_name: "gpt-live-1.1-codex", default_reasoning_effort: "", supported_reasoning_efforts: [], show_in_picker: true }],
         },
       },
     };
@@ -319,6 +319,6 @@ test("client_connection providers verify and connect through the application con
       }],
     });
     assert.deepEqual(setup.packs[0].setup_providers.map((p) => p.id), ["world_provider_acp"]);
-    assert.deepEqual(setup.packs[0].setup_voice_provider.models.map((m) => m.model), ["gpt-live-1-codex"]);
+    assert.deepEqual(setup.packs[0].setup_voice_provider.models.map((m) => m.model), ["gpt-live-1.1-codex"]);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });

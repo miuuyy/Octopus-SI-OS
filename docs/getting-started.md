@@ -221,7 +221,7 @@ It never carries keys, accounts, tasks, history or memory.
     "provider": "world_provider_antigravity",
     "id": "gemini-4-neon",
     "reasoning_effort": "low",
-    "voice_model": "gpt-live-1-codex"
+    "voice_model": "gpt-live-1.1-codex"
   }
 }
 ```

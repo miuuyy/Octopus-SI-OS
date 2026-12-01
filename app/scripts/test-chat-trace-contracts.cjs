@@ -941,16 +941,8 @@ async function verifyTranscriptLayout() {
       renderActivity: (message) => React.createElement(events.AssistantEventContent, { message, toolPresentations: {} }),
     })));
     await renderLedger(privateReasoning, false);
-    assert.deepEqual(all(".octopus-agent-activity-toggle").map((node) => [node.getAttribute("aria-label"), node.getAttribute("aria-expanded")]), [["Thought", "false"]]);
-    await click(query(".octopus-agent-activity-toggle"));
-    assert.equal(query(".octopus-reasoning-detail").textContent, "Then comparing");
-    assert.ok(container.querySelector(".vertical-scroll-fade-mask") === null);
-    assert.doesNotMatch(container.textContent, /RAW|Checking files/);
-    await renderLedger([message("timed", "reasoning", "", { summary: ["Done"], started_at_ms: 1_000, completed_at_ms: 4_000 })], false);
-    assert.match(query(".octopus-agent-activity-toggle").getAttribute("aria-label"), /^Thought for \S/);
-    await renderLedger([message("live", "reasoning_delta", "Scanning", { summary_index: 0, lifecycle: "streaming" })], true);
-    assert.equal(query(".octopus-agent-activity-summary-value").textContent, "Thinking");
-    assert.equal(query(".octopus-reasoning-detail").textContent, "Scanning", "active reasoning opens without a click");
+    assert.deepEqual(all(".octopus-agent-activity-toggle").length, 0);
+    assert.doesNotMatch(container.textContent, /Thought/);
     const failure = (id, failure_code, error_info, retry_after_seconds, terminal) => ({
       ...message(id, "error", "opaque private upstream detail", { failure_code, error_info, retry_after_seconds }),
       terminal, error: true,
@@ -995,11 +987,12 @@ async function verifyTranscriptLayout() {
     reducedMotion = true;
     await render([], false); await render([message("thought", "reasoning", "", { summary: ["Comparing the two files"] }),
       message("content-thought", "reasoning", "", { summary: [], content: ["**Planning the merge**\n\nThe totals differ"] })], false, finalResponse, true);
-    assert.match(historyToggle().textContent, /^Worked for /, "a turn that only thought still says how long it worked");
+    assert.match(query(".octopus-worked-for-boundary").textContent, /^Worked for /, "a turn that only thought still says how long it worked");
+    assert.equal(historyToggle(), null);
+    assert.doesNotMatch(container.textContent, /Thought|Comparing the two files|Planning the merge/, "thoughts leave no rows behind");
+    await render([], false); await render([operation, message("thought", "reasoning", "", { summary: ["Comparing the two files"] }), read], false, finalResponse, true);
     await click(historyToggle());
-    assert.deepEqual(all(".octopus-agent-activity-toggle").map((node) => node.getAttribute("aria-label")), ["Thought", "Thought"], "settled thoughts stay in the turn history");
-    await click(all(".octopus-agent-activity-toggle")[1]);
-    assert.equal(query(".octopus-reasoning-detail").textContent, "The totals differ", "reasoning projected only as content is shown");
+    assert.equal(all(".octopus-turn-history .octopus-agent-activity-header").length, 1, "a thought between operations does not split their group");
     await render([], false); await render([], false, finalResponse, true);
     assert.equal(container.childElementCount, 0, "a turn without work or thought renders nothing");
     await render([operation, message("interrupted", "interrupted_result", "", {})], false, undefined, true);

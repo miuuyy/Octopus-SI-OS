@@ -177,7 +177,7 @@ const VoiceCallPuck = lazy(() => import("../voice/VoiceCallPuck").then((module) 
 const CommandMenu = lazy(() => import("../CommandMenu").then((module) => ({ default: module.CommandMenu })));
 
 function clientBrowserPaneTab(page: ClientBrowserState, workspaceKey: ClientWorkspaceKey, tabId = `browser:${page.id}`): SecondaryPaneTabState {
-  return { id: tabId, target: { kind: "client_browser", pageId: page.id, title: page.title, workspaceKey } };
+  return { id: tabId, target: { kind: "client_browser", pageId: page.id, title: page.title, url: page.url, workspaceKey } };
 }
 
 function installedVoiceWidgetIds(extensions: ClientExtensionRegistryState): string[] {
@@ -1082,9 +1082,9 @@ export function OperatorShell({
     const stop = bridge?.onClientBrowserOpened((page) => show(page));
     const stopState = bridge?.onClientBrowserState((page) => {
       for (const [key, state] of Object.entries(getWorkspacePaneStates())) {
-        if (!state.tabs.some((tab) => tab.target.kind === "client_browser" && tab.target.pageId === page.id && tab.target.title !== page.title)) continue;
+        if (!state.tabs.some((tab) => tab.target.kind === "client_browser" && tab.target.pageId === page.id && (tab.target.title !== page.title || tab.target.url !== page.url))) continue;
         workspacePane.setStateAt(key, (current) => ({ ...current, tabs: current.tabs.map((tab) =>
-          tab.target.kind === "client_browser" && tab.target.pageId === page.id ? { ...tab, target: { ...tab.target, title: page.title } } : tab) }));
+          tab.target.kind === "client_browser" && tab.target.pageId === page.id ? { ...tab, target: { ...tab.target, title: page.title, url: page.url } } : tab) }));
       }
     });
     window.addEventListener(OPEN_WEB_LINK_EVENT, open);

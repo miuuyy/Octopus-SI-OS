@@ -2682,20 +2682,6 @@ mark.octopus-thread-find-active {
   white-space: nowrap;
 }
 
-.octopus-reasoning-detail {
-  min-width: 0;
-  color: color-mix(in srgb, var(--color-token-description-foreground) 80%, transparent);
-  overflow-wrap: anywhere;
-}
-
-.octopus-reasoning-activity .octopus-agent-activity-summary {
-  color: var(--color-token-conversation-header);
-}
-
-.octopus-reasoning-detail + .octopus-agent-activity-list:not(:empty) {
-  margin-top: var(--conversation-grouped-item-gap, 4px);
-}
-
 .octopus-assistant-commentary {
   color: var(--color-token-conversation-body);
   line-height: 1.55;

@@ -139,11 +139,10 @@ export function TurnActivity({ activityWindow = "all", activities, finalStartedA
         presented,
         toolPresentations,
         presentation === "ledger",
-        working,
       );
       return activityWindow === "latest-context" ? latestContextActivityUnits(projected) : projected;
     },
-    [activityWindow, presentation, presented, toolPresentations, working],
+    [activityWindow, presentation, presented, toolPresentations],
   );
   const hasConversationReasoningWork = presentation === "conversation"
     && visibleActivity.some((message) => activityFamily(message) === "reasoning");
@@ -628,9 +627,6 @@ function StandaloneActivity({ entry, renderActivity }: {
   renderActivity: Props["renderActivity"];
 }) {
   const details = activityDetailMessages(entry);
-  if (entry.family === "reasoning") {
-    return <ReasoningSummaryActivity entry={entry} message={details.at(-1)} />;
-  }
   const retryableError = [...details].reverse().find((message) => message.eventKind === "error" && message.terminal !== true);
   if (retryableError) return <RetryableErrorActivity message={retryableError} />;
   return (
@@ -643,107 +639,12 @@ function StandaloneActivity({ entry, renderActivity }: {
   );
 }
 
-function ReasoningSummaryActivity({ entry, message }: {
-  entry: ActivityEntry;
-  message?: ChatRenderMessage;
-}) {
-  const elapsed = useReasoningElapsed(entry);
-  if (!message?.text.trim()) return null;
-  const detail = reasoningDetail(message.text, entry.active);
-  const lifecycle = entry.active ? "active" : "complete";
-  const summary = entry.active ? "Thinking" : elapsed ? `Thought for ${formatElapsed(elapsed)}` : "Thought";
-  return (
-    <ActivityDisclosure
-      active={entry.active}
-      canExpand={Boolean(detail)}
-      className="octopus-reasoning-activity"
-      defaultExpanded={entry.active}
-      followActive
-      icon={null}
-      summary={summary}
-      summaryKey={`${entry.id}:${lifecycle}:${entry.active ? "" : elapsed ?? ""}`}
-    >
-      <div className="octopus-reasoning-detail">
-        <MessageContent
-          streamKey={message.id}
-          streaming={entry.active}
-          text={detail}
-          variant="reasoning"
-        />
-      </div>
-    </ActivityDisclosure>
-  );
-}
-
-function useReasoningElapsed(entry: ActivityEntry): number | null {
-  const [clock, setClock] = useState(Date.now);
-  useEffect(() => {
-    if (!entry.active) return;
-    setClock(Date.now());
-    const timer = window.setInterval(() => setClock(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, [entry.active]);
-
-  const timing = reasoningTiming(entry);
-  const elapsed = timing.durationMs
-    || (timing.startedAtMs && (entry.active ? clock : timing.completedAtMs)
-      ? Math.max(0, (entry.active ? clock : timing.completedAtMs) - timing.startedAtMs)
-      : 0);
-  return elapsed >= 1_000 ? elapsed : null;
-}
-
-function reasoningTiming(entry: ActivityEntry): {
-  completedAtMs: number;
-  durationMs: number;
-  startedAtMs: number;
-} {
-  let completedAtMs = 0;
-  let durationMs = 0;
-  let startedAtMs = 0;
-  for (const message of entry.messages) {
-    const data = record(message.eventData);
-    const identity = record(data._event);
-    const messageStartedAtMs = positiveTimestampValue(
-      identity.started_at_ms ?? identity.startedAtMs ?? data.started_at_ms ?? data.startedAtMs,
-    );
-    const messageCompletedAtMs = positiveTimestampValue(
-      identity.completed_at_ms ?? identity.completedAtMs ?? data.completed_at_ms ?? data.completedAtMs,
-    );
-    const messageDurationMs = positiveTimestampValue(
-      identity.duration_ms ?? identity.durationMs ?? data.duration_ms ?? data.durationMs,
-    );
-    if (messageStartedAtMs) startedAtMs = startedAtMs ? Math.min(startedAtMs, messageStartedAtMs) : messageStartedAtMs;
-    if (messageCompletedAtMs) completedAtMs = Math.max(completedAtMs, messageCompletedAtMs);
-    if (messageDurationMs) durationMs = Math.max(durationMs, messageDurationMs);
-    if (message.createdAtMs > 0) {
-      startedAtMs = startedAtMs ? Math.min(startedAtMs, message.createdAtMs) : message.createdAtMs;
-      if (!entry.active) completedAtMs = Math.max(completedAtMs, message.createdAtMs);
-    }
-  }
-  return { completedAtMs, durationMs, startedAtMs };
-}
-
-function positiveTimestampValue(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
-}
-
-function reasoningDetail(value: string, streaming: boolean): string {
-  const content = value.trimStart();
-  const strongHeading = content.match(/^\*\*([^\n]*?)\*\*(?:[ \t]*(?:\r?\n)+|[ \t]+|$)/);
-  if (strongHeading?.[1]?.trim()) return content.slice(strongHeading[0].length).trim();
-  if (streaming && content.startsWith("**")) return "";
-  const markdownHeading = content.match(/^#{1,3}[ \t]+([^#\\*_[\]`<>&\r\n]+)(?:\r?\n|$)/);
-  if (markdownHeading?.[1]?.trim()) return content.slice(markdownHeading[0].length).trim();
-  return content.trim();
-}
-
 export function ActivityDisclosure({
   active,
   canExpand,
   children,
   className,
   defaultExpanded = false,
-  followActive = false,
   icon,
   interactive = true,
   summary,
@@ -757,7 +658,6 @@ export function ActivityDisclosure({
   children: ReactNode | (() => ReactNode);
   className?: string;
   defaultExpanded?: boolean;
-  followActive?: boolean;
   icon: Parameters<typeof Glyph>[0]["name"] | null;
   interactive?: boolean;
   summary: string;
@@ -777,42 +677,14 @@ export function ActivityDisclosure({
       : "collapsed"
   ));
   const openingFrameRef = useRef<number | null>(null);
-  const previouslyActiveRef = useRef(active);
-  const manuallyExpandedRef = useRef<boolean | null>(null);
 
   useEffect(() => () => {
     if (openingFrameRef.current !== null) window.cancelAnimationFrame(openingFrameRef.current);
   }, []);
 
   useEffect(() => {
-    if (!followActive) {
-      previouslyActiveRef.current = active;
-      if (!canExpand) setDisclosureState("collapsed");
-      return;
-    }
-    const previouslyActive = previouslyActiveRef.current;
-    previouslyActiveRef.current = active;
-    if (canExpand && manuallyExpandedRef.current !== null) return;
-    if (openingFrameRef.current !== null) {
-      window.cancelAnimationFrame(openingFrameRef.current);
-      openingFrameRef.current = null;
-    }
-    if (active && canExpand) {
-      setDisclosureState((current) => current === "expanded" || current === "opening" ? current : "opening");
-      openingFrameRef.current = window.requestAnimationFrame(() => {
-        openingFrameRef.current = null;
-        setDisclosureState((current) => current === "opening" ? "expanded" : current);
-      });
-      return;
-    }
-    if (!canExpand) {
-      setDisclosureState("collapsed");
-      return;
-    }
-    if (previouslyActive && !active) {
-      setDisclosureState((current) => current === "collapsed" ? current : "closing");
-    }
-  }, [active, canExpand, followActive]);
+    if (!canExpand) setDisclosureState("collapsed");
+  }, [canExpand]);
 
   const disclosure = canExpand && interactive;
   const expanded = disclosureState === "opening" || disclosureState === "expanded";
@@ -820,7 +692,6 @@ export function ActivityDisclosure({
   const lifecycle = active ? "active" : tone === "danger" ? "error" : "complete";
   const toggle = () => {
     if (!disclosure) return;
-    manuallyExpandedRef.current = !expanded;
     if (expanded) {
       setDisclosureState("closing");
       return;
@@ -1088,7 +959,6 @@ function buildActivityUnits(
   messages: ChatRenderMessage[],
   toolPresentations: ChatToolPresentationIndex,
   preserveMovements = false,
-  working = false,
 ): ActivityUnit[] {
   const entries = coalesceActivities(messages, preserveMovements).filter((entry) => (
     preserveMovements || conversationActivityEntryVisible(entry)
@@ -1132,7 +1002,7 @@ function buildActivityUnits(
 
   for (const entry of entries) {
     if (!preserveMovements) {
-      if (entry.family === "reasoning" && (entry.active || (working && entry === entries.at(-1)))) {
+      if (entry.family === "reasoning") {
         if (explorationOpen) grouped.push(entry);
         continue;
       }
