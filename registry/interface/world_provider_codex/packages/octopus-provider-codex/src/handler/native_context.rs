@@ -118,10 +118,8 @@ pub(crate) fn attachment_items(attached: &[(String, String)]) -> Vec<serde_json:
 }
 
 impl CodexAppServerInterfaceDriver {
-    pub(crate) async fn start_attachments(&self, scope: &TransportStateScope, attached: &[(String, String)]) {
-        if let Some(state) = self.transport_state.lock().await.get_mut(scope) {
-            state.attachments = DeliveredAttachments::at_turn_start(attached);
-        }
+    pub(crate) fn start_attachments(&self, scope: &TransportStateScope, attached: &[(String, String)]) {
+        self.attachments.lock().expect("attachments lock").insert(scope.clone(), DeliveredAttachments::at_turn_start(attached));
     }
 
     pub(crate) async fn refresh_attachments(
@@ -132,10 +130,11 @@ impl CodexAppServerInterfaceDriver {
         if !self.has_pending_request(scope).await {
             return Ok(());
         }
-        let (thread_id, changed) = match self.transport_state.lock().await.get(scope) {
-            Some(TransportState { thread_id: Some(thread), attachments, .. }) => (thread.clone(), attachments.changed(&attached)),
-            _ => return Ok(()),
+        let Some(thread_id) = self.transport_state.lock().await.get(scope).and_then(|state| state.thread_id.clone()) else {
+            return Ok(());
         };
+        let changed = self.attachments.lock().expect("attachments lock").get(scope)
+            .map_or_else(|| attached.clone(), |delivered| delivered.changed(&attached));
         if changed.is_empty() {
             return Ok(());
         }
@@ -144,9 +143,7 @@ impl CodexAppServerInterfaceDriver {
             params: ThreadInjectItemsParams { thread_id, items: attachment_items(&changed) },
         };
         self.client.lock().await.request_typed::<ThreadInjectItemsResponse>(request).await.map_err(typed_error)?;
-        if let Some(state) = self.transport_state.lock().await.get_mut(scope) {
-            state.attachments.deliver(changed);
-        }
+        self.attachments.lock().expect("attachments lock").entry(scope.clone()).or_default().deliver(changed);
         Ok(())
     }
 

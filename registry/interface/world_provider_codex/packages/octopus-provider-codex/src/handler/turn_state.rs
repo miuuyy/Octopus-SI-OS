@@ -94,6 +94,8 @@ impl DeliveredAttachments {
     }
 }
 
+pub(crate) type SharedAttachments = Arc<std::sync::Mutex<BTreeMap<TransportStateScope, DeliveredAttachments>>>;
+
 #[derive(Default)]
 pub(crate) struct TransportState {
     pub(crate) context_generation: u64,
@@ -102,7 +104,6 @@ pub(crate) struct TransportState {
     pub(crate) thread_shape_fingerprint: Option<String>,
     pub(crate) static_context_fingerprint: Option<String>,
     pub(crate) native_context_fingerprint: Option<String>,
-    pub(crate) attachments: DeliveredAttachments,
     pub(crate) rollout_path: Option<PathBuf>,
 }
 

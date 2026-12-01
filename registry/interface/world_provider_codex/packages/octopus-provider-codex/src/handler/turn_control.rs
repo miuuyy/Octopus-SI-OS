@@ -5,10 +5,12 @@ pub(crate) enum CodexTurnControl {
     Inject {
         control_id: String,
         items: Vec<serde_json::Value>,
+        attached: Vec<(String, String)>,
     },
     Steer {
         control_id: String,
         input: Vec<UserInput>,
+        attached: Vec<(String, String)>,
         source_artifact: Option<ArtifactRef>,
     },
     Interrupt {
@@ -19,6 +21,24 @@ pub(crate) enum CodexTurnControl {
         control_id: String,
         action: String,
     },
+}
+
+enum CarriedAttachments {
+    BesideItems(Vec<(String, String)>),
+    AsTurnContext(Vec<(String, String)>),
+}
+
+impl CarriedAttachments {
+    fn record(self, delivered: &SharedAttachments, scope: &TransportStateScope) {
+        let mut delivered = delivered.lock().expect("attachments lock");
+        match self {
+            Self::BesideItems(attached) => delivered.entry(scope.clone()).or_default().deliver(attached),
+            Self::AsTurnContext(attached) if attached.is_empty() => {}
+            Self::AsTurnContext(attached) => {
+                delivered.insert(scope.clone(), DeliveredAttachments::at_turn_start(&attached));
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -34,6 +54,7 @@ pub(crate) enum CodexTurnControlTarget {
         handle: AppServerRequestHandle,
         request_ids: Arc<std::sync::atomic::AtomicI64>,
         pending_requests: PendingServerRequests,
+        attachments: SharedAttachments,
         scope: TransportStateScope,
         output: std::sync::Weak<ProviderOutputStream>,
         continuity: Option<CodexContinuityState>,
@@ -47,6 +68,7 @@ pub(crate) enum CodexTurnControlTarget {
         handle: AppServerRequestHandle,
         request_ids: Arc<std::sync::atomic::AtomicI64>,
         pending_requests: PendingServerRequests,
+        attachments: SharedAttachments,
         scope: TransportStateScope,
         output: std::sync::Weak<ProviderOutputStream>,
         continuity: Option<CodexContinuityState>,
@@ -123,6 +145,23 @@ pub(crate) enum CodexTurnControlEffectIntent {
 impl CodexTurnControl {
     pub(crate) fn requires_external_effect(&self) -> bool {
         matches!(self, Self::Inject { .. } | Self::Steer { .. } | Self::Interrupt { .. })
+    }
+
+    fn with_attachments(self, delivered: &SharedAttachments, scope: &TransportStateScope) -> Self {
+        let Self::Inject { control_id, items, attached } = self else { return self };
+        let attached = match delivered.lock().expect("attachments lock").get(scope) {
+            Some(delivered) => delivered.changed(&attached),
+            None => attached,
+        };
+        Self::Inject { control_id, items: native_context::attachment_items(&attached).into_iter().chain(items).collect(), attached }
+    }
+
+    fn carried_attachments(&self) -> Option<CarriedAttachments> {
+        match self {
+            Self::Inject { attached, .. } => Some(CarriedAttachments::BesideItems(attached.clone())),
+            Self::Steer { attached, .. } => Some(CarriedAttachments::AsTurnContext(attached.clone())),
+            Self::Interrupt { .. } | Self::Unsupported { .. } => None,
+        }
     }
 
     pub(crate) fn control_id(&self) -> &str {
@@ -412,6 +451,7 @@ impl CodexTurnControlBroker {
                     handle,
                     request_ids,
                     pending_requests,
+                    attachments,
                     scope,
                     output,
                     continuity,
@@ -452,6 +492,8 @@ impl CodexTurnControlBroker {
                     if control.requires_external_effect() {
                         before_external_effect(CodexTurnControlEffectIntent::Initial)?;
                     }
+                    let control = control.with_attachments(&attachments, &scope);
+                    let carried = control.carried_attachments();
                     let ControlTargetApplication {
                         mut result,
                         disposition,
@@ -465,6 +507,9 @@ impl CodexTurnControlBroker {
                         &mut before_external_effect,
                     )
                     .await?;
+                    if result.acknowledged && let Some(carried) = carried {
+                        carried.record(&attachments, &scope);
+                    }
                     if result.acknowledged && result.action == "steer"
                         && let Some(output) = &output {
                         output.record_control_continuity(&result);
@@ -517,6 +562,7 @@ impl CodexTurnControlBroker {
                     handle,
                     request_ids,
                     pending_requests,
+                    attachments,
                     scope,
                     output,
                     continuity,
@@ -561,6 +607,8 @@ impl CodexTurnControlBroker {
                     if control.requires_external_effect() {
                         before_external_effect(CodexTurnControlEffectIntent::Initial)?;
                     }
+                    let control = control.with_attachments(&attachments, &scope);
+                    let carried = control.carried_attachments();
                     let ControlTargetApplication {
                         mut result,
                         disposition,
@@ -574,6 +622,9 @@ impl CodexTurnControlBroker {
                         &mut before_external_effect,
                     )
                     .await?;
+                    if result.acknowledged && let Some(carried) = carried {
+                        carried.record(&attachments, &scope);
+                    }
                     if result.acknowledged && result.action == "steer"
                         && let Some(output) = &output {
                         output.record_control_continuity(&result);
@@ -679,7 +730,7 @@ pub(crate) async fn apply_control_to_target(
     before_external_effect: &mut impl FnMut(CodexTurnControlEffectIntent) -> Result<(), String>,
 ) -> Result<ControlTargetApplication, String> {
     match control {
-        CodexTurnControl::Inject { control_id, items } => {
+        CodexTurnControl::Inject { control_id, items, .. } => {
             let request = ClientRequest::ThreadInjectItems {
                 request_id: RequestId::Integer(request_ids.fetch_add(1, std::sync::atomic::Ordering::SeqCst)),
                 params: ThreadInjectItemsParams { thread_id: thread_id.clone(), items },
@@ -696,7 +747,7 @@ pub(crate) async fn apply_control_to_target(
                 disposition: CodexTurnControlDisposition::Applied,
             })
         }
-        CodexTurnControl::Steer { control_id, input, source_artifact } => {
+        CodexTurnControl::Steer { control_id, input, attached, source_artifact } => {
             let next_continuity = source_artifact.map(|source| {
                 let mut state = continuity.clone().ok_or("user steering has no native continuity")?;
                 state.context_generation = state.context_generation.checked_add(1)
@@ -714,6 +765,7 @@ pub(crate) async fn apply_control_to_target(
                         &thread_id,
                         &control_id,
                         input.clone(),
+                        attached_turn_context(attached.clone()),
                         &turn_id,
                     ))
                     .await,
@@ -744,6 +796,7 @@ pub(crate) async fn apply_control_to_target(
                         &thread_id,
                         &control_id,
                         input,
+                        attached_turn_context(attached),
                         &actual_turn_id,
                     ))
                     .await,
@@ -851,6 +904,7 @@ pub(crate) fn turn_steer_request(
     thread_id: &str,
     client_user_message_id: &str,
     input: Vec<UserInput>,
+    additional_context: Option<HashMap<String, AdditionalContextEntry>>,
     expected_turn_id: &str,
 ) -> ClientRequest {
     ClientRequest::TurnSteer {
@@ -862,7 +916,7 @@ pub(crate) fn turn_steer_request(
             client_user_message_id: Some(client_user_message_id.to_string()),
             input,
             responsesapi_client_metadata: None,
-            additional_context: None,
+            additional_context,
             expected_turn_id: expected_turn_id.to_string(),
         },
     }

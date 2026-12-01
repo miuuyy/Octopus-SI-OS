@@ -39,6 +39,7 @@ impl CodexAppServerInterfaceDriver {
             handle: self.client.lock().await.request_handle(),
             request_ids: self.next_request_id.clone(),
             pending_requests: self.pending_server_requests.clone(),
+            attachments: self.attachments.clone(),
             scope: scope.clone(),
             output: std::sync::Weak::new(),
             continuity: sink.continuity_snapshot(),
@@ -198,7 +199,6 @@ impl CodexAppServerInterfaceDriver {
                     thread_shape_fingerprint: Some(continuity.thread_shape_fingerprint.clone()),
                     static_context_fingerprint: Some(continuity.static_context_fingerprint.clone()),
                     native_context_fingerprint: None,
-                    attachments: DeliveredAttachments::default(),
                     rollout_path: None,
                 },
             )

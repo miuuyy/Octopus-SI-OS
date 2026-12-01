@@ -73,7 +73,7 @@ async fn declared_input_steers_before_closure_and_replays_without_another_effect
     let broker = CodexTurnControlBroker::new(Some(0));
     broker.publish(CodexTurnControlTarget::Draining {
         handle:crate::AppServerRequestHandle::Remote(client.request_handle()), request_ids:Arc::new(std::sync::atomic::AtomicI64::new(1)),
-        pending_requests:PendingServerRequests::default(), scope:TransportStateScope::Run("run-a".into()),
+        pending_requests:PendingServerRequests::default(), attachments:Default::default(), scope:TransportStateScope::Run("run-a".into()),
         output:Arc::downgrade(&output), continuity:Some(original), handoff_barrier:ProviderHandoffBarrier::new(),
         effect_gate:Arc::new(tokio::sync::Mutex::new(())), turn_interrupted:Arc::new(std::sync::atomic::AtomicBool::new(false)),
         thread_id:"thread-a".into(), turn_id:"turn-a".into(),

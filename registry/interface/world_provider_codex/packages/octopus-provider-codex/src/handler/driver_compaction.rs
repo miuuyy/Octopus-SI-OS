@@ -46,6 +46,7 @@ impl CodexAppServerInterfaceDriver {
             handle: request_handle,
             request_ids: self.next_request_id.clone(),
             pending_requests: self.pending_server_requests.clone(),
+            attachments: self.attachments.clone(),
             scope: context.scope.clone(),
             output: Arc::downgrade(context.sink.emit),
             continuity: context.sink.continuity_snapshot(),

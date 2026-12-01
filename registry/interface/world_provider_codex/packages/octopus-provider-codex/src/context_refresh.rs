@@ -1314,7 +1314,6 @@ impl CodexAppServerInterfaceDriver {
                     thread_shape_fingerprint: Some(fingerprint.clone()),
                     static_context_fingerprint: Some(current.static_fingerprint.into()),
                     native_context_fingerprint: None,
-                    attachments: DeliveredAttachments::default(),
                     rollout_path: response.thread.path,
                 },
             );
@@ -1372,7 +1371,7 @@ impl CodexAppServerInterfaceDriver {
         })).map_err(|error| InterfaceDriverError::Protocol(error.to_string()))? });
         self.inject_native_context(context.sink, context.scope, &thread_id, additional,
             retained.is_some()).await?;
-        self.start_attachments(context.scope, &current.attached).await;
+        self.start_attachments(context.scope, &current.attached);
         let request = ClientRequest::TurnStart {
             request_id: self.mint_request_id(),
             params: TurnStartParams {
@@ -1415,6 +1414,7 @@ impl CodexAppServerInterfaceDriver {
             handle,
             request_ids: self.next_request_id.clone(),
             pending_requests: self.pending_server_requests.clone(),
+            attachments: self.attachments.clone(),
             scope: context.scope.clone(),
             output: Arc::downgrade(context.sink.emit),
             continuity: context.sink.continuity_snapshot(),

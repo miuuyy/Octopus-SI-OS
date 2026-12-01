@@ -224,7 +224,7 @@ async fn changed_native_tools_continue_from_the_exact_completed_effect() {
                 thread_id: Some("old-thread".into()),
                 thread_shape_fingerprint: Some(original.thread_shape_fingerprint.clone()),
                 static_context_fingerprint: Some(original.static_context_fingerprint.clone()),
-                native_context_fingerprint: None, attachments: DeliveredAttachments::default(),
+                native_context_fingerprint: None,
                 rollout_path: None,
             },
         );

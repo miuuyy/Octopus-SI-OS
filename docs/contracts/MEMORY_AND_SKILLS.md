@@ -276,8 +276,9 @@ own role artifacts and the ids a provider descriptor lists in
 `instruction_artifacts` are the instructions. Every other `context.reference`
 artifact is bound on the run's checkpoints: each arrival carries its current
 content, and the provider places it whole in the model's context. An edit, or a
-newly bound artifact, takes effect at the next checkpoint, a tool result
-included, and the conversation stays as it is. An unchanged text is not repeated
+newly bound artifact, takes effect at the next checkpoint, whether it is a
+message, a trigger or a tool result and whether the run is idle or working. The
+conversation stays as it is. An unchanged text is not repeated
 and a compaction does not remove it. Codex cuts one artifact past 10,000 tokens
 in the middle. Roles of other workers the grant depends on are only listed by
 name.

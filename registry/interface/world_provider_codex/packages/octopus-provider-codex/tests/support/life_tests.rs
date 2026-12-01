@@ -2476,7 +2476,7 @@
             assert_eq!(handle_control_source(&ctx, &descriptor, &handoff, &arbiter, &run,
                 ControlSource { envelope: &envelope, source_movement_seq: 0,
                     broker: &broker, control_gates: &gates,
-                    control: CodexTurnControl::Inject { control_id: "queue-a".into(), items: vec![] },
+                    control: CodexTurnControl::Inject { control_id: "queue-a".into(), items: vec![], attached: vec![] },
                     terminal_control_fenced: true, independent_reader: true,
                 }).await.unwrap(), ControlSourceDisposition::Handled);
             assert!(matches!(load_control_journal(&ctx, 0, &run, "queue-a", "queue_message")

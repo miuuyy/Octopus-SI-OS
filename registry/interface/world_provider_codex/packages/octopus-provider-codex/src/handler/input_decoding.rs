@@ -575,6 +575,29 @@ pub(crate) fn is_admitted_peer_interrupt(input: &InterfaceInvocationEnvelope, de
     matches!(admitted_peer_message(input, descriptor.interface_driver_config.as_ref().and_then(|c| c.private_config.get("input_intake"))), Ok(Some(PeerMessage { action: PeerAction::Interrupt, .. })))
 }
 
+fn inflight_instructions(
+    record: &octopus_run_record::RunRecord,
+    input: &InterfaceInvocationEnvelope,
+) -> Result<octopus_model_context_render::ResolvedInstructionContext, InterfaceDriverError> {
+    let payloads = octopus_run_authoring::context_artifact_payloads(
+        record, input.metadata()?, &input.artifact_binding_payloads,
+    ).map_err(InterfaceDriverError::FailedClosed)?;
+    resolve_instruction_context(input.metadata()?, &payloads).map_err(InterfaceDriverError::FailedClosed)
+}
+
+fn inflight_attachments(
+    descriptor: &InterfaceDescriptor,
+    input: &InterfaceInvocationEnvelope,
+    pinned_run_record: Option<&[u8]>,
+) -> Result<Vec<(String, String)>, InterfaceDriverError> {
+    let (Some(pinned), Some(config)) = (pinned_run_record, &descriptor.interface_driver_config) else {
+        return Ok(Vec::new());
+    };
+    let record = octopus_run_record::RunRecord::from_bytes(pinned)
+        .map_err(|error| InterfaceDriverError::Protocol(error.to_string()))?;
+    Ok(inflight_instructions(&record, input)?.attached(&instruction_artifact_selection(&config.private_config)?))
+}
+
 pub(crate) fn decode_inflight_turn_control(
     descriptor: &InterfaceDescriptor,
     input: &InterfaceInvocationEnvelope,
@@ -588,13 +611,15 @@ pub(crate) fn decode_inflight_turn_control(
     let bytes = input.read_artifact_payload()?;
     let input_message = manifest.label == OPERATOR_MESSAGE_LABEL || is_declared_input_message(descriptor, &manifest.label);
     if !input_message && let Some(peer) = admitted_peer_message(input, descriptor.interface_driver_config.as_ref().and_then(|c| c.private_config.get("input_intake")))? {
+        let attached = || inflight_attachments(descriptor, input, pinned_run_record);
         return Ok(Some(match peer.action {
             PeerAction::Queue => CodexTurnControl::Inject {
+                attached: attached()?,
                 control_id: peer.control_id.clone(), items: vec![queued_peer_item(peer_input_text(&peer, &input.artifact, peer_input_source(input)?)?)],
             },
             PeerAction::Followup => CodexTurnControl::Steer {
                 control_id: peer.control_id.clone(), input: vec![UserInput::Text { text: peer_input_text(&peer, &input.artifact, peer_input_source(input)?)?, text_elements: Vec::new() }],
-                source_artifact: None,
+                attached: attached()?, source_artifact: None,
             },
             PeerAction::Interrupt => CodexTurnControl::Interrupt { control_id: peer.control_id, action: "interrupt".into() },
         }));
@@ -619,12 +644,9 @@ pub(crate) fn decode_inflight_turn_control(
         let config = descriptor.interface_driver_config.as_ref().ok_or_else(|| InterfaceDriverError::FailedClosed(
             "operator steering provider declares no interface_driver_config".into(),
         ))?;
-        let context_payloads = octopus_run_authoring::context_artifact_payloads(
-            &record, input.metadata()?, &input.artifact_binding_payloads,
-        ).map_err(InterfaceDriverError::FailedClosed)?;
-        let context_payloads = resolve_instruction_context(input.metadata()?, &context_payloads)
-            .map_err(InterfaceDriverError::FailedClosed)?
-            .remaining_payloads;
+        let instructions = inflight_instructions(&record, input)?;
+        let attached = instructions.attached(&instruction_artifact_selection(&config.private_config)?);
+        let context_payloads = instructions.remaining_payloads;
         for bound in &context_payloads {
             let bytes = bound.read_bytes()
                 .map_err(|error| InterfaceDriverError::FailedClosed(error.to_string()))?;
@@ -660,6 +682,7 @@ pub(crate) fn decode_inflight_turn_control(
         return Ok(Some(CodexTurnControl::Steer {
             control_id: control_id.unwrap_or_else(|| input.artifact.id.as_str().to_string()),
             input: turn_input,
+            attached,
             source_artifact: Some(input.artifact.clone()),
         }));
     }

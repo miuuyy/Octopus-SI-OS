@@ -237,6 +237,7 @@ impl CodexAppServerInterfaceDriver {
             handle,
             request_ids: self.next_request_id.clone(),
             pending_requests: self.pending_server_requests.clone(),
+            attachments: self.attachments.clone(),
             scope: wake.scope.clone(),
             output: std::sync::Weak::new(),
             continuity,

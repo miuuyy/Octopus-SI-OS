@@ -225,7 +225,7 @@ impl CodexAppServerInterfaceDriver {
     ) -> Result<(), InterfaceDriverError> {
         emit_native_effect(context.sink, &pending.turn_id, operation, bindings, amendment)?;
         context.control.publish(CodexTurnControlTarget::Suspended {
-            handle, request_ids: self.next_request_id.clone(), pending_requests: self.pending_server_requests.clone(),
+            handle, request_ids: self.next_request_id.clone(), pending_requests: self.pending_server_requests.clone(), attachments: self.attachments.clone(),
             scope: context.scope.clone(), output: std::sync::Weak::new(), continuity: context.sink.continuity_snapshot(),
             handoff_barrier: context.handoff_barrier.clone(), effect_gate: pending.effect_gate.clone(),
             turn_interrupted: pending.turn_interrupted.clone(), thread_id: pending.thread_id.clone(), turn_id: pending.turn_id.clone(),
@@ -770,6 +770,7 @@ impl CodexAppServerInterfaceDriver {
             handle: request_handle,
             request_ids: self.next_request_id.clone(),
             pending_requests: self.pending_server_requests.clone(),
+            attachments: self.attachments.clone(),
             scope: context.scope.clone(),
             output,
             continuity: context.sink.continuity_snapshot(),

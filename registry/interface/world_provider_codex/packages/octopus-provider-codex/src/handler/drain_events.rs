@@ -267,9 +267,9 @@ impl CodexAppServerInterfaceDriver {
                     )));
                 }
                 if matches!(item, ThreadItem::ContextCompaction { .. })
-                    && let Some(state) = self.transport_state.lock().await.get_mut(context.scope)
+                    && let Some(delivered) = self.attachments.lock().expect("attachments lock").get_mut(scope)
                 {
-                    state.attachments.compacted();
+                    delivered.compacted();
                 }
                 let completed_output = match item {
                     ThreadItem::AgentMessage { id, text, phase, delivery, .. } => {
@@ -1085,6 +1085,7 @@ impl CodexAppServerInterfaceDriver {
                     handle: client.request_handle(),
                     request_ids: self.next_request_id.clone(),
                     pending_requests: self.pending_server_requests.clone(),
+                    attachments: self.attachments.clone(),
                     scope: scope.clone(),
                     output: std::sync::Weak::new(),
                     continuity: sink.continuity_snapshot(),
@@ -1162,6 +1163,7 @@ impl CodexAppServerInterfaceDriver {
                         handle: client.request_handle(),
                         request_ids: self.next_request_id.clone(),
                         pending_requests: self.pending_server_requests.clone(),
+                        attachments: self.attachments.clone(),
                         scope: scope.clone(),
                         output: std::sync::Weak::new(),
                         continuity: sink.continuity_snapshot(),

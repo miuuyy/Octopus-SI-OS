@@ -1790,7 +1790,7 @@
             thread_id: Some("thr-exact".to_string()),
             thread_shape_fingerprint: Some("a".repeat(64)),
             static_context_fingerprint: Some("b".repeat(64)),
-            native_context_fingerprint: None, attachments: DeliveredAttachments::default(),
+            native_context_fingerprint: None,
             rollout_path: None,
         };
         let mut pending_continuity = recovered.clone();
@@ -1848,7 +1848,7 @@
             thread_id: Some("thr-exact".to_string()),
             thread_shape_fingerprint: Some("a".repeat(64)),
             static_context_fingerprint: Some("b".repeat(64)),
-            native_context_fingerprint: None, attachments: DeliveredAttachments::default(),
+            native_context_fingerprint: None,
             rollout_path: None,
         };
         let refusal = |error: InterfaceDriverError| error.to_string();
@@ -4922,7 +4922,7 @@ while IFS= read -r _; do :; done
             thread_id: Some("thr_1".to_string()),
             thread_shape_fingerprint: Some(fp_a.clone()),
             static_context_fingerprint: Some("context-a".to_string()),
-            native_context_fingerprint: None, attachments: DeliveredAttachments::default(),
+            native_context_fingerprint: None,
             rollout_path: None,
         };
 
@@ -6558,7 +6558,7 @@ while IFS= read -r _; do :; done
 
         let request_ids = std::sync::atomic::AtomicI64::new(7);
         let ClientRequest::TurnSteer { params, .. } =
-            turn_steer_request(&request_ids, "thread-1", "message-1", Vec::new(), "turn-2")
+            turn_steer_request(&request_ids, "thread-1", "message-1", Vec::new(), None, "turn-2")
         else {
             panic!("expected turn/steer request")
         };
@@ -6708,7 +6708,7 @@ while IFS= read -r _; do :; done
             if !cold { driver.record_drain_outcome(&scope, TurnDrainOutcome::Suspended(pending.clone())).await.unwrap(); }
             driver.transport_state.lock().await.insert(scope.clone(), TransportState {
                 context_generation: 1, thread_id: Some("thread-a".into()), thread_shape_fingerprint: Some(original.thread_shape_fingerprint.clone()),
-                static_context_fingerprint: Some(original.static_context_fingerprint.clone()), hooks_catalog_emitted: true, native_context_fingerprint: None, attachments: DeliveredAttachments::default(), rollout_path: None,
+                static_context_fingerprint: Some(original.static_context_fingerprint.clone()), hooks_catalog_emitted: true, native_context_fingerprint: None, rollout_path: None,
             });
             let (emit, mut outputs) = ProviderOutputStream::channel();
             emit.continuity.lock().unwrap().continuity = Some(original.clone());
@@ -6716,7 +6716,7 @@ while IFS= read -r _; do :; done
             let barrier = ProviderHandoffBarrier::new();
             control.publish(CodexTurnControlTarget::Suspended {
                 handle: driver.client.lock().await.request_handle(), request_ids: driver.next_request_id.clone(),
-                pending_requests: driver.pending_server_requests.clone(), scope: scope.clone(), output: Arc::downgrade(&emit),
+                pending_requests: driver.pending_server_requests.clone(), attachments: driver.attachments.clone(), scope: scope.clone(), output: Arc::downgrade(&emit),
                 continuity: Some(original.clone()), handoff_barrier: barrier.clone(), effect_gate: gate.clone(), turn_interrupted: interrupted.clone(),
                 thread_id: "thread-a".into(), turn_id: "turn-a".into(), late_calls: None,
             });
@@ -6941,6 +6941,7 @@ while IFS= read -r _; do :; done
         let application = apply_control_to_target(
             CodexTurnControl::Steer {
                 control_id: "message-1".to_string(),
+                attached: Vec::new(),
                 source_artifact: None,
                 input: vec![UserInput::Text {
                     text: "keep going".to_string(),
@@ -6985,7 +6986,7 @@ while IFS= read -r _; do :; done
         let requests:PendingServerRequests=Arc::new(Mutex::new(BTreeMap::from([((scope.clone(),pending.key.clone()),pending.clone())])));
         let broker=CodexTurnControlBroker::new(Some(4));
         let barrier=ProviderHandoffBarrier::new(); barrier.finish(Ok(()));
-        let steer=||CodexTurnControl::Steer { control_id:"pending-message".into(), input:vec![UserInput::Text{text:"pending clarification".into(),text_elements:vec![]}], source_artifact:None };
+        let steer=||CodexTurnControl::Steer { control_id:"pending-message".into(), input:vec![UserInput::Text{text:"pending clarification".into(),text_elements:vec![]}], attached:Vec::new(), source_artifact:None };
         for (index,bad) in [Some("thread"),Some("key"),Some("gate"),Some("interrupted"),None,None].into_iter().enumerate() {
             let mut live=pending.clone();
             if bad==Some("thread") {live.thread_id="foreign".into();}
@@ -6994,7 +6995,7 @@ while IFS= read -r _; do :; done
             interrupted.store(bad==Some("interrupted"),std::sync::atomic::Ordering::Release);
             requests.lock().await.insert((scope.clone(),pending.key.clone()),live);
             broker.publish(CodexTurnControlTarget::Suspended { handle:AppServerRequestHandle::Remote(client.request_handle()),
-                request_ids:Arc::new(std::sync::atomic::AtomicI64::new(10)), pending_requests:requests.clone(),scope:scope.clone(),
+                request_ids:Arc::new(std::sync::atomic::AtomicI64::new(10)), pending_requests:requests.clone(),attachments:Default::default(),scope:scope.clone(),
                 output:Default::default(),continuity:Some(state.clone()),handoff_barrier:barrier.clone(),effect_gate:gate.clone(),
                 turn_interrupted:interrupted.clone(),thread_id:"thread-1".into(),turn_id:"turn-2".into(),late_calls:None });
             let mut intents=Vec::new();

@@ -869,7 +869,7 @@ impl CodexAppServerInterfaceDriver {
                     .is_ok_and(|value| value["method"] == "thread/inject_items")
             })).await?;
         let attached = instructions.attached(&instruction_artifacts);
-        self.start_attachments(&scope, &attached).await;
+        self.start_attachments(&scope, &attached);
         let turn = ClientRequest::TurnStart {
             request_id: self.mint_request_id(),
             params: TurnStartParams {
@@ -919,6 +919,7 @@ impl CodexAppServerInterfaceDriver {
             handle: request_handle,
             request_ids: self.next_request_id.clone(),
             pending_requests: self.pending_server_requests.clone(),
+            attachments: self.attachments.clone(),
             scope: scope.clone(),
             output: Arc::downgrade(&emit),
             continuity: sink.continuity_snapshot(),
