@@ -564,10 +564,10 @@ ships interfaces written in Rust and in Python.
 → [Registry descriptors](contracts/REGISTRY_DESCRIPTORS.md),
 [Extending Octopus](contracts/EXTENSION_SURFACES.md)
 
-## Memory, skills, persona
+## Memory and skills
 
-Memory is an artifact. A skill is an artifact. A
-persona is an artifact bound to a run, and it can differ per run.
+Memory is an artifact. A skill is an artifact. Who the system is, is an artifact
+too: `artifact-identity`.
 
 A run sees only what it holds a binding for. "Give me relevant memory" is an
 artifact binding, not a query against a global store. Updating a skill after

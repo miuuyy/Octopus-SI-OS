@@ -104,6 +104,7 @@
     ]
   },
   "role_artifacts": [
+    "artifact-identity",
     "artifact-worker-role-template",
     "artifact-grounding-system-architecture",
     "artifact-home-curation-role",

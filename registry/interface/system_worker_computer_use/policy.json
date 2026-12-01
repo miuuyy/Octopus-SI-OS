@@ -171,6 +171,7 @@
     ]
   },
   "role_artifacts": [
+    "artifact-identity",
     "artifact-worker-role-template",
     "artifact-worker-role-computer-use",
     "artifact-grounding-system-architecture",

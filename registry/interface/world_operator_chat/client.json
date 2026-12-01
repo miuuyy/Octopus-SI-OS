@@ -170,6 +170,9 @@
     },
     "context_artifact_bindings": [
       {
+        "id": "artifact-identity"
+      },
+      {
         "id": "artifact-worker-role-template"
       },
       {

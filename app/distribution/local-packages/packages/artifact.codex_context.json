@@ -25,7 +25,7 @@
     },
     {
       "registry_kind": "artifact",
-      "owner": "artifact-persona",
+      "owner": "artifact-identity",
       "configuration": [
         {
           "path": "artifact.json",

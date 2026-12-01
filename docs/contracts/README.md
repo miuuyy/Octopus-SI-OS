@@ -18,7 +18,7 @@ rather than building on either.
 | [Marks and verifiers](VERIFIERS.md) | Required verified artifacts, verifier packages, marks as proof and as coordination. |
 | [The ledger and its indexes](LEDGER_INDEX.md) | The movement log as truth; caches that can always be rebuilt. |
 | [Registry descriptors](REGISTRY_DESCRIPTORS.md) | One shape for every registry; naming; self-modification as file editing. |
-| [Memory, skills, and persona](MEMORY_AND_SKILLS.md) | Artifacts under policy, nothing more. |
+| [Memory and skills](MEMORY_AND_SKILLS.md) | Artifacts under policy, nothing more. |
 | [Extending Octopus](EXTENSION_SURFACES.md) | The cookbook. |
 
 ## Vocabulary

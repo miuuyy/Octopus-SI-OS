@@ -133,6 +133,7 @@
     ]
   },
   "role_artifacts": [
+    "artifact-identity",
     "artifact-worker-role-template",
     "artifact-worker-role-web",
     "artifact-grounding-system-architecture",

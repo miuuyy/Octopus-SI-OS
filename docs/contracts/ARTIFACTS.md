@@ -197,7 +197,7 @@ receiver's reply.
 
 ## Bindings are the visibility boundary
 
-A worker does not get memory, skills, or persona by global read. It sees
+A worker does not get memory or skills by global read. It sees
 artifacts delivered through its active bindings. Each interface binding may
 narrow that with an `artifact_policy`:
 

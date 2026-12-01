@@ -48,7 +48,7 @@ The contracts record decisions and constraints that the source alone does not ex
 - [Marks and verifiers](contracts/VERIFIERS.md)
 - [The ledger and its indexes](contracts/LEDGER_INDEX.md)
 - [Registry descriptors](contracts/REGISTRY_DESCRIPTORS.md)
-- [Memory, skills, and persona](contracts/MEMORY_AND_SKILLS.md)
+- [Memory and skills](contracts/MEMORY_AND_SKILLS.md)
 - [Extending Octopus](contracts/EXTENSION_SURFACES.md) - the cookbook.
 
 Authoring guides live beside the descriptors they describe:

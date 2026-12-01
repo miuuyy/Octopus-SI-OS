@@ -114,10 +114,10 @@
       },
       "context_artifact_bindings": [
         {
-          "id": "artifact-worker-role-template"
+          "id": "artifact-identity"
         },
         {
-          "id": "artifact-persona"
+          "id": "artifact-worker-role-template"
         },
         {
           "id": "artifact-grounding-system-architecture"
@@ -148,10 +148,10 @@
       "worker_interface_id": "system_worker_operator_task",
       "context_artifact_bindings": [
         {
-          "id": "artifact-worker-role-template"
+          "id": "artifact-identity"
         },
         {
-          "id": "artifact-persona"
+          "id": "artifact-worker-role-template"
         },
         {
           "id": "artifact-grounding-system-architecture"

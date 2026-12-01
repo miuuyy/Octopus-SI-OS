@@ -1,7 +1,7 @@
-# Memory, skills, and persona
+# Memory and skills
 
-Memory, skills, and persona are artifacts bound to runs. Updating one is an
-ordinary run under policy.
+Memory and skills are artifacts bound to runs. Updating one is an ordinary run
+under policy.
 
 The shared worker-role artifact identifies the installed system with the agent:
 its goals, runs, interfaces, triggers, worker environments and their connections
@@ -269,16 +269,12 @@ A concept-named runtime primitive is not.
 3. **Delegation.** A run that should not hold write grants emits an artifact
    through a System-interface binding to a run that does.
 
-## Persona is the same shape
+## Identity
 
-Persona is an artifact bound to a run, and it can differ per run. It starts
-essentially empty and it is mutable: changing it means running a worker in the
-right environment, under policy, that edits the artifact like any other.
-
-The shipped one is `artifact-persona`: the system's own understanding of who it
-is. Home and every Task bind it as a role artifact, so its text is read at each
-arrival. Its text is package configuration, so a run that can reach its file
-edits it and a package update keeps the edit.
+`artifact-identity` says who the system is. Every worker that carries the role
+template lists it in `role_artifacts`, so its text is read at each arrival. Its
+text is package configuration: a run that can reach its file edits it, and a
+package update keeps the edit.
 
 ## The two-layer rule
 
