@@ -1,12 +1,36 @@
 import type { OctopusClientContext } from "../electron";
+import type { WorkspacePaneTabState, WorkspacePaneTarget } from "../shell/clientWindowModel";
 import type { ClientSurfaceDescriptor } from "../shell/surfaceTypes";
 import { readHomeWidgetInventory, type HomeWidgetControls } from "./homeWidgetControls";
 
 export const CLIENT_OBSERVATION_BYTES = 4 * 1024;
+const RIGHT_PANE_TABS = 8;
+
+export type RightPaneObservation = {
+  open: boolean;
+  active: string | null;
+  tabs: string[];
+};
+
+export function observeRightPane(state: { open: boolean; activeTabId: string; tabs: readonly WorkspacePaneTabState[] }): RightPaneObservation {
+  const active = state.tabs.find((tab) => tab.id === state.activeTabId);
+  return {
+    open: state.open,
+    active: state.open && active ? paneContent(active.target) : null,
+    tabs: [...new Set(state.tabs.map((tab) => paneContent(tab.target)))].slice(0, RIGHT_PANE_TABS),
+  };
+}
+
+function paneContent(target: WorkspacePaneTarget): string {
+  if (target.kind === "surface") return target.surfaceId;
+  if (target.kind === "worker_environment") return target.target.panelKind ?? "environment";
+  return target.kind === "client_browser" ? "operator_browser" : target.kind;
+}
 
 export function clientObservationContext(options: HomeWidgetControls & {
   availableSurfaces: readonly ClientSurfaceDescriptor[];
   ready: boolean;
+  rightPane?: RightPaneObservation;
 }): OctopusClientContext {
   const surfaces = options.availableSurfaces.map(surface => ({
     surface_id: surface.id,
@@ -25,6 +49,7 @@ export function clientObservationContext(options: HomeWidgetControls & {
   }
   const snapshot = {
     schema: "octopus.client_observation", schema_version: 1, authority: "observation_only",
+    ...(options.rightPane ? { right_pane: options.rightPane } : {}),
     surfaces: [] as typeof surfaces, widgets: [] as typeof widgets,
     widgets_status: widgetsStatus, omitted_surfaces: surfaces.length, omitted_widgets: widgets.length,
   };

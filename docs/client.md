@@ -83,7 +83,11 @@ its quiet period or turn it off in **Triggers**.
 
 Home also uses compact widgets for pictures, small tables and short visual
 answers. Larger results can use several widgets. For longer text, Home can save
-a text or Markdown document and open it in the right Files pane.
+a text or Markdown document and open it in the right Files pane. It can also
+show its own browser there: Home opens, reads, scrolls and clicks in the page you
+see, you can sign in or take over in the same page, and Home can close the pane.
+Home knows whether the right pane is open and what kind of content its tabs hold,
+not the addresses or titles of pages you opened yourself.
 
 ![Home conversation beside a Files pane showing a local client configuration](images/client/home-files.png)
 

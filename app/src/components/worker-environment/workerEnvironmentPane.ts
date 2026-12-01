@@ -292,6 +292,18 @@ export function activeWorkerEnvironmentPaneActivities(snapshot: TopologySnapshot
   }).sort((left, right) => Number(left.native) - Number(right.native) || left.sequence - right.sequence || left.presentationId.localeCompare(right.presentationId));
 }
 
+export function runBrowserPage(snapshot: TopologySnapshot, runId: string, targetId?: string) {
+  const pages = workerEnvironmentPaneActions(snapshot, [runId]).flatMap(({ panelKind, target }) => {
+    if (panelKind !== "browser") return [];
+    const resolved = resolveWorkerEnvironment(snapshot, target.workerEnvironmentId);
+    const surface = resolved?.workerEnvironment.lifecycle === "active" ? resolvePaneSurface(resolved.workerEnvironment, target) : null;
+    if (!surface || surface.mode !== "direct" || typeof surface.data.target_id !== "string" || !surface.data.target_id) return [];
+    return [{ target, data: surface.data }];
+  });
+  return targetId ? pages.find(({ data }) => data.target_id === targetId) ?? null
+    : pages.find(({ data }) => data.target_id === data.primary_target_id) ?? pages[0] ?? null;
+}
+
 const PANE_ACTION_ORDER: Partial<Record<WorkerEnvironmentPanelKind, number>> = {
   changes: 1,
   browser: 2,

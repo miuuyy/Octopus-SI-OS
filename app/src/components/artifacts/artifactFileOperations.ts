@@ -21,9 +21,19 @@ export async function resolveArtifactFilePreview(reference: ArtifactReference): 
     interfaceId: resolved.interfaceId || reference.interfaceId,
     runId: resolved.runId || reference.runId,
   }, resolved.payload);
-  const file = previewDownload(model);
+  const file = previewDownload(model) ?? inlineTextFile(reference, model);
   if (!file) throw new Error("This artifact does not expose admitted file bytes.");
   return { file, model };
+}
+
+function inlineTextFile(reference: ArtifactReference, model: ArtifactPreviewModel): ArtifactFile | null {
+  if (typeof reference.inlinePayload !== "string") return null;
+  const json = model.kind === "json";
+  return {
+    bytes: new TextEncoder().encode(reference.inlinePayload),
+    filename: json && !model.filename.toLocaleLowerCase().endsWith(".json") ? `${model.filename}.json` : model.filename,
+    mediaType: json ? "application/json" : "text/plain",
+  };
 }
 
 export async function resolveArtifactFile(reference: ArtifactReference): Promise<ArtifactFile> {

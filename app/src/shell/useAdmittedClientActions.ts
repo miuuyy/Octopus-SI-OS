@@ -19,6 +19,8 @@ type ClientActionOptions = ActionScope & {
   surfaces: readonly ClientSurfaceDescriptor[];
   openSurface: (surface: ClientSurfaceDescriptor) => void;
   openFile?: (target: FilesOpenTarget) => void;
+  openBrowser?: (targetId: string | undefined, current: () => boolean) => Promise<Record<string, unknown>>;
+  closePane?: () => Record<string, unknown>;
   widgets?: (action: WidgetAction, operationId: string) => Promise<unknown>;
   widgetStage?: () => unknown;
   inspect?: (action: InspectClientAction) => Promise<Record<string, unknown>>;
@@ -152,7 +154,7 @@ export function useAdmittedClientActions(options: ClientActionOptions): void {
                   || typeof receipt.observed_at !== "string" || !Number.isFinite(Date.parse(receipt.observed_at))
                   || !["prepared", "completed"].includes(String(receipt.phase))
                   || receipt.phase === "completed" && (typeof receipt.ok !== "boolean"
-                    || (receipt.ok ? !Array.isArray(receipt.widgets) && !isRecord(receipt.client) && !isRecord(receipt.relaunch) && !isRecord(receipt.opened) : typeof receipt.error !== "string"))) {
+                    || (receipt.ok ? !Array.isArray(receipt.widgets) && ![receipt.client, receipt.relaunch, receipt.opened, receipt.pane].some(isRecord) : typeof receipt.error !== "string"))) {
                   throw new Error("Saved widget action result is malformed.");
                 }
                 if (receipt.request_artifact !== identity.artifact_id || receipt.request_seq !== identity.seq
@@ -189,6 +191,14 @@ export function useAdmittedClientActions(options: ClientActionOptions): void {
                     if (Date.now() >= row.expires_at_ms) throw new Error("This file request expired before opening.");
                     latest.current.openFile(preparedFile.target);
                     receipt = { ...base, phase: "completed", ok: true, opened: preparedFile.opened };
+                  } else if (action.action === "open_browser") {
+                    if (!latest.current.openBrowser) throw new Error("The right browser pane is unavailable.");
+                    const expiresAtMs = row.expires_at_ms;
+                    const pane = await latest.current.openBrowser(action.target_id, () => current() && Date.now() < expiresAtMs);
+                    receipt = { ...base, phase: "completed", ok: true, pane };
+                  } else if (action.action === "close_pane") {
+                    if (!latest.current.closePane) throw new Error("The right pane is unavailable.");
+                    receipt = { ...base, phase: "completed", ok: true, pane: latest.current.closePane() };
                   } else if (action.action === "inspect_client") {
                     if (!latest.current.inspect) throw new Error("Client inspection is unavailable.");
                     receipt = { ...base, phase: "completed", ok: true, client: await latest.current.inspect(action) };

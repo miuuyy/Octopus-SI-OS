@@ -43,6 +43,9 @@ const fileOperations = load("src/components/artifacts/artifactFileOperations.ts"
   "./rendererRegistry": registry,
   "./artifactResolver": { resolveArtifactPayload: () => { throw new Error("Attachment opening must read its admitted object, not resolve another path"); } },
 });
+const readOperations = load("src/components/artifacts/artifactFileOperations.ts", {
+  "./rendererRegistry": registry, "./artifactResolver": { resolveArtifactPayload: async (reference) => ({ payload: reference.inlinePayload }) },
+});
 const icons = load("src/components/chat/AttachmentIcon.tsx", { "./attachmentIcons.json": JSON.parse(read("src/components/chat/attachmentIcons.json")) });
 const artifactPreview = load("src/components/artifacts/ArtifactPreview.tsx", {
   "./rendererRegistry": registry, "../IconGlyphs": { Glyph: () => null },
@@ -75,6 +78,12 @@ window.octopusTransport = {
   openClientFile: async (request) => { opens.push(request); }, saveClientFile: async (request) => { saves.push(request); },
 };
 (async () => {
+  for (const [label, inlinePayload, filename, mediaType] of [["github", '{"id":"github"}', "github.json", "application/json"],
+    ["Report.md (read excerpt)", "Ω excerpt", "Report.md (read excerpt)", "text/plain"]]) {
+    const { file: opened } = await readOperations.resolveArtifactFilePreview({ ...scope, label, source: "message", inlinePayload });
+    assert.deepEqual([opened.filename, opened.mediaType, new TextDecoder().decode(opened.bytes)], [filename, mediaType, inlinePayload]);
+  }
+  await assert.rejects(readOperations.resolveArtifactFilePreview({ ...scope, label: "empty", inlinePayload: undefined }), /admitted file bytes/);
   assert.equal(await (await presentation.readAttachmentImage(file, scope)).text(), "abc");
   assert.deepEqual(reads[0], { method: "projection.artifact.bytes.read", params: {
     artifact_id: scope.artifactId, run_id: scope.runId, interface_id: scope.interfaceId, attachment_id: hash,

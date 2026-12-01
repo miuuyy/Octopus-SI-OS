@@ -42,7 +42,8 @@ fn matching_result(pending: &Pending, value: &Value) -> Result<bool, String> {
     if value["schema"] != "octopus.client_action_result" || value["schema_version"] != 1
         || value["request_artifact"] != pending.request_artifact || value["request_id"] != pending.request_id
         || value["phase"] != "completed" || !value["ok"].is_boolean()
-        || (value["ok"] == true && !value["widgets"].is_array() && !value["client"].is_object() && !value["relaunch"].is_object())
+        || (value["ok"] == true && !value["widgets"].is_array()
+            && !["client", "relaunch", "opened", "pane"].iter().any(|key| value[*key].is_object()))
         || (value["ok"] == false && !value["error"].is_string()) {
         return Err("Client result conflicts with its exact pending request".into());
     }
@@ -131,6 +132,11 @@ mod tests {
         for field in ["request_artifact", "request_id", "phase", "ok", "widgets"] {
             let mut invalid = value.clone(); invalid[field] = Value::Null;
             assert!(matching_result(&wait, &invalid).is_err(), "{field}");
+        }
+        for field in ["client", "relaunch", "opened", "pane"] {
+            let mut completed = value.clone(); completed.as_object_mut().unwrap().remove("widgets");
+            completed[field] = json!({"placement":"right"});
+            assert!(matching_result(&wait, &completed).unwrap(), "{field}");
         }
         let mut failed = value; failed["ok"] = json!(false); failed["error"] = json!("stopped before execution");
         failed.as_object_mut().unwrap().remove("widgets");

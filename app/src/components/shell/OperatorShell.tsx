@@ -50,6 +50,7 @@ import { paneOwnsWindowTitlebar, secondaryPaneUsesTabStrip } from "./paneChromeO
 import {
   OPEN_WORKER_ENVIRONMENT_PANE_EVENT,
   activeWorkerEnvironmentPaneActivities,
+  runBrowserPage,
   isControllableNativeBrowserSurface,
   paneTargetTitle,
   resolvePaneClientSurface,
@@ -67,6 +68,7 @@ import { useRuntimeTopology } from "../../runtimeTopology";
 import { useClientSurfaces } from "../../shell/surfaceRegistry";
 import { applyHomeWidgetAction } from "../../client-surfaces/homeWidgetControls";
 import { describeWidgetStage } from "../../client-surfaces/voiceWidgetLayout";
+import { observeRightPane, type RightPaneObservation } from "../../client-surfaces/clientObservation";
 import { useClientObservation } from "../../client-surfaces/useClientObservation";
 import { useAdmittedClientActions } from "../../shell/useAdmittedClientActions";
 import type { ClientSurfaceDescriptor } from "../../shell/surfaceTypes";
@@ -208,6 +210,8 @@ type WorkspacePaneOwner = {
   write: (state: WorkspacePaneState) => void;
 };
 
+const HOME_BROWSER_PAGE_WAIT_MS = 8_000;
+
 type ApplicationCatalogFocus = {
   scope: string;
   target: ApplicationCatalogTarget;
@@ -274,11 +278,13 @@ export function OperatorShell({
     const primaryDestinations = new Set(clientNavigationDestinations.map((destination) => destination.surfaceId));
     return surfaceRegistry.surfaces.filter((surface) => primaryDestinations.has(surface.id) || !hiddenSurfaceIds.has(surface.id));
   }, [clientPreferences.hiddenSurfaceIds, surfaceRegistry.surfaces]);
+  const [rightPane, setRightPane] = useState<RightPaneObservation>({ open: false, active: null, tabs: [] });
   const clientContext = useClientObservation({
     accessProfile, runId: homeRunId, interfaceId: agentProjectWorkspace.homeInterfaceId,
     surfaces: surfaceRegistry.voiceSurfaces, extensions: surfaceRegistry.extensions,
     availableSurfaces: visibleSurfaces.filter(surface => !isSidebarOnlySurface(surface)),
     ready: surfaceRegistry.hydrated && !surfaceRegistry.errors.length && !agentProjectWorkspace.error,
+    rightPane,
   });
   const [primaryPaneBlocked, setPrimaryPaneBlocked] = useState(false);
   const [applicationCatalogFocus, setApplicationCatalogFocus] = useState<ApplicationCatalogFocus | null>(null);
@@ -346,6 +352,10 @@ export function OperatorShell({
   const { state: workspacePaneState, tabs: secondaryTabModel, setOpen: setSecondaryPaneOpen, setFocused: setSecondaryPaneFocused,
     setActivePane, setSidebarWidth } = workspacePane;
   const secondaryPaneOpen = workspacePaneState.open;
+  useEffect(() => {
+    const next = observeRightPane(workspacePaneState);
+    setRightPane((current) => JSON.stringify(current) === JSON.stringify(next) ? current : next);
+  }, [workspacePaneState]);
   const { activePane, focused: secondaryPaneFocused } = workspacePaneState.layout;
   const handleSidebarWidthChange = useCallback((width: number) => {
     setGlobalSidebarWidth(width);
@@ -989,6 +999,23 @@ export function OperatorShell({
       workspaceKey: activeClientSurfaceIdentity.workspaceKey,
     }));
   }, [activeClientSurfaceIdentity.workspaceKey, openSecondaryTab, surfaceRegistry.workerEnvironmentSurfaces, topology]);
+
+  const homeBrowserPaneRef = useRef({ open: openWorkerEnvironmentPane, topology });
+  homeBrowserPaneRef.current = { open: openWorkerEnvironmentPane, topology };
+  const openHomeBrowserPane = useCallback(async (runId: string, targetId: string | undefined, current: () => boolean) => {
+    const deadline = Date.now() + HOME_BROWSER_PAGE_WAIT_MS;
+    for (;;) {
+      const page = runBrowserPage(homeBrowserPaneRef.current.topology, runId, targetId);
+      if (!current()) throw new Error("This browser request ended before opening.");
+      if (page) {
+        homeBrowserPaneRef.current.open(page.target);
+        return { placement: "right", open: true, kind: "browser", target_id: page.data.target_id, url: page.data.url ?? null, title: page.data.title ?? null };
+      }
+      if (Date.now() >= deadline) throw new Error(targetId ? `Home has no open browser page ${targetId}.`
+        : "Home has no open browser page. Open one with the granted browser tools, then request open_browser again.");
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+    }
+  }, []);
 
   const clientBrowserPaneOwnerRef = useRef({ open: openSecondaryTab, workspaceKey: activeClientSurfaceIdentity.workspaceKey });
   clientBrowserPaneOwnerRef.current = { open: openSecondaryTab, workspaceKey: activeClientSurfaceIdentity.workspaceKey };
@@ -2557,6 +2584,11 @@ export function OperatorShell({
     surfaces: visibleSurfaces.filter((surface) => !isSidebarOnlySurface(surface)),
     openSurface: (surface) => openPrimarySurface(surface, true),
     openFile: (target) => openFilesTab(target),
+    openBrowser: (targetId, current) => openHomeBrowserPane(homeRunId, targetId, current),
+    closePane: () => {
+      setSecondaryPaneOpen(false);
+      return { placement: "right", open: false };
+    },
     widgets: (action, operationId) => applyHomeWidgetAction({ accessProfile, runId: homeRunId,
       interfaceId: homeChatWorkspace.activeRun?.chatInterfaceId ?? "",
       surfaces: surfaceRegistry.voiceSurfaces, extensions: surfaceRegistry.extensions }, action, operationId),

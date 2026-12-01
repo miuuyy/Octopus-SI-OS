@@ -1640,6 +1640,112 @@
           }
         },
         {
+          "name": "open_browser",
+          "description": "Show this Home run's own browser page in the running client's right pane, beside Home. The page is the one the granted browser tools open and drive, so the operator sees each navigation, scroll and click there and can sign in or take over in the same page. Open a page with the browser tools first; target_id selects an exact page returned by them, and without it the current page opens. Fails explicitly when Home has no open page. Pages the operator opened for themselves are not controlled by these tools. Use client_action.interface from the bound Home delivery context and a unique request_id. This call waits for the running client and returns the actual result or an explicit failure.",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "interface": {
+                "type": "string",
+                "minLength": 1
+              },
+              "action": {
+                "type": "object",
+                "properties": {
+                  "schema": {
+                    "const": "octopus.client_action"
+                  },
+                  "schema_version": {
+                    "const": 1
+                  },
+                  "action": {
+                    "const": "open_browser"
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "target_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[A-Za-z0-9_-]+$"
+                  }
+                },
+                "required": [
+                  "schema",
+                  "schema_version",
+                  "action",
+                  "request_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "interface",
+              "action"
+            ],
+            "additionalProperties": false
+          },
+          "operation": {
+            "kind": "emit",
+            "label": "client.action",
+            "payload_argument": "action",
+            "await_client_result": true
+          }
+        },
+        {
+          "name": "close_pane",
+          "description": "Close the running client's right pane. Its tabs and their pages stay open and return with the pane. Use client_action.interface from the bound Home delivery context and a unique request_id. This call waits for the running client and returns the actual result or an explicit failure.",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "interface": {
+                "type": "string",
+                "minLength": 1
+              },
+              "action": {
+                "type": "object",
+                "properties": {
+                  "schema": {
+                    "const": "octopus.client_action"
+                  },
+                  "schema_version": {
+                    "const": 1
+                  },
+                  "action": {
+                    "const": "close_pane"
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "schema",
+                  "schema_version",
+                  "action",
+                  "request_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "interface",
+              "action"
+            ],
+            "additionalProperties": false
+          },
+          "operation": {
+            "kind": "emit",
+            "label": "client.action",
+            "payload_argument": "action",
+            "await_client_result": true
+          }
+        },
+        {
           "name": "inspect_client",
           "description": "Inspect the running Octopus client before writing an Extension or its data source. Read-only. The client returns client.action.result with request_id and client: the Extensions root, packages_root and package layout, contract schema files written by this client build, host vocabulary (categories, targets, slots, native nodes, glyphs, projection sources with params, host sources, client actions, limits), visible surfaces, every Extension with admission (pending/reviewed/dismissed/builtin), installation, setup and runtime issues, and refused packages with exact issues. extension_id narrows the Extension rows to one package. source previews what one client surface projection returns, bounded, so bindings can be written against real rows. Use client_action.interface from the bound Home delivery context and a unique request_id.  This call waits for the running client and returns the actual saved state or an explicit failure. Continue dependent work from this result in the same turn. Do not end the turn to wait, poll, repeat an admitted request, or use Computer Use for these controls.",
           "input_schema": {

@@ -87,6 +87,18 @@ test('actions require exact admitted outbound evidence and immutable manifest/pa
     artifact: { id: `client.action.result:${resultHash}`, content: [...Buffer.from(resultHash, 'hex')] } });
   await fs.writeFile(path.join(home, 'ledger/movements.jsonl'), rows.map(JSON.stringify).join('\n') + '\n');
   assert.deepEqual((await read({ after_seq: 7 })).actions[0].completed_result, { artifact_id: `client.action.result:${resultHash}`, seq: resultSeq });
+  for (const [label, body] of [['open_file', { opened: { placement: 'right' } }], ['close_pane', { pane: { placement: 'right', open: false } }]]) {
+    const pathArgument = label === 'open_file' ? { path: '/documents/Trip plan.md' } : {};
+    const seq = rows.length, sent = await admit({ schema: 'octopus.client_action_request', schema_version: 1, tool_call: tool,
+      action: { schema: 'octopus.client_action', schema_version: 1, action: label, request_id: label, ...pathArgument } });
+    const { widgets, ...completed } = resultPayload;
+    const hash = await blob({ label: 'client.action.result', payload_path: original, payload_content_hash: await blob({ ...completed, ...body,
+      request_artifact: `client.action:${sent.hash}`, request_seq: seq, request_id: label, action: label }) });
+    rows.push({ ...rows[seq], seq: seq + 1, lamport: seq + 1, kind: 'InterfaceArrival', from: { Interface: scope.interfaceId }, to: { Interface: 'worker' },
+      artifact: { id: `client.action.result:${hash}`, content: [...Buffer.from(hash, 'hex')] } });
+    await fs.writeFile(path.join(home, 'ledger/movements.jsonl'), rows.map(JSON.stringify).join('\n') + '\n');
+    assert.deepEqual((await read({ after_seq: seq - 1 })).actions[0].completed_result, { artifact_id: `client.action.result:${hash}`, seq: seq + 1 });
+  }
   await assert.rejects(read({ home: '/other-home' }), /selected Home/);
   await fs.writeFile(path.join(blobs, first.payloadHash), '{}'); assert.match((await read({ limit: 1 })).actions[0].error, /digest/);
   await fs.unlink(path.join(blobs, first.payloadHash)); assert.match((await read({ limit: 1 })).actions[0].error, /ENOENT/);
@@ -169,6 +181,36 @@ test('file controls use admitted roots and retain their result without reopening
         fail = false; await view.render({}, true);
         assert.equal(opens, 1); assert.deepEqual(view.results[0], view.results[1]);
       }
+    } finally { await view.close(); }
+  }
+});
+
+test('right pane controls return their placement, and an unavailable page fails without opening one', async () => {
+  const semantics = await import('../electron/clientActionSemantics.mjs');
+  const request = (action, extra = {}) => ({ schema: 'octopus.client_action', schema_version: 1, action, request_id: action, ...extra });
+  for (const invalid of [request('open_browser', { target_id: '../page' }), request('open_browser', { url: 'https://example.org' }), request('close_pane', { target_id: 'page' })]) {
+    assert.throws(() => semantics.parseClientAction(invalid), /exact/);
+  }
+  const cases = [
+    [request('open_browser', { target_id: 'page-1' }), { placement: 'right', open: true, target_id: 'page-1' }],
+    [request('open_browser'), null],
+    [request('close_pane'), { placement: 'right', open: false }],
+  ];
+  for (const [action, pane] of cases) {
+    window.localStorage.clear(); const targets = []; let finish;
+    const delivered = new Promise(resolve => { finish = resolve; });
+    const row = identity(2, { action, tool_call: { id: 'tool.call:' + 'a'.repeat(64), content: Array(32).fill(10) }, expires_at_ms: Date.now() + 5000 });
+    const view = await harness(params => response(params, params.after_seq < 2 ? [row] : []), {
+      openBrowser: async (targetId, current) => { assert.equal(current(), true); targets.push(targetId); if (!pane) throw new Error('Home has no open browser page.'); return pane; },
+      closePane: () => pane, deliver: async () => finish(),
+    });
+    try {
+      await React.act(async () => { await delivered; });
+      const { payload } = view.results[0];
+      assert.equal(payload.ok, Boolean(pane));
+      assert.deepEqual(payload.pane, pane ?? undefined);
+      if (!pane) assert.match(payload.error, /no open browser page/);
+      assert.deepEqual(targets, action.action === 'open_browser' ? [action.target_id] : []);
     } finally { await view.close(); }
   }
 });

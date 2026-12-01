@@ -9,6 +9,7 @@ import {
 } from "../../projectionClient";
 import { nextProjectionChange } from "../../projectionLive";
 import { useClientPreferences, useSetClientPreferences } from "../../clientPreferences";
+import { createVoiceInputWatch, describeVoiceTransport } from "./voiceInputWatch";
 import { isVoiceCallActive, voiceTranscriptActivity, type VoiceTranscriptEntry } from "./voicePresentation";
 import { createVoiceTranscript } from "./voiceTranscript";
 import { assertVoiceControlReady, canRetireVoiceCall, closeVoiceCall, deliverVoiceRecording, openVoiceCall, readVoiceArtifacts, updateVoiceClientContext, updateVoiceContext, voiceContextDelta, voiceStateFailure, waitForVoiceProviderReady, type VoiceCall, type VoiceCallBinding, type VoiceContextMessage, type VoiceContextSelection, type VoiceProviderFailure } from "./voiceCallArtifacts";
@@ -450,6 +451,10 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
       lastFrameAtRef.current = 0;
       updateConnection();
       const samples = new Uint8Array(analyser.fftSize);
+      const inputWatch = createVoiceInputWatch(({ waitedMs, heard }) => {
+        void describeVoiceTransport(peer).catch((failure) => errorText(failure)).then((transport) => recordVoiceInput(call,
+          `${heard ? "speech arrived late" : "no transcript for speech"} after ${waitedMs} ms ${transport}`));
+      });
       const draw = (now: number) => {
         if (!current() || !analyserRef.current) return;
         animationFrameRef.current = window.requestAnimationFrame(draw);
@@ -459,6 +464,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
         analyserRef.current.getByteTimeDomainData(samples);
         const next = waveformFromSamples(samples);
         meter.set({ level: next.level, waveform: next.bars });
+        inputWatch.level(next.level, now);
       };
       animationFrameRef.current = window.requestAnimationFrame(draw);
       void (async () => {
@@ -476,6 +482,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
               const previous = previousTranscript.find(entry => entry.id === payload.id);
               previousTranscript = captions.artifact(payload);
               setTranscript(previousTranscript);
+              if (payload.role === "user") inputWatch.transcribed(performance.now());
               const activity = voiceTranscriptActivity(previous, payload);
               if (activity !== null) {
                 waitingForReplyRef.current = activity;
@@ -1352,6 +1359,12 @@ function createOutputMeterConnection(
 function recordVoiceStartup(call: VoiceCall, stage: string) {
   void window.octopusTransport?.logClientEvent?.({
     level: "info", event: "renderer.voice_startup", message: `${call.correlationId}: ${stage}`,
+  }).catch(() => undefined);
+}
+
+function recordVoiceInput(call: VoiceCall, message: string) {
+  void window.octopusTransport?.logClientEvent?.({
+    level: "warning", event: "renderer.voice_input_delayed", message: `${call.correlationId}: ${message}`,
   }).catch(() => undefined);
 }
 

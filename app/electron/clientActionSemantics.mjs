@@ -27,11 +27,15 @@ export function parseClientAction(value) {
     && typeof value.path === "string" && value.path.length <= 4096 && value.path.trim() === value.path
     && /^(?:\/|[A-Za-z]:[\\/])/.test(value.path) && !/[\u0000-\u001f\u007f]/.test(value.path)
     && !value.path.split(/[\\/]/).some(part => part === "." || part === "..")) return value;
+  if (value.action === "open_browser" && text(value.request_id)
+    && Object.keys(value).length === (Object.hasOwn(value, "target_id") ? 5 : 4)
+    && (!Object.hasOwn(value, "target_id") || typeof value.target_id === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(value.target_id))) return value;
+  if (value.action === "close_pane" && Object.keys(value).length === 4 && text(value.request_id)) return value;
   if (value.action === "list_widgets" && Object.keys(value).length === 4 && text(value.request_id)) return value;
   if (value.action === "set_widget" && Object.keys(value).length === 5 && text(value.request_id) && widgetChanges(value.changes, text)) return value;
   if (value.action === "inspect_client" && text(value.request_id) && inspectionScope(value)) return value;
   if (value.action === "relaunch_client" && Object.keys(value).length === 4 && text(value.request_id)) return value;
-  throw new Error("Client action must be an exact open_surface, open_file, list_widgets, set_widget, inspect_client or relaunch_client request.");
+  throw new Error("Client action must be an exact open_surface, open_file, open_browser, close_pane, list_widgets, set_widget, inspect_client or relaunch_client request.");
 }
 
 function inspectionScope(value) {

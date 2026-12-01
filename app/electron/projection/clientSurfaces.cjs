@@ -107,7 +107,7 @@ function clientSurfacesProjection(store) {
             || payload.phase !== "completed" || typeof payload.ok !== "boolean"
             || receipt.seq <= row.seq || payload.request_seq !== row.seq || payload.request_id !== request.action.request_id
             || payload.action !== request.action.action || !isDeepStrictEqual(payload.tool_call, request.toolCall)
-            || (payload.ok ? !Array.isArray(payload.widgets) && !objectValue(payload.client) && !objectValue(payload.relaunch) : typeof payload.error !== "string")
+            || (payload.ok ? !Array.isArray(payload.widgets) && ![payload.client, payload.relaunch, payload.opened, payload.pane].some(objectValue) : typeof payload.error !== "string")
             || !isDeepStrictEqual(payload, receipts[0].payload)) {
             throw new Error("Recorded client result conflicts with its exact request.");
           }

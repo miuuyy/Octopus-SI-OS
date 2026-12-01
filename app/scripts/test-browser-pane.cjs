@@ -71,6 +71,19 @@ test('native projection exposes only exact context members, never fabricates cur
   assert.notEqual(activeWorkerEnvironmentPaneActivities(model, ['run-a'])[0].identity, identity);
 });
 
+test('a run shows its own current or exact live page and never a page of another run or a closed room', async () => {
+  const { runBrowserPage } = await compiled;
+  const raw = input(), model = snapshot(raw, await project(raw));
+  assert.equal(runBrowserPage(model, 'run-a').data.target_id, 'target-a');
+  assert.equal(runBrowserPage(model, 'run-a', 'target-b').data.target_id, 'target-b');
+  assert.equal(runBrowserPage(model, 'run-a', 'target-b').target.panelKind, 'browser');
+  assert.equal(runBrowserPage(model, 'run-a', 'target-c'), null);
+  assert.equal(runBrowserPage(model, 'run-b'), null);
+  assert.equal(runBrowserPage({ ...model, environments: [] }, 'run-a'), null);
+  const closed = input(); closed.lifecycle = 'released';
+  assert.equal(runBrowserPage(snapshot(closed, await project(closed)), 'run-a'), null);
+});
+
 test('closed browser pages retain Downloads actions only with an explicit history capability', async () => {
   const modes = require('../../registry/worker_environment_kind/browser_session/packages/octopus-browser-session-env/native/engine-modes.json');
   const { workerEnvironmentPaneActions } = await compiled;

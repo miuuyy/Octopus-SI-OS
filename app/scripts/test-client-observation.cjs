@@ -11,7 +11,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 after(() => dom.window.close());
 const bundle = require('esbuild').buildSync({ stdin: { contents: 'export * from "./src/client-surfaces/clientObservation"; export * from "./src/client-surfaces/homeWidgetControls"; export * from "./src/client-surfaces/documentRegistry";', resolveDir: path.resolve(__dirname, '..') }, bundle: true, platform: 'node', format: 'cjs', write: false, external: ['react'], loader: { '.css': 'empty' }, define: { 'import.meta.env.DEV': 'false' } });
 const loaded = { exports: {} }; Function('module', 'exports', 'require', bundle.outputFiles[0].text)(loaded, loaded.exports, require);
-const { clientObservationContext, readHomeWidgetInventory, applyHomeWidgetAction, homeWidgetHiddenKey, saveHomeWidgetStrings } = loaded.exports;
+const { clientObservationContext, observeRightPane, readHomeWidgetInventory, applyHomeWidgetAction, homeWidgetHiddenKey, saveHomeWidgetStrings } = loaded.exports;
 const messages = require('../../registry/interface/world_operator_chat/client/operatorMessages.cjs');
 const { readExistingOperatorMessageEnvelope } = require('../../registry/interface/world_operator_chat/client/messageAdmission.cjs');
 function fixture(count = 2) {
@@ -36,6 +36,13 @@ test('client observation keeps exact arbitrary inventory rows, hidden state and 
   assert.equal(data.widgets[0].state, 'hidden'); assert.equal(data.widgets[1].available, false);
   assert.equal(data.widgets[1].configured, false); assert.equal(data.widgets[1].review, 'pending');
   assert.equal(data.surfaces[0].surface_id, options.availableSurfaces[0].id);
+  const pane = observeRightPane({ open: true, activeTabId: 'page', tabs: [
+    { id: 'file', target: { kind: 'files', workspaceKey: 'dashboard', openTarget: { kind: 'file', path: 'private.md' } } },
+    { id: 'page', target: { kind: 'worker_environment', workspaceKey: 'dashboard', target: { schemaVersion: 1, workerEnvironmentId: 'room', panelKind: 'browser' } } },
+    { id: 'own', target: { kind: 'client_browser', workspaceKey: 'dashboard', pageId: 'own', title: 'Private page' } },
+  ] });
+  assert.deepEqual(pane, { open: true, active: 'browser', tabs: ['files', 'browser', 'operator_browser'] });
+  assert.deepEqual(JSON.parse(clientObservationContext({ ...options, rightPane: pane })[0].text).right_pane, pane);
   saveHomeWidgetStrings(homeWidgetHiddenKey('live'), new Set(['widget.vendor.1']));
   snapshot = clientObservationContext(options); data = JSON.parse(snapshot[0].text);
   assert.equal(data.widgets[0].state, 'visible'); assert.equal(data.widgets[1].state, 'hidden');
