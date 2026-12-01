@@ -18,11 +18,11 @@ type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 struct SocketFailure {
     message: String,
-    awaiting_activation: bool,
+    retryable: bool,
 }
 
 impl From<String> for SocketFailure {
-    fn from(message: String) -> Self { Self { message, awaiting_activation: false } }
+    fn from(message: String) -> Self { Self { message, retryable: false } }
 }
 
 impl From<&str> for SocketFailure {
@@ -493,7 +493,7 @@ impl LiveClient {
         .map_err(|_| "Live sideband attach timed out")?
         .map_err(|error| match error {
             tokio_tungstenite::tungstenite::Error::Http(response) => SocketFailure {
-                awaiting_activation: response.status().as_u16() == 404,
+                retryable: matches!(response.status().as_u16(), 404 | 502 | 503 | 504),
                 message: self.http_refusal("sideband attach", response.status().as_u16(),
                     response.headers(), response.body().as_deref().unwrap_or_default()),
             },
@@ -536,7 +536,7 @@ impl LiveClient {
                         client.run_sideband(call_id, socket, rx, events).await;
                         return;
                     }
-                    Ok(Err(error)) if error.awaiting_activation
+                    Ok(Err(error)) if error.retryable
                         && attempts < client.config.private.reconnect_attempts => {
                         attempts += 1;
                         let delay = Duration::from_millis((100_u64 << attempts.min(4)).min(1_000));

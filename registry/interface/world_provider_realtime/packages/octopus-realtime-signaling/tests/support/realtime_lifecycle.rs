@@ -359,11 +359,12 @@ async fn http_and_sideband_contracts_preserve_call_and_operation_identity() {
             socket.write_all(answer.as_bytes()).await.unwrap();
         });
         let socket_task = tokio::spawn(async move {
-            let (mut inactive, _) = ws.accept().await.unwrap();
-            let mut request = [0_u8; 4096];
-            inactive.read(&mut request).await.unwrap();
-            inactive.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
-            drop(inactive);
+            for refusal in ["404 Not Found", "504 Gateway Timeout"] {
+                let (mut refused, _) = ws.accept().await.unwrap();
+                let mut request = [0_u8; 4096];
+                refused.read(&mut request).await.unwrap();
+                refused.write_all(format!("HTTP/1.1 {refusal}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+            }
             let (stream, _) = ws.accept().await.unwrap();
             let mut socket = tokio_tungstenite::accept_hdr_async(
                 stream,
