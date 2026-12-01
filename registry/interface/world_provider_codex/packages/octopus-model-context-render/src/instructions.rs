@@ -8,6 +8,7 @@ use serde::Deserialize;
 #[derive(Debug, Default)]
 pub struct ResolvedInstructionContext {
     entries: Vec<ResolvedInstructionArtifact>,
+    standing: Vec<(String, String)>,
     pub source_artifacts: Vec<ArtifactRef>,
     pub remaining_payloads: Vec<ArtifactBindingPayload>,
     pub fingerprint_bytes: Vec<u8>,
@@ -47,6 +48,16 @@ impl ResolvedInstructionContext {
         }
         Ok(text)
     }
+
+    pub fn render_standing(&self) -> Option<String> {
+        (!self.standing.is_empty()).then(|| {
+            self.standing
+                .iter()
+                .map(|(id, text)| format!("{id}:\n{}", text.trim()))
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -57,6 +68,8 @@ struct InstructionArtifact {
     sources: Vec<ArtifactRef>,
     #[serde(default)]
     description: Option<String>,
+    #[serde(default)]
+    standing: bool,
 }
 
 pub fn resolve_instruction_context(
@@ -91,11 +104,14 @@ pub fn resolve_instruction_context(
                     serde_json::from_value(value).map_err(|error| {
                         format!("instruction artifact '{id}' is malformed: {error}")
                     })?;
-                if instruction
+                if instruction.standing && !instruction.sources.is_empty() {
+                    return Err(format!("standing artifact '{id}' carries its own text and no sources"));
+                }
+                if !instruction.standing && (instruction
                     .text
                     .as_ref()
                     .is_some_and(|text| text.trim().is_empty())
-                    || (instruction.text.is_none() && instruction.sources.is_empty())
+                    || (instruction.text.is_none() && instruction.sources.is_empty()))
                 {
                     return Err(format!(
                         "instruction artifact '{id}' needs nonempty text or explicit sources"
@@ -130,6 +146,13 @@ pub fn resolve_instruction_context(
     for id in order {
         let instruction = &instructions[id];
         validate_instruction_binding(metadata, &admitted, bound[id])?;
+        if instruction.standing {
+            consumed.insert(id.to_string());
+            if let Some(text) = instruction.text.as_ref().filter(|text| !text.trim().is_empty()) {
+                result.standing.push((id.to_string(), text.clone()));
+            }
+            continue;
+        }
         retain_source(&mut result, &mut consumed, bound[id])?;
         let mut sections = Vec::new();
         if let Some(text) = &instruction.text {

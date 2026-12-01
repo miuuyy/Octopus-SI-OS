@@ -535,6 +535,7 @@ impl CodexAppServerInterfaceDriver {
                     static_fingerprint: &model_context.static_context_fingerprint,
                     conversation: model_context.conversation_block.as_deref(), obligations: model_context.obligations_grant_block.as_deref(),
                     checkpoint_bindings: model_context.checkpoint_bindings_block.as_deref(),
+                    standing: instructions.render_standing(),
                     session_available: assembled_context.session_context_available,
                     reasoning_effort: model_context.reasoning_effort.clone(), reasoning_summary: model_context.reasoning_summary.clone(),
                     recovered_dispatches: &recovered_turn_start_dispatches,
@@ -867,6 +868,7 @@ impl CodexAppServerInterfaceDriver {
             request_id: self.mint_request_id(),
             params: TurnStartParams {
                 tool_output: tool_output.map(Box::new),
+                additional_context: standing_turn_context(instructions.render_standing()),
                 ..fresh_turn_start_params(
                     thread_id.clone(),
                     turn_input,

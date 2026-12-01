@@ -298,6 +298,13 @@ pub(crate) fn native_turn_context(
     .collect()
 }
 
+pub(crate) fn standing_turn_context(standing: Option<String>) -> Option<HashMap<String, AdditionalContextEntry>> {
+    standing.map(|value| HashMap::from([(
+        "octopus_standing_context".to_string(),
+        AdditionalContextEntry { value, kind: AdditionalContextKind::Application },
+    )]))
+}
+
 pub(crate) fn encode_tool_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for ch in name.chars() {

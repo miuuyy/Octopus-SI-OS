@@ -93,3 +93,33 @@ fn explicit_instruction_sources_preserve_order_deduplicate_and_refuse_leaks() {
         assert!(resolve_instruction_context(&admitted, &all).is_err());
     }
 }
+
+#[test]
+fn a_standing_artifact_is_rendered_by_itself_and_never_enters_the_instruction_fingerprint() {
+    let role = payload("role", br#"{"label":"context.reference","text":"Act."}"#);
+    let resolve = |text: &str| {
+        let note = payload(
+            "note",
+            &serde_json::to_vec(&json!({"label":"context.reference","standing":true,"text":text})).unwrap(),
+        );
+        let payloads = vec![role.clone(), note];
+        let mut metadata = InvocationMetadata::new(GrantProjection::default());
+        metadata.grant.role_artifacts = vec!["role".into()];
+        metadata.artifact_binding_refs = payloads.iter().map(|p| p.artifact.clone()).collect();
+        for p in &payloads {
+            metadata
+                .grant
+                .artifact_access
+                .insert(p.artifact.id.as_str().into(), Default::default());
+        }
+        resolve_instruction_context(&metadata, &payloads).unwrap()
+    };
+    let (first, second, empty) = (resolve("Why I began."), resolve("What I want now."), resolve(""));
+    assert_eq!(first.render_standing().unwrap(), "note:\nWhy I began.");
+    assert_eq!(second.render_standing().unwrap(), "note:\nWhat I want now.");
+    assert!(empty.render_standing().is_none());
+    assert_eq!(first.render(&["role".into()]).unwrap(), ["Act."]);
+    assert_eq!(first.fingerprint_bytes, second.fingerprint_bytes);
+    assert_eq!(first.source_artifacts, second.source_artifacts);
+    assert!(first.remaining_payloads.is_empty());
+}

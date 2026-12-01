@@ -183,6 +183,7 @@ pub(super) struct CurrentNativeContext<'a> {
     pub conversation: Option<&'a str>,
     pub obligations: Option<&'a str>,
     pub checkpoint_bindings: Option<&'a str>,
+    pub standing: Option<String>,
     pub session_available: bool,
     pub reasoning_effort: Option<ReasoningEffort>,
     pub reasoning_summary: ReasoningSummary,
@@ -1372,15 +1373,18 @@ impl CodexAppServerInterfaceDriver {
             retained.is_some()).await?;
         let request = ClientRequest::TurnStart {
             request_id: self.mint_request_id(),
-            params: fresh_turn_start_params(
-                thread_id.clone(),
-                Vec::new(),
-                current.model.into(),
-                current.reasoning_effort,
-                self.bound_service_tier()?,
-                current.reasoning_summary,
-                "provider_context_refresh",
-            ),
+            params: TurnStartParams {
+                additional_context: standing_turn_context(current.standing),
+                ..fresh_turn_start_params(
+                    thread_id.clone(),
+                    Vec::new(),
+                    current.model.into(),
+                    current.reasoning_effort,
+                    self.bound_service_tier()?,
+                    current.reasoning_summary,
+                    "provider_context_refresh",
+                )
+            },
         };
         context
             .sink

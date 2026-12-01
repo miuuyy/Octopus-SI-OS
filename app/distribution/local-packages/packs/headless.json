@@ -114,9 +114,6 @@
       },
       "context_artifact_bindings": [
         {
-          "id": "artifact-identity"
-        },
-        {
           "id": "artifact-worker-role-template"
         },
         {
@@ -147,9 +144,6 @@
     "task": {
       "worker_interface_id": "system_worker_operator_task",
       "context_artifact_bindings": [
-        {
-          "id": "artifact-identity"
-        },
         {
           "id": "artifact-worker-role-template"
         },
