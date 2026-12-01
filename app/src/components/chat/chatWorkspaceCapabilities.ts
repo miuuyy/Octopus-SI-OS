@@ -125,7 +125,9 @@ export function resolveNewTaskDefaults(
     providerModel: modelOverride || (sameProvider ? home.providerModel : ""),
     reasoningEffort: reasoningOverride
       || (sameProvider ? home.reasoningEffort : ""),
-    serviceTier: settings.serviceTier || (sameProvider ? home.serviceTier : "") || "",
+    serviceTier: settings.serviceTier
+      || (sameProvider && (!modelOverride || modelOverride === home.providerModel) ? home.serviceTier : "")
+      || "",
   };
 }
 

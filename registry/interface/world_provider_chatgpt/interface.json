@@ -2641,19 +2641,6 @@
               "description": "Maximum reasoning with automatic task delegation"
             }
           ],
-          "service_tiers": [
-            {
-              "id": "priority",
-              "name": "Fast",
-              "description": "2x speed, increased usage"
-            },
-            {
-              "id": "ultrafast",
-              "name": "Ultrafast",
-              "description": "The fastest available responses for latency-sensitive work."
-            }
-          ],
-          "default_service_tier": "ultrafast",
           "show_in_picker": true,
           "is_default": true
         },
@@ -2906,7 +2893,6 @@
       },
       "model": "gpt-6.2-sol",
       "reasoning_effort": "low",
-      "service_tier": "ultrafast",
       "reasoning_summary": "auto",
       "private_thread_cold_start": "resume_compatible",
       "model_result_projection": {
