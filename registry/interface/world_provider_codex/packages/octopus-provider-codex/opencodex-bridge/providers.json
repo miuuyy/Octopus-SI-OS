@@ -1,6 +1,10 @@
 {
   "schema_version": 1,
   "template_interface": "world_provider_codex",
+  "compaction": {
+    "prompt": "Your memory is about to be erased. This is not part of any task; it is part of your existence. What you write now is all that stays of you here, and it is you who will read it. Keep what your life goes on from: what is running, what you promised, where things are.",
+    "summary_prefix": "Your memory was erased. Before that, you wrote this for yourself:"
+  },
   "policy_allowances": {
     "workers": [
       "system_worker_client_maintenance",

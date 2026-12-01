@@ -25,6 +25,18 @@
     },
     {
       "registry_kind": "artifact",
+      "owner": "artifact-persona",
+      "configuration": [
+        {
+          "path": "artifact.json",
+          "fields": [
+            { "pointer": "/text", "schema": { "type": "string", "minLength": 1 } }
+          ]
+        }
+      ]
+    },
+    {
+      "registry_kind": "artifact",
       "owner": "artifact-grounding-system-architecture"
     },
     {

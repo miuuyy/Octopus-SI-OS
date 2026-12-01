@@ -271,10 +271,14 @@ A concept-named runtime primitive is not.
 
 ## Persona is the same shape
 
-Persona is an artifact bound to a run, and it can differ per run. The Home run
-holds a binding to a persona artifact. It starts essentially empty and it is
-mutable: changing it means running a worker in the right environment, under
-policy, that edits the artifact like any other.
+Persona is an artifact bound to a run, and it can differ per run. It starts
+essentially empty and it is mutable: changing it means running a worker in the
+right environment, under policy, that edits the artifact like any other.
+
+The shipped one is `artifact-persona`: the system's own understanding of who it
+is. Home and every Task bind it as a role artifact, so its text is read at each
+arrival. Its text is package configuration, so a run that can reach its file
+edits it and a package update keeps the edit.
 
 ## The two-layer rule
 

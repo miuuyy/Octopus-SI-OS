@@ -117,6 +117,9 @@
           "id": "artifact-worker-role-template"
         },
         {
+          "id": "artifact-persona"
+        },
+        {
           "id": "artifact-grounding-system-architecture"
         },
         {
@@ -146,6 +149,9 @@
       "context_artifact_bindings": [
         {
           "id": "artifact-worker-role-template"
+        },
+        {
+          "id": "artifact-persona"
         },
         {
           "id": "artifact-grounding-system-architecture"

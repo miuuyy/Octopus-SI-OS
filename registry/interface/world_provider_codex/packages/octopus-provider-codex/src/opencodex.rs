@@ -69,6 +69,8 @@ pub(crate) struct OpenCodexProviderOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stateless_responses: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_service_tier: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream_http_version: Option<OpenCodexHttpVersion>,
@@ -361,6 +363,9 @@ pub(crate) fn descriptor_config(
                 "opencodex options.responses_path must be an absolute resource path".to_string(),
             );
         }
+    }
+    if parsed.options.summary_prefix.as_ref().is_some_and(|text| text.is_empty() || text.trim() != text) {
+        return Err("opencodex options.summary_prefix must be non-empty trimmed text".into());
     }
     if let Some(settings) = &parsed.options.google_safety_settings {
         if parsed.adapter != "google" {

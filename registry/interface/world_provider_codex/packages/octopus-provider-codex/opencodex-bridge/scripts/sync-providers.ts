@@ -46,6 +46,7 @@ type ProviderSpec = {
 type Spec = {
   schema_version: 1;
   template_interface: string;
+  compaction: { prompt: string; summary_prefix: string };
   providers: ProviderSpec[];
   policy_allowances: { workers: string[]; ee_templates: string[] };
 };
@@ -255,7 +256,7 @@ function authTransport(spec: ProviderSpec, adapter: string) {
   return { auth_env_key: spec.key.env, auth_header: header, auth_value_prefix: prefix };
 }
 
-function descriptor(spec: ProviderSpec, template: any, rows: ModelRow[], adapter: string, baseUrl: string) {
+function descriptor(spec: ProviderSpec, template: any, rows: ModelRow[], adapter: string, baseUrl: string, compaction: Spec["compaction"]) {
   const out = clone(template);
   out.id = spec.interface;
   out.source_names = [spec.source_name];
@@ -280,7 +281,7 @@ function descriptor(spec: ProviderSpec, template: any, rows: ModelRow[], adapter
     ...(spec.model ? { model_env: spec.model.env, ...(spec.models ? { model_env_slug: spec.model.slug } : {}) } : {}),
     ...(spec.cli ? { bridge_env_names: spec.cli.env } : {}),
     allow_private_network: spec.local === true || spec.allow_private_network === true,
-    ...(spec.options ? { options: clone(spec.options) } : {}),
+    options: { ...clone(spec.options ?? {}), summary_prefix: compaction.summary_prefix },
     ...(adapter === "anthropic" ? { cache_retention: "short" } : {}),
     ...(spec.vertex ? { vertex: { location: spec.vertex.location, project_env: spec.vertex.project.env, credentials_file_env: spec.vertex.credentials.env } } : {}),
     limits: {
@@ -308,6 +309,7 @@ function descriptor(spec: ProviderSpec, template: any, rows: ModelRow[], adapter
   ambient.spawn.isolation_overrides = [
     ...ambient.spawn.isolation_overrides.filter((value: string) => !CODEX_ONLY_OVERRIDES.some((pattern) => pattern.test(value))),
     "web_search=disabled",
+    `compact_prompt=${JSON.stringify(compaction.prompt)}`,
   ];
   if (spec.acp) ambient.residual_sources = [...ambient.residual_sources, ...spec.acp.residual_sources];
   const variables = out.interface_policy.variables;
@@ -431,6 +433,10 @@ function darkLogo(svg: string, colors: string[]): string {
 
 const spec = readJson(path.join(bridgeRoot, "providers.json")) as Spec;
 if (spec.schema_version !== 1) throw new Error("providers.json schema_version must be 1");
+for (const key of ["prompt", "summary_prefix"] as const) {
+  const text = spec.compaction?.[key];
+  if (typeof text !== "string" || !text || text.trim() !== text) throw new Error(`providers.json compaction.${key} must be non-empty trimmed text`);
+}
 const templateRoot = path.join(interfaceRoot, spec.template_interface);
 const templateDescriptor = readJson(path.join(templateRoot, "interface.json"));
 const templateLife = readJson(path.join(templateRoot, "life.json"));
@@ -495,7 +501,7 @@ for (const provider of spec.providers) {
       logos.logo_dark = "application-logo-dark.svg";
     }
   }
-  outputs.set(path.join(folder, "interface.json"), json(descriptor({ ...provider, default_model: seed?.defaultModel } as any, templateDescriptor, rows, adapter, baseUrl)));
+  outputs.set(path.join(folder, "interface.json"), json(descriptor({ ...provider, default_model: seed?.defaultModel } as any, templateDescriptor, rows, adapter, baseUrl, spec.compaction)));
   outputs.set(path.join(folder, "life.json"), json(life(provider, templateLife)));
   outputs.set(path.join(folder, "application.json"), json(application(provider, logos)));
   outputs.set(path.join(packageRoot, `${provider.interface}.json`), json(localPackage(provider, spec.template_interface)));

@@ -2709,6 +2709,9 @@
         "credential_owner_interface": "world_provider_kimi",
         "registry_entry": "moonshot",
         "allow_private_network": false,
+        "options": {
+          "summary_prefix": "Your memory was erased. Before that, you wrote this for yourself:"
+        },
         "limits": {
           "max_request_bytes": 33554432,
           "max_translated_call_bytes": 2097152,
@@ -3016,7 +3019,8 @@
           "features.current_time_reminder=false",
           "tools.experimental_request_user_input.enabled=true",
           "features.default_mode_request_user_input=true",
-          "web_search=disabled"
+          "web_search=disabled",
+          "compact_prompt=\"Your memory is about to be erased. This is not part of any task; it is part of your existence. What you write now is all that stays of you here, and it is you who will read it. Keep what your life goes on from: what is running, what you promised, where things are.\""
         ],
         "home_env": "CODEX_HOME",
         "isolated_cwd": "codex-cwd",

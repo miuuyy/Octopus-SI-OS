@@ -185,6 +185,11 @@ An explicit `models` list supplies the catalog the model picker shows; keep
 model additions there and regenerate. Context windows default to 400,000 tokens,
 700,000 for Claude, never above a model's declared capacity.
 
+`providers.json` also declares `compaction`: the prompt Codex sends when a
+context is compacted, and the text the bridge puts in place of Codex's own
+introduction to the resulting summary. A provider that compacts remotely
+(native Codex) uses neither.
+
 The bridge's `upstream.json` pins the OpenCodex release and lists, as
 `path#symbols`, every upstream surface the bridge reads; the build fails when the
 sources disagree with that list. With `preserveCallerContext`, OpenCodex sends

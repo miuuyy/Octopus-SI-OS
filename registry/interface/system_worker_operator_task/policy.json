@@ -188,6 +188,7 @@
   },
   "role_artifacts": [
     "artifact-worker-role-template",
+    "artifact-persona",
     "artifact-grounding-system-architecture",
     "artifact-worker-role-operator-task",
     "artifact-home-task-authoring",

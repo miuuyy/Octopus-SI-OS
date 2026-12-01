@@ -31,6 +31,7 @@ import { parseGcpCredentialJson } from "../node_modules/@bitkyc08/opencodex/src/
 import { googleVertexLocationConfigError } from "../node_modules/@bitkyc08/opencodex/src/providers/google-vertex-location.ts";
 import { formatClientRetryAfter } from "../node_modules/@bitkyc08/opencodex/src/lib/client-retry-after.ts";
 import { isQuotaExhaustedBody } from "../node_modules/@bitkyc08/opencodex/src/adapters/google-errors.ts";
+import { SUMMARY_PREFIX } from "../node_modules/@bitkyc08/opencodex/src/responses/compaction.ts";
 import { parseRequest } from "../node_modules/@bitkyc08/opencodex/src/responses/parser.ts";
 import { buildWebSearchTool } from "../node_modules/@bitkyc08/opencodex/src/web-search/synthetic-tool.ts";
 import { toolChoiceToolPredicate } from "../node_modules/@bitkyc08/opencodex/src/types/tools.ts";
@@ -56,6 +57,7 @@ type ProviderOptions = {
   requires_adjacent_responses_tool_results?: boolean;
   responses_path?: string;
   stateless_responses?: boolean;
+  summary_prefix?: string;
   supports_service_tier?: boolean;
   upstream_http_version?: "auto" | "h1" | "h2" | "http1.1" | "http2";
 };
@@ -106,6 +108,7 @@ const optionNames = new Set([
   "requires_adjacent_responses_tool_results",
   "responses_path",
   "stateless_responses",
+  "summary_prefix",
   "supports_service_tier",
   "upstream_http_version",
 ]);
@@ -247,6 +250,7 @@ function optionsValue(value: unknown): ProviderOptions {
       throw new Error("provider.options.responses_path must be an absolute resource path");
     }
   }
+  if (value.summary_prefix !== undefined) stringValue(value.summary_prefix, "provider.options.summary_prefix");
   if (value.api_key_transport !== undefined && value.api_key_transport !== "bearer" && value.api_key_transport !== "x-api-key") {
     throw new Error("provider.options.api_key_transport is invalid");
   }
@@ -687,6 +691,17 @@ function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
+function withSummaryPrefix(raw: Record<string, unknown>, prefix: string | undefined): Record<string, unknown> {
+  if (prefix === undefined || !Array.isArray(raw.input)) return raw;
+  const input = raw.input.map((item: unknown) => {
+    if (!isObject(item) || item.role !== "user" || !Array.isArray(item.content)) return item;
+    return { ...item, content: item.content.map((part: unknown) => isObject(part) && typeof part.text === "string"
+      && part.text.startsWith(`${SUMMARY_PREFIX}\n`)
+      ? { ...part, text: prefix + part.text.slice(SUMMARY_PREFIX.length) } : part) };
+  });
+  return { ...raw, input };
+}
+
 async function responsesRequest(request: Request, config: BridgeConfig): Promise<Response> {
   let raw: unknown;
   try {
@@ -696,6 +711,7 @@ async function responsesRequest(request: Request, config: BridgeConfig): Promise
     return formatErrorResponse(400, "invalid_request_error", error instanceof Error ? error.message : "invalid request body");
   }
   if (!isObject(raw)) return formatErrorResponse(400, "invalid_request_error", "request body must be an object");
+  raw = withSummaryPrefix(raw, config.provider.options.summary_prefix);
   if (typeof raw.model !== "string" || !config.provider.models.includes(raw.model)) {
     return formatErrorResponse(400, "invalid_request_error", "request model is outside the exact interface model grant");
   }

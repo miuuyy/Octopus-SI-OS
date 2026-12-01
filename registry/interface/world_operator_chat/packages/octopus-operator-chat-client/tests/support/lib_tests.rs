@@ -1408,7 +1408,7 @@
         }
         assert!(!driver["required_packages"].as_array().unwrap().contains(&serde_json::json!("world_operator_chat")));
         let source_policy = read("registry/interface/system_worker_operator_home/policy.json");
-        assert_eq!(source_policy["role_artifacts"], serde_json::json!(["artifact-worker-role-template", "artifact-grounding-system-architecture", "artifact-worker-role-operator-home", "artifact-home-task-authoring", "artifact-trigger-authoring", "artifact-spawn-literacy", "artifact-home-widget-authoring", "artifact-context-collection-guide", "artifact-memory-guide"]));
+        assert_eq!(source_policy["role_artifacts"], serde_json::json!(["artifact-worker-role-template", "artifact-persona", "artifact-grounding-system-architecture", "artifact-worker-role-operator-home", "artifact-home-task-authoring", "artifact-trigger-authoring", "artifact-spawn-literacy", "artifact-home-widget-authoring", "artifact-context-collection-guide", "artifact-memory-guide"]));
         let overlay = tempfile::tempdir().unwrap();
         copy_planner_descriptors(registry_root, overlay.path());
         let registry_root = overlay.path();

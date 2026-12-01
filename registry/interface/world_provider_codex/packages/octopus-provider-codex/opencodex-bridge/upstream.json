@@ -35,6 +35,7 @@
     "src/lib/gcp-adc.ts#parseGcpCredentialJson",
     "src/providers/google-vertex-location.ts#googleVertexLocationConfigError",
     "src/adapters/google-errors.ts#isQuotaExhaustedBody",
+    "src/responses/compaction.ts#SUMMARY_PREFIX",
     "src/responses/parser.ts#parseRequest",
     "src/web-search/synthetic-tool.ts#buildWebSearchTool",
     "src/lib/json-byte-size.ts#jsonUtf8Bytes",

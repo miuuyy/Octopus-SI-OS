@@ -1,3 +1,4 @@
+import { SUMMARY_PREFIX } from "../node_modules/@bitkyc08/opencodex/src/responses/compaction.ts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -108,14 +109,17 @@ test("the OpenCodex chat adapter preserves the exact model and completes a strea
     },
   });
   servers.push(upstream);
-  const bridge = await spawnBridge(config(`http://127.0.0.1:${upstream.port}/v1`));
+  const bridge = await spawnBridge(config(`http://127.0.0.1:${upstream.port}/v1`, { options: { summary_prefix: "You wrote this:" } }));
   const response = await fetch(`${bridge.origin}/v1/responses`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       model: "test-model",
       stream: true,
-      input: [{ role: "user", content: [{ type: "input_text", text: "hi" }] }],
+      input: [
+        { role: "user", content: [{ type: "input_text", text: `${SUMMARY_PREFIX}\nkept state` }] },
+        { role: "user", content: [{ type: "input_text", text: "hi" }] },
+      ],
       tools: [{ type: "function", name: "exact_tool", description: "Exact", parameters: { type: "object", properties: {} } }],
     }),
   });
@@ -125,6 +129,8 @@ test("the OpenCodex chat adapter preserves the exact model and completes a strea
   expect(text).toContain("hello");
   expect(text).toContain("response.completed");
   expect(requests).toBe(1);
+  expect(JSON.stringify(observed?.body)).toContain("You wrote this:\\nkept state");
+  expect(JSON.stringify(observed?.body)).not.toContain("Another language model");
   expect(observed).toEqual({
     path: "/v1/chat/completions",
     authorization: "Bearer test-secret",
