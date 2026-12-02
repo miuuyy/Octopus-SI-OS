@@ -265,20 +265,11 @@ export function TurnActivity({ activityWindow = "all", activities, finalStartedA
   const elapsed = working
     ? Math.max(0, Date.now() - workStartedAtMs)
     : Math.max(0, completedAtMs - workStartedAtMs);
-  const activityContent = (contentUnits: ActivityUnit[]) => (
-    <ActivityUnits
-      activeGroupId={activeGroupId}
-      renderActivity={renderActivity}
-      showThinkingFallback={showThinkingFallback}
-      thinkingFallbackMessage={thinkingFallbackMessage}
-      toolPresentations={toolPresentations}
-      units={contentUnits}
-    />
-  );
-  const settledSegments = statusBoundaryVisible && finalStarted && !failed && !stopped ? turnHistorySegments(units) : [];
-  const collapsibleHistory = settledSegments.some((segment) => !segment.kept);
-  const segments = collapsibleHistory ? settledSegments : [{ id: "activity-content", kept: false, units }];
-  const contentsExpanded = !collapsibleHistory || historyFullyExpanded;
+  const segments = statusBoundaryVisible && hasWork
+    ? turnHistorySegments(units)
+    : [{ id: "activity-content", kept: false, units }];
+  const collapsibleHistory = showWorkedForBoundary && hasWork && finalStarted && !failed && !stopped
+    && segments.some((segment) => !segment.kept);
   return (
     <section
       ref={sectionRef}
@@ -303,29 +294,38 @@ export function TurnActivity({ activityWindow = "all", activities, finalStartedA
           status={working ? "working" : stopped ? stoppedByOperator ? "stopped" : "interrupted" : "worked"}
         />
       ) : null}
-      {segments.map((segment) => segment.kept ? (
-        <div className="octopus-turn-kept" key={segment.id}>
-          <ActivityGap />
-          {activityContent(segment.units)}
-        </div>
-      ) : !collapsibleHistory || historyDisclosureState !== "collapsed" ? (
-        <motion.div
-          key={segment.id}
-          animate={contentsExpanded ? { height: "auto", opacity: 1 } : { height: 0, opacity: 0 }}
-          aria-hidden={!contentsExpanded}
-          className="octopus-turn-history"
-          initial={false}
-          inert={!contentsExpanded || undefined}
-          onAnimationComplete={() => {
-            setHistoryDisclosureState((current) => current === "closing" ? "collapsed" : current);
-          }}
-          style={{ overflow: collapsibleHistory ? "hidden" : "visible", pointerEvents: contentsExpanded ? "auto" : "none" }}
-          transition={{ duration: reducedMotion ? 0 : 0.3, ease: [0.19, 1, 0.22, 1] }}
-        >
-          {showWorkedForBoundary && (hasWork || showThinkingFallback) ? <ActivityGap /> : null}
-          <ShimmerActivityScope active={working}>{activityContent(segment.units)}</ShimmerActivityScope>
-        </motion.div>
-      ) : null)}
+      {segments.map((segment, index) => {
+        const inHistory = collapsibleHistory && !segment.kept;
+        if (inHistory && historyDisclosureState === "collapsed") return null;
+        const expanded = !inHistory || historyFullyExpanded;
+        return (
+          <motion.div
+            key={segment.id}
+            animate={expanded ? { height: "auto", opacity: 1 } : { height: 0, opacity: 0 }}
+            aria-hidden={!expanded}
+            className={collapsibleHistory && segment.kept ? "octopus-turn-kept" : "octopus-turn-history"}
+            initial={false}
+            inert={!expanded || undefined}
+            onAnimationComplete={inHistory ? () => {
+              setHistoryDisclosureState((current) => current === "closing" ? "collapsed" : current);
+            } : undefined}
+            style={{ overflow: inHistory ? "hidden" : "visible", pointerEvents: expanded ? "auto" : "none" }}
+            transition={{ duration: reducedMotion ? 0 : 0.3, ease: [0.19, 1, 0.22, 1] }}
+          >
+            {(showWorkedForBoundary || index > 0) && (hasWork || showThinkingFallback) ? <ActivityGap /> : null}
+            <ShimmerActivityScope active={working}>
+              <ActivityUnits
+                activeGroupId={activeGroupId}
+                renderActivity={renderActivity}
+                showThinkingFallback={showThinkingFallback && index === segments.length - 1}
+                thinkingFallbackMessage={thinkingFallbackMessage}
+                toolPresentations={toolPresentations}
+                units={segment.units}
+              />
+            </ShimmerActivityScope>
+          </motion.div>
+        );
+      })}
       {failed && terminalTraceError ? (
         <>
           {units.length > 0 ? <ActivityGap /> : null}
@@ -1048,25 +1048,28 @@ function buildActivityUnits(
 }
 
 function turnHistorySegments(units: ActivityUnit[]): HistorySegment[] {
-  const kept = new Set<string>();
-  let reply = "";
+  const segments: HistorySegment[] = [];
+  let work: HistorySegment | undefined;
+  let reply: HistorySegment | undefined;
   for (const unit of units) {
     const message = unit.kind === "standalone" ? unit.entry.messages.at(-1) : undefined;
-    if (message?.role === "user") {
-      kept.add(unit.id);
-      reply = "";
-    } else if (unit.kind === "standalone" && unit.entry.family === "commentary") {
-      if (text(record(message?.eventData).delivery) === "async") kept.add(unit.id);
-      else if (!reply) kept.add(reply = unit.id);
+    const user = message?.role === "user";
+    const commentary = unit.kind === "standalone" && unit.entry.family === "commentary";
+    const asyncReply = commentary && text(record(message?.eventData).delivery) === "async";
+    if (user || asyncReply || (commentary && !reply)) {
+      const segment = { id: unit.id, kept: true, units: [unit] };
+      segments.push(segment);
+      work = undefined;
+      if (user) reply = undefined;
+      else if (!asyncReply) reply = segment;
+    } else if (work) {
+      work.units.push(unit);
+    } else {
+      work = { id: unit.id, kept: false, units: [unit] };
+      segments.push(work);
     }
   }
-  kept.delete(reply);
-  const segments: HistorySegment[] = [];
-  for (const unit of units) {
-    const last = segments.at(-1);
-    if (last && last.kept === kept.has(unit.id)) last.units.push(unit);
-    else segments.push({ id: `history:${unit.id}`, kept: kept.has(unit.id), units: [unit] });
-  }
+  if (reply) reply.kept = false;
   return segments;
 }
 

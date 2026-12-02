@@ -322,15 +322,27 @@ test("opening and closing work details holds the selected header through resize 
 });
 
 test("work details opened by the reader stay mounted and open when the answer arrives", async () => {
-  const messages = [user("read-work", "Inspect"), tool("read-tool", "completed")];
+  const messages = [user("read-work", "Inspect"), tool("read-tool", "completed"),
+    event("read-note", "commentary", "Checking the second file"), tool("read-second", "completed")];
   await show({ messages, responseStreaming: true, conversationId: "read-working" });
-  const toggle = query(".octopus-agent-activity-toggle");
-  toggle.click();
+  const groupToggles = () => [...container.querySelectorAll(".octopus-turn-activity-content > .octopus-agent-activity > .octopus-agent-activity-header > button")];
+  const toggles = groupToggles();
+  assert.equal(toggles.length, 2);
+  for (const toggle of toggles) toggle.click();
   await settle();
-  assert.equal(toggle.getAttribute("aria-expanded"), "true");
-  await show({ messages: [...messages, answer("read-answer", "Done")], conversationId: "read-working" });
-  assert.equal(query(".octopus-agent-activity-toggle"), toggle, "the result transition must retain the activity being read");
-  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  const steer = { ...user("read-steer", "Check the notes too"), eventKind: "steering" };
+  const assertStillOpen = () => {
+    const current = groupToggles();
+    assert.equal(current.length, toggles.length);
+    for (const [index, toggle] of toggles.entries()) {
+      assert.ok(current[index] === toggle, "the activity being read must stay mounted");
+      assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    }
+  };
+  await show({ messages: [...messages, steer], responseStreaming: true, conversationId: "read-working" });
+  assertStillOpen();
+  await show({ messages: [...messages, steer, answer("read-answer", "Done")], conversationId: "read-working" });
+  assertStillOpen();
   assert.equal(query(".octopus-worked-for-toggle").getAttribute("aria-expanded"), "true");
 });
 
