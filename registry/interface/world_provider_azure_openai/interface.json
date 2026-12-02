@@ -2643,7 +2643,6 @@
           "features.unified_exec=false",
           "features.shell_snapshot=false",
           "features.hooks=false",
-          "features.multi_agent=false",
           "features.multi_agent_v2=false",
           "agents.enabled=false",
           "features.apps=false",

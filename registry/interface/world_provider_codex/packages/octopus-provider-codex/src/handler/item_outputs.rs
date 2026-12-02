@@ -351,27 +351,18 @@ pub(crate) fn completed_turn_final_message(
             turn.id,
         )));
     }
-    let mut final_message = None;
-    for (id, text) in turn.items.iter().filter_map(ThreadItem::final_answer) {
-        if final_message.replace((id, text)).is_some() {
-            return Err(InterfaceDriverError::FailedClosed(format!(
-                "Codex completed turn '{}' has multiple explicit final-answer items",
-                turn.id,
-            )));
-        }
-        if id.trim().is_empty() {
-            return Err(InterfaceDriverError::FailedClosed(format!(
-                "Codex completed turn '{}' has a final-answer item without identity",
-                turn.id,
-            )));
-        }
-    }
-    final_message.ok_or_else(|| {
+    let (id, text) = turn.items.iter().rev().find_map(ThreadItem::final_answer).ok_or_else(|| {
         InterfaceDriverError::FailedClosed(format!(
             "Codex completed turn '{}' has no explicit final-answer item",
             turn.id,
         ))
-    })
+    })?;
+    if id.trim().is_empty() {
+        return Err(InterfaceDriverError::FailedClosed(format!(
+            "Codex completed turn '{}' has a final-answer item without identity", turn.id,
+        )));
+    }
+    Ok((id, text))
 }
 
 pub(crate) fn completed_turn_reply<'a>(

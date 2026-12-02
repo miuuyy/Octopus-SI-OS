@@ -259,12 +259,8 @@ impl CodexAppServerInterfaceDriver {
                     InputRecordedSource::ItemCompleted,
                     Some(completed_at_ms),
                 )?;
-                if let Some((id, text)) = item.final_answer()
-                    && completed_final_answer.replace((id.to_owned(), text.to_owned())).is_some()
-                {
-                    return Err(InterfaceDriverError::FailedClosed(format!(
-                        "Codex turn '{turn_id}' completed more than one final-answer item",
-                    )));
+                if let Some((id, text)) = item.final_answer() {
+                    *completed_final_answer = Some((id.to_owned(), text.to_owned()));
                 }
                 if matches!(item, ThreadItem::ContextCompaction { .. })
                     && let Some(delivered) = self.attachments.lock().expect("attachments lock").get_mut(scope)

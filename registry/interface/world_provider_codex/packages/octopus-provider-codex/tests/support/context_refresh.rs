@@ -832,6 +832,19 @@ fn native_history_permits_reused_cell_id_across_completed_or_earlier_turns_and_r
     interrupted.push(serde_json::json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"outer-exec","output":"Script running with cell ID 1\nWall time 1.0 seconds\nOutput:\n"}}));
     interrupted.push(serde_json::json!({"type":"response_item","payload":{"type":"function_call","call_id":"outer-wait","name":"wait","arguments":"{\"cell_id\":\"1\",\"max_tokens\":12000,\"yield_time_ms\":20000}"}}));
 
+    let mut after_abort = interrupted.clone();
+    let wait_index = after_abort.len() - 1;
+    after_abort.splice(wait_index..wait_index, [
+        serde_json::json!({"type":"response_item","payload":{"type":"function_call","call_id":"cancelled-wait","name":"wait","arguments":"{\"cell_id\":\"1\"}"}}),
+        serde_json::json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"cancelled-wait","output":"aborted by user after 8.3s"}}),
+    ]);
+    write_rows(&after_abort);
+    let proof = context_refresh::prove_native_history_retirement(&path, &settled, &session, &labels).unwrap().unwrap();
+    assert_eq!(serde_json::to_value(proof).unwrap()["calls"][0]["interrupted_cell_wait"]["exec"]["call_id"], "outer-exec");
+    after_abort[wait_index + 1]["payload"]["output"] = serde_json::json!("aborted by user after 8.3s\nextra output");
+    write_rows(&after_abort);
+    assert!(context_refresh::prove_native_history_retirement(&path, &settled, &session, &labels).is_err());
+
     let mut after_completed = interrupted.clone();
     after_completed.splice(1..1, [
         serde_json::json!({"type":"turn_context","payload":{"turn_id":"turn-earlier"}}),

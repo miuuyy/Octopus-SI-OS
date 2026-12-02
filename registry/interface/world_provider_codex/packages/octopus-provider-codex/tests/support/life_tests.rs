@@ -384,7 +384,8 @@
 
     #[tokio::test]
     async fn codex_answer_moderation_precedes_native_text_publication_and_replay() {
-        use crate::handler::{DrainStep, NativeTerminalEvidence, TurnContext, TurnDrain, TurnSink, require_recoverable_answer, take_native_terminal_events};
+        use crate::answer_display::require_recoverable_answer;
+        use crate::handler::{DrainStep, NativeTerminalEvidence, TurnContext, TurnDrain, TurnSink, take_native_terminal_events};
         use octopus_appserver_proto::{JSONRPCNotification, ServerNotification};
 
         let root = tempfile::tempdir().unwrap();
@@ -449,7 +450,7 @@
         assert_eq!((&sent["text"], &sent["delivery"]), (&json!("still working"), &json!("async")));
         assert!(outputs.try_recv().is_err(), "the final answer is still held");
         let updated = json!({"id":"turn-a", "items":[update], "itemsView":"full", "status":"completed"});
-        assert!(require_recoverable_answer(&serde_json::from_value(updated).unwrap()).is_ok());
+        assert!(require_recoverable_answer(&serde_json::from_value(updated).unwrap(), None).is_ok());
         let refusal = driver.drain_notification(context, "thread-a", "turn-a", false, &mut drain, decision(hide.clone())).await;
         assert!(matches!(refusal, Err(error) if error.to_string().contains("marked the answer as hidden")));
         assert!(outputs.try_recv().is_err());
@@ -477,7 +478,7 @@
         let mut client = driver.client.lock().await;
         client.restore_ready_events(vec![delta.clone(), item_done.clone(), decision(hide.clone())].into_iter().map(crate::AppServerEvent::ServerNotification).collect());
         let recovery = NativeTerminalEvidence { thread_id: "thread-a".into(), turn: done.clone() };
-        assert!(matches!(require_recoverable_answer(&recovery.exact_turn("thread-a", Some("turn-a")).unwrap()),
+        assert!(matches!(require_recoverable_answer(&recovery.exact_turn("thread-a", Some("turn-a")).unwrap(), None),
             Err(error) if error.to_string().contains("lost the display decision")));
         assert!(matches!(take_native_terminal_events(&mut client, &recovery, "thread-a", "turn-a"),
             Err(error) if error.to_string().contains("marked the answer as hidden")));
@@ -492,14 +493,16 @@
 
         let mut drain = TurnDrain::default();
         let tokens = json!({"totalTokens":3,"inputTokens":1,"cachedInputTokens":0,"outputTokens":2,"reasoningOutputTokens":0});
-        for notification in [item_done.clone(), decision(show.clone()), event("thread/tokenUsage/updated", json!({
+        let earlier = json!({"type":"agentMessage","id":"earlier","text":"Before the follow-up","phase":"final_answer"});
+        let earlier_done = event("item/completed", json!({"threadId":"thread-a","turnId":"turn-a","item":earlier,"completedAtMs":9}));
+        for notification in [earlier_done, item_done.clone(), decision(show.clone()), event("thread/tokenUsage/updated", json!({
             "threadId":"thread-a", "turnId":"turn-a", "tokenUsage":{"total":tokens,"last":tokens,"modelContextWindow":400000},
         }))] {
             driver.drain_notification(context, "thread-a", "turn-a", false, &mut drain, notification).await.unwrap();
         }
         let mut shown = done;
         shown["items"][0]["moderation"] = json!({"moderated":true, "display":show});
-        assert!(require_recoverable_answer(&serde_json::from_value(shown.clone()).unwrap()).is_ok());
+        assert!(require_recoverable_answer(&serde_json::from_value(shown.clone()).unwrap(), None).is_ok());
         let completed = event("turn/completed", json!({"threadId":"thread-a", "turn":shown}));
         let mut client = driver.client.lock().await;
         client.restore_ready_events(vec![delta.clone(), item_done, completed.clone()].into_iter()
@@ -509,17 +512,26 @@
         assert_eq!(retained.len(), 1);
         assert_eq!(retained[0]["params"]["turn"]["items"], json!([]));
         drop(client);
+        let terminal = event("turn/completed", json!({"threadId":"thread-a","turn":{
+            "id":"turn-a","status":"completed","itemsView":"notLoaded","items":[],
+        }}));
         assert!(matches!(driver.drain_notification(context, "thread-a", "turn-a", false, &mut drain,
-            completed).await.unwrap(), DrainStep::Done(_)));
+            terminal).await.unwrap(), DrainStep::Done(_)));
         let mut labels = Vec::new();
         while let Ok(emission) = outputs.try_recv() {
             match emission {
-                ProviderStreamEmission::Progress(output) | ProviderStreamEmission::Turn(output) =>
-                    labels.push(output.artifact.read_manifest().unwrap().label),
+                ProviderStreamEmission::Progress(output) | ProviderStreamEmission::Turn(output) => {
+                    let label = output.artifact.read_manifest().unwrap().label;
+                    if label == "interface.artifact.output" {
+                        let reply: serde_json::Value = serde_json::from_slice(&output.artifact.read_payload_bytes().unwrap()).unwrap();
+                        assert_eq!(reply["item_id"], "answer");
+                    }
+                    labels.push(label);
+                }
                 _ => panic!("unexpected emission"),
             }
         }
-        assert_eq!(labels, ["turn.token_usage", "turn.agent_message", "turn.completed", "interface.artifact.output"]);
+        assert_eq!(labels, ["turn.token_usage", "turn.agent_message", "turn.agent_message", "turn.completed", "interface.artifact.output"]);
         Arc::get_mut(&mut driver).unwrap().stream_agent_message_deltas = true;
         let mut bridge_drain = TurnDrain::default();
         driver.drain_notification(context, "thread-a", "turn-a", false, &mut bridge_drain, delta).await.unwrap();
@@ -577,6 +589,21 @@
         assert!(resume_control_continuity(&ctx, &RunId::new("another-run"), 2, 5).is_err());
         write_movements(&ctx.movements_path, &[source]);
         assert!(resume_control_continuity(&ctx, &run, 2, 5).is_err());
+    }
+
+    #[test]
+    fn fenced_stop_with_an_outstanding_call_records_a_failed_control() {
+        let root = tempfile::tempdir().unwrap();
+        let mut result = terminally_satisfied_control("stop-a", "interrupt").result;
+        super::control_results::settle_fenced_control(&mut result, Some(continuity(5, Some("pending"))), None).unwrap();
+        let artifact = materialize_turn_control_result(root.path(), 8, result).unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&artifact.read_payload_bytes().unwrap()).unwrap();
+        assert_eq!(artifact.read_manifest().unwrap().label, "turn.control.failed");
+        assert_eq!(payload["source_movement_seq"], 8);
+        assert_eq!(payload["detail"]["external_effect_dispatched"], false);
+        assert_eq!(payload["thread_id"], "thread-a");
+        assert_eq!(payload["turn_id"], "turn-a");
+        assert!(payload.get("codex_continuity").is_none());
     }
 
     fn movement(

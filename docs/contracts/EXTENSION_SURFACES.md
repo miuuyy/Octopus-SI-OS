@@ -205,8 +205,12 @@ message without a phase waits for the turn's completion, since the provider may
 send its display decision after an item completes. A hidden or blocked answer,
 or a display instruction Octopus cannot present, ends the turn with a provider
 error. The OpenCodex bridge continues to stream assistant text as it arrives.
-Recovery from a native snapshot requires the provider's explicit display
-decision for final text that Octopus has yet to publish.
+The last ordinary final-answer item in provider order supplies the reply when
+additional input arrives within a turn. The native driver records the answer
+item identities, content digests and any display refusal it observes from turn
+start through completion. Recovery checks the terminal history against that
+private receipt. Without a complete receipt, unpublished final text requires
+an explicit display decision on the stored item.
 
 An answer no retry can change (401, 402,
 403, 404, a 429 with exhausted quota) ends the turn with the provider's reason;

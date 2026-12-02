@@ -65,6 +65,10 @@ pub(crate) async fn hand_control_result(
     } = delivery;
     let interrupted_continuity = exact_interrupted_control_continuity(&result)?;
     let control_id = result.control_id.clone();
+    let needs_terminal_check = result.continuity.is_none() && result.acknowledged
+        && terminal_control_is_satisfied(&result.action)
+        && result.thread_id.is_none() && result.turn_id.is_none()
+        && result.detail == terminally_satisfied_control(&control_id, &result.action).result.detail;
     let mut artifact = materialize_turn_control_result(
         &ctx.interface_var_dir().join("emitted"),
         source_movement_seq,
@@ -80,7 +84,7 @@ pub(crate) async fn hand_control_result(
         None
     };
     if admitted_seq.is_none() {
-        if let Some(output) = output {
+        if let Some(output) = output.filter(|_| !needs_terminal_check) {
             match output
                 .hand_control(ProviderEmission {
                     artifact: artifact.clone(),
@@ -133,29 +137,16 @@ pub(crate) async fn hand_control_result(
                 ));
             }
             ProviderSourceRecovery::Process => {
-                if result.continuity.is_none()
-                    && result.acknowledged
-                    && terminal_control_is_satisfied(&result.action)
-                    && result.thread_id.is_none() && result.turn_id.is_none()
-                    && result.detail == terminally_satisfied_control(&control_id, &result.action).result.detail
-                {
+                if needs_terminal_check {
                     let context = handoff.current_session_context_artifacts().await;
                     let continuity = terminal_output_continuity(
                         descriptor, envelope, &context, run, &handoff.current_run_record_bytes().await,
                         handoff.deferred_context_generations().await,
                     ).map_err(|error| error.to_string())?;
-                    if let Some(pending) = continuity.as_ref().filter(|state| codex_continuity_waits_for_result(state)) {
-                        let original = interrupted_effects.durable_continuity(run).await?
-                            .ok_or("terminal turn-control receipt still has an unresolved native effect")?;
-                        if !crate::handler::codex_continuity_retains_interrupted_effect(&original, pending) {
-                            return Err("terminal turn-control receipt changed its unresolved interrupted effect".into());
-                        }
-                        let identity = crate::handler::interrupted_turn_identity(&original)?;
-                        result.thread_id = Some(identity.thread_id);
-                        result.turn_id = Some(identity.turn_id);
-                        result.detail["exact_result_pending"] = serde_json::json!(true);
-                    }
-                    result.continuity = continuity;
+                    let durable_interrupt = if continuity.as_ref().is_some_and(codex_continuity_waits_for_result) {
+                        interrupted_effects.durable_continuity(run).await?
+                    } else { None };
+                    settle_fenced_control(result, continuity, durable_interrupt.as_ref())?;
                     persist_control_journal(ctx, source_movement_seq, run, &control_id, &result.action,
                         TurnControlJournalPhase::Result { result: result.clone() })?;
                     artifact = materialize_turn_control_result(
@@ -193,6 +184,37 @@ pub(crate) async fn hand_control_result(
             .await?;
     }
     Ok(true)
+}
+
+pub(super) fn settle_fenced_control(
+    result: &mut CodexTurnControlResult,
+    continuity: Option<crate::handler::CodexContinuityState>,
+    durable_interrupt: Option<&crate::handler::CodexContinuityState>,
+) -> Result<(), String> {
+    if let Some(state) = continuity.as_ref().filter(|state| codex_continuity_waits_for_result(state)) {
+        if let Some(original) = durable_interrupt {
+            if !crate::handler::codex_continuity_retains_interrupted_effect(original, state) {
+                return Err("terminal turn-control receipt changed its unresolved interrupted effect".into());
+            }
+            let identity = crate::handler::interrupted_turn_identity(original)?;
+            result.thread_id = Some(identity.thread_id);
+            result.turn_id = Some(identity.turn_id);
+            result.detail["exact_result_pending"] = serde_json::json!(true);
+        } else if let Some(pending) = &state.pending {
+            result.acknowledged = false;
+            result.thread_id = Some(state.thread_id.clone());
+            result.turn_id = Some(crate::handler::pending_turn_id(pending).to_owned());
+            result.detail = serde_json::json!({
+                "error": "The run still has an outstanding Codex call and its interruption could not be confirmed",
+                "external_effect_dispatched": false,
+            });
+            return Ok(());
+        } else {
+            return Err("terminal turn-control receipt has no durable acknowledgement for its interrupted effect".into());
+        }
+    }
+    result.continuity = continuity;
+    Ok(())
 }
 
 pub(crate) fn materialized_artifact_ref(

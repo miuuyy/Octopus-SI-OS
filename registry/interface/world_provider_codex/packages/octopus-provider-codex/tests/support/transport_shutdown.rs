@@ -16,7 +16,7 @@ async fn shutdown_keeps_the_event_consumer_until_the_transport_has_closed() {
     });
     let client = SpawnAppServerClient {
         command_tx, event_rx, pending_events: VecDeque::new(), server_version: None,
-        compatibility: None, codex_home: None, stream_agent_message_deltas: false, worker_handle,
+        compatibility: None, codex_home: None, stream_agent_message_deltas: false, answer_display: None, worker_handle,
     };
     client.shutdown().await.unwrap();
     assert!(joined.load(std::sync::atomic::Ordering::Acquire));

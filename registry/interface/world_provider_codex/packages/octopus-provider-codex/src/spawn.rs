@@ -112,6 +112,7 @@ pub struct SpawnAppServerClient {
     compatibility: Option<crate::CodexCompatibilityEvidence>,
     codex_home: Option<String>,
     stream_agent_message_deltas: bool,
+    answer_display: Option<crate::answer_display::AnswerDisplayReader>,
     worker_handle: tokio::task::JoinHandle<()>,
 }
 
@@ -119,6 +120,7 @@ pub struct SpawnAppServerClient {
 pub struct SpawnAppServerRequestHandle {
     command_tx: mpsc::Sender<SpawnClientCommand>,
     pub(crate) stream_agent_message_deltas: bool,
+    pub(crate) answer_display: Option<crate::answer_display::AnswerDisplayReader>,
 }
 
 impl SpawnAppServerClient {
@@ -181,6 +183,15 @@ impl SpawnAppServerClient {
         )
         .await?;
 
+        let (mut recorder, answer_display) = config.codex_home.as_ref()
+            .filter(|_| !stream_agent_message_deltas)
+            .map(|home| crate::answer_display::AnswerDisplayRecorder::new(home.join("octopus-answer-display")))
+            .unzip();
+        if let Some(recorder) = &mut recorder {
+            for event in &pending_events {
+                recorder.observe(event)?;
+            }
+        }
         let (command_tx, mut command_rx) = mpsc::channel::<SpawnClientCommand>(channel_capacity);
         let (event_tx, event_rx) = crate::app_server_event_channel();
         let worker_handle = tokio::spawn(async move {
@@ -289,11 +300,16 @@ impl SpawnAppServerClient {
                                         }
                                     }
                                     Ok(JSONRPCMessage::Notification(notification)) => {
-                                        if let Err(err) = deliver_event(
-                                            &event_tx,
-                                            AppServerEvent::from_notification(notification),
-                                        )
+                                        let event = AppServerEvent::from_notification(notification);
+                                        if let Some(recorder) = &mut recorder
+                                            && let Err(error) = recorder.observe(&event)
                                         {
+                                            let message = format!("Codex answer display receipt failed: {error}");
+                                            let _ = deliver_event(&event_tx, AppServerEvent::Disconnected { message: message.clone() });
+                                            worker_exit_error = Some((error.kind(), message));
+                                            break;
+                                        }
+                                        if let Err(err) = deliver_event(&event_tx, event) {
                                             warn!(%err, "failed to deliver spawn app-server event");
                                             break;
                                         }
@@ -406,6 +422,7 @@ impl SpawnAppServerClient {
             compatibility: None,
             codex_home,
             stream_agent_message_deltas,
+            answer_display,
             worker_handle,
         };
         if let Some(requirements) = config.compatibility {
@@ -436,6 +453,7 @@ impl SpawnAppServerClient {
         SpawnAppServerRequestHandle {
             command_tx: self.command_tx.clone(),
             stream_agent_message_deltas: self.stream_agent_message_deltas,
+            answer_display: self.answer_display.clone(),
         }
     }
 
@@ -530,6 +548,7 @@ impl SpawnAppServerClient {
             compatibility: _compatibility,
             codex_home: _codex_home,
             stream_agent_message_deltas: _,
+            answer_display: _,
             worker_handle,
         } = self;
         let mut worker_handle = worker_handle;
@@ -859,6 +878,7 @@ mod tests {
     use octopus_appserver_proto::InitializeCapabilities;
     use octopus_appserver_proto::ServerNotification;
     include!("../tests/support/transport_shutdown.rs");
+    include!("../tests/support/native_answer_display.rs");
 
     fn sample_initialize_params() -> InitializeParams {
         InitializeParams {

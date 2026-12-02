@@ -449,7 +449,14 @@ pub(crate) async fn read_exact_terminal_turn(
     turn.items = entries.into_iter().map(|entry| entry.item).collect();
     turn.items_view = TurnItemsView::Full;
     if !handle.streams_agent_message_deltas() {
-        require_recoverable_answer(&turn).map_err(|error| error.to_string())?;
+        let receipt = match handle {
+            AppServerRequestHandle::Spawn(handle) => match &handle.answer_display {
+                Some(reader) => reader.read(thread_id, &turn).await?,
+                None => None,
+            },
+            _ => None,
+        };
+        crate::answer_display::require_recoverable_answer(&turn, receipt.as_ref())?;
     }
     let mut turn = serde_json::to_value(turn).map_err(|error| error.to_string())?;
     let items = turn.get_mut("items").and_then(serde_json::Value::as_array_mut)
@@ -465,22 +472,6 @@ pub(crate) async fn read_exact_terminal_turn(
     };
     evidence.exact_turn(thread_id, Some(turn_id)).map_err(|error| error.to_string())?;
     Ok(Some(evidence))
-}
-
-pub(crate) fn require_recoverable_answer(turn: &octopus_appserver_proto::Turn) -> Result<(), InterfaceDriverError> {
-    for item in &turn.items {
-        if let ThreadItem::AgentMessage { id, text, phase, delivery: None, moderation, .. } = item
-            && !text.is_empty()
-            && !matches!(phase, Some(MessagePhase::Commentary | MessagePhase::PartialAnswer))
-            && !moderation.as_ref().is_some_and(|decision| decision.display.is_some())
-        {
-            return Err(InterfaceDriverError::FailedClosed(format!(
-                "Codex transport lost the display decision for turn '{}', item '{id}'; its previous answer cannot be recovered",
-                turn.id,
-            )));
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn omit_retained_agent_messages(frame: &mut serde_json::Value) {

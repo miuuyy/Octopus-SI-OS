@@ -261,6 +261,25 @@ fn native_wait_cell(call: &serde_json::Value) -> Option<String> {
     native_wait_args(call).filter(|args| !args.terminate).map(|args| args.cell_id)
 }
 
+fn native_wait_was_aborted(item: &octopus_protocol::models::ResponseItem) -> bool {
+    use octopus_protocol::models::{FunctionCallOutputBody, FunctionCallOutputContentItem, ResponseItem};
+    let ResponseItem::FunctionCallOutput { output, .. } = item else { return false; };
+    let text = match &output.body {
+        FunctionCallOutputBody::Text(text) => text,
+        FunctionCallOutputBody::ContentItems(items) => match items.as_slice() {
+            [FunctionCallOutputContentItem::InputText { text }] => text,
+            _ => return false,
+        },
+    };
+    if output.success.is_some() { return false; }
+    if text == "aborted before dispatch" { return true; }
+    let Some(elapsed) = text.strip_prefix("aborted by user after ").and_then(|value| value.strip_suffix('s'))
+    else { return false; };
+    elapsed.parse::<f32>().is_ok_and(|seconds|
+        seconds.is_finite() && seconds >= 0.1 && format!("{seconds:.1}") == elapsed
+    )
+}
+
 fn native_cell_status(output: &serde_json::Value) -> Option<String> {
     use octopus_protocol::models::{FunctionCallOutputBody, FunctionCallOutputContentItem, ResponseItem};
     let body = match serde_json::from_value(output.clone()).ok()? {
@@ -560,6 +579,9 @@ fn native_history_orphans(
                                 cells.insert(cell, (turn, InterruptedNativeCellWait { exec: call, yielded: item }));
                             }
                         } else if let Some(args) = native_wait_args(&call) {
+                            if native_wait_was_aborted(&typed) {
+                                continue;
+                            }
                             if let Some(cell) = native_yielded_cell(&item) {
                                 if cell != args.cell_id || !cells.contains_key(&cell) {
                                     return Err(refused("native cell wait yielded without its exact retained exec".into()));
