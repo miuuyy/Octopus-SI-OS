@@ -323,7 +323,8 @@ interface state.
 Explicitly selected Octopus `web.search` and `web.extract` remain visible on
 Codex and ChatGPT as well as the bridge providers. Codex's hosted search is
 independent of those granted tools. The web driver defaults to the configured `custom` endpoint. Select
-`keenable` in a tool call to use the bundled keyless endpoint.
+`keenable` or `youdotcom` in a tool call to use a bundled keyless endpoint. `youdotcom_keyed` uses `YDC_API_KEY` for
+search and for `web.extract`.
 `web.extract` with `include_raw_content: false` returns only normalized content.
 
 ## Add a channel or sensor

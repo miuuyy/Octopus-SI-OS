@@ -16,6 +16,9 @@
       "BRAVE_SEARCH_API_KEY",
       "SEARXNG_BASE_URL",
       "KEENABLE_BASE_URL",
+      "YOUCOM_BASE_URL",
+      "YDC_INDEX_BASE_URL",
+      "YDC_API_KEY",
       "OCTOPUS_WEB_PROXY"
     ],
     "authority": {
@@ -279,6 +282,65 @@
         },
         "max_limit": 50,
         "retry": {}
+      },
+      "youdotcom": {
+        "base_url": "https://api.you.com",
+        "base_url_env": "YOUCOM_BASE_URL",
+        "path": "/v1/agents/search",
+        "method": "GET",
+        "headers": {
+          "User-Agent": "youdotcom-integration/miuuyy-octopus-si-os"
+        },
+        "query": {
+          "argument_fields": {
+            "query": "query",
+            "limit": "count"
+          }
+        },
+        "body": {},
+        "response": {
+          "items_path": "results.web",
+          "title_paths": ["title"],
+          "url_paths": ["url"],
+          "snippet_paths": ["snippets"],
+          "published_paths": [],
+          "image_paths": []
+        },
+        "max_limit": 50,
+        "retry": {}
+      },
+      "youdotcom_keyed": {
+        "base_url": "https://ydc-index.io",
+        "base_url_env": "YDC_INDEX_BASE_URL",
+        "path": "/v1/search",
+        "method": "POST",
+        "headers": {
+          "User-Agent": "youdotcom-integration/miuuyy-octopus-si-os"
+        },
+        "auth": {
+          "env": "YDC_API_KEY",
+          "placement": "header",
+          "name": "X-API-Key",
+          "prefix": "",
+          "required": true
+        },
+        "query": {},
+        "body": {
+          "argument_fields": {
+            "query": "query",
+            "limit": "count",
+            "country": "country"
+          }
+        },
+        "response": {
+          "items_path": "results.web",
+          "title_paths": ["title"],
+          "url_paths": ["url"],
+          "snippet_paths": ["description", "snippets"],
+          "published_paths": ["page_age"],
+          "image_paths": []
+        },
+        "retry": {}
       }
     }
   },
@@ -299,7 +361,7 @@
       },
       "provider": {
         "type": "string",
-        "enum": ["custom", "tavily", "exa", "firecrawl", "brave", "searxng", "keenable"]
+        "enum": ["custom", "tavily", "exa", "firecrawl", "brave", "searxng", "keenable", "youdotcom", "youdotcom_keyed"]
       },
       "include_domains": {
         "type": "array",

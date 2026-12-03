@@ -13,6 +13,8 @@
       "FIRECRAWL_API_URL",
       "FIRECRAWL_API_KEY",
       "KEENABLE_BASE_URL",
+      "YDC_INDEX_BASE_URL",
+      "YDC_API_KEY",
       "OCTOPUS_WEB_PROXY"
     ],
     "authority": {
@@ -204,6 +206,38 @@
         },
         "extraction_mode": "per_url",
         "retry": {}
+      },
+      "youdotcom_keyed": {
+        "base_url": "https://ydc-index.io",
+        "base_url_env": "YDC_INDEX_BASE_URL",
+        "path": "/v1/extract",
+        "method": "POST",
+        "headers": {
+          "User-Agent": "youdotcom-integration/miuuyy-octopus-si-os"
+        },
+        "auth": {
+          "env": "YDC_API_KEY",
+          "placement": "header",
+          "name": "X-API-Key",
+          "prefix": "",
+          "required": true
+        },
+        "query": {},
+        "body": {
+          "argument_fields": {
+            "url": "url"
+          }
+        },
+        "response": {
+          "title_paths": ["title"],
+          "url_paths": ["url"],
+          "content_paths": ["contents.full_page.markdown"],
+          "raw_content_paths": ["contents.full_page.markdown"],
+          "error_paths": ["error.message"],
+          "failure_items_paths": []
+        },
+        "extraction_mode": "per_url",
+        "retry": {}
       }
     }
   },
@@ -219,7 +253,7 @@
       },
       "provider": {
         "type": "string",
-        "enum": ["custom", "tavily", "exa", "firecrawl", "keenable"]
+        "enum": ["custom", "tavily", "exa", "firecrawl", "keenable", "youdotcom_keyed"]
       },
       "formats": {
         "type": "array",

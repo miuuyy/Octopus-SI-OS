@@ -658,3 +658,155 @@ async fn default_custom_without_endpoint_fails_closed() {
         assert!(result["error"]["message"].as_str().unwrap().contains("has no base URL"));
     }
 }
+
+fn youdotcom_server(body: Value) -> (String, std::thread::JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 4096];
+        let read = stream.read(&mut request).unwrap();
+        let body = body.to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream.write_all(response.as_bytes()).unwrap();
+        String::from_utf8_lossy(&request[..read]).to_string()
+    });
+    (base_url, server)
+}
+
+async fn youdotcom_call(
+    tool: &str,
+    arguments: Value,
+    provider: &str,
+    base_url: &str,
+    key_env: Option<&str>,
+) -> Value {
+    let root = tempfile::tempdir().unwrap();
+    let tools = vec![tool.to_string()];
+    let (formation, kind) = formation("web_search", &tools, tool);
+    let mut call = invocation(root.path(), 1, tool, arguments, &tools, &formation, &kind);
+    let mut config = descriptor(tool).handler_config;
+    config["providers"][provider]["base_url"] = json!(base_url);
+    if let Some(env) = key_env {
+        config["providers"][provider]["auth"]["env"] = json!(env);
+    }
+    call.descriptor.handler_config = config;
+    response(received(WebSearchRoom.receive(call, &TestLifecycleSink).await))
+}
+
+#[tokio::test]
+async fn web_search_youdotcom_provider_is_keyless_and_clamps_the_limit() {
+    let (base_url, server) = youdotcom_server(json!({"results": {"web": [{
+        "url": "https://octopus.example",
+        "title": "Octopus",
+        "snippets": ["artifact-native page text"]
+    }]}, "metadata": {"query": "artifact architecture"}}));
+    let searched = youdotcom_call(
+        "web.search",
+        json!({"query": "artifact architecture", "limit": 100, "provider": "youdotcom"}),
+        "youdotcom",
+        &base_url,
+        None,
+    )
+    .await;
+    assert_eq!(searched["ok"], true, "{searched}");
+    assert_eq!(searched["body"]["provider"], "youdotcom");
+    assert_eq!(searched["body"]["candidate_count"], 1);
+    assert_eq!(
+        searched["body"]["candidates"][0]["snippet"],
+        "artifact-native page text"
+    );
+    let request = server.join().unwrap();
+    assert!(request.starts_with("GET /v1/agents/search?"), "{request}");
+    assert!(request.contains("count=50"), "{request}");
+    assert!(request.contains("query=artifact"), "{request}");
+    let lowered = request.to_ascii_lowercase();
+    assert!(
+        lowered.contains("user-agent: youdotcom-integration/miuuyy-octopus-si-os"),
+        "{request}"
+    );
+    assert!(!lowered.contains("x-api-key"), "{request}");
+}
+
+#[tokio::test]
+async fn web_search_youdotcom_keyed_provider_sends_the_key_header() {
+    let (base_url, server) = youdotcom_server(json!({"results": {"web": [{
+        "url": "https://octopus.example",
+        "title": "Octopus",
+        "description": "artifact-native description",
+        "snippets": ["artifact-native page text"]
+    }]}}));
+    std::env::set_var("OCTOPUS_TEST_YDC_KEY_SEARCH", "test-key-123");
+    let searched = youdotcom_call(
+        "web.search",
+        json!({"query": "artifact architecture", "limit": 3, "provider": "youdotcom_keyed"}),
+        "youdotcom_keyed",
+        &base_url,
+        Some("OCTOPUS_TEST_YDC_KEY_SEARCH"),
+    )
+    .await;
+    assert_eq!(searched["ok"], true, "{searched}");
+    assert_eq!(searched["body"]["candidate_count"], 1);
+    let request = server.join().unwrap();
+    assert!(request.starts_with("POST /v1/search "), "{request}");
+    assert!(request.contains("\"count\":3"), "{request}");
+    let lowered = request.to_ascii_lowercase();
+    assert!(lowered.contains("x-api-key: test-key-123"), "{request}");
+    assert!(
+        lowered.contains("user-agent: youdotcom-integration/miuuyy-octopus-si-os"),
+        "{request}"
+    );
+}
+
+#[tokio::test]
+async fn web_search_youdotcom_keyed_provider_fails_closed_without_a_key() {
+    let searched = youdotcom_call(
+        "web.search",
+        json!({"query": "artifact architecture", "provider": "youdotcom_keyed"}),
+        "youdotcom_keyed",
+        "http://127.0.0.1:9",
+        Some("OCTOPUS_TEST_YDC_KEY_UNSET"),
+    )
+    .await;
+    assert_eq!(searched["ok"], false, "{searched}");
+    assert!(searched["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("OCTOPUS_TEST_YDC_KEY_UNSET"));
+}
+
+#[tokio::test]
+async fn web_extract_youdotcom_keyed_provider_reads_one_page_per_url() {
+    let (base_url, server) = youdotcom_server(json!({
+        "url": "https://octopus.example/docs",
+        "title": "Octopus",
+        "contents": {"full_page": {"markdown": "# Octopus\n\nartifact-native content"}}
+    }));
+    std::env::set_var("OCTOPUS_TEST_YDC_KEY_EXTRACT", "test-key-456");
+    let extracted = youdotcom_call(
+        "web.extract",
+        json!({"urls": ["https://octopus.example/docs"], "provider": "youdotcom_keyed"}),
+        "youdotcom_keyed",
+        &base_url,
+        Some("OCTOPUS_TEST_YDC_KEY_EXTRACT"),
+    )
+    .await;
+    assert_eq!(extracted["ok"], true, "{extracted}");
+    assert_eq!(extracted["body"]["document_count"], 1);
+    assert_eq!(extracted["body"]["documents"][0]["title"], "Octopus");
+    assert_eq!(
+        extracted["body"]["documents"][0]["content"],
+        "# Octopus\n\nartifact-native content"
+    );
+    let request = server.join().unwrap();
+    assert!(request.starts_with("POST /v1/extract "), "{request}");
+    assert!(request.contains("https://octopus.example/docs"), "{request}");
+    assert!(
+        request.to_ascii_lowercase().contains("x-api-key: test-key-456"),
+        "{request}"
+    );
+}

@@ -23,7 +23,10 @@
         "OCTOPUS_WEB_SEARCH_URL",
         "SEARXNG_BASE_URL",
         "TAVILY_API_KEY",
-        "TAVILY_BASE_URL"
+        "TAVILY_BASE_URL",
+        "YDC_API_KEY",
+        "YDC_INDEX_BASE_URL",
+        "YOUCOM_BASE_URL"
       ],
       "authority": {
         "read_root_slots": [
