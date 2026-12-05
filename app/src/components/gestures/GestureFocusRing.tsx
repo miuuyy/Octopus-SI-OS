@@ -4,6 +4,7 @@ import { useGestureFocusView } from "../../gestureFocus";
 import "./gestureFocusRing.css";
 
 const RING_GAP = 3;
+const RING_VISIBILITY: CheckVisibilityOptions = { opacityProperty: true, visibilityProperty: true };
 const HINT_ROOM = 34;
 
 export function GestureFocusRing() {
@@ -19,12 +20,16 @@ export function GestureFocusRing() {
     let frame = 0;
     let settle = 0;
     let previous = "";
+    let arrived = false;
+    node.dataset.following = "false";
     const place = () => {
       frame = window.requestAnimationFrame(place);
       const rect = element.getBoundingClientRect();
-      const visible = element.isConnected && rect.width > 0 && rect.height > 0;
+      const visible = element.isConnected && rect.width > 0 && rect.height > 0 && !element.closest("[inert]") && element.checkVisibility(RING_VISIBILITY);
       const key = visible ? `${rect.left}|${rect.top}|${rect.width}|${rect.height}` : "hidden";
       if (key === previous) return;
+      if (arrived && visible && previous !== "hidden") node.dataset.following = "true";
+      arrived = true;
       previous = key;
       node.dataset.visible = String(visible);
       if (!visible) return;

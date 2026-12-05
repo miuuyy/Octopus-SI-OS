@@ -28,6 +28,7 @@ import { DesktopTitleBar } from "./DesktopTitleBar";
 import { OverlaySidebarResizeProvider, PanelContent, PanelResizeHandle, useAnimatedPanelSize } from "./PanelResizeHandle";
 import { WorkspacePaneManager } from "./WorkspacePaneManager";
 import { subscribeClientCommands } from "../../clientActions";
+import { subscribeGestureInteractions } from "../../gestureShortcuts";
 import type { RuntimeHostView } from "../../runtimeHost";
 import type { TitlebarSurfaceAction, TitlebarSurfaceContext } from "./DesktopTitleBar";
 import type { OctopusOsProjectWorkspace } from "../../shell/useOctopusOsProjects";
@@ -259,7 +260,7 @@ export function AppShell({
   const focusOutRafRef = useRef<number | null>(null);
   const lastButtonsRef = useRef(0);
   const lastDomPointerAtRef = useRef(0);
-  const lastPointerSourceRef = useRef<"dom" | "native" | null>(null);
+  const lastPointerSourceRef = useRef<"dom" | "native" | "gesture" | null>(null);
   const revealedAtRef = useRef(0);
   const suppressRevealUntilRef = useRef(0);
   const pointerTrailRef = useRef<Array<{ x: number; y: number; t: number }>>([]);
@@ -269,6 +270,8 @@ export function AppShell({
   const titlebarRightWidth = useMotionValue(36);
   const secondaryPaneWidth = useMotionValue(0);
   const shellRef = useRef<HTMLDivElement>(null);
+  const accessProfileRef = useRef(accessProfile);
+  accessProfileRef.current = accessProfile;
   const [primaryActionsHost, setPrimaryActionsHost] = useState<HTMLDivElement | null>(null);
   const [primaryPaneBlocked, setPrimaryPaneBlocked] = useState(secondaryPaneFocused);
   const sidebarToggleRef = useRef<HTMLButtonElement>(null);
@@ -504,7 +507,7 @@ export function AppShell({
     };
 
     const handlePointerSample = (sample: {
-      source: "dom" | "native";
+      source: "dom" | "native" | "gesture";
       x: number;
       y: number;
       insideWindow: boolean;
@@ -513,7 +516,7 @@ export function AppShell({
     }) => {
       const now = performance.now();
       const state = chromeStateRef.current;
-      if (sample.source === "dom") {
+      if (sample.source !== "native") {
         lastDomPointerAtRef.current = now;
       } else if (sample.insideWindow && now - lastDomPointerAtRef.current <= CHROME_DOM_POINTER_PRIORITY_MS) {
         return;
@@ -690,6 +693,19 @@ export function AppShell({
       });
     });
 
+    const unsubscribeGesturePointer = subscribeGestureInteractions((interaction, source) => {
+      if (interaction.type !== "point" || interaction.phase === "end") return;
+      if (source === "test" && accessProfileRef.current === "live") return;
+      handlePointerSample({
+        source: "gesture",
+        x: interaction.x * window.innerWidth,
+        y: interaction.y * window.innerHeight,
+        insideWindow: true,
+        resizing: false,
+        buttons: 0,
+      });
+    });
+
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
     window.addEventListener("pointerup", onPointerUp, { capture: true, passive: true });
@@ -704,6 +720,7 @@ export function AppShell({
       active = false;
       clearHideTimer();
       unsubscribeNativePointer?.();
+      unsubscribeGesturePointer();
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerdown", onPointerDown, { capture: true });
       window.removeEventListener("pointerup", onPointerUp, { capture: true });

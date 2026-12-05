@@ -5,7 +5,6 @@ import type { OctopusClientAccessProfile } from "./electron";
 import { subscribeGestureState } from "./gestureRecognition";
 import { subscribeGestureInteractions } from "./gestureShortcuts";
 import { IDLE_AIM, nearestSpatialCandidate, rankSpatialCandidates, readingOrder, trackAim, type AimOptions, type AimState, type SpatialRect } from "./gestureSpatialNavigation";
-import { clientDialogOwnsCommands } from "./keyboardShortcuts";
 
 export type GestureFocusState = "focus" | "armed" | "confirm" | "reject" | "grab" | "resize";
 
@@ -59,9 +58,11 @@ const CONTROL_SELECTOR = [
   "[tabindex]:not([tabindex='-1'])",
   "[data-gesture-focus]",
 ].join(", ");
-const BLOCKED_SELECTOR = "[inert], [aria-hidden='true'], [hidden], [data-state='closed'], [data-gesture-ignore], [data-gesture-ring]";
-const SCOPE_SELECTOR = "[role='dialog'], [role='menu']";
+const BLOCKED_SELECTOR = "[inert], [aria-hidden='true'], [hidden], [data-gesture-ignore], [data-gesture-ring]";
+const CLOSING_LAYER_SELECTOR = "[data-state='closed']";
+const SCOPE_SELECTOR = "[role='dialog'], [role='menu'], [data-oc-dialog]";
 const CLOSED_SCOPE_SELECTOR = "[inert], [hidden], [aria-hidden='true'], [data-state='closed']";
+const VISIBILITY_OPTIONS: CheckVisibilityOptions = { contentVisibilityAuto: true, opacityProperty: true, visibilityProperty: true };
 const TEXT_ENTRY_SELECTOR = "textarea, select, [contenteditable='true'], input:not([type='button']):not([type='submit']):not([type='reset']):not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']):not([type='image'])";
 const DISABLED_SELECTOR = ":disabled, [aria-disabled='true']";
 const IDLE_MS = 6_000;
@@ -116,6 +117,7 @@ class GestureFocusController {
   private edge: { direction: NavigationDirection; scrolledAt: number } | null = null;
   private lastCenter: { x: number; y: number } | null = null;
   private focusLog: { element: HTMLElement; at: number }[] = [];
+  private domFocused: HTMLElement | null = null;
   private idleTimer = 0;
   private timers = new Set<number>();
   private disposers: Array<() => void> = [];
@@ -137,7 +139,10 @@ class GestureFocusController {
         this.clear();
       }, IDLE_MS);
     }));
-    const forget = () => this.clear();
+    const forget = () => {
+      this.domFocused = null;
+      this.clear();
+    };
     const invalidate = () => {
       this.targets = null;
     };
@@ -391,7 +396,7 @@ class GestureFocusController {
 
   private current(): HTMLElement | null {
     const element = view.element;
-    if (!element?.isConnected || element.closest(BLOCKED_SELECTOR)) return null;
+    if (!element?.isConnected || blocked(element) || !element.checkVisibility(VISIBILITY_OPTIONS)) return null;
     return commandScope().contains(element) ? element : null;
   }
 
@@ -399,7 +404,7 @@ class GestureFocusController {
     const current = this.current();
     const before = performance.now() - PRESS_LOOKBACK_MS;
     const settled = [...this.focusLog].reverse().find((entry) => entry.at <= before)?.element;
-    if (!current || !settled || settled === current || !settled.isConnected || settled.closest(BLOCKED_SELECTOR) || !commandScope().contains(settled)) return current;
+    if (!current || !settled || settled === current || !settled.isConnected || blocked(settled) || !commandScope().contains(settled)) return current;
     this.focus(settled, null, false);
     return settled;
   }
@@ -418,6 +423,7 @@ class GestureFocusController {
     }
     element.setAttribute(FOCUS_ATTR, "true");
     if (revealTarget) reveal(element);
+    this.focusDom(element);
     const now = performance.now();
     this.focusLog = [...this.focusLog.filter((entry) => now - entry.at < FOCUS_LOG_MS), { element, at: now }];
     const rect = element.getBoundingClientRect();
@@ -432,6 +438,20 @@ class GestureFocusController {
     });
   }
 
+  private focusDom(element: HTMLElement): void {
+    if (element.matches(TEXT_ENTRY_SELECTOR) || element.tabIndex < 0 || document.activeElement === element) return;
+    element.focus({ preventScroll: true, focusVisible: true });
+    if (document.activeElement !== element) return;
+    this.domFocused = element;
+    this.targets = null;
+  }
+
+  private releaseDom(): void {
+    const element = this.domFocused;
+    this.domFocused = null;
+    if (element && document.activeElement === element) element.blur();
+  }
+
   private clear(): void {
     if (this.carry) {
       const carry = this.carry;
@@ -444,6 +464,7 @@ class GestureFocusController {
     this.aimCandidate = null;
     this.edge = null;
     this.focusLog = [];
+    this.releaseDom();
     for (const element of Array.from(document.querySelectorAll(`[${FOCUS_ATTR}]`))) element.removeAttribute(FOCUS_ATTR);
     if (view.element || view.hint || view.bump) setView({ element: null, state: "focus", hint: "", target: "", bump: null });
   }
@@ -486,15 +507,18 @@ function collectTargets(entered: HTMLElement | null): Target[] {
       const owner = element.closest(WIDGET_SELECTOR);
       if (owner && owner !== entered) continue;
     }
-    if (element.closest(BLOCKED_SELECTOR) || element.matches(DISABLED_SELECTOR) || !rendered(element)) continue;
+    if (blocked(element) || element.matches(DISABLED_SELECTOR) || !element.checkVisibility(VISIBILITY_OPTIONS)) continue;
     const rect = visibleRect(element, boxes);
     if (rect) targets.push({ element, rect });
   }
   return targets;
 }
 
+function blocked(element: HTMLElement): boolean {
+  return Boolean(element.closest(BLOCKED_SELECTOR) || element.parentElement?.closest(CLOSING_LAYER_SELECTOR));
+}
+
 function commandScope(): HTMLElement {
-  if (!clientDialogOwnsCommands()) return document.body;
   const open = Array.from(document.querySelectorAll<HTMLElement>(SCOPE_SELECTOR)).filter((scope) => !scope.closest(CLOSED_SCOPE_SELECTOR));
   return open[open.length - 1] ?? document.body;
 }
@@ -521,10 +545,6 @@ function beginCarry(kind: Carry["kind"], widget: HTMLElement): Carry | null {
     dismiss: widget.querySelector<HTMLElement>("[data-surface-dismiss]"),
     title: describe(widget),
   };
-}
-
-function rendered(element: HTMLElement): boolean {
-  return element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, opacityProperty: true, visibilityProperty: true });
 }
 
 function visibleRect(element: HTMLElement, boxes: Map<Element, AncestorBox>): SpatialRect | null {

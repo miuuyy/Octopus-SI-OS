@@ -125,7 +125,8 @@ import { projectHomeVoiceContext } from "../voice/voiceCallArtifacts";
 import type { HomeViewMode } from "../voice/VoiceView";
 import { useMarkActivity } from "../activity/useMarkActivity";
 import { dispatchClientCommand, subscribeClientCommands, type ClientCommandId } from "../../clientActions";
-import { clientDialogOwnsCommands, formatKeyboardShortcut, keyboardCommandConflictsWithEditing, keyboardCommandForEvent, keyboardTargetHasEditableOwner, keyboardTargetHasRichEditingOwner, useKeyboardShortcuts } from "../../keyboardShortcuts";
+import { clientDialogOwnsCommands,
+  dismissTopClientLayer, formatKeyboardShortcut, keyboardCommandConflictsWithEditing, keyboardCommandForEvent, keyboardTargetHasEditableOwner, keyboardTargetHasRichEditingOwner, useKeyboardShortcuts } from "../../keyboardShortcuts";
 import { subscribeAirHandGestures, useGestureShortcutPreferences, useSetGestureShortcutPreferences } from "../../gestureShortcuts";
 import { useCustomGestureDispatch } from "../../customGestures";
 import { useGestureFocus } from "../../gestureFocus";
@@ -503,7 +504,7 @@ export function OperatorShell({
     };
   }, [secondaryPaneOpen, setActivePane]);
   useGestureFocus(accessProfile, gesturePreferences.enabled, gesturePreferences.spatialControl);
-  useCustomGestureDispatch(accessProfile, gesturePreferences.enabled && !systemOverlayOpen);
+  useCustomGestureDispatch(accessProfile, gesturePreferences.enabled && !settingsOpen);
   const activeSurfaceId = activeDestination.surfaceId;
   const shortcutNavigationDestinations = useMemo(() => clientNavigationDestinations.filter((destination) => (
     destination.id !== "inbox"
@@ -2401,12 +2402,15 @@ export function OperatorShell({
   }, [setSecondaryPaneOpen]);
 
   useEffect(() => subscribeAirHandGestures((gesture, source) => {
-    if (!gesturePreferences.enabled || systemOverlayOpen) return;
+    if (!gesturePreferences.enabled || settingsOpen) return;
     if (accessProfile === "live" && source === "test") return;
-    if (clientDialogOwnsCommands()) return;
     const command = gesturePreferences.mappings[gesture];
+    if (clientDialogOwnsCommands()) {
+      if (command === "navigate_back") dismissTopClientLayer();
+      return;
+    }
     if (command !== "none") dispatchClientCommand(command, "gesture");
-  }), [accessProfile, gesturePreferences, systemOverlayOpen]);
+  }), [accessProfile, gesturePreferences, settingsOpen]);
 
   useEffect(() => {
     if (!gesturePreferences.enabled) {

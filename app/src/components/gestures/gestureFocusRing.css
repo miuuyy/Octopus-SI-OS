@@ -21,6 +21,12 @@
   will-change: transform, width, height;
 }
 
+[data-gesture-focused]:focus-visible {
+  outline: none !important;
+  --tw-ring-color: transparent !important;
+}
+
+.gesture-focus-ring[data-following="true"],
 .gesture-focus-ring[data-settled="false"],
 .gesture-focus-ring[data-state="grab"],
 .gesture-focus-ring[data-state="resize"] {
@@ -29,6 +35,7 @@
 
 .gesture-focus-ring[data-visible="false"] {
   opacity: 0;
+  transition: opacity 90ms ease;
 }
 
 .gesture-focus-ring[data-state="armed"] {

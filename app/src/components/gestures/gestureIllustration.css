@@ -194,8 +194,26 @@
     animation: gesture-art-swipe-right 2s ease-in infinite;
   }
 
+  .gesture-art.is-two_finger_swipe_left .gesture-art__mover {
+    animation: gesture-art-swipe-left 2s ease-in infinite;
+  }
+
+  .gesture-art.is-two_finger_swipe_right .gesture-art__mover {
+    animation: gesture-art-swipe-right 2s ease-in infinite;
+  }
+
+  .gesture-art.is-two_finger_swipe_left .gesture-art__focus {
+    animation: gesture-art-tab-left 2s ease-in-out infinite;
+  }
+
+  .gesture-art.is-two_finger_swipe_right .gesture-art__focus {
+    animation: gesture-art-tab-right 2s ease-in-out infinite;
+  }
+
   .gesture-art.is-swipe_left .gesture-art__trail,
-  .gesture-art.is-swipe_right .gesture-art__trail {
+  .gesture-art.is-swipe_right .gesture-art__trail,
+  .gesture-art.is-two_finger_swipe_left .gesture-art__trail,
+  .gesture-art.is-two_finger_swipe_right .gesture-art__trail {
     animation: gesture-art-trail 2s ease-in infinite;
   }
 
@@ -316,6 +334,18 @@
   16% { opacity: 1; transform: translateX(-36px); }
   36% { opacity: 1; transform: translateX(36px); }
   46%, 100% { opacity: 0; transform: translateX(44px); }
+}
+
+@keyframes gesture-art-tab-left {
+  0%, 30% { transform: translateX(0); }
+  38%, 86% { transform: translateX(-24px); }
+  96%, 100% { transform: translateX(0); }
+}
+
+@keyframes gesture-art-tab-right {
+  0%, 30% { transform: translateX(0); }
+  38%, 86% { transform: translateX(24px); }
+  96%, 100% { transform: translateX(0); }
 }
 
 @keyframes gesture-art-trail {

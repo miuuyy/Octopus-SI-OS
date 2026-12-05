@@ -95,9 +95,11 @@ class GestureRecognitionController {
   private frameTimes: number[] = [];
   private watching = false;
   private trace: ActiveTrace | null = null;
+  private drawn: { canvas: HTMLCanvasElement | null; width: number; height: number; videoTime: number; hands: readonly TrackedHand[] } | null = null;
 
   attachPreview = (canvas: HTMLCanvasElement | null): void => {
     this.preview = canvas;
+    this.drawn = null;
     this.drawPreview();
   };
 
@@ -374,10 +376,14 @@ class GestureRecognitionController {
       canvas.width = deviceWidth;
       canvas.height = deviceHeight;
     }
+    const video = this.video;
+    const videoTime = video?.currentTime ?? -1;
+    const drawn = this.drawn;
+    if (drawn && drawn.canvas === canvas && drawn.width === deviceWidth && drawn.height === deviceHeight && drawn.videoTime === videoTime && drawn.hands === this.state.hands) return;
+    this.drawn = { canvas, width: deviceWidth, height: deviceHeight, videoTime, hands: this.state.hands };
     const context = canvas.getContext("2d");
     if (!context) return;
     context.clearRect(0, 0, canvas.width, canvas.height);
-    const video = this.video;
     if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth) return;
     const frameRatio = (video.videoWidth / video.videoHeight).toFixed(4);
     const frame = canvas.parentElement;

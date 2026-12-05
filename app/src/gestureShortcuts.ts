@@ -3,7 +3,7 @@ import type { GestureInteraction } from "./airHandEngine";
 import { clientCommands, type ClientCommandId } from "./clientActions";
 import type { OctopusClientAccessProfile } from "./electron";
 
-export type AirHandGestureId = "swipe_left" | "swipe_right" | "fist";
+export type AirHandGestureId = "swipe_left" | "swipe_right" | "two_finger_swipe_left" | "two_finger_swipe_right" | "fist";
 export type GestureEventSource = "camera" | "test";
 export type GestureCommandId = ClientCommandId | "none";
 export type GestureSensitivity = "responsive" | "balanced" | "deliberate";
@@ -22,6 +22,8 @@ export type GestureShortcutPreferences = Readonly<{
 export const airHandGestures: readonly { id: AirHandGestureId; label: string; detail: string }[] = [
   { id: "swipe_left", label: "Swipe left", detail: "Flick an open hand quickly to the left. Handy for going back without looking for a button." },
   { id: "swipe_right", label: "Swipe right", detail: "Flick an open hand quickly to the right. Handy for going forward again." },
+  { id: "two_finger_swipe_left", label: "Two-finger swipe left", detail: "Flick two raised fingers to the left to step to the previous tab in the top bar." },
+  { id: "two_finger_swipe_right", label: "Two-finger swipe right", detail: "Flick two raised fingers to the right to step to the next tab in the top bar." },
   { id: "fist", label: "Fist hold", detail: "Close your hand and hold it still for a moment to run the command you pick here." },
 ];
 
@@ -35,6 +37,8 @@ const DEFAULT_PREFERENCES: GestureShortcutPreferences = Object.freeze({
   mappings: Object.freeze({
     swipe_left: "navigate_back",
     swipe_right: "navigate_forward",
+    two_finger_swipe_left: "previous_surface",
+    two_finger_swipe_right: "next_surface",
     fist: "none",
   }),
   removedBuiltins: Object.freeze([]),

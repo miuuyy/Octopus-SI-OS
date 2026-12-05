@@ -147,6 +147,17 @@ export function clientDialogOwnsCommands(): boolean {
   ));
 }
 
+export function dismissTopClientLayer(): void {
+  const layers = [...document.querySelectorAll<HTMLElement>("[role='dialog'], [role='menu']")].filter((surface) => (
+    !surface.closest("[inert], [hidden], [aria-hidden='true'], [data-state='closed']")
+  ));
+  const layer = layers[layers.length - 1];
+  if (!layer) return;
+  const active = document.activeElement;
+  const target = active instanceof HTMLElement && layer.contains(active) ? active : layer;
+  target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "Escape", key: "Escape" }));
+}
+
 export function keyboardCommandConflictsWithEditing(command: ClientCommandId, shortcuts: KeyboardShortcutMap): boolean {
   return (shortcuts[command] ?? []).some((shortcut) => [
     "Mod+KeyB",

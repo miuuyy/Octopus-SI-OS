@@ -98,9 +98,9 @@ const moveY = (x, from, to, count, pose) => Array.from({ length: count }, (_, in
 const kinds = (interactions) => interactions.map((entry) => entry.type === "release" ? `release:${entry.outcome}` : entry.phase ? `${entry.type}:${entry.phase}` : entry.type);
 const aims = (frames) => run(frames).interactions.filter((entry) => entry.type === "point");
 
-test("a quick open-hand or two-finger flick is one swipe in the mirrored direction", () => {
+test("a quick open-hand flick is one swipe, and a two-finger flick is a tab swipe, in the mirrored direction", () => {
   assert.deepEqual(run([...still(0.35, 12, "open"), ...move(0.35, 0.65, 8, "open")]).commands, ["swipe_left"]);
-  assert.deepEqual(run([...still(0.65, 12, "v"), ...move(0.65, 0.35, 8, "v")]).commands, ["swipe_right"]);
+  assert.deepEqual(run([...still(0.65, 12, "v"), ...move(0.65, 0.35, 8, "v")]).commands, ["two_finger_swipe_right"]);
 });
 
 test("frames lost to motion blur or the frame edge do not drop the swipe", () => {
@@ -335,7 +335,7 @@ test("a point interaction moves focus while the Settings gesture page is mounted
         'import { GestureManager } from "./src/components/settings/GestureManager";',
         'import { useGestureFocus } from "./src/gestureFocus";',
         'export { emitGestureInteraction } from "./src/gestureShortcuts";',
-        'export function Page() { useGestureFocus("live", true, true); return createElement("main", null, createElement("button", { "data-probe": "left" }, "Left"), createElement("button", { "data-probe": "right" }, "Right"), createElement(GestureManager, { accessProfile: "live" })); }',
+        'export function Page() { useGestureFocus("live", true, true); return createElement("main", null, createElement("button", { "data-probe": "left" }, "Left"), createElement("button", { "aria-haspopup": "menu", "data-probe": "right", "data-state": "closed" }, "Right"), createElement(GestureManager, { accessProfile: "live" })); }',
       ].join("\n"),
       resolveDir: path.join(__dirname, ".."),
       loader: "tsx",
@@ -365,6 +365,7 @@ test("a point interaction moves focus while the Settings gesture page is mounted
     await new Promise((resolve) => setTimeout(resolve, 120));
     point("move", 0.11);
     assert.equal(focused(), "left");
+    assert.equal(w.document.activeElement?.dataset.probe, "left", "gesture focus moves DOM focus so focus-revealed row controls appear");
   } finally {
     root.unmount();
     dom.window.close();

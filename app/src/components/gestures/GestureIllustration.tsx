@@ -1,8 +1,8 @@
 import "./gestureIllustration.css";
 
-export type GestureArtId = "point" | "pinch" | "carry" | "throw" | "resize" | "swipe_left" | "swipe_right" | "fist";
+export type GestureArtId = "point" | "pinch" | "carry" | "throw" | "resize" | "swipe_left" | "swipe_right" | "two_finger_swipe_left" | "two_finger_swipe_right" | "fist";
 
-type HandShape = "open" | "point" | "pinch" | "fist";
+type HandShape = "open" | "two" | "point" | "pinch" | "fist";
 
 const FINGERS = [
   { id: "index", x: 17, extended: { y: 12, height: 24 }, curled: { y: 23, height: 13 } },
@@ -19,6 +19,8 @@ const LABELS: Record<GestureArtId, string> = {
   resize: "Two pinched hands pulling apart while the box between them grows",
   swipe_left: "An open hand flicking quickly to the left",
   swipe_right: "An open hand flicking quickly to the right",
+  two_finger_swipe_left: "Two raised fingers flicking left while the highlighted tab steps left",
+  two_finger_swipe_right: "Two raised fingers flicking right while the highlighted tab steps right",
   fist: "A closed fist held still while a ring fills around it",
 };
 
@@ -76,6 +78,16 @@ function Scene({ gesture }: { gesture: GestureArtId }) {
       </>
     );
   }
+  if (gesture === "two_finger_swipe_left" || gesture === "two_finger_swipe_right") {
+    return (
+      <>
+        {[46, 70, 94].map((x) => <rect className="gesture-art__tile" height={10} key={x} rx={5} width={20} x={x} y={6} />)}
+        <rect className="gesture-art__focus" height={14} rx={7} width={24} x={68} y={4} />
+        <path className="gesture-art__trail" d="M44 56 h72 M54 46 h52" />
+        <g className="gesture-art__mover"><Hand shape="two" x={80} y={60} scale={0.8} /></g>
+      </>
+    );
+  }
   if (gesture === "swipe_left" || gesture === "swipe_right") {
     return (
       <>
@@ -97,7 +109,9 @@ function Hand({ shape, x, y, scale, mirror = false, animated = false }: { shape:
   return (
     <g className={`gesture-art__hand is-${shape}${animated ? " is-animated" : ""}`} transform={`translate(${x} ${y}) scale(${mirror ? -scale : scale} ${scale}) translate(-32 -32)`}>
       {FINGERS.map((finger) => {
-        const extended = shape === "open" || (finger.id === "index" && (shape === "point" || shape === "pinch"));
+        const extended = shape === "open"
+          || (shape === "two" && (finger.id === "index" || finger.id === "middle"))
+          || (finger.id === "index" && (shape === "point" || shape === "pinch"));
         const box = extended ? finger.extended : finger.curled;
         return <rect className={`gesture-art__finger is-${finger.id}`} height={box.height} key={finger.id} rx={3.5} width={7} x={finger.x} y={box.y} />;
       })}

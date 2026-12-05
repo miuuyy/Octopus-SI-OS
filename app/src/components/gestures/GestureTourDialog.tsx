@@ -8,11 +8,11 @@ import { GestureIllustration, type GestureArtId } from "./GestureIllustration";
 
 type TourStep = "welcome" | "focus" | "commands";
 
-const STEP_ART: Readonly<Record<TourStep, GestureArtId>> = { welcome: "point", focus: "pinch", commands: "swipe_left" };
+const STEP_ART: Readonly<Record<TourStep, GestureArtId>> = { welcome: "point", focus: "pinch", commands: "two_finger_swipe_right" };
 const STEP_TITLE: Readonly<Record<TourStep, string>> = {
   welcome: "Welcome to gesture control",
   focus: "Point, then pinch",
-  commands: "Swipes and Home widgets",
+  commands: "Swipes, tabs and Home widgets",
 };
 const STEP_PRIMARY: Readonly<Record<TourStep, string>> = { welcome: "Take 2-step tour", focus: "Last step", commands: "Start using gestures" };
 
@@ -90,7 +90,7 @@ function TourBody({ step }: { step: TourStep }) {
   }
   return (
     <div className="flex w-full flex-col gap-2">
-      <TourCopy>Flick an open hand to go back or forward. Pick what each swipe does in Settings.</TourCopy>
+      <TourCopy>Flick an open hand to go back or forward, or two raised fingers to step between the tabs in the top bar. Point at the top edge to bring the bar in, or the left edge for the sidebar.</TourCopy>
       <TourCopy>{GESTURE_GUIDE.carry.sentence}</TourCopy>
     </div>
   );

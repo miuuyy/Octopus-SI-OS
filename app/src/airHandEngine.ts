@@ -185,7 +185,7 @@ export class AirHandGestureEngine {
   private miss(track: HandTrack, now: number, options: AirHandOptions, commands: AirHandGestureId[]): void {
     track.coasting = true;
     if (!track.confirmed) return;
-    const swiped = swipeCommand(track.swipe.lost(now, swipeThreshold(options.sensitivity), swipeSpeed(options.sensitivity)));
+    const swiped = swipeCommand(track.swipe.lost(now, swipeThreshold(options.sensitivity), swipeSpeed(options.sensitivity)), track.swipe.pose);
     if (swiped && this.mode.kind === "idle") commands.push(swiped);
   }
 
@@ -240,7 +240,7 @@ export class AirHandGestureEngine {
     const pointHeld = pointing || (track.pose === "none" && now < track.pointUntil);
     const swipeEligible = idle && track.engaged(now) && (track.pose === "open" || track.pose === "two");
     const threshold = Math.min(swipeThreshold(options.sensitivity), Math.max(SWIPE_MIN_TRAVEL, hand.palmWidth * SWIPE_HAND_WIDTHS));
-    const swiped = swipeCommand(track.swipe.update(hand.screen, now, swipeEligible, threshold, swipeSpeed(options.sensitivity)));
+    const swiped = swipeCommand(track.swipe.update(hand.screen, now, swipeEligible, threshold, swipeSpeed(options.sensitivity), track.pose), track.swipe.pose);
     if (swiped) commands.push(swiped);
 
     if (this.pointerId === track.id) {
@@ -657,9 +657,10 @@ const SWIPE_STRAIGHTNESS = 0.8;
 const SWIPE_SAME_DIRECTION_MS = 380;
 const SWIPE_RETURN_SUPPRESS_MS = 750;
 
-type SwipeSample = { at: number; x: number; y: number };
+type SwipeSample = { at: number; x: number; y: number; pose: HandPose };
 
 class SwipeDetector {
+  pose: HandPose = "open";
   private samples: SwipeSample[] = [];
   private ineligibleSince: number | null = null;
   private lostAt: number | null = null;
@@ -672,7 +673,7 @@ class SwipeDetector {
     this.lostAt = null;
   }
 
-  update(position: Point, now: number, eligible: boolean, threshold: number, speed: number): -1 | 0 | 1 {
+  update(position: Point, now: number, eligible: boolean, threshold: number, speed: number, pose: HandPose): -1 | 0 | 1 {
     this.lostAt = null;
     this.threshold = threshold;
     if (!eligible) {
@@ -683,7 +684,7 @@ class SwipeDetector {
     this.ineligibleSince = null;
     const latest = this.samples[this.samples.length - 1];
     if (latest && now - latest.at > SWIPE_STALE_MS) this.samples = [];
-    this.samples.push({ at: now, x: position.x, y: position.y });
+    this.samples.push({ at: now, x: position.x, y: position.y, pose });
     while (this.samples.length > 2 && now - (this.samples[0]?.at ?? now) > SWIPE_WINDOW_MS) this.samples.shift();
     return this.evaluate(now, threshold, speed);
   }
@@ -715,6 +716,7 @@ class SwipeDetector {
       }
       if (Math.abs(dx) < path * SWIPE_STRAIGHTNESS) continue;
       const direction: -1 | 1 = dx > 0 ? 1 : -1;
+      this.pose = strokePose(this.samples.slice(index));
       this.samples = [last];
       const previous = this.lastFired;
       if (previous) {
@@ -728,8 +730,14 @@ class SwipeDetector {
   }
 }
 
-function swipeCommand(direction: -1 | 0 | 1): AirHandGestureId | null {
+function strokePose(samples: readonly SwipeSample[]): HandPose {
+  const two = samples.filter((sample) => sample.pose === "two").length;
+  return two * 2 > samples.length ? "two" : "open";
+}
+
+function swipeCommand(direction: -1 | 0 | 1, pose: HandPose): AirHandGestureId | null {
   if (direction === 0) return null;
+  if (pose === "two") return direction > 0 ? "two_finger_swipe_right" : "two_finger_swipe_left";
   return direction > 0 ? "swipe_right" : "swipe_left";
 }
 
