@@ -718,7 +718,9 @@
         assert_eq!(recovered.unwrap(), current);
         assert!(crate::handler::completed_source_pending_continuity(&ctx, &descriptor, &RunId::new("foreign"), &input,
             10, &outcomes, 295, std::slice::from_ref(&entry)).is_err());
-        assert!(crate::handler::completed_source_pending_continuity(&ctx, &descriptor, &run, &input, 10, &outcomes, 296, &[entry]).is_err());
+        let error = crate::handler::completed_source_pending_continuity(&ctx, &descriptor, &run, &input, 10, &outcomes, 296, &[entry]).unwrap_err();
+        assert!(matches!(error, octopus_interfaces::InterfaceBoundaryError::FailedClosed(message)
+            if message == "completed source 10 in run run-a retained a pending effect at context generation 295, expected 296"));
         let saved = |id: &str| {
             let file = artifact(temp.path(), "tool.call", json!({"label":"tool.call","tool":"coder.exec","correlation_id":id,"codex_continuity":current}));
             octopus_run_authoring::PendingSourceIntent { source_movement_seq:10, artifact:cache_artifact(&ctx, &file), payload:file.read_payload_bytes().unwrap(), context_generation:295 }

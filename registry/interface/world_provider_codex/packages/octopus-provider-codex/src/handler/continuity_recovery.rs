@@ -265,7 +265,10 @@ pub(crate) fn completed_source_pending_continuity(
     let Some(state) = state.filter(|state| state.pending.as_ref().is_some_and(interrupted_pending_has_external_result))
         else { return Ok(None); };
     if state.context_generation != generation {
-        return Err(InterfaceDriverError::FailedClosed("completed source retained a pending effect without exact checked context coordinates".into()));
+        return Err(InterfaceDriverError::FailedClosed(format!(
+            "completed source {source_seq} in run {run} retained a pending effect at context generation {}, expected {generation}",
+            state.context_generation,
+        )));
     }
     Ok(Some(state))
 }

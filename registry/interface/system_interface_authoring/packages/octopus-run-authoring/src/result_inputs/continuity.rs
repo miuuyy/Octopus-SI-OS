@@ -340,10 +340,17 @@ impl ProviderOutputHandoff {
                 else {
                     return Err("result cannot attribute the prior authoring attempt".into());
                 };
-                if !context_publication::is_publication_completion(&pending, &attempt.authored.pending_handoff)
-                    || publisher.pending_handoff_evidence(&pending)?.iter().any(Option::is_none)
-                {
-                    return Err("result awaits the prior source's checked authoring completion".into());
+                if !context_publication::is_publication_completion(&pending, &attempt.authored.pending_handoff) {
+                    return Err(format!(
+                        "result source {} found writer attempt {} from source {owner} that does not complete context publication for source {}",
+                        self.source_movement_seq, attempt.authored.correlation_id, pending.source_movement_seq,
+                    ));
+                }
+                if let Some(index) = publisher.pending_handoff_evidence(&pending)?.iter().position(Option::is_none) {
+                    return Err(format!(
+                        "result source {} awaits admission of {} from source {owner} before context publication {}",
+                        self.source_movement_seq, pending.items[index].artifact_id, attempt.authored.correlation_id,
+                    ));
                 }
                 if !matches!(
                     publisher.install_authored_run(state, &attempt.authored).await?,

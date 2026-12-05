@@ -2000,8 +2000,11 @@ impl ProviderOutputHandoff {
             let manifest = if let Some((_, manifest, _, _)) = &known {
                 manifest.clone()
             } else {
-                if progress.pending.is_some() {
-                    return Err("writer Run already has a different admitted attempt".into());
+                if let Some((correlation, _, call)) = &progress.pending {
+                    return Err(format!(
+                        "writer Run {} already admitted {correlation} at movement {} while source {} requested {}",
+                        progress.binding.run, call.seq.0, self.source_movement_seq, planned.correlation_id,
+                    ));
                 }
                 let binding = self
                     .config

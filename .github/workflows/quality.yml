@@ -312,7 +312,8 @@ jobs:
           -E 'test(live_sleep_seal) | test(clean_boot_restores) | test(scan_between_task_exit_and_sleep_notice)
           | test(certified_boot_gaps) | test(retained_boot_projection) | test(exact_result_transit)
           | test(interrupt_revision_replays_exact_sibling) | test(receipt_window_checks_distinct)
-          | test(checked_chain_projects_foreign_grants_but_checks_their_integrity)'
+          | test(checked_chain_projects_foreign_grants_but_checks_their_integrity)
+          | test(recovery_uses_the_last_admitted_generation_and_the_exact_parallel_call)'
 
       - name: Tool-door sleep, wake boundaries and ledger reader continuity
         run: cargo nextest run --locked -p octopus-process-session-tool-runtime --lib -E 'test(reading_the_ledger_does_not_wake_its_readers) | test(deferred_decode_preserves_prepared_sources) | test(sleeping_door) | test(callback_sleep_veto) | test(host_shutdown_detaches_and_same_formation_can_restart)'
