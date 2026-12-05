@@ -6,6 +6,7 @@ const { createLabCatalog } = require("./labCatalog.cjs");
 const { connectionContext, connectionInput, createApplicationConnectionHost } = require("./applicationConnection.cjs");
 const fixtureConnectionModule = require("./fixtureConnectionModule.cjs");
 const { applicationInterfaceUsage, applicationUsage } = require("./projection/applicationCatalog.cjs");
+const { summarizeMovementRows } = require("./projection/movementSummary.cjs");
 const { resolveJsonPointer } = require("./projection/privateConfiguration.cjs");
 
 const FIXTURE_ROOT_EE_ID = "lab_ee_home";
@@ -364,7 +365,9 @@ function createFixtureProjectionStore(options = {}) {
       case "projection.operator.providers.status":
         return { providers: fixtureProviderStatus(data.chats) };
       case "projection.movements.list":
-        return fixtureMovementPage(data.movements, params);
+        return params.summary === undefined
+          ? fixtureMovementPage(data.movements, params)
+          : { summary: summarizeMovementRows(data.movements, params.summary) };
       case "projection.movements.payload":
         return { resolved: false, blob_path: String(params.blob_path || ""), size: 0, text: "", truncated: false };
       case "projection.client_surfaces.list":

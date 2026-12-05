@@ -52,8 +52,8 @@ const PROJECTION_SOURCES: Record<ClientSurfaceReadMethod, { params: string; retu
     returns: "{marks:[admitted mark rows]}",
   },
   "projection.movements.list": {
-    params: "limit and the ledger index cursor/search parameters",
-    returns: "{movements, total, next_seq}",
+    params: "limit and the ledger index cursor/search parameters, or summary {start_unix_ms, end_unix_ms, buckets}",
+    returns: "{movements, total, next_seq}, or {summary} with counts, series and top rows",
   },
   "projection.scheduled_interfaces.list": {
     params: "none",

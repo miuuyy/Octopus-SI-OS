@@ -8,6 +8,7 @@ const { openWatchLedger } = require("./watchLedger.cjs");
 const { parseProjectionReadRequest } = require("./projectionReadContract.cjs");
 const { createProjectionContext } = require("./projection.cjs");
 const { movementPayloadPreview, movementRunId } = require("./projection/movementRows.cjs");
+const { readMovementSummary } = require("./projection/movementSummary.cjs");
 const { readContentAddressedArtifactPayload } = require("./contentAddressedArtifact.cjs");
 const { activityPayloadText, operatorChatTurnText } = require("./projection/operatorChatEvents.cjs");
 
@@ -400,6 +401,7 @@ function createLedgerOnlyProjectionEngine(layout, sourceLabel) {
 
   function queryMovementsPage(params = {}) {
     return withDb((db) => {
+      if (params.summary !== undefined) return { summary: readMovementSummary(db, params.summary) };
       const limit = Math.min(1000, Math.max(1, Number(params.limit) || 200));
       const beforeSeq = Number.isSafeInteger(params.before_seq) && params.before_seq >= 0 ? params.before_seq : null;
       const afterSeq = Number.isSafeInteger(params.after_seq) && params.after_seq >= 0 ? params.after_seq : null;

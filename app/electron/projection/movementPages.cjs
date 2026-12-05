@@ -3,11 +3,21 @@ module.exports = { movementPagesProjection };
 const fsSync = require("node:fs");
 const fs = require("node:fs/promises");
 const { compareMovementOrder, escapeSqlLike, indexedUnsignedInteger, matchesMovementPage, movementBaseKind, movementKindText, movementPageRequiresIndex, movementRows, normalizeIndexedProjectionMovement, normalizedMovementKindFilter, openValidatedLedgerIndex, optionalUnsignedInteger, projectMovementRows } = require("./movementRows.cjs");
+const { readMovementSummary } = require("./movementSummary.cjs");
 const { preserveProjectionEvidenceError } = require("./registryRows.cjs");
 const { ledgerArtifactLabel, limitRows, numberValue, stringValue } = require("./values.cjs");
 
 function movementPagesProjection(store) {
   async function readMovementPage(projection, params) {
+    if (params?.summary !== undefined) {
+      const index = await openValidatedLedgerIndex(projection);
+      if (!index) throw new Error("ledger index is required for a movement summary");
+      try {
+        return { summary: readMovementSummary(index.database, params.summary) };
+      } finally {
+        index.database.close();
+      }
+    }
     const indexed = await readIndexedMovementPage(projection, params);
     if (indexed) return indexed;
     if (movementPageRequiresIndex(params)) {

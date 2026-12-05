@@ -209,6 +209,9 @@ test("watch streamer serves read-only ledger-only projection, enforces access ke
     assert.equal(detail.run.run_id, "run_demo_1");
     const dated = await read("projection.movements.list", { recorded_after_unix_ms: 75, recorded_before_unix_ms: 76 });
     assert.deepEqual(dated.movements.map(row => row.seq), [76, 75]);
+    const { summary } = await read("projection.movements.list", { summary: { start_unix_ms: 75, end_unix_ms: 77, buckets: 2 } });
+    assert.equal(summary.totals.movements, 2);
+    assert.deepEqual(summary.series.movements, [1, 1]);
 
     const removed = profileStore.remove(saved.id);
     assert.equal(removed.removed, true);

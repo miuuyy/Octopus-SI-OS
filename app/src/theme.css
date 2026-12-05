@@ -68,11 +68,7 @@
 .rg-empty,
 .rg-detail-title span,
 .panel-empty,
-.binding-row span,
-.metric-card span,
-.metric-card em,
-.metric-event-row time,
-.metric-event-row em {
+.binding-row span {
   color: var(--oc-color-text-muted);
 }
 
@@ -81,11 +77,7 @@
 .rg-row strong,
 .rg-detail-title strong,
 .json-panel-label,
-.binding-row strong,
-.metric-card strong,
-.metrics-panel h2,
-.distribution-row strong,
-.source-error strong {
+.binding-row strong {
   color: var(--oc-color-text);
 }
 
@@ -111,8 +103,7 @@
 .rg-row,
 .custom-surface-head,
 .custom-table th,
-.custom-table td,
-.source-error {
+.custom-table td {
   border-color: var(--oc-color-border);
 }
 
@@ -138,11 +129,6 @@
   background: var(--oc-color-raised);
 }
 
-.distribution-row span,
-.metric-event-row strong {
-  color: var(--oc-color-text-soft);
-}
-
 .custom-table th {
   background: var(--oc-color-surface);
 }
@@ -150,19 +136,6 @@
 .binding-row {
   border-color: var(--oc-color-border);
   background: var(--oc-color-card);
-}
-
-.metric-card,
-.metrics-panel {
-  border-color: var(--oc-color-border);
-}
-
-.distribution-row div {
-  background: var(--oc-color-control);
-}
-
-.distribution-row i {
-  background: var(--oc-color-text-muted);
 }
 
 .eventlog-filter,
