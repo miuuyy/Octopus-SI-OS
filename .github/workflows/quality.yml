@@ -518,6 +518,10 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          # V8 writes its archive outside Cargo's per-crate build directory.
+          # Restore dependencies and let the build script produce the native archive.
+          cache-targets: false
 
       - name: Install test runner
         uses: taiki-e/install-action@v2
