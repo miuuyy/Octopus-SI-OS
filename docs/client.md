@@ -151,8 +151,9 @@ orb, and **Digits**. The Digits orb is a sphere of plain marks without glow or
 fill, white on dark themes and blue on light ones. It turns one way at a steady
 pace. When a call starts, the Home waves bow and turn in depth until they close
 into the sphere; when it ends, the sphere opens back into the waves. At rest the
-marks are points; while Octopus thinks they become digits and a wave of brighter
-ones sweeps around the sphere; while it speaks rows of points grow from the
+marks are points; while Octopus thinks a slow wave drifts across the sphere, the
+points under it swell, and they link up with their neighbours by dotted threads
+that pulses run along; while it speaks rows of points grow from the
 surface, carrying the voice outward from the front of the sphere; while it
 listens they ripple with the operator's voice.
 
@@ -341,7 +342,7 @@ An extension's source is client configuration, not an interface binding. For
 example, selecting an Obsidian vault for **Memory** gives that widget a folder
 to display; it does not create a runtime memory module or bind the vault to a
 task. **Metrics** similarly presents existing evidence rather than creating
-another event log.
+another event log: it counts the movement ledger over the chosen period.
 
 ![Extensions catalog with Home widgets, workspace tabs, and guided repairs](images/client/extensions.png)
 
@@ -429,7 +430,8 @@ separately, and nothing they count leaves the client.
 client. It includes camera selection, command mappings, custom pose recording,
 and a live preview. The first time you turn it on, a short tour asks for the
 camera and shows pointing, pinching and swipes; **Take the tour** repeats it.
-While gesture control is on, a hand button sits in the navigation rail. Its dot
+While gesture control is on, a hand button sits in the window's top bar, beside
+Settings. Its dot
 shows whether the camera is live, and its menu shows the preview and turns
 gesture control off. **Turn gesture control on or off** is also in the command
 menu and can be given a keyboard shortcut. Camera access is required. Hand tracking runs on the GPU in
@@ -453,7 +455,9 @@ targets — buttons, fields, tabs, list rows, and Home widgets:
 | **Pinch and move** | Carries the focused Home widget; releasing drops it. |
 | **Throw** | Releasing a carried widget mid-motion hides it. |
 | **Two-hand pinch** | Spreading or closing both pinched hands resizes the focused widget; moving them together carries it. |
-| **Swipe left / right** (quick flick, open hand or two fingers) | Runs a mapped client command, Back and Forward by default. |
+| **Point at the top or left edge** | Brings in the hidden top bar or the sidebar, as the mouse does; they hide again when the hand moves away. |
+| **Swipe left / right** (quick flick, open hand) | Runs a mapped client command, Back and Forward by default. Over an open menu or dialog, Back closes it. |
+| **Two-finger swipe left / right** | Runs a mapped client command, the previous and next tab of the top bar by default. |
 | **Fist hold** | Runs a mapped client command, none by default. |
 
 Both hands are tracked at once, and each keeps its side as it moves or briefly
@@ -463,7 +467,11 @@ target that is clearly closer and stays closer for a moment, so tremor near a
 border does not flip it. A pose is read by a vote over the last few frames, so
 a frame or two misread mid-gesture does not interrupt pointing. Pointing starts
 a moment after the pose settles, and a hand that blurs or leaves keeps the last
-target instead of teleporting focus. Focus stays inside an open dialog or menu.
+target instead of teleporting focus. Focus stays inside an open dialog or menu,
+and reaches the buttons that open menus and panels. The focused control also
+takes keyboard focus, so row actions that appear on hover appear for it and an
+icon button shows its tooltip; typing fields take focus only on a pinch. Only targets on screen are
+measured, so long task threads and lists stay cheap to point across.
 A pinch is judged by the 3D distance between the thumb and index fingertips
 relative to the size of the hand, with separate thresholds for closing and
 opening, so a finger pointed toward the camera, whose tip only appears to touch
@@ -474,7 +482,8 @@ ignored for a quarter of a second after a release, so one wobbly pinch never
 selects several times. A small wobble while pinching still selects, and a pinch
 on a control that cannot move always selects when released. A pinch survives a
 few blurred or dropped frames, and a hand that leaves the camera mid-pinch
-cancels instead of selecting. A swipe needs an open hand or two fingers and is
+cancels instead of selecting. A swipe needs an open hand or two fingers, which of the two is read over the
+whole stroke, and is
 judged by speed and straightness, so a frame lost to motion blur still counts,
 the hand returning is not read as a swipe the other way, and a hand turning
 through an unclear pose never swipes. **Spatial widget
@@ -491,7 +500,8 @@ the current recognizer and prints the recorded and replayed decisions side by
 side.
 
 Focus and selection also work inside Settings, so the preview can be tried in
-place. Mapped commands wait until Settings closes. The preview shows each
+place. Mapped commands wait until Settings closes; in Inbox, a gesture mapped to
+Back closes it, as the keyboard shortcut does. The preview shows each
 tracked hand with its side and pose, the last recognized gesture and what it
 did, and the focused target. It also measures how many frames per second the
 camera really delivers and warns when that is too few; a dim room or a phone

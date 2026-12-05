@@ -1,5 +1,5 @@
 import { LIGHT_SCENE_PARTICLE_COLOR } from "../../design-system/sceneParticlePalette";
-import { ORB_COLUMNS, ORB_POSE_GLSL, ORB_ROWS } from "./voiceOrbNumerals";
+import { ORB_COLUMNS, ORB_POSE_GLSL, ORB_ROWS } from "./voiceOrbMarks";
 import { WAVE_FIELD_GLSL } from "./voiceWaveField";
 
 export type WaveDustFrame = {

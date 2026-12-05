@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { useShouldReduceMotion, type VoiceOrb } from "../../appearance";
 import { createWaveDust, type WaveDust } from "./voiceWaveDust";
 import { WAVE_FIELD_GLSL } from "./voiceWaveField";
-import { createOrbNumerals, ORB_VOICE_SAMPLES, type OrbNumerals } from "./voiceOrbNumerals";
+import { createOrbMarks, ORB_VOICE_SAMPLES, type OrbMarks } from "./voiceOrbMarks";
 import { deliverSceneFrame, offerSceneFrames } from "./sceneFrames";
 import { SCENE_RIPPLE_IGNORED_TARGETS, SCENE_RIPPLE_REACH, SCENE_RIPPLE_SECONDS } from "./sceneRipple";
 import type { VoicePhase } from "./useVoiceSession";
@@ -830,7 +830,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
     let smoothVoice = 0;
     let smoothThinking = 0;
     let smoothListening = 0;
-    let smoothNumerals = 0;
+    let smoothLinks = 0;
     let thoughtTime = staticScene ? 3.7 : 0;
     let spinTime = 0;
     let settledFor = 0;
@@ -838,7 +838,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
     let unwindFrom = 0;
     let unwindTo = 0;
     let unwindStart = 0;
-    let seamTime = staticScene ? 3.7 : 0;
+    let linkTime = staticScene ? 3.7 : 0;
     let speechTime = staticScene ? 3.7 : 0;
     let renderPixelRatio = 1;
     let measuredSphere = 0;
@@ -856,7 +856,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
     let activeUntil = 0;
     let background = readBackgroundColor(canvas);
     let dust: WaveDust;
-    let numerals: OrbNumerals;
+    let marks: OrbMarks;
     let program: WebGLProgram;
     let vertexArray: WebGLVertexArrayObject;
     let uniforms: ShaderUniforms;
@@ -869,7 +869,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
       }
       vertexArray = createdVertexArray;
       uniforms = readUniforms(gl, program);
-      numerals = createOrbNumerals(gl, createProgram);
+      marks = createOrbMarks(gl, createProgram);
       dust = createWaveDust(gl, createProgram);
     } catch (error) {
       setFailure(error instanceof Error && error.message ? error.message : "The voice scene could not start");
@@ -941,8 +941,8 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
       smoothSpeaking = approach(smoothSpeaking, next.speaking, elapsed, next.speaking > smoothSpeaking ? 3.2 : 1.1);
       smoothVoice = approach(smoothVoice, next.voice, elapsed, next.voice > smoothVoice ? 14 : 5);
       smoothListening = approach(smoothListening, next.listening, elapsed, next.listening > smoothListening ? 10 : 4);
-      const numeralsTarget = smoothStep(0.08, 0.42, next.thinking);
-      smoothNumerals = staticScene ? numeralsTarget : approach(smoothNumerals, numeralsTarget, elapsed, numeralsTarget > smoothNumerals ? 2.4 : 1.3);
+      const linksTarget = smoothStep(0.08, 0.42, next.thinking);
+      smoothLinks = staticScene ? linksTarget : approach(smoothLinks, linksTarget, elapsed, linksTarget > smoothLinks ? 2.4 : 1.3);
       if (!staticScene) {
         thoughtTime += elapsed * smoothThinking * 1.8;
         if (!frame.ambient) {
@@ -963,8 +963,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
           settledFor = 0;
           spinTime = 0;
         }
-        seamTime += elapsed * (0.1 + smoothNumerals * 1.25);
-        
+        linkTime += elapsed * (0.55 + smoothLinks * 0.9);
         speechTime += elapsed * smoothSpeaking * (0.55 + smoothVoice * 0.8) * 1.35;
       }
       voiceSampleAge += elapsed;
@@ -987,7 +986,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
         smoothVoice = 0;
         smoothThinking = 0;
         smoothListening = 0;
-        smoothNumerals = 0;
+        smoothLinks = 0;
       }
 
       gl.clearColor(0, 0, 0, 0);
@@ -1033,16 +1032,16 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
         spin: spinTime,
         width: canvas.width,
       });
-      if (!classic) numerals.draw({
+      if (!classic) marks.draw({
         background,
         centerX: orbCenter[0],
         centerY: orbCenter[1],
         error: frame.phase === "error" ? 1 : 0,
         height: canvas.height,
         listening: smoothListening,
-        numerals: smoothNumerals,
+        thinking: smoothLinks,
+        thought: linkTime,
         radius,
-        seam: seamTime - 0.42 * Math.sin(seamTime),
         seconds,
         gather: staticScene ? reveal : smoothStep(2.1, 3, revealElapsed),
         speaking: smoothSpeaking,
@@ -1201,7 +1200,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
       canvas.removeEventListener("webglcontextlost", loseContext);
       window.cancelAnimationFrame(animationFrame);
       gl.deleteVertexArray(vertexArray);
-      numerals.dispose();
+      marks.dispose();
       dust.dispose();
       gl.deleteProgram(program);
     };
