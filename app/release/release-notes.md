@@ -1,3 +1,7 @@
+Octopus OS is an agentic OS for long-horizon autonomy: what it cannot do, it builds for itself. A small Rust kernel keeps goals, permissions, runs, tools and context as durable records, and the macOS app brings them together in Home, Projects, Agents and Tasks, by text or voice.
+
+This is an alpha research preview. Home, tasks, voice, projects, agents and the provider integrations are ready for daily use; gesture control is in beta. Persisted formats can still change between releases, and an incompatible release asks for a fresh Home.
+
 Octopus {{version}} includes:
 
 - **macOS desktop app (`Octopus-{{version}}-macos-{{architecture}}.dmg`)** for macOS 14 or later ({{architecture}}), bundling the runtime, local packages, and pinned Codex CLI.
