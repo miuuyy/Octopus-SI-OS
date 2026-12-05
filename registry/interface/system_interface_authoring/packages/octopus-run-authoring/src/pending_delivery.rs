@@ -5,6 +5,7 @@ use octopus_ledger_index::{InterfaceArrivalProjection, RetainedArrivalState};
 pub(super) struct Ledger {
     interface: InterfaceId,
     path: PathBuf,
+    boot: Option<(octopus_interface_transport::VerifiedReaderPrefix, PathBuf)>,
     ledger: Arc<ledger_rows::LedgerRows>,
     max_row_bytes: u64,
     offset: u64,
@@ -24,6 +25,7 @@ impl Ledger {
             interface,
             ledger: if path.as_os_str().is_empty() { ledger_rows::LedgerRows::detached(&path) } else { ledger_rows::LedgerRows::shared(&path) },
             path,
+            boot: None,
             max_row_bytes,
             offset: 0,
             observed_length: 0,
@@ -40,11 +42,67 @@ impl Ledger {
         Ok(self.next_sequence)
     }
 
+    pub(super) fn set_boot_prefix(&mut self, ctx: &InterfaceLiftContext) {
+        if self.offset == 0 {
+            self.boot = ctx.boot_prefix.clone().map(|proof| (proof, ctx.ledger_index_path.clone()));
+        }
+    }
+
+    fn from_boot_rows(&self, file: &mut std::fs::File, prefix: &octopus_interface_transport::VerifiedReaderPrefix,
+                      index_path: &Path) -> Option<Self> {
+        let metadata = file.metadata().ok()?;
+        if !prefix.matches(&self.interface, &metadata) { return None; }
+        let (upper, end, expected) = prefix.emission_count();
+        // Keep the optimization bounded for a heavily shared folder. The normal
+        // streaming path has no row-count limit.
+        if expected > 65_536 { return None; }
+        let mut staged = Self::new(self.interface.clone(), self.path.clone(), self.max_row_bytes);
+        if expected != 0 {
+            let index = LedgerSqliteReader::open(index_path).ok()?;
+            let candidates = index.rows_from_interface_before(self.interface.as_str(), upper, expected + 1).ok()?;
+            if candidates.len() as u64 != expected { return None; }
+            let mut last = None;
+            let mut last_end = 0;
+            let mut bytes = Vec::new();
+            for hint in candidates {
+                let length = hint.end_offset.checked_sub(hint.start_offset)?;
+                if hint.seq >= upper || last.is_some_and(|seq| seq >= hint.seq) || hint.start_offset < last_end
+                    || hint.end_offset > end || length == 0 || length > self.max_row_bytes { return None; }
+                file.seek(std::io::SeekFrom::Start(hint.start_offset.saturating_sub(1))).ok()?;
+                if hint.start_offset > 0 {
+                    let mut boundary = [0];
+                    file.read_exact(&mut boundary).ok()?;
+                    if boundary != [b'\n'] { return None; }
+                }
+                bytes.resize(usize::try_from(length).ok()?, 0);
+                file.read_exact(&mut bytes).ok()?;
+                let row = bytes.strip_suffix(b"\n")?;
+                if row.contains(&b'\n') { return None; }
+                let route = octopus_ledger::decode_durable_movement_route(row, usize::try_from(hint.seq).ok()?).ok()?;
+                if route.seq.0 != hint.seq || route.from != Endpoint::Interface(self.interface.clone()) { return None; }
+                staged.observe_own(&bytes, hint.seq).ok()?;
+                last = Some(hint.seq);
+                last_end = hint.end_offset;
+            }
+        }
+        // Exactly the canonical number of distinct rows, each proved at its
+        // authoritative source, seq and byte boundaries. A missing, extra or
+        // stale SQLite candidate discards all staged state and streams instead.
+        staged.offset = end;
+        staged.next_sequence = upper;
+        Some(staged)
+    }
+
     fn refresh(&mut self) -> Result<(), String> {
         let mut file = std::fs::File::open(&self.path).map_err(|error| error.to_string())?;
         let length = file.metadata().map_err(|error| error.to_string())?.len();
         if length < self.observed_length.max(self.offset) {
             return Err("retained provider output ledger shrank behind its observed prefix".into());
+        }
+        if let Some((proof, index)) = self.boot.take() {
+            if let Some(staged) = self.from_boot_rows(&mut file, &proof, &index) {
+                *self = staged;
+            }
         }
         self.observed_length = length;
         file.seek(std::io::SeekFrom::Start(self.offset))
@@ -73,66 +131,71 @@ impl Ledger {
                 self.offset = next_offset;
                 continue;
             }
-            let movement = self
-                .ledger
-                .decode_with_grant_if(&row, self.next_sequence, |movement| {
-                    movement.kind == MovementKind::InterfaceArrival
-                        && movement.invocation_metadata.as_ref().and_then(|metadata| metadata.invocation())
-                            .is_some_and(|metadata| !metadata.required_verified_artifacts.is_empty())
-                })?;
-            if let Some(artifact) = movement.artifact.as_ref().filter(|_| {
-                movement.from == Endpoint::Interface(self.interface.clone())
-                    && matches!(
-                        movement.kind,
-                        MovementKind::ArtifactMoved
-                            | MovementKind::InterfaceArrival
-                            | MovementKind::DeliveryRefused
-                    )
-            }) {
-                let artifact = artifact_ref_key(artifact);
-                match movement.invocation_metadata.as_ref() {
-                    Some(octopus_ledger::MovementMetadata::ArrivalFanout(metadata)) => {
-                        for target in &metadata.arrival_fanout.targets {
-                            let key =
-                                (artifact.clone(), RuntimeCoordinateKey::from_runtime(target));
-                            self.submitted.insert(key.clone());
-                            self.scoped.insert(key);
-                        }
-                    }
-                    Some(metadata) => {
-                        if let Some((scope, runtime)) = metadata.invocation()
-                            .filter(|_| movement.kind == MovementKind::InterfaceArrival)
-                            .and_then(|metadata| metadata.delivery_scope_seq.zip(metadata.runtime.as_ref()))
-                        {
-                            self.arrival_scopes.insert(movement.seq.0, (scope, artifact.clone(), RuntimeCoordinateKey::from_runtime(runtime)));
-                        }
-                        let runtime = match metadata {
-                            octopus_ledger::MovementMetadata::Invocation(metadata) => {
-                                metadata.runtime.as_ref()
-                            }
-                            octopus_ledger::MovementMetadata::Delivery(metadata) => {
-                                metadata.runtime.as_ref()
-                            }
-                            _ => None,
-                        };
-                        if let Some(runtime) = runtime {
-                            self.submitted
-                                .insert((artifact, RuntimeCoordinateKey::from_runtime(runtime)));
-                        } else {
-                            self.unattributed.insert(artifact);
-                        }
-                    }
-                    None => {
-                        self.unattributed.insert(artifact);
-                    }
-                }
-            }
-            self.index
-                .observe(&movement)
-                .map_err(|error| error.to_string())?;
+            self.observe_own(&row, self.next_sequence)?;
             self.next_sequence += 1;
             self.offset = next_offset;
         }
+    }
+
+    fn observe_own(&mut self, row: &[u8], seq: u64) -> Result<(), String> {
+        let movement = self
+            .ledger
+            .decode_with_grant_if(row, seq, |movement| {
+                movement.kind == MovementKind::InterfaceArrival
+                    && movement.invocation_metadata.as_ref().and_then(|metadata| metadata.invocation())
+                        .is_some_and(|metadata| !metadata.required_verified_artifacts.is_empty())
+            })?;
+        if let Some(artifact) = movement.artifact.as_ref().filter(|_| {
+            movement.from == Endpoint::Interface(self.interface.clone())
+                && matches!(
+                    movement.kind,
+                    MovementKind::ArtifactMoved
+                        | MovementKind::InterfaceArrival
+                        | MovementKind::DeliveryRefused
+                )
+        }) {
+            let artifact = artifact_ref_key(artifact);
+            match movement.invocation_metadata.as_ref() {
+                Some(octopus_ledger::MovementMetadata::ArrivalFanout(metadata)) => {
+                    for target in &metadata.arrival_fanout.targets {
+                        let key =
+                            (artifact.clone(), RuntimeCoordinateKey::from_runtime(target));
+                        self.submitted.insert(key.clone());
+                        self.scoped.insert(key);
+                    }
+                }
+                Some(metadata) => {
+                    if let Some((scope, runtime)) = metadata.invocation()
+                        .filter(|_| movement.kind == MovementKind::InterfaceArrival)
+                        .and_then(|metadata| metadata.delivery_scope_seq.zip(metadata.runtime.as_ref()))
+                    {
+                        self.arrival_scopes.insert(movement.seq.0, (scope, artifact.clone(), RuntimeCoordinateKey::from_runtime(runtime)));
+                    }
+                    let runtime = match metadata {
+                        octopus_ledger::MovementMetadata::Invocation(metadata) => {
+                            metadata.runtime.as_ref()
+                        }
+                        octopus_ledger::MovementMetadata::Delivery(metadata) => {
+                            metadata.runtime.as_ref()
+                        }
+                        _ => None,
+                    };
+                    if let Some(runtime) = runtime {
+                        self.submitted
+                            .insert((artifact, RuntimeCoordinateKey::from_runtime(runtime)));
+                    } else {
+                        self.unattributed.insert(artifact);
+                    }
+                }
+                None => {
+                    self.unattributed.insert(artifact);
+                }
+            }
+        }
+        self.index
+            .observe(&movement)
+            .map_err(|error| error.to_string())?;
+        Ok(())
     }
 
     fn scope(&mut self, identity: &Identity) -> Result<Option<Scope>, String> {
@@ -487,6 +550,69 @@ impl ProviderOutputHandoff {
             biased;
             _ = self.ctx.cancel.cancelled() => Err("provider pending output delivery was cancelled".into()),
             result = delivery => result,
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod sparse_tests {
+    use super::*;
+    use octopus_interface_transport::BootMovementFrontier;
+    use octopus_ledger::{Lamport, Seq, TraceId};
+    use octopus_ledger_index::LedgerSqliteIndex;
+    use octopus_ledger_store::DurableLog;
+    use std::io::Write;
+
+    #[test]
+    fn retained_boot_projection_validates_cardinality_and_bytes_before_skipping() {
+        let temp = tempfile::tempdir().unwrap();
+        let log_path = temp.path().join("movements.jsonl");
+        let index = temp.path().join("index.sqlite");
+        let mine = InterfaceId::new("mine");
+        let write_log = |path: &Path, own_seq| {
+            let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+            for n in 0..4096 {
+                let row = Movement {
+                    seq: Seq(n), lamport: Lamport(n+1), recorded_at_unix_ms: n, trace: TraceId("t".into()),
+                    from: Endpoint::Interface(if n == own_seq { mine.clone() } else { "else".into() }),
+                    to: Endpoint::Interface("other".into()), kind: MovementKind::ArtifactMoved,
+                    artifact: Some(ArtifactRef { id: format!("a:{n}").into(), content: ContentHash::of_bytes(b"a") }),
+                    invocation_metadata: None,
+                };
+                serde_json::to_writer(&mut out,&row).unwrap();
+                out.write_all(b"\n").unwrap();
+            }
+        };
+        write_log(&log_path, 1200);
+        let log = DurableLog::open(&log_path).unwrap();
+        let rows = log.try_boot_movements_from(Seq(0)).unwrap();
+        let prefix = BootMovementFrontier::from_durable_movements(&rows, &log, &log.checked_file_metadata().unwrap())
+            .unwrap().for_reader(&mine).unwrap();
+        drop(LedgerSqliteIndex::open_healthy_from_movements(&index, &log, &rows).unwrap());
+        let make = || Ledger::new(mine.clone(), log_path.clone(), 8192);
+        let mut sequential = make();
+        let start = std::time::Instant::now();
+        sequential.refresh().unwrap();
+        let normal = start.elapsed();
+        let start = std::time::Instant::now();
+        let selected = make().from_boot_rows(&mut std::fs::File::open(&log_path).unwrap(), &prefix, &index).unwrap();
+        eprintln!("retained {} rows/{} bytes: sequential {:?}, counted seek {:?}", rows.len(),
+            log_path.metadata().unwrap().len(), normal, start.elapsed());
+        assert_eq!(selected.unattributed, sequential.unattributed);
+        assert_eq!(selected.unattributed.len(), 1);
+        assert_eq!(selected.offset, sequential.offset);
+        // Same number of hints, but the wrong row, OR a missing candidate.
+        for own in [3000, 5000] {
+            let other = temp.path().join(format!("log-{own}"));
+            let wrong_index = temp.path().join(format!("index-{own}"));
+            write_log(&other, own);
+            let log = DurableLog::open(other).unwrap();
+            drop(LedgerSqliteIndex::open_healthy(&wrong_index, &log).unwrap());
+            let mut staged = make();
+            assert!(staged.from_boot_rows(&mut std::fs::File::open(&log_path).unwrap(), &prefix, &wrong_index).is_none());
+            staged.boot = Some((prefix.clone(), wrong_index));
+            staged.refresh().unwrap();
+            assert_eq!(staged.unattributed, sequential.unattributed);
         }
     }
 }

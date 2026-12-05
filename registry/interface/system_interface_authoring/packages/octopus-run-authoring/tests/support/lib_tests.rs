@@ -11,7 +11,7 @@
     fn reconciled_result_input_keeps_its_place_before_its_outputs() {
         let entry = |label: &str, seq: u64| SessionContextArtifact {
             label: label.into(),
-            payload: serde_json::json!({"label": label}),
+            payload: serde_json::json!({"label": label}).into(),
             source_artifact: ArtifactRef { id: ArtifactId::new(format!("{label}:{seq}")), content: ContentHash::of_bytes(label.as_bytes()) },
             source_movement_seq: Some(seq),
         };
@@ -741,7 +741,7 @@
             let bytes = serde_json::to_vec(&payload).unwrap();
             let file = InterfaceArtifactFile::write(&temp.path().join("emitted"), label, &bytes).unwrap();
             let entry = SessionContextArtifact {
-                label: label.into(), payload: value, source_artifact: pin_artifact(&file, &blobs), source_movement_seq: Some(seq),
+                label: label.into(), payload: value.into(), source_artifact: pin_artifact(&file, &blobs), source_movement_seq: Some(seq),
             };
             (entry, bytes)
         };
@@ -750,7 +750,7 @@
         let input_bytes = serde_json::to_vec(&input_value).unwrap();
         let input_file = InterfaceArtifactFile::write(&temp.path().join("inbox"), input_label, &input_bytes).unwrap();
         let input = (SessionContextArtifact {
-            label: input_label.into(), payload: input_value, source_artifact: pin_artifact(&input_file, &blobs),
+            label: input_label.into(), payload: input_value.into(), source_artifact: pin_artifact(&input_file, &blobs),
             source_movement_seq: Some(35),
         }, input_bytes);
         let parent = write("first", None, &[], 30);
@@ -785,7 +785,7 @@
         });
         let file = InterfaceArtifactFile::write(&dir.path().join("emitted"), "interface.artifact.output", &serde_json::to_vec(&payload).unwrap()).unwrap();
         let mut entry = SessionContextArtifact {
-            label: "interface.artifact.output".into(), payload,
+            label: "interface.artifact.output".into(), payload: payload.into(),
             source_artifact: pin_artifact(&file, &blobs), source_movement_seq: Some(8),
         };
         let limits = InterfaceHostIoLimits { max_control_frame_bytes: 1_048_576, max_stderr_bytes: 262_144, max_manifest_bytes: 1_048_576, max_payload_bytes: 1_048_576 };
@@ -1404,7 +1404,7 @@
         let content = ContentHash::of_bytes(source.as_bytes());
         SessionContextArtifact {
             label: label.to_string(),
-            payload,
+            payload: payload.into(),
             source_artifact: ArtifactRef {
                 id: ArtifactId::new(format!("{label}:{}", content.to_hex())),
                 content,
@@ -1437,7 +1437,7 @@
         for corruption in ["payload", "source", "sequence", "label", "order"] {
             let mut invalid = snapshot.clone();
             match corruption {
-                "payload" => invalid[3].payload = serde_json::json!({"corrupt": true}),
+                "payload" => invalid[3].payload = serde_json::json!({"corrupt": true}).into(),
                 "source" => invalid[3].source_artifact = entry("other", 7).source_artifact,
                 "sequence" => invalid[3].source_movement_seq = Some(8),
                 "label" => invalid[3].label = "other".into(),
@@ -1493,7 +1493,7 @@
         let pinned_restored = merge_failed_source_context(&published, pinned, &full, 68, Some(98), &[]).unwrap();
         assert_eq!(session_artifacts_fingerprint(&pinned_restored).unwrap(), session_artifacts_fingerprint(&published).unwrap());
         let mut corrupt_prefix = full.clone();
-        corrupt_prefix[0].payload = serde_json::json!({"changed": true});
+        corrupt_prefix[0].payload = serde_json::json!({"changed": true}).into();
         assert!(merge_failed_source_context(&published, pinned, &corrupt_prefix, 68, Some(98), &[]).is_err());
         corrupt_prefix = full.clone();
         corrupt_prefix.swap(0, 1);
@@ -1501,7 +1501,7 @@
         assert!(merge_failed_source_context(&published, pinned, &full[..full.len() - 1], 68, Some(98), &[]).is_err());
         assert_eq!(session_artifacts_fingerprint(&merge_failed_source_context(&restored, 0, &full, 68, Some(98), &[]).unwrap()).unwrap(), session_artifacts_fingerprint(&restored).unwrap());
         let mut conflicting = bound.clone();
-        conflicting[1].payload = serde_json::json!({"wrong":true});
+        conflicting[1].payload = serde_json::json!({"wrong":true}).into();
         assert!(merge_failed_source_context(&conflicting, 0, &full, 68, Some(98), &[]).is_err());
         let mut reversed = full.clone();
         reversed.swap(0, 1);
@@ -1685,7 +1685,7 @@
         assert_eq!(session_artifacts_fingerprint(&restored.artifacts).unwrap(), fingerprint);
         for (label, payload, sequence) in [
             ("different", recorded.payload.clone(), recorded.source_movement_seq),
-            (recorded.label.as_str(), serde_json::json!({"changed": true}), recorded.source_movement_seq),
+            (recorded.label.as_str(), serde_json::json!({"changed": true}).into(), recorded.source_movement_seq),
         ] {
             assert!(append_session_payload(&mut restored, label, &serde_json::to_vec(&payload).unwrap(),
                 &recorded.source_artifact, sequence, "conflicting input").is_err());
@@ -1724,7 +1724,7 @@
         );
 
         let mut changed_prefix = restored.clone();
-        changed_prefix.artifacts[0].payload = serde_json::json!({"text": "changed payload"});
+        changed_prefix.artifacts[0].payload = serde_json::json!({"text": "changed payload"}).into();
         let rejected_output = InterfaceArtifactFile::write(
             dir.path().join("rejected"),
             "interface.artifact.output",
@@ -1937,7 +1937,7 @@
             provider_interface: InterfaceId::new("world_provider_test"),
             artifacts: vec![SessionContextArtifact {
                 label: "interface.artifact.output".to_string(),
-                payload: serde_json::json!({"text": "proved"}),
+                payload: serde_json::json!({"text": "proved"}).into(),
                 source_artifact: identity,
                 source_movement_seq: None,
             }],
@@ -1976,7 +1976,7 @@
         for corruption in ["payload", "source", "sequence"] {
             let mut invalid = context.clone();
             match corruption {
-                "payload" => invalid.artifacts[0].payload = serde_json::json!({"text": "forged"}),
+                "payload" => invalid.artifacts[0].payload = serde_json::json!({"text": "forged"}).into(),
                 "source" => invalid.artifacts[0].source_artifact.id = ArtifactId::new("forged"),
                 "sequence" => invalid.artifacts[0].source_movement_seq = Some(1),
                 _ => unreachable!(),
@@ -2006,7 +2006,7 @@
         let input_context = ResolvedSessionContext {
             provider_interface: context.provider_interface.clone(),
             artifacts: vec![SessionContextArtifact {
-                label: "tool.call".into(), payload: serde_json::json!({"tool":"new.tool","arguments":{}}),
+                label: "tool.call".into(), payload: serde_json::json!({"tool":"new.tool","arguments":{}}).into(),
                 source_artifact: input_ref.clone(), source_movement_seq: Some(0),
             }],
         };
@@ -5813,7 +5813,7 @@
             std::fs::write(&handoff.run_path, &state.run_record_bytes).unwrap();
             state.session_context.artifacts = vec![SessionContextArtifact {
                 label: identity.label.clone(),
-                payload: serde_json::json!({"text": "already handed"}),
+                payload: serde_json::json!({"text": "already handed"}).into(),
                 source_artifact: identity.artifact.clone(),
                 source_movement_seq: Some(18),
             }];

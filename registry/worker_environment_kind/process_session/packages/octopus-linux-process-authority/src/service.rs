@@ -94,7 +94,17 @@ pub fn serve() -> Result<(), String> {
         .map_err(display)?;
     notify_ready()?;
     for connection in listener.incoming() {
-        let stream = connection.map_err(display)?;
+        let stream = match connection {
+            Ok(stream) => stream,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) if matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE)) => {
+                // A preparation connection can outlive its child's startup. Give existing
+                // leases time to close without dropping the listener or their owner pins.
+                std::thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            Err(error) => return Err(display(error)),
+        };
         let host = Arc::clone(&host);
         std::thread::Builder::new()
             .name("apparmor-process-authority".into())
@@ -286,10 +296,11 @@ impl Host {
 
     fn close_owner(&self, token: &str) -> Result<(), String> {
         let mut leases = self.leases.lock().map_err(display)?;
-        leases
-            .get_mut(token)
-            .ok_or("preparation lease disappeared")?
-            .owner_open = false;
+        let lease = leases.get_mut(token).ok_or("preparation lease disappeared")?;
+        lease.owner_open = false;
+        // ATTACH is now closed. The cgroup (not this parent pidfd) pins a
+        // populated profile until collection, including delegated children.
+        lease.parent_process = None;
         Ok(())
     }
 
@@ -749,5 +760,28 @@ mod tests {
         let err = read_request_frame(&mut Cursor::new(oversized)).unwrap_err();
         assert!(err.contains("request exceeds its frame limit") && err.contains(&(MAX_REQUEST_BYTES + 9).to_string()));
         assert!(read_request_frame(&mut Cursor::new(b"PREPARE {}".to_vec())).unwrap_err().contains("incomplete"));
+    }
+}
+
+
+#[cfg(test)]
+mod lease_release_tests {
+    use super::*;
+    #[test]
+    fn closing_preparation_releases_parent_fd_but_retains_enforcement_record() {
+        let process = Arc::new(OwnedFd::from(File::open("/dev/null").unwrap()));
+        let weak = Arc::downgrade(&process);
+        let host = Host { cgroup: Default::default(), leases: Mutex::new(BTreeMap::from([
+            ("test".to_owned(), Lease {
+                record: Record { uid: 0, parent: 17, parent_start: 1, parent_label: String::new(),
+                    profile: "test".into(), delegation: false },
+                owner_open: true, parent_process: Some(process), last_cleanup_error: None,
+            })
+        ])) };
+        host.close_owner("test").unwrap();
+        assert!(weak.upgrade().is_none());
+        let leases = host.leases.lock().unwrap();
+        assert!(!leases["test"].owner_open);
+        assert_eq!(leases["test"].record.profile, "test");
     }
 }

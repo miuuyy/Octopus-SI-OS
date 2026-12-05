@@ -8,7 +8,7 @@ use octopus_descriptors::{ArtifactId, InterfaceId};
 use octopus_interface_transport::InterfaceLiftContext;
 use octopus_interfaces::{Direction, InterfaceDescriptor, InterfaceType};
 use octopus_ledger::{ContentHash, Endpoint, Movement, MovementKind, MovementMetadata};
-use octopus_ledger_index::LedgerSqliteReader;
+use octopus_ledger_index::{IndexedMovementRowRange, LedgerSqliteReader};
 use octopus_ledger_store::DurableMovementDecoder;
 use octopus_operator_chat_client::input_intake::InputIntakeConfig;
 use octopus_operator_chat_client::run_composition::CompositionRoots;
@@ -16,6 +16,7 @@ use octopus_run_record::RunRecord;
 use serde_json::{Value, json};
 
 const MAX_TAIL_MOVEMENTS_PER_RUN: usize = 512;
+const INTAKE_PAGE_ROWS: usize = 32;
 const MAX_DECLARED_PEER_RUNS: usize = 24;
 const MAX_OTHER_RUNS: usize = 24;
 const MAX_EE_INSTANCES: usize = 48;
@@ -466,6 +467,7 @@ pub(crate) fn observe_runs_pulse(
         .and_then(|ctx| load_tail_movements_by_run(ctx, &target_run_ids, &intake_targets));
     let blobs_dir = life_ctx.map(|ctx| ctx.blobs_dir.as_path());
 
+    let mut receipts = life_ctx.and_then(CompletionLookup::open);
     let (source_activity, source_phase) = build_run_activity_with_intake(
         Some(source_record),
         &source_bindings,
@@ -476,6 +478,7 @@ pub(crate) fn observe_runs_pulse(
             .as_ref()
             .and_then(|loaded| loaded.latest_intake_by_run.get(source_record.id.as_str())),
         loaded_movements.is_some(),
+        receipts.as_mut(),
         blobs_dir,
         now_ms,
     );
@@ -507,6 +510,7 @@ pub(crate) fn observe_runs_pulse(
                 .as_ref()
                 .and_then(|loaded| loaded.latest_intake_by_run.get(&run_id)),
             loaded_movements.is_some(),
+            receipts.as_mut(),
             blobs_dir,
             now_ms,
         );
@@ -578,6 +582,7 @@ pub(crate) fn observe_runs_pulse(
                     .as_ref()
                     .and_then(|loaded| loaded.latest_intake_by_run.get(&run_id)),
                 loaded_movements.is_some(),
+                receipts.as_mut(),
                 blobs_dir,
                 now_ms,
             );
@@ -686,8 +691,48 @@ struct IntakeWakeup {
     label: Option<String>,
 }
 
+struct ActivityMovement {
+    seq: u64,
+    recorded_at_unix_ms: u64,
+    kind: MovementKind,
+    from: Endpoint,
+    to: Endpoint,
+    artifact: Option<octopus_ledger::ArtifactRef>,
+    refusal: Option<octopus_ledger::RefusedReason>,
+    completed_wait: Option<(octopus_descriptors::CheckpointId, u64)>,
+}
+
+impl From<Movement> for ActivityMovement {
+    fn from(movement: Movement) -> Self {
+        let refusal = movement.invocation_metadata.as_ref()
+            .and_then(MovementMetadata::delivery_verdict)
+            .and_then(|verdict| match verdict {
+                octopus_ledger::DeliveryVerdict::Refused { reason, .. } => Some(*reason),
+                _ => None,
+            });
+        // A per-run tail only needs the generation, not a retained copy of the grant.
+        let completed_wait = movement.invocation_metadata.as_ref().and_then(MovementMetadata::invocation)
+            .filter(|meta| movement.kind == MovementKind::InterfaceArrival && meta.verification_failure.is_none()
+                && meta.checkpoint_admission.as_ref().is_some_and(|a| a.complete && !a.required_artifact_labels.is_empty()))
+            .and_then(|meta| meta.runtime.as_ref())
+            .filter(|runtime| endpoint_interface(&movement.from) == runtime.interface.as_str()
+                && endpoint_interface(&movement.to) == runtime.worker.as_str())
+            .map(|runtime| (runtime.checkpoint.clone(), runtime.epoch));
+        Self {
+            seq: movement.seq.0,
+            recorded_at_unix_ms: movement.recorded_at_unix_ms,
+            kind: movement.kind,
+            from: movement.from,
+            to: movement.to,
+            artifact: movement.artifact,
+            refusal,
+            completed_wait,
+        }
+    }
+}
+
 struct LoadedRunMovements {
-    by_run: BTreeMap<String, VecDeque<Movement>>,
+    by_run: BTreeMap<String, VecDeque<ActivityMovement>>,
     latest_intake_by_run: BTreeMap<String, BTreeMap<String, IntakeWakeup>>,
 }
 
@@ -907,15 +952,17 @@ fn build_run_activity(
     blobs_dir: Option<&Path>,
     now_ms: u64,
 ) -> (Value, &'static str) {
-    build_run_activity_with_intake(record, bindings, movements, None, ledger_readable, blobs_dir, now_ms)
+    let rows = movements.map(|rows| rows.iter().cloned().map(ActivityMovement::from).collect());
+    build_run_activity_with_intake(record, bindings, rows.as_ref(), None, ledger_readable, None, blobs_dir, now_ms)
 }
 
 fn build_run_activity_with_intake(
     record: Option<&RunRecord>,
     bindings: &RunBindingsSummary,
-    movements: Option<&VecDeque<Movement>>,
+    movements: Option<&VecDeque<ActivityMovement>>,
     latest_intakes: Option<&BTreeMap<String, IntakeWakeup>>,
     ledger_readable: bool,
+    mut receipts: Option<&mut CompletionLookup>,
     blobs_dir: Option<&Path>,
     now_ms: u64,
 ) -> (Value, &'static str) {
@@ -936,13 +983,17 @@ fn build_run_activity_with_intake(
     let mut last_provider_activity_at_unix_ms: Option<u64> = None;
     let mut last_provider_artifact_label: Option<String> = None;
     let mut turn_open = false;
+    let mut completed_waits = BTreeSet::new();
     let mut pending_doors: BTreeMap<String, (String, u64, u64)> = BTreeMap::new();
     let mut recent_refusal: Option<Value> = None;
     let mut last_error: Option<(u64, u64, String, Option<ContentHash>)> = None;
     let mut last_intake_delivery_seq: BTreeMap<String, u64> = BTreeMap::new();
 
     for movement in rows {
-        let seq = movement.seq.0;
+        if let Some((id, epoch)) = &movement.completed_wait {
+            completed_waits.insert((id.as_str(), *epoch));
+        }
+        let seq = movement.seq;
         let ts = movement.recorded_at_unix_ms;
         let label = movement
             .artifact
@@ -980,16 +1031,7 @@ fn build_run_activity_with_intake(
 
         match &movement.kind {
             MovementKind::DeliveryRefused | MovementKind::VerificationFailed => {
-                let reason = movement
-                    .invocation_metadata
-                    .as_ref()
-                    .and_then(MovementMetadata::delivery_verdict)
-                    .and_then(|verdict| match verdict {
-                        octopus_ledger::DeliveryVerdict::Refused { reason, .. } => {
-                            Some(reason.as_str())
-                        }
-                        _ => None,
-                    });
+                let reason = movement.refusal.as_ref().map(|r| r.as_str());
                 recent_refusal = Some(json!({
                     "seq": seq,
                     "at_unix_ms": ts,
@@ -1073,6 +1115,7 @@ fn build_run_activity_with_intake(
             }
             if checkpoint.required_verified_artifacts.is_empty()
                 || standing_writer_waits.contains(&checkpoint.id)
+                || completed_waits.contains(&(checkpoint.id.as_str(), checkpoint.epoch.0))
             {
                 continue;
             }
@@ -1082,10 +1125,18 @@ fn build_run_activity_with_intake(
             if bindings.door_interfaces.contains(iface.as_str())
                 && !pending_doors.contains_key(iface.as_str())
             {
+                // A long-lived generation can have a proved receipt older than
+                // the 512-row activity window. Never infer consumption or edit
+                // the provider's definition from this read-only observation.
+                if rows.len() == MAX_TAIL_MOVEMENTS_PER_RUN && receipts.as_deref_mut()
+                    .is_some_and(|reader| reader.proves(rec, checkpoint)) {
+                    continue;
+                }
                 pending_tool_calls.push(json!({
                     "interface_id": iface.as_str(),
                     "checkpoint_id": checkpoint.id.as_str(),
                     "label": "awaiting_verified_artifact",
+                    "evidence": "active_checkpoint_only",
                 }));
             }
         }
@@ -1112,7 +1163,7 @@ fn build_run_activity_with_intake(
         turn_open = false;
     }
     let tail_full = rows.len() == MAX_TAIL_MOVEMENTS_PER_RUN;
-    let tail_min_seq = rows.front().map(|m| m.seq.0);
+    let tail_min_seq = rows.front().map(|m| m.seq);
     let pending_intake = latest_intakes.and_then(|intakes| {
         intakes
             .iter()
@@ -1322,31 +1373,22 @@ fn try_load_via_sqlite_index(
         return None;
     }
 
-    let mut by_run: BTreeMap<String, VecDeque<Movement>> = BTreeMap::new();
+    let mut row = Vec::new();
+    let mut read_movement = |range| {
+        read_indexed_movement(file, range, progress.durable_end_offset, max_row_bytes, decoder, &mut row)
+    };
+    let mut by_run: BTreeMap<String, VecDeque<ActivityMovement>> = BTreeMap::new();
     for run_id in target_runs {
         let rows = reader
             .tail_movement_rows_touching_run(run_id, 0, progress.watermark, MAX_TAIL_MOVEMENTS_PER_RUN)
             .ok()??;
-        let skip = rows.len().saturating_sub(MAX_TAIL_MOVEMENTS_PER_RUN);
-        let mut queue = VecDeque::with_capacity(rows.len().saturating_sub(skip));
-        for range in rows.into_iter().skip(skip) {
-            if range.end_offset > snapshot_len || range.end_offset <= range.start_offset {
+        let mut queue = VecDeque::with_capacity(rows.len());
+        for range in rows {
+            let movement = read_movement(range)?;
+            if movement.run().map(|r| r.as_str()) != Some(run_id.as_str()) {
                 return None;
             }
-            let len = range.end_offset - range.start_offset;
-            if len > max_row_bytes {
-                return None;
-            }
-            file.seek(SeekFrom::Start(range.start_offset)).ok()?;
-            let mut buf = vec![0u8; len as usize];
-            file.read_exact(&mut buf).ok()?;
-            let (movement, _) = decoder
-                .decode_projection(&buf, (range.seq + 1) as usize)
-                .ok()?;
-            if movement.seq.0 != range.seq || movement.run().map(|r| r.as_str()) != Some(run_id.as_str()) {
-                return None;
-            }
-            queue.push_back(movement);
+            queue.push_back(movement.into());
         }
         if !queue.is_empty() {
             by_run.insert(run_id.clone(), queue);
@@ -1355,28 +1397,26 @@ fn try_load_via_sqlite_index(
 
     let mut latest_intake_by_run: BTreeMap<String, BTreeMap<String, IntakeWakeup>> = BTreeMap::new();
     for (intake_iface, (run_id, route)) in intake_targets {
-        let rows = reader
-            .movement_rows_for_runtime_interface(intake_iface, 0, progress.watermark)
-            .ok()??;
-        for range in rows.into_iter().rev() {
-            if range.end_offset > snapshot_len || range.end_offset <= range.start_offset {
-                return None;
-            }
-            let len = range.end_offset - range.start_offset;
-            if len > max_row_bytes {
-                return None;
-            }
-            file.seek(SeekFrom::Start(range.start_offset)).ok()?;
-            let mut buf = vec![0u8; len as usize];
-            file.read_exact(&mut buf).ok()?;
-            let (movement, _) = decoder
-                .decode_projection(&buf, (range.seq + 1) as usize)
+        let mut before = progress.watermark;
+        'pages: while before != 0 {
+            let rows = reader
+                .tail_outbound_rows_to_interface(intake_iface, before, INTAKE_PAGE_ROWS)
                 .ok()?;
-            if movement.seq.0 != range.seq {
-                return None;
+            let full_page = rows.len() == INTAKE_PAGE_ROWS;
+            for range in rows {
+                before = range.seq;
+                let movement = read_movement(range)?;
+                if movement.kind != MovementKind::InterfaceOutbound
+                    || endpoint_interface(&movement.to) != intake_iface
+                {
+                    return None;
+                }
+                if is_admitted_intake_wakeup(&movement, intake_iface, route) {
+                    record_intake_wakeup(&mut latest_intake_by_run, run_id, intake_iface, &movement);
+                    break 'pages;
+                }
             }
-            if is_admitted_intake_wakeup(&movement, intake_iface, route) {
-                record_intake_wakeup(&mut latest_intake_by_run, run_id, intake_iface, &movement);
+            if !full_page {
                 break;
             }
         }
@@ -1400,6 +1440,68 @@ fn try_load_via_sqlite_index(
     }
 
     Some(loaded)
+}
+
+struct CompletionLookup {
+    file: File,
+    index: LedgerSqliteReader,
+    decoder: DurableMovementDecoder,
+    before: u64,
+    end: u64,
+    max_row: u64,
+    bytes: Vec<u8>,
+}
+
+impl CompletionLookup {
+    fn open(ctx: &InterfaceLiftContext) -> Option<Self> {
+        let file = File::open(&ctx.movements_path).ok()?;
+        let index = LedgerSqliteReader::open(&ctx.ledger_index_path).ok()?;
+        let progress = index.progress().ok()?;
+        if progress.durable_end_offset > file.metadata().ok()?.len() { return None; }
+        Some(Self { file, index, decoder: DurableMovementDecoder::for_log(&ctx.movements_path),
+            before: progress.watermark, end: progress.durable_end_offset,
+            max_row: ctx.host_io_limits.map_or(DEFAULT_MAX_ROW_BYTES, |limits| limits.max_control_frame_bytes),
+            bytes: Vec::new() })
+    }
+
+    fn proves(&mut self, rec: &RunRecord, cp: &octopus_run_record::CheckpointRecord) -> bool {
+        let Ok(rows) = self.index.checkpoint_arrival_candidates(rec.id.as_str(), cp.id.as_str(), self.before)
+            else { return false; };
+        rows.into_iter().any(|range| {
+            let Some(m) = read_indexed_movement(&mut self.file, range, self.end, self.max_row,
+                &self.decoder, &mut self.bytes) else { return false; };
+            let Some(meta) = m.invocation_metadata.as_ref().and_then(MovementMetadata::invocation) else { return false; };
+            let Some(scope) = &meta.runtime else { return false; };
+            scope.run == rec.id && scope.ee == rec.ee && scope.worker == rec.worker
+                && cp.inbound_interface() == Some(&scope.interface)
+                && meta.required_verified_artifacts == cp.required_verified_artifacts
+                && ActivityMovement::from(m).completed_wait.as_ref() == Some(&(cp.id.clone(), cp.epoch.0))
+        })
+    }
+}
+
+fn read_indexed_movement(
+    file: &mut File,
+    range: IndexedMovementRowRange,
+    indexed_end: u64,
+    max_row_bytes: u64,
+    decoder: &DurableMovementDecoder,
+    row: &mut Vec<u8>,
+) -> Option<Movement> {
+    let len = range.end_offset.checked_sub(range.start_offset)?;
+    if len == 0 || len > max_row_bytes || range.end_offset > indexed_end {
+        return None;
+    }
+    let prefix = usize::from(range.start_offset != 0);
+    row.resize(usize::try_from(len).ok()?.checked_add(prefix)?, 0);
+    file.seek(SeekFrom::Start(range.start_offset.saturating_sub(1))).ok()?;
+    file.read_exact(row).ok()?;
+    if (prefix != 0 && row[0] != b'\n') || row.last() != Some(&b'\n') {
+        return None;
+    }
+    let line = usize::try_from(range.seq).ok()?.checked_add(1)?;
+    let (movement, _) = decoder.decode_projection(&row[prefix..], line).ok()?;
+    (movement.seq.0 == range.seq).then_some(movement)
 }
 
 fn scan_movements_into_tails(
@@ -1447,7 +1549,7 @@ fn scan_movements_into_tails(
                 if queue.len() == MAX_TAIL_MOVEMENTS_PER_RUN {
                     queue.pop_front();
                 }
-                queue.push_back(movement);
+                queue.push_back(movement.into());
             }
         }
         line_index += 1;
@@ -2085,6 +2187,80 @@ mod tests {
     }
 
     #[test]
+    fn retained_verified_wait_is_not_pending_after_its_own_complete_admission() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = write_run(tmp.path(), "child", "running", &[("a", "door"), ("b", "door")],
+            &[("a", "provider"), ("b", "provider")]);
+        let mut doc = serde_json::to_value(base).unwrap();
+        for cp in doc["checkpoints"].as_array_mut().unwrap() {
+            cp["epoch"] = json!(2);
+            cp["required_verified_artifacts"] = json!([
+                {"artifact_label":"first.result","verifier":"v","mark":"m"},
+                {"artifact_label":"last.result","verifier":"v","mark":"m"}
+            ]);
+        }
+        let record = RunRecord::from_bytes(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        let mut bindings = RunBindingsSummary::empty();
+        bindings.door_interfaces.insert("door".into());
+        bindings.provider_interfaces.insert("provider".into());
+        let arrive = |seq, id: &str, epoch, complete: bool| {
+            let label = if complete { "last.result" } else { "first.result" };
+            let metadata: octopus_ledger::InvocationMetadata = serde_json::from_value(json!({
+                "runtime": {"run":record.id, "ee":record.ee, "worker":record.worker,
+                            "interface":"door", "checkpoint":id, "epoch":epoch},
+                "checkpoint_admission": {"artifact_label":label, "required_artifact_labels":["first.result","last.result"], "complete":complete},
+                "required_verified_artifacts": doc["checkpoints"][0]["required_verified_artifacts"]
+            })).unwrap();
+            Movement {
+                seq: octopus_ledger::Seq(seq), lamport: octopus_ledger::Lamport(seq + 1), recorded_at_unix_ms: seq,
+                trace: TraceId("t".into()), kind: MovementKind::InterfaceArrival,
+                from: Endpoint::Interface(InterfaceId::new("door")), to: Endpoint::Interface(record.worker.clone()),
+                artifact: Some(artifact_with_hash(label, ContentHash::of_bytes(b"result"))),
+                invocation_metadata: Some(metadata.into()),
+            }
+        };
+        // One spent generation, a sibling on the same door, a prior generation
+        // of that sibling, and a partial admission of its current generation.
+        let mut rows = VecDeque::from([arrive(1,"a",2,true), arrive(2,"b",1,true), arrive(3,"b",2,false)]);
+        let observe = |rows: &VecDeque<Movement>| build_run_activity(Some(&record), &bindings, Some(rows), true, None, 1000);
+        let (activity, phase) = observe(&rows);
+        let pending = activity["pending_tool_calls"].as_array().unwrap();
+        assert_eq!(phase, "awaiting_tool_result");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0]["checkpoint_id"], "b");
+        // Evict the completed a@2 receipt from the per-run activity tail.
+        // Old b@1 or an incomplete b@2 still cannot close its current sibling.
+        let path = tmp.path().join("movements.jsonl");
+        let index = tmp.path().join("index.sqlite");
+        let mut data = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            let mut row = row.clone();
+            row.seq = octopus_ledger::Seq(i as u64);
+            serde_json::to_writer(&mut data, &row).unwrap();
+            data.push(b'\n');
+        }
+        std::fs::write(&path, data).unwrap();
+        let log = DurableLog::open(&path).unwrap();
+        drop(LedgerSqliteIndex::open_healthy(&index, &log).unwrap());
+        let (tx, _) = tokio::sync::mpsc::channel(1);
+        let ctx = InterfaceLiftContext::unprivileged("provider".into(), tmp.path().into(), None,
+            tmp.path().into(), path, tmp.path().into(), index, Default::default(), tx,
+            tokio_util::sync::CancellationToken::new());
+        let tail = (0..MAX_TAIL_MOVEMENTS_PER_RUN).map(|i|
+            ActivityMovement::from(arrive(100+i as u64, "other", 0, false))).collect();
+        let mut receipts = CompletionLookup::open(&ctx).unwrap();
+        let (truncated, _) = build_run_activity_with_intake(Some(&record), &bindings, Some(&tail),
+            None, true, Some(&mut receipts), None, 1000);
+        let pending = truncated["pending_tool_calls"].as_array().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0]["checkpoint_id"], "b");
+        rows.push_back(arrive(4,"b",2,true));
+        let (activity, phase) = observe(&rows);
+        assert!(activity.get("pending_tool_calls").is_none());
+        assert_eq!(phase, "turn_open"); // Not a claim that the run or its provider has finished.
+    }
+
+    #[test]
     fn separate_writer_standing_routes_do_not_imply_a_pending_call() {
         let tmp = tempfile::tempdir().unwrap();
         let record = write_separate_writer(tmp.path(), "arbitrary_companion");
@@ -2205,6 +2381,73 @@ mod tests {
         assert!(response["other_runs"].as_array().unwrap().is_empty());
         assert_eq!(response["declared_peer_runs_omitted"].as_u64().unwrap() as usize + peer_rows.len(), 22);
         assert!(serde_json::to_vec(&response).unwrap().len() <= MAX_LIST_RUNS_BYTES);
+    }
+
+    #[test]
+    fn indexed_intake_observes_destinations_across_pages_and_rejects_stale_edges() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log_path = tmp.path().join("movements.jsonl");
+        let index_path = tmp.path().join("index.sqlite");
+        let mut log = DurableLog::open(&log_path).unwrap();
+        let mut index = LedgerSqliteIndex::open(&index_path).unwrap();
+        let route = IntakeRoute {
+            writer_door: "writer".into(),
+            writer_result_label: "file.write.result".into(),
+            input_label: "provider.peer.input".into(),
+        };
+        let intakes = BTreeMap::from([
+            ("intake1".into(), ("peer1".into(), route.clone())),
+            ("intake2".into(), ("peer2".into(), route)),
+        ]);
+        let append = |log: &mut DurableLog, from: &str, label: &str, verdict: DeliveryVerdict| {
+            log.try_append(MovementDraft {
+                trace: TraceId("t".into()),
+                kind: MovementKind::InterfaceOutbound,
+                from: Endpoint::Interface(from.into()),
+                to: Endpoint::Interface("intake1".into()),
+                artifact: Some(artifact_with_hash(label, ContentHash::of_bytes(label.as_bytes()))),
+                invocation_metadata: Some(verdict.into()),
+                causal_floor: None,
+            }).unwrap();
+        };
+        append(&mut log, "source", "message", DeliveryVerdict::Admitted { seq: 0 });
+        for i in 1..=INTAKE_PAGE_ROWS {
+            let admitted = DeliveryVerdict::Admitted { seq: i as u64 };
+            match i % 3 {
+                0 => append(&mut log, "writer", "file.write.result", admitted),
+                1 => append(&mut log, "source", "interface.context.updated", admitted),
+                _ => append(&mut log, "source", "message", DeliveryVerdict::refused(RefusedReason::Policy, Value::Null)),
+            }
+        }
+        index.ingest_from(&log).unwrap();
+        let (sender, _rx) = tokio::sync::mpsc::channel(1);
+        let ctx = InterfaceLiftContext::unprivileged(
+            "provider".into(), tmp.path().into(), None, tmp.path().into(),
+            log_path.clone(), tmp.path().join("blobs"), index_path,
+            Default::default(), sender, tokio_util::sync::CancellationToken::new(),
+        );
+        let decoder = DurableMovementDecoder::for_log(&log_path);
+        let indexed = || {
+            let mut file = File::open(&log_path).unwrap();
+            let len = file.metadata().unwrap().len();
+            try_load_via_sqlite_index(&ctx, &mut file, len, DEFAULT_MAX_ROW_BYTES, &decoder, &BTreeSet::new(), &intakes)
+        };
+        let first = indexed().expect("usable index");
+        assert_eq!(first.latest_intake_by_run["peer1"]["intake1"].seq, 0);
+        append(&mut log, "source", "later", DeliveryVerdict::Admitted { seq: 1 + INTAKE_PAGE_ROWS as u64 });
+        let caught_up = indexed().expect("unindexed append");
+        assert_eq!(caught_up.latest_intake_by_run["peer1"]["intake1"].label.as_deref(), Some("later"));
+
+        // An index hint is not evidence that the indexed destination is still correct.
+        drop(log);
+        let before = std::fs::read_to_string(&log_path).unwrap();
+        let after = before.replacen("intake1", "intake2", 1);
+        assert_ne!(before, after);
+        std::fs::write(&log_path, after).unwrap();
+        assert!(indexed().is_none());
+        let scanned = load_tail_movements_by_run(&ctx, &BTreeSet::new(), &intakes).unwrap();
+        assert_eq!(scanned.latest_intake_by_run["peer2"]["intake2"].seq, 0);
+        assert_eq!(scanned.latest_intake_by_run["peer1"]["intake1"].label.as_deref(), Some("later"));
     }
 
     #[test]

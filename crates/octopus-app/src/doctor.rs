@@ -303,6 +303,25 @@ fn client_doctor_node(override_value: Option<&str>) -> &str {
         .unwrap_or("node")
 }
 
+fn client_doctor_budget(value: Option<&str>) -> Result<Duration, String> {
+    let ms = match value {
+        None => 120_000,
+        Some(s) => s.parse::<u64>().ok().filter(|ms| (1..=1_800_000).contains(ms))
+            .ok_or("OCTOPUS_CLIENT_DOCTOR_TIMEOUT_MS must be an integer in 1..=1800000")?,
+    };
+    Ok(Duration::from_millis(ms))
+}
+
+#[cfg(test)]
+#[test]
+fn client_doctor_budget_is_bounded_and_configurable() {
+    assert_eq!(client_doctor_budget(None).unwrap(), Duration::from_secs(120));
+    assert_eq!(client_doctor_budget(Some("52000")).unwrap().as_millis(), 52000);
+    for invalid in ["", "0", "1800001", "-1", "twelve"] {
+        assert!(client_doctor_budget(Some(invalid)).is_err());
+    }
+}
+
 async fn run_client_doctor(
     octopus_home: &Path,
     installation_root: &Path,
@@ -310,6 +329,9 @@ async fn run_client_doctor(
     let Some(layout) = client_doctor_layout(installation_root)? else {
         return Ok(None);
     };
+    let timeout = std::env::var_os("OCTOPUS_CLIENT_DOCTOR_TIMEOUT_MS");
+    let budget = client_doctor_budget(timeout.as_ref().map(|value| value.to_str()
+        .ok_or("OCTOPUS_CLIENT_DOCTOR_TIMEOUT_MS is not UTF-8")).transpose()?)?;
     let mut command = match &layout.runner {
         ClientDoctorRunner::Electron(executable) => {
             let mut command = tokio::process::Command::new(executable);
@@ -347,14 +369,14 @@ async fn run_client_doctor(
         .take()
         .ok_or_else(|| "client doctor stderr is unavailable".to_string())?;
     let wait = async {
-        match tokio::time::timeout(Duration::from_secs(30), child.wait()).await {
+        match tokio::time::timeout(budget, child.wait()).await {
             Ok(status) => status.map_err(|error| format!("client doctor wait failed: {error}")),
             Err(_) => {
                 child.kill().await.map_err(|error| {
                     format!("timed-out client doctor could not be killed: {error}")
                 })?;
                 let _ = child.wait().await;
-                Err("timed out after 30000 ms".to_string())
+                Err(format!("timed out after {} ms", budget.as_millis()))
             }
         }
     };

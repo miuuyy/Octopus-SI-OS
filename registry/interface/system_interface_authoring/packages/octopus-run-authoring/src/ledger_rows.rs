@@ -45,6 +45,75 @@ mod tests {
     }
 
     #[test]
+    fn checked_chain_projects_foreign_grants_but_checks_their_integrity() {
+        let temp = tempfile::tempdir().unwrap();
+        let log = temp.path().join("movements.jsonl");
+        let index = temp.path().join("index.sqlite");
+        let metadata = temp.path().join("metadata");
+        std::fs::create_dir(&metadata).unwrap();
+        let writer = CheckedRunWriter {
+            source: "source".into(), door: "door".into(), owner: "owner".into(),
+            tool: "file.write".into(), call_label: "tool.call".into(), result_label: "tool.result".into(),
+        };
+        use octopus_ledger::MovementKind::{InterfaceArrival, InterfaceOutbound};
+        // Writer directions, a non-outbound on the very same edge, and
+        // observations with/without an explicit selected-read obligation.
+        let cases = [
+            (InterfaceArrival,  "source", "door",  "ours",  true,  false),
+            (InterfaceOutbound, "else",   "peer",  "other", true,  false),
+            (InterfaceOutbound, "source", "door",  "other", false, true),
+            (InterfaceOutbound, "door",   "owner", "other", false, true),
+            (InterfaceOutbound, "else",   "peer",  "ours",  true,  true),
+            (InterfaceOutbound, "else",   "peer",  "ours",  false, false),
+        ];
+        let mut contents = String::new();
+        let mut first_metadata = Vec::new();
+        for (i, (kind, from, to, run, _, _)) in cases.iter().enumerate() {
+            let meta = octopus_ledger::InvocationMetadata::new(octopus_ledger::GrantProjection {
+                tools: vec![format!("permission-{i}")], ..Default::default()
+            }).with_runtime(octopus_ledger::RuntimeInvocationMetadata {
+                run: (*run).into(), ee: "ee".into(), worker: "worker".into(),
+                checkpoint: "cp".into(), interface: (*from).into(), epoch: 0, run_record_hash: None,
+            });
+            let row = Movement {
+                seq: octopus_ledger::Seq(i as u64), lamport: octopus_ledger::Lamport(i as u64 + 1),
+                recorded_at_unix_ms: 0, trace: octopus_ledger::TraceId("chain".into()),
+                kind: kind.clone(), from: Endpoint::Interface((*from).into()),
+                to: Endpoint::Interface((*to).into()), artifact: None,
+                invocation_metadata: Some(meta.into()),
+            };
+            let encoded = octopus_ledger::encode_durable_movement_row(&row, i, |_, bytes| {
+                let hash = ContentHash::of_bytes(bytes);
+                let file = metadata.join(hash.to_hex());
+                std::fs::write(&file, bytes).unwrap();
+                if i == 0 { first_metadata.push(file); }
+                Ok(hash)
+            }).unwrap();
+            contents.push_str(&encoded);
+            contents.push('\n');
+        }
+        std::fs::write(&log, contents).unwrap();
+        let evidence = CheckedRunEvidence {
+            movements_path: &log, ledger_index_path: &index, blobs_dir: temp.path(),
+            max_control_frame_bytes: 8192, max_manifest_bytes: 8192, max_payload_bytes: 8192,
+        };
+        let run = RunId::new("ours");
+        let mut reader = FileCheckedRunReader::open(&evidence, None).unwrap();
+        for (i, (_, _, _, _, selected, full)) in cases.iter().enumerate() {
+            let row = reader.movement_for_chain(i as u64, std::slice::from_ref(&writer),
+                (*selected).then_some(&run)).unwrap().unwrap();
+            assert_eq!(row.seq.0, i as u64);
+            let meta = row.invocation_metadata.as_ref().unwrap().invocation().unwrap();
+            if *full { assert_eq!(meta.grant.tools, vec![format!("permission-{i}")]); }
+            else { assert!(meta.grant.tools.is_empty()); }
+        }
+        assert!(!first_metadata.is_empty());
+        for file in first_metadata { std::fs::write(file, b"wrong content").unwrap(); }
+        let mut reader = FileCheckedRunReader::open(&evidence, None).unwrap();
+        assert!(reader.movement_for_chain(0, std::slice::from_ref(&writer), None).is_err());
+    }
+
+    #[test]
     fn cold_provider_index_materializes_only_its_own_grants() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("movements.jsonl");

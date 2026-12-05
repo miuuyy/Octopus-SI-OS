@@ -479,7 +479,7 @@ impl ProviderOutputHandoff {
                 } else {
                     context.artifacts.push(SessionContextArtifact {
                         label: item.artifact_label.clone(),
-                        payload,
+                        payload: payload.into(),
                         source_artifact: source,
                         source_movement_seq: None,
                     });

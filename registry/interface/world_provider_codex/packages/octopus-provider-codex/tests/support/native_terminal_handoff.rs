@@ -964,7 +964,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
                 let handoff=session.from_invocation(&ctx,&descriptor,&run,&envelope,result_seq,&current).unwrap();
                 let labels=codex_context_output_labels(&descriptor).unwrap();
                 let original=arbiter.durable_continuity(&run).await.unwrap().unwrap();
-                let checked=crate::handler::checked_interrupted_context_revision(&original,&handoff.current_session_context_artifacts().await,&labels,None).unwrap();
+                let checked=crate::handler::checked_interrupted_context_revision(&original,&handoff.current_session_context_artifacts().await,&labels,None,None,|_,_| unreachable!()).unwrap();
                 assert_eq!(checked,interrupted);
                 let ProviderStreamEmission::InterruptedResult {stream:Some(stream),retained_outputs,closure,..}=crate::handler::native_terminal_group_for_test(
                     &descriptor,&ctx.interface_var_dir().join("emitted"),&ctx.interface_var_dir().join("streams"),
@@ -973,7 +973,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
                 ) else {panic!("exact interrupted result group")};
                 let closure_ref=interrupted_result_closure_ref(&closure.artifact,&checked,&envelope.artifact,&labels).unwrap().unwrap();
                 let mut emissions=vec![stream];emissions.extend(retained_outputs);emissions.push(closure);let count=emissions.len();
-                let admit=Box::pin(admit_interrupted_result(&ctx,&handoff,&broker,Some(&arbiter),&run,result_seq,&closure_ref,emissions));
+                let admit=Box::pin(admit_interrupted_result(&ctx,&handoff,&broker,&arbiter,true,&run,result_seq,&closure_ref,emissions));
                 let gate=pump(&ctx,root,run_path,&authoring_id,&listener,receiver,&envelope.artifact,0,count,false,1,false);
                 let (result,delivered)=tokio::time::timeout(std::time::Duration::from_secs(5),async{tokio::join!(admit,gate)}).await.unwrap();
                 assert_eq!(result.unwrap(),InterruptedResultAdmission::Admitted(count));assert_eq!(delivered.last().unwrap().0,TURN_INTERRUPTED_RESULT_LABEL);
@@ -1045,7 +1045,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
                 let source=arbiter.durable_continuity(run).await.unwrap().unwrap();
                 let emissions=crate::handler::stopped_result::materialize_pending_interrupted(descriptor,&source,&envelope,result_seq,&ctx.interface_var_dir().join("emitted"),&ctx.interface_var_dir().join("streams"),failed.input_changes_context().await,failed.context_generation().await.unwrap()).unwrap().unwrap();
                 let count=emissions.len();let reference=materialized_artifact_ref(&emissions.last().unwrap().artifact).unwrap();let broker=CodexTurnControlBroker::new(Some(result_seq));
-                let admit=Box::pin(admit_interrupted_result(ctx,&failed,&broker,Some(&arbiter),run,result_seq,&reference,emissions));
+                let admit=Box::pin(admit_interrupted_result(ctx,&failed,&broker,&arbiter,true,run,result_seq,&reference,emissions));
                 let gate=pump(ctx,root,run_path,&authoring_id,listener,receiver,&envelope.artifact,0,count,false,1,false);
                 let (result,delivered)=tokio::join!(admit,gate);assert_eq!(result.unwrap(),InterruptedResultAdmission::Admitted(count));assert_eq!(delivered.last().unwrap().0,TURN_INTERRUPTED_RESULT_LABEL);
                 assert!(arbiter.reconciled(run).await.unwrap());assert!(broker.is_finished());return;
@@ -1527,8 +1527,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
                 json!({"label":label, "text":"waiting for parallel calls", "codex_continuity":original}));
             let hand = Box::pin(handoff.hand_final(ProviderEmission { artifact: snapshot, route: ProviderEmissionRoute::ClientProjection }));
             let gate = pump(&ctx, root, &plan.run_write.path, &authoring_id, &listener, &mut receiver, &input.artifact, 0, 1, true, 1, true);
-            let (result, _) = tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::join!(hand, gate) }).await.unwrap();
-            result.unwrap();
+            let (_, _) = tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::join!(async {hand.await.unwrap()}, gate) }).await.unwrap();
             assert_eq!(handoff.context_generation().await.unwrap(), original.context_generation);
             let bytes = std::fs::read(&plan.run_write.path).unwrap();
             let record = RunRecord::from_bytes(&bytes).unwrap();
@@ -1659,16 +1658,15 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
             }
             let count = outgoing.len();
             let control = CodexTurnControlBroker::new(Some(source_seq));
-            let hand = admit_interrupted_result(&ctx,&handoff,&control,None,&run,source_seq,&reference,outgoing);
+            let hand = admit_interrupted_result(&ctx,&handoff,&control,&arbiter,false,&run,source_seq,&reference,outgoing);
             let gate = pump(&ctx,root,&plan.run_write.path,&authoring_id,&listener,&mut receiver,&result_ref,0,count,with_answer,1,false);
-            let (result, delivered) = tokio::time::timeout(std::time::Duration::from_secs(5),async {tokio::join!(hand, gate)}).await.unwrap();
-            result.unwrap();
+            let (_, delivered) = tokio::time::timeout(std::time::Duration::from_secs(5),async {tokio::join!(async {hand.await.unwrap()}, gate)}).await.unwrap();
             assert_eq!(delivered.len(), count);
             drop(handoff);
             let recovered = ProviderHandoffSession::new(&ctx).unwrap()
                 .from_invocation_when_ready(&ctx, &descriptor, &run, &envelope, source_seq, &initial).await.unwrap();
             let replay = group();
-            admit_interrupted_result(&ctx,&recovered,&control,None,&run,source_seq,&reference,replay).await.unwrap();
+            admit_interrupted_result(&ctx,&recovered,&control,&arbiter,false,&run,source_seq,&reference,replay).await.unwrap();
             if settlement_phase == Some(32) {
                 let (_, outcomes) = recovered.recover_completed_source_with_outcomes().await.unwrap();
                 let pending = crate::handler::completed_source_pending_continuity(
@@ -1716,14 +1714,14 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
             let mut payload=closed.clone(); payload["codex_continuity"]["context_generation"]=json!(settled_generation+1);
             wrong.last_mut().unwrap().artifact=artifact(&ctx.interface_var_dir().join("wrong-generation"),TURN_INTERRUPTED_RESULT_LABEL,payload);
             let reference=materialized_artifact_ref(&wrong.last().unwrap().artifact).unwrap();
-            assert!(admit_interrupted_result(&ctx,&handoff,&control,None,&run,source_seq,&reference,wrong).await.unwrap_err().contains("checked authored context generation"));
+            assert!(admit_interrupted_result(&ctx,&handoff,&control,&arbiter,false,&run,source_seq,&reference,wrong).await.unwrap_err().contains("checked authored context generation"));
             assert_eq!(std::fs::read(&plan.run_write.path).unwrap(),before);
         }
         for phase in 0..if with_answer {2}else{1} {
         let gate=pump(&ctx,root,&plan.run_write.path,&authoring_id,&listener,&mut receiver,&result_ref,all_delivered.len(),count,with_answer,phase,false);
         let supplied=if phase==0 {emissions.iter().map(|e|ProviderEmission{artifact:e.artifact.clone(),route:e.route.clone()}).collect()} else {recover_sealed_interrupted_result(&ctx,&descriptor,&turn,&original).unwrap().unwrap().0};
         let admit=async {
-            let result=admit_interrupted_result(&ctx,&handoff,&control,with_stop.then_some(&arbiter),&run,source_seq,&source_closure,supplied).await;
+            let result=admit_interrupted_result(&ctx,&handoff,&control,&arbiter,with_stop,&run,source_seq,&source_closure,supplied).await;
             if let Err(error)=&result { eprintln!("native terminal handoff stop={with_stop} answer={with_answer} phase={phase}: {error}"); }
             result
         };

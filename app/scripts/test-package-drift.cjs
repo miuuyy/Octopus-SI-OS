@@ -24,7 +24,7 @@ const inventory = root => {
   };
   visit(root); return rows;
 };
-async function fixture(run, { longHome = false } = {}) {
+async function fixture(run, { longHome = false, collection = false } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "octopus-drift-")));
   const home = path.join(root, longHome ? "home-" + "x".repeat(140) : "home"), libraryRoot = path.join(root, "library");
   const roots = { sourceRegistryRoot: path.join(libraryRoot, "registry"), activeRegistryRoot: path.join(home, "registry"),
@@ -37,6 +37,12 @@ async function fixture(run, { longHome = false } = {}) {
     members: [{ registry_kind: "interface", owner: id, primary: true, data_directories: ["data"],
       configuration: [{ path: "interface.json", fields: [{ pointer: "/display/name", schema: { type: "string" } }] }] }] }));
   manifests[0].members.push(mark);
+  if (collection) {
+    manifests[0].members.push({ registry_kind: "artifact", owner: "library", data_directories: ["entries", "usage"] });
+    const member = path.join(roots.sourceRegistryRoot, "artifact/library");
+    json(path.join(member, "artifact.json"), { id: "library", label: "context.collection" });
+    json(path.join(member, "entries/shipped.json"), { shipped: true });
+  }
   const save = () => manifests.forEach(m => json(path.join(libraryRoot, "packages", m.id + ".json"), m));
   ids.forEach(id => json(path.join(roots.sourceRegistryRoot, "interface", id, "interface.json"),
     { id, interface_type: "world", role: "sensor", direction: "inbound", source_names: [id], display: { name: id } }));
@@ -65,6 +71,30 @@ async function observe(f) {
   assert.equal(report.schema_version, 1);
   return report;
 }
+test("release review separates Home data from write preimages, not from ownership", () => fixture(async f => {
+  const { roots } = f, member = path.join(roots.activeRegistryRoot, "artifact/library");
+  const read = async () => {
+    const catalog = await inspectLocalPackageCatalog({ ...roots, review: true });
+    const entry = catalog.packages.find(p => p.id === ids[0]); assert.equal(entry.error, "");
+    assert.match(entry.review_digest, /^[0-9a-f]{64}$/); return entry;
+  };
+  const before = await read(), data = path.join(member, "usage/day.json");
+  json(data, { writes: 1 }); const one = await read();
+  json(data, { writes: 2 }); const two = await read();
+  assert.equal(one.review_digest, before.review_digest); assert.equal(two.review_digest, before.review_digest);
+  assert.notEqual(before.installed_digest, one.installed_digest); assert.notEqual(one.installed_digest, two.installed_digest);
+  fs.chmodSync(data, 0o755); assert.notEqual((await read()).review_digest, before.review_digest); fs.chmodSync(data, 0o644);
+  for (const name of ["entries/shipped.json", "policy.json", "entries/helper.cjs"]) {
+    const file = path.join(member, name), original = fs.existsSync(file) ? fs.readFileSync(file) : null;
+    json(file, { changed: true }); assert.notEqual((await read()).review_digest, before.review_digest, name);
+    if (original) fs.writeFileSync(file, original); else fs.unlinkSync(file);
+  }
+  // Even removal from the incoming release does not relinquish the installed receipt's shipped path.
+  fs.unlinkSync(path.join(roots.sourceRegistryRoot, "artifact/library/entries/shipped.json"));
+  const oldOwned = await read(); json(path.join(member, "entries/shipped.json"), { changed: true });
+  assert.notEqual((await read()).review_digest, oldOwned.review_digest);
+}, { collection: true }));
+
 test("clean receipts are deterministic and CLI check is read-only with exit 0", () => fixture(async f => {
   const report = await observe(f); assert.equal(report.ok, true);
   assert.deepEqual(await observe(f), report);

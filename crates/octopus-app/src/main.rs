@@ -647,13 +647,13 @@ async fn up(restart: Arc<std::sync::atomic::AtomicBool>) -> Result<(), Box<dyn s
                 .await
                 .map_err(|error| error.to_string())
             });
-            let startup_result: Result<bool, Box<dyn std::error::Error>> = loop {
+            let startup_result: Result<Option<octopus_interface_transport::BootMovementFrontier>, Box<dyn std::error::Error>> = loop {
                 tokio::select! {
                     biased;
-                    _ = cancel.cancelled() => break Ok(false),
+                    _ = cancel.cancelled() => break Ok(None),
                     Some(event) = daemon_boot_rx.recv() => report_daemon_boot_event(&mut boot, event),
                     readiness = &mut ready_rx => break match readiness {
-                        Ok(()) => Ok(true),
+                        Ok(frontier) => Ok(Some(frontier)),
                         Err(_) => match (&mut daemon_task).await {
                             Ok(Ok(())) => Err("daemon stopped before completing initialization".into()),
                             Ok(Err(error)) => Err(error.into()),
@@ -671,7 +671,7 @@ async fn up(restart: Arc<std::sync::atomic::AtomicBool>) -> Result<(), Box<dyn s
                     },
                 }
             };
-            if !matches!(startup_result, Ok(false)) {
+            if !matches!(startup_result, Ok(None)) {
                 while let Some(event) = daemon_boot_rx.recv().await {
                     report_daemon_boot_event(&mut boot, event);
                 }
@@ -684,7 +684,7 @@ async fn up(restart: Arc<std::sync::atomic::AtomicBool>) -> Result<(), Box<dyn s
                     return Err(error);
                 }
             };
-            if !daemon_ready {
+            if daemon_ready.is_none() {
                 let daemon_result = daemon_task.await;
                 activation_arrival_forwarder_task.abort();
                 return match daemon_result {
@@ -732,6 +732,7 @@ async fn up(restart: Arc<std::sync::atomic::AtomicBool>) -> Result<(), Box<dyn s
                 cancel.clone(),
                 octopus_home,
                 Some(durable_root.clone()),
+                daemon_ready.map(|frontier| (frontier, movement_wake_rx)),
                 Some(&mut report_interface_boot),
             )
             .await
@@ -766,8 +767,7 @@ async fn up(restart: Arc<std::sync::atomic::AtomicBool>) -> Result<(), Box<dyn s
                     interface.as_str()
                 );
             }
-            let mut activation_reconciler = interface_activation_reconciler.reconciler;
-            activation_reconciler.attach_movement_wakes(movement_wake_rx);
+            let activation_reconciler = interface_activation_reconciler.reconciler;
             let activation_reconciler_task = tokio::task::spawn_local(activation_reconciler.run());
 
             if cancel.is_cancelled() {

@@ -223,7 +223,7 @@ pub(crate) async fn recover_interrupted_result_without_context(
         ctx, descriptor, run, &turn.envelope, turn.seq,
     )?;
     admit_interrupted_result(
-        ctx, &handoff, control, Some(interrupted_effects), run, turn.seq, &closure, emissions,
+        ctx, &handoff, control, interrupted_effects, true, run, turn.seq, &closure, emissions,
     ).await?;
     Ok(true)
 }
@@ -291,6 +291,18 @@ pub(crate) fn native_result_admitted_prefix(
     snapshots: &BTreeSet<String>,
     context_labels: &BTreeSet<String>,
 ) -> Result<Vec<ProviderHandoffOutcome>, String> {
+    native_result_prefix_with_window(ctx, run, source_seq, emissions, snapshots, context_labels, None)
+}
+
+pub(crate) fn native_result_prefix_with_window(
+    ctx: &InterfaceLiftContext,
+    run: &RunId,
+    source_seq: u64,
+    emissions: &[ProviderEmission],
+    snapshots: &BTreeSet<String>,
+    context_labels: &BTreeSet<String>,
+    cache: Option<&std::sync::Mutex<ResultWindow>>,
+) -> Result<Vec<ProviderHandoffOutcome>, String> {
     let expected = emissions.iter().map(|emission| {
         Ok((emission.artifact.read_manifest().map_err(|error| error.to_string())?.label,
             materialized_artifact_ref(&emission.artifact)?,
@@ -307,7 +319,8 @@ pub(crate) fn native_result_admitted_prefix(
     let (offset, next) = authoritative_source_scan_start(ctx, &mut file, length, limit, &decoder, source_seq);
     let mut source_verified = false;
     let mut prefix = Vec::new();
-    let scan = scan_authoritative_snapshot(ctx, &mut file, length, limit, &decoder, offset, next, None, |movement| {
+    let mut observed_sources = Vec::new();
+    let mut visit = |movement: octopus_ledger::Movement| -> Result<Option<()>, String> {
         if movement.seq.0 < source_seq { return Ok(None::<()>); }
         if movement.seq.0 == source_seq {
             if !movement_is_provider_source(ctx, run, &movement) {
@@ -319,6 +332,12 @@ pub(crate) fn native_result_admitted_prefix(
         if !source_verified { return Err("native result prefix passed its unverified source".into()); }
         let Some(reference) = movement.artifact.as_ref() else { return Ok(None); };
         if !movement_is_artifact_admission(ctx, run, reference, &movement) {
+            return Ok(None);
+        }
+        if let Some(label) = movement.invocation_metadata.as_ref().and_then(|m| m.invocation())
+            .and_then(|m| m.checkpoint_admission.as_ref()).map(|a| a.artifact_label.as_str())
+            && reference.id.as_str() == format!("{label}:{}", reference.content.to_hex())
+            && !expected.iter().any(|e| e.0 == label) {
             return Ok(None);
         }
         let runtime = movement.runtime().ok_or("native result prefix has no runtime coordinates")?;
@@ -335,6 +354,7 @@ pub(crate) fn native_result_admitted_prefix(
         let pending = state.get("pending_handoff").ok_or("native result prefix has no pending handoff")?;
         let owner = pending.get("source_movement_seq").and_then(serde_json::Value::as_u64)
             .ok_or("native result prefix pending source is malformed")?;
+        if observed_sources.len() < 4096 { observed_sources.push((movement.seq.0, owner)); }
         if owner != source_seq { return Ok(None); }
         let (manifest, actual) = read_pinned_provider_artifact(ctx, reference, "native result prefix")?;
         let Some(index) = expected.iter().position(|item| item.0 == manifest.label) else { return Ok(None); };
@@ -377,9 +397,32 @@ pub(crate) fn native_result_admitted_prefix(
         }
         prefix.push(ProviderHandoffOutcome::Admitted { seq: movement.seq.0, artifact: reference.clone() });
         Ok(None)
-    })?;
+    };
+    let mut window = cache.map(|cache| cache.lock()).transpose().map_err(|_| "native receipt window poisoned")?;
+    let candidates = if let Some(window) = window.as_mut() {
+        window.candidates(
+            ctx, run, source_seq, &mut file, length, limit, &decoder, (offset, next),
+            &expected.iter().map(|e| e.0.as_str()).collect(),
+        )?
+    } else { None };
+    let complete = if let Some(rows) = candidates {
+        let source = scan_authoritative_snapshot(ctx, &mut file, length, limit, &decoder, offset, next, None, |row|
+            Ok((row.seq.0 == source_seq).then_some(row)))?.found.ok_or("native group lost its exact source")?;
+        visit(source)?;
+        for (range, reference) in rows {
+            let row = read_indexed_movement_candidate(ctx, &mut file, length, limit, &decoder, range)?;
+            if !movement_is_artifact_admission(ctx, run, &reference, &row) { return Err("native receipt window changed its admitted row".into()); }
+            visit(row)?;
+        }
+        true
+    } else {
+        scan_scoped_snapshot(ctx, &mut file, length, limit, &decoder, offset, next, None, Some(source_seq), visit)?.complete_boundary
+    };
     ensure_arbitration_snapshot_length(ctx, &file, length)?;
-    if !scan.complete_boundary || !source_verified { return Err("native result prefix lacks a complete authoritative ledger boundary".into()); }
+    if !complete || !source_verified { return Err("native result prefix lacks a complete authoritative ledger boundary".into()); }
+    if let Some(window) = window.as_mut() {
+        for (seq, owner) in observed_sources { window.remember_source(seq, owner); }
+    }
     Ok(prefix)
 }
 
@@ -387,12 +430,13 @@ pub(crate) async fn admit_interrupted_result(
     ctx: &InterfaceLiftContext,
     handoff: &ProviderOutputHandoff,
     control: &CodexTurnControlBroker,
-    interrupted_effects: Option<&InterruptedEffectArbiter>,
+    arbiter: &InterruptedEffectArbiter, resolving: bool,
     run: &RunId,
     source_movement_seq: u64,
     closure: &ArtifactRef,
     emissions: Vec<ProviderEmission>,
 ) -> Result<InterruptedResultAdmission, String> {
+    let interrupted_effects = resolving.then_some(arbiter);
     let terminal = emissions.last().ok_or("interrupted-result group has no terminal closure")?;
     if materialized_artifact_ref(&terminal.artifact)? != *closure {
         return Err("interrupted-result terminal differs from its exact closure".into());
@@ -414,7 +458,7 @@ pub(crate) async fn admit_interrupted_result(
         let labels = codex_context_output_labels(descriptor).map_err(|error| error.to_string())?;
         let snapshots = codex_session_snapshot_labels(descriptor).map_err(|error| error.to_string())?;
         let (recovery, recovered) = native_recovery.ok_or("native result has no source recovery")?;
-        outcomes = native_result_admitted_prefix(ctx, run, source_movement_seq, &emissions, &snapshots, &labels)?;
+        outcomes = native_result_prefix_with_window(ctx, run, source_movement_seq, &emissions, &snapshots, &labels, Some(&arbiter.result_window))?;
         let preceding_progress = outcomes.is_empty()
             && matches!(recovery, ProviderSourceRecovery::Interrupted { .. })
             && !recovered.is_empty()

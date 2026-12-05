@@ -129,11 +129,6 @@ pub(crate) async fn drive_turn_with_retries_inner(
     let resolving_interrupted_result = interrupted_effects
         .begin_result(run, turn.seq, &turn.envelope)
         .await?;
-    let durable_interrupted_continuity = if resolving_interrupted_result {
-        let original = durable_interrupted_continuity.as_ref().ok_or("interrupted source lost its durable continuity")?;
-        Some(crate::handler::checked_interrupted_context_revision(original, &handoff.current_session_context_artifacts().await,
-            &codex_context_output_labels(descriptor).map_err(|error| error.to_string())?, None)?)
-    } else { durable_interrupted_continuity };
     let (mut interrupted_after_artifact, mut recovered_handoff_artifacts) = match source_recovery {
         ProviderSourceRecovery::Process => {
             if !recovered_outcomes.is_empty() {
@@ -158,6 +153,20 @@ pub(crate) async fn drive_turn_with_retries_inner(
             recovered_codex_handoff_artifacts(ctx, run, turn.seq, &recovered_outcomes).await?,
         ),
     };
+    // A completed source is recovered above from its exact admitted outcomes.
+    // Its effect is already absent from the current set; do not reopen it or
+    // require the durable journal still to be in its Resolving phase.
+    let durable_interrupted_continuity = if resolving_interrupted_result {
+        let original = durable_interrupted_continuity.as_ref().ok_or("interrupted source lost its durable continuity")?;
+        let journal = interrupted_effects.journal(run).await?.ok_or("interrupted result lost its Stop acknowledgement")?;
+        if &journal.continuity != original { return Err("interrupted result changed its Stop arbitration".into()); }
+        let current = checked_interrupt_revision(ctx, run, original, &handoff.current_session_context_artifacts().await,
+            &codex_context_output_labels(descriptor).map_err(|error| error.to_string())?, None, Some(&journal.acknowledgement))?;
+        if !exact_interrupted_result_source(&turn.envelope, &current)? {
+            return Err("interrupted source is not outstanding after sibling settlement".into());
+        }
+        Some(current)
+    } else { durable_interrupted_continuity };
     let output_labels = codex_projection_output_labels(descriptor).map_err(|error| error.to_string())?;
     if let Err(error) = handoff.validate_client_output_routes(&output_labels) {
         fail_source_closed(
@@ -238,7 +247,7 @@ pub(crate) async fn drive_turn_with_retries_inner(
         if let Some((emissions, closure)) = recover_sealed_interrupted_result(
             ctx, descriptor, &turn, continuity,
         )? {
-            admit_interrupted_result(ctx, &handoff, control, Some(interrupted_effects), run, turn.seq, &closure, emissions).await?;
+            admit_interrupted_result(ctx, &handoff, control, interrupted_effects, true, run, turn.seq, &closure, emissions).await?;
             control.finish();
             return Ok(());
         }
@@ -248,7 +257,7 @@ pub(crate) async fn drive_turn_with_retries_inner(
             handoff.context_generation().await?,
         ).map_err(|error| error.to_string())? {
             let reference = materialized_artifact_ref(&emissions.last().ok_or("interrupted result group has no closure")?.artifact)?;
-            admit_interrupted_result(ctx, &handoff, control, Some(interrupted_effects), run, turn.seq, &reference, emissions).await?;
+            admit_interrupted_result(ctx, &handoff, control, interrupted_effects, true, run, turn.seq, &reference, emissions).await?;
             return Ok(());
         }
     }
@@ -262,7 +271,7 @@ pub(crate) async fn drive_turn_with_retries_inner(
         if let Some((emissions, closure)) = recover_sealed_interrupted_result(ctx, descriptor, &turn, source)?
             && !sealed_result_continues_cut_turn(ctx, descriptor, run, turn.seq, source, &emissions)?
         {
-            admit_interrupted_result(ctx, &handoff, control, None, run, turn.seq, &closure, emissions).await?;
+            admit_interrupted_result(ctx, &handoff, control, interrupted_effects, false, run, turn.seq, &closure, emissions).await?;
             control.finish();
             return Ok(());
         }

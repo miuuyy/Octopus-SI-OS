@@ -282,7 +282,7 @@ pub(crate) async fn run_daemon_on_dirs(
     arrivals: tokio::sync::mpsc::Receiver<Arrival>,
     emissions: tokio::sync::mpsc::Receiver<SystemInterfaceEmission>,
     cancel: CancellationToken,
-    ready: Option<tokio::sync::oneshot::Sender<()>>,
+    ready: Option<tokio::sync::oneshot::Sender<octopus_interface_transport::BootMovementFrontier>>,
     boot_events: Option<tokio::sync::mpsc::UnboundedSender<DaemonBootEvent>>,
     movement_wakes: Option<octopus_interface_transport::InterfaceMovementWakes>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -370,8 +370,12 @@ pub(crate) async fn run_daemon_on_dirs(
 
     publish_boot_event(&boot_events, DaemonBootEvent::OutboundTailRecovering);
     tokio::task::yield_now().await;
-    let hydrated_rows = hydrate_outbound_tail_recovery_rows(&log, &mut boot_movements)?;
-    let recovered = recover_durable_checkpoint_outbound_tail(&mut log, &boot_movements)?;
+    let (hydrated_rows, needs_replay) = hydrate_outbound_tail_recovery_rows(&log, &mut boot_movements)?;
+    let recovered = if needs_replay {
+        recover_durable_checkpoint_outbound_tail(&mut log, &boot_movements)?
+    } else {
+        Vec::new()
+    };
     publish_boot_event(
         &boot_events,
         DaemonBootEvent::OutboundTailRecovered {
@@ -392,10 +396,8 @@ pub(crate) async fn run_daemon_on_dirs(
         boot_movements.extend(recovered);
     }
 
-    let (run_changes_tx, run_changes) = tokio::sync::mpsc::unbounded_channel();
-    let mut run_watcher = notify::recommended_watcher(move |event| {
-        let _ = run_changes_tx.send(event);
-    })?;
+    let (changed, run_changes) = RunChanges::channel();
+    let mut run_watcher = notify::recommended_watcher(move |event| changed.note(event))?;
     run_watcher.watch(&run_records_dir, notify::RecursiveMode::NonRecursive)?;
 
     let relay_start = Seq(log.len() as u64);
@@ -438,6 +440,12 @@ pub(crate) async fn run_daemon_on_dirs(
 
     publish_boot_event(&boot_events, DaemonBootEvent::StateRebuilding);
     tokio::task::yield_now().await;
+    #[cfg(unix)]
+    let frontier = octopus_interface_transport::BootMovementFrontier::from_durable_movements(
+        &boot_movements, &log, &log.checked_file_metadata()?,
+    )?;
+    #[cfg(not(unix))]
+    let frontier = octopus_interface_transport::BootMovementFrontier::from_movements(&boot_movements);
     let resumed = rebuild_daemon_state_from_movements(boot_movements, embedded.live_ee_tree()?)?;
     if resumed.ee_tree.len() > 1 || !resumed.durable_runs.is_empty() {
         eprintln!(
@@ -458,13 +466,50 @@ pub(crate) async fn run_daemon_on_dirs(
     drop(boot_events);
     if let Some(ready) = ready {
         ready
-            .send(())
+            .send(frontier)
             .map_err(|_| "daemon readiness receiver closed before initialization completed")?;
     }
     run_admission_loop(embedded, writer, arrivals, emissions, run_changes, cancel).await
 }
 
 type RelayPaths = std::collections::BTreeSet<PathBuf>;
+
+struct RunChangeSender {
+    paths: std::sync::Arc<std::sync::Mutex<RelayPaths>>,
+    ready: tokio::sync::mpsc::Sender<()>,
+}
+
+struct RunChanges {
+    paths: std::sync::Arc<std::sync::Mutex<RelayPaths>>,
+    ready: tokio::sync::mpsc::Receiver<()>,
+}
+
+impl RunChangeSender {
+    fn note(&self, event: notify::Result<notify::Event>) {
+        match event {
+            Ok(event) if !matches!(event.kind, notify::EventKind::Access(_)) => {
+                let mut paths = self.paths.lock().expect("run change lock is not poisoned");
+                paths.extend(event.paths.into_iter().filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json")));
+                if !paths.is_empty() { let _ = self.ready.try_send(()); }
+            }
+            Ok(_) => {}
+            Err(error) => eprintln!("run binding watcher failed: {error}"),
+        }
+    }
+}
+
+impl RunChanges {
+    fn channel() -> (RunChangeSender, Self) {
+        let paths = std::sync::Arc::new(std::sync::Mutex::new(RelayPaths::new()));
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        (RunChangeSender { paths: paths.clone(), ready: tx }, Self { paths, ready: rx })
+    }
+
+    async fn recv(&mut self) -> Option<RelayPaths> {
+        self.ready.recv().await?;
+        Some(std::mem::take(&mut *self.paths.lock().expect("run change lock is not poisoned")))
+    }
+}
 
 #[derive(Default)]
 struct RelayCatchUpQueue {
@@ -497,27 +542,42 @@ impl RelayCatchUpQueue {
     }
 }
 
+const MAX_INFLIGHT_ADMISSIONS: usize = 64;
+
+enum Admission {
+    Arrival(Arrival),
+    Emission(SystemInterfaceEmission),
+}
+
+async fn next_admission(
+    arrivals: &mut tokio::sync::mpsc::Receiver<Arrival>,
+    emissions: &mut tokio::sync::mpsc::Receiver<SystemInterfaceEmission>,
+    in_flight: usize,
+) -> Option<Admission> {
+    if in_flight >= MAX_INFLIGHT_ADMISSIONS {
+        return std::future::pending().await;
+    }
+    tokio::select! {
+        arrival = arrivals.recv() => arrival.map(Admission::Arrival),
+        emission = emissions.recv() => emission.map(Admission::Emission),
+    }
+}
+
 async fn run_admission_loop(
     embedded: std::sync::Arc<EmbeddedRuntime>,
     writer: crate::ledger_writer::LedgerWriter,
     mut arrivals: tokio::sync::mpsc::Receiver<Arrival>,
     mut emissions: tokio::sync::mpsc::Receiver<SystemInterfaceEmission>,
-    mut run_changes: tokio::sync::mpsc::UnboundedReceiver<notify::Result<notify::Event>>,
+    mut run_changes: RunChanges,
     cancel: CancellationToken,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    enum Admission {
-        Arrival(Arrival),
-        Emission(SystemInterfaceEmission),
-    }
-
-    const RUN_CHANGE_BATCH_LIMIT: usize = 256;
     let mut inflight = tokio::task::JoinSet::new();
     let mut relay = RelayCatchUpQueue::default();
     let (relay_done, mut relay_results) = tokio::sync::mpsc::unbounded_channel();
-    let mut run_change_batch = Vec::with_capacity(RUN_CHANGE_BATCH_LIMIT);
     let mut run_changes_open = true;
     let mut result = loop {
         let relay_due = relay.ready_at();
+        let in_flight = inflight.len();
         tokio::select! {
             Some(completed) = inflight.join_next(), if !inflight.is_empty() => {
                 if let Err(error) = completed {
@@ -554,27 +614,11 @@ async fn run_admission_loop(
                     let _ = done.send(retry);
                 });
             }
-            count = run_changes.recv_many(&mut run_change_batch, RUN_CHANGE_BATCH_LIMIT), if run_changes_open => {
-                if count == 0 {
-                    run_changes_open = false;
-                } else {
-                    let mut paths = RelayPaths::new();
-                    for change in run_change_batch.drain(..) {
-                        match change {
-                            Ok(event) if !matches!(event.kind, notify::EventKind::Access(_)) => paths.extend(event.paths),
-                            Ok(_) => {},
-                            Err(error) => eprintln!("run binding watcher failed: {error}"),
-                        }
-                    }
-                    relay.extend(paths);
-                }
-            }
-            next = async {
-                tokio::select! {
-                    arrival = arrivals.recv() => arrival.map(Admission::Arrival),
-                    emission = emissions.recv() => emission.map(Admission::Emission),
-                }
-            } => match next {
+            change = run_changes.recv(), if run_changes_open => match change {
+                Some(paths) => relay.extend(paths),
+                None => run_changes_open = false,
+            },
+            next = next_admission(&mut arrivals, &mut emissions, in_flight) => match next {
                 Some(Admission::Arrival(arrival)) => {
                     inflight.spawn_local(admit_arrival_concurrently(
                         embedded.clone(),
@@ -649,20 +693,19 @@ async fn catch_up_changed_relay_bindings(
         index.catch_up(&writer)?;
         index.relay_source_sequences(&interfaces)
     };
-    let mut movements = Vec::with_capacity(sequences.len());
-    for seq in sequences {
-        let movement = writer.read_at(Seq(seq)).ok_or_else(|| {
+    let reader = writer.clone();
+    let movements = sequences.into_iter().map(|seq| {
+        reader.read_at(Seq(seq)).ok_or_else(|| octopus_app_server::arrival::ArrivalError::Malformed(
             format!("runtime relay source movement {seq} disappeared from the ledger")
-        })?;
-        movements.push(movement);
-    }
+        ))
+    });
     let mut blobs = SharedBlobHandle::new(embedded.blobs.clone());
-    octopus_app_server::arrival::recover_runtime_relay_arrivals(
+    octopus_app_server::arrival::recover_runtime_relay_sources(
         &embedded.runtime,
         &mut writer,
         &mut blobs,
         embedded.arrival_dedup.clone(),
-        &movements,
+        movements,
     )
     .await?;
     Ok(())
@@ -812,7 +855,7 @@ fn hydrate_partial_checkpoint_rows(
 fn hydrate_outbound_tail_recovery_rows(
     log: &DurableLog,
     movements: &mut [Movement],
-) -> Result<usize, Box<dyn std::error::Error>> {
+) -> Result<(usize, bool), Box<dyn std::error::Error>> {
     let mut probe = InMemoryLog::new();
     let missing = recover_durable_checkpoint_outbound_tail(&mut probe, movements)?;
     let mut selected = std::collections::BTreeSet::new();
@@ -902,7 +945,7 @@ fn hydrate_outbound_tail_recovery_rows(
             .try_movement_at(*seq)?
             .ok_or_else(|| format!("durable movement seq {} disappeared", seq.0))?;
     }
-    Ok(selected.len())
+    Ok((selected.len(), !missing.is_empty() || !selected.is_empty()))
 }
 
 async fn admit_arrival_concurrently(
@@ -1021,6 +1064,42 @@ async fn admit_emission_concurrently(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn materialized_intake_waits_for_a_free_admission_slot() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        let artifact = InterfaceArtifactFile::write(dir.path(), "test.input", b"{}").unwrap();
+        let (tx, mut arrivals) = tokio::sync::mpsc::channel(1);
+        let (_tx, mut emissions) = tokio::sync::mpsc::channel(1);
+        tx.send(Arrival::fire_and_forget(artifact)).await.unwrap();
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(10),
+            next_admission(&mut arrivals, &mut emissions, MAX_INFLIGHT_ADMISSIONS)).await.is_err());
+        assert_eq!(arrivals.len(), 1);
+        assert!(matches!(next_admission(&mut arrivals, &mut emissions, MAX_INFLIGHT_ADMISSIONS - 1).await,
+            Some(Admission::Arrival(_))));
+    }
+
+    #[tokio::test]
+    async fn run_watch_retains_distinct_writes_not_read_traffic() {
+        use super::*;
+        let (sender, mut changes) = RunChanges::channel();
+        let a = PathBuf::from("a.json");
+        let b = PathBuf::from("b.json");
+        for _ in 0..100_000 {
+            sender.note(Ok(notify::Event::new(notify::EventKind::Access(notify::event::AccessKind::Open(notify::event::AccessMode::Read))).add_path(a.clone())));
+        }
+        assert!(changes.ready.is_empty());
+        for _ in 0..1000 {
+            sender.note(Ok(notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Any)).add_path(a.clone()).add_path(b.clone())));
+        }
+        assert_eq!(changes.ready.len(), 1);
+        assert_eq!(changes.recv().await.unwrap(), RelayPaths::from([a.clone(), b]));
+        sender.note(Ok(notify::Event::new(notify::EventKind::Remove(notify::event::RemoveKind::File)).add_path(a.clone())));
+        drop(sender);
+        assert_eq!(changes.recv().await, Some(RelayPaths::from([a])));
+        assert_eq!(changes.recv().await, None);
+    }
+
     use super::*;
     use octopus_app_server::build_embedded_spine;
     use octopus_descriptors::EeId;
@@ -1231,7 +1310,7 @@ mod tests {
         );
         assert_eq!(
             hydrate_outbound_tail_recovery_rows(&log, &mut movements).unwrap(),
-            2
+            (2, true)
         );
         let recovered = recover_durable_checkpoint_outbound_tail(&mut log, &movements).unwrap();
         assert_eq!(recovered.len(), 1);
@@ -1251,7 +1330,7 @@ mod tests {
         );
         assert_eq!(
             hydrate_outbound_tail_recovery_rows(&log, &mut movements).unwrap(),
-            1
+            (1, true)
         );
         assert!(projected_grant_tools(&movements[0]).is_empty());
         assert_eq!(projected_grant_tools(&movements[1]), ["tool.tail_recovery"]);
@@ -1284,7 +1363,7 @@ mod tests {
         );
         assert_eq!(
             hydrate_outbound_tail_recovery_rows(&log, &mut movements).unwrap(),
-            2
+            (2, true)
         );
         let recovered = recover_durable_checkpoint_outbound_tail(&mut log, &movements).unwrap();
         assert_eq!(recovered.len(), 1);
@@ -1305,7 +1384,7 @@ mod tests {
         );
         assert_eq!(
             hydrate_outbound_tail_recovery_rows(&log, &mut movements).unwrap(),
-            0
+            (0, false)
         );
         assert!(
             movements
@@ -1618,14 +1697,14 @@ mod tests {
 
     struct TestDaemon {
         handle: tokio::task::JoinHandle<Result<(), String>>,
-        ready: tokio::sync::oneshot::Receiver<()>,
+        ready: tokio::sync::oneshot::Receiver<octopus_interface_transport::BootMovementFrontier>,
         emissions: Option<tokio::sync::mpsc::Sender<SystemInterfaceEmission>>,
     }
 
     impl TestDaemon {
         async fn expect_ready(&mut self) {
             match tokio::time::timeout(std::time::Duration::from_secs(20), &mut self.ready).await {
-                Ok(Ok(())) => {}
+                Ok(Ok(_)) => {}
                 Ok(Err(_)) => {
                     let result =
                         tokio::time::timeout(std::time::Duration::from_secs(1), &mut self.handle)

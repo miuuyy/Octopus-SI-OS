@@ -12,7 +12,7 @@ path = "src/lib.rs"
 
 [dependencies]
 hex.workspace = true
-serde = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
 json-patch.workspace = true
 octopus-file-write-contract = { path = "../../../../worker_environment_kind/system_room/packages/octopus-file-write-contract" }

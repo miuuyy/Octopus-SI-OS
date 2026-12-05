@@ -181,11 +181,30 @@ viewer/control transport and retained observations/input leases are not handed
 off across sleep. Filesystem commands use separate durable process keepers: a
 running command, its unread output and exact replay receipts survive door sleep,
 and a later poll reattaches through the same room identity. Sleep does not
-release the worker environment or archive a run. A model provider sleeps after two idle minutes
-only when it holds no transport, no open turn and no deferred input; a turn that
-waits for a tool result is still open, so its provider keeps its process until
-the turn ends. An idle run holds no provider process, and its next input or a
-control lifts the provider. Its input intake sleeps when no input is pending.
+release the worker environment or archive a run. After two idle minutes a model
+provider may release a strictly quiescent transport even if a deferred input
+still needs its life. The life itself may sleep only with no open turn, no
+deferred input and no pinned transport. A turn waiting for a tool result is
+still open. An idle run record alone does not establish that a shared provider
+is quiescent. A subsequent addressed input or control wakes a sleeping provider.
+Its input intake sleeps when no input is pending.
+
+On Unix the supervisor can retain a movement-only interface's declared sleep
+boundary across a restart. An orderly stop pins the exact ledger file. A
+checkpoint saved during operation pins a verified prefix of that file by
+identity, length and BLAKE3. On startup the supervisor consumes the checkpoint
+before launching any interface. It restores sleep only when the folder is still
+bound, the resolved life fingerprint matches, and the canonical log has no
+addressed movement at or beyond the first unread sequence. Socket owners start
+normally. Before lifting a covered interface or removing its binding, the
+supervisor durably invalidates the live checkpoint.
+
+When a life has a ledger read handle, the host may also supply its folder's
+routing summary through the reserved `OCTOPUS_VERIFIED_READER_PREFIX` launch
+field. The summary covers the verified boot prefix and up to 32 recent
+addressed rows. Readers validate the current cursor and can seek over ranges
+known to contain only other folders' deliveries. They read and acknowledge
+addressed rows and follow subsequent appends through the ordinary ledger path.
 
 **Hand-in.** The process prints one JSON line per artifact:
 

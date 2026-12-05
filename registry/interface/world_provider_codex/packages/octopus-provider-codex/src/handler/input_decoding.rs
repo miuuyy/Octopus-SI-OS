@@ -528,7 +528,41 @@ pub(crate) fn admitted_peer_message(input: &InterfaceInvocationEnvelope, selecti
     Ok(Some(PeerMessage { action: PeerAction::Queue, control_id: input.artifact.id.as_str().into(), text: Some(text), artifacts: vec![input.artifact.clone()] }))
 }
 
+// An addressed receipt may be opaque to this provider. Render the known
+// settlement contract without copying the (potentially large) native turn.
+fn peer_result_notification(bytes: &[u8]) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Receipt<'a> {
+        result_kind: &'a str,
+        ok: bool,
+        turn_interrupted: bool,
+        returned_to_model: bool,
+        result_disposition: &'a str,
+        native_terminal_status: Option<&'a str>,
+    }
+    let receipt: Receipt<'_> = serde_json::from_slice(bytes).ok()?;
+    if receipt.returned_to_model { return None; }
+    let kind = match receipt.result_kind {
+        "tool_result" => "tool",
+        "interface_operation_result" => "interface operation",
+        _ => return None,
+    };
+    let status = match (receipt.result_disposition, receipt.native_terminal_status, receipt.turn_interrupted) {
+        ("durably_admitted_after_native_terminal", Some("completed"), false) => "completed",
+        ("durably_admitted_after_native_terminal", Some("failed"), false) => "failed",
+        ("durably_admitted_after_native_terminal", Some("interrupted"), true)
+        | ("durably_admitted_after_interrupt", None, true) => "was interrupted",
+        _ => return None,
+    };
+    let verdict = if receipt.ok { "successful" } else { "failed" };
+    Some(format!("Connected execution recorded a {verdict} {kind} result after the provider turn {status}. The result was not returned to the model."))
+}
+
+
 pub(crate) fn peer_notification_text(label: &str, bytes: &[u8]) -> Result<String, InterfaceDriverError> {
+    if label == TURN_INTERRUPTED_RESULT_LABEL && let Some(text) = peer_result_notification(bytes) {
+        return Ok(text);
+    }
     if !matches!(label, INTERFACE_ARTIFACT_OUTPUT_LABEL | TURN_ERROR_LABEL | TURN_CONTROL_ACKNOWLEDGED_LABEL | TURN_CONTROL_FAILED_LABEL | INTERFACE_CONTEXT_UPDATED_LABEL) {
         return Ok(format!("Connected execution recorded {label}."));
     }

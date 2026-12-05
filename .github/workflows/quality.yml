@@ -109,6 +109,7 @@ jobs:
           node scripts/build-cli.cjs
           node --test scripts/test-package-drift.cjs scripts/test-client-doctor-ledger.cjs scripts/test-cli-storage.cjs
           node scripts/test-safe-self-update.cjs
+          node --test scripts/test-frontier-scale.cjs
           node --test scripts/test-cli-target.cjs scripts/test-cli-package.cjs scripts/test-release-linux.cjs scripts/test-install-linux.cjs
           node scripts/test-client-extensions.cjs
           node scripts/test-client-extension-authoring.cjs
@@ -303,6 +304,15 @@ jobs:
 
       - name: Interface executable freshness and receipt checks
         run: cargo nextest run --locked -p octopus-interface-transport --lib -E 'test(imported_executable_receipt_) | test(life_fingerprint_) | test(reconciliation_reads_) | test(private_env) | test(every_repository_life_)'
+
+      - name: Durable sleep, recovery and verified result replay
+        run: >-
+          cargo nextest run --locked -p octopus-interface-transport -p octopus-world-pyecho-life-runtime
+          -p octopus-run-authoring -p octopus-provider-codex --lib --test ledger_reader
+          -E 'test(live_sleep_seal) | test(clean_boot_restores) | test(scan_between_task_exit_and_sleep_notice)
+          | test(certified_boot_gaps) | test(retained_boot_projection) | test(exact_result_transit)
+          | test(interrupt_revision_replays_exact_sibling) | test(receipt_window_checks_distinct)
+          | test(checked_chain_projects_foreign_grants_but_checks_their_integrity)'
 
       - name: Tool-door sleep, wake boundaries and ledger reader continuity
         run: cargo nextest run --locked -p octopus-process-session-tool-runtime --lib -E 'test(reading_the_ledger_does_not_wake_its_readers) | test(deferred_decode_preserves_prepared_sources) | test(sleeping_door) | test(callback_sleep_veto) | test(host_shutdown_detaches_and_same_formation_can_restart)'

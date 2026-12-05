@@ -452,6 +452,17 @@ async fn changed_native_tools_continue_from_the_exact_completed_effect() {
                                 )
                                 .unwrap()
                             );
+                            let wire = &value[CODEX_CONTINUITY_FIELD]["context_refresh"];
+                            assert!(wire.get("pending").is_none() && wire.get("completed_output").is_none());
+                            assert_eq!(wire["settled_effect"]["pending_hash"].as_str().unwrap().len(), 64);
+                            assert_eq!(wire["settled_effect"]["source_turn"], "old-turn");
+                            let mut premature = value[CODEX_CONTINUITY_FIELD].clone();
+                            premature["context_refresh"]["started_turn"] = serde_json::Value::Null;
+                            assert!(parse_codex_continuity(&premature, &interface, "run-a").is_err());
+                            let mut altered = value[CODEX_CONTINUITY_FIELD].clone();
+                            altered["context_refresh"]["settled_effect"]["pending_hash"] = serde_json::json!("0".repeat(64));
+                            let altered = parse_codex_continuity(&altered, &interface, "run-a").unwrap();
+                            assert!(!altered.context_refresh.as_ref().unwrap().connects(&original, &altered));
                             let mut settled = state.clone();
                             settled.pending = None;
                             assert!(

@@ -1,3 +1,5 @@
+mod cold_sleep;
+pub use cold_sleep::{BootMovementFrontier, VerifiedReaderPrefix, BOOT_READER_ENV};
 mod interface_life;
 mod life_ownership;
 mod life_process;
@@ -34,11 +36,47 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) const INTERFACE_LIFE_INSTALL_ROOT_SLOT: &str = "interface_life_install_root";
 
-pub type InterfaceMovementWakes = tokio::sync::mpsc::UnboundedSender<(InterfaceId, u64)>;
-pub type InterfaceMovementWakeReceiver = tokio::sync::mpsc::UnboundedReceiver<(InterfaceId, u64)>;
+type PendingWakeWatermarks = Arc<std::sync::Mutex<BTreeMap<InterfaceId, u64>>>;
+
+#[derive(Clone)]
+pub struct InterfaceMovementWakes {
+    addresses: tokio::sync::mpsc::UnboundedSender<InterfaceId>,
+    pending: PendingWakeWatermarks,
+}
+
+pub struct InterfaceMovementWakeReceiver {
+    addresses: tokio::sync::mpsc::UnboundedReceiver<InterfaceId>,
+    pending: PendingWakeWatermarks,
+}
+
+impl InterfaceMovementWakes {
+    pub fn send(&self, (interface, seq): (InterfaceId, u64)) -> Result<(), tokio::sync::mpsc::error::SendError<(InterfaceId, u64)>> {
+        let mut pending = self.pending.lock().expect("movement wake lock is not poisoned");
+        if self.addresses.is_closed() { return Err(tokio::sync::mpsc::error::SendError((interface, seq))); }
+        if let Some(high) = pending.get_mut(&interface) {
+            *high = (*high).max(seq);
+        } else {
+            self.addresses.send(interface.clone()).map_err(|error| tokio::sync::mpsc::error::SendError((error.0, seq)))?;
+            pending.insert(interface, seq);
+        }
+        Ok(())
+    }
+}
+
+impl InterfaceMovementWakeReceiver {
+    pub async fn recv(&mut self) -> Option<(InterfaceId, u64)> {
+        let interface = self.addresses.recv().await?;
+        let seq = self.pending.lock().expect("movement wake lock is not poisoned")
+            .remove(&interface).expect("a queued address has a pending watermark");
+        Some((interface, seq))
+    }
+}
 
 pub fn interface_movement_wakes() -> (InterfaceMovementWakes, InterfaceMovementWakeReceiver) {
-    tokio::sync::mpsc::unbounded_channel()
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let pending = PendingWakeWatermarks::default();
+    (InterfaceMovementWakes { addresses: tx, pending: pending.clone() },
+     InterfaceMovementWakeReceiver { addresses: rx, pending })
 }
 
 pub fn movement_readers(movement: &octopus_ledger::Movement) -> Vec<InterfaceId> {
@@ -221,6 +259,10 @@ pub struct InterfaceActivationReconciler {
     deferred_lifts: BTreeSet<InterfaceId>,
     deferred_wake_scheduled: bool,
     movement_wakes: Option<InterfaceMovementWakeReceiver>,
+    cold_sleep: BTreeMap<InterfaceId, cold_sleep::SleepPoint>,
+    boot_routes: Option<cold_sleep::BootRoutes>,
+    #[cfg(unix)]
+    sleep_journal: cold_sleep::SleepJournal,
     latest_movements: BTreeMap<InterfaceId, u64>,
     live: bool,
 }
@@ -286,6 +328,8 @@ enum InterfaceLifeEvent {
         outcome: Result<(), String>,
     },
     WakingSlotElapsed,
+    #[cfg(unix)]
+    SaveSleep,
     Asleep {
         interface: InterfaceId,
         lift_id: u64,
@@ -302,7 +346,6 @@ const LIFE_RESTART_MAX_DELAY: Duration = Duration::from_secs(300);
 const LIFE_RESTART_MAX_DELAY_WITH_WORK: Duration = Duration::from_secs(30);
 const LIFE_RESTART_STABLE_AFTER: Duration = Duration::from_secs(600);
 const LIFE_WAKING_SLOT: Duration = Duration::from_secs(30);
-const INTERFACE_WATCH_EVENT_BATCH_LIMIT: usize = 256;
 
 fn interface_life_waking_limit() -> usize {
     std::thread::available_parallelism()
@@ -386,6 +429,10 @@ impl InterfaceActivationReconciler {
             deferred_lifts: BTreeSet::new(),
             deferred_wake_scheduled: false,
             movement_wakes: None,
+            cold_sleep: BTreeMap::new(),
+            boot_routes: None,
+            #[cfg(unix)]
+            sleep_journal: Default::default(),
             latest_movements: BTreeMap::new(),
             live: false,
         }
@@ -491,6 +538,12 @@ impl InterfaceActivationReconciler {
             ));
         }
         let mentioned = self.run_index.interfaces_requiring_life();
+        #[cfg(unix)]
+        if !self.sleep_journal.published.is_subset(&mentioned) {
+            self.disarm_live_sleep().map_err(|e| format!("cannot disarm unbound sleep checkpoint: {e}"))?;
+            self.defer_sleep_checkpoint();
+        }
+        self.cold_sleep.retain(|id, _| mentioned.contains(id));
         let considered = match scope {
             Some(scope) => mentioned.intersection(scope).cloned().collect::<BTreeSet<_>>(),
             None => mentioned.clone(),
@@ -616,6 +669,10 @@ impl InterfaceActivationReconciler {
                         continue;
                     }
                 };
+            if self.cold_sleep.get(&interface).is_some_and(|point| point.fingerprint == fingerprint) {
+                continue;
+            }
+            self.cold_sleep.remove(&interface);
             #[cfg(unix)]
             if self.lifted.get(&interface).is_some_and(|lifted| {
                 lifted.sleeping && lifted.held_sockets.is_some() && lifted.fingerprint != fingerprint
@@ -630,7 +687,7 @@ impl InterfaceActivationReconciler {
                 .map(|lifted| {
                     !lifted.sleeping
                         && (fingerprint_changed
-                            || (lifted.ended || lifted.handle.is_finished())
+                            || lifted.ended
                                 && lifted
                                     .retry_not_before
                                     .is_none_or(|not_before| Instant::now() >= not_before))
@@ -643,6 +700,12 @@ impl InterfaceActivationReconciler {
                 self.deferred_lifts.insert(interface);
                 continue;
             }
+            #[cfg(unix)]
+            if self.sleep_journal.published.contains(&interface) {
+                self.disarm_live_sleep().map_err(|e| format!("cannot disarm sleeping life before lift: {e}"))?;
+                self.defer_sleep_checkpoint();
+            }
+            let existing = self.lifted.get(&interface);
             let restart_attempt = existing
                 .filter(|_| !fingerprint_changed)
                 .map(|lifted| lifted.restart_attempt)
@@ -684,6 +747,7 @@ impl InterfaceActivationReconciler {
                     .join(interface.as_str()),
                 movements_path: durable_root.join("movements.jsonl"),
                 ledger_wake: Default::default(),
+                boot_prefix: self.boot_routes.as_ref().map(|routes| routes.for_reader(&interface)),
                 blobs_dir: durable_root.join("blobs"),
                 ledger_index_path: durable_root.join("ledger-index.sqlite"),
                 root_slots: interface_root_slots,
@@ -707,7 +771,10 @@ impl InterfaceActivationReconciler {
             let life_exit_tx = self.life_exit_tx.clone();
             let life_cancel = cancel.clone();
             let handle = tokio::spawn(async move {
-                let result = life(ctx).await;
+                // Only the matching terminal notice settles this generation. Convert a
+                // failed life task into the same notice as an ordinary driver error.
+                let result = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(life(ctx)))
+                    .await.unwrap_or_else(|error| Err(format!("interface life task failed: {error}")));
                 if result.is_ok() && !life_cancel.is_cancelled() && readiness.signaled() {
                     if let Some(declaration) = life_sleep.declared() {
                         let _ = life_exit_tx.send(InterfaceLifeEvent::Asleep {
@@ -849,6 +916,7 @@ impl InterfaceActivationReconciler {
     }
 
     async fn stop_life(&mut self, interface: &InterfaceId) {
+        self.cold_sleep.remove(interface);
         if let Some(lifted) = self.lifted.remove(interface) {
             lifted.cancel.cancel();
             if let Err(error) = lifted.handle.await {
@@ -862,6 +930,13 @@ impl InterfaceActivationReconciler {
     }
 
     async fn stop_all_lives(&mut self) {
+        // Cancellation can reach a scoped reconcile before the outer select.
+        // Capture the proved sleepers before either path tears them down.
+        if self.live && self.root_cancel.is_cancelled() && self.movement_wakes.is_some()
+            && let Err(error) = self.remember_sleep() {
+            tracing::warn!(%error, "could not retain sleeping lives for clean restart");
+        }
+        self.cold_sleep.clear();
         self.deferred_lifts.clear();
         self.imported_executables = interface_life::ImportedExecutableVerification::default();
         let lifted = std::mem::take(&mut self.lifted);
@@ -898,6 +973,12 @@ impl InterfaceActivationReconciler {
                 _ = self.root_cancel.cancelled() => {
                     self.stop_all_lives().await;
                     return Err("interface lifecycle initialization cancelled".to_string());
+                }
+                wake = async { self.movement_wakes.as_mut().expect("guarded").recv().await },
+                    if self.movement_wakes.is_some() => {
+                    let (id, seq) = wake.ok_or("movement wake channel closed during initialization")?;
+                    self.movement_reached(id, seq).await;
+                    continue;
                 }
                 event = self.life_exit_rx.recv() => event
                     .ok_or_else(|| "interface life event channel closed during initialization".to_string())?,
@@ -998,6 +1079,16 @@ impl InterfaceActivationReconciler {
                 }
                 Some((interface, outcome))
             }
+            #[cfg(unix)]
+            InterfaceLifeEvent::SaveSleep => {
+                self.sleep_journal.scheduled = false;
+                if self.live && !self.root_cancel.is_cancelled()
+                    && let Some(rows) = self.boot_routes.as_ref().map(|routes| routes.rows())
+                    && let Err(error) = self.save_historical_sleep(rows).await {
+                    tracing::warn!(%error, "historical sleep checkpoint unavailable");
+                }
+                None
+            }
             InterfaceLifeEvent::WakingSlotElapsed => {
                 self.deferred_wake_scheduled = false;
                 self.lift_deferred().await;
@@ -1044,6 +1135,10 @@ impl InterfaceActivationReconciler {
                     return None;
                 }
                 self.clear_failure(&interface);
+                #[cfg(unix)]
+                if declaration.sockets.is_empty() && declaration.through_seq.is_some() {
+                    self.defer_sleep_checkpoint();
+                }
                 tracing::debug!(interface = interface.as_str(), "interface life fell asleep");
                 if declaration.through_seq.is_some_and(|through| {
                     self.latest_movements
@@ -1121,6 +1216,12 @@ impl InterfaceActivationReconciler {
     }
 
     async fn movement_reached(&mut self, interface: InterfaceId, seq: u64) {
+        if self.cold_sleep.get(&interface).is_some_and(|point| seq >= point.through) {
+            self.cold_sleep.remove(&interface);
+            if let Err(error) = self.reconcile_scope(Some(&BTreeSet::from([interface.clone()]))).await {
+                tracing::warn!(%error, "could not lift restored sleeping life");
+            }
+        }
         let latest = self.latest_movements.entry(interface.clone()).or_insert(seq);
         *latest = (*latest).max(seq);
         let Some(life) = self.lifted.get_mut(&interface) else {
@@ -1198,6 +1299,8 @@ impl InterfaceActivationReconciler {
 
     pub async fn run(mut self) {
         self.live = true;
+        #[cfg(unix)]
+        self.defer_sleep_checkpoint();
         let mut roots = match self.watch_roots() {
             Ok(roots) => roots,
             Err(error) => {
@@ -1220,32 +1323,21 @@ impl InterfaceActivationReconciler {
                 "interface life reconciliation failed closed after filesystem watch activation"
             );
         }
-        let mut event_batch = Vec::with_capacity(INTERFACE_WATCH_EVENT_BATCH_LIMIT);
         loop {
             tokio::select! {
                 _ = self.root_cancel.cancelled() => break,
-                count = events.recv_many(&mut event_batch, INTERFACE_WATCH_EVENT_BATCH_LIMIT) => {
-                    if count == 0 {
-                        tracing::error!("interface life filesystem watcher channel closed");
-                        break;
-                    }
-                    let mut event_error = None;
-                    let mut reconcile = WatchReconcile::None;
-                    for event in event_batch.drain(..) {
-                        match event {
-                            Ok(event) => {
-                                reconcile = reconcile.merge(classify_interface_watch_event(&event, &roots));
-                            }
-                            Err(error) => {
-                                event_error = Some(error);
-                                break;
-                            }
+                change = events.recv() => {
+                    let reconcile = match change {
+                        Some(Ok(reconcile)) => reconcile,
+                        Some(Err(error)) => {
+                            tracing::error!(error = %error, "interface life filesystem watcher failed");
+                            break;
                         }
-                    }
-                    if let Some(error) = event_error {
-                        tracing::error!(error = %error, "interface life filesystem watcher failed");
-                        break;
-                    }
+                        None => {
+                            tracing::error!("interface life filesystem watcher channel closed");
+                            break;
+                        }
+                    };
                     let reconcile_result = match reconcile {
                         WatchReconcile::None => continue,
                         WatchReconcile::RunRecordsOnly => self.reconcile_run_records_change().await,
@@ -1427,6 +1519,12 @@ impl InterfaceActivationReconciler {
             ));
         }
         let mentioned = self.run_index.interfaces_requiring_life();
+        #[cfg(unix)]
+        if !self.sleep_journal.published.is_subset(&mentioned) {
+            self.disarm_live_sleep().map_err(|e| format!("cannot disarm unbound sleep checkpoint: {e}"))?;
+            self.defer_sleep_checkpoint();
+        }
+        self.cold_sleep.retain(|id, _| mentioned.contains(id));
         self.failures.send_modify(|failures| {
             failures.retain(|interface, _| mentioned.contains(interface));
         });
@@ -1452,8 +1550,8 @@ impl InterfaceActivationReconciler {
                 .filter(|interface| {
                     self.deferred_lifts.contains(*interface)
                         || failures.contains_key(*interface)
-                        || self.lifted.get(*interface).is_none_or(|lifted| {
-                            !lifted.sleeping && (lifted.ended || lifted.handle.is_finished())
+                        || !self.cold_sleep.contains_key(*interface) && self.lifted.get(*interface).is_none_or(|lifted| {
+                            !lifted.sleeping && lifted.ended
                         })
                 })
                 .cloned()
@@ -1764,11 +1862,11 @@ fn interface_watcher(
 ) -> Result<
     (
         notify::RecommendedWatcher,
-        tokio::sync::mpsc::UnboundedReceiver<notify::Result<notify::Event>>,
+        InterfaceWatchEvents,
     ),
     String,
 > {
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, rx) = interface_watch_channel();
     let watched_roots = roots.clone();
     let mut watcher = notify::recommended_watcher(move |event| {
         enqueue_interface_watch_event(&tx, event, &watched_roots);
@@ -1811,16 +1909,37 @@ fn interface_watcher(
     Ok((watcher, rx))
 }
 
-fn enqueue_interface_watch_event(
-    tx: &tokio::sync::mpsc::UnboundedSender<notify::Result<notify::Event>>,
-    event: notify::Result<notify::Event>,
-    roots: &InterfaceWatchRoots,
-) {
-    let should_enqueue = event.as_ref().map_or(true, |event| {
-        interface_watch_event_requires_reconcile(event, roots)
-    });
-    if should_enqueue {
-        let _ = tx.send(event);
+type PendingReconcile = Arc<std::sync::Mutex<notify::Result<WatchReconcile>>>;
+
+struct InterfaceWatchSender {
+    pending: PendingReconcile,
+    ready: tokio::sync::mpsc::Sender<()>,
+}
+struct InterfaceWatchEvents {
+    pending: PendingReconcile,
+    ready: tokio::sync::mpsc::Receiver<()>,
+}
+
+fn interface_watch_channel() -> (InterfaceWatchSender, InterfaceWatchEvents) {
+    let pending = Arc::new(std::sync::Mutex::new(Ok(WatchReconcile::None)));
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    (InterfaceWatchSender { pending: pending.clone(), ready: tx }, InterfaceWatchEvents { pending, ready: rx })
+}
+
+impl InterfaceWatchEvents {
+    async fn recv(&mut self) -> Option<notify::Result<WatchReconcile>> {
+        self.ready.recv().await?;
+        Some(std::mem::replace(&mut *self.pending.lock().expect("watch scope lock is not poisoned"), Ok(WatchReconcile::None)))
+    }
+}
+
+fn enqueue_interface_watch_event(tx: &InterfaceWatchSender, event: notify::Result<notify::Event>, roots: &InterfaceWatchRoots) {
+    let change = event.map(|event| classify_interface_watch_event(&event, roots));
+    if matches!(change, Ok(WatchReconcile::None)) { return; }
+    let mut pending = tx.pending.lock().expect("watch scope lock is not poisoned");
+    if let Ok(previous) = *pending {
+        *pending = change.map(|next| previous.merge(next));
+        let _ = tx.ready.try_send(());
     }
 }
 
@@ -1841,6 +1960,7 @@ impl WatchReconcile {
     }
 }
 
+#[cfg(test)]
 fn interface_watch_event_requires_reconcile(
     event: &notify::Event,
     roots: &InterfaceWatchRoots,
@@ -2165,6 +2285,7 @@ pub async fn prepare_interface_activation_reconciler(
     cancel: CancellationToken,
     octopus_home: PathBuf,
     durable_root: Option<PathBuf>,
+    boot_wakes: Option<(BootMovementFrontier, InterfaceMovementWakeReceiver)>,
     report: Option<&mut dyn FnMut(InterfaceBootEvent)>,
 ) -> Result<InterfaceActivationReconcilerHandle, Box<dyn std::error::Error>> {
     for directory in [
@@ -2187,6 +2308,12 @@ pub async fn prepare_interface_activation_reconciler(
         octopus_home,
         durable_root,
     );
+    let frontier = boot_wakes.map(|(mut frontier, wakes)| {
+        reconciler.boot_routes = frontier.routes.take();
+        reconciler.attach_movement_wakes(wakes);
+        frontier
+    });
+    reconciler.restore_sleep(frontier)?;
     let _initial_lift_count = match reconciler.reconcile_once().await {
         Ok(count) => count,
         Err(error) => {
@@ -2289,7 +2416,7 @@ mod interface_life_switch_tests {
     fn private_interface_churn_never_enters_the_reconciliation_queue() {
         let root = Path::new("/octopus-home");
         let roots = watch_roots(root);
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = interface_watch_channel();
 
         enqueue_interface_watch_event(
             &tx,
@@ -2306,16 +2433,16 @@ mod interface_life_switch_tests {
             &roots,
         );
         assert!(matches!(
-            rx.try_recv(),
+            rx.ready.try_recv(),
             Err(tokio::sync::mpsc::error::TryRecvError::Empty)
         ));
     }
 
-    #[test]
-    fn descriptor_run_and_private_environment_changes_enter_the_reconciliation_queue() {
+    #[tokio::test]
+    async fn descriptor_run_and_private_environment_changes_enter_the_reconciliation_queue() {
         let root = Path::new("/octopus-home");
         let roots = watch_roots(root);
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = interface_watch_channel();
         let relevant = [
             root.join("registry/interface/world_provider_codex/life.json"),
             root.join("state/runs/run_1.json"),
@@ -2326,9 +2453,33 @@ mod interface_life_switch_tests {
             enqueue_interface_watch_event(&tx, Ok(watch_event(path.clone())), &roots);
         }
 
-        for path in relevant {
-            assert_eq!(rx.try_recv().unwrap().unwrap().paths, vec![path]);
+        for _ in 0..1000 {
+            enqueue_interface_watch_event(&tx, Ok(watch_event(relevant[1].clone())), &roots);
         }
+        assert_eq!(rx.ready.len(), 1);
+        assert_eq!(rx.recv().await.unwrap().unwrap(), WatchReconcile::Full);
+        enqueue_interface_watch_event(&tx, Ok(watch_event(relevant[1].clone())), &roots);
+        assert_eq!(rx.recv().await.unwrap().unwrap(), WatchReconcile::RunRecordsOnly);
+        enqueue_interface_watch_event(&tx, Err(notify::Error::generic("lost watch")), &roots);
+        enqueue_interface_watch_event(&tx, Ok(watch_event(relevant[0].clone())), &roots);
+        assert!(rx.recv().await.unwrap().is_err(), "a later write cannot mask a fatal watch error");
+    }
+
+    #[tokio::test]
+    async fn wake_backlog_retains_one_watermark_per_address_without_losing_a_later_wake() {
+        let (tx, mut rx) = interface_movement_wakes();
+        let hot = InterfaceId::new("hot");
+        let cold = InterfaceId::new("cold");
+        tx.send((hot.clone(), 2)).unwrap();
+        tx.send((cold.clone(), 1)).unwrap();
+        for seq in (0..100_000).rev() { tx.send((hot.clone(), seq)).unwrap(); }
+        assert_eq!(rx.addresses.len(), 2);
+        assert_eq!(rx.recv().await, Some((hot.clone(), 99_999)));
+        tx.send((hot.clone(), 100_000)).unwrap();
+        drop(tx);
+        assert_eq!(rx.recv().await, Some((cold, 1)));
+        assert_eq!(rx.recv().await, Some((hot, 100_000)));
+        assert_eq!(rx.recv().await, None);
     }
 
     #[test]
@@ -2537,7 +2688,7 @@ mod interface_life_switch_tests {
         let cancel = CancellationToken::new();
         let handle = prepare_interface_activation_reconciler(
             root.join("registry"), root.to_path_buf(), tx, tokio::sync::mpsc::channel(4).0,
-            cancel.clone(), root.join("home"), Some(durable_root), None,
+            cancel.clone(), root.join("home"), Some(durable_root), None, None,
         ).await.unwrap();
         assert!(handle.initial_failures.contains_key(&InterfaceId::new("test_flaky")));
         assert!(marker.exists());
@@ -2708,6 +2859,166 @@ mod interface_life_switch_tests {
     }
 
     #[tokio::test]
+    async fn parking_the_last_consumer_reclaims_only_its_life() {
+        let lives = ShLives::new();
+        for name in ["retiring", "other"] {
+            lives.life(name, r#"printf '%s\n' "$1"; IFS= read -r ignored"#, &[ready_frame()], &[]);
+        }
+        lives.bind("run_retiring", &["retiring"]);
+        lives.bind("run_helper", &["retiring"]);
+        lives.bind("run_other", &["other"]);
+        let mut reconciler = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        reconciler.reconcile_once().await.unwrap();
+        pump_life_events(&mut reconciler, "both lifts ready", |r|
+            r.lifted.len() == 2 && r.lifted.values().all(|life| !life.waking && !life.ended)).await;
+        let other = InterfaceId::new("other");
+        let retiring = InterfaceId::new("retiring");
+        let survivor = reconciler.lifted[&other].lift_id;
+        let park = |run: &str| {
+            let path = lives.durable.join("runs").join(format!("{run}.json"));
+            let mut record: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            record["active_checkpoints"] = serde_json::json!([]);
+            std::fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
+        };
+        park("run_retiring");
+        reconciler.reconcile_once().await.unwrap();
+        assert!(reconciler.lifted.contains_key(&retiring), "an active helper still requires the folder");
+        park("run_helper");
+        reconciler.reconcile_once().await.unwrap();
+        assert!(!reconciler.lifted.contains_key(&retiring));
+        reconciler.movement_reached(retiring.clone(), 42).await;
+        reconciler.reconcile_once().await.unwrap();
+        assert!(!reconciler.lifted.contains_key(&retiring));
+        assert_eq!(reconciler.lifted[&other].lift_id, survivor);
+        lives.stop(reconciler).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn scan_between_task_exit_and_sleep_notice_does_not_duplicate_a_restored_wake() {
+        for scan_first in [true, false] {
+            restored_wake_across_scan(scan_first).await;
+        }
+    }
+
+    #[cfg(unix)]
+    async fn restored_wake_across_scan(scan_first: bool) {
+        use octopus_ledger::{Endpoint, Lamport, Movement, MovementKind, Seq, TraceId};
+        use std::io::Write as _;
+        let lives = ShLives::new();
+        let name = "probe_wake";
+        let id = InterfaceId::new(name);
+        let count = lives.var_dir(name).join("count");
+        std::fs::create_dir_all(lives.home.join("state")).unwrap();
+        let log = lives.durable.join("movements.jsonl");
+        let row = |seq: u64, to: &str| Movement {
+            seq: Seq(seq),
+            lamport: Lamport(seq + 1),
+            recorded_at_unix_ms: 0,
+            trace: TraceId("cold-wake".into()),
+            kind: MovementKind::InterfaceOutbound,
+            from: Endpoint::Interface("sender".into()),
+            to: Endpoint::Interface(InterfaceId::new(to)),
+            artifact: None,
+            invocation_metadata: None,
+        };
+        let prefix = [row(0, "other")];
+        std::fs::write(&log, serde_json::to_string(&prefix[0]).unwrap() + "\n").unwrap();
+        let count_lifts = || std::fs::read_to_string(&count).unwrap().lines().count();
+        let sh = format!(
+            "s=\"$2\"; if test -s '{0}'; then s=\"$3\"; fi; echo lift >> '{0}'; printf '%s\\n' \"$1\" \"$s\"; while IFS= read -r line; do :; done",
+            count.display()
+        );
+        lives.life(
+            name,
+            &sh,
+            &[
+                ready_frame(),
+                serde_json::json!({"kind":"asleep","through_seq":1}),
+                serde_json::json!({"kind":"asleep","through_seq":2}),
+            ],
+            &[&count],
+        );
+        lives.bind("run_wake", &[name]);
+        let mut r = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        r.root_cancel = CancellationToken::new();
+        r.reconcile_once().await.unwrap();
+        pump_life_events(&mut r, "legitimate initial sleep", |r| {
+            r.lifted.get(&id).and_then(|l| l.asleep_through) == Some(1)
+        })
+        .await;
+        assert_eq!(count_lifts(), 1);
+        let cancel = r.root_cancel.clone();
+        let (w, rx) = interface_movement_wakes();
+        r.attach_movement_wakes(rx);
+        let serving = tokio::spawn(r.run());
+        let probe = InterfaceId::new("other_scan");
+        w.send((probe.clone(), 0)).unwrap();
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while w.pending.lock().unwrap().contains_key(&probe) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        cancel.cancel();
+        serving.await.unwrap();
+        let cache = lives.home.join("state/life-clean-stop.json");
+        assert!(cache.is_file());
+        let mut r = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        r.restore_sleep(Some(BootMovementFrontier::from_movements(&prefix)))
+            .unwrap();
+        r.reconcile_once().await.unwrap();
+        assert_eq!(r.cold_sleep.len(), 1);
+        assert!(!cache.exists() && r.lifted.is_empty());
+        assert_eq!(count_lifts(), 1);
+
+        r.live = true;
+        let mut out = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        writeln!(
+            &mut out,
+            "{}",
+            serde_json::to_string(&row(1, name)).unwrap()
+        )
+        .unwrap();
+        out.sync_all().unwrap();
+        drop(out);
+        r.movement_reached(id.clone(), 1).await;
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while !r.lifted[&id].handle.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("woken life enqueued its valid next-seq=2 sleep and finished");
+        let n = count_lifts();
+        assert_eq!(n, 2);
+        let prior_generation = r.lifted[&id].lift_id;
+        let (_watcher, mut events) = interface_watcher(&r.watch_roots().unwrap()).unwrap();
+        lives.life("unbound_observation", ":", &[ready_frame()], &[]);
+        if !scan_first {
+            pump_life_events(&mut r, "sleep before scan", |r| {
+                r.lifted.get(&id).and_then(|life| life.asleep_through) == Some(2)
+            }).await;
+        }
+        let observation = tokio::time::timeout(Duration::from_secs(8), events.recv())
+            .await.unwrap().unwrap().unwrap();
+        assert_eq!(observation, WatchReconcile::Full);
+        r.reconcile_interface_lives(None).await.unwrap();
+        assert_eq!(r.lifted[&id].lift_id, prior_generation);
+        pump_life_events(&mut r, "sleep state after observation", |r| {
+            r.lifted.get(&id).and_then(|l| l.asleep_through) == Some(2)
+        })
+        .await;
+        let after = count_lifts();
+        lives.stop(r).await;
+        assert_eq!(
+            after, n,
+            "registry scan must not re-lift the already drained recipient for the same addressed row"
+        );
+    }
+
+    #[tokio::test]
     async fn a_life_that_falls_asleep_is_woken_only_by_a_movement_it_has_not_read() {
         let lives = ShLives::new();
         let name = "test_sleeper";
@@ -2747,6 +3058,161 @@ mod interface_life_switch_tests {
         )
         .await;
         lives.stop(reconciler).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn live_sleep_seal_excludes_woken_and_changed_history_and_disarms_before_a_lift() {
+        use octopus_ledger::{Endpoint, Lamport, Movement, MovementKind, Seq, TraceId};
+        use std::io::Write;
+        let lives = ShLives::new();
+        std::fs::create_dir_all(lives.home.join("state")).unwrap();
+        let log = lives.durable.join("movements.jsonl");
+        let row = |seq, to| Movement { seq: Seq(seq), lamport: Lamport(seq+1), recorded_at_unix_ms: 0,
+            trace: TraceId("boot".into()), kind: MovementKind::InterfaceOutbound,
+            from: Endpoint::Interface("sender".into()), to: Endpoint::Interface(InterfaceId::new(to)),
+            artifact: None, invocation_metadata: None };
+        let row0 = row(0,"cold0");
+        let old = serde_json::to_string(&row0).unwrap() + "\n";
+        std::fs::write(&log, &old).unwrap();
+        let mut first = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        for n in 0..128 {
+            first.cold_sleep.insert(format!("cold{n}").as_str().into(),
+                cold_sleep::SleepPoint { through: 1, fingerprint: ContentHash::of_bytes(b"fixture") });
+        }
+        first.save_historical_sleep(1).await.unwrap();
+        let row1 = row(1,"cold1");
+        writeln!(std::fs::OpenOptions::new().append(true).open(&log).unwrap(), "{}", serde_json::to_string(&row1).unwrap()).unwrap();
+        let rows = [row0,row1];
+        // Simulate process loss after acknowledged sleep but before a clean stop.
+        let mut next = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        next.restore_sleep(Some(BootMovementFrontier::from_movements(&rows))).unwrap();
+        assert_eq!(next.cold_sleep.len(), 127);
+        assert!(!next.cold_sleep.contains_key(&InterfaceId::new("cold1")));
+        next.save_historical_sleep(2).await.unwrap();
+        next.disarm_live_sleep().unwrap();
+        let mut crash = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        crash.restore_sleep(Some(BootMovementFrontier::from_movements(&rows))).unwrap();
+        assert!(crash.cold_sleep.is_empty());
+        next.save_historical_sleep(2).await.unwrap();
+        // Keep the inode, change a previous byte, append so a mere length or
+        // latest-address test would *incorrectly* reuse the receipt.
+        let change = serde_json::to_string(&row(0,"cold9")).unwrap() + "\n";
+        assert_eq!(change.len(), old.len());
+        std::fs::OpenOptions::new().write(true).open(&log).unwrap().write_all(change.as_bytes()).unwrap();
+        writeln!(std::fs::OpenOptions::new().append(true).open(&log).unwrap(), "{}", serde_json::to_string(&row(2,"else")).unwrap()).unwrap();
+        crash.restore_sleep(Some(BootMovementFrontier::from_movements(&[row(0,"cold9"),row(1,"cold1"),row(2,"else")]))).unwrap();
+        assert!(crash.cold_sleep.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn clean_boot_restores_only_proved_sleep_and_preserves_addressed_work() {
+        use octopus_ledger::{Endpoint, Lamport, Movement, MovementKind, Seq, TraceId};
+        let lives = ShLives::new();
+        std::fs::create_dir_all(lives.home.join("state")).unwrap();
+        let names = ["cold_a", "cold_b", "cold_c", "cold_d", "cold_e", "cold_f", "cold_g", "cold_h", "cold_i", "cold_j", "cold_k", "cold_l"];
+        let log = lives.durable.join("movements.jsonl");
+        let row = |seq, to| Movement { seq: Seq(seq), lamport: Lamport(seq + 1), recorded_at_unix_ms: 0,
+            trace: TraceId("cold".into()), kind: MovementKind::InterfaceOutbound,
+            from: Endpoint::Interface("sender".into()), to: Endpoint::Interface(InterfaceId::new(to)),
+            artifact: None, invocation_metadata: None };
+        let rows = [row(0, "cold_a"), row(1, "cold_b")];
+        std::fs::write(&log, rows.iter().map(|r| serde_json::to_string(r).unwrap() + "\n").collect::<String>()).unwrap();
+        let install = |name, extra| {
+            let count = lives.var_dir(name).join("count");
+            lives.life(name, &format!("echo lift >> '{}'; {extra} printf '%s\\n' \"$1\" \"$2\"; while IFS= read -r line; do :; done", count.display()),
+                &[ready_frame(), serde_json::json!({"kind":"asleep","through_seq":1})], &[&count]);
+        };
+        for name in names { install(name, ""); }
+        lives.bind("run_sleep", &names);
+        let mut first = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        first.root_cancel = CancellationToken::new();
+        first.waking_limit = 2;
+        first.reconcile_once().await.unwrap();
+        pump_life_events(&mut first, "first boot lifts and sleeps each life", |r|
+            r.lifted.len() == names.len() && r.lifted.values().all(|l| l.sleeping)).await;
+        let cancel = first.root_cancel.clone();
+        let (wake, rx) = interface_movement_wakes();
+        first.attach_movement_wakes(rx);
+        let serving = tokio::spawn(first.run());
+        let probe = InterfaceId::new("unbound_probe");
+        wake.send((probe.clone(), 0)).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while wake.pending.lock().unwrap().contains_key(&probe) { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        cancel.cancel();
+        serving.await.unwrap();
+        install("cold_c", ":;"); // configuration changes before the next start
+        let mut next = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        next.restore_sleep(Some(BootMovementFrontier::from_movements(&rows))).unwrap();
+        next.reconcile_once().await.unwrap();
+        assert_eq!(next.cold_sleep.len(), names.len() - 2);
+        pump_life_events(&mut next, "unread and reconfigured lives start", |r| r.lifted.values().all(|l| l.sleeping)).await;
+        let count = |id| std::fs::read_to_string(lives.var_dir(id).join("count")).unwrap().lines().count();
+        assert_eq!(names.map(count), [1,2,2,1,1,1,1,1,1,1,1,1]);
+        next.movement_reached("cold_a".into(), 0).await;
+        assert_eq!(count("cold_a"), 1);
+        next.movement_reached("cold_a".into(), 2).await;
+        pump_life_events(&mut next, "exact addressed wake", |_| count("cold_a") == 2).await;
+        let mut crash = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        crash.restore_sleep(Some(BootMovementFrontier::from_movements(&rows))).unwrap();
+        assert!(crash.cold_sleep.is_empty(), "once consumed, a cache cannot survive an unclean exit");
+        lives.stop(next).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancel_during_reconciliation_keeps_clean_sleep_but_a_changed_ledger_invalidates_it() {
+        let lives = ShLives::new();
+        std::fs::create_dir_all(lives.home.join("state")).unwrap();
+        let log = lives.durable.join("movements.jsonl");
+        std::fs::write(&log, b"").unwrap();
+        let mut first = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        first.root_cancel = CancellationToken::new();
+        first.live = true;
+        let (_wake, rx) = interface_movement_wakes();
+        first.attach_movement_wakes(rx);
+        first.cold_sleep.insert("cold".into(), cold_sleep::SleepPoint {
+            through: 0, fingerprint: ContentHash::of_bytes(b"fixture"),
+        });
+        first.root_cancel.cancel();
+        assert!(first.reconcile_run_records_change().await.is_err());
+        let cache = lives.home.join("state/life-clean-stop.json");
+        let saved = std::fs::read(&cache).unwrap();
+        let mut next = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        next.restore_sleep(Some(BootMovementFrontier::default())).unwrap();
+        assert_eq!(next.cold_sleep.len(), 1);
+        assert!(!cache.exists());
+        std::fs::write(&cache, saved).unwrap();
+        std::fs::write(&log, b"changed").unwrap();
+        let mut changed = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        changed.restore_sleep(Some(BootMovementFrontier::default())).unwrap();
+        assert!(changed.cold_sleep.is_empty());
+        assert!(!cache.exists());
+    }
+
+    #[tokio::test]
+    async fn registry_scan_before_exit_notice_preserves_failure_and_retry() {
+        let lives = ShLives::new();
+        lives.life("crash", "exit 3", &[], &[]);
+        lives.bind("crash_run", &["crash"]);
+        let id = InterfaceId::new("crash");
+        let mut r = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        r.reconcile_once().await.unwrap();
+        let generation = r.lifted[&id].lift_id;
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while !r.lifted[&id].handle.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        r.reconcile_interface_lives(None).await.unwrap();
+        assert_eq!(r.lifted[&id].lift_id, generation);
+        pump_life_events(&mut r, "matching exit with retry", |r| r.lifted[&id].ended).await;
+        assert!(r.failures.borrow().contains_key(&id));
+        assert_eq!(r.lifted[&id].restart_attempt, 1);
+        assert!(r.lifted[&id].retry_not_before.is_some());
+        lives.stop(r).await;
     }
 
     #[tokio::test]
@@ -3121,7 +3587,7 @@ mod interface_life_switch_tests {
             cancel.clone(),
             root.join("home"),
             Some(durable_root),
-            Some(&mut report_boot_event),
+            None, Some(&mut report_boot_event),
         )
         .await
         .unwrap();

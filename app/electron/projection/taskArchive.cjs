@@ -95,6 +95,11 @@ async function setOctopusOsTaskArchived(registryRoot, octopusHomeRoot, scope, re
       if (!status || status.run_id !== runId || status.turn_open !== false || !["idle", "failed"].includes(status.turn_state)) {
         throw new Error(`task '${runId}' has an open turn; stop the task before archiving`);
       }
+      const topology = providerState.run_authoring_binding;
+      if (topology !== undefined && (!Array.isArray(topology?.checkpoints)
+        || topology.checkpoints.some((template) => template?.role === "result_input"))) {
+        throw new Error(`task '${runId}' has unreconciled provider result inputs; preserve the exact receiver until its owner settles it`);
+      }
       clientState.client_archive = {
         schema_version: 1,
         active_checkpoints: [...activeIds],

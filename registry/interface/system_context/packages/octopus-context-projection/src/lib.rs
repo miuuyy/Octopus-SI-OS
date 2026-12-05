@@ -345,7 +345,7 @@ pub fn project_context(
             .into_iter()
             .map(|entry| SessionContextArtifact {
                 label: entry.label,
-                payload: entry.payload,
+                payload: entry.payload.into(),
                 source_artifact: entry.source_artifact,
                 source_movement_seq: entry.source_movement_seq,
             })

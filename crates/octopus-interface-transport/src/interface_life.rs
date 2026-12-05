@@ -309,6 +309,7 @@ pub struct InterfaceLiftContext {
     pub descriptor_snapshot: Option<octopus_interfaces::InterfaceDescriptor>,
     pub var_dir: PathBuf,
     pub movements_path: PathBuf,
+    pub boot_prefix: Option<crate::VerifiedReaderPrefix>,
     pub ledger_wake: octopus_interfaces::ledger_wake::LedgerWakeSource,
     pub blobs_dir: PathBuf,
     pub ledger_index_path: PathBuf,
@@ -497,6 +498,7 @@ impl InterfaceLiftContext {
             descriptor_snapshot,
             var_dir,
             movements_path,
+            boot_prefix: None,
             ledger_wake: Default::default(),
             blobs_dir,
             ledger_index_path,
@@ -2364,6 +2366,7 @@ fn is_reserved_life_env(name: &str) -> bool {
             | "OCTOPUS_VAR_DIR"
             | NEUTRAL_WORK_ROOT_ENV
             | "OCTOPUS_ROOT_SLOTS_JSON"
+            | crate::BOOT_READER_ENV
             | "OCTOPUS_MOVEMENTS_JSONL"
             | "OCTOPUS_BLOBS_DIR"
             | "OCTOPUS_LEDGER_INDEX_SQLITE"
@@ -3369,6 +3372,15 @@ fn spawn_process_command_life(
         let host_io_limits_json = serde_json::to_string(&host_io_limits)
             .map_err(|error| format!("interface host I/O limits failed to encode: {error}"))?;
         let profile_root = life_profile_root(ctx.var_dir.parent().ok_or("interface life has no private root")?)?;
+        // Bound PREPARE through successful exec, not the lifetime or readiness of
+        // the child. In particular a slow writer cannot hold up its dependencies.
+        #[cfg(target_os = "linux")]
+        static LAUNCH_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+        #[cfg(target_os = "linux")]
+        let launch_slot = tokio::select! {
+            _ = ctx.cancel.cancelled() => return Ok(()),
+            slot = LAUNCH_SLOTS.acquire() => slot.map_err(|e| e.to_string())?,
+        };
         let prepared = resolved.authority.prepare(
             &declared_program,
             &arguments,
@@ -3430,7 +3442,7 @@ fn spawn_process_command_life(
         }
         command
             .env_clear()
-            .envs(prepared.environment)
+            .envs(&prepared.environment)
             .envs(environment)
             .current_dir(&executable_base)
             .env("OCTOPUS_INTERFACE_ID", ctx.interface.as_str())
@@ -3449,6 +3461,9 @@ fn spawn_process_command_life(
         }
         if let Some(movements_path) = &movements_path {
             command.env("OCTOPUS_MOVEMENTS_JSONL", movements_path);
+            if let Some(prefix) = &ctx.boot_prefix {
+                command.env(crate::BOOT_READER_ENV, serde_json::to_string(prefix).map_err(|e| e.to_string())?);
+            }
         }
         if let Some(blobs_dir) = blobs_dir {
             command.env("OCTOPUS_BLOBS_DIR", blobs_dir);
@@ -3473,6 +3488,14 @@ fn spawn_process_command_life(
             .map_err(|e| format!("life spawn '{}' failed: {e}", executable.display()))?;
         #[cfg(unix)]
         drop(inherited_sockets);
+        #[cfg(target_os = "linux")]
+        {
+            // Both the pre_exec closure and PreparedProcess own the preparation
+            // socket. exec has completed its ATTACH; keep only the live process.
+            drop(command);
+            drop(prepared);
+            drop(launch_slot);
+        }
         let child_pid = child.id();
         let capture_sequence = STDERR_CAPTURE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let stderr_path = var_dir.join(format!(
@@ -4272,6 +4295,7 @@ mod tests {
             descriptor_snapshot: None,
             var_dir: root.join("home").join("interfaces").join(interface),
             movements_path: root.join("durable").join("movements.jsonl"),
+            boot_prefix: None,
             ledger_wake: Default::default(),
             blobs_dir: root.join("durable").join("blobs"),
             ledger_index_path: root.join("durable").join("ledger-index.sqlite"),

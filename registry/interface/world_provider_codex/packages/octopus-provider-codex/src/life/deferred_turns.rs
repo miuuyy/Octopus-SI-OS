@@ -543,6 +543,7 @@ pub(crate) async fn prepare_deferred_provider_turn(
         &ctx.pinned_run_record_bytes(&deferred.turn.envelope)?,
     )
     .map_err(|error| error.to_string())?;
+    drop(source_snapshot);
     if let Some(release) = deferred.release.as_ref() {
         match release {
             DeferredProviderTurnRelease::SettledEnvelope { observed_ledger_next_seq } => {
@@ -838,7 +839,9 @@ pub(crate) async fn checked_interrupted_result_continuity(
         crate::handler::stopped_result::validate_saved_settlement(&proof, &turn.envelope, &value, &labels)?;
         Some(proof.source)
     } else { None };
-    let checked = crate::handler::checked_interrupted_context_revision(interrupted, current, &labels, Some(closure.movement_seq))?;
+    let journal = InterruptedEffectArbiter::new(ctx.clone()).journal(run).await?;
+    let anchor = journal.as_ref().filter(|j| &j.continuity == interrupted).map(|j| &j.acknowledgement);
+    let checked = checked_interrupt_revision(ctx, run, interrupted, current, &labels, Some(closure.movement_seq), anchor)?;
     let closed = interrupted_result_closure_payload(&closure_manifest.label, &closure_payload,
         settlement_source.as_ref().unwrap_or(&checked), &result_source.artifact, &labels)?
         .ok_or("interrupted release lost its exact native closure payload")?;
@@ -849,7 +852,7 @@ pub(crate) async fn checked_interrupted_result_continuity(
     } else {
         evidence.push(octopus_run_authoring::SessionContextArtifact {
             label: result_manifest.label,
-            payload: result_payload, source_artifact: result_source.artifact.clone(),
+            payload: result_payload.into(), source_artifact: result_source.artifact.clone(),
             source_movement_seq: Some(result_source.movement_seq),
         });
     }
@@ -943,6 +946,7 @@ pub(crate) fn bound_operator_session_snapshot(
         {
             continue;
         }
+        drop(value);
         let artifacts = resolve_session_snapshot_chain(
             &ctx.blobs_dir,
             ctx.required_host_io_limits()?,

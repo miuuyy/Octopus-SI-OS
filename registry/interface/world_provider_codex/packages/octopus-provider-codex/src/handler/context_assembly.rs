@@ -131,10 +131,11 @@ pub(crate) fn assemble_context_resolved(
                         bound.artifact.id.as_str()
                     )));
                 }
+                let visible = foreign.then(|| visible_foreign_provider_payload(&artifact.payload));
                 append_assembled_context(
                     &mut assembled,
                     Some(&artifact.label),
-                    &if foreign { visible_foreign_provider_payload(&artifact.payload) } else { artifact.payload.clone() },
+                    visible.as_ref().unwrap_or(&artifact.payload),
                     &format!("{} session artifact {index}", bound.artifact.id.as_str()),
                     &artifact.source_artifact,
                     projection,
@@ -220,7 +221,7 @@ pub(crate) fn test_bound_session_contexts(
         let mut artifacts = snapshot._artifacts;
         artifacts.push(SessionContextArtifact {
             label,
-            payload: value,
+            payload: value.into(),
             source_artifact: bound.artifact.clone(),
             source_movement_seq: None,
         });

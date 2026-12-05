@@ -196,7 +196,7 @@ async fn two_outstanding_dynamic_calls_resolve_in_reverse_order() {
                     context, result.clone(), Some(&recovered), recovered.context_generation, false,
                 )).await.unwrap().unwrap();
                 session.push(SessionContextArtifact {
-                    label: result.label.clone(), payload, source_artifact: reference, source_movement_seq: Some(seq),
+                    label: result.label.clone(), payload: payload.into(), source_artifact: reference, source_movement_seq: Some(seq),
                 });
                 seq += 1;
                 settled
@@ -212,7 +212,7 @@ async fn two_outstanding_dynamic_calls_resolve_in_reverse_order() {
             if labels.contains(&label) {
                 session.push(SessionContextArtifact {
                     label: label.clone(),
-                    payload: value.clone(),
+                    payload: value.clone().into(),
                     source_artifact: octopus_interfaces::ArtifactRef {
                         id: octopus_descriptors::ArtifactId::new(format!("emitted-{seq}")),
                         content: octopus_ledger::ContentHash::of_bytes(&serde_json::to_vec(&value).unwrap()),

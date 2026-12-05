@@ -135,6 +135,66 @@ impl From<String> for RegistrySnapshotError {
     fn from(error: String) -> Self { Self::Invalid(error) }
 }
 
+type RegistryRead = Result<Option<()>, RegistrySnapshotError>;
+
+/// Registry snapshots are serial observations. Keep their temporary allocation
+/// arena on one blocking thread rather than retaining one per executor thread.
+struct RegistryReader(tokio::sync::mpsc::Sender<tokio::sync::oneshot::Sender<RegistryRead>>);
+
+impl RegistryReader {
+    fn new(mut read: impl FnMut() -> RegistryRead + Send + 'static) -> std::io::Result<Self> {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<tokio::sync::oneshot::Sender<RegistryRead>>(1);
+        std::thread::Builder::new().name("registry-reader".into()).spawn(move || {
+            while let Some(reply) = rx.blocking_recv() {
+                if !reply.is_closed() {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut read))
+                        .unwrap_or_else(|_| Err(RegistrySnapshotError::Invalid("registry read panicked".into())));
+                    let _ = reply.send(result);
+                }
+            }
+        })?;
+        Ok(Self(tx))
+    }
+
+    async fn observe(&self) -> RegistryRead {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.0.send(tx).await.map_err(|_| RegistrySnapshotError::Invalid("registry reader closed".into()))?;
+        rx.await.map_err(|_| RegistrySnapshotError::Invalid("registry reader lost its observation".into()))?
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn registry_reader_reuses_thread_but_not_failed_observations() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut first = true;
+    let reader = RegistryReader::new(move || {
+        tx.send(std::thread::current().id()).unwrap();
+        if std::mem::take(&mut first) { Err(RegistrySnapshotError::Invalid("incomplete".into())) }
+        else { Ok(Some(())) }
+    }).unwrap();
+    assert!(reader.observe().await.is_err());
+    assert_eq!(reader.observe().await.unwrap(), Some(()));
+    assert_eq!(rx.recv().unwrap(), rx.recv().unwrap());
+}
+
+async fn share_registry_observation(
+    latest: &tokio::sync::Mutex<Option<std::time::Instant>>,
+    requested: std::time::Instant,
+    observe: impl std::future::Future<Output = Result<(), RegistrySnapshotError>>,
+) -> Result<(), RegistrySnapshotError> {
+    let mut latest = latest.lock().await;
+    // A snapshot check begun strictly after this request covers the waiting arrival too.
+    if latest.is_some_and(|start| start > requested) {
+        return Ok(());
+    }
+    *latest = None;
+    let start = std::time::Instant::now();
+    observe.await?;
+    *latest = Some(start);
+    Ok(())
+}
+
 async fn observe_stable_registry<T, O, W>(
     mut observe: impl FnMut() -> O,
     mut wait: impl FnMut(usize) -> W,
@@ -1629,9 +1689,8 @@ pub struct EmbeddedRuntime {
     pub ee_templates_loaded: Vec<(octopus_descriptors::DescriptorName, EeTemplateDescriptor)>,
     pub tool_descriptors_loaded: Vec<(octopus_descriptors::DescriptorName, ToolDescriptor)>,
     live_registry: Arc<RwLock<LoadedRegistrySnapshot>>,
-    registry_fingerprint: Arc<Mutex<Option<RegistryDescriptorFingerprint>>>,
-    registry_files: Arc<Mutex<RegistryFileCache>>,
-    registry_reload_lock: Arc<tokio::sync::Mutex<()>>,
+    registry_reader: RegistryReader,
+    registry_observation: Arc<tokio::sync::Mutex<Option<std::time::Instant>>>,
     pub ee_tree: EeTree,
     pub existence_ee_id: EeId,
     pub formation_source_hashes: BTreeMap<DescriptorName, DescriptorHash>,
@@ -1696,35 +1755,12 @@ impl EmbeddedRuntime {
     }
 
     pub async fn reload_registry_snapshot_on_artifact_arrival(&self) -> Result<(), RegistrySnapshotError> {
-        let _reload_guard = self.registry_reload_lock.lock().await;
-        observe_stable_registry(
-            || {
-                let registry_root = self.registry_root.clone();
-                let ee_instances_root = self.ee_instances_root.clone();
-                let registry_fingerprint = self.registry_fingerprint.clone();
-                let registry_files = self.registry_files.clone();
-                let live_registry = self.live_registry.clone();
-                let runtime = self.runtime.clone();
-                async move {
-                    tokio::task::spawn_blocking(move || {
-                        Self::try_reload_registry_snapshot_inner(
-                            &registry_root,
-                            &ee_instances_root,
-                            &registry_fingerprint,
-                            &registry_files,
-                            &live_registry,
-                            &runtime,
-                        )
-                    })
-                    .await
-                    .map_err(|error| {
-                        RegistrySnapshotError::Invalid(format!("registry reload task failed: {error}"))
-                    })?
-                }
-            },
+        let requested = std::time::Instant::now();
+        let observation = observe_stable_registry(
+            || self.registry_reader.observe(),
             |attempt| tokio::time::sleep(registry_retry_delay(attempt)),
-        )
-        .await
+        );
+        share_registry_observation(&self.registry_observation, requested, observation).await
     }
 
     fn try_reload_registry_snapshot_inner(
@@ -2094,6 +2130,14 @@ pub async fn build_embedded_spine(
     )?));
     runtime.set_run_records_dir(config.run_records_root.clone());
 
+    let registry_reader = {
+        let roots = (config.registry_root.clone(), config.ee_instances_root.clone());
+        let registry = live_registry.clone();
+        let rt = runtime.clone();
+        RegistryReader::new(move || EmbeddedRuntime::try_reload_registry_snapshot_inner(
+            &roots.0, &roots.1, &registry_fingerprint, &registry_files, &registry, &rt,
+        ))?
+    };
     Ok(EmbeddedRuntime {
         runtime,
         arrival_dedup: Arc::new(std::sync::Mutex::new(
@@ -2111,9 +2155,8 @@ pub async fn build_embedded_spine(
         ee_templates_loaded: ee_templates_loaded.clone(),
         tool_descriptors_loaded,
         live_registry,
-        registry_fingerprint,
-        registry_files,
-        registry_reload_lock: Arc::new(tokio::sync::Mutex::new(())),
+        registry_reader,
+        registry_observation: Arc::new(tokio::sync::Mutex::new(None)),
         ee_tree,
         existence_ee_id: bootstrap_ee,
         formation_source_hashes,

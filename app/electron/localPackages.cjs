@@ -225,7 +225,7 @@ async function inspectLocalPackageCatalog(options) {
   for (const entry of library.packages) {
     try {
       const source = await snapshotPackageSource(roots, entry.manifest, { fresh: true, snapshots, library });
-      const state = await readPackageState(roots, entry.manifest, source);
+      const state = await readPackageState(roots, entry.manifest, source, { review: options.review === true });
       packages.push(packageCatalogRecord(entry, source, state));
     } catch (error) {
       packages.push({
@@ -1896,19 +1896,22 @@ async function readPackageState(roots, manifest, source, options = {}) {
       target,
       present: true,
       ...projected,
+      ...(options.review ? { reviewDigest: reviewMemberDigest(member, snapshot,
+        source.members.find((m) => memberKey(m) === memberKey(member)), baseline) } : {}),
       ...(baselineProjectedFiles ? { baselineProjectedFiles } : {}),
     });
   }
   const materialized = present === installedMembers.length;
   const partiallyMaterialized = present > 0 && !materialized;
-  const installedDigest = present > 0 ? hashJson({
+  const packageDigest = (field) => present > 0 ? hashJson({
     manifest_digest: source.manifestDigest,
     members: activeMembers.map((member) => ({
       registry_kind: member.registry_kind,
       owner: member.owner,
-      digest: member.present ? member.digest : null,
+      digest: member.present ? member[field] : null,
     })),
   }) : "";
+  const installedDigest = packageDigest("digest");
   let receiptState = receiptResult ? "valid" : "missing";
   if (receiptResult && (
     receiptResult.product_kind !== manifest.product_kind
@@ -1944,6 +1947,7 @@ async function readPackageState(roots, manifest, source, options = {}) {
     materialized,
     partiallyMaterialized,
     installedDigest,
+    ...(options.review ? { reviewDigest: packageDigest("reviewDigest") } : {}),
     activeMembers,
     receipt: receiptResult,
     receiptState,
@@ -1964,6 +1968,19 @@ async function readPackageState(roots, manifest, source, options = {}) {
       });
     }) : [],
   };
+}
+
+// A release review is not an optimistic-write preimage. Permit Home-only JSON data in
+// artifact collections to change *between* reviews. Never omit an old or incoming shipped
+// path, configuration, executable, or non-collection owner; repair still hashes all bytes.
+function reviewMemberDigest(member, active, incoming, baseline) {
+  if (member.registry_kind !== "artifact" || !incoming?.data_directories?.length || !baseline?.source_files) return active.digest;
+  const owned = new Set([...baseline.source_files.map((f) => f.path),
+    ...incoming.files.map((f) => snapshotRelativePath(f.relative_path))]);
+  return snapshotDigest(active.files.filter((f) => {
+    const p = snapshotRelativePath(f.relative_path);
+    return owned.has(p) || (f.mode & 0o111) !== 0 || !p.endsWith(".json") || !isMemberDataPath(incoming, p);
+  }));
 }
 
 async function validateInstalledDescriptor(member, snapshot) {
@@ -1993,6 +2010,7 @@ function packageCatalogRecord(entry, source, state) {
     receipt_digest: state.receipt ? hashJson(state.receipt) : "",
     source_digest: source.sourceDigest,
     installed_digest: state.installedDigest,
+    ...(state.reviewDigest !== undefined ? { review_digest: state.reviewDigest } : {}),
     customized: state.customizations.length > 0,
     customizations: state.customizations,
     locally_modified: state.localChanges.length > 0,

@@ -862,96 +862,454 @@ function ledgerStamp(home) {
   return fileStamp(stat);
 }
 
-function frontierPayload(blobs, artifact, label, seq) {
-  const read = (hash) => JSON.parse(fs.readFileSync(path.join(blobs, hash), "utf8"));
+async function frontierPayload(blobs, artifact, label, seq, guard = null) {
+  const { readStableContentAddressedArtifactBytes } = require("../electron/projection/movementRows.cjs");
+  const read = async (hash) => {
+    const bytes = await readStableContentAddressedArtifactBytes(
+      path.join(blobs, hash),
+      hash,
+      require("node:buffer").constants.MAX_STRING_LENGTH,
+      "turn evidence",
+      (file) => guard?.verified([file], blobs),
+    );
+    return JSON.parse(bytes.toString("utf8"));
+  };
   try {
     const hash = blobHex(artifact?.content);
-    if (!hash) throw new Error();
-    let payload = read(hash);
+    if (!hash) throw new Error("invalid artifact content address");
+    let payload = await read(hash);
     if (Object.hasOwn(payload, "payload_content_hash")) {
-      if (payload.label !== label || !/^[0-9a-f]{64}$/.test(payload.payload_content_hash)) throw new Error();
-      payload = read(payload.payload_content_hash);
+      if (payload.label !== label || !/^[0-9a-f]{64}$/.test(payload.payload_content_hash)) {
+        throw new Error("invalid artifact manifest");
+      }
+      payload = await read(payload.payload_content_hash);
     }
-    if (payload?.label !== label) throw new Error();
+    if (payload?.label !== label) throw new Error("artifact label differs from the ledger");
     return payload;
-  } catch {
-    throw new Error("unreadable " + label + " evidence at ledger sequence " + seq);
+  } catch (error) {
+    throw new Error(`unreadable ${label} evidence at ledger sequence ${seq}: ${error.message}`, { cause: error });
   }
 }
 
 function nativeTurn(payload) {
-  const thread = payload.threadId ?? payload.thread_id, turn = payload.turn?.id ?? payload.turn_id;
+  const thread = payload.threadId ?? payload.thread_id,
+    turn = payload.turn?.id ?? payload.turn_id;
   return nonempty(thread) && nonempty(turn) ? JSON.stringify([thread, turn]) : null;
 }
 
-async function readLedgerTurns(home, { sinceUnixMs = 0, skipRuns = [] } = {}) {
-  const ledger = ledgerPath(home), blobs = path.join(home, "ledger", "blobs");
-  const stamp = ledgerStamp(home), skip = new Set(skipRuns);
-  const open = new Map(), sources = new Map(), usedInputs = new Map();
+async function readLedgerTurns(
+  home,
+  { sinceUnixMs = 0, skipRuns = [], observeClient = null, finishClient = null, guard = null } = {},
+) {
+  const ledger = ledgerPath(home),
+    blobs = path.join(home, "ledger", "blobs");
+  const stamp = ledgerStamp(home),
+    skip = new Set(skipRuns);
+  const open = new Map(),
+    sources = new Map(),
+    usedInputs = new Map();
+  // A transport start names the delivered artifact. A recovered tool continuation answers
+  // the *logical* input on its originating call, not the result that started the transport.
+  const calls = new Map(),
+    awaitingMark = new Map(),
+    verified = new Set(),
+    unscoped = new Map(),
+    byInput = new Map(),
+    finished = new Map();
+  const keyOf = (...parts) => JSON.stringify(parts);
+  function resultRequirement(m, meta, rt) {
+    const admission = meta?.checkpoint_admission,
+      rules = meta?.required_verified_artifacts;
+    if (
+      !nonempty(rt?.run) ||
+      skip.has(rt.run) ||
+      !nonempty(m.trace) ||
+      !nonempty(rt.checkpoint) ||
+      !sequence(rt.epoch) ||
+      (meta.delivery_scope_seq != null && !sequence(meta.delivery_scope_seq)) ||
+      admission?.complete !== true ||
+      !Array.isArray(rules)
+    )
+      return null;
+    const matches = rules.filter(
+      (r) =>
+        r?.verifier === "tool_result_correspondence" &&
+        r.mark === "tool.result.corresponds" &&
+        r.artifact_label === admission.artifact_label &&
+        r.artifact_label === r.params?.tool + ".result",
+    );
+    const p = matches.length === 1 && matches[0].params,
+      ref = p?.call_artifact;
+    if (
+      !nonempty(p?.tool) ||
+      !nonempty(p.correlation_id) ||
+      !artifactIdentity(ref) ||
+      !artifactIdentity(m.artifact) ||
+      m.artifact.id.slice(0, m.artifact.id.lastIndexOf(":")) !== admission.artifact_label
+    )
+      return null;
+    return {
+      ref,
+      tool: p.tool,
+      correlation: p.correlation_id,
+      key: keyOf(
+        rt.run,
+        rt.worker,
+        rt.checkpoint,
+        rt.epoch,
+        m.trace,
+        m.from?.Interface,
+        meta.delivery_scope_seq,
+        artifactIdentity(m.artifact),
+        artifactIdentity(ref),
+        p.tool,
+        p.correlation_id,
+      ),
+    };
+  }
+  async function continuation(source) {
+    if (!source?.call) return null;
+    const { ref, seq, correlation, tool } = source.call;
+    const call = await frontierPayload(blobs, ref, "tool.call", seq, guard);
+    const c = call.codex_continuity;
+    const pending = [c?.pending, c?.parallel_pending?.["tool:" + correlation]?.pending].find(
+      (p) => p?.kind === "dynamic_tool" && p.call_id === correlation && p.tool === tool,
+    );
+    const input = artifactIdentity(c?.turn_input);
+    if (
+      call.tool !== tool ||
+      call.correlation_id !== correlation ||
+      c?.schema_version !== 1 ||
+      c.run !== source.run ||
+      c.provider_interface !== source.provider ||
+      !input ||
+      !nonempty(c.thread_id) ||
+      !nonempty(pending?.turn_id)
+    )
+      return null;
+    const original = byInput.get(keyOf(source.run, source.provider, input));
+    if (!original || original.seq >= seq) return null;
+    return { input, callSeq: seq, priorNative: keyOf(c.thread_id, pending.turn_id) };
+  }
+  const offsets = [0],
+    pendingProof = new Map(),
+    hydrated = new Set(),
+    arrivalOwners = new Map();
+  function rowAt(seq) {
+    if (!sequence(seq) || seq + 1 >= offsets.length) throw new Error("invalid movement evidence offset");
+    const start = offsets[seq],
+      n = offsets[seq + 1] - start;
+    if (n < 2 || n > 16 * 1024 * 1024 + 1) throw new Error("movement ledger row exceeds inspection limit");
+    const bytes = Buffer.allocUnsafe(n);
+    let at = 0;
+    while (at < n) {
+      const k = fs.readSync(file.fd, bytes, at, n - at, start + at);
+      if (!k) throw transientLedgerError("short movement ledger reread");
+      at += k;
+    }
+    const m = JSON.parse(bytes.toString("utf8"));
+    if (m.seq !== seq) throw transientLedgerError("movement ledger changed on reread");
+    return m;
+  }
+  function evidence(movement) {
+    const metadata = movement.invocation_metadata,
+      runtime = metadata?.runtime,
+      run = runtime?.run;
+    const artifact = movement.artifact,
+      provider = movement.from?.Interface;
+    const id = typeof artifact?.id === "string" ? artifact.id : "",
+      cut = id.lastIndexOf(":");
+    const label = cut < 0 ? id : id.slice(0, cut);
+    if (
+      movement.kind === "InterfaceArrival" &&
+      runtime?.interface === movement.from?.Interface &&
+      runtime?.worker === movement.to?.Interface
+    ) {
+      const req = resultRequirement(movement, metadata, runtime);
+      if (req) {
+        // Some direct arrivals do not have a fan-out scope. They must still have a
+        // unique coordinate and a verifier mark naming this exact arrival sequence.
+        if (metadata.delivery_scope_seq == null && unscoped.has(req.key)) verified.delete(req.key);
+        else
+          awaitingMark.set(movement.seq, {
+            key: req.key,
+            run,
+            trace: movement.trace,
+            subject: runtime.checkpoint,
+            epoch: runtime.epoch,
+            evidence: artifactIdentity(artifact),
+          });
+        if (metadata.delivery_scope_seq == null) unscoped.set(req.key, unscoped.has(req.key) ? -1 : movement.seq);
+      }
+    }
+    if (
+      movement.kind?.MarkOutcomeAdmitted === "tool.result.corresponds" &&
+      metadata?.class === "success" &&
+      metadata.name === "tool.result.corresponds" &&
+      metadata.verifier === "tool_result_correspondence" &&
+      sequence(metadata.arrival_seq) &&
+      metadata.arrival_seq < movement.seq &&
+      metadata.details?.correspondence === "exact" &&
+      artifactIdentity(artifact) &&
+      artifactIdentity(metadata.evidence) === artifactIdentity(artifact)
+    ) {
+      const arrival = awaitingMark.get(metadata.arrival_seq);
+      if (
+        arrival &&
+        arrival.run === metadata.run &&
+        arrival.trace === movement.trace &&
+        arrival.subject === metadata.subject &&
+        arrival.epoch === metadata.run_epoch &&
+        arrival.evidence === artifactIdentity(artifact) &&
+        (!unscoped.has(arrival.key) || unscoped.get(arrival.key) === metadata.arrival_seq)
+      )
+        verified.add(arrival.key);
+      awaitingMark.delete(metadata.arrival_seq);
+    }
+    if (
+      movement.kind === "InterfaceOutbound" &&
+      nonempty(run) &&
+      !skip.has(run) &&
+      nonempty(runtime.interface) &&
+      movement.to?.Interface === runtime.interface &&
+      nonempty(movement.from?.Interface)
+    ) {
+      const input = artifactIdentity(artifact);
+      if (input) {
+        const provider = runtime.interface,
+          key = keyOf(run, provider, input);
+        const source = { seq: movement.seq, run, provider, input };
+        const req = resultRequirement(movement, metadata, runtime);
+        if (req && verified.has(req.key)) {
+          const seq = calls.get(keyOf(run, provider, artifactIdentity(req.ref)));
+          if (sequence(seq)) source.call = { ref: req.ref, seq, correlation: req.correlation, tool: req.tool };
+        }
+        sources.set(movement.seq, source);
+        byInput.set(key, byInput.has(key) ? null : source);
+      }
+    }
+    if (
+      label === "tool.call" &&
+      nonempty(run) &&
+      !skip.has(run) &&
+      nonempty(provider) &&
+      runtime.interface === provider &&
+      runtime.worker === movement.to?.Interface &&
+      !metadata.arrival_fanout &&
+      !metadata.verification_failure &&
+      artifactIdentity(artifact)
+    ) {
+      const key = keyOf(run, provider, artifactIdentity(artifact));
+      calls.set(key, calls.has(key) ? null : movement.seq);
+    }
+  }
+  function hydrate(run) {
+    if (hydrated.has(run)) return;
+    // A verified result may refer to a call and logical input arbitrarily far back.
+    // Replay *all* potential proof rows of this run in order, never just a suffix.
+    for (const seq of pendingProof.get(run) ?? []) evidence(rowAt(seq));
+    pendingProof.delete(run);
+    hydrated.add(run);
+  }
+  function exactSource(seq, run, provider) {
+    if (hydrated.has(run)) return sources.get(seq);
+    const m = rowAt(seq),
+      rt = m.invocation_metadata?.runtime,
+      input = artifactIdentity(m.artifact);
+    if (
+      m.kind !== "InterfaceOutbound" ||
+      rt?.run !== run ||
+      rt.interface !== provider ||
+      m.to?.Interface !== provider ||
+      !nonempty(m.from?.Interface) ||
+      !input
+    )
+      return null;
+    if (resultRequirement(m, m.invocation_metadata, rt)) {
+      hydrate(run);
+      return sources.get(seq);
+    }
+    return { seq, run, provider, input };
+  }
   let lastSeq = -1;
-  function observe(line) {
+  async function observe(line) {
     let movement;
-    try { movement = JSON.parse(line); }
-    catch { throw new Error("malformed movement ledger row after sequence " + lastSeq); }
-    if (!sequence(movement?.seq) || movement.seq !== lastSeq + 1
-        || !sequence(movement.recorded_at_unix_ms) || !validMovementKind(movement.kind)) {
+    try {
+      movement = JSON.parse(line);
+    } catch {
+      throw new Error("malformed movement ledger row after sequence " + lastSeq);
+    }
+    if (
+      !sequence(movement?.seq) ||
+      movement.seq !== lastSeq + 1 ||
+      !sequence(movement.recorded_at_unix_ms) ||
+      !validMovementKind(movement.kind)
+    ) {
       throw new Error("invalid or non-contiguous movement ledger row after sequence " + lastSeq);
     }
     lastSeq = movement.seq;
-    const metadata = movement.invocation_metadata, runtime = metadata?.runtime, run = runtime?.run;
+    offsets.push(offsets[lastSeq] + Buffer.byteLength(line) + 1);
+    observeClient?.(movement);
+    const metadata = movement.invocation_metadata,
+      runtime = metadata?.runtime,
+      run = runtime?.run;
     const artifact = movement.artifact;
-    if (movement.kind === "InterfaceOutbound" && nonempty(run) && !skip.has(run)
-        && nonempty(runtime.interface) && movement.to?.Interface === runtime.interface && nonempty(movement.from?.Interface)) {
-      const input = artifactIdentity(artifact);
-      if (input) sources.set(lastSeq, { run, provider: runtime.interface, input });
+    const isMark = movement.kind?.MarkOutcomeAdmitted === "tool.result.corresponds";
+    // A foreign mark can consume an awaiting arrival without proving it. Route
+    // the replay by the *referenced arrival*, never by a mark's claimed run.
+    if (
+      movement.kind === "InterfaceArrival" &&
+      nonempty(run) &&
+      !skip.has(run) &&
+      metadata?.required_verified_artifacts?.length
+    )
+      arrivalOwners.set(lastSeq, run);
+    const proofRun = isMark ? arrivalOwners.get(metadata?.arrival_seq) : run;
+    if (
+      nonempty(proofRun) &&
+      !skip.has(proofRun) &&
+      (movement.kind === "InterfaceOutbound" ||
+        isMark ||
+        (movement.kind === "InterfaceArrival" &&
+          (metadata?.required_verified_artifacts?.length ||
+            artifact?.id === "tool.call" ||
+            (typeof artifact?.id === "string" && artifact.id.startsWith("tool.call:")))))
+    ) {
+      if (hydrated.has(proofRun)) evidence(movement);
+      else {
+        const q = pendingProof.get(proofRun);
+        if (q) q.push(lastSeq);
+        else pendingProof.set(proofRun, [lastSeq]);
+      }
     }
-    if (movement.recorded_at_unix_ms < sinceUnixMs || movement.kind !== "InterfaceArrival") return;
+    if (movement.kind !== "InterfaceArrival") return;
     const provider = movement.from?.Interface;
     const id = typeof artifact?.id === "string" ? artifact.id : "";
     const delimiter = id.lastIndexOf(":");
     const label = delimiter < 0 ? id : id.slice(0, delimiter);
-    const frontier = label === TURN_DISPATCH_LABEL || label === TURN_STARTED_LABEL || TURN_CLOSING_LABELS.includes(label);
+    if (movement.recorded_at_unix_ms < sinceUnixMs) return;
+    const frontier =
+      label === TURN_DISPATCH_LABEL || label === TURN_STARTED_LABEL || TURN_CLOSING_LABELS.includes(label);
     if (metadata?.arrival_fanout || metadata?.verification_failure) return;
-    if (!nonempty(run) || !nonempty(provider) || runtime.interface !== provider || runtime.worker !== movement.to?.Interface) {
+    if (
+      !nonempty(run) ||
+      !nonempty(provider) ||
+      runtime.interface !== provider ||
+      runtime.worker !== movement.to?.Interface
+    ) {
       if (frontier) throw new Error("missing provider/run provenance at ledger sequence " + lastSeq);
       return;
     }
     if (skip.has(run)) return;
     if (!frontier) return;
-    if (delimiter < 0 || delimiter === id.length - 1) throw new Error("invalid frontier artifact id at ledger sequence " + lastSeq);
+    if (delimiter < 0 || delimiter === id.length - 1)
+      throw new Error("invalid frontier artifact id at ledger sequence " + lastSeq);
     const current = open.get(run) ?? [];
     if (label === TURN_DISPATCH_LABEL) {
-      const payload = frontierPayload(blobs, artifact, label, lastSeq);
-      if (!nonempty(payload.method) || payload.provider_interface !== provider
-          || !sequence(payload.source_movement_seq) || payload.source_movement_seq >= lastSeq) {
+      const payload = await frontierPayload(blobs, artifact, label, lastSeq, guard);
+      if (
+        !nonempty(payload.method) ||
+        payload.provider_interface !== provider ||
+        !sequence(payload.source_movement_seq) ||
+        payload.source_movement_seq >= lastSeq
+      ) {
         throw new Error("invalid provider dispatch identity at ledger sequence " + lastSeq);
       }
       if (payload.method !== "turn/start") return;
-      const source = sources.get(payload.source_movement_seq);
+      const source = exactSource(payload.source_movement_seq, run, provider);
       if (source?.run !== run || source.provider !== provider) {
         throw new Error("missing exact provider input for dispatch at ledger sequence " + lastSeq);
       }
-      const sourceInput = source.input;
-      const key = JSON.stringify([run, provider, sourceInput]);
-      const count = (usedInputs.get(key) ?? 0) + 1;
-      usedInputs.set(key, count);
-      current.push({ provider, seq: lastSeq, sourceSeq: payload.source_movement_seq, input: sourceInput, key,
-        native: null, ambiguous: null });
+      const resumed = await continuation(source),
+        input = resumed?.input ?? source.input;
+      const key = keyOf(run, provider, input);
+      const parents =
+        resumed &&
+        current.filter(
+          (t) =>
+            t.key === key &&
+            t.seq < resumed.callSeq &&
+            (!t.native || t.native === resumed.priorNative) &&
+            !t.retired.has(resumed.priorNative),
+        );
+      // Only a unique, causally prior execution can be continued. Concurrent starts or
+      // a replay of the same result remain separate obligations; never pick the latest.
+      const parent =
+        parents?.length === 1 && (usedInputs.get(key) === 1 || parents[0].native === resumed.priorNative)
+          ? parents[0]
+          : null;
+      const closed = resumed && finished.get(keyOf(run, provider, resumed.priorNative));
+      if (parent) current.splice(current.indexOf(parent), 1);
+      else if (
+        closed &&
+        !closed.continued &&
+        closed.input === input &&
+        closed.seq < resumed.callSeq &&
+        resumed.callSeq < closed.closedAt &&
+        usedInputs.get(key) === 1 &&
+        !current.some((t) => t.key === key)
+      ) {
+        closed.continued = true; // Interrupted predecessor; the verified result starts new physical work.
+      } else usedInputs.set(key, (usedInputs.get(key) ?? 0) + 1);
+      const retired = new Set(parent?.retired);
+      if (resumed) retired.add(resumed.priorNative);
+      current.push({
+        provider,
+        seq: lastSeq,
+        sourceSeq: source.seq,
+        input,
+        key,
+        sourceInput: source.input,
+        native: null,
+        retired,
+        ambiguous: parent?.ambiguous ?? null,
+      });
       open.set(run, current);
       return;
     }
     const candidates = current.filter((turn) => turn.provider === provider);
     if (!candidates.length) return;
-    const payload = frontierPayload(blobs, artifact, label, lastSeq);
+    const payload = await frontierPayload(blobs, artifact, label, lastSeq, guard);
     if (label === "turn.error" && payload.will_retry !== false) return;
     const sourceSeq = payload.source_movement_seq ?? payload.additional_details?.source_movement_seq;
-    const reply = artifactIdentity(payload.in_reply_to), native = nativeTurn(payload);
+    const reply = artifactIdentity(payload.in_reply_to),
+      native = nativeTurn(payload);
+    const nativeKey = native && keyOf(run, provider, native);
+    const prior = finished.get(nativeKey);
+    if (
+      prior &&
+      reply &&
+      [prior.input, prior.sourceInput].includes(reply) &&
+      (sourceSeq == null || sourceSeq === prior.sourceSeq)
+    )
+      return;
+    // Transport loss can report its final, non-retryable failure on the exact pending
+    // result without ever starting another transport. This is not a general tool error.
+    if (label === "turn.error" && payload.additional_details?.code === "transport_turn_interrupted" && reply)
+      hydrate(run);
+    const failedResult =
+      label === "turn.error" &&
+      payload.additional_details?.code === "transport_turn_interrupted" &&
+      reply &&
+      byInput.get(keyOf(run, provider, reply));
+    const failedParent = failedResult && (await continuation(failedResult));
     const matches = candidates.filter((turn) => {
-      if ((payload.in_reply_to != null && (!reply || turn.input !== reply))
-          || (sourceSeq != null && turn.sourceSeq !== sourceSeq)
-          || (native && turn.native && native !== turn.native)) return false;
-      return (native && turn.native === native)
-        || sourceSeq != null || (usedInputs.get(turn.key) === 1 && reply);
+      const failedHere =
+        failedParent &&
+        failedParent.input === turn.input &&
+        turn.seq < failedParent.callSeq &&
+        (!turn.native || turn.native === failedParent.priorNative) &&
+        !turn.retired.has(failedParent.priorNative);
+      if (
+        (payload.in_reply_to != null &&
+          (!reply || (turn.input !== reply && turn.sourceInput !== reply && !failedHere))) ||
+        (sourceSeq != null && turn.sourceSeq !== sourceSeq && !(failedHere && sourceSeq === failedResult.seq)) ||
+        (turn.retired.size && !native && sourceSeq == null && reply !== turn.sourceInput && !failedHere) ||
+        (native && (prior || turn.retired.has(native))) ||
+        (native && turn.native && native !== turn.native)
+      )
+        return false;
+      return (native && turn.native === native) || sourceSeq != null || (usedInputs.get(turn.key) === 1 && reply);
     });
     if (matches.length !== 1) {
       if (label !== TURN_STARTED_LABEL) {
@@ -960,8 +1318,23 @@ async function readLedgerTurns(home, { sinceUnixMs = 0, skipRuns = [] } = {}) {
       return;
     }
     const [turn] = matches;
-    if (label === TURN_STARTED_LABEL) { if (native) turn.native = native; }
-    else open.set(run, current.filter((entry) => entry !== turn));
+    if (label === TURN_STARTED_LABEL) {
+      if (native) turn.native = native;
+    } else {
+      const ended = native ?? turn.native;
+      if (ended)
+        finished.set(keyOf(run, provider, ended), {
+          input: turn.input,
+          sourceInput: turn.sourceInput,
+          sourceSeq: turn.sourceSeq,
+          seq: turn.seq,
+          closedAt: lastSeq,
+        });
+      open.set(
+        run,
+        current.filter((entry) => entry !== turn),
+      );
+    }
   }
 
   let file;
@@ -970,23 +1343,28 @@ async function readLedgerTurns(home, { sinceUnixMs = 0, skipRuns = [] } = {}) {
     const stat = await file.stat({ bigint: true });
     if (fileStamp(stat) !== stamp) throw transientLedgerError("movement ledger changed before inspection");
     if (stat.size > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("movement ledger exceeds inspection range");
-    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     let pending = "";
-    const bytesAtSnapshot = stat.size ? file.createReadStream({ autoClose: false, end: Number(stat.size) - 1 }) : [];
+    const bytesAtSnapshot = stat.size
+      ? file.createReadStream({ autoClose: false, highWaterMark: 1024 * 1024, end: Number(stat.size) - 1 })
+      : [];
     for await (const bytes of bytesAtSnapshot) {
       const lines = (pending + decoder.decode(bytes, { stream: true })).split("\n");
       pending = lines.pop();
-      for (const line of lines) observe(line);
+      for (const line of lines) await observe(line);
       if (pending.length > 16 * 1024 * 1024) throw new Error("movement ledger row exceeds inspection limit");
     }
     const trailing = decoder.decode();
     if (ledgerStamp(home) !== stamp) throw transientLedgerError("movement ledger changed during inspection");
     if (trailing || pending) throw new Error("torn movement ledger row after sequence " + lastSeq);
+    if (finishClient) await finishClient(rowAt);
   } catch (error) {
     if (error.transientLedgerChange) throw error;
     if (!error.code) {
       let changed = false;
-      try { changed = ledgerStamp(home) !== stamp; } catch {}
+      try {
+        changed = ledgerStamp(home) !== stamp;
+      } catch {}
       if (changed) throw transientLedgerError("movement ledger changed during inspection");
     }
     if (error.code) throw new Error("movement ledger unreadable (" + error.code + ")");
@@ -994,17 +1372,92 @@ async function readLedgerTurns(home, { sinceUnixMs = 0, skipRuns = [] } = {}) {
   } finally {
     await file?.close();
   }
-  return [...open].flatMap(([run_id, turns]) => turns.map((turn) => {
-    if (turn.ambiguous !== null) throw new Error("ambiguous turn closure at ledger sequence " + turn.ambiguous
-      + " for dispatch " + turn.seq);
-    return { run_id, turn_open: true, turn_state: "working", source: "ledger", opened_movement_seq: turn.seq };
-  }));
+  return [...open].flatMap(([run_id, turns]) =>
+    turns.map((turn) => {
+      if (turn.ambiguous !== null)
+        throw new Error("ambiguous turn closure at ledger sequence " + turn.ambiguous + " for dispatch " + turn.seq);
+      return { run_id, turn_open: true, turn_state: "working", source: "ledger", opened_movement_seq: turn.seq };
+    }),
+  );
 }
 
-async function readTurnsInFlight(bundle, home, { sinceUnixMs = 0, layout = null } = {}) {
-  const { chats, clientRunIds } = await readClientTurns(bundle, home, layout);
-  const background = await readLedgerTurns(home, { sinceUnixMs, skipRuns: clientRunIds });
-  return [...chats.map((chat) => ({ ...chat, source: "client" })), ...background];
+// All dependencies of an accepted pass, not just ledger length. This is local to
+// one inspection/restart, never a cursor, Home cache, or portable quiet receipt.
+function frontierReadSet() {
+  const files = new Map(),
+    ownerFiles = new Map();
+  function stamp(p, type) {
+    const s = fs.lstatSync(p, { bigint: true });
+    if (type === "dir" ? !s.isDirectory() : !s.isFile()) throw new Error("invalid frontier " + type + " evidence");
+    return fileStamp(s);
+  }
+  function watch(p, type = "file") {
+    const value = stamp(p, type),
+      seen = files.get(p);
+    if (seen && seen.value !== value) throw transientLedgerError("turn evidence changed during inspection");
+    files.set(p, { value, type });
+  }
+  return {
+    watch,
+    verified(rows, root) {
+      if (!Array.isArray(rows) || !rows.length) throw new Error("missing verified client turn evidence");
+      for (const r of rows) {
+        if (
+          path.dirname(r.path) !== root ||
+          !/^[0-9a-f]{64}$/.test(path.basename(r.path)) ||
+          !Array.isArray(r.identity)
+        )
+          throw new Error("invalid verified client turn evidence");
+        const identity = JSON.stringify(r.identity);
+        if (ownerFiles.has(r.path) && ownerFiles.get(r.path) !== identity)
+          throw transientLedgerError("client turn evidence changed");
+        ownerFiles.set(r.path, identity);
+      }
+    },
+    unchanged() {
+      try {
+        for (const [p, { value, type }] of files) if (stamp(p, type) !== value) return false;
+        for (const [p, identity] of ownerFiles) {
+          const s = fs.lstatSync(p);
+          if (!s.isFile() || JSON.stringify([s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs]) !== identity) return false;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+async function readTurnsInFlight(bundle, home, { sinceUnixMs = 0, layout = null, session = null } = {}) {
+  const prior = session?.last;
+  if (prior && prior.bundle === bundle && prior.home === home && prior.epoch === sinceUnixMs && prior.guard.unchanged())
+    return prior.turns;
+  if (session) session.last = null;
+  const guard = frontierReadSet();
+  ledgerStamp(home);
+  guard.watch(ledgerPath(home));
+  const { createMaintenanceTurnReader } = require(
+    path.join(electronRoot(bundle, layout), "projection", "maintenanceTurns.cjs"),
+  );
+  const clients = await createMaintenanceTurnReader(home, guard);
+  let chats;
+  const background = await readLedgerTurns(home, {
+    sinceUnixMs,
+    skipRuns: clients.clientRunIds,
+    observeClient: clients.observe,
+    finishClient: async (rowAt) => {
+      chats = await clients.result(rowAt);
+    },
+    guard,
+  });
+  const turns = [...chats, ...background];
+  if (!guard.unchanged()) throw transientLedgerError("turn evidence changed during inspection");
+  if (session) {
+    session.generation = (session.generation ?? 0) + 1;
+    session.last = { bundle, home, epoch: sinceUnixMs, guard, turns };
+  }
+  return turns;
 }
 
 function blockingTurns(turns, allowed) {
@@ -1271,12 +1724,20 @@ function packageAction(entry) {
   return entry.id === CHAT_CLIENT_PACKAGE ? "repair_with_client_restart" : "repair";
 }
 
-async function packageStatus(bundle, home) {
-  const catalog = await localPackages(bundle).inspectLocalPackageCatalog(packageRoots(bundle, home));
+async function packageStatus(bundle, home, { review = false } = {}) {
+  // Review both sides with the same versioned reader, even before swapping an older
+  // live bundle. The selected bundle is its data source, not a source of review code.
+  const owner = review ? require("../electron/localPackages.cjs") : localPackages(bundle);
+  const catalog = await owner.inspectLocalPackageCatalog(review
+    ? { ...packageInspectionRoots(bundle, home), review: true } : packageRoots(bundle, home));
+  if (review && (catalog.errors.length || catalog.packages.some((entry) => entry.error || entry.available === false))) {
+    throw new Error("Cannot review an invalid or incomplete local package catalog");
+  }
   return catalog.packages.filter((entry) => entry.available === false || entry.materialized || entry.partially_materialized || entry.installed).map((entry) => ({
     id: entry.id, action: packageAction(entry), receipt_state: entry.receipt_state ?? "", update_available: entry.update_available === true,
     local_changes: (entry.local_changes ?? []).length, error: entry.error || "",
-    expected: { sourceDigest: entry.source_digest, installedDigest: entry.installed_digest, receiptState: entry.receipt_state, receiptDigest: entry.receipt_digest || null },
+    expected: { sourceDigest: entry.source_digest, ...(review ? { reviewDigest: entry.review_digest } : { installedDigest: entry.installed_digest }),
+      receiptState: entry.receipt_state, receiptDigest: entry.receipt_digest || null },
   }));
 }
 
@@ -1630,11 +2091,12 @@ async function restartRuntime(layout, home, options = {}) {
     }
     return null;
   };
+  const inspectionSession = {};
   const inspect = async () => {
     const stamp = readTurns === readTurnsInFlight ? ledgerStamp(home) : null;
-    const turns = await readTurns(layout.live, home, { sinceUnixMs: before.started_at_unix_ms, layout });
+    const turns = await readTurns(layout.live, home, { sinceUnixMs: before.started_at_unix_ms, layout, session: inspectionSession });
     if (stamp !== null && ledgerStamp(home) !== stamp) throw transientLedgerError("movement ledger changed during turn inspection");
-    return { turns, stamp };
+    return { turns, stamp, generation:inspectionSession.generation };
   };
   const allowed = [callerRun, ...allowInFlightRuns];
   const inspectFrontier = async () => {
@@ -1653,10 +2115,11 @@ async function restartRuntime(layout, home, options = {}) {
       }
       const changedAfter = await checkRuntime();
       if (changedAfter) return { ok: false, retryable: false, refusal: changedAfter };
-      if (last.stamp !== null && (last.stamp !== first.stamp || ledgerStamp(home) !== last.stamp)) {
+      if (last.stamp !== null && (last.stamp !== first.stamp || last.generation !== first.generation || ledgerStamp(home) !== last.stamp
+          || (inspectionSession.last && !inspectionSession.last.guard.unchanged()))) {
         return { ok: false, retryable: true, refusal: refuse("turn_frontier_changed") };
       }
-      return { ok: true, blocking, stamp: last.stamp };
+      return { ok: true, blocking, stamp: last.generation ? last.stamp + ":" + last.generation : last.stamp };
     } catch (error) {
       return {
         ok: false,
@@ -1872,6 +2335,7 @@ const USAGE = `Usage: node app/scripts/safe-self-update.cjs <command> [options]
   packages check [--json]          read-only drift and transfer preview
   packages available [--json]
   packages install <package-id>... [--dry-run] [--json]
+  packages review                 read-only release pins; NOT repair preimages
   packages status | packages sync [--dry-run] [--with-chat-client] [--only=a,b]
   swap [--dry-run]                live -> prev, staging -> live
   restart [--swap] [--timeout=<seconds>] [--caller-run=<run id>] [--allow-in-flight-run <run id>]... [--wait-quiet[=<seconds>]] [--quiet-for=<seconds>] [--dry-run] [--force] [--no-rollback] [--detach --log=<file>]
@@ -1978,13 +2442,13 @@ function parseArgs(argv) {
 
 async function main(argv) {
   const { positional, options } = parseArgs(argv);
-  if (positional[0] === "packages" && ["available", "install", "check"].includes(positional[1])) {
+  if (positional[0] === "packages" && ["available", "install", "check", "review"].includes(positional[1])) {
     const allowed = new Set(["home", "stateDir", "buildRoot", "platform", "target", "layout", "installDir", "json", "dryRun"]);
     for (const [key, value] of Object.entries(options)) {
       if (!allowed.has(key)) throw new Error(`Unknown packages option '${key}'`);
       if (["json", "dryRun"].includes(key) && value !== true) throw new Error(`--${key === "dryRun" ? "dry-run" : key} is a boolean flag, not a value`);
     }
-    if (positional[1] === "check" && (positional.length !== 2 || options.dryRun)) throw new Error("packages check takes no package ids or --dry-run");
+    if (["check", "review"].includes(positional[1]) && (positional.length !== 2 || options.dryRun)) throw new Error(`packages ${positional[1]} takes no package ids or --dry-run`);
     if (positional[1] === "available" && positional.length !== 2) throw new Error("packages available takes no package ids");
   }
   const layout = bundles(
@@ -2028,6 +2492,7 @@ async function main(argv) {
   if (command === "packages" && sub === "available") return availablePackages(layout.live, home);
   if (command === "packages" && sub === "install") return installPackages(layout.live, home, positional.slice(2), { dryRun });
   if (command === "packages" && sub === "status") return { packages: await packageStatus(layout.live, home), baseline: baselineDrift(layout.live, home) };
+  if (command === "packages" && sub === "review") return { packages: await packageStatus(layout.live, home, { review: true }), baseline: baselineDrift(layout.live, home) };
   if (command === "packages" && sub === "sync") {
     return syncPackages(layout.live, home, { dryRun, withChatClient: options.withChatClient === true, only: typeof options.only === "string" ? options.only.split(",") : null });
   }

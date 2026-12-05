@@ -5,7 +5,7 @@ fn outcome_keeps_every_publication_proof_and_only_omits_nonpublication_payloads(
     let outcome: OutcomeProjectionConfig = serde_json::from_value(json!({"worker_interface":"worker","provider_interface":"provider",
         "relay_interface":"relay","experience_interface":"experience","input_routes":[],"tool_call_label":"tool.call",
         "tool_result_labels":["publish.result","search.result"]})).unwrap();
-    let entry = |label: &str, seq: u64, payload: Value| SessionContextArtifact {label:label.into(),payload,
+    let entry = |label: &str, seq: u64, payload: Value| SessionContextArtifact {label:label.into(),payload: payload.into(),
         source_artifact:serde_json::from_value(json!({"id":format!("entry:{seq}"),"content":vec![0u8;32]})).unwrap(),source_movement_seq:Some(seq)};
     let entries = vec![entry("tool.call",1,json!({"tool":"search","arguments":{"query":"prior knowledge"}})),
         entry("search.result",2,json!({"tool":"search","body":{"text":"x".repeat(200_000)}})),
@@ -17,9 +17,9 @@ fn outcome_keeps_every_publication_proof_and_only_omits_nonpublication_payloads(
     assert!(omitted.iter().all(|entry|entry.get("payload").is_none()));
     assert!(projection_bytes(&json!({"evidence":evidence,"omitted":omitted}),131072).is_ok());
     assert!(outcome_publication_evidence("publish", &outcome, 1, &entries).is_err());
-    let mut malformed = entries[3].clone(); malformed.payload = json!({"tool":"other","body":"untrusted"});
+    let mut malformed = entries[3].clone(); malformed.payload = json!({"tool":"other","body":"untrusted"}).into();
     assert_eq!(outcome_publication_evidence("publish", &outcome, 1, &[malformed.clone()]).unwrap().0,vec![json!(malformed)]);
-    malformed.label = "undeclared".into(); malformed.payload = json!({"tool":"publish"});
+    malformed.label = "undeclared".into(); malformed.payload = json!({"tool":"publish"}).into();
     assert!(outcome_publication_evidence("publish", &outcome, 1, &[malformed]).is_err());
     let mut large = entries[2].clone(); large.payload["arguments"]["text"] = json!("z".repeat(200_000));
     let (evidence, _) = outcome_publication_evidence("publish", &outcome, 1, &[large.clone()]).unwrap();

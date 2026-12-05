@@ -204,6 +204,7 @@ function movementRunIds(movement) {
 
 async function collectBoundContextArtifacts(roots) {
   const bound = new Map();
+  const contextLabels = new Map();
   const interfaceRoot = path.join(roots.activeRegistryRoot, "interface");
   for (const entry of await directoryEntries(interfaceRoot)) {
     if (!entry.isDirectory() || !SAFE_ID.test(entry.name)) continue;
@@ -228,7 +229,11 @@ async function collectBoundContextArtifacts(roots) {
       if (!checkpoint || typeof checkpoint !== "object" || !active.has(checkpoint.id)) continue;
       for (const binding of Array.isArray(checkpoint.artifact_bindings) ? checkpoint.artifact_bindings : []) {
         const artifactId = binding && typeof binding === "object" ? binding.id : "";
-        if (await isContextArtifact(roots, artifactId)) {
+        if (!SAFE_ID.test(artifactId)) continue;
+        if (!contextLabels.has(artifactId)) {
+          contextLabels.set(artifactId, await isContextArtifact(roots, artifactId));
+        }
+        if (contextLabels.get(artifactId)) {
           addBinding(bound, artifactId, `run ${String(run.id || entry.name)} checkpoint ${String(checkpoint.id)}`);
         }
       }

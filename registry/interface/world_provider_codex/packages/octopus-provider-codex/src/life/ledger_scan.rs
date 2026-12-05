@@ -18,7 +18,7 @@ pub(crate) fn find_artifact_admission(
     );
     let mut source_verified = false;
     let mut admitted = None;
-    let scan = scan_authoritative_snapshot(
+    let scan = scan_scoped_snapshot(
         ctx,
         &mut file,
         snapshot_len,
@@ -27,6 +27,7 @@ pub(crate) fn find_artifact_admission(
         start_offset,
         expected_seq,
         None,
+        Some(source_movement_seq),
         |movement| {
             if movement.seq.0 < source_movement_seq {
                 return Ok(None::<()>);
@@ -255,8 +256,24 @@ pub(crate) fn scan_authoritative_snapshot<T>(
     max_row_bytes: u64,
     decoder: &DurableMovementDecoder,
     start_offset: u64,
+    expected_seq: u64,
+    stop_before_seq: Option<u64>,
+    visit: impl FnMut(octopus_ledger::Movement) -> Result<Option<T>, String>,
+) -> Result<AuthoritativeSnapshotScan<T>, String> {
+    scan_scoped_snapshot(ctx, file, snapshot_len, max_row_bytes, decoder, start_offset, expected_seq,
+        stop_before_seq, None, visit)
+}
+
+pub(crate) fn scan_scoped_snapshot<T>(
+    ctx: &InterfaceLiftContext,
+    file: &mut std::fs::File,
+    snapshot_len: u64,
+    max_row_bytes: u64,
+    decoder: &DurableMovementDecoder,
+    start_offset: u64,
     mut expected_seq: u64,
     stop_before_seq: Option<u64>,
+    admission_source: Option<u64>,
     mut visit: impl FnMut(octopus_ledger::Movement) -> Result<Option<T>, String>,
 ) -> Result<AuthoritativeSnapshotScan<T>, String> {
     let remaining = snapshot_len.checked_sub(start_offset).ok_or_else(|| {
@@ -305,6 +322,15 @@ pub(crate) fn scan_authoritative_snapshot<T>(
                         "provider arbitration movement sequence {expected_seq} exceeds the decoder line range"
                     )
                 })?;
+                if let Some(source) = admission_source && expected_seq != source {
+                    let route = octopus_ledger::decode_durable_movement_route(row, line).map_err(|error|
+                        format!("movement ledger has malformed row {expected_seq} during provider arbitration: {error}"))?;
+                    if route.seq.0 != expected_seq { return Err(format!("provider arbitration expected movement {expected_seq}, found {}", route.seq.0)); }
+                    if route.kind != MovementKind::InterfaceArrival || route.from != Endpoint::Interface(ctx.interface.clone()) {
+                        expected_seq = expected_seq.checked_add(1).ok_or("provider arbitration sequence overflow")?;
+                        continue;
+                    }
+                }
                 let movement = decoder.decode(row, line).map_err(|error| {
                     format!(
                         "movement ledger '{}' has malformed row {} during provider arbitration: {error}",

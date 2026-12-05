@@ -393,13 +393,53 @@ struct SessionContextSnapshot {
     artifacts: Vec<SessionContextArtifact>,
 }
 
+/// A history entry is immutable evidence shared by handoff, control and model snapshots.
+/// Edits to a fork detach the value without changing the source snapshot.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(transparent)]
+pub struct SessionPayload(Arc<serde_json::Value>);
+
+impl From<serde_json::Value> for SessionPayload {
+    fn from(value: serde_json::Value) -> Self { Self(Arc::new(value)) }
+}
+
+impl std::ops::Deref for SessionPayload {
+    type Target = serde_json::Value;
+    fn deref(&self) -> &Self::Target { &self.0 }
+}
+
+impl std::ops::DerefMut for SessionPayload {
+    fn deref_mut(&mut self) -> &mut Self::Target { Arc::make_mut(&mut self.0) }
+}
+
+impl PartialEq<serde_json::Value> for SessionPayload {
+    fn eq(&self, other: &serde_json::Value) -> bool { self.0.as_ref() == other }
+}
+
+impl PartialEq<SessionPayload> for serde_json::Value {
+    fn eq(&self, other: &SessionPayload) -> bool { self == other.0.as_ref() }
+}
+
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionContextArtifact {
     pub label: String,
-    pub payload: serde_json::Value,
+    pub payload: SessionPayload,
     pub source_artifact: ArtifactRef,
     pub source_movement_seq: Option<u64>,
+}
+
+#[cfg(test)]
+#[test]
+fn history_forks_share_immutable_payload_and_detach_on_edit() {
+    let payload = serde_json::json!({"evidence": ["receipt", "x".repeat(65_536)]});
+    let source = SessionPayload::from(payload.clone());
+    let mut fork = source.clone();
+    assert!(std::ptr::eq(&*source, &*fork));
+    assert_eq!(serde_json::to_vec(&source).unwrap(), serde_json::to_vec(&payload).unwrap());
+    fork["evidence"][0] = serde_json::json!("replacement");
+    assert_ne!(fork, source);
+    assert_eq!(source, payload);
 }
 
 #[derive(Clone)]

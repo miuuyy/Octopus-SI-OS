@@ -919,18 +919,49 @@
         };
         let mut evidence = SessionContinuityEvidence {
             label: "file.write.result".into(), source_key: "write-receipt".into(), source_movement_seq: Some(11),
-            payload: serde_json::json!({"label":"file.write.result","tool":"file.write","correlation_id":"native:write","ok":true,"body":{"result":"files_written","writes":[file]}}),
+            payload: &serde_json::json!({"label":"file.write.result","tool":"file.write","correlation_id":"native:write","ok":true,"body":{"result":"files_written","writes":[file]}}),
         };
         assert!(!session_evidence_targets_pending(&evidence, &pending(&writing)).unwrap());
         let NativeStep::Effect { pending: seeding, .. } = writing.advance(&evidence.payload).unwrap() else { panic!("write must precede seed"); };
         evidence.label = "artifact.send.result".into();
-        evidence.payload = serde_json::json!({"label":"artifact.send.result","tool":"artifact.send","correlation_id":"native:seed","ok":true,"body":{"admitted":{"seq":12}}});
+        let answer = serde_json::json!({"label":"artifact.send.result","tool":"artifact.send","correlation_id":"native:seed","ok":true,"body":{"admitted":{"seq":12}}});
+        evidence.payload = &answer;
         assert!(session_evidence_targets_pending(&evidence, &pending(&seeding)).unwrap());
         assert!(!session_evidence_targets_pending(&evidence, &pending(&writing)).unwrap());
-        evidence.payload["body"] = serde_json::json!({"admitted":{"seq":12},"invented":true});
+        let mut invented = answer.clone();
+        invented["body"] = serde_json::json!({"admitted":{"seq":12},"invented":true});
+        evidence.payload = &invented;
         assert!(session_evidence_targets_pending(&evidence, &pending(&seeding)).is_err());
         assert_eq!(peer_notification_text("turn.stream", b"{\"seq\":1}\n{\"seq\":2}\n").unwrap(), "Connected execution recorded turn.stream.");
         assert!(peer_notification_text(INTERFACE_ARTIFACT_OUTPUT_LABEL, b"{\"seq\":1}\n{\"seq\":2}\n").is_err());
+    }
+
+    #[test]
+    fn peer_receipt_reports_the_effect_and_provider_turn_separately() {
+        let mut receipt = serde_json::json!({
+            "result_kind":"tool_result", "ok":false, "returned_to_model":false,
+            "turn_interrupted":false, "native_terminal_status":"completed",
+            "result_disposition":"durably_admitted_after_native_terminal",
+            "native_terminal":{"turn":{"items":[{"text":"private history"}]}}
+        });
+        let project = |value: &serde_json::Value| {
+            peer_notification_text(TURN_INTERRUPTED_RESULT_LABEL, &serde_json::to_vec(value).unwrap()).unwrap()
+        };
+        assert_eq!(project(&receipt), "Connected execution recorded a failed tool result after the provider turn completed. The result was not returned to the model.");
+        receipt["ok"] = serde_json::json!(true);
+        receipt["native_terminal_status"] = serde_json::json!("failed");
+        assert_eq!(project(&receipt), "Connected execution recorded a successful tool result after the provider turn failed. The result was not returned to the model.");
+        receipt["result_kind"] = serde_json::json!("interface_operation_result");
+        receipt["turn_interrupted"] = serde_json::json!(true);
+        receipt["native_terminal_status"] = serde_json::json!("interrupted");
+        let interrupted = "Connected execution recorded a successful interface operation result after the provider turn was interrupted. The result was not returned to the model.";
+        assert_eq!(project(&receipt), interrupted);
+        receipt.as_object_mut().unwrap().remove("native_terminal_status");
+        receipt["result_disposition"] = serde_json::json!("durably_admitted_after_interrupt");
+        assert_eq!(project(&receipt), interrupted);
+        // An unfamiliar or contradictory receipt can still be delivered by label.
+        receipt["turn_interrupted"] = serde_json::json!(false);
+        assert_eq!(project(&receipt), "Connected execution recorded turn.interrupted.result.");
     }
 
     #[test]
@@ -4137,9 +4168,9 @@ while IFS= read -r _; do :; done
         let new = bound("current", serde_json::json!({"label":label,"text":"second",
             "session_context":{"schema_version":3,"provider_interface":provider,"parent":old.artifact,"artifacts":[]}}));
         let grounded = ProviderInvocationSessionSnapshot { carrier: new.artifact.clone(), artifacts: Arc::new(vec![
-            SessionContextArtifact { label:label.into(), payload:serde_json::json!({"label":label,"text":"first"}),
+            SessionContextArtifact { label:label.into(), payload:serde_json::json!({"label":label,"text":"first"}).into(),
                 source_artifact:old.artifact.clone(), source_movement_seq:Some(8) },
-            SessionContextArtifact { label:label.into(), payload:serde_json::json!({"label":label,"text":"second"}),
+            SessionContextArtifact { label:label.into(), payload:serde_json::json!({"label":label,"text":"second"}).into(),
                 source_artifact:new.artifact.clone(), source_movement_seq:Some(15) },
         ]) };
         for bindings in [[old.clone(), new.clone()], [new.clone(), old.clone()]] {
@@ -5813,7 +5844,7 @@ while IFS= read -r _; do :; done
         let response = OperatorResponseArtifact::UserInput { request_id: "9".into(), answers: serde_json::json!({"q1":["Verified"]}) };
         let reference = ArtifactRef { id: octopus_descriptors::ArtifactId::new("question-1"), content: octopus_ledger::ContentHash::of_bytes(b"question") };
         let question = SessionContextArtifact { label: OPERATOR_USER_INPUT_REQUEST_LABEL.into(),
-            payload: serde_json::json!({"request_id":"9","questions":[{"id":"q1","question":"Verify?"}], "codex_continuity":state}),
+            payload: serde_json::json!({"request_id":"9","questions":[{"id":"q1","question":"Verify?"}], "codex_continuity":state}).into(),
             source_artifact: reference.clone(), source_movement_seq: Some(10) };
         assert_eq!(exact_pending_question(&[question.clone()], &state, &response).unwrap(), reference);
         assert!(exact_pending_question(&[], &state, &response).is_err());
@@ -6043,19 +6074,19 @@ while IFS= read -r _; do :; done
             artifacts: Arc::new(vec![
                 SessionContextArtifact {
                     label: LIFECYCLE_CONNECTION_LABEL.to_string(),
-                    payload: serde_json::json!({"label": LIFECYCLE_CONNECTION_LABEL}),
+                    payload: serde_json::json!({"label": LIFECYCLE_CONNECTION_LABEL}).into(),
                     source_artifact: connection.clone(),
                     source_movement_seq: Some(7),
                 },
                 SessionContextArtifact {
                     label: LIFECYCLE_EVENT_LABEL.to_string(),
-                    payload: serde_json::json!({"label": LIFECYCLE_EVENT_LABEL}),
+                    payload: serde_json::json!({"label": LIFECYCLE_EVENT_LABEL}).into(),
                     source_artifact: event.clone(),
                     source_movement_seq: Some(8),
                 },
                 SessionContextArtifact {
                     label: "operator.message".to_string(),
-                    payload: serde_json::json!({"label": "operator.message"}),
+                    payload: serde_json::json!({"label": "operator.message"}).into(),
                     source_artifact: ArtifactRef {
                         id: octopus_descriptors::ArtifactId::new("operator-message"),
                         content: octopus_ledger::ContentHash::of_bytes(b"message"),

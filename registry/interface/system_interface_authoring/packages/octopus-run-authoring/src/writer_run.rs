@@ -1,3 +1,5 @@
+mod result_transit;
+pub(super) use result_transit::checked_standing_result_advance;
 use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -12,6 +14,7 @@ mod indeterminate_tests;
 pub(super) struct WriterCallIndex {
     generations: BTreeMap<PathBuf, Option<u64>>,
     directories: BTreeMap<PathBuf, WriterCallDirectory>,
+    result_window: Option<result_transit::Window>,
 }
 
 #[derive(Default)]
@@ -498,17 +501,16 @@ pub(super) fn consume_result(
     {
         return Err("writer result target no longer declares this exact writer Run".into());
     }
-    let history = history(ctx, cache, &config)?;
-    if history
-        .completed
-        .values()
-        .any(|(seq, _)| *seq == movement.seq.0)
-        || history.voided.contains_key(&movement.seq.0)
-    {
-        Ok(true)
-    } else {
-        Err("writer result has no exact checked ordered effect".into())
+    let observed = result_transit::stamp(movement)?;
+    let settled = with_history(ctx, cache, &config, |history| {
+        history.receipts.get(&movement.seq.0).is_none_or(|verified| *verified == observed)
+            && (history.completed.values().any(|(seq, _)| *seq == movement.seq.0)
+                || history.voided.contains_key(&movement.seq.0))
+    })?;
+    if !settled {
+        return Err("writer result has no exact checked ordered effect".into());
     }
+    Ok(true)
 }
 
 fn result_call_config(
@@ -1273,6 +1275,10 @@ pub(super) struct WriterHistory {
     completed: BTreeMap<String, (u64, bool)>,
     applied_calls: BTreeMap<String, u64>,
     result_calls: BTreeMap<u64, ArtifactRef>,
+    // Positive facts from the ordered writer fold. A miss runs the full checker.
+    result_links: BTreeMap<u64, result_transit::Link>,
+    row_hashes: BTreeMap<u64, ContentHash>,
+    receipts: BTreeMap<u64, ContentHash>,
     last_applied_target: Option<(u64, Vec<u8>)>,
     unresolved: Option<UnresolvedTarget>,
     voided: BTreeMap<u64, u64>,
@@ -1299,29 +1305,40 @@ fn history(
     cache: &Mutex<BTreeMap<RunId, WriterHistory>>,
     config: &RunAuthoringConfig,
 ) -> Result<WriterHistory, String> {
-    let binding = config
-        .writer_run
-        .as_ref()
-        .ok_or("writer Run not selected")?;
+    with_history(ctx, cache, config, WriterHistory::clone)
+}
+
+fn with_history<T>(
+    ctx: &InterfaceLiftContext,
+    cache: &Mutex<BTreeMap<RunId, WriterHistory>>,
+    config: &RunAuthoringConfig,
+    select: impl FnOnce(&WriterHistory) -> T,
+) -> Result<T, String> {
+    let binding = config.writer_run.as_ref().ok_or("writer Run not selected")?;
     let mut cache = cache.lock().map_err(|_| "writer evidence cache poisoned")?;
-    let saved = cache.entry(binding.run.clone()).or_insert(WriterHistory {
-        binding: binding.clone(),
-        next_seq: 0,
-        current: binding.initial_bytes()?,
-        pending: None,
-        completed: BTreeMap::new(),
-        applied_calls: BTreeMap::new(),
-        result_calls: BTreeMap::new(),
-        last_applied_target: None,
-        unresolved: None,
-        voided: BTreeMap::new(),
-        refused: BTreeMap::new(),
-        cursor: None,
-    });
-    if saved.binding.run != binding.run || saved.binding.initial_record != binding.initial_record || saved.binding.initial_record_format != binding.initial_record_format {
+    let mut current = match cache.remove(&binding.run) {
+        Some(saved) => saved,
+        None => WriterHistory {
+            binding: binding.clone(),
+            next_seq: 0,
+            current: binding.initial_bytes()?,
+            pending: None,
+            completed: BTreeMap::new(),
+            applied_calls: BTreeMap::new(),
+            result_calls: BTreeMap::new(),
+            result_links: BTreeMap::new(),
+            row_hashes: BTreeMap::new(),
+            receipts: BTreeMap::new(),
+            last_applied_target: None,
+            unresolved: None,
+            voided: BTreeMap::new(),
+            refused: BTreeMap::new(),
+            cursor: None,
+        },
+    };
+    if current.binding.run != binding.run || current.binding.initial_record != binding.initial_record || current.binding.initial_record_format != binding.initial_record_format {
         return Err("writer evidence cache declaration changed".into());
     }
-    let mut current = saved.clone();
     let limits = ctx.required_host_io_limits()?;
     let evidence = CheckedRunEvidence {
         movements_path: &ctx.movements_path,
@@ -1413,6 +1430,8 @@ fn history(
         if runtime.run != binding.run {
             continue;
         }
+        current.row_hashes.insert(seq, reader.last_row_hash.ok_or("writer row lost its checked bytes")?);
+        if current.row_hashes.len() > 4096 { current.row_hashes.pop_first(); }
         let reference = movement
             .artifact
             .as_ref()
@@ -1432,6 +1451,7 @@ fn history(
                 serde_json::from_slice(&payload).map_err(|e| e.to_string())?;
             if manifest.label != declared.call_label
                 || call.tool != declared.tool
+                || call.label.as_deref().is_some_and(|label| label != declared.call_label)
                 || current.pending.is_some()
             {
                 return Err("writer call changed its declared route, sequential generation or proven preimage".into());
@@ -1462,7 +1482,7 @@ fn history(
                 .checkpoint(&runtime.checkpoint)
                 .ok_or("writer call checkpoint absent")?;
             let template = config.checkpoint_for_role(RunAuthoringCheckpointRole::AuthoringCall)?;
-            if runtime.ee != pinned.ee
+            if runtime.run != pinned.id || runtime.ee != pinned.ee
                 || runtime.worker != pinned.worker
                 || runtime.interface != declared.door
                 || !pinned.active_checkpoints.contains(&cp.id)
@@ -1508,6 +1528,8 @@ fn history(
                 return Err("writer result correlation or label differs".into());
             }
             let effect = args.checked_result(&declared, metadata, &snapshot, &result, limits.max_payload_bytes, call.seq.0)?;
+            current.receipts.insert(seq, result_transit::stamp(&movement)?);
+            if current.receipts.len() > 2048 { current.receipts.pop_first(); }
             current.result_calls.insert(movement.seq.0, call.artifact.clone().ok_or("writer call has no retained artifact")?);
             current.current = snapshot;
             if target_untouched(&result, effect) {
@@ -1521,7 +1543,7 @@ fn history(
             if matches!(effect, OrderedTargetEffect::Uncertain | OrderedTargetEffect::UncertainWriter) {
                 current.unresolved = Some(attempt);
             } else {
-                settle_target_attempt(&mut current, &mut reader, &declared, &target_path, limits.max_payload_bytes, attempt, effect)?;
+                settle_target_attempt(&mut current, &mut reader, &declared, &target_path, limits.max_payload_bytes, attempt, effect, true)?;
             }
         }
     }
@@ -1545,8 +1567,9 @@ fn history(
             ContentHash::of_bytes(&row),
         ));
     }
-    *saved = current.clone();
-    Ok(current)
+    let selected = select(&current);
+    cache.insert(binding.run.clone(), current);
+    Ok(selected)
 }
 
 fn settle_target_attempt(
@@ -1557,6 +1580,7 @@ fn settle_target_attempt(
     maximum: u64,
     attempt: UnresolvedTarget,
     effect: OrderedTargetEffect,
+    definite: bool,
 ) -> Result<(), String> {
     let UnresolvedTarget { seq, args, call, result, .. } = attempt;
     let call_seq = call.seq.0;
@@ -1581,6 +1605,12 @@ fn settle_target_attempt(
         generated_artifacts::validate_generated_transition(reader, &transition)?;
         validate_verified_input_transition(reader, &transition)?;
         input_revision::validate_rearm_evidence(reader, &transition, target_path)?;
+        // The extra proof is optional for an ordinary writer receipt. If it is
+        // unavailable, result transit must run the full selected-chain checker.
+        if let Some(link) = definite.then(|| result_transit::plain_link(reader, &transition, &hash).ok().flatten()).flatten() {
+            current.result_links.insert(call_seq, link);
+            if current.result_links.len() > 2048 { current.result_links.pop_first(); }
+        }
         current.last_applied_target = Some((seq, transition.after));
         current.applied_calls.insert(hash.clone(), call_seq);
     }
@@ -1616,7 +1646,7 @@ fn resolve_target_attempt(
         }
     }
     if observed == after {
-        return settle_target_attempt(current, reader, declared, target_path, maximum, attempt, OrderedTargetEffect::Applied);
+        return settle_target_attempt(current, reader, declared, target_path, maximum, attempt, OrderedTargetEffect::Applied, false);
     }
     if observed != before {
         return Err("ordered target effect remains uncertain; its target moved to content neither attempt state proves".into());
@@ -1633,8 +1663,7 @@ pub(super) fn success_evidence(
     authored: &AuthoredRun,
     after_seq: Option<u64>,
 ) -> Result<Option<u64>, String> {
-    Ok(history(ctx, &session.writer_history, config)?
-        .completed
+    with_history(ctx, &session.writer_history, config, |history| history.completed
         .get(&authored.after_hash)
         .filter(|(seq, ok)| *ok && after_seq.is_none_or(|after| *seq > after))
         .map(|(seq, _)| *seq))
@@ -1645,8 +1674,9 @@ pub(super) fn last_applied_target(
     session: &ProviderHandoffSession,
     config: &RunAuthoringConfig,
 ) -> Result<Option<(u64, Vec<u8>)>, String> {
-    let history = history(ctx, &session.writer_history, config)?;
-    Ok(if history.pending.is_none() { history.last_applied_target } else { None })
+    with_history(ctx, &session.writer_history, config, |history| {
+        if history.pending.is_none() { history.last_applied_target.clone() } else { None }
+    })
 }
 
 #[derive(Deserialize, Serialize)]

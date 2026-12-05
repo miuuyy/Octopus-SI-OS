@@ -51,24 +51,29 @@ pub async fn recover_runtime_relay_arrivals(
     dedup: std::sync::Arc<std::sync::Mutex<octopus_ledger_index::ArrivalDedupIndex>>,
     movements: &[Movement],
 ) -> Result<Vec<InterfaceArrivalRecord>, ArrivalError> {
-    let seeds: Vec<_> = movements.iter().filter(|movement| {
-        movement.kind == MovementKind::InterfaceOutbound
-            && matches!(&movement.to, Endpoint::Interface(interface) if runtime.is_runtime_relay_interface(interface))
-    }).cloned().collect();
-    let Some(first) = seeds.first() else {
+    recover_runtime_relay_sources(runtime, log, blobs, dedup, movements.iter().map(Ok)).await
+}
+
+pub async fn recover_runtime_relay_sources<M: std::borrow::Borrow<Movement>>(
+    runtime: &octopus_runtime::Runtime,
+    log: &mut (dyn MovementLog + Send),
+    blobs: &mut dyn BlobStore,
+    dedup: std::sync::Arc<std::sync::Mutex<octopus_ledger_index::ArrivalDedupIndex>>,
+    sources: impl IntoIterator<Item = Result<M, ArrivalError>>,
+) -> Result<Vec<InterfaceArrivalRecord>, ArrivalError> {
+    let mut seeds = sources.into_iter().filter(|item| item.as_ref().map_or(true, |item| {
+        let row = item.borrow();
+        row.kind == MovementKind::InterfaceOutbound
+            && matches!(&row.to, Endpoint::Interface(id) if runtime.is_runtime_relay_interface(id))
+    }));
+    let Some(first) = seeds.next().transpose()? else {
         return Ok(Vec::new());
     };
-    let Endpoint::Interface(interface) = &first.to;
-    InterfaceArtifactArrivalFromInterface::new(
-        runtime,
-        log,
-        blobs,
-        dedup,
-        first.trace.clone(),
-        interface.clone(),
-    )
-    .drive_relay_chain(seeds)
-    .await
+    let row = first.borrow();
+    let Endpoint::Interface(interface) = &row.to;
+    InterfaceArtifactArrivalFromInterface::new(runtime, log, blobs, dedup, row.trace.clone(), interface.clone())
+        .drive_relay_chain(std::iter::once(Ok(first)).chain(seeds))
+        .await
 }
 
 fn pin_run_record_snapshot(
@@ -437,12 +442,12 @@ fn record_runtime_admitted_mark_outcomes(
 }
 
 #[derive(Clone)]
-struct DurableArrivalForRecovery {
-    movement: Movement,
-    metadata: octopus_interfaces::InvocationMetadata,
-    artifact_label: String,
-    artifact: ArtifactRef,
-    from_interface: InterfaceId,
+struct DurableArrivalForRecovery<'a> {
+    movement: &'a Movement,
+    metadata: &'a octopus_interfaces::InvocationMetadata,
+    artifact_label: &'a str,
+    artifact: &'a ArtifactRef,
+    from_interface: &'a InterfaceId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -453,10 +458,10 @@ struct DurableCheckpointRecoveryKey {
     route_artifact: Option<octopus_descriptors::ArtifactId>,
 }
 
-struct DurableCheckpointRecoveryGroup {
-    required_labels: Vec<String>,
-    outbound_bindings: Vec<octopus_runtime::AuthoredInterfaceBinding>,
-    arrivals: BTreeMap<String, DurableArrivalForRecovery>,
+struct DurableCheckpointRecoveryGroup<'a> {
+    required_labels: &'a [String],
+    outbound_bindings: &'a [octopus_runtime::AuthoredInterfaceBinding],
+    arrivals: BTreeMap<&'a str, DurableArrivalForRecovery<'a>>,
     complete: bool,
 }
 
@@ -646,7 +651,7 @@ pub fn recover_durable_checkpoint_outbound_tail(
         let outbound_bindings = metadata
             .checkpoint_binding_policy
             .as_ref()
-            .map(|policy| policy.outbound.clone())
+            .map(|policy| policy.outbound.as_slice())
             .ok_or_else(|| {
                 ArrivalError::Malformed(format!(
                     "durable run '{}' checkpoint '{}' has no checkpoint binding policy snapshot",
@@ -674,8 +679,8 @@ pub fn recover_durable_checkpoint_outbound_tail(
         let group = groups
             .entry(key)
             .or_insert_with(|| DurableCheckpointRecoveryGroup {
-                required_labels: admission.required_artifact_labels.clone(),
-                outbound_bindings: outbound_bindings.clone(),
+                required_labels: &admission.required_artifact_labels,
+                outbound_bindings,
                 arrivals: BTreeMap::new(),
                 complete: false,
             });
@@ -689,17 +694,17 @@ pub fn recover_durable_checkpoint_outbound_tail(
             )));
         }
         let recovered_arrival = DurableArrivalForRecovery {
-            movement: movement.clone(),
-            metadata: metadata.clone(),
-            artifact_label: admission.artifact_label.clone(),
-            artifact: artifact.clone(),
-            from_interface: from_interface.clone(),
+            movement,
+            metadata,
+            artifact_label: &admission.artifact_label,
+            artifact,
+            from_interface,
         };
         let prior = group
             .arrivals
-            .insert(admission.artifact_label.clone(), recovered_arrival);
+            .insert(&admission.artifact_label, recovered_arrival);
         if let Some(prior) = prior {
-            if prior.artifact != *artifact {
+            if prior.artifact != artifact {
                 return Err(ArrivalError::Malformed(format!(
                     "durable run '{}' checkpoint '{}' repeats admitted artifact label '{}' with different evidence",
                     run.as_str(),
@@ -729,8 +734,8 @@ pub fn recover_durable_checkpoint_outbound_tail(
             group.arrivals.values().collect()
         } else {
             let mut ordered = Vec::with_capacity(group.required_labels.len());
-            for label in &group.required_labels {
-                ordered.push(group.arrivals.get(label).ok_or_else(|| {
+            for label in group.required_labels {
+                ordered.push(group.arrivals.get(label.as_str()).ok_or_else(|| {
                     ArrivalError::Malformed(format!(
                         "durable run '{}' checkpoint '{}' epoch {} is complete without mark-backed artifact label '{}'",
                         key.run.as_str(),
@@ -756,7 +761,7 @@ pub fn recover_durable_checkpoint_outbound_tail(
         if !group.required_labels.is_empty() {
             for arrival in &ordered {
                 let mark_floor = mark_proofs
-                    .proof_lamport(&arrival.movement)
+                    .proof_lamport(arrival.movement)
                     .ok_or_else(|| {
                         ArrivalError::Malformed(format!(
                             "durable run '{}' checkpoint '{}' epoch {} lost its exact mark proof",
@@ -770,7 +775,7 @@ pub fn recover_durable_checkpoint_outbound_tail(
         }
         let mut seen = BTreeSet::new();
         for arrival in ordered {
-            for outbound in &group.outbound_bindings {
+            for outbound in group.outbound_bindings {
                 if !seen.insert((arrival.artifact.id.clone(), outbound.interface.clone())) {
                     continue;
                 }
@@ -789,13 +794,13 @@ pub fn recover_durable_checkpoint_outbound_tail(
                     .grant
                     .interfaces
                     .contains(&outbound.interface.as_str().to_string())
-                    && outbound.admits(&arrival.artifact_label)
+                    && outbound.admits(arrival.artifact_label)
                 {
                     let movement_key = durable_tail_movement_lookup_key(
                         DurableTailMovementKind::Outbound,
                         &arrival.movement.trace,
-                        &arrival.artifact,
-                        &arrival.from_interface,
+                        arrival.artifact,
+                        arrival.from_interface,
                         &outbound.interface,
                     );
                     if let Some(output_metadata) =
@@ -821,8 +826,8 @@ pub fn recover_durable_checkpoint_outbound_tail(
                     let movement_key = durable_tail_movement_lookup_key(
                         DurableTailMovementKind::Refusal,
                         &arrival.movement.trace,
-                        &arrival.artifact,
-                        &arrival.from_interface,
+                        arrival.artifact,
+                        arrival.from_interface,
                         &outbound.interface,
                     );
                     if let Some(refusal) =
@@ -1361,13 +1366,15 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
         Ok((records, first_refusal))
     }
 
-    async fn drive_relay_chain(
+    async fn drive_relay_chain<M: std::borrow::Borrow<Movement>>(
         &mut self,
-        seeds: Vec<Movement>,
+        seeds: impl IntoIterator<Item = Result<M, ArrivalError>>,
     ) -> Result<Vec<InterfaceArrivalRecord>, ArrivalError> {
         let mut edges = Vec::new();
-        for source in seeds {
-            match self.relay_edges(&source) {
+        for seed in seeds {
+            let seed = seed?;
+            let source = seed.borrow();
+            match self.relay_edges(source) {
                 Ok(next) => edges.extend(next),
                 Err(error) => {
                     self.record_delivery_refusal(
@@ -1610,7 +1617,7 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
                     Some(pinned.artifact.clone()),
                 ));
             }
-            let delivered = self.drive_relay_chain(vec![source]).await?;
+            let delivered = self.drive_relay_chain([Ok(source)]).await?;
             return Ok(SystemInterfaceEmissionOutcome {
                 outbound_movement: None,
                 prior_admitted_seq: Some(seq),
@@ -1669,7 +1676,7 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
             causal_floor: Some(source_lamport),
         });
         let delivered = self
-            .drive_relay_chain(vec![outbound_movement.clone()])
+            .drive_relay_chain([Ok(&outbound_movement)])
             .await?;
         Ok(SystemInterfaceEmissionOutcome {
             outbound_movement: Some(outbound_movement),

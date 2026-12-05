@@ -26,7 +26,7 @@ pub(crate) fn revised_message_history(
             .map_err(|error| InterfaceDriverError::Protocol(error.to_string()))?;
         payload.get("replaces_message").is_some().then(|| SessionContextArtifact {
             label: label.into(), source_artifact: source.clone(), source_movement_seq: None,
-            payload,
+            payload: payload.into(),
         })
     } else { None };
     for entry in session.iter().filter(|entry| incoming.is_none() || &entry.source_artifact != source).chain(incoming.iter()) {
@@ -62,7 +62,7 @@ mod tests {
     fn message_revision_replays_only_the_selected_prefix_and_preserves_evidence() {
         let entry = |name: &str, label: &str, text: &str| SessionContextArtifact {
             source_artifact: ArtifactRef { id: ArtifactId::new(name), content: ContentHash::of_bytes(name.as_bytes()) },
-            label: label.into(), payload: serde_json::json!({"text":text,"attachments":[]}), source_movement_seq: None,
+            label: label.into(), payload: serde_json::json!({"text":text,"attachments":[]}).into(), source_movement_seq: None,
         };
         let prior = entry("prior", INTERFACE_ARTIFACT_OUTPUT_LABEL, "Earlier answer");
         let old = entry("old", OPERATOR_MESSAGE_LABEL, "Original");
@@ -77,7 +77,7 @@ mod tests {
         let mut retained = session.clone(); retained.push(edit.clone());
         let mut receipt = entry("receipt", INTERFACE_CONTEXT_UPDATED_LABEL, "");
         receipt.payload = serde_json::json!({"phase":"message_revised", "source_artifact":edit.source_artifact,
-            "replaces_message":old.source_artifact});
+            "replaces_message":old.source_artifact}).into();
         retained.push(receipt);
         let next = entry("next", OPERATOR_MESSAGE_LABEL, "Follow up");
         let replay = revised_message_history(&retained, &next.source_artifact, OPERATOR_MESSAGE_LABEL, &serde_json::to_vec(&next.payload).unwrap()).unwrap();

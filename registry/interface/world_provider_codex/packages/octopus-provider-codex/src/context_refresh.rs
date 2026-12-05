@@ -7,16 +7,77 @@ pub(crate) struct ContextRefresh {
     source_shape: String,
     source_static: String,
     source_generation: u64,
-    pending: CodexPendingContinuity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<CodexPendingContinuity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settled_effect: Option<SettledRefreshEffect>,
     result_artifact: ArtifactRef,
     result_movement: u64,
-    completed_output: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completed_output: Option<serde_json::Value>,
     target_shape: String,
     target_static: String,
     terminal: Option<RetiredTurnProof>,
     retired: bool,
     replacement_thread: Option<String>,
     started_turn: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct SettledRefreshEffect {
+    pending_hash: String,
+    output_hash: String,
+    completed_call_id: String,
+    source_turn: String,
+}
+
+fn refresh_call_id(pending: &CodexPendingContinuity) -> Result<String, InterfaceDriverError> {
+    match pending {
+        CodexPendingContinuity::DynamicTool { call_id, .. } |
+        CodexPendingContinuity::InterfaceOperation { call_id, .. } =>
+            Ok(native_pending_operation(pending)?.map(|operation| operation.call_id).unwrap_or_else(|| call_id.clone())),
+        _ => Err(InterfaceDriverError::FailedClosed("context refresh requires an external result".into())),
+    }
+}
+
+fn validate_refresh_effect(pending: &CodexPendingContinuity, output: &serde_json::Value) -> Result<String, InterfaceDriverError> {
+    validate_pending_continuity_coordinates(Some(pending), "context refresh source")?;
+    if !interrupted_pending_has_external_result(pending) {
+        return Err(InterfaceDriverError::FailedClosed(
+            "provider context refresh requires one completed external effect".into(),
+        ));
+    }
+    let call_id = refresh_call_id(pending)?;
+    if output
+        .get("call_id")
+        .and_then(serde_json::Value::as_str)
+        != Some(call_id.as_str())
+        || output
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            != Some("function_call_output")
+    {
+        return Err(InterfaceDriverError::FailedClosed(
+            "context refresh output is detached from its exact completed call".into(),
+        ));
+    }
+    serde_json::from_value::<octopus_protocol::models::ResponseItem>(
+        output.clone(),
+    )
+    .map_err(|error| {
+        InterfaceDriverError::FailedClosed(format!(
+            "context refresh output is malformed: {error}"
+        ))
+    })?;
+    Ok(call_id)
+}
+
+pub(super) fn effect_hash(value: &impl serde::Serialize) -> Result<String, InterfaceDriverError> {
+    let mut digest = blake3::Hasher::new();
+    serde_json::to_writer(&mut digest, value)
+        .map_err(|error| InterfaceDriverError::Protocol(error.to_string()))?;
+    Ok(blake3::Hasher::finalize(&digest).to_hex().to_string())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -77,15 +138,6 @@ impl ContextRefresh {
                 "provider context refresh has invalid source or target coordinates".into(),
             ));
         }
-        validate_pending_continuity_coordinates(Some(&self.pending), "context refresh source")?;
-        if !interrupted_pending_has_external_result(&self.pending) {
-            return Err(InterfaceDriverError::FailedClosed(
-                "provider context refresh requires one completed external effect".into(),
-            ));
-        }
-        if let Some(terminal) = &self.terminal {
-            terminal.validate(&self.source_thread, pending_turn_id(&self.pending))?;
-        }
         if (self.retired && self.terminal.is_none())
             || (self.replacement_thread.is_some() && !self.retired)
             || self.started_turn.as_ref().is_some_and(|turn| {
@@ -96,38 +148,19 @@ impl ContextRefresh {
                 "provider context refresh has an unproven transition phase".into(),
             ));
         }
-        let call_id = match &self.pending {
-            CodexPendingContinuity::DynamicTool { call_id, .. }
-            | CodexPendingContinuity::InterfaceOperation { call_id, .. } => {
-                native_pending_operation(&self.pending)?
-                    .map(|operation| operation.call_id)
-                    .unwrap_or_else(|| call_id.clone())
+        match (&self.pending, &self.completed_output, &self.settled_effect) {
+            (Some(pending), Some(output), None) => {
+                validate_refresh_effect(pending, output)?;
             }
-            _ => unreachable!("external pending checked above"),
-        };
-        if self
-            .completed_output
-            .get("call_id")
-            .and_then(serde_json::Value::as_str)
-            != Some(call_id.as_str())
-            || self
-                .completed_output
-                .get("type")
-                .and_then(serde_json::Value::as_str)
-                != Some("function_call_output")
-        {
-            return Err(InterfaceDriverError::FailedClosed(
-                "context refresh output is detached from its exact completed call".into(),
-            ));
+            (None, None, Some(seal)) if self.settled_replacement()
+                && is_sha256_hex(&seal.pending_hash) && is_sha256_hex(&seal.output_hash)
+                && !seal.completed_call_id.trim().is_empty() && seal.completed_call_id.trim() == seal.completed_call_id
+                && !seal.source_turn.trim().is_empty() && seal.source_turn.trim() == seal.source_turn => {}
+            _ => return Err(InterfaceDriverError::FailedClosed("context refresh lost its exact effect or sealed it before successor start".into())),
         }
-        serde_json::from_value::<octopus_protocol::models::ResponseItem>(
-            self.completed_output.clone(),
-        )
-        .map_err(|error| {
-            InterfaceDriverError::FailedClosed(format!(
-                "context refresh output is malformed: {error}"
-            ))
-        })?;
+        if let Some(terminal) = &self.terminal {
+            terminal.validate(&self.source_thread, self.source_turn()?)?;
+        }
         match &self.replacement_thread {
             None if state.thread_id == self.source_thread
                 && state.thread_shape_fingerprint == self.source_shape
@@ -160,8 +193,35 @@ impl ContextRefresh {
             && self.source_shape == source.thread_shape_fingerprint
             && self.source_static == source.static_context_fingerprint
             && self.source_generation >= source.context_generation
-            && source.pending.as_ref() == Some(&self.pending)
+            && source.pending.as_ref().is_some_and(|pending| match &self.settled_effect {
+                None => self.pending.as_ref() == Some(pending),
+                Some(seal) => pending_turn_id(pending) == seal.source_turn
+                    && refresh_call_id(pending).is_ok_and(|id| id == seal.completed_call_id)
+                    && effect_hash(pending).is_ok_and(|hash| hash == seal.pending_hash),
+            })
             && self.validate(target).is_ok()
+    }
+
+    fn source_turn(&self) -> Result<&str, InterfaceDriverError> {
+        self.pending.as_ref().map(pending_turn_id)
+            .or_else(|| self.settled_effect.as_ref().map(|seal| seal.source_turn.as_str()))
+            .ok_or_else(|| InterfaceDriverError::FailedClosed("context refresh lost its source turn".into()))
+    }
+
+    pub(super) fn seal_started_effect(&mut self) -> Result<(), InterfaceDriverError> {
+        if self.settled_replacement() && self.settled_effect.is_none() {
+            let pending = self.pending.as_ref().ok_or_else(|| InterfaceDriverError::FailedClosed("started refresh lost its source request".into()))?;
+            let output = self.completed_output.as_ref().ok_or_else(|| InterfaceDriverError::FailedClosed("started refresh lost its completed result".into()))?;
+            self.settled_effect = Some(SettledRefreshEffect {
+                pending_hash: effect_hash(pending)?,
+                output_hash: effect_hash(output)?,
+                completed_call_id: validate_refresh_effect(pending, output)?,
+                source_turn: pending_turn_id(pending).into(),
+            });
+            self.pending = None;
+            self.completed_output = None;
+        }
+        Ok(())
     }
 
     pub(super) fn settled_replacement(&self) -> bool {
@@ -936,7 +996,7 @@ impl CodexAppServerInterfaceDriver {
         refresh.validate(&state)?;
         let frame = serde_json::to_value(request)
             .map_err(|error| InterfaceDriverError::Protocol(error.to_string()))?;
-        if !native_frame_matches_turn(&frame, &refresh.source_thread, pending_turn_id(&refresh.pending)) {
+        if !native_frame_matches_turn(&frame, &refresh.source_thread, refresh.source_turn()?) {
             return Ok(false);
         }
         let request_id = serde_json::from_value(frame["id"].clone())
@@ -1052,8 +1112,11 @@ impl CodexAppServerInterfaceDriver {
         {
             return Err(InterfaceDriverError::FailedClosed("changed provider tools/instructions require a declared session snapshot and a provider context-reseed policy".into()));
         }
+        if retained.is_some_and(ContextRefresh::settled_replacement) {
+            return Err(InterfaceDriverError::FailedClosed("provider context refresh already started its successor; the completed effect is not replayed".into()));
+        }
         let original = retained
-            .map(|refresh| &refresh.pending)
+            .and_then(|refresh| refresh.pending.as_ref())
             .or(source.pending.as_ref())
             .ok_or_else(|| {
                 InterfaceDriverError::FailedClosed(
@@ -1096,7 +1159,7 @@ impl CodexAppServerInterfaceDriver {
         let handle = self.client.lock().await.request_handle();
         let mut refresh = if let Some(refresh) = retained {
             refresh.validate(source)?;
-            if refresh.completed_output != completed_output
+            if refresh.completed_output.as_ref() != Some(&completed_output)
                 || refresh.target_shape != fingerprint
                 || refresh.target_static != current.static_fingerprint
             {
@@ -1129,10 +1192,11 @@ impl CodexAppServerInterfaceDriver {
                 source_shape: source.thread_shape_fingerprint.clone(),
                 source_static: source.static_context_fingerprint.clone(),
                 source_generation: source.context_generation,
-                pending: original.clone(),
+                pending: Some(original.clone()),
+                settled_effect: None,
                 result_artifact: context.source_artifact.clone(),
                 result_movement: context.sink.source_movement_seq,
-                completed_output,
+                completed_output: Some(completed_output),
                 target_shape: fingerprint.clone(),
                 target_static: current.static_fingerprint.into(),
                 terminal: None,
@@ -1157,7 +1221,7 @@ impl CodexAppServerInterfaceDriver {
                 output: Arc::downgrade(context.sink.emit),
                 durable_handoff: context.handoff_barrier.clone(),
                 thread_id: refresh.source_thread.clone(),
-                turn_id: pending_turn_id(&refresh.pending).into(),
+                turn_id: refresh.source_turn()?.into(),
             });
         if !refresh.retired {
             if let Some((state, emissions)) = context.sink.recover_context_retirement(&refresh)? {
@@ -1170,7 +1234,8 @@ impl CodexAppServerInterfaceDriver {
             }
         }
         if !refresh.retired {
-            let turn_id = pending_turn_id(&refresh.pending);
+            let source_turn = refresh.source_turn()?.to_owned();
+            let turn_id = source_turn.as_str();
             let mut events = Vec::new();
             let mut terminal = read_exact_terminal_turn(
                 &handle,
@@ -1388,7 +1453,7 @@ impl CodexAppServerInterfaceDriver {
         );
         additional.insert("completed_effect".into(), AdditionalContextEntry { kind: AdditionalContextKind::Untrusted, value: serde_json::to_string(&serde_json::json!({
             "source_artifact": refresh.result_artifact, "source_movement_seq": refresh.result_movement,
-            "source_thread": refresh.source_thread, "source_turn": pending_turn_id(&refresh.pending),
+            "source_thread": refresh.source_thread, "source_turn": refresh.source_turn()?,
             "result": refresh.completed_output,
         })).map_err(|error| InterfaceDriverError::Protocol(error.to_string()))? });
         self.inject_native_context(context.sink, context.scope, &thread_id, additional,
@@ -1424,13 +1489,13 @@ impl CodexAppServerInterfaceDriver {
         let mut started = context.sink.continuity_snapshot().ok_or_else(|| {
             InterfaceDriverError::FailedClosed("started refresh lost continuity".into())
         })?;
-        started
-            .context_refresh
+        let refresh = started.context_refresh
             .as_mut()
             .ok_or_else(|| {
                 InterfaceDriverError::FailedClosed("started refresh lost transition".into())
-            })?
-            .started_turn = Some(turn_id.clone());
+            })?;
+        refresh.started_turn = Some(turn_id.clone());
+        refresh.seal_started_effect()?;
         context.sink.set_continuity(started);
         context.control.publish(CodexTurnControlTarget::Draining {
             handle,
@@ -1480,7 +1545,7 @@ impl TurnSink<'_> {
             provider_interface: self.provider_interface.as_str().into(),
             run: self.run.into(),
             thread_id: expected.source_thread.clone(),
-            turn_id: pending_turn_id(&expected.pending).into(),
+            turn_id: expected.source_turn()?.into(),
         };
         let Some((stream, payload_hash)) = crate::live_stream::recover_sealed_terminal_stream(
             self.live_stream_root,
@@ -1722,5 +1787,38 @@ impl CodexAppServerInterfaceDriver {
             obligations_grant_block,
             checkpoint_bindings_block,
         })
+    }
+}
+
+#[cfg(test)]
+mod effect_witness_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_started_successor_can_carry_a_fixed_size_effect_witness() {
+        let checked = |bytes: usize| {
+            let raw = serde_json::json!({
+                "source_thread":"original", "source_shape":"a".repeat(64), "source_static":"b".repeat(64),
+                "source_generation":2, "pending":{"kind":"dynamic_tool","tool":"test.write","call_id":"c","turn_id":"t"},
+                "result_artifact":ArtifactRef{id:"result".into(), content:octopus_ledger::ContentHash::of_bytes(b"result")},
+                "result_movement":9, "completed_output":{"type":"function_call_output","call_id":"c","output":"x".repeat(bytes)},
+                "target_shape":"c".repeat(64),"target_static":"d".repeat(64),
+                "terminal":{"thread_id":"original","turn_id":"t","status":"completed"},
+                "retired":true,"replacement_thread":"next","started_turn":null
+            });
+            let mut r: ContextRefresh = serde_json::from_value(raw).unwrap();
+            r.seal_started_effect().unwrap();
+            assert!(r.settled_effect.is_none() && r.completed_output.is_some());
+            r.started_turn = Some("new-turn".into());
+            r.seal_started_effect().unwrap();
+            assert!(r.pending.is_none() && r.completed_output.is_none());
+            let wire = serde_json::to_value(r).unwrap();
+            let proof = wire["settled_effect"]["output_hash"].as_str().unwrap().to_string();
+            (serde_json::to_vec(&wire).unwrap().len(), proof)
+        };
+        let (small, small_proof) = checked(8);
+        let (large, large_proof) = checked(1_048_576);
+        assert_eq!(small, large);
+        assert_ne!(small_proof, large_proof);
     }
 }

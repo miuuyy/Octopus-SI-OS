@@ -35,6 +35,13 @@ pub trait CheckedRunEvidenceReader {
         Ok(())
     }
     fn movement(&mut self, seq: u64) -> Result<Option<Movement>, String>;
+    /// A chain fold still needs every row. Full authority is consumed only on
+    /// declared writer edges or on an observation carrying selected reads.
+    fn movement_for_chain(
+        &mut self, seq: u64, _writers: &[CheckedRunWriter], _selected_read_run: Option<&RunId>,
+    ) -> Result<Option<Movement>, String> {
+        self.movement(seq)
+    }
     fn artifact(&mut self, reference: &ArtifactRef) -> Result<(InterfaceArtifactManifest, Vec<u8>), String>;
     fn snapshot(&mut self, hash: &ContentHash) -> Result<Vec<u8>, String>;
     fn concurrent_writer_start(&mut self, path: &Path, record: &RunRecord, before: &[u8], after_seq: u64, writers: &[CheckedRunWriter]) -> Result<u64, String> {
@@ -74,6 +81,7 @@ pub struct FileCheckedRunReader<'a> {
     pub(crate) reader: std::io::BufReader<std::fs::File>,
     pub(crate) next_seq: u64,
     pub(crate) snapshot_bytes: u64,
+    pub(crate) last_row_hash: Option<ContentHash>,
     pub(crate) provider_context: Option<InterfaceLiftContext>,
 }
 
@@ -86,7 +94,7 @@ impl<'a> FileCheckedRunReader<'a> {
         let rows = ledger_rows::LedgerRows::shared(evidence.movements_path);
         let file = std::fs::File::open(&evidence.movements_path).map_err(|e| e.to_string())?;
         let ledger = ledger_rows::LedgerFile::of(&file)?;
-        let mut reader = Self { evidence, rows, ledger, reader: std::io::BufReader::new(file), next_seq: 0, snapshot_bytes: 0, provider_context: None };
+        let mut reader = Self { evidence, rows, ledger, reader: std::io::BufReader::new(file), next_seq: 0, snapshot_bytes: 0, last_row_hash: None, provider_context: None };
         if let Some(after_seq) = after_seq {
             if !reader.resume_indexed(after_seq)? && !reader.resume_spotlight(after_seq)? {
                 reader.project_through(after_seq)?;
@@ -126,10 +134,12 @@ impl<'a> FileCheckedRunReader<'a> {
         Ok(())
     }
 
-    fn note(&self, seq: u64, start: u64, row: &[u8], movement: &Movement) -> Result<(), String> {
+    fn note(&mut self, seq: u64, start: u64, row: &[u8], movement: &Movement) -> Result<(), String> {
+        let digest = ContentHash::of_bytes(row);
+        self.last_row_hash = Some(digest);
         self.rows.note(self.ledger, seq, ledger_rows::LedgerRow {
             start, end: start.checked_add(row.len() as u64).ok_or("checked authoring offset overflow")?,
-            digest: ContentHash::of_bytes(row), outbound: ledger_rows::OutboundRow::of(movement),
+            digest, outbound: ledger_rows::OutboundRow::of(movement),
         })
     }
 
@@ -281,6 +291,17 @@ impl CheckedRunEvidenceReader for FileCheckedRunReader<'_> {
     fn movement(&mut self, seq: u64) -> Result<Option<Movement>, String> {
         self.movement_with_grant_if(seq, |_| true)
     }
+    fn movement_for_chain(
+        &mut self, seq: u64, writers: &[CheckedRunWriter], selected_read_run: Option<&RunId>,
+    ) -> Result<Option<Movement>, String> {
+        self.movement_with_grant_if(seq, |m| {
+            if m.kind != MovementKind::InterfaceOutbound { return false; }
+            let (Endpoint::Interface(from), Endpoint::Interface(to)) = (&m.from, &m.to);
+            writers.iter().any(|w| (from == &w.source && to == &w.door)
+                || (from == &w.door && to == &w.owner))
+                || selected_read_run.is_some_and(|run| m.runtime().is_some_and(|rt| &rt.run == run))
+        })
+    }
     fn artifact(&mut self, reference: &ArtifactRef) -> Result<(InterfaceArtifactManifest, Vec<u8>), String> {
         read_pinned_artifact_with_bounds(self.evidence.blobs_dir, self.evidence.max_manifest_bytes,
             self.evidence.max_payload_bytes, reference)
@@ -374,10 +395,12 @@ pub(crate) fn checked_run_file_chain_with_reader(
     let mut uncertain = Vec::new();
     let mut observations = Vec::new();
     let mut foreign_candidates = Vec::new();
+    let selected_read_run =
+        (before_seq.is_some() && selected_install.is_none() && !selected_reads.is_empty()).then_some(&original.id);
     let mut sequence = first_seq;
     loop {
         if before_seq.is_some_and(|end| sequence >= end) { break; }
-        let Some(movement) = reader.movement(sequence)? else {
+        let Some(movement) = reader.movement_for_chain(sequence, writers, selected_read_run)? else {
             if before_seq.is_some() { return Err("checked historical interval has no complete durable prefix".into()); }
             break;
         };
@@ -914,7 +937,7 @@ pub(crate) fn concurrent_writer_evidence_start(
         if !index.progress().is_ok_and(|progress| progress.watermark >= upper) { return None; }
         let mut sequences = BTreeSet::new();
         for writer in writers {
-            for row in index.movement_rows_for_runtime_interface(writer.door.as_str(), 0, upper).ok()?? {
+            for row in index.outbound_rows_on_edge(writer.source.as_str(), writer.door.as_str(), 0, upper).ok()?  {
                 sequences.insert(row.seq);
             }
         }
@@ -923,7 +946,12 @@ pub(crate) fn concurrent_writer_evidence_start(
     if let Some(sequences) = indexed {
         for seq in sequences {
             let row = reader.admitted_movement(seq)?.ok_or("checked writer evidence interval is incomplete")?;
-            if detached_writer_starts_at(&mut reader, ledger_rows::OutboundRow::of(&row).as_ref(), path, before, &before_hash, writers)? {
+            let call = ledger_rows::OutboundRow::of(&row);
+            if let Some((writer, reference)) = call.as_ref().and_then(|call|
+                writers.iter().find(|writer| call.writes_through(writer)).zip(call.artifact.as_ref())) {
+                if ledger_rows::writer_call_excluded(evidence, reference, writer, &before_hash)? { continue; }
+            }
+            if detached_writer_starts_at(&mut reader, call.as_ref(), path, before, &before_hash, writers)? {
                 return seq.checked_sub(1).ok_or("observed writer call has no earlier evidence boundary".into());
             }
         }

@@ -58,7 +58,7 @@ impl InterfaceArtifactArrivalFromInterface<'_> {
         for (coordinate, state) in self.retained_edges(scope.seq.0)? {
             let pending = match state {
                 RetainedArrivalState::Finished(_) => continue,
-                RetainedArrivalState::Pending(movement) => Some(movement),
+                RetainedArrivalState::Pending(movement) => Some(std::sync::Arc::unwrap_or_clone(movement)),
                 RetainedArrivalState::Unseen => None,
             };
             let hash = coordinate.run_record_hash.as_deref().and_then(ContentHash::from_hex)

@@ -1155,6 +1155,14 @@ async function verifyOperatorChatStatusProjection(temporary) {
     octopusHome: () => octopusHomeRoot,
     projectEePolicies: async () => policyProjection,
   });
+  const reviewBundle = path.join(temporary, "status-bundle");
+  const resources = path.join(reviewBundle, "Contents", "Resources", "app");
+  await fs.mkdir(resources, { recursive: true });
+  await fs.symlink(path.resolve(__dirname, "../electron"), path.join(resources, "electron"));
+  const readMaintenanceStatus = async () => {
+    const turns = await require("./safe-self-update.cjs").readTurnsInFlight(reviewBundle, octopusHomeRoot);
+    return turns.find((turn) => turn.run_id === workspace.homeRunId);
+  };
   const readStatuses = () => store.read({
     contract_version: 1,
     method: "projection.operator.chats.status",
@@ -1184,6 +1192,7 @@ async function verifyOperatorChatStatusProjection(temporary) {
     await fs.appendFile(ledgerPath, workingMovements.map((movement) => `${JSON.stringify(movement)}\n`).join(""));
     if (ledgerIndexAvailable) await indexFixtureMovements(ledgerRoot, workingMovements);
     const working = await readStatuses();
+    assert.equal((await readMaintenanceStatus()).turn_state, working.chats[0].turn_state);
     assert.deepEqual(working.chats.map((chat) => ({
       run_id: chat.run_id,
       turn_open: chat.turn_open,
@@ -1199,6 +1208,7 @@ async function verifyOperatorChatStatusProjection(temporary) {
     await materializeFixtureMovement(octopusHomeRoot, firstReply);
     await fs.appendFile(ledgerPath, `${JSON.stringify(firstReply)}\n`);
     const idle = await readStatuses();
+    assert.equal((await readMaintenanceStatus()).turn_open, idle.chats[0].turn_open);
     assert.equal(idle.chats[0].turn_open, false);
     assert.equal(idle.chats[0].turn_state, "idle");
     assert.equal(idle.chats[0].last_movement_seq, 2);
@@ -1450,6 +1460,12 @@ async function verifyTaskArchive(temporary) {
     await assert.rejects(mutate(true, { home: `${home}-other` }), /does not match the current Home/);
     await assert.rejects(mutate(true, { expectedDigest: "0".repeat(64) }), /changed before/);
     const commitsBefore = operations;
+    const unsettled = structuredClone(original);
+    unsettled.interface_state[plan.modelInterfaceId].run_authoring_binding = { checkpoints: [{ role: "result_input" }] };
+    await writeRun(unsettled);
+    await assert.rejects(mutate(true), /unreconciled provider result inputs/);
+    assert.deepEqual(JSON.parse(await fs.readFile(runFile)), unsettled);
+    assert.equal(operations, commitsBefore);
     for (const [change, error] of [
       [(run) => { run.interface_state.system_service_foreign = {}; }, /outside its exact client topology/],
       [(run) => { run.interface_state[intakeId].input_intake.run = "foreign_run"; }, /exact run\/provider declaration/],

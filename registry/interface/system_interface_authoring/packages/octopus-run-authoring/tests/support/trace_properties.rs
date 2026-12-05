@@ -228,7 +228,7 @@ fn a_snapshot_keeps_what_it_does_not_capture_and_refuses_only_a_second_head() {
     let some = || prop::sample::subsequence(universe.clone(), 0..=universe.len());
     check(256, (some().prop_shuffle(), some(), some()), |(bound, statics, captured)| {
         let captured = ResolvedSessionContext { provider_interface: "provider".into(), artifacts: captured.into_iter().map(|artifact| SessionContextArtifact {
-            label: declared[&artifact.id].clone(), payload: serde_json::json!({}), source_artifact: artifact, source_movement_seq: None,
+            label: declared[&artifact.id].clone(), payload: serde_json::json!({}).into(), source_artifact: artifact, source_movement_seq: None,
         }).collect() };
         let outside = bound.iter().filter(|artifact| !statics.contains(artifact)
             && !captured.artifacts.iter().any(|held| &held.source_artifact == *artifact)).map(|artifact| artifact.id.clone()).collect::<Vec<_>>();
@@ -275,7 +275,7 @@ fn a_session_prefix_fingerprint_ignores_key_order_and_ledger_coordinates_and_not
             if altered == Some(index) { payload.insert("altered".into(), serde_json::json!(true)); }
             let label = ["tool.call", "tool.result", "operator.message"][*label];
             SessionContextArtifact { label: label.into(), source_artifact: addressed(label, &serde_json::to_vec(&payload).unwrap()),
-                payload: payload.into(), source_movement_seq: if ground { Some(seq.unwrap_or(index as u64) + 1) } else { *seq } }
+                payload: serde_json::Value::Object(payload).into(), source_movement_seq: if ground { Some(seq.unwrap_or(index as u64) + 1) } else { *seq } }
         }).collect::<Vec<_>>();
         let recorded = session(false, false, None);
         let prefix = session_snapshot_prefix_fingerprint(&recorded).unwrap();

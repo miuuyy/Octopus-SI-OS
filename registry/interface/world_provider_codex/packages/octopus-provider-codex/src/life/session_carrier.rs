@@ -240,6 +240,15 @@ pub(crate) fn validate_artifact_admission(
     source_movement_seq: u64,
     admission: &DurableArtifactAdmission,
 ) -> Result<(), String> {
+    read_artifact_admission(ctx, run, source_movement_seq, admission).map(|_| ())
+}
+
+pub(crate) fn read_artifact_admission(
+    ctx: &InterfaceLiftContext,
+    run: &RunId,
+    source_movement_seq: u64,
+    admission: &DurableArtifactAdmission,
+) -> Result<octopus_ledger::Movement, String> {
     if admission.movement_seq <= source_movement_seq {
         return Err(format!(
             "artifact '{}' admission movement {} does not follow causal source {}",
@@ -248,6 +257,17 @@ pub(crate) fn validate_artifact_admission(
     }
     let (mut file, snapshot_len, max_row_bytes) = open_arbitration_snapshot(ctx)?;
     let decoder = DurableMovementDecoder::for_log(&ctx.movements_path);
+    if let Some((source, output)) = indexed_movement_row_hint(ctx, source_movement_seq, snapshot_len)
+        .zip(indexed_movement_row_hint(ctx, admission.movement_seq, snapshot_len))
+        && source.end_offset <= output.start_offset
+        && read_indexed_movement_candidate(ctx, &mut file, snapshot_len, max_row_bytes, &decoder, source)
+            .is_ok_and(|row| movement_is_provider_source(ctx, run, &row))
+        && let Ok(row) = read_indexed_movement_candidate(ctx, &mut file, snapshot_len, max_row_bytes, &decoder, output)
+        && movement_is_artifact_admission(ctx, run, &admission.artifact, &row)
+    {
+        ensure_arbitration_snapshot_length(ctx, &file, snapshot_len)?;
+        return Ok(row);
+    }
     let (start_offset, expected_seq) = authoritative_source_scan_start(
         ctx,
         &mut file,
@@ -305,7 +325,7 @@ pub(crate) fn validate_artifact_admission(
         ));
     };
     if movement_is_artifact_admission(ctx, run, &admission.artifact, &movement) {
-        Ok(())
+        Ok(movement)
     } else {
         Err(format!(
             "artifact '{}' journaled admission movement {} does not match the authoritative provider admission",

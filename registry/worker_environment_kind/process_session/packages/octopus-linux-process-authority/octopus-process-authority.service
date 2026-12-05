@@ -14,6 +14,7 @@ RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
 Delegate=yes
 TasksMax=infinity
+LimitNOFILE=65536:524288
 KillMode=process
 Restart=on-failure
 NoNewPrivileges=yes

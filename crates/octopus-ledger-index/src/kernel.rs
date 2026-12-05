@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 use octopus_descriptors::{ArtifactId, CheckpointId, InterfaceId, RunId};
 use octopus_ledger::{
@@ -42,7 +43,7 @@ pub struct ArrivalDedupIndex {
     admitted_checkpoints: BTreeSet<CheckpointIdentity>,
     admitted_route_artifacts: BTreeSet<(CheckpointIdentity, ArtifactId)>,
     admitted_requirements: BTreeSet<(CheckpointIdentity, String)>,
-    pending_required_arrivals: HashMap<InterfaceArrivalMarkProofKey, Movement>,
+    pending_required_arrivals: HashMap<InterfaceArrivalMarkProofKey, Arc<Movement>>,
     pending_requirement_sequences: BTreeMap<(CheckpointIdentity, String), Seq>,
     completion_requirements: BTreeMap<CheckpointIdentity, BTreeSet<String>>,
     malformed_runs: BTreeSet<RunId>,
@@ -58,7 +59,7 @@ pub struct ArrivalDedupIndex {
 #[derive(Clone, Debug)]
 pub enum RelayArrivalState {
     Unseen,
-    Pending(Movement),
+    Pending(Arc<Movement>),
     Finished,
 }
 
@@ -350,14 +351,15 @@ impl ArrivalDedupIndex {
                         self.malformed_runs.insert(run.clone());
                         return;
                     }
+                    let pending = Arc::new(movement.clone());
                     self.note_relay_receipt(
                         movement,
                         runtime,
                         metadata.source_movement_seq,
-                        RelayArrivalState::Pending(movement.clone()),
+                        RelayArrivalState::Pending(pending.clone()),
                     );
                     self.pending_requirement_sequences.insert(requirement, movement.seq);
-                    self.pending_required_arrivals.insert(proof_key, movement.clone());
+                    self.pending_required_arrivals.insert(proof_key, pending);
                     return;
                 }
                 if metadata.replaces_arrival_seq.is_some() {

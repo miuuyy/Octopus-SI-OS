@@ -28,9 +28,9 @@ pub(crate) struct ContinuityCandidate {
     pub(crate) state: CodexContinuityState,
 }
 
-pub(crate) struct SessionContinuityEvidence {
-    pub(crate) label: String,
-    pub(crate) payload: serde_json::Value,
+pub(crate) struct SessionContinuityEvidence<'a> {
+    pub(crate) label: &'a str,
+    pub(crate) payload: &'a serde_json::Value,
     pub(crate) source_movement_seq: Option<u64>,
     pub(crate) source_key: String,
 }
@@ -52,7 +52,7 @@ pub(crate) fn recover_codex_continuity_resolved(
     session_snapshot_labels: &BTreeSet<String>,
     input_sources: &[ArtifactRef],
 ) -> Result<Option<CodexContinuityState>, InterfaceDriverError> {
-    let mut candidates = Vec::new();
+    let mut candidates = ContinuityCandidates::default();
     let mut session_evidence = Vec::new();
     let mut sources = BTreeSet::new();
     let mut current_snapshot_seen = false;
@@ -110,11 +110,11 @@ pub(crate) fn recover_codex_continuity_resolved(
                 ));
             }
             let state = parse_codex_continuity(raw, provider_interface, run)?;
-            candidates.push(ContinuityCandidate {
+            candidates.observe(ContinuityCandidate {
                 current: true,
                 source_movement_seq: None,
                 state,
-            });
+            })?;
         }
         let Some(BoundSessionContext::Current(session_artifacts)) = session_context else {
             continue;
@@ -156,71 +156,65 @@ pub(crate) fn recover_codex_continuity_resolved(
                         "Codex historical continuity has no source movement sequence".to_string(),
                     )
                 })?;
-                candidates.push(ContinuityCandidate {
+                candidates.observe(ContinuityCandidate {
                     current: false,
                     source_movement_seq: Some(source_movement_seq),
                     state: parse_codex_continuity(raw, provider_interface, run)?,
-                });
+                })?;
             }
             session_evidence.push(SessionContinuityEvidence {
-                label: artifact.label.clone(),
-                payload: artifact.payload.clone(),
+                label: &artifact.label,
+                payload: &artifact.payload,
                 source_movement_seq: artifact.source_movement_seq,
                 source_key,
             });
         }
     }
-    candidates.sort_by_key(|candidate| candidate.state.context_generation);
-    if candidates
-        .windows(2)
-        .any(|pair| pair[0].state.context_generation == pair[1].state.context_generation)
-    {
-        return Err(InterfaceDriverError::FailedClosed(
-            "Codex continuity has an ambiguous context generation".to_string(),
-        ));
-    }
-    if let Some(outer) = candidates.iter().rev().find(|candidate| candidate.current) {
-        if candidates.last().map(|candidate| &candidate.state) != Some(&outer.state) {
-            return Err(InterfaceDriverError::FailedClosed(
-                "Codex current continuity is stale against its embedded history".to_string(),
-            ));
-        }
-        let sources = pending_admission_sources(&outer.state, &candidates, None);
-        return close_recovered_pending_from_session(
-            ContinuityCandidate {
-                current: true,
-                source_movement_seq: outer.source_movement_seq,
-                state: outer.state.clone(),
-            },
-            &session_evidence,
-            &sources,
-        )
-        .map(Some);
-    }
-    let Some(candidate) = candidates.pop() else {
-        return Ok(None);
-    };
-    let sources = pending_admission_sources(&candidate.state, &candidates, candidate.source_movement_seq);
-    close_recovered_pending_from_session(candidate, &session_evidence, &sources).map(Some)
+    candidates.finish(&session_evidence)
 }
 
-pub(crate) fn pending_admission_sources(
-    state: &CodexContinuityState,
-    prior: &[ContinuityCandidate],
-    own: Option<u64>,
-) -> BTreeMap<String, u64> {
-    state
-        .outstanding()
-        .filter_map(|pending| {
-            prior
-                .iter()
-                .filter(|candidate| candidate.state.outstanding().any(|candidate| candidate == pending))
-                .filter_map(|candidate| candidate.source_movement_seq)
-                .chain(own)
-                .min()
-                .map(|seq| (pending_request_key(pending), seq))
-        })
-        .collect()
+#[derive(Default)]
+struct ContinuityCandidates {
+    latest: Option<ContinuityCandidate>,
+    outer: Option<u64>,
+    generations: BTreeSet<u64>,
+    pending_sources: BTreeMap<String, u64>,
+}
+
+impl ContinuityCandidates {
+    fn observe(&mut self, candidate: ContinuityCandidate) -> Result<(), InterfaceDriverError> {
+        let generation = candidate.state.context_generation;
+        if !self.generations.insert(generation) {
+            return Err(InterfaceDriverError::FailedClosed("Codex continuity has an ambiguous context generation".into()));
+        }
+        if candidate.current {
+            self.outer = Some(self.outer.map_or(generation, |prior| prior.max(generation)));
+        }
+        if let Some(seq) = candidate.source_movement_seq {
+            for pending in candidate.state.outstanding() {
+                let hash = context_refresh::effect_hash(pending)?;
+                self.pending_sources.entry(hash).and_modify(|first| *first = (*first).min(seq)).or_insert(seq);
+            }
+        }
+        if self.latest.as_ref().is_none_or(|latest| generation > latest.state.context_generation) {
+            self.latest = Some(candidate);
+        }
+        Ok(())
+    }
+
+    fn finish(self, evidence: &[SessionContinuityEvidence<'_>]) -> Result<Option<CodexContinuityState>, InterfaceDriverError> {
+        let Some(latest) = self.latest else { return Ok(None); };
+        if self.outer.is_some_and(|generation| generation != latest.state.context_generation) {
+            return Err(InterfaceDriverError::FailedClosed("Codex current continuity is stale against its embedded history".into()));
+        }
+        let mut sources = BTreeMap::new();
+        for pending in latest.state.outstanding() {
+            if let Some(seq) = self.pending_sources.get(&context_refresh::effect_hash(pending)?) {
+                sources.insert(pending_request_key(pending), *seq);
+            }
+        }
+        close_recovered_pending_from_session(latest, evidence, &sources).map(Some)
+    }
 }
 
 pub(crate) fn recover_codex_continuity_from_current_session(
@@ -230,7 +224,7 @@ pub(crate) fn recover_codex_continuity_from_current_session(
     run: &str,
     context_output_labels: &BTreeSet<String>,
 ) -> Result<Option<CodexContinuityState>, InterfaceDriverError> {
-    let mut candidates = Vec::new();
+    let mut candidates = ContinuityCandidates::default();
     let mut session_evidence = Vec::new();
     let mut sources = BTreeSet::new();
     for artifact in session_artifacts {
@@ -259,33 +253,20 @@ pub(crate) fn recover_codex_continuity_from_current_session(
                     source_key
                 ))
             })?;
-            candidates.push(ContinuityCandidate {
+            candidates.observe(ContinuityCandidate {
                 current: true,
                 source_movement_seq: Some(source_movement_seq),
                 state: parse_codex_continuity(raw, provider_interface, run)?,
-            });
+            })?;
         }
         session_evidence.push(SessionContinuityEvidence {
-            label: artifact.label.clone(),
-            payload: artifact.payload.clone(),
+            label: &artifact.label,
+            payload: &artifact.payload,
             source_movement_seq: artifact.source_movement_seq,
             source_key,
         });
     }
-    candidates.sort_by_key(|candidate| candidate.state.context_generation);
-    if candidates
-        .windows(2)
-        .any(|pair| pair[0].state.context_generation == pair[1].state.context_generation)
-    {
-        return Err(InterfaceDriverError::FailedClosed(
-            "Codex current session has an ambiguous context generation".to_string(),
-        ));
-    }
-    let Some(candidate) = candidates.pop() else {
-        return Ok(None);
-    };
-    let sources = pending_admission_sources(&candidate.state, &candidates, candidate.source_movement_seq);
-    close_recovered_pending_from_session(candidate, &session_evidence, &sources).map(Some)
+    candidates.finish(&session_evidence)
 }
 
 pub(crate) fn reconcile_operator_session_continuity(
@@ -321,7 +302,7 @@ pub(crate) fn recovered_failed_result_source(
     for entry in session {
         let Some(sequence) = entry.source_movement_seq.filter(|seq| failed_sources.contains(seq)) else { continue; };
         let evidence = SessionContinuityEvidence {
-            label: entry.label.clone(), payload: entry.payload.clone(),
+            label: &entry.label, payload: &entry.payload,
             source_movement_seq: Some(sequence), source_key: continuity_source_key(&entry.source_artifact),
         };
         for pending in bound.outstanding() {
@@ -508,8 +489,8 @@ pub(crate) fn terminal_output_continuity(
         let payload = input.read_artifact_payload()?;
         if let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&payload) {
             let evidence = SessionContinuityEvidence {
-                label: manifest.label,
-                payload,
+                label: &manifest.label,
+                payload: &payload,
                 source_movement_seq: None,
                 source_key: continuity_source_key(&input.artifact),
             };
@@ -598,7 +579,7 @@ fn settle_calls_without_result_row(
 
 pub(crate) fn close_recovered_pending_from_session(
     candidate: ContinuityCandidate,
-    session_evidence: &[SessionContinuityEvidence],
+    session_evidence: &[SessionContinuityEvidence<'_>],
     pending_sources: &BTreeMap<String, u64>,
 ) -> Result<CodexContinuityState, InterfaceDriverError> {
     let ContinuityCandidate {
@@ -664,7 +645,7 @@ pub(crate) fn close_recovered_pending_from_session(
 }
 
 pub(crate) fn session_evidence_targets_pending(
-    evidence: &SessionContinuityEvidence,
+    evidence: &SessionContinuityEvidence<'_>,
     pending: &CodexPendingContinuity,
 ) -> Result<bool, InterfaceDriverError> {
     match pending {
@@ -677,7 +658,7 @@ pub(crate) fn session_evidence_targets_pending(
             {
                 return Ok(false);
             }
-            let result = decode_tool_result_artifact(&evidence.payload)?.ok_or_else(|| {
+            let result = decode_tool_result_artifact(evidence.payload)?.ok_or_else(|| {
                 InterfaceDriverError::FailedClosed(format!(
                     "Codex session artifact '{}' reuses pending correlation '{}' without a strict tool-result envelope",
                     evidence.source_key, call_id
@@ -700,7 +681,7 @@ pub(crate) fn session_evidence_targets_pending(
             }
             if let Some(operation) = native_pending_operation(pending)? {
                 return operation
-                    .receipt_completes(&evidence.payload)
+                    .receipt_completes(evidence.payload)
                     .map_err(InterfaceDriverError::FailedClosed);
             }
             Ok(true)
@@ -720,20 +701,20 @@ pub(crate) fn session_evidence_targets_pending(
                 return Ok(false);
             }
             validate_recovered_interface_operation_result(
-                &evidence.label,
-                &evidence.payload,
+                evidence.label,
+                evidence.payload,
                 call_id,
                 operation,
                 output_label,
             )?;
-            Ok(OperationOperatorRequest::from_value(&evidence.payload)?.is_none())
+            Ok(OperationOperatorRequest::from_value(evidence.payload)?.is_none())
         }
         CodexPendingContinuity::Operator {
             request_key,
             method,
             ..
         } => {
-            let Some(response) = decode_operator_response_artifact(&evidence.payload)? else {
+            let Some(response) = decode_operator_response_artifact(evidence.payload)? else {
                 return Ok(false);
             };
             let request_id = response.request_id()?;
@@ -777,7 +758,7 @@ pub(crate) fn parse_codex_continuity(
     provider_interface: &InterfaceId,
     run: &str,
 ) -> Result<CodexContinuityState, InterfaceDriverError> {
-    let state: CodexContinuityState = serde_json::from_value(value.clone()).map_err(|error| {
+    let state: CodexContinuityState = serde::Deserialize::deserialize(value).map_err(|error| {
         InterfaceDriverError::Protocol(format!("{CODEX_CONTINUITY_MALFORMED_PREFIX}{error}"))
     })?;
     if state.schema_version != 1

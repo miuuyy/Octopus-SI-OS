@@ -846,7 +846,7 @@ fn spawned_context_from_env(
         })?)
         .map_err(|error| format!("{INTERFACE_HOST_IO_LIMITS_ENV} is malformed: {error}"))?;
     host_io_limits.validate()?;
-    InterfaceLiftContext::unprivileged(
+    let mut ctx = InterfaceLiftContext::unprivileged(
         interface,
         interface_dir,
         Some(descriptor_snapshot),
@@ -862,7 +862,12 @@ fn spawned_context_from_env(
         CancellationToken::new(),
     )
     .with_system_emission_sender(emissions)
-    .with_host_io_limits(host_io_limits)
+    .with_host_io_limits(host_io_limits)?;
+    if let Some(value) = std::env::var_os(octopus_interface_transport::BOOT_READER_ENV) {
+        ctx.boot_prefix = Some(serde_json::from_str(value.to_str().ok_or("invalid boot prefix encoding")?)
+            .map_err(|error| format!("invalid host boot prefix: {error}"))?);
+    }
+    Ok(ctx)
 }
 
 enum SpawnedReply {
@@ -1149,6 +1154,7 @@ fn complete_ledger_json_line(line: &[u8]) -> Option<&[u8]> {
 }
 
 pub struct LedgerTailReader {
+    boot_prefix: Option<octopus_interface_transport::VerifiedReaderPrefix>,
     interface: InterfaceId,
     movements_path: PathBuf,
     decoder: DurableMovementDecoder,
@@ -1383,6 +1389,7 @@ impl LedgerTailReader {
             interface: ctx.interface.clone(),
             movements_path: ctx.movements_path.clone(),
             decoder,
+            boot_prefix: ctx.boot_prefix.clone(),
             blobs_dir: ctx.blobs_dir.clone(),
             host_io_limits,
             cursor_path,
@@ -1437,11 +1444,10 @@ impl LedgerTailReader {
             }
         };
         let mut reader = std::io::BufReader::new(file);
-        let ledger_len = reader
-            .get_ref()
-            .metadata()
-            .map_err(|error| format!("ledger metadata cannot be read: {error}"))?
-            .len();
+        let ledger_metadata = reader.get_ref().metadata().map_err(|error|
+            format!("ledger metadata cannot be read: {error}"))?;
+        let prefix = self.boot_prefix.as_ref().filter(|p| p.matches(&self.interface, &ledger_metadata));
+        let ledger_len = ledger_metadata.len();
         let ledger_len = match end_offset {
             Some(end) if end > ledger_len => {
                 return Err(format!("ledger was truncated below replay boundary {end}"));
@@ -1493,6 +1499,20 @@ impl LedgerTailReader {
         while scanned_rows < AUTHORITATIVE_LEDGER_SCAN_MOVEMENT_BUDGET
             && scanned.offset < ledger_len
         {
+            if let Some((seq, offset)) = prefix.and_then(|p| p.foreign_gap(scanned.seq, scanned.offset, ledger_len)) {
+                // Check the cursor/offset pair in authoritative bytes; an old or
+                // malformed cursor must not turn a future delivery into an empty scan.
+                read_bounded_ledger_line(&mut reader, &mut line, self.host_io_limits.max_control_frame_bytes)?;
+                let row = complete_ledger_json_line(&line).ok_or("incomplete row in verified boot prefix")?;
+                let route = decode_durable_movement_route(row, scanned.seq as usize).map_err(|e| e.to_string())?;
+                if route.seq.0 != scanned.seq || route.kind == MovementKind::InterfaceOutbound
+                    && route.to == Endpoint::Interface(self.interface.clone()) {
+                    return Err("reader cursor disagrees with verified boot prefix".into());
+                }
+                reader.seek(std::io::SeekFrom::Start(offset)).map_err(|error| error.to_string())?;
+                scanned = TailCursor { seq, offset };
+                if offset == ledger_len { break; }
+            }
             let row_start = scanned.offset;
             let read = read_bounded_ledger_line(
                 &mut reader,
@@ -1619,7 +1639,8 @@ impl LedgerTailReader {
             if self.cursor != self.pending_cursor {
                 self.foreign_catch_up_pending = true;
             }
-        } else if self.foreign_catch_up_pending {
+        } else if self.foreign_catch_up_pending
+            || self.pending_cursor.seq.saturating_sub(self.cursor.seq) >= AUTHORITATIVE_LEDGER_SCAN_MOVEMENT_BUDGET as u64 {
             self.persist_cursor(&self.pending_cursor)?;
             self.foreign_catch_up_pending = false;
         }

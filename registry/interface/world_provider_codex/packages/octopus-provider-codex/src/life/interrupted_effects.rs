@@ -4,6 +4,7 @@ impl InterruptedEffectArbiter {
     pub(crate) fn new(ctx: InterfaceLiftContext) -> Self {
         Self {
             ctx,
+            result_window: Default::default(),
             cache: Arc::new(tokio::sync::Mutex::new(InterruptedEffectCache::default())),
         }
     }
@@ -404,6 +405,53 @@ impl InterruptedEffectArbiter {
         let path = interrupted_effect_journal_path(&self.ctx, &RunId::new(journal.run_id.clone()));
         persist_json_file(&path, journal, "interrupted-effect journal")
     }
+}
+
+pub(crate) fn checked_interrupt_revision(
+    ctx: &InterfaceLiftContext, run: &RunId, original: &crate::handler::CodexContinuityState,
+    entries: &[octopus_run_authoring::SessionContextArtifact], labels: &BTreeSet<String>,
+    before: Option<u64>, anchor: Option<&DurableArtifactAdmission>,
+) -> Result<crate::handler::CodexContinuityState, String> {
+    crate::handler::checked_interrupted_context_revision(original, entries, labels, before,
+        anchor.map(|ack| (&ack.artifact, ack.movement_seq)), |result, closure| {
+            let seq = result.source_movement_seq.ok_or("sibling result has no source")?;
+            if read_provider_source_movement(ctx, run, seq)?.artifact.as_ref() != Some(&result.source_artifact) {
+                return Err("interrupted sibling has no matching provider input".into());
+            }
+            let row = read_artifact_admission(ctx, run, seq, &DurableArtifactAdmission {
+                movement_seq: closure.source_movement_seq.ok_or("sibling closure has no admission")?,
+                artifact: closure.source_artifact.clone(),
+            })?;
+            let runtime = row.runtime().ok_or("sibling admission lost its runtime")?;
+            let hash = runtime.run_record_hash.as_deref().and_then(ContentHash::from_hex)
+                .ok_or("sibling admission has no pinned record")?;
+            let bytes = octopus_interfaces::read_artifact_carrier_file_bounded(&ctx.blobs_dir.join(hash.to_hex()),
+                ctx.required_host_io_limits()?.max_payload_bytes).map_err(|e| e.to_string())?;
+            if ContentHash::of_bytes(&bytes) != hash { return Err("sibling admission record changed".into()); }
+            let record = octopus_run_record::RunRecord::from_bytes(&bytes).map_err(|e| e.to_string())?;
+            let pending = record.interface_state.get(&ctx.interface).and_then(|s| s.get("pending_handoff"))
+                .ok_or("sibling admission has no pending handoff")?;
+            if &record.id != run || pending["source_movement_seq"].as_u64() != Some(seq)
+                || pending["terminal"].as_bool() != Some(true)
+                || !pending["items"].as_array().is_some_and(|items| items.iter().any(|item|
+                    item["artifact_id"].as_str() == Some(closure.source_artifact.id.as_str())
+                    && item["checkpoint"]["id"].as_str() == Some(runtime.checkpoint.as_str())
+                    && item["artifact_content_hash"].as_str() == Some(&closure.source_artifact.content.to_hex())
+                    && item["artifact_label"] == TURN_INTERRUPTED_RESULT_LABEL)) {
+                return Err("sibling admission is not the terminal handoff for its exact result movement".into());
+            }
+            for entry in [result, closure] {
+                let (manifest, bytes) = read_pinned_provider_artifact(ctx, &entry.source_artifact, "sibling result proof")?;
+                let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                if entry.label == TURN_INTERRUPTED_RESULT_LABEL {
+                    value.as_object_mut().ok_or("sibling closure is not an object")?.remove("session_context");
+                }
+                if entry.label != manifest.label || &value != &*entry.payload {
+                    return Err("sibling proof differs from its immutable artifact".into());
+                }
+            }
+            Ok(())
+        })
 }
 
 pub(crate) fn interrupted_result_admission(

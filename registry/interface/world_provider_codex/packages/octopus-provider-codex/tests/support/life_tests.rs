@@ -3,6 +3,10 @@
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/turn_deferral.rs"));
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/declared_input.rs"));
 
+    mod interrupted_siblings {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/interrupted_siblings.rs"));
+    }
+
     use futures::{SinkExt, StreamExt};
     use octopus_interface_transport::InterfaceHostIoLimits;
     use octopus_interfaces::{
@@ -706,7 +710,7 @@
         let earlier = json!({"label":"turn.reasoning","codex_continuity":prior});
         let entry = octopus_run_authoring::SessionContextArtifact {
             source_artifact: cache_artifact(&ctx, &artifact(temp.path(), "turn.reasoning", earlier.clone())),
-            label: "turn.reasoning".into(), payload: earlier, source_movement_seq: Some(11),
+            label: "turn.reasoning".into(), payload: earlier.into(), source_movement_seq: Some(11),
         };
         let usage = artifact(temp.path(), "turn.token_usage", json!({"label":"turn.token_usage","codex_continuity":current}));
         let outcomes = [ProviderHandoffOutcome::Admitted { seq:13,artifact:cache_artifact(&ctx, &usage) }];
@@ -2439,7 +2443,7 @@
                 Endpoint::Interface(InterfaceId::new("system_worker_test")), closure.artifact.clone()), later_source,
         ]);
         let mut current = vec![octopus_run_authoring::SessionContextArtifact {
-            label:"interface.artifact.output".into(), payload:json!({"label":"interface.artifact.output","codex_continuity":interrupted}),
+            label:"interface.artifact.output".into(), payload:json!({"label":"interface.artifact.output","codex_continuity":interrupted}).into(),
             source_artifact:partial_ref, source_movement_seq:Some(0),
         }];
         for seq in [1, 4] {
@@ -2456,7 +2460,7 @@
         }
         let later = continuity(10, None);
         current.push(octopus_run_authoring::SessionContextArtifact {
-            label:"turn.agent_message".into(), payload:json!({"label":"turn.agent_message","codex_continuity":later}),
+            label:"turn.agent_message".into(), payload:json!({"label":"turn.agent_message","codex_continuity":later}).into(),
             source_artifact:ArtifactRef { id:ArtifactId::new("later-answer"), content:ContentHash::of_bytes(b"later") },
             source_movement_seq:Some(5),
         });
@@ -2561,8 +2565,17 @@
             },
             release: None,
         })]);
+        let (live, _release, _methods, server) = interrupted_drain_driver(root.path(), &descriptor).await;
+        driver = Some(live);
+        let busy = CodexTurnControlBroker::new(Some(2));
+        controls.lock().await.insert("run-a".into(), busy.clone());
+        assert!(!provider_may_sleep(&ctx, &deferred, &controls, &mut driver).await.unwrap());
+        assert!(driver.is_some(), "open work keeps its transport");
+        busy.finish();
         assert!(!provider_may_sleep(&ctx, &deferred, &controls, &mut driver).await.unwrap(),
             "a deferred turn is held in the life's files and is released only by a life that stays awake");
+        assert!(driver.is_none(), "deferred ingress alone does not pin an idle transport");
+        server.await.unwrap();
     }
 
     #[test]

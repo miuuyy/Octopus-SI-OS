@@ -141,13 +141,19 @@ pub(crate) fn exact_interrupted_result_payload(
     bytes: &[u8],
     continuity: &CodexContinuityState,
 ) -> Result<bool, String> {
-    let Some(head) = continuity.interrupted_pending.as_ref() else {
-        return Ok(false);
-    };
     let value = match serde_json::from_slice::<serde_json::Value>(bytes) {
         Ok(value) => value,
         Err(_) => return Ok(false),
     };
+    exact_interrupted_result_value(label, &value, continuity)
+}
+
+fn exact_interrupted_result_value(
+    label: &str,
+    value: &serde_json::Value,
+    continuity: &CodexContinuityState,
+) -> Result<bool, String> {
+    let Some(head) = continuity.interrupted_pending.as_ref() else { return Ok(false); };
     let interrupted = value
         .get("correlation_id")
         .and_then(serde_json::Value::as_str)
@@ -242,17 +248,55 @@ pub(crate) fn codex_continuity_retains_interrupted_effect(
 pub(crate) fn checked_interrupted_context_revision(
     original: &CodexContinuityState, context: &[SessionContextArtifact],
     labels: &BTreeSet<String>, before: Option<u64>,
+    anchor: Option<(&ArtifactRef, u64)>,
+    mut prove_pair: impl FnMut(&SessionContextArtifact, &SessionContextArtifact) -> Result<(), String>,
 ) -> Result<CodexContinuityState, String> {
     let mut selected = original.clone();
+    let mut acknowledged_at = None;
     for entry in context {
         if !labels.contains(&entry.label) { continue; }
         let Some(raw) = entry.payload.get(CODEX_CONTINUITY_FIELD) else { continue; };
         if is_foreign_provider_payload(&entry.payload, &original.provider_interface).map_err(|error| error.to_string())? { continue; }
         let candidate = parse_codex_continuity(raw, &original.provider_interface, &original.run).map_err(|error| error.to_string())?;
-        if !codex_continuity_retains_interrupted_effect(original, &candidate) { continue; }
-        let sequence = entry.source_movement_seq.ok_or("interrupted context revision has no checked source movement")?;
-        if before.is_some_and(|limit| sequence >= limit) { continue; }
-        if candidate.context_generation > selected.context_generation { selected = candidate; }
+        if codex_continuity_retains_interrupted_effect(&selected, &candidate) {
+            let seq = entry.source_movement_seq.ok_or("interrupted context revision has no checked source movement")?;
+            if before.is_some_and(|limit| seq >= limit) { continue; }
+            if entry.label == TURN_CONTROL_ACKNOWLEDGED_LABEL && candidate == *original
+                && anchor == Some((&entry.source_artifact, seq))
+                && entry.payload["status"] == "acknowledged"
+                && matches!(entry.payload["action"].as_str(), Some("stop" | "interrupt")) {
+                acknowledged_at = Some(seq);
+            }
+            selected = candidate;
+            continue;
+        }
+        let Some(ack) = acknowledged_at else { continue; };
+        if entry.label != TURN_INTERRUPTED_RESULT_LABEL || candidate.context_generation <= selected.context_generation {
+            continue;
+        }
+        let seq = entry.source_movement_seq.ok_or("interrupted sibling closure has no checked admission")?;
+        if seq <= ack || before.is_some_and(|limit| seq >= limit) { continue; }
+        let source: ArtifactRef = serde_json::from_value(entry.payload["source_artifact"].clone())
+            .map_err(|error| format!("interrupted sibling closure lost its exact result: {error}"))?;
+        let mut sources = context.iter().filter(|e| e.source_artifact == source);
+        let result = sources.next().ok_or("interrupted sibling closure has no checked result")?;
+        if sources.next().is_some() || !result.source_movement_seq.is_some_and(|s| s < seq)
+            || entry.payload["ok"].as_bool().is_none() || result.payload["ok"] != entry.payload["ok"]
+            || result.payload["correlation_id"] != entry.payload["correlation_id"]
+            || !exact_interrupted_result_value(&result.label, &result.payload, &selected)? {
+            return Err("interrupted sibling closure differs from its admitted result".into());
+        }
+        let key = format!("tool:{}", entry.payload["correlation_id"].as_str().ok_or("interrupted sibling has no correlation")?);
+        let mut expected = selected.clone();
+        expected.settle_outstanding(&key).ok_or("interrupted sibling was not pending")?;
+        expected.context_generation = candidate.context_generation;
+        if candidate != expected
+            || interrupted_result_closure_value(&entry.payload, &selected, &source, labels)?.as_ref() != Some(&candidate) {
+            return Err("interrupted sibling closure changed more than its exact pending effect".into());
+        }
+        prove_pair(result, entry)?;
+        acknowledged_at = Some(seq);
+        selected = candidate;
     }
     Ok(selected)
 }
@@ -428,6 +472,15 @@ pub(crate) fn interrupted_result_closure_payload(
     }
     let payload: serde_json::Value = serde_json::from_slice(bytes)
         .map_err(|error| format!("provider closure payload is malformed: {error}"))?;
+    interrupted_result_closure_value(&payload, interrupted, source_artifact, context_output_labels)
+}
+
+fn interrupted_result_closure_value(
+    payload: &serde_json::Value,
+    interrupted: &CodexContinuityState,
+    source_artifact: &ArtifactRef,
+    context_output_labels: &BTreeSet<String>,
+) -> Result<Option<CodexContinuityState>, String> {
     let native_source;
     let ordinary = interrupted.pending.is_some() && interrupted.interrupted_pending.is_none();
     if ordinary && interrupted.outstanding_len() > 1 {

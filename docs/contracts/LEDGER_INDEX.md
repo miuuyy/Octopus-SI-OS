@@ -145,8 +145,16 @@ boundary. Complete grants are materialized only for the writer's own call and
 result edges. The provider handoff and its authoring-result consumer share
 one writer-history cache for the same interface and ledger. Result consumption
 validates that identity and checks the appended delta against the retained cursor.
+On Unix the canonical boot fold can certify how many movements came from a
+folder in that exact file prefix. Retained delivery point-reads SQLite
+candidates only when their cardinality matches that count, verifying ordered
+distinct sequence numbers, byte boundaries and the actual source on every row.
+It applies the staged projection only in full. An unusable hint, unproved or
+large prefix streams instead; all subsequently appended rows still use the
+ordinary authoritative tail. No cursor is fabricated.
+
 Retained delivery uses a read-only projection for its emitting interface. Its reader
-checks every ledger row's JSON and sequence, then decodes only that source's movements.
+checks each unindexed tail row's JSON and sequence, then decodes only that source's movements.
 Selected required arrivals keep complete grants and exact mark and replacement proof;
 other interfaces' grants are outside this projection. The projection accepts only its
 source and increasing original sequence numbers, and exposes retained-delivery queries,
@@ -188,7 +196,8 @@ digests into a fingerprint. Changed files and files with recent or unusable
 timestamps are reread; settled, unchanged files reuse their digests. Cache age
 alone cannot change the fingerprint. Parsing and validation run when the
 fingerprint changes. Before/after
-observations must agree. Unreadable or stably malformed descriptors fail closed;
+observations must agree. Arrivals waiting together may share a successful check begun after
+each arrived. A failed or interrupted check cannot satisfy another arrival. Unreadable or stably malformed descriptors fail closed;
 concurrent writes return `RegistryUnstable`.
 Retained delivery preserves that typed refusal, the artifact and delivery identity.
 It does not repeat the producing effect. Policy refusals remain terminal.

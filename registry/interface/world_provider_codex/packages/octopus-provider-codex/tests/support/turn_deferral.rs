@@ -76,7 +76,7 @@ async fn deferred_message_uses_the_same_snapshot_chain_after_restart() {
         payload["session_context"] = json!({"schema_version":3, "provider_interface":descriptor.id,
             "parent":parent.map(|entry| &entry.source_artifact), "artifacts":parent.into_iter().collect::<Vec<_>>()});
         let file = artifact(&temp.path().join("carriers"), label, payload);
-        octopus_run_authoring::SessionContextArtifact { label:label.into(), payload:body,
+        octopus_run_authoring::SessionContextArtifact { label:label.into(), payload:body.into(),
             source_artifact:cache_artifact(&ctx, &file), source_movement_seq:Some(seq) }
     };
     let label = "interface.artifact.output";

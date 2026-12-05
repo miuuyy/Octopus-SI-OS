@@ -114,6 +114,7 @@ pub(crate) struct ControlResultDelivery<'a> {
 pub(crate) struct InterruptedEffectArbiter {
     pub(crate) ctx: InterfaceLiftContext,
     pub(crate) cache: Arc<tokio::sync::Mutex<InterruptedEffectCache>>,
+    pub(crate) result_window: Arc<std::sync::Mutex<ResultWindow>>,
 }
 
 #[derive(Default)]

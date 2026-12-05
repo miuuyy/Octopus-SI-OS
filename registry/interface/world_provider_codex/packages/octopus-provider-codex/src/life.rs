@@ -106,6 +106,8 @@ mod deferred_turns;
 pub(crate) use deferred_turns::*;
 mod session_carrier;
 pub(crate) use session_carrier::*;
+mod result_window;
+use result_window::ResultWindow;
 mod ledger_scan;
 pub(crate) use ledger_scan::*;
 mod control_results;

@@ -406,3 +406,19 @@ async fn concurrent_unrelated_registry_writes_do_not_drop_arrivals_as_registry_u
     assert_eq!(log.read_from(octopus_ledger::Seq(0)).into_iter().filter(|m| m.kind == MovementKind::InterfaceArrival).count(), 12);
     assert_eq!(log.read_from(octopus_ledger::Seq(0)).into_iter().filter(|m| m.kind == MovementKind::DeliveryRefused).count(), 0);
 }
+
+#[tokio::test]
+async fn registry_observation_covers_only_earlier_waiters_and_never_reuses_failure() {
+    use super::{share_registry_observation, RegistrySnapshotError};
+    use std::{future::ready, time::{Duration, Instant}};
+
+    let latest = tokio::sync::Mutex::new(None);
+    let earlier = Instant::now() - Duration::from_secs(1);
+    share_registry_observation(&latest, earlier, ready(Ok(()))).await.unwrap();
+    share_registry_observation(&latest, earlier, async { panic!("already observed") }).await.unwrap();
+    let same_start = latest.lock().await.unwrap();
+    let fail = || ready(Err(RegistrySnapshotError::Invalid("changed registry".into())));
+    assert!(share_registry_observation(&latest, same_start, fail()).await.is_err());
+    assert!(share_registry_observation(&latest, earlier, fail()).await.is_err());
+    share_registry_observation(&latest, Instant::now(), ready(Ok(()))).await.unwrap();
+}

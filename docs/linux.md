@@ -233,7 +233,12 @@ sudo apt-get install apparmor
 ```
 
 The Linux CLI runtime distribution includes the service as
-`bin/octopus-linux-process-authority`. To build the service separately from source:
+`bin/octopus-linux-process-authority`. The service unit sets an explicit soft/hard open-file limit (65536:524288).
+Linux life launch limits concurrent preparation/attachment to eight per supervisor;
+after exec, its preparation socket and the corresponding parent pidfd are no
+longer needed. Profile and cgroup enforcement continue until the group empties.
+
+To build the service separately from source:
 
 ```sh
 cargo build --locked --release -p octopus-linux-process-authority

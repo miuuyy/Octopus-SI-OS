@@ -59,7 +59,7 @@ function fakeLedger(home) {
   fs.writeFileSync(file, "");
   let seq = 0;
   const content = (value) => {
-    const name = crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    const name = Buffer.from(require("@noble/hashes/blake3.js").blake3(Buffer.from(JSON.stringify(value)))).toString("hex");
     fs.writeFileSync(path.join(blobs, name), JSON.stringify(value));
     return [...Buffer.from(name, "hex")];
   };
@@ -75,6 +75,41 @@ function fakeLedger(home) {
     row(run, artifact(label, content({ label, ...fields })), at, provider);
   return {
     file,
+    resume(run, { verified = true, parallel = false, foreignCall = false, wrongScope = false, wrongCorrelation = false,
+      interrupt = false, unscoped = false, poisonMark = false } = {}) {
+      const original = inputs.get(run).ref;
+      const tool = "room.read", correlation = "read-1", thread = "old-thread", turn_id = "old-turn";
+      const pending = { kind: "dynamic_tool", call_id: correlation, tool, turn_id };
+      const call = artifact("tool.call", content({ label: "tool.call", tool, correlation_id: correlation,
+        codex_continuity: { schema_version: 1, provider_interface: "provider", run, turn_input: original, thread_id: thread,
+          ...(parallel ? { parallel_pending: { ["tool:" + correlation]: { pending } } } : { pending }) } }));
+      row(foreignCall ? "another_run" : run, call, 100, "provider");
+      if (interrupt) providerEvent(run, "turn.interrupted.result", { in_reply_to: original, thread_id: thread, turn_id }, 100, "provider");
+      const label = tool + ".result", result = artifact(label, content({ label, tool, correlation_id: correlation }));
+      const scope = seq, trace = "trace:" + run, checkpoint = "result";
+      const append = (kind, from, to, meta) => {
+        fs.appendFileSync(file, JSON.stringify({ seq, recorded_at_unix_ms: 100, trace, kind, from: { Interface: from },
+          to: { Interface: to }, artifact: result, invocation_metadata: meta }) + "\n");
+        return seq++;
+      };
+      const metadata = (provider, scopeSeq) => ({ runtime: { run, worker: "worker", interface: provider, epoch: 0, checkpoint },
+        ...(unscoped ? {} : { delivery_scope_seq: scopeSeq }), checkpoint_admission: { complete: true, artifact_label: label },
+        required_verified_artifacts: [{ artifact_label: label, mark: "tool.result.corresponds", verifier: "tool_result_correspondence",
+          params: { tool, correlation_id: wrongCorrelation ? "other" : correlation, call_artifact: call } }] });
+      append("ArtifactMoved", "room", "room", {});
+      const arrival = append("InterfaceArrival", "room", "worker", metadata("room", scope));
+      if (poisonMark) append({ MarkOutcomeAdmitted: "tool.result.corresponds" }, "room", "worker", { name: "tool.result.corresponds",
+        class: "success", verifier: "tool_result_correspondence", details: { correspondence: "exact" },
+        evidence: result, run: "other-run", subject: checkpoint, run_epoch: 0, arrival_seq: arrival });
+      if (verified) append({ MarkOutcomeAdmitted: "tool.result.corresponds" }, "room", "worker", { name: "tool.result.corresponds",
+        class: "success", verifier: "tool_result_correspondence", details: { correspondence: "exact" },
+        evidence: result, run, subject: checkpoint, run_epoch: 0, arrival_seq: arrival });
+      const source = append("InterfaceOutbound", "room", "provider", metadata("provider", wrongScope ? scope + 1 : scope));
+      const start = () => providerEvent(run, "provider.transport.dispatch", { method: "turn/start",
+        provider_interface: "provider", source_movement_seq: source }, 101, "provider");
+      return { original, source, start, result, old: { in_reply_to: original, thread_id: thread, turn_id },
+        next: { in_reply_to: original, thread_id: "rebuilt-thread", turn_id: "resumed-turn" } };
+    },
     movement: (kind, at = 100) => row("fixture", null, at, "provider", kind),
     dispatch: (run, method, at = 100, { provider = "provider", manifest = false, kind } = {}) => {
       const ref = artifact("operator.message", content({ run, seq }));
@@ -96,7 +131,14 @@ function fakeLedger(home) {
 
 function fakeProjectionBundle(layout, clientRuns, chats) {
   const electron = path.join(layout.live, "Contents", "Resources", "app", "electron");
-  fs.mkdirSync(electron, { recursive: true });
+  const projection = path.join(electron, "projection");
+  fs.mkdirSync(projection, { recursive: true });
+  const clientIds = clientRuns.map((row) => row.run_id);
+  const statuses = chats.filter((chat) => clientIds.includes(chat.run_id))
+    .map((chat) => ({ ...chat, source: "client" }));
+  fs.writeFileSync(path.join(projection, "maintenanceTurns.cjs"), `exports.createMaintenanceTurnReader = async () => ({
+    clientRunIds: ${JSON.stringify(clientIds)}, observe() {}, result: async () => ${JSON.stringify(statuses)}
+  });`);
   fs.writeFileSync(path.join(electron, "projectionReadContract.cjs"), "exports.projectionReadRequest = (method, params) => ({ method, params });");
   fs.writeFileSync(path.join(electron, "projection.cjs"), `exports.createProjectionStore = () => ({
     read: async ({ method }) => (method === "projection.operator.os.scope" ? { client_runs: ${JSON.stringify(clientRuns)} } : { chats: ${JSON.stringify(chats)} }),
@@ -277,6 +319,40 @@ async function main() {
   assert.equal((await readLedgerTurns(home))[0].opened_movement_seq, dispatch);
   ledger.close("provider_bound", "interface.artifact.output", 100, {});
   await assert.rejects(readLedgerTurns(home), /ambiguous turn closure/);
+
+  for (const [parallel, interrupt, started] of [[false, false, false], [false, false, true], [true, true, true]]) {
+    home = tempRoot(); ledger = fakeLedger(home);
+    ledger.dispatch("resumed", "turn/start", 5);
+    const r = ledger.resume("resumed", { parallel, interrupt, unscoped: !started });
+    const second = r.start();
+    assert.deepEqual((await readLedgerTurns(home)).map(t => t.opened_movement_seq), [second]);
+    if (started) ledger.event("resumed", "turn.started", r.next, 102, "provider");
+    ledger.close("resumed", "turn.completed", 103, r.old); // delayed predecessor must NOT clear resumed work
+    await assert.rejects(async () => {
+      if ((await readLedgerTurns(home)).length) throw Error("still open");
+    }, /ambiguous turn closure|still open/);
+    ledger.close("resumed", "turn.completed", 104, r.next);
+    const other = ledger.dispatch("resumed", "turn/start", 105);
+    ledger.close("resumed", "interface.artifact.output", 106, r.next); // duplicate terminal on a different open turn
+    assert.deepEqual((await readLedgerTurns(home)).map(t => t.opened_movement_seq), [other]);
+    assert.deepEqual((await readLedgerTurns(home, { sinceUnixMs: 101 })).map(t => t.opened_movement_seq), [other]);
+  }
+  for (const invalid of [{ verified: false }, { wrongScope: true }, { foreignCall: true }, { wrongCorrelation: true }, { poisonMark: true }]) {
+    home = tempRoot(); ledger = fakeLedger(home); ledger.dispatch("bad", "turn/start");
+    const r = ledger.resume("bad", invalid), second = r.start();
+    ledger.close("bad", "turn.completed", 103, r.next);
+    assert.deepEqual((await readLedgerTurns(home)).map(t => t.opened_movement_seq), [second]);
+    ledger.close("bad", "interface.artifact.output", 104, {}); // no corroborating provenance
+    await assert.rejects(readLedgerTurns(home), /ambiguous turn closure/);
+  }
+  home = tempRoot(); ledger = fakeLedger(home); ledger.dispatch("two", "turn/start");
+  let r = ledger.resume("two"); r.start(); r.start(); ledger.close("two", "turn.completed", 103, r.next);
+  await assert.rejects(readLedgerTurns(home), /ambiguous turn closure/);
+  home = tempRoot(); ledger = fakeLedger(home); ledger.dispatch("lost", "turn/start");
+  r = ledger.resume("lost"); // no second transport start
+  const loss = { in_reply_to: r.result, additional_details: { code: "transport_turn_interrupted" } };
+  ledger.close("lost", "turn.error", 104, { ...loss, will_retry: true }); assert.equal((await readLedgerTurns(home)).length, 1);
+  ledger.close("lost", "turn.error", 105, loss); assert.deepEqual(await readLedgerTurns(home), []);
 
   const failure = (name, error = "life exited") => ({ interface: name, error });
   assert.deepEqual(newInterfaceFailures({ interface_failures: [] }, { interface_failures: [] }), []);

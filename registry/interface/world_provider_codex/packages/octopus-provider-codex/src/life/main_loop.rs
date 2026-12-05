@@ -109,19 +109,14 @@ pub(crate) async fn codex_life(
             shutdown_driver(&ctx, &mut driver).await?;
             return result;
         }
-        let deferred_candidates = deferred_turns
-            .iter()
-            .filter(|(seq, _)| **seq < reader.next_seq())
-            .map(|(seq, deferred)| (*seq, deferred.clone()))
-            .collect::<Vec<_>>();
         let mut ready_deferred = None;
-        for (seq, deferred) in deferred_candidates {
+        for (&seq, deferred) in deferred_turns.range(..reader.next_seq()) {
             if !interrupted_effects.reconciled(&deferred.run).await?
                 || run_holds_open_request(driver.as_deref(), &deferred.run).await
             {
                 continue;
             }
-            match prepare_deferred_provider_turn(&ctx, &descriptor, &deferred.run, &deferred, &active_controls).await {
+            match prepare_deferred_provider_turn(&ctx, &descriptor, &deferred.run, deferred, &active_controls).await {
                 Ok(DeferredTurnReadiness::AwaitingSessionSettlement) => {}
                 Ok(DeferredTurnReadiness::Ready(turn)) => {
                     ready_deferred = Some((seq, turn));
@@ -818,9 +813,9 @@ pub(crate) async fn provider_may_sleep(
     active_controls: &ActiveTurnControls,
     driver: &mut Option<Arc<CodexAppServerInterfaceDriver>>,
 ) -> Result<bool, String> {
-    Ok(deferred_turns.is_empty()
-        && active_controls_are_quiescent(active_controls).await
-        && release_driver_if_quiescent(ctx, active_controls, driver).await?)
+    Ok(active_controls_are_quiescent(active_controls).await
+        && release_driver_if_quiescent(ctx, active_controls, driver).await?
+        && deferred_turns.is_empty())
 }
 
 pub(crate) async fn release_driver_if_quiescent(

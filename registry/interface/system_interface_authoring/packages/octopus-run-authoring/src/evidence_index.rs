@@ -9,7 +9,7 @@ impl ProviderHandoffSession {
                 ctx.movements_path.display()
             )
         })?;
-        Ok(Self {
+        let session = Self {
             interface: ctx.interface.clone(),
             movements_path: movements_path.clone(),
             writer_history: Arc::new(Mutex::new(BTreeMap::new())),
@@ -20,7 +20,9 @@ impl ProviderHandoffSession {
                 limits.max_control_frame_bytes.max(1024),
                 &ctx.ledger_index_path,
             ),
-        })
+        };
+        session.index()?.retained_delivery.set_boot_prefix(ctx);
+        Ok(session)
     }
 
     /// Prepare local recovery evidence before publishing life readiness. This

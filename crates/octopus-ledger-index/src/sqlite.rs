@@ -890,6 +890,75 @@ impl LedgerSqliteReader {
         })
     }
 
+    /// Outbound byte-range hints for an exact destination, newest first below an exclusive cursor.
+    pub fn tail_outbound_rows_to_interface(
+        &self,
+        interface: &str,
+        before_seq: u64,
+        limit: usize,
+    ) -> Result<Vec<IndexedMovementRowRange>, SqliteIndexError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT seq, start_offset, end_offset FROM movements INDEXED BY idx_mv_interface_outbound_to
+             WHERE from_kind = 'interface' AND to_kind = 'interface' AND to_id = ?1 AND kind = 'InterfaceOutbound'
+               AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(
+            params![
+                interface,
+                sqlite_u64("outbound upper sequence", before_seq)?,
+                i64::try_from(limit).unwrap_or(i64::MAX),
+            ],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)),
+        )?;
+        rows.map(|row| {
+            let (seq, start, end) = row?;
+            if seq < 0 {
+                return Err(SqliteIndexError::InconsistentSnapshot {
+                    message: "negative outbound sequence".into(),
+                });
+            }
+            checked_indexed_row_range(seq as u64, start, end)
+        })
+        .collect()
+    }
+
+    /// Positive witnesses outside an observation tail; a miss proves nothing.
+    pub fn checkpoint_arrival_candidates(
+        &self, run: &str, checkpoint: &str, before: u64,
+    ) -> Result<Vec<IndexedMovementRowRange>, SqliteIndexError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT seq, start_offset, end_offset FROM movements INDEXED BY idx_mv_runtime_ckpt
+             WHERE runtime_run = ?1 AND runtime_checkpoint = ?2 AND seq < ?3
+               AND kind = 'InterfaceArrival' ORDER BY seq DESC LIMIT 8"
+        )?;
+        let rows = statement.query_map(params![run, checkpoint, sqlite_u64("before", before)?],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?;
+        rows.map(|r| {
+            let (seq, start, end) = r?;
+            checked_indexed_row_range(u64::try_from(seq).map_err(|_| SqliteIndexError::InconsistentSnapshot { message: "negative sequence".into() })?, start, end)
+        }).collect()
+    }
+
+    /// Bounded offset *candidates*. The caller proves completeness separately;
+    /// neither zero rows nor a plausible watermark proves the source was idle.
+    pub fn rows_from_interface_before(
+        &self, source: &str, before_seq: u64, limit: u64,
+    ) -> Result<Vec<IndexedMovementRowRange>, SqliteIndexError> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT seq, start_offset, end_offset FROM movements INDEXED BY idx_mv_from
+             WHERE from_kind = 'interface' AND from_id = ?1 AND seq < ?2 ORDER BY seq LIMIT ?3"
+        )?;
+        let rows = statement.query_map(
+            params![source, sqlite_u64("before sequence", before_seq)?, sqlite_u64("row limit", limit)?],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
+        )?;
+        rows.map(|row| {
+            let (seq, start, end) = row?;
+            if seq < 0 { return Err(SqliteIndexError::InconsistentSnapshot { message: "negative sequence".into() }); }
+            checked_indexed_row_range(seq as u64, start, end)
+        }).collect()
+    }
+
     pub fn outbound_rows_on_edge(
         &self,
         from: &str,

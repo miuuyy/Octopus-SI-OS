@@ -444,7 +444,7 @@ pub fn resolve_session_snapshot_window(
     let head_carrier = reverse.last().ok_or("snapshot window has no head")?;
     let head_entry = SessionContextArtifact {
         label: head_carrier.label.clone(),
-        payload: head_carrier.payload.clone(),
+        payload: head_carrier.payload.clone().into(),
         source_artifact: head.clone(),
         source_movement_seq: Some(head_movement_seq),
     };

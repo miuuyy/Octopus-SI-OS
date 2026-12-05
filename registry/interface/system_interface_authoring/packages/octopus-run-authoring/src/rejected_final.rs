@@ -252,7 +252,9 @@ pub(super) fn validate_saved_attempt(ctx: &InterfaceLiftContext, before: &[u8], 
     let evidence = CheckedRunEvidence { movements_path:&ctx.movements_path, ledger_index_path:&ctx.ledger_index_path, blobs_dir:&ctx.blobs_dir,
         max_control_frame_bytes:limits.max_control_frame_bytes,max_manifest_bytes:limits.max_manifest_bytes,max_payload_bytes:limits.max_payload_bytes };
     let mut reader = FileCheckedRunReader::open(&evidence, None)?.with_provider_context(ctx);
-    let upper = pending_delivery::Ledger::new(config.provider_interface.clone(), ctx.movements_path.clone(), limits.max_control_frame_bytes).watermark()?;
+    let mut ledger = pending_delivery::Ledger::new(config.provider_interface.clone(), ctx.movements_path.clone(), limits.max_control_frame_bytes);
+    ledger.set_boot_prefix(ctx);
+    let upper = ledger.watermark()?;
     validate_proof(&mut reader, &record, &config.provider_interface, proof, upper)
 }
 

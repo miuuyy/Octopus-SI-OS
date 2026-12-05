@@ -259,7 +259,7 @@ impl ProviderOutputHandoff {
                 .eq(current_topology.checkpoints.iter().filter(|template| template.role == RunAuthoringCheckpointRole::OwnerInput))
             && bound_topology.checkpoints.iter().filter(|template| template.role == RunAuthoringCheckpointRole::ResultInput)
                 .eq(current_topology.checkpoints.iter().filter(|template| template.role == RunAuthoringCheckpointRole::ResultInput));
-        let (coauthor_chain, run_record_evidence_seq) = stable_run_observation(
+        let (coauthor_chain, run_record_evidence_seq, proved_result) = stable_run_observation(
             &run_path, &current_run_record, ctx.required_host_io_limits()?.max_payload_bytes, || {
                 if independent_input_unchanged {
                     validate_unchanged_admitted_checkpoint(
@@ -288,13 +288,26 @@ impl ProviderOutputHandoff {
                     {
                         return Err("context-free independent input has no exact admitted source".into());
                     }
-                    Ok((Vec::new(), index.next_seq.saturating_sub(1).max(source_movement_seq)))
+                    Ok((Vec::new(), index.next_seq.saturating_sub(1).max(source_movement_seq), false))
                 } else {
+                    if consumed_templates[0].role == RunAuthoringCheckpointRole::ResultInput
+                        && current_record.active_checkpoints.contains(&runtime.checkpoint)
+                        && current_record.checkpoint(&runtime.checkpoint) == Some(consumed_checkpoint)
+                        && current_config.checkpoints.contains(&consumed_templates[0])
+                        && capability_amendment::same_future_contract(&bound_topology, &current_topology)
+                    {
+                        if let Some(tip) = writer_run::checked_standing_result_advance(
+                            ctx, &session, &run_path, &config, &initial_record,
+                            pinned_run_record, &current_run_record, source_movement_seq,
+                        )? {
+                            return Ok((Vec::new(), tip, true));
+                        }
+                    }
                     let chain = checked_selected_run_advance_state(
                         ctx, &run_path, pinned_run_record, &current_run_record, source_movement_seq, &config,
                     )?;
                     let evidence_seq = chain.last().map(|transition| transition.call.seq.0).unwrap_or(source_movement_seq);
-                    Ok((chain, evidence_seq))
+                    Ok((chain, evidence_seq, false))
                 }
             },
         )?;
@@ -305,7 +318,7 @@ impl ProviderOutputHandoff {
                 && preserves_provider_evidence(observed, &transition.before, &config.provider_interface)?);
             observed = &transition.after;
         }
-        authored_edit |= observed != current_run_record.as_slice()
+        authored_edit |= !proved_result && observed != current_run_record.as_slice()
             && preserves_provider_evidence(observed, &current_run_record, &config.provider_interface)?;
         let changed_outputs = output_connections::is_extension(&bound_topology, &current_topology)
             || output_connections::is_withdrawal(&bound_topology, &current_topology);
@@ -317,7 +330,7 @@ impl ProviderOutputHandoff {
         let amended_capabilities = !authored_edit && capability_amendment::checked_topology_advance(
             &config.provider_interface, &bound_topology, &current_topology, &coauthor_chain,
         )?;
-        let advanced_result_inputs = !authored_edit && result_inputs::checked_topology_advance(
+        let advanced_result_inputs = proved_result || !authored_edit && result_inputs::checked_topology_advance(
             &initial_record, &current_record, &bound_topology, &current_topology,
             &consumed_templates[0], &runtime.checkpoint, source_movement_seq, &coauthor_chain,
         )?;

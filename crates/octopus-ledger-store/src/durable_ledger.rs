@@ -82,25 +82,27 @@ impl MetadataFileFingerprint {
     }
 }
 
-struct CachedMetadata {
+struct CachedMetadata<T> {
     hash: ContentHash,
     fingerprint: MetadataFileFingerprint,
-    value: Arc<serde_json::Value>,
+    value: Arc<T>,
     byte_len: usize,
 }
+
+const VALIDATED_GRANT_ENTRIES: usize = 256;
 
 #[derive(Default)]
-struct MetadataValueCache {
-    entries: VecDeque<CachedMetadata>,
+struct MetadataValueCache<T, const MAX_ENTRIES: usize> {
+    entries: VecDeque<CachedMetadata<T>>,
     byte_len: usize,
 }
 
-impl MetadataValueCache {
+impl<T, const MAX_ENTRIES: usize> MetadataValueCache<T, MAX_ENTRIES> {
     fn get(
         &mut self,
         hash: ContentHash,
         fingerprint: MetadataFileFingerprint,
-    ) -> Option<Arc<serde_json::Value>> {
+    ) -> Option<Arc<T>> {
         let index = self.entries.iter().position(|entry| entry.hash == hash)?;
         let entry = self.entries.remove(index)?;
         if entry.fingerprint != fingerprint {
@@ -112,8 +114,7 @@ impl MetadataValueCache {
         Some(value)
     }
 
-    fn insert(&mut self, entry: CachedMetadata) {
-        const MAX_ENTRIES: usize = 64;
+    fn insert(&mut self, entry: CachedMetadata<T>) {
         const MAX_BYTES: usize = 8 * 1024 * 1024;
         if entry.byte_len > MAX_BYTES {
             return;
@@ -143,8 +144,8 @@ impl MetadataValueCache {
 
 #[derive(Default)]
 struct MetadataCaches {
-    values: Mutex<MetadataValueCache>,
-    validated_grants: Mutex<HashMap<ContentHash, (MetadataFileFingerprint, Vec<String>)>>,
+    values: Mutex<MetadataValueCache<serde_json::Value, 64>>,
+    validated_grants: Mutex<MetadataValueCache<Vec<String>, VALIDATED_GRANT_ENTRIES>>,
 }
 
 fn ledger_metadata_caches(root: &Path) -> Arc<MetadataCaches> {
@@ -219,7 +220,7 @@ impl DurableMovementDecoder {
     pub fn validated_grant_count(&self) -> LedgerResult<usize> {
         self.caches.validated_grants
             .lock()
-            .map(|grants| grants.len())
+            .map(|grants| grants.entries.len())
             .map_err(|_| LedgerError::MalformedMovementMetadata {
                 line: 0,
                 message: "movement metadata grant validation cache is poisoned".to_string(),
@@ -261,12 +262,9 @@ impl DurableMovementDecoder {
                 line,
                 message: "movement metadata grant validation cache is poisoned".to_string(),
             })?
-            .get(&hash)
-            .cloned();
-        if let Some((prior, interfaces)) = validated {
-            if prior == fingerprint {
-                return Ok(interfaces);
-            }
+            .get(hash, fingerprint);
+        if let Some(interfaces) = validated {
+            return Ok((*interfaces).clone());
         }
         let bytes = self.read_metadata(hash, fingerprint)?;
         let grant = serde_json::from_slice::<GrantProjection>(&bytes).map_err(|error| {
@@ -281,7 +279,13 @@ impl DurableMovementDecoder {
                 line,
                 message: "movement metadata grant validation cache is poisoned".to_string(),
             })?
-            .insert(hash, (fingerprint, grant.interfaces.clone()));
+            .insert(CachedMetadata {
+                hash,
+                fingerprint,
+                byte_len: grant.interfaces.len() * std::mem::size_of::<String>()
+                    + grant.interfaces.iter().map(String::len).sum::<usize>(),
+                value: Arc::new(grant.interfaces.clone()),
+            });
         Ok(grant.interfaces)
     }
 
@@ -703,7 +707,13 @@ impl DurableLog {
     }
 
     pub fn validated_grant_count(&self) -> LedgerResult<usize> {
-        self.metadata.validated_grant_count()
+        Ok(self.grant_contents.iter().flatten().collect::<HashSet<_>>().len())
+    }
+
+    /// Identity of the writer's actual open file after checking its offset index.
+    pub fn checked_file_metadata(&self) -> LedgerResult<std::fs::Metadata> {
+        self.require_same_ledger()?;
+        self.file.metadata().map_err(|error| io_err(&self.path, &error))
     }
 
     pub fn path(&self) -> &Path {
@@ -1351,7 +1361,7 @@ mod tests {
         let metadata_root = movement_metadata_root(&path);
         let mut rows = Vec::new();
         let mut hashes = Vec::new();
-        for i in 0..70 {
+        for i in 0..(VALIDATED_GRANT_ENTRIES as u64 + 6) {
             let mut movement = torn_row(i, i + 1);
             movement.invocation_metadata = Some(
                 octopus_ledger::InvocationMetadata::new(GrantProjection {
@@ -1385,6 +1395,7 @@ mod tests {
             decoder.decode_projection(row.as_bytes(), i).unwrap();
         }
         assert!(decoder.caches.values.lock().unwrap().entries.len() <= 64);
+        assert_eq!(decoder.validated_grant_count().unwrap(), VALIDATED_GRANT_ENTRIES);
         let grant_path = metadata_root.join(hashes[0].to_hex());
         let original = std::fs::read(&grant_path).unwrap();
         let modified = std::fs::metadata(&grant_path).unwrap().modified().unwrap();

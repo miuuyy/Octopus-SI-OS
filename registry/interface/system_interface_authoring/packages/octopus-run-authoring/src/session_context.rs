@@ -393,7 +393,7 @@ pub(crate) fn collect_bound_context_from_cache(
         append_artifact(static_context_artifacts, artifact.id.clone());
         return Ok(());
     }
-    let value: serde_json::Value = serde_json::from_slice(payload).map_err(|error| {
+    let mut value: serde_json::Value = serde_json::from_slice(payload).map_err(|error| {
         format!(
             "bound context artifact '{}' is not JSON: {error}",
             artifact.id.as_str()
@@ -416,7 +416,10 @@ pub(crate) fn collect_bound_context_from_cache(
                         .filter(|label| !label.is_empty())
                 })
         });
-    if let Some(snapshot) = bound_session_snapshot(&value, artifact)? {
+    if let Some(raw) = value.as_object_mut().and_then(|v| v.remove(SESSION_CONTEXT_FIELD)) {
+        let snapshot: SessionContextSnapshot = serde_json::from_value(raw).map_err(|error| {
+            format!("bound session context artifact '{}' is malformed: {error}", artifact.id)
+        })?;
         validate_session_snapshot(
             &snapshot,
             artifact.id.as_str(),
@@ -444,6 +447,8 @@ pub(crate) fn collect_bound_context_from_cache(
                 artifact.id.as_str()
             ));
         }
+        drop(snapshot);
+        drop(value);
         let resolved_artifacts = resolve_session_snapshot_chain(
             blobs_dir,
             limits,
@@ -513,7 +518,7 @@ pub(crate) fn collect_bound_context_from_cache(
         return Ok(());
     }
     session_context.artifacts.push(SessionContextArtifact {
-        label, payload: value, source_artifact: artifact.clone(), source_movement_seq: provenance.movement_seq,
+        label, payload: value.into(), source_artifact: artifact.clone(), source_movement_seq: provenance.movement_seq,
     });
     Ok(())
 }
@@ -536,7 +541,7 @@ pub fn resolve_session_snapshot_chain(
     let mut reverse = Vec::new();
     let mut seen = BTreeSet::new();
     let mut current_artifact = head.clone();
-    let mut current_payload = head_payload.to_vec();
+    let mut current_payload = std::borrow::Cow::Borrowed(head_payload);
     let mut current_label = None;
     let mut current_movement_seq = head_movement_seq;
     loop {
@@ -561,7 +566,7 @@ pub fn resolve_session_snapshot_chain(
         };
         let (manifest, payload) = read_pinned_artifact_from_cache(blobs_dir, limits, &parent)?;
         current_artifact = parent;
-        current_payload = payload;
+        current_payload = std::borrow::Cow::Owned(payload);
         current_label = Some(manifest.label);
         current_movement_seq = None;
     }
@@ -576,7 +581,7 @@ pub fn resolve_session_snapshot_chain(
         if index == head_index {
             resolved.artifacts.push(SessionContextArtifact {
                 label: carrier.label,
-                payload: carrier.payload,
+                payload: carrier.payload.into(),
                 source_artifact: artifact,
                 source_movement_seq,
             });
@@ -682,11 +687,11 @@ pub(crate) fn append_session_payload(
     source: &str,
 ) -> Result<bool, String> {
     let label = non_empty_string(label, "session artifact label")?;
-    let value = serde_json::from_slice(payload)
+    let value: serde_json::Value = serde_json::from_slice(payload)
         .map_err(|error| format!("{source} session payload is not JSON: {error}"))?;
     let entry = SessionContextArtifact {
         label,
-        payload: value,
+        payload: value.into(),
         source_artifact: source_artifact.clone(),
         source_movement_seq,
     };
@@ -986,15 +991,21 @@ pub(crate) fn validate_resolved_session_context(
     source: &str,
     provider: &InterfaceId,
 ) -> Result<(), String> {
-    if &context.provider_interface != provider {
+    validate_session_entries(&context.provider_interface, &context.artifacts, source, provider)
+}
+
+fn validate_session_entries(
+    owner: &InterfaceId, artifacts: &[SessionContextArtifact], source: &str, provider: &InterfaceId,
+) -> Result<(), String> {
+    if owner != provider {
         return Err(format!(
             "session context from '{source}' belongs to provider '{}' instead of '{}'",
-            context.provider_interface.as_str(),
+            owner.as_str(),
             provider.as_str()
         ));
     }
     let mut sources = BTreeSet::new();
-    for (index, artifact) in context.artifacts.iter().enumerate() {
+    for (index, artifact) in artifacts.iter().enumerate() {
         non_empty_string(
             &artifact.label,
             &format!("session context from '{source}' artifact[{index}].label"),
@@ -1020,11 +1031,7 @@ pub(crate) fn validate_session_snapshot(
             snapshot.schema_version
         ));
     }
-    let resolved = ResolvedSessionContext {
-        provider_interface: snapshot.provider_interface.clone(),
-        artifacts: snapshot.artifacts.clone(),
-    };
-    validate_resolved_session_context(&resolved, source, provider)?;
+    validate_session_entries(&snapshot.provider_interface, &snapshot.artifacts, source, provider)?;
     if let Some(parent) = snapshot.parent.as_ref() {
         if parent.id.as_str().trim().is_empty() || parent.id.as_str().trim() != parent.id.as_str() {
             return Err(format!(
@@ -1050,12 +1057,13 @@ pub(crate) fn session_snapshot_prefix_fingerprint(
     // Movement coordinates are grounded independently against the ledger on
     // every read. Filling an absent coordinate must not invalidate the immutable
     // payload prefix and turn each incremental snapshot into a full-history copy.
-    let sources = artifacts.iter().map(|entry| {
-        (&entry.label, &entry.payload, &entry.source_artifact)
-    }).collect::<Vec<_>>();
-    serde_json::to_vec(&sources)
-        .map(|bytes| ContentHash::of_bytes(&bytes))
-        .map_err(|error| format!("session snapshot prefix could not be encoded: {error}"))
+    let mut digest = blake3::Hasher::new();
+    serde::Serializer::collect_seq(
+        &mut serde_json::Serializer::new(&mut digest),
+        artifacts.iter().map(|entry| (&entry.label, &entry.payload, &entry.source_artifact)),
+    ).map_err(|error| format!("session snapshot prefix could not be encoded: {error}"))?;
+    Ok(ContentHash::from_hex(blake3::Hasher::finalize(&digest).to_hex().as_str())
+        .expect("BLAKE3 encodes a content hash"))
 }
 
 pub(crate) fn reconcile_resolved_session_snapshot_head(
@@ -1112,10 +1120,19 @@ pub(crate) fn session_snapshot_head_after_output(
     })
 }
 
-pub(crate) fn session_snapshot_for_context(
-    session_context: &ResolvedSessionContext,
-    session_snapshot_head: Option<&SessionSnapshotHead>,
-) -> Result<SessionContextSnapshot, String> {
+#[derive(serde::Serialize)]
+pub(crate) struct SessionSnapshotView<'a> {
+    schema_version: u32,
+    provider_interface: &'a InterfaceId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<&'a ArtifactRef>,
+    artifacts: &'a [SessionContextArtifact],
+}
+
+pub(crate) fn session_snapshot_for_context<'a>(
+    session_context: &'a ResolvedSessionContext,
+    session_snapshot_head: Option<&'a SessionSnapshotHead>,
+) -> Result<SessionSnapshotView<'a>, String> {
     validate_resolved_session_context(
         session_context,
         "provider output",
@@ -1152,18 +1169,16 @@ pub(crate) fn session_snapshot_for_context(
             );
         }
     }
-    let snapshot = SessionContextSnapshot {
+    let parent = session_snapshot_head.map(|head| &head.artifact);
+    if parent.is_some_and(|parent| parent.id.as_str().trim().is_empty() || parent.id.as_str().trim() != parent.id.as_str()) {
+        return Err("session snapshot from 'provider output' has an invalid parent artifact identity".into());
+    }
+    Ok(SessionSnapshotView {
         schema_version: 3,
-        provider_interface: session_context.provider_interface.clone(),
-        parent: session_snapshot_head.map(|head| head.artifact.clone()),
-        artifacts: session_context.artifacts[covered_artifact_count..].to_vec(),
-    };
-    validate_session_snapshot(
-        &snapshot,
-        "provider output",
-        &session_context.provider_interface,
-    )?;
-    Ok(snapshot)
+        provider_interface: &session_context.provider_interface,
+        parent,
+        artifacts: &session_context.artifacts[covered_artifact_count..],
+    })
 }
 
 pub(crate) fn materialize_session_snapshot(

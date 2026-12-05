@@ -278,7 +278,7 @@ fn extends<T: PartialEq>(before: &[T], after: &[T]) -> bool {
     before.iter().all(|value| after.contains(value))
 }
 
-fn same_future_contract(before: &BoundRunAuthoringTopology, after: &BoundRunAuthoringTopology) -> bool {
+pub(super) fn same_future_contract(before: &BoundRunAuthoringTopology, after: &BoundRunAuthoringTopology) -> bool {
     let mut before = before.clone();
     let mut after = after.clone();
     before.checkpoints.retain(|cp| cp.role != RunAuthoringCheckpointRole::ResultInput);

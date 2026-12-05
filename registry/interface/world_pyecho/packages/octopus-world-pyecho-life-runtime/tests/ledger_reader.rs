@@ -231,3 +231,62 @@ fn history_replay_has_a_fixed_boundary_and_never_changes_delivery_cursors() {
     std::fs::write(&ledger, b"").unwrap(); assert!(replay.read_batch(1).is_err());
     assert_eq!(std::fs::read(cursor).unwrap(), before);
 }
+
+// The host has already parsed the prefix under the ledger writer. Absence of a
+// SQLite row (or absence of SQLite itself) must never be treated as this proof.
+#[cfg(unix)]
+#[test]
+fn certified_boot_gaps_preserve_delivery_and_reject_a_replaced_file() {
+    use octopus_interface_transport::BootMovementFrontier;
+    use octopus_ledger_store::DurableLog;
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("durable/blobs")).unwrap();
+    let hash = manifest(root, b"boot-gap");
+    let mut ctx = reader_context(root, "mine");
+    let ledger = ctx.movements_path.clone();
+    let n = 4097;
+    let serialize = |i, own| outbound_row(i, if own { "mine" } else { "else" }, hash);
+    {
+        let mut file = std::io::BufWriter::new(std::fs::File::create(&ledger).unwrap());
+        for i in 0..n { writeln!(file, "{}", serialize(i, i == 3300)).unwrap(); }
+    }
+    let log = DurableLog::open(&ledger).unwrap();
+    let rows = log.try_boot_movements_from(Seq(0)).unwrap();
+    assert!(BootMovementFrontier::from_durable_movements(&rows[1..], &log, &ledger.metadata().unwrap()).is_err());
+    let boot = BootMovementFrontier::from_durable_movements(&rows, &log, &log.checked_file_metadata().unwrap()).unwrap();
+    drop(log);
+    writeln!(std::fs::OpenOptions::new().append(true).open(&ledger).unwrap(), "{}", serialize(n, true)).unwrap();
+    let scan = |ctx: &InterfaceLiftContext| {
+        let mut reader = LedgerReplayReader::open(ctx).unwrap();
+        let start = std::time::Instant::now();
+        let mut seqs = Vec::new();
+        let mut batches = 0;
+        while let Some(batch) = reader.read_batch(1).unwrap() {
+            batches += 1;
+            seqs.extend(batch.iter().map(|own| own.movement.seq.0));
+        }
+        (seqs, batches, start.elapsed())
+    };
+    let old = scan(&ctx);
+    ctx.boot_prefix = boot.for_reader(&ctx.interface);
+    let new = scan(&ctx);
+    assert_eq!(old.0, vec![3300, n]);
+    assert_eq!(old.0, new.0);
+    assert!(old.1 > new.1 && new.1 <= 3, "{old:?} {new:?}");
+    eprintln!("{} bytes, authoritative sequential {:?}/{} batches; certified {:?}/{} batches",
+        ledger.metadata().unwrap().len(), old.2, old.1, new.2, new.1);
+    // A held ReplayReader cannot commit even its own row for a delivery reader.
+    let mut main = LedgerTailReader::open(&ctx).unwrap();
+    let first = main.read_new_uncommitted_limit(1).unwrap().pop().unwrap();
+    assert_eq!(first.movement.seq.0, 3300);
+    assert!(main.advance_settled_scan().is_err());
+    main.commit_through(&first).unwrap();
+    assert_eq!(LedgerTailReader::open(&ctx).unwrap().read_new().unwrap()[0].movement.seq.0, n);
+    std::fs::rename(&ledger, ledger.with_extension("before")).unwrap();
+    let mut file = std::io::BufWriter::new(std::fs::File::create(&ledger).unwrap());
+    for i in 0..=n { writeln!(file, "{}", serialize(i, i == 3 || i == n)).unwrap(); }
+    drop(file);
+    assert_eq!(scan(&ctx).0, [3, n]);
+}

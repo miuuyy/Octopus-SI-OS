@@ -4,7 +4,7 @@ use octopus_ledger::{ContentHash, DeliveryVerdict, RefusedReason};
 #[derive(Clone, Debug)]
 pub enum RetainedArrivalState {
     Unseen,
-    Pending(Movement),
+    Pending(Arc<Movement>),
     Finished(DeliveryVerdict),
 }
 
@@ -17,7 +17,7 @@ pub(super) struct FanoutIndex {
 
 #[derive(Debug)]
 struct Scope {
-    movement: Movement,
+    movement: Box<Movement>,
     edges: Box<[(RuntimeInvocationMetadata, RetainedArrivalState)]>,
 }
 
@@ -51,7 +51,7 @@ impl FanoutIndex {
         edges.sort_unstable_by(|(a, _), (b, _)| checkpoint(a).cmp(&checkpoint(b)));
         valid &= edges.windows(2).all(|pair| checkpoint(&pair[0].0) != checkpoint(&pair[1].0));
         if !valid { self.invalid.insert(movement.seq.0); }
-        self.scopes.insert(movement.seq.0, Scope { movement: movement.clone(), edges: edges.into_boxed_slice() });
+        self.scopes.insert(movement.seq.0, Scope { movement: Box::new(movement.clone()), edges: edges.into_boxed_slice() });
     }
 
     pub(super) fn note_edge(&mut self, movement: &Movement, runtime: &RuntimeInvocationMetadata, state: &RelayArrivalState) {
@@ -106,7 +106,7 @@ impl FanoutIndex {
 
     pub(super) fn scope(&self, interface: &InterfaceId, identity: &str) -> Result<Option<Movement>, LedgerIndexError> {
         self.identities.get(&(interface.clone(), identity.into())).map(|seq| {
-            self.checked_scope(*seq).map(|scope| scope.movement.clone())
+            self.checked_scope(*seq).map(|scope| (*scope.movement).clone())
         }).transpose()
     }
 

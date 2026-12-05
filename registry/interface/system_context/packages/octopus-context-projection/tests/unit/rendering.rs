@@ -97,7 +97,7 @@ fn an_input_consumed_after_later_outputs_keeps_its_window() {
         "collection_source":"memory","publication_tool":"memory.save","task":"Remember what matters.",
         "bounds":{"ancestry":{"max_carriers":32,"max_entries":8192,"max_total_bytes":33554432},"max_field_bytes":32768,
             "max_input_bytes":16777216,"max_output_bytes":131072,"max_projected_entries":64,"max_snapshot_entries":4096}})).unwrap();
-    let entry = |label: &str, seq: u64, payload: Value| SessionContextArtifact {label:label.into(),payload,
+    let entry = |label: &str, seq: u64, payload: Value| SessionContextArtifact {label:label.into(),payload: payload.into(),
         source_artifact:serde_json::from_value(json!({"id":format!("{label}:{seq}"),"content":vec![seq as u8;32]})).unwrap(),source_movement_seq:Some(seq)};
     let carrier: ArtifactRef = serde_json::from_value(json!({"id":"interface.artifact.output:terminal","content":vec![9u8;32]})).unwrap();
     let mut entries = vec![entry("operator.message",1,json!({"text":"look around"})),
@@ -122,7 +122,7 @@ fn an_external_input_is_selected_whole() {
         "bounds":{"ancestry":{"max_carriers":32,"max_entries":8192,"max_total_bytes":33554432},"max_field_bytes":32768,
             "max_input_bytes":16777216,"max_output_bytes":131072,"max_projected_entries":64,"max_snapshot_entries":4096}});
     let parsed: ContextProjectionConfig = serde_json::from_value(config.clone()).unwrap();
-    let entry = |label: &str, seq: u64, payload: Value| SessionContextArtifact {label:label.into(),payload,
+    let entry = |label: &str, seq: u64, payload: Value| SessionContextArtifact {label:label.into(),payload: payload.into(),
         source_artifact:serde_json::from_value(json!({"id":format!("{label}:{seq}"),"content":vec![seq as u8;32]})).unwrap(),source_movement_seq:Some(seq)};
     let carrier: ArtifactRef = serde_json::from_value(json!({"id":"interface.artifact.output:terminal","content":vec![9u8;32]})).unwrap();
     let entries = vec![entry("watch.notice",4,json!({"trigger":"fired","message/body":{"subject":"news"},"session_context":{"parent":null}})),

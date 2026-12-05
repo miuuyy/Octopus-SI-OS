@@ -719,8 +719,9 @@ impl CodexAppServerInterfaceDriver {
             native_affordances,
             &static_context_fingerprint,
         )?;
-        let retained_refresh = recovered.as_ref().and_then(|state| state.context_refresh.as_ref())
+        let mut retained_refresh = recovered.as_ref().and_then(|state| state.context_refresh.as_ref())
             .filter(|refresh| refresh.matches_thread(&thread_id, &thread_shape_fingerprint, &static_context_fingerprint)).cloned();
+        if let Some(refresh) = &mut retained_refresh { refresh.seal_started_effect()?; }
         let retiring_history = retirement.is_some();
         let native_history_retirement = retirement.or_else(|| recovered.as_ref()
             .and_then(|state| state.native_history_retirement.as_ref())

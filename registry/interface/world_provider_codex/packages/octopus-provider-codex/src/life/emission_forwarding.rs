@@ -222,7 +222,7 @@ pub(crate) async fn forward_provider_emissions(
                     &ctx,
                     &handoff,
                     control,
-                    resolving_interrupted_result.then_some(&interrupted_effects),
+                    &interrupted_effects, resolving_interrupted_result,
                     &run,
                     result_source_movement_seq,
                     &closure_ref,

@@ -176,7 +176,7 @@ impl ToolOperatorRequest {
             .find(|entry| entry.source_artifact == self.original.source_artifact)
             .ok_or_else(|| reject("original tool call is absent from bound source evidence"))?;
         let call: octopus_tool_handlers::ToolCallArtifact =
-            serde_json::from_value(source.payload.clone())
+            serde::Deserialize::deserialize(&*source.payload)
                 .map_err(|error| reject(format!("original source is not a tool call: {error}")))?;
         if source.label != TOOL_CALL_LABEL
             || call.tool != self.original.tool
