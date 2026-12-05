@@ -346,7 +346,7 @@ test("native logout refusal, unverified login, cancellation and scope races neve
     assert.equal(client.status(loginId).state, "failed");
     fixture.externalAccount({ type: "chatgpt", email: "first@example.test", planType: "pro" });
     fixture.control.quotaHook = (child) => { child.cachedAccount = { type: "chatgpt", email: "other@example.test", planType: "plus" }; };
-    await assert.rejects(client.rateLimits(), /account changed/);
+    assert.equal((await client.rateLimits()).rateLimits.primary.usedPercent, 25);
     fixture.control.quotaHook = (child) => { fixture.externalAccount(child.cachedAccount); };
     await assert.rejects(client.rateLimits(), /account changed/);
     fixture.control.quotaHook = () => fixture.changeHome("/another-native");

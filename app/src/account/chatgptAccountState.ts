@@ -37,7 +37,7 @@ export function createChatgptAccountState(bridge: ChatgptAccountBridge, home?: s
   let sessionsGeneration = 0;
   let pendingSessions: Promise<OctopusChatgptAccountSessions | null> | null = null;
   const listeners = new Set<() => void>();
-  const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+  const message = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/u, "");
   function update(patch: Partial<ChatgptAccountState>) {
     state = { ...state, ...patch };
     for (const listener of listeners) listener();

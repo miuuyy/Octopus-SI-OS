@@ -5,6 +5,13 @@ const path = require("node:path");
 const LOGIN_TIMEOUT_MS = 300_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const IDLE_STOP_MS = 20_000;
+const STABLE_ACCOUNT_ATTEMPTS = 3;
+
+class AccountChangedError extends Error {
+  constructor(subject) {
+    super(`ChatGPT account changed while loading ${subject}. Refresh and try again.`);
+  }
+}
 
 function createChatgptSignIn(options) {
   let appServer = null;
@@ -254,7 +261,25 @@ function createChatgptSignIn(options) {
     finally { scheduleIdleStop(); }
   }
 
-  async function rateLimits() {
+  function rateLimits() {
+    return withStableAccount(rateLimitsOnce);
+  }
+
+  function sessions() {
+    return withStableAccount(sessionsOnce);
+  }
+
+  async function withStableAccount(read) {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await read();
+      } catch (error) {
+        if (!(error instanceof AccountChangedError) || authBusy || attempt === STABLE_ACCOUNT_ATTEMPTS) throw error;
+      }
+    }
+  }
+
+  async function rateLimitsOnce() {
     const server = await ensureAppServer();
     const generation = authGeneration;
     const notificationGeneration = accountNotificationGeneration;
@@ -267,7 +292,7 @@ function createChatgptSignIn(options) {
       if (generation !== authGeneration || authStamp !== nativeAuthStamp(server.codexHome)
         || (authStamp === null && notificationGeneration !== accountNotificationGeneration)
         || JSON.stringify(before) !== JSON.stringify(after)) {
-        throw new Error("ChatGPT account changed while loading usage. Refresh and try again.");
+        throw new AccountChangedError("usage");
       }
       if (!validLimit(response?.rateLimits)
         || (response.rateLimitsByLimitId != null && (typeof response.rateLimitsByLimitId !== "object" || Array.isArray(response.rateLimitsByLimitId)
@@ -386,7 +411,7 @@ function createChatgptSignIn(options) {
     return { activeSessionId: response.activeSessionId, sessions, credentialHome: server.codexHome, octopusHome: options.octopusHome?.() ?? null };
   }
 
-  async function sessions() {
+  async function sessionsOnce() {
     const server = await ensureAppServer();
     const generation = authGeneration;
     const authStamp = nativeAuthStamp(server.codexHome);
@@ -399,7 +424,7 @@ function createChatgptSignIn(options) {
       const after = await readAccount(server);
       if (generation !== authGeneration || authStamp !== nativeAuthStamp(server.codexHome)
         || JSON.stringify(before) !== JSON.stringify(after)) {
-        throw new Error("ChatGPT account changed while loading accounts. Refresh and try again.");
+        throw new AccountChangedError("accounts");
       }
       return listed;
     } finally { scheduleIdleStop(); }
@@ -485,7 +510,7 @@ function createChatgptSignIn(options) {
     const before = await readAccount(server).finally(scheduleIdleStop);
     await waitForAccountUpdates(server);
     if (generation !== authGeneration || authStamp !== nativeAuthStamp(server.codexHome)) {
-      throw new Error("ChatGPT account changed while loading models. Refresh and try again.");
+      throw new AccountChangedError("models");
     }
     const notificationGeneration = accountNotificationGeneration;
     if (!modelDiscovery || modelDiscovery.server !== server || modelDiscovery.generation !== generation
@@ -497,7 +522,7 @@ function createChatgptSignIn(options) {
         requireCurrentScope(server);
         if (generation !== authGeneration || authStamp !== nativeAuthStamp(server.codexHome)
           || notificationGeneration !== accountNotificationGeneration || JSON.stringify(before) !== JSON.stringify(after)) {
-          throw new Error("ChatGPT account changed while loading models. Refresh and try again.");
+          throw new AccountChangedError("models");
         }
         return result;
       }).finally(() => {
