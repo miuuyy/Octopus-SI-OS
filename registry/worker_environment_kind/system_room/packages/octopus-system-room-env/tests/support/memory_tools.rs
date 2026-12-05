@@ -74,12 +74,16 @@ impl Fixture {
         let descriptor = octopus_tool_registry::load_tool_descriptor_from_dir(&repository.join("registry/tool"), tool).unwrap().unwrap();
         octopus_tool_registry::ToolArgumentValidator::compile(&descriptor.args_schema).unwrap()
             .validate(&arguments).map_err(|error| error.to_string())?;
+        let call = ToolCall { tool_id: tool.into(), arguments, handler_config: descriptor.handler_config.clone() };
+        self.execute_call(input, &call, observed_run).map(|result| result.body).map_err(|error| error.to_string())
+    }
+
+    fn execute_call(&self, input: &InterfaceInvocationEnvelope, call: &ToolCall, observed_run: Option<&str>) -> Result<ToolHandlerResult, ToolHandlerError> {
         let effects = self.root.join("effects");
         let host = MemoryHost { collection: "artifact-memory-test", artifact_root: &self.artifacts, ee_instances_root: &self.ees,
             effect_root: Some(&effects), maximum_bytes: 1024 * 1024, observed_run,
             artifact_blobs_root: self.blobs_granted.get().then_some(self.blobs.as_path()) };
-        let call = ToolCall { tool_id: tool.into(), arguments, handler_config: descriptor.handler_config.clone() };
-        execute(input, &call, &host).map(|result| result.body).map_err(|error| error.to_string())
+        execute(input, call, &host)
     }
 
     fn call(&self, tool: &str, arguments: Value, ee: &str, verbs: &[&str]) -> Result<Value, String> {
@@ -105,6 +109,29 @@ fn row<'a>(rows: &'a Value, id: &str) -> &'a Value {
 
 fn ids(rows: &Value) -> Vec<&str> {
     rows.as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn rejected_memory_save_proves_no_publication_only_before_a_plan_exists() {
+    let temp = tempfile::tempdir().unwrap();
+    let fixture = Fixture::new(&temp.path().canonicalize().unwrap());
+    for arguments in [
+        json!({"note": "é".repeat(MAX_NOTE_BYTES / 2 + 1)}),
+        json!({"note": "Update this note.", "supersedes": ["missing-memory"]}),
+    ] {
+        let input = fixture.envelope("memory.save", &arguments, "ee_home", &["read", "create", "change"]);
+        let call = ToolCall { tool_id: "memory.save".into(), arguments, handler_config: json!({"operation":"memory_save"}) };
+        let error = || fixture.execute_call(&input, &call, None).unwrap_err().into_tool_result_error();
+        let refused = error();
+        assert_eq!(refused.code, "tool_execution_failed");
+        assert_eq!(serde_json::to_value(refused.details).unwrap(), json!({"memory_publication":"not_attempted"}));
+        let plan = fixture.root.join("effects/memory-save").join(input.artifact.content.to_hex()).join("plan.json");
+        assert!(!plan.exists());
+        std::fs::write(&plan, b"damaged").unwrap();
+        let uncertain = error();
+        assert!(uncertain.message.contains("plan is malformed"));
+        assert!(uncertain.details.is_none());
+    }
 }
 
 #[test]

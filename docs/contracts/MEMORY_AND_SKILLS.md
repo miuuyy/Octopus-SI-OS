@@ -86,6 +86,13 @@ Other context entries remain exact references in the omission record. The
 projection verifies their source evidence before selection and never trims
 publication proof to meet its output bound.
 
+The memory writer checks for a retained save plan under its invocation lock.
+If there is no plan and validation rejects the proposed note or its targets,
+the failed result carries `details.memory_publication = "not_attempted"`.
+The verifier can then admit a no-op or a later publication with its own
+receipts. A partial write, an unreadable plan or an ordinary execution error
+still prevents completion.
+
 A projection window starts at its selected input and follows the session's
 consumption order. An input admitted while the source turn was working is
 consumed after outputs that entered the ledger later, so evidence after the

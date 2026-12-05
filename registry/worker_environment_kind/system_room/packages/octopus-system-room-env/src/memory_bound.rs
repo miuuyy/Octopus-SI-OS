@@ -192,51 +192,6 @@ impl<'a> Memory<'a> {
     }
 
     fn save(&self, arguments: SaveArguments) -> Result<Value, ToolHandlerError> {
-        let note = arguments.note.trim();
-        if note.is_empty()
-            || note.len() > MAX_NOTE_BYTES
-            || note.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
-        {
-            return Err(self.invalid(format!(
-                "note must be nonblank text of at most {MAX_NOTE_BYTES} bytes"
-            )));
-        }
-        let title = match arguments.title.as_deref().map(str::trim) {
-            Some(title)
-                if title.is_empty()
-                    || title.chars().count() > MAX_TITLE_CHARS
-                    || title.chars().any(char::is_control) =>
-            {
-                return Err(self.invalid(format!(
-                    "title must be one nonblank line of at most {MAX_TITLE_CHARS} characters"
-                )));
-            }
-            Some(title) => title.to_string(),
-            None => headline(note, MAX_TITLE_CHARS),
-        };
-        let mut superseded = BTreeSet::new();
-        if arguments.supersedes.len() > MAX_SUPERSEDED
-            || !arguments
-                .supersedes
-                .iter()
-                .all(|id| superseded.insert(id.trim()))
-        {
-            return Err(self.invalid(format!(
-                "supersedes lists at most {MAX_SUPERSEDED} distinct memory ids"
-            )));
-        }
-        let mut corrected = BTreeSet::new();
-        if arguments.corrects.len() > MAX_CORRECTED
-            || !arguments
-                .corrects
-                .iter()
-                .all(|id| corrected.insert(id.trim()))
-            || !corrected.is_disjoint(&superseded)
-        {
-            return Err(self.invalid(format!(
-                "corrects lists at most {MAX_CORRECTED} distinct memory ids, none of them also superseded"
-            )));
-        }
         let grant = self
             .input
             .grant()
@@ -246,7 +201,7 @@ impl<'a> Memory<'a> {
                 "memory.save is refused: the formed grant holds no create artifact verb",
             ));
         }
-        if !superseded.is_empty() && !grant.artifact_verbs.iter().any(|verb| verb == "change") {
+        if !arguments.supersedes.is_empty() && !grant.artifact_verbs.iter().any(|verb| verb == "change") {
             return Err(self.execution(
                 "superseding a memory is refused: the formed grant holds no change artifact verb",
             ));
@@ -263,6 +218,51 @@ impl<'a> Memory<'a> {
         let plan = match self.retained_plan(&plan_path)? {
             Some(plan) => plan,
             None => {
+                let note = arguments.note.trim();
+                if note.is_empty()
+                    || note.len() > MAX_NOTE_BYTES
+                    || note.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
+                {
+                    return Err(self.refuse_unplanned_save(format!(
+                        "note must be nonblank text of at most {MAX_NOTE_BYTES} bytes"
+                    )));
+                }
+                let title = match arguments.title.as_deref().map(str::trim) {
+                    Some(title)
+                        if title.is_empty()
+                            || title.chars().count() > MAX_TITLE_CHARS
+                            || title.chars().any(char::is_control) =>
+                    {
+                        return Err(self.refuse_unplanned_save(format!(
+                            "title must be one nonblank line of at most {MAX_TITLE_CHARS} characters"
+                        )));
+                    }
+                    Some(title) => title.to_string(),
+                    None => headline(note, MAX_TITLE_CHARS),
+                };
+                let mut superseded = BTreeSet::new();
+                if arguments.supersedes.len() > MAX_SUPERSEDED
+                    || !arguments
+                        .supersedes
+                        .iter()
+                        .all(|id| superseded.insert(id.trim()))
+                {
+                    return Err(self.refuse_unplanned_save(format!(
+                        "supersedes lists at most {MAX_SUPERSEDED} distinct memory ids"
+                    )));
+                }
+                let mut corrected = BTreeSet::new();
+                if arguments.corrects.len() > MAX_CORRECTED
+                    || !arguments
+                        .corrects
+                        .iter()
+                        .all(|id| corrected.insert(id.trim()))
+                    || !corrected.is_disjoint(&superseded)
+                {
+                    return Err(self.refuse_unplanned_save(format!(
+                        "corrects lists at most {MAX_CORRECTED} distinct memory ids, none of them also superseded"
+                    )));
+                }
                 let records = self.records(false)?;
                 let wanted = normalized(note);
                 if let Some(existing) = records.iter().find(|record| {
@@ -417,12 +417,12 @@ impl<'a> Memory<'a> {
                 .iter()
                 .find(|record| record.entry.id == *id)
                 .ok_or_else(|| {
-                    self.invalid(format!("memory '{id}' is not an active memory visible here"))
+                    self.refuse_unplanned_save(format!("memory '{id}' is not an active memory visible here"))
                 })?;
             if record.entry.scope.ee_ids.as_deref() != Some(std::slice::from_ref(&self.caller.ee_id))
                 || record.entry.scope.worker_interfaces.is_some()
             {
-                return Err(self.invalid(format!(
+                return Err(self.refuse_unplanned_save(format!(
                     "memory '{id}' belongs to a wider or different scope; save a correcting note instead"
                 )));
             }
@@ -441,7 +441,7 @@ impl<'a> Memory<'a> {
                 .iter()
                 .find(|record| record.entry.id == *id)
                 .ok_or_else(|| {
-                    self.invalid(format!("memory '{id}' is not an active memory visible here"))
+                    self.refuse_unplanned_save(format!("memory '{id}' is not an active memory visible here"))
                 })?;
             corrects.push(json!({
                 "id": id,
@@ -468,6 +468,15 @@ impl<'a> Memory<'a> {
             "corrects": corrects,
             "file_write": batch,
         }))
+    }
+
+    // Only the fresh-plan branch can prove that publication has not started.
+    fn refuse_unplanned_save(&self, reason: impl Into<String>) -> ToolHandlerError {
+        ToolHandlerError::ExecutionWithDetails {
+            tool_id: self.call.tool_id.clone(),
+            reason: reason.into(),
+            details: serde_json::Map::from_iter([("memory_publication".into(), json!("not_attempted"))]),
+        }
     }
 
     fn retained_plan(&self, path: &Path) -> Result<Option<Value>, ToolHandlerError> {

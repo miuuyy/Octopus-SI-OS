@@ -19,7 +19,7 @@
   "args_schema": {
     "type": "object",
     "properties": {
-      "note": { "type": "string", "minLength": 1, "maxLength": 8192 },
+      "note": { "type": "string", "minLength": 1, "maxLength": 8192, "description": "At most 8192 bytes of UTF-8 text." },
       "title": { "type": "string", "minLength": 1, "maxLength": 120 },
       "supersedes": {
         "type": "array", "maxItems": 16, "uniqueItems": true,

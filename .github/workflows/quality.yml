@@ -145,6 +145,7 @@ jobs:
           node registry/interface/world_operator_chat/test_maintenance_client.cjs
           python3 -B registry/verifier/operation_call_allowed/tests/test_verify.py
           python3 -B registry/verifier/tool_result_correspondence/tests/test_verify.py
+          python3 -B registry/verifier/memory_capture_outcome/tests/test_verify.py
           python3 -B registry/verifier/json_schema/tests/test_verify.py
           python3 -B registry/verifier/diff_scope/tests/test_verify.py
           python3 -B registry/verifier/artifact_digest/tests/test_verify.py
@@ -309,7 +310,7 @@ jobs:
         run: >-
           cargo nextest run --locked -p octopus-interface-transport -p octopus-world-pyecho-life-runtime
           -p octopus-run-authoring -p octopus-provider-codex --lib --test ledger_reader
-          -E 'test(live_sleep_seal) | test(clean_boot_restores) | test(scan_between_task_exit_and_sleep_notice)
+          -E 'test(live_sleep_seal)
           | test(certified_boot_gaps) | test(retained_boot_projection) | test(exact_result_transit)
           | test(interrupt_revision_replays_exact_sibling) | test(receipt_window_checks_distinct)
           | test(checked_chain_projects_foreign_grants_but_checks_their_integrity)
@@ -317,6 +318,9 @@ jobs:
 
       - name: Tool-door sleep, wake boundaries and ledger reader continuity
         run: cargo nextest run --locked -p octopus-process-session-tool-runtime --lib -E 'test(reading_the_ledger_does_not_wake_its_readers) | test(deferred_decode_preserves_prepared_sources) | test(sleeping_door) | test(callback_sleep_veto) | test(host_shutdown_detaches_and_same_formation_can_restart)'
+
+      - name: Memory publication refusal before a durable plan
+        run: cargo test --locked -p octopus-system-room-env --lib rejected_memory_save_proves_no_publication_only_before_a_plan_exists
 
       - name: Provider compatibility, answer presentation and recovery on Linux
         run: cargo nextest run --locked -p octopus-provider-codex --lib -E 'test(declared_compatibility_proves_release_and_feature_state) | test(codex_answer_moderation_precedes_native_text_publication_and_replay) | test(a_recorded_late_result_reconciles_its_context_once) | test(a_late_parallel_result_preserves_the_next_wait_across_restart) | test(a_late_tool_result_is_admitted_after_an_earlier_source_sealed_the_turn) | test(late_parallel_call_continues_its_completed_source_through_run_authoring) | test(a_turn_ending_on_the_earlier_parallel_calls_result_hands_its_answer) | test(a_turn_failing_on_the_earlier_parallel_calls_result_hands_its_error) | test(failed_source_projection_reaches_only_a_proven_standing_route)'
@@ -488,7 +492,7 @@ jobs:
         run: brew install tesseract
 
       - name: Interface executable freshness and receipt checks
-        run: cargo nextest run --locked -p octopus-interface-transport --lib -E 'test(imported_executable_receipt_) | test(life_fingerprint_) | test(reconciliation_reads_) | test(private_env)'
+        run: cargo nextest run --locked -p octopus-interface-transport --lib -E 'test(imported_executable_receipt_) | test(life_fingerprint_) | test(reconciliation_reads_) | test(private_env) | test(clean_boot_restores) | test(scan_between_task_exit_and_sleep_notice)'
 
       - name: Package verifier, Home admission, provider recovery and voice contracts
         run: |
