@@ -23,7 +23,7 @@ const MAX_EE_INSTANCES: usize = 48;
 pub(crate) const MAX_LIST_RUNS_BYTES: usize = 16 * 1024;
 const MAX_PEER_INTERFACES_BYTES: usize = 4 * 1024;
 const MAX_DESCRIPTOR_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_ERROR_BLOB_BYTES: u64 = 256 * 1024;
+const MAX_ARTIFACT_PAYLOAD_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_EXCERPT_CHARS: usize = 300;
 const MAX_TITLE_CHARS: usize = 150;
 const MAX_GOAL_CHARS: usize = 240;
@@ -983,6 +983,8 @@ fn build_run_activity_with_intake(
     let mut last_provider_activity_at_unix_ms: Option<u64> = None;
     let mut last_provider_artifact_label: Option<String> = None;
     let mut turn_open = false;
+    let mut realtime_call_open = false;
+    let mut realtime_settled = false;
     let mut completed_waits = BTreeSet::new();
     let mut pending_doors: BTreeMap<String, (String, u64, u64)> = BTreeMap::new();
     let mut recent_refusal: Option<Value> = None;
@@ -1052,6 +1054,10 @@ fn build_run_activity_with_intake(
                     && label.as_deref() != Some("interface.context.updated")
                 {
                     turn_open = true;
+                    realtime_settled = false;
+                    if label.as_deref() == Some("realtime.session.offer") {
+                        realtime_call_open = true;
+                    }
                     last_error = None;
                     recent_refusal = None;
                 }
@@ -1063,6 +1069,7 @@ fn build_run_activity_with_intake(
                     match label.as_deref() {
                         Some("turn.started" | "provider.transport.dispatch") => {
                             turn_open = true;
+                            realtime_settled = false;
                             last_error = None;
                             recent_refusal = None;
                         }
@@ -1080,12 +1087,129 @@ fn build_run_activity_with_intake(
                                 movement.artifact.as_ref().map(|a| a.content),
                             ));
                         }
+                        Some("realtime.session.answer") => {
+                            let payload = read_artifact_json(blobs_dir, movement.artifact.as_ref());
+                            if realtime_payload_failed(payload.as_ref(), false) {
+                                turn_open = false;
+                                realtime_call_open = false;
+                                realtime_settled = true;
+                                pending_doors.clear();
+                                last_error = Some((
+                                    seq,
+                                    ts,
+                                    label.clone().unwrap_or_default(),
+                                    movement.artifact.as_ref().map(|a| a.content),
+                                ));
+                            } else {
+                                turn_open = true;
+                                realtime_call_open = true;
+                                realtime_settled = false;
+                                last_error = None;
+                            }
+                        }
+                        Some("realtime.session.state") => {
+                            let payload = read_artifact_json(blobs_dir, movement.artifact.as_ref());
+                            match payload
+                                .as_ref()
+                                .and_then(|value| value.get("state"))
+                                .and_then(Value::as_str)
+                            {
+                                Some("source_completed") => {}
+                                Some("failed") => {
+                                    turn_open = false;
+                                    realtime_call_open = false;
+                                    realtime_settled = true;
+                                    pending_doors.clear();
+                                    last_error = Some((
+                                        seq,
+                                        ts,
+                                        label.clone().unwrap_or_default(),
+                                        movement.artifact.as_ref().map(|a| a.content),
+                                    ));
+                                }
+                                Some("closed") => {
+                                    turn_open = false;
+                                    realtime_call_open = false;
+                                    realtime_settled = true;
+                                    pending_doors.clear();
+                                }
+                                Some("created" | "attached" | "reconnecting") => {
+                                    turn_open = true;
+                                    realtime_call_open = true;
+                                    realtime_settled = false;
+                                    last_error = None;
+                                }
+                                _ => {}
+                            }
+                        }
+                        Some("realtime.session.closed") => {
+                            let payload = read_artifact_json(blobs_dir, movement.artifact.as_ref());
+                            turn_open = false;
+                            realtime_call_open = false;
+                            realtime_settled = true;
+                            pending_doors.clear();
+                            if realtime_payload_failed(payload.as_ref(), true) {
+                                last_error = Some((
+                                    seq,
+                                    ts,
+                                    label.clone().unwrap_or_default(),
+                                    movement.artifact.as_ref().map(|a| a.content),
+                                ));
+                            } else {
+                                last_error = None;
+                            }
+                        }
+                        Some("realtime.session.recorded") => {
+                            let payload = read_artifact_json(blobs_dir, movement.artifact.as_ref());
+                            if realtime_payload_failed(payload.as_ref(), false) {
+                                last_error = Some((
+                                    seq,
+                                    ts,
+                                    label.clone().unwrap_or_default(),
+                                    movement.artifact.as_ref().map(|a| a.content),
+                                ));
+                            }
+                            if !realtime_call_open {
+                                turn_open = false;
+                                realtime_settled = true;
+                                pending_doors.clear();
+                            }
+                        }
+                        Some("realtime.session.updated") => {
+                            let payload = read_artifact_json(blobs_dir, movement.artifact.as_ref());
+                            if realtime_payload_failed(payload.as_ref(), false) {
+                                if !realtime_call_open {
+                                    turn_open = false;
+                                    realtime_settled = true;
+                                    pending_doors.clear();
+                                    last_error = Some((
+                                        seq,
+                                        ts,
+                                        label.clone().unwrap_or_default(),
+                                        movement.artifact.as_ref().map(|a| a.content),
+                                    ));
+                                }
+                            } else if payload.is_some() {
+                                turn_open = true;
+                                realtime_call_open = true;
+                                realtime_settled = false;
+                            }
+                        }
+                        Some("realtime.transcript" | "realtime.delegation") => {
+                            turn_open = true;
+                            realtime_call_open = true;
+                            realtime_settled = false;
+                        }
                         _ => {}
                     }
                 } else if bindings.world_inbound_interfaces.contains(from_id)
                     && label.as_deref() != Some("interface.context.updated")
                 {
                     turn_open = true;
+                    realtime_settled = false;
+                    if label.as_deref() == Some("realtime.session.offer") {
+                        realtime_call_open = true;
+                    }
                     last_error = None;
                     recent_refusal = None;
                 }
@@ -1178,6 +1302,7 @@ fn build_run_activity_with_intake(
     });
     if let Some(wakeup) = pending_intake {
         turn_open = true;
+        realtime_settled = false;
         if last_error.as_ref().is_some_and(|(seq, ..)| *seq < wakeup.seq) {
             last_error = None;
         }
@@ -1203,7 +1328,7 @@ fn build_run_activity_with_intake(
         }
     } else if !pending_tool_calls.is_empty() {
         "awaiting_tool_result"
-    } else if turn_open || record_running {
+    } else if turn_open || (record_running && !realtime_settled) {
         "turn_open"
     } else if last_error.is_some() {
         "error"
@@ -1558,29 +1683,67 @@ fn scan_movements_into_tails(
     Some(loaded)
 }
 
-fn read_error_excerpt(blobs_dir: &Path, hash: &ContentHash) -> Option<String> {
+fn read_blob_checked(blobs_dir: &Path, hash: &ContentHash, limit: u64) -> Option<Vec<u8>> {
     let path = blobs_dir.join(hash.to_hex());
     let file = File::open(&path).ok()?;
     let len = file.metadata().ok()?.len();
-    if len > MAX_ERROR_BLOB_BYTES {
+    if len > limit {
         return None;
     }
     let mut bytes = Vec::with_capacity(len as usize);
-    file.take(MAX_ERROR_BLOB_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if (bytes.len() as u64) > MAX_ERROR_BLOB_BYTES {
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    if (bytes.len() as u64) > limit || ContentHash::of_bytes(&bytes) != *hash {
         return None;
     }
-    if ContentHash::of_bytes(&bytes) != *hash {
-        return None;
+    Some(bytes)
+}
+
+fn read_artifact_payload_bytes(blobs_dir: &Path, hash: &ContentHash, limit: u64) -> Option<Vec<u8>> {
+    let bytes = read_blob_checked(blobs_dir, hash, limit)?;
+    if let Ok(manifest) =
+        serde_json::from_slice::<octopus_interfaces::InterfaceArtifactManifest>(&bytes)
+        && let Some(payload_hash) = manifest
+            .payload_content_hash
+            .as_deref()
+            .and_then(ContentHash::from_hex)
+        && let Some(payload_bytes) = read_blob_checked(blobs_dir, &payload_hash, limit)
+    {
+        return Some(payload_bytes);
     }
+    Some(bytes)
+}
+
+fn read_artifact_json(
+    blobs_dir: Option<&Path>,
+    artifact: Option<&octopus_ledger::ArtifactRef>,
+) -> Option<Value> {
+    let bytes = read_artifact_payload_bytes(
+        blobs_dir?,
+        &artifact?.content,
+        MAX_ARTIFACT_PAYLOAD_BYTES,
+    )?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn realtime_payload_failed(payload: Option<&Value>, require_remote_closed: bool) -> bool {
+    let Some(value) = payload else {
+        return false;
+    };
+    value.get("ok").and_then(Value::as_bool) == Some(false)
+        || (require_remote_closed
+            && value.get("remote_closed").and_then(Value::as_bool) == Some(false))
+        || value.get("error").is_some_and(|err| !err.is_null())
+}
+
+fn read_error_excerpt(blobs_dir: &Path, hash: &ContentHash) -> Option<String> {
+    let bytes = read_artifact_payload_bytes(blobs_dir, hash, MAX_ARTIFACT_PAYLOAD_BYTES)?;
     if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
         let message = value
             .get("message")
             .and_then(Value::as_str)
             .or_else(|| value.pointer("/error/message").and_then(Value::as_str))
             .or_else(|| value.get("error").and_then(Value::as_str))
+            .or_else(|| value.pointer("/provider_error/message").and_then(Value::as_str))
             .or_else(|| value.get("detail").and_then(Value::as_str))
             .or_else(|| value.get("reason").and_then(Value::as_str));
         if let Some(text) = message {
@@ -2544,5 +2707,90 @@ mod tests {
         let settled = observe_runs_pulse(&home, &peers, Some(&roots), Some(&ctx), false);
         assert_eq!(settled.declared_peer_runs[0]["activity"]["phase"], json!("idle"));
         assert!(settled.declared_peer_runs[0]["activity"].get("pending_intake_seq").is_none());
+    }
+
+    #[test]
+    fn realtime_session_lifecycle_settles_running_voice_runs_and_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let blobs_dir = tmp.path().join("blobs");
+        let mut blobs = DurableBlobs::open(&blobs_dir).unwrap();
+        let record = write_run(tmp.path(), "run_voice", "running", &[], &[]);
+        let mut bindings = RunBindingsSummary::empty();
+        bindings.provider_interfaces.insert("world_provider_realtime".into());
+        bindings.world_inbound_interfaces.insert("world_chat_voice".into());
+
+        let mut put_manifest = |label: &str, body: Value| -> ArtifactRef {
+            let payload_bytes = serde_json::to_vec(&body).unwrap();
+            let payload_hash = blobs.try_put(&payload_bytes).unwrap();
+            let manifest = json!({
+                "label": label,
+                "payload_path": tmp.path().join(format!("{label}.payload")),
+                "payload_content_hash": payload_hash.to_hex(),
+            });
+            let manifest_hash = blobs.try_put(&serde_json::to_vec(&manifest).unwrap()).unwrap();
+            artifact_with_hash(label, manifest_hash)
+        };
+        let mv = |seq: u64, kind: MovementKind, from: &str, to: &str, artifact: ArtifactRef| Movement {
+            seq: octopus_ledger::Seq(seq),
+            lamport: octopus_ledger::Lamport(seq + 1),
+            recorded_at_unix_ms: seq * 1000,
+            trace: TraceId("voice".into()),
+            kind,
+            from: Endpoint::Interface(from.into()),
+            to: Endpoint::Interface(to.into()),
+            artifact: Some(artifact),
+            invocation_metadata: None,
+        };
+        let observe = |rows: &VecDeque<Movement>| {
+            build_run_activity(Some(&record), &bindings, Some(rows), true, Some(&blobs_dir), 99_000)
+        };
+
+        let offer = put_manifest("realtime.session.offer", json!({"correlation_id": "c1"}));
+        let answer_ok = put_manifest("realtime.session.answer", json!({"ok": true}));
+        let attached = put_manifest("realtime.session.state", json!({"state": "attached"}));
+        let stop = put_manifest("realtime.session.stop", json!({"stop_id": "s1"}));
+        let source_done = put_manifest("realtime.session.state", json!({"state": "source_completed"}));
+        let closed_ok = put_manifest("realtime.session.closed", json!({"ok": true, "remote_closed": true, "error": null}));
+        let recording = put_manifest("realtime.session.recording", json!({"correlation_id": "c1"}));
+        let recorded_ok = put_manifest("realtime.session.recorded", json!({"ok": true}));
+
+        let mut rows = VecDeque::from([
+            mv(1, MovementKind::InterfaceOutbound, "world_chat_voice", "world_provider_realtime", offer.clone()),
+            mv(2, MovementKind::InterfaceArrival, "world_provider_realtime", "worker", answer_ok),
+            mv(3, MovementKind::InterfaceArrival, "world_provider_realtime", "worker", attached),
+            mv(4, MovementKind::InterfaceOutbound, "world_chat_voice", "world_provider_realtime", stop),
+            mv(5, MovementKind::InterfaceArrival, "world_provider_realtime", "worker", source_done),
+        ]);
+        assert_eq!(observe(&rows).1, "turn_open");
+
+        rows.push_back(mv(6, MovementKind::InterfaceArrival, "world_provider_realtime", "worker", closed_ok.clone()));
+        rows.push_back(mv(7, MovementKind::InterfaceOutbound, "world_provider_realtime", "world_chat_voice", closed_ok));
+        assert_eq!(observe(&rows).1, "idle");
+
+        rows.push_back(mv(8, MovementKind::InterfaceOutbound, "world_chat_voice", "world_provider_realtime", recording));
+        assert_eq!(observe(&rows).1, "turn_open");
+        rows.push_back(mv(9, MovementKind::InterfaceArrival, "world_provider_realtime", "worker", recorded_ok));
+        assert_eq!(observe(&rows).1, "idle");
+
+        rows.push_back(mv(10, MovementKind::InterfaceOutbound, "world_chat_voice", "world_provider_realtime", offer));
+        assert_eq!(observe(&rows).1, "turn_open");
+
+        let failed_state = put_manifest("realtime.session.state", json!({"state": "failed", "reason": "provider_error", "provider_error": {"message": "voice quota reached"}}));
+        rows.push_back(mv(11, MovementKind::InterfaceArrival, "world_provider_realtime", "worker", failed_state));
+        let (err_activity, err_phase) = observe(&rows);
+        assert_eq!(err_phase, "error");
+        assert_eq!(err_activity["last_error"]["excerpt"], json!("voice quota reached"));
+
+        let unconfirmed_close = put_manifest("realtime.session.closed", json!({"ok": false, "remote_closed": false, "error": "sideband close timed out"}));
+        rows.push_back(mv(12, MovementKind::InterfaceArrival, "world_provider_realtime", "worker", unconfirmed_close));
+        let (close_err, close_phase) = observe(&rows);
+        assert_eq!(close_phase, "error");
+        assert_eq!(close_err["last_error"]["excerpt"], json!("sideband close timed out"));
+
+        let failed_answer = put_manifest("realtime.session.answer", json!({"ok": false, "error": "HTTP 401 unauthorized"}));
+        rows.push_back(mv(13, MovementKind::InterfaceArrival, "world_provider_realtime", "worker", failed_answer));
+        let (ans_err, ans_phase) = observe(&rows);
+        assert_eq!(ans_phase, "error");
+        assert_eq!(ans_err["last_error"]["excerpt"], json!("HTTP 401 unauthorized"));
     }
 }
