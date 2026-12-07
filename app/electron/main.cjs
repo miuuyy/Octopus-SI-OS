@@ -10,6 +10,7 @@ const { resolveClientLaunchSelection, saveClientLaunchSelection } = require("./c
 const { writeJsonFileAtomicallySync } = require("./atomicJsonFile.cjs");
 
 const clientLaunchSelectionPath = path.join(app.getPath("appData"), "Octopus", "launch.json");
+const previousHomeRecordPath = path.join(app.getPath("appData"), "Octopus", "previous-home.json");
 const clientLaunchSelection = resolveClientLaunchSelection({ selectionPath: clientLaunchSelectionPath, userRoot: os.homedir(), env: process.env });
 const hasLocalHome = Boolean(process.env.OCTOPUS_HOME?.trim()) || fs.existsSync(path.join(clientLaunchSelection.home, "registry"));
 process.env.OCTOPUS_HOME = clientLaunchSelection.home;
@@ -89,6 +90,15 @@ const { createClientProviderMetadata, validateProviderModelSelection } = require
 const { createApplicationConnectionHost, createRegistryConnectionTargets } = require("./applicationConnection.cjs");
 const { runClientDoctor } = require("./clientDoctor.cjs");
 const { createClientSupportHost } = require("./clientSupport.cjs");
+const { createClientUpdateController, validateReleasePageUrl } = require("./clientUpdater.cjs");
+const {
+  archiveHomeDirectory,
+  clearPreviousHomeRecord,
+  proposedArchiveHomePath,
+  readPreviousHomeRecord,
+  stopRuntimeCleanly,
+} = require("./homeConflict.cjs");
+const { estimateSetupStorage } = require("./setupStorageEstimate.cjs");
 const {
   clientExtensionActionFailure,
   clientExtensionActionSuccess,
@@ -236,6 +246,9 @@ const taskMonitorWindows = new Map();
 let quitCleanupStarted = false;
 let quitReady = false;
 let relaunchRequested = false;
+let updaterQuitInProgress = false;
+let pendingFreshHomeArchive = null;
+let clientUpdater = null;
 const clientWindowClose = createClientWindowCloseHost({
   accessTokenForSender(sender) { return clientWindows.entryForWebContents(sender.id)?.accessToken ?? ""; },
   authorize(sender, token) {
@@ -246,7 +259,14 @@ const clientWindowClose = createClientWindowCloseHost({
     }
   },
   onQuitApproved: startClientQuitCleanup,
-  onQuitCancelled() { relaunchRequested = false; },
+  onQuitCancelled() {
+    relaunchRequested = false;
+    pendingFreshHomeArchive = null;
+    if (updaterQuitInProgress) {
+      updaterQuitInProgress = false;
+      clientUpdater?.cancelUpdate();
+    }
+  },
   reportError(error) { console.error("Client window close failed:", error); },
 });
 const clientContextMenu = createClientContextMenuHost({
@@ -299,6 +319,67 @@ function getClientSupportHost() {
     devUrl: process.env.VITE_DEV_SERVER_URL,
   });
   return clientSupportHost;
+}
+
+function broadcastUpdateState(state) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send("octopus:update-state", state);
+    }
+  }
+}
+
+function getClientUpdater() {
+  if (!clientUpdater) {
+    clientUpdater = createClientUpdateController({
+      currentVersion: app.getVersion(),
+      platform: process.platform,
+      arch: process.arch,
+      packaged: app.isPackaged,
+      executablePath: process.execPath,
+      logsDirectory: path.join(app.getPath("appData"), "Octopus", "logs"),
+      resolveHome: resolveOctopusHome,
+      previousHomeRecordPath,
+      runClientDoctor,
+      stopRuntime: (home) => stopRuntimeCleanly(home),
+      requestQuitForUpdate() {
+        updaterQuitInProgress = true;
+        relaunchRequested = false;
+        clientWindowClose.requestQuit();
+      },
+      createRequest: (options) => electronNet.request(options),
+      publish: broadcastUpdateState,
+      logger(level, event, detail) {
+        void appendClientLog(level, event, detail).catch(() => {});
+      },
+    });
+  }
+  return clientUpdater;
+}
+
+async function checkForUpdatesFromMenu() {
+  const updater = getClientUpdater();
+  const state = await updater.checkNow({ background: false });
+  if (state.status === "disabled") {
+    void dialog.showMessageBox({
+      type: "info",
+      message: "In-app updates are only available in packaged macOS builds.",
+      detail: `Current version: ${state.currentVersion}`,
+    });
+  } else if (state.status === "up-to-date") {
+    void dialog.showMessageBox({
+      type: "info",
+      message: `Octopus ${state.currentVersion} is up to date.`,
+    });
+  } else if (state.status === "error") {
+    void dialog.showMessageBox({
+      type: "warning",
+      message: "Could not check for updates.",
+      detail: state.message,
+    });
+  } else if (state.status === "available") {
+    focusAppropriateClientWindow();
+  }
 }
 const MAX_POLICY_PROJECTION_BYTES = 16 * 1024 * 1024;
 const WORKER_ENVIRONMENT_PANEL_KINDS = new Set([
@@ -2722,6 +2803,7 @@ if (!gotSingleInstanceLock) {
     grantLocalMediaPermissions();
     ensureRuntimeHost();
     createWindow();
+    if (app.isPackaged) void getClientUpdater().checkOnce().catch(() => {});
     if (hasLocalHome) void initializeRuntimeHost().catch((error) => appendClientLog("error", "client.startup_failed", {
       message: error instanceof Error ? error.message : String(error),
     }));
@@ -2781,14 +2863,18 @@ function startClientQuitCleanup() {
         }).catch(() => {});
       }
     }
-    if (relaunchRequested) app.relaunch();
-    const interrupted = relaunchRequested ? 0 : terminalHost?.interruptLaunch() ?? 0;
+    const archivePlan = pendingFreshHomeArchive;
+    const shouldStopExternalRuntime = Boolean(updaterQuitInProgress || archivePlan);
+    const interrupted = relaunchRequested && !archivePlan ? 0 : terminalHost?.interruptLaunch() ?? 0;
     const stopObservation = interrupted > 0 && runtimeHost
       ? runtimeHost.waitUntilStopped()
       : Promise.resolve(true);
     try {
       const [stopped] = await Promise.all([stopObservation, terminalHost?.terminate()]);
       if (!stopped) throw new Error("Octopus runtime did not stop after its launch terminal received Ctrl-C and closed");
+      if (shouldStopExternalRuntime) {
+        await stopRuntimeCleanly(archivePlan?.currentHome ?? resolveOctopusHome()).catch(() => undefined);
+      }
     } finally {
       runtimeHost?.close();
       terminalHost?.closeAll();
@@ -2802,6 +2888,13 @@ function startClientQuitCleanup() {
       await nativeBrowserHost?.stop();
       nativeBrowserHost = null;
     }
+    if (archivePlan) {
+      await archiveHomeDirectory({
+        ...archivePlan,
+        recordPath: previousHomeRecordPath,
+      });
+    }
+    if (relaunchRequested && !updaterQuitInProgress) app.relaunch();
   })().catch(async (error) => {
     await appendClientLog("error", "runtime.stop.failed", {
       message: error instanceof Error ? error.message : String(error),
@@ -2813,6 +2906,7 @@ function startClientQuitCleanup() {
 }
 
 function closeClientResources() {
+  if (!updaterQuitInProgress) clientUpdater?.dispose();
   chatgptSignIn?.dispose();
   applicationConnectionHost?.dispose();
   clearGlobalDictationShortcut();
@@ -3115,6 +3209,110 @@ ipcMain.handle("octopus:transport-defaults", async (_event, token) => {
 });
 
 ipcMain.handle("octopus:app-info", async () => clientApplicationInfo());
+
+function requireClientMainFrameWindow(event) {
+  if (!clientWindows.entryForWebContents(event.sender.id) || event.senderFrame !== event.sender.mainFrame) {
+    throw new Error("This operation must be invoked from an Octopus client window.");
+  }
+}
+
+ipcMain.handle("octopus:update-state", async (event) => {
+  requireClientMainFrameWindow(event);
+  return getClientUpdater().getState();
+});
+
+ipcMain.handle("octopus:update-check", async (event) => {
+  requireClientMainFrameWindow(event);
+  return getClientUpdater().checkNow({ background: false });
+});
+
+ipcMain.handle("octopus:update-start", async (event, token) => {
+  requireClientMainFrameWindow(event);
+  getClientAccessController().requireSession(token, ["live"]);
+  return getClientUpdater().startUpdate();
+});
+
+ipcMain.handle("octopus:update-confirm-conflict", async (event, token) => {
+  requireClientMainFrameWindow(event);
+  getClientAccessController().requireSession(token, ["live"]);
+  return getClientUpdater().confirmConflictAndContinue();
+});
+
+ipcMain.handle("octopus:update-cancel", async (event) => {
+  requireClientMainFrameWindow(event);
+  updaterQuitInProgress = false;
+  return getClientUpdater().cancelUpdate();
+});
+
+ipcMain.handle("octopus:update-open-release", async (event, url) => {
+  requireClientMainFrameWindow(event);
+  const target = validateReleasePageUrl(url);
+  await shell.openExternal(target);
+  return { opened: true, url: target };
+});
+
+ipcMain.handle("octopus:previous-home-read", async (event) => {
+  requireClientMainFrameWindow(event);
+  return readPreviousHomeRecord(previousHomeRecordPath);
+});
+
+ipcMain.handle("octopus:previous-home-dismiss", async (event) => {
+  requireClientMainFrameWindow(event);
+  return clearPreviousHomeRecord(previousHomeRecordPath);
+});
+
+ipcMain.handle("octopus:previous-home-reveal", async (event) => {
+  requireClientMainFrameWindow(event);
+  const record = readPreviousHomeRecord(previousHomeRecordPath);
+  if (!record) throw new Error("Previous Home folder is no longer available.");
+  shell.showItemInFolder(record.previousHome);
+  return { revealed: true, path: record.previousHome };
+});
+
+ipcMain.handle("octopus:archive-home-preview", async (event, token) => {
+  requireClientMainFrameWindow(event);
+  getClientAccessController().requireSession(token, ["live"]);
+  const currentHome = resolveOctopusHome();
+  return {
+    currentHome,
+    proposedArchivePath: proposedArchiveHomePath(currentHome),
+  };
+});
+
+ipcMain.handle("octopus:archive-home-for-fresh-setup", async (event, token, request = {}) => {
+  requireClientMainFrameWindow(event);
+  getClientAccessController().requireSession(token, ["live"]);
+  const currentHome = resolveOctopusHome();
+  const stat = fs.lstatSync(currentHome, { throwIfNoEntry: false });
+  if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) {
+    throw new Error(`Current Octopus Home cannot be archived: ${currentHome}`);
+  }
+  const archivePath = proposedArchiveHomePath(currentHome);
+  const reasons = Array.isArray(request?.reasons)
+    ? request.reasons.filter((entry) => typeof entry === "string" && entry.trim()).slice(0, 8)
+    : [];
+  pendingFreshHomeArchive = {
+    currentHome,
+    archivePath,
+    fromVersion: app.getVersion(),
+    toVersion: app.getVersion(),
+    reasons,
+  };
+  relaunchRequested = true;
+  clientWindowClose.requestQuit();
+  return { archiving: true, proposedArchivePath: archivePath };
+});
+
+ipcMain.handle("octopus:setup-storage-estimate", async (event, token) => {
+  requireClientMainFrameWindow(event);
+  getClientAccessController().requireSession(token, ["live"]);
+  return estimateSetupStorage({
+    baselineRegistryRoot: app.isPackaged ? resolveSourceRegistry() : "",
+    localPackageRegistryRoot: resolveLocalPackageRegistry(),
+    libraryRoot: resolveLocalPackageLibrary(),
+    octopusHome: resolveOctopusHome(),
+  });
+});
 
 ipcMain.handle("octopus:support-open", async (event, token) => {
   if (!clientWindows.entryForWebContents(event.sender.id) || event.senderFrame !== event.sender.mainFrame) throw new Error("Problem reports must be opened from the Octopus client.");
@@ -5467,6 +5665,7 @@ function setApplicationMenu() {
       label: "Octopus",
       submenu: [
         { role: "about", label: "About Octopus" },
+        { label: "Check for Updates…", click: () => { void checkForUpdatesFromMenu(); } },
         commandItem("Settings…", "open_settings"),
         { type: "separator" },
         { role: "services" },

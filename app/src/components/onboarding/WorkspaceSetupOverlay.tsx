@@ -2,7 +2,12 @@ import { useEffect, useState } from "react";
 import "../account/account.css";
 import "../catalog/application-artwork.css";
 import { providerSelectedServiceTier, providerServiceTiers, providerServiceTierAvailable } from "../chat/chatWorkspaceCapabilities";
-import type { OctopusProviderInterface } from "../../electron";
+import type {
+  OctopusPreviousHomeRecord,
+  OctopusProviderInterface,
+  OctopusSetupStorageEstimate,
+} from "../../electron";
+import { formatStorageBytes } from "../updates/AppUpdateHost";
 import {
   compileWorkspaceSetupDraft,
   createWorkspaceSetupDraft,
@@ -85,6 +90,9 @@ type Props = {
   onChange: (draft: WorkspaceSetupDraft) => void;
   onRetryCatalog: () => void;
   setupFiles: WorkspaceSetupFiles;
+  storageEstimate?: OctopusSetupStorageEstimate | null;
+  previousHome?: OctopusPreviousHomeRecord | null;
+  onRevealPreviousHome?: () => void;
 };
 
 export type WorkspaceSetupFiles = {
@@ -136,6 +144,9 @@ export function WorkspaceSetupOverlay({
   onChange,
   onRetryCatalog,
   setupFiles,
+  storageEstimate = null,
+  previousHome = null,
+  onRevealPreviousHome,
 }: Props) {
   const activeStep = draft.step === "applying" ? "review" : draft.step;
   const activeIndex = Math.max(0, STEPS.findIndex((step) => step.id === activeStep));
@@ -163,6 +174,13 @@ export function WorkspaceSetupOverlay({
     && (!["capabilities", "review"].includes(activeStep) || Boolean(
       model && activeProvider && providerServiceTierAvailable(activeProvider, model.model, draft.serviceTier ?? "default") && voiceModelValid,
     ));
+  const diskEstimate = computeSetupDiskEstimate(
+    draft,
+    catalog,
+    activeProvider,
+    availableProviders,
+    storageEstimate,
+  );
   const [fileNotice, setFileNotice] = useState<SetupFileNotice | null>(null);
 
   async function importSetup() {
@@ -278,6 +296,9 @@ export function WorkspaceSetupOverlay({
             <p className="welcome-body welcome-body-wide">{step.body}</p>
             {activeStep === "space" ? (
               <>
+                {previousHome ? (
+                  <PreviousHomeSetupNotice onReveal={onRevealPreviousHome} record={previousHome} />
+                ) : null}
                 <SpaceStep draft={draft} onChange={onChange} />
                 <SetupFileAction
                   disabled={catalogLoading || !catalog.length}
@@ -292,6 +313,7 @@ export function WorkspaceSetupOverlay({
             ) : activeStep === "capabilities" ? (
               <CapabilitiesStep
                 catalog={catalog}
+                diskEstimate={diskEstimate}
                 draft={draft}
                 error={catalogError}
                 homeRecipe={homeRecipe}
@@ -300,6 +322,7 @@ export function WorkspaceSetupOverlay({
                 onRetry={onRetryCatalog}
                 provider={activeProvider}
                 providers={availableProviders}
+                storageEstimate={storageEstimate}
                 voiceProvider={voiceProvider}
               />
             ) : (
@@ -307,8 +330,11 @@ export function WorkspaceSetupOverlay({
                 <ReviewStep
                   agentPresets={agentPresets}
                   catalog={catalog}
+                  diskEstimate={diskEstimate}
                   draft={draft}
                   homeRecipe={homeRecipe}
+                  onRevealPreviousHome={onRevealPreviousHome}
+                  previousHome={previousHome}
                   provider={activeProvider}
                   providers={availableProviders}
                   voiceProvider={voiceProvider}
@@ -490,6 +516,7 @@ function ProjectRow({
 
 function CapabilitiesStep({
   catalog,
+  diskEstimate,
   draft,
   error,
   homeRecipe,
@@ -498,9 +525,11 @@ function CapabilitiesStep({
   onRetry,
   provider,
   providers,
+  storageEstimate,
   voiceProvider,
 }: {
   catalog: WorkspaceSetupCatalogCapability[];
+  diskEstimate: SetupDiskEstimate | null;
   draft: WorkspaceSetupDraft;
   error: string;
   homeRecipe: WorkspaceSetupHomeRecipe | null;
@@ -509,6 +538,7 @@ function CapabilitiesStep({
   onRetry: () => void;
   provider: OctopusProviderInterface | null;
   providers: readonly OctopusProviderInterface[];
+  storageEstimate: OctopusSetupStorageEstimate | null;
   voiceProvider: OctopusProviderInterface | null;
 }) {
   if (loading) return <p className="setup-note">Loading available capabilities…</p>;
@@ -625,9 +655,15 @@ function CapabilitiesStep({
       {error ? <InlineError detail={error} title="Some local packages could not be read" /> : null}
       {catalog.map((capability) => {
         const selection = selections.get(`${capability.kind}:${capability.id}`);
+        const externalDownload = storageEstimate?.providerDownloadById?.[capability.id];
+        const providerNote = externalDownload
+          ? provider?.id === capability.id
+            ? `Downloads its server (~${formatStorageBytes(externalDownload.downloadBytes)} download, ~${formatStorageBytes(externalDownload.installedBytes)} installed) when connecting for Home.`
+            : `Only its lightweight descriptor is installed. Its server (~${formatStorageBytes(externalDownload.installedBytes)}) downloads only if you choose it for Home or connect it later in Applications.`
+          : undefined;
         return (
           <CapabilityRow
-            capability={capability}
+            capability={providerNote ? { ...capability, setupDetail: providerNote } : capability}
             checked={capability.included || selection?.selected === true}
             draft={draft}
             key={`${capability.kind}:${capability.id}`}
@@ -636,6 +672,7 @@ function CapabilitiesStep({
           />
         );
       })}
+      {diskEstimate ? <SetupStorageBanner estimate={diskEstimate} /> : null}
     </div>
   );
 }
@@ -710,16 +747,22 @@ function CapabilityRow({
 
 function ReviewStep({
   catalog,
+  diskEstimate,
   draft,
   agentPresets,
+  onRevealPreviousHome,
+  previousHome,
   provider,
   providers,
   homeRecipe,
   voiceProvider,
 }: {
   catalog: WorkspaceSetupCatalogCapability[];
+  diskEstimate: SetupDiskEstimate | null;
   draft: WorkspaceSetupDraft;
   agentPresets: WorkspaceSetupAgentPreset[];
+  onRevealPreviousHome?: () => void;
+  previousHome?: OctopusPreviousHomeRecord | null;
   provider: OctopusProviderInterface | null;
   providers: readonly OctopusProviderInterface[];
   homeRecipe: WorkspaceSetupHomeRecipe | null;
@@ -777,7 +820,155 @@ function ReviewStep({
         })}
       </section>
       <AdditionsReview draft={draft} />
+      {diskEstimate ? <StorageReviewCard estimate={diskEstimate} /> : null}
+      {previousHome ? <PreviousHomeSetupNotice onReveal={onRevealPreviousHome} record={previousHome} /> : null}
     </div>
+  );
+}
+
+type SetupDiskEstimate = {
+  totalBytes: number;
+  localBytes: number;
+  externalInstalledBytes: number;
+  externalDownloadBytes: number;
+  externalProviderLabel: string;
+  skippedDownloadProviders: string[];
+  availableBytes: number | null;
+  lowSpace: boolean;
+};
+
+function computeSetupDiskEstimate(
+  draft: WorkspaceSetupDraft,
+  catalog: readonly WorkspaceSetupCatalogCapability[],
+  activeProvider: OctopusProviderInterface | null,
+  availableProviders: readonly OctopusProviderInterface[],
+  estimate: OctopusSetupStorageEstimate | null,
+): SetupDiskEstimate | null {
+  if (!estimate) return null;
+  const pack = catalog.find((entry) => entry.kind === "pack");
+  const selectedIds = new Set<string>();
+  const selectionMap = new Map(draft.capabilities.map((entry) => [entry.id, entry.selected]));
+  if (pack) {
+    for (const component of pack.components) {
+      if (component.selection === "included" || selectionMap.get(component.id) === true) {
+        selectedIds.add(component.id);
+      }
+    }
+  }
+  for (const capability of draft.capabilities) {
+    if (capability.selected || capability.included) selectedIds.add(capability.id);
+  }
+  let localBytes = estimate.baselineBytes || 0;
+  for (const id of selectedIds) {
+    const bytes = estimate.packageBytesById[id];
+    if (typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0) localBytes += bytes;
+  }
+  const activeDownload = activeProvider ? estimate.providerDownloadById[activeProvider.id] : undefined;
+  const externalInstalledBytes = activeDownload?.installedBytes ?? 0;
+  const externalDownloadBytes = activeDownload?.downloadBytes ?? 0;
+  const skippedDownloadProviders = availableProviders
+    .filter((entry) => entry.id !== activeProvider?.id && Boolean(estimate.providerDownloadById[entry.id]))
+    .map((entry) => entry.label);
+  const totalBytes = localBytes + externalInstalledBytes;
+  if (totalBytes <= 0) return null;
+  const headroomBytes = 256 * 1024 * 1024;
+  const lowSpace = estimate.availableBytes !== null && estimate.availableBytes < totalBytes + headroomBytes;
+  return {
+    totalBytes,
+    localBytes,
+    externalInstalledBytes,
+    externalDownloadBytes,
+    externalProviderLabel: activeDownload && activeProvider ? activeProvider.label : "",
+    skippedDownloadProviders,
+    availableBytes: estimate.availableBytes,
+    lowSpace,
+  };
+}
+
+function SetupStorageBanner({ estimate }: { estimate: SetupDiskEstimate }) {
+  const details = [`Local Home ~${formatStorageBytes(estimate.localBytes)}`];
+  if (estimate.externalInstalledBytes > 0) {
+    details.push(
+      `${estimate.externalProviderLabel} server ~${formatStorageBytes(estimate.externalInstalledBytes)} (~${formatStorageBytes(estimate.externalDownloadBytes)} download)`,
+    );
+  } else if (estimate.skippedDownloadProviders.length > 0) {
+    details.push(`No ${estimate.skippedDownloadProviders.join(" / ")} server download`);
+  }
+  if (estimate.availableBytes !== null) {
+    details.push(`${formatStorageBytes(estimate.availableBytes)} available`);
+  }
+  return (
+    <div className="setup-row setup-row-static setup-storage-summary" data-low-space={estimate.lowSpace || undefined}>
+      <span className="setup-row-name">Estimated disk space</span>
+      <span className="setup-row-note">{details.join(" · ")}</span>
+      <span className="setup-badge">{`~${formatStorageBytes(estimate.totalBytes)}`}</span>
+    </div>
+  );
+}
+
+function StorageReviewCard({ estimate }: { estimate: SetupDiskEstimate }) {
+  return (
+    <section
+      className="welcome-card setup-review-card setup-storage-review"
+      data-low-space={estimate.lowSpace || undefined}
+      style={{ "--i": 3 } as React.CSSProperties}
+    >
+      <span className="welcome-card-title">Disk space</span>
+      <div className="setup-review-line">
+        <span className="setup-review-name">Approximate setup size</span>
+        <span className="setup-row-note">~{formatStorageBytes(estimate.totalBytes)}</span>
+      </div>
+      <div className="setup-review-line">
+        <span className="setup-review-name">Local Home &amp; components</span>
+        <span className="setup-row-note">~{formatStorageBytes(estimate.localBytes)}</span>
+      </div>
+      {estimate.externalInstalledBytes > 0 ? (
+        <div className="setup-review-line">
+          <span className="setup-review-name">{estimate.externalProviderLabel} server</span>
+          <span className="setup-row-note">
+            ~{formatStorageBytes(estimate.externalInstalledBytes)} installed (~{formatStorageBytes(estimate.externalDownloadBytes)} download)
+          </span>
+        </div>
+      ) : estimate.skippedDownloadProviders.length > 0 ? (
+        <div className="setup-review-line">
+          <span className="setup-review-name">{estimate.skippedDownloadProviders.join(" / ")} server</span>
+          <span className="setup-row-note">Not downloaded unless selected</span>
+        </div>
+      ) : null}
+      {estimate.availableBytes !== null ? (
+        <div className="setup-review-line">
+          <span className="setup-review-name">Available on volume</span>
+          <span className="setup-row-note" data-tone={estimate.lowSpace ? "danger" : undefined}>
+            {formatStorageBytes(estimate.availableBytes)}{estimate.lowSpace ? " · space is low" : ""}
+          </span>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function PreviousHomeSetupNotice({
+  onReveal,
+  record,
+}: {
+  onReveal?: () => void;
+  record: OctopusPreviousHomeRecord;
+}) {
+  return (
+    <section className="welcome-card setup-review-card setup-previous-home-card" role="status">
+      <span className="welcome-card-title">Previous Home preserved</span>
+      <div className="setup-review-line">
+        <code className="app-update-path-code">{record.previousHome}</code>
+        {onReveal ? (
+          <button className="welcome-pill" onClick={onReveal} type="button">
+            Open folder
+          </button>
+        ) : null}
+      </div>
+      <p className="setup-detail-copy">
+        After fresh setup finishes, paste this path into Home and ask Octopus to help migrate your projects, notes, or custom files.
+      </p>
+    </section>
   );
 }
 

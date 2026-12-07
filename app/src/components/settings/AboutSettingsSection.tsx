@@ -3,8 +3,9 @@ import { useEffect, useState } from "react";
 import { OcButton, OcCard, OcGroup, OcSettingsRow, OcStatus } from "../../design-system/components";
 import type { OctopusAppInfo, OctopusClientDoctorReport, OctopusTransportDefaults } from "../../electron";
 import { useProjectionGeneration } from "../../projectionLive";
-import { useAppErrorToast } from "../../toasts";
+import { appToast, useAppErrorToast } from "../../toasts";
 import { resetOnboardingState } from "../../onboarding/onboardingStorage";
+import { useAppUpdateState } from "../updates/AppUpdateHost";
 import { SettingsHeading } from "./SettingsHeading";
 import { OpenSourceLicensesDialog } from "./OpenSourceLicensesDialog";
 
@@ -20,6 +21,16 @@ export function AboutSection() {
   const [doctorReport, setDoctorReport] = useState<OctopusClientDoctorReport | null>(null);
   const [doctorState, setDoctorState] = useState<"idle" | "running" | "complete" | "error">("idle");
   const [welcomeState, setWelcomeState] = useState<"idle" | "ready" | "error">("idle");
+  const updateState = useAppUpdateState();
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateNow, setUpdateNow] = useState(() => Date.now());
+  const updateRetryAt = updateState?.status === "error" ? updateState.retryAt : undefined;
+  useEffect(() => {
+    setUpdateNow(Date.now());
+    if (!updateRetryAt || updateRetryAt <= Date.now()) return;
+    const timer = window.setTimeout(() => setUpdateNow(Date.now()), updateRetryAt - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [updateRetryAt]);
   useAppErrorToast(welcomeState === "error" ? "Could not reset the welcome screen." : "");
   useAppErrorToast(logsState === "error" ? "Could not open the client logs directory." : "");
   useAppErrorToast(doctorState === "error" ? "Doctor could not inspect the current Octopus Home." : "");
@@ -87,6 +98,53 @@ export function AboutSection() {
     }
   }
 
+  async function checkForUpdates() {
+    if (!window.octopusTransport?.checkForUpdates || updateChecking) return;
+    setUpdateChecking(true);
+    try {
+      await window.octopusTransport.checkForUpdates();
+    } catch (error) {
+      appToast.danger(error instanceof Error ? error.message : String(error));
+    } finally {
+      setUpdateChecking(false);
+    }
+  }
+
+  async function startAppUpdate() {
+    if (!window.octopusTransport?.startAppUpdate) return;
+    try {
+      await window.octopusTransport.startAppUpdate();
+    } catch (error) {
+      appToast.danger(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function openReleases(url?: string) {
+    try {
+      await window.octopusTransport?.openReleasePage?.(url);
+    } catch (error) {
+      appToast.danger(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  const updateBusy = updateChecking
+    || updateState?.status === "checking"
+    || updateState?.status === "downloading"
+    || updateState?.status === "verifying"
+    || updateState?.status === "extracting"
+    || updateState?.status === "checking_compatibility"
+    || updateState?.status === "installing";
+  const updateRateLimited = Boolean(updateRetryAt && updateRetryAt > updateNow);
+  const updateDescription = updateState?.status === "available"
+    ? `Octopus ${updateState.version} is available on GitHub Releases.`
+    : updateState?.status === "up-to-date"
+      ? `Octopus ${updateState.currentVersion} is up to date.`
+      : updateState?.status === "error"
+        ? `${updateState.message}${updateRateLimited && updateRetryAt ? ` Retry after ${new Date(updateRetryAt).toLocaleTimeString()}.` : ""}`
+        : info?.isPackaged
+          ? "Checks GitHub Releases for newer verified macOS builds."
+          : "Development build. Automatic updates run only in packaged macOS builds.";
+
   return (
     <section className="settings-section">
       <SettingsHeading
@@ -100,9 +158,41 @@ export function AboutSection() {
           <FactRow label="Version" value={info ? `${info.version}${info.isPackaged ? "" : " · development"}` : "Not reported"} />
           <FactRow label="Platform" value={info?.platform ?? "Not reported"} />
           <OcSettingsRow {...settingsTargetProps("about.update-channel")}
-            control={<OcStatus label={info?.isPackaged ? "Packaged build" : "Development build"} tone="neutral" />}
-            description="No updater or release-channel contract is installed, so the client reports its build mode instead of exposing a false selector."
-            label="Update channel"
+            control={(
+              <div className="settings-inline-actions">
+                {updateState?.status === "available" ? (
+                  <>
+                    <OcButton onClick={() => void startAppUpdate()} size="sm" variant="primary">
+                      Update to v{updateState.version}
+                    </OcButton>
+                    <OcButton onClick={() => void openReleases(updateState.releaseUrl)} size="sm" variant="secondary">
+                      Release notes
+                    </OcButton>
+                  </>
+                ) : (
+                  <>
+                    {updateState?.status === "up-to-date" ? <OcStatus label="Up to date" tone="success" /> : null}
+                    {updateState?.status === "error" ? <OcStatus label="Check failed" tone="warning" /> : null}
+                    {!info?.isPackaged ? <OcStatus label="Development build" tone="neutral" /> : null}
+                    {info?.isPackaged ? (
+                      <OcButton
+                        disabled={updateBusy || updateRateLimited}
+                        onClick={() => void checkForUpdates()}
+                        size="sm"
+                        variant="secondary"
+                      >
+                        {updateBusy ? "Checking…" : "Check for updates"}
+                      </OcButton>
+                    ) : null}
+                    <OcButton onClick={() => void openReleases(updateState?.releasePageUrl)} size="sm" variant="ghost">
+                      Releases
+                    </OcButton>
+                  </>
+                )}
+              </div>
+            )}
+            description={updateDescription}
+            label="Updates"
           />
           <OcSettingsRow {...settingsTargetProps("about.licenses")}
             control={<OcButton onClick={() => setLicensesOpen(true)} size="sm" variant="secondary">View</OcButton>}

@@ -243,7 +243,7 @@ A release bundles:
 
 The version is `version` in `app/package.json`; the packager writes it into
 the bundle, and the release tag is `v<version>`. The packager and release script
-require three numeric components (currently `0.1.0`), not an `-alpha` suffix.
+require three numeric components (currently `0.1.1`), not an `-alpha` suffix.
 The Cargo workspace declares the same version.
 
 The current distribution is **ad-hoc signed, not Apple-notarized**. Packaging

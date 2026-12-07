@@ -144,7 +144,7 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   destination("worker-environments.browser-control", "worker-environments", "Manual browser control", "Review the confirmation boundary for live CDP control.", "destination", ["cdp", "safety"]),
   destination("worker-environments.direct-viewers", "worker-environments", "Direct viewers", "Review descriptor-bounded filesystem, terminal, and desktop viewers.", "destination", ["files", "terminal", "desktop"]),
 
-  destination("about.update-channel", "about", "Update channel", "Review whether this client is a packaged or development build.", "destination", ["version", "release"]),
+  destination("about.update-channel", "about", "Updates", "Check GitHub Releases for newer Octopus versions or open release notes.", "action", ["version", "release", "update"]),
   destination("about.licenses", "about", "Open-source licenses", "Open production dependency licenses and notices.", "action", ["dependencies", "notices"]),
   destination("about.diagnostics", "about", "Diagnostics report", "Review and save diagnostics or report a problem on GitHub.", "action", ["support", "debug", "help"]),
   destination("about.logs", "about", "Logs", "Open the local rotating client log directory.", "action", ["debug", "jsonl"]),

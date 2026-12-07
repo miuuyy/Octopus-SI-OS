@@ -130,6 +130,42 @@ contextBridge.exposeInMainWorld("octopusTransport", {
   appInfo() {
     return ipcRenderer.invoke("octopus:app-info");
   },
+  updateState() {
+    return ipcRenderer.invoke("octopus:update-state");
+  },
+  checkForUpdates() {
+    return ipcRenderer.invoke("octopus:update-check");
+  },
+  startAppUpdate() {
+    return invokeAccess("octopus:update-start");
+  },
+  confirmAppUpdateConflict() {
+    return invokeAccess("octopus:update-confirm-conflict");
+  },
+  cancelAppUpdate() {
+    return ipcRenderer.invoke("octopus:update-cancel");
+  },
+  openReleasePage(url) {
+    return ipcRenderer.invoke("octopus:update-open-release", url);
+  },
+  readPreviousHome() {
+    return ipcRenderer.invoke("octopus:previous-home-read");
+  },
+  dismissPreviousHome() {
+    return ipcRenderer.invoke("octopus:previous-home-dismiss");
+  },
+  revealPreviousHome() {
+    return ipcRenderer.invoke("octopus:previous-home-reveal");
+  },
+  previewHomeArchive() {
+    return invokeAccess("octopus:archive-home-preview");
+  },
+  archiveHomeForFreshSetup(request) {
+    return invokeAccess("octopus:archive-home-for-fresh-setup", request);
+  },
+  setupStorageEstimate() {
+    return invokeAccess("octopus:setup-storage-estimate");
+  },
   openProblemReport() {
     return invokeAccess("octopus:support-open");
   },
@@ -885,5 +921,10 @@ contextBridge.exposeInMainWorld("octopusTransport", {
     const wrapped = (_event, payload) => listener(payload);
     ipcRenderer.on("octopus:client-setup-progress", wrapped);
     return () => ipcRenderer.removeListener("octopus:client-setup-progress", wrapped);
+  },
+  onUpdateState(listener) {
+    const wrapped = (_event, payload) => listener(payload);
+    ipcRenderer.on("octopus:update-state", wrapped);
+    return () => ipcRenderer.removeListener("octopus:update-state", wrapped);
   },
 });

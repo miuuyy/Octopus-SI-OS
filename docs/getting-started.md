@@ -64,10 +64,7 @@ mark, and macOS would block them one by one. The installer above downloads
 with `curl`, so nothing it installs is quarantined. Do not run Octopus from the
 mounted disk image.
 
-To update, quit Octopus and its runtime, then install the new release the same
-way. Octopus is a research preview: releases with incompatible persisted formats
-require a fresh Home through setup. Existing Homes are never migrated or repaired
-on startup; keep your sign-in credentials when resetting a disposable Home.
+To update, use the in-app update notification (or **Settings → About & Diagnostics → Check for updates** / **Octopus → Check for Updates…**), or quit Octopus and its runtime and run `install.sh` again. Packaged macOS builds check GitHub Releases with ETag caching, verify SHA-256 checksums and bundle signatures, and check your current Home for runtime/package compatibility conflicts before replacing `Octopus.app`. Octopus is a research preview: releases with incompatible persisted formats require a fresh Home through setup. When a conflict is detected, Octopus lets you cancel or continue — continuing preserves your previous Home intact in a sibling backup directory and gives you its path so you can ask Octopus to help migrate what you need after fresh setup. Existing Homes are never silently migrated or repaired on startup; your Codex sign-in in `~/.codex` stays intact.
 To uninstall, delete `Octopus.app`; your Home (`~/.octopus` by default) and the
 Codex sign-in in `~/.codex` stay until you remove them.
 
@@ -147,14 +144,18 @@ your machine:
 - The embedded launch terminal prepares a command ending in `octopus up`.
   Press Enter to run it and wait for the runtime's ready state.
 - Workspace setup asks for a starting structure, project names, the Home
-  provider and model, and optional capabilities. The base pack includes both
-  Antigravity and Codex: Home defaults to Gemini 4 Neon (`low`) via
-  Antigravity, with a separate Codex voice model choice when Home uses a
-  non-ChatGPT provider. If Home uses Antigravity, setup connects it in the
-  browser before opening Home; if you pick Codex instead, Antigravity is still
-  installed without requiring sign-in. Review the choices and select **Set up
-  Octopus**. To start from someone else's setup instead, see
-  [Setup files](#setup-files).
+  provider and model, and optional capabilities, and displays the approximate
+  disk space required (~1.1 GB for local Home components, plus ~310 MB
+  installed / ~100 MB download for Google's Antigravity ACP server if Home uses
+  Antigravity). The base pack includes both Antigravity and Codex descriptors:
+  Home defaults to Gemini 4 Neon (`low`) via Antigravity, with a separate Codex
+  voice model choice when Home uses a non-ChatGPT provider. If Home uses
+  Antigravity, setup downloads the Antigravity ACP server and connects it in
+  the browser before opening Home; if you pick Codex instead, only the
+  lightweight Antigravity descriptor is installed and the Antigravity server is
+  not downloaded unless you connect it later in **Applications**. Review the
+  choices and select **Set up Octopus**. To start from someone else's setup
+  instead, see [Setup files](#setup-files).
 
 ![Local client lock screen asking for the Administrator or Test password](images/client/client-lock.png)
 

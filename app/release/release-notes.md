@@ -2,6 +2,13 @@ Octopus OS is an agentic OS for long-horizon autonomy: what it cannot do, it bui
 
 This is an alpha research preview. Home, tasks, voice, projects, agents and the provider integrations are ready for daily use; gesture control is in beta. Persisted formats can still change between releases, and an incompatible release asks for a fresh Home.
 
+## What's new in Octopus {{version}}
+
+- **In-app release checks and updates (macOS):** Packaged macOS builds check GitHub Releases using ETag caching (`304 Not Modified`) with rate-limit-aware backoff, show a dismissible update notification with a link to the release page, and download, verify (SHA-256 + code signature), and apply updates through the standard full-screen update view. Manual checks are available in **Settings → About & Diagnostics** and **Octopus → Check for Updates…**.
+- **Safe Home conflict handling:** Before applying an update (or when opening a Home with incompatible persisted state), Octopus checks for runtime, database, and package compatibility conflicts. If a conflict is detected, you can **Cancel** or **Continue** — continuing preserves your previous Home intact in a sibling backup directory (nothing deleted; ChatGPT sign-in in `~/.codex` stays intact), sets up a fresh Home, and shows the saved previous Home path so you can ask Octopus itself to inspect and migrate what you need.
+- **Setup disk space estimate & optional Antigravity server download:** Workspace setup displays the approximate disk space needed before creating Home and clarifies when external servers download. Google's Antigravity ACP server (~100 MB download, ~310 MB installed) downloads only if you choose an Antigravity model for Home (or connect Antigravity later in Applications); picking Codex skips that download.
+- **Fixes:** Corrected the Welcome screen X link (`@miu21590`) and hardened `install.sh` to keep backup bundle swaps inside the target Applications directory for atomic replacement.
+
 Octopus {{version}} includes:
 
 - **macOS desktop app (`Octopus-{{version}}-macos-{{architecture}}.dmg`)** for macOS 14 or later ({{architecture}}), bundling the runtime, local packages, and pinned Codex CLI.
@@ -25,11 +32,12 @@ xattr -dr com.apple.quarantine /Applications/Octopus.app
 
 This build is ad-hoc signed and not notarized by Apple. Without that command macOS refuses to open it, and the tools Octopus copies into your Home would stay quarantined as well. Do not open Octopus from the disk image itself.
 
-## Requirements
+## Requirements & approximate disk space
 
 - macOS 14 or later.
 - Command Line Tools for Xcode: `xcode-select --install`. Octopus runs `python3` and `git` from them.
 - A ChatGPT account for Sign in with ChatGPT. If Codex CLI is already signed in on this Mac, Octopus uses the same sign-in in `~/.codex`.
+- **Disk space:** ~2.0 GB for `Octopus.app` plus ~1.1 GB for local Home setup (`~/.octopus`), and ~310 MB installed (~100 MB download) for Google's Antigravity ACP server if you keep an Antigravity model for Home (~3.4 GB total with Antigravity, ~3.1 GB with Codex only).
 
 ## Linux headless CLI (`x86_64`)
 

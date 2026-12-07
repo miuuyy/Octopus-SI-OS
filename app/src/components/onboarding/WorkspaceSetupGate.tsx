@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { providerServiceTierAvailable } from "../chat/chatWorkspaceCapabilities";
 import type {
+  OctopusPreviousHomeRecord,
   OctopusProviderInterface,
   OctopusClientAccessProfile,
   OctopusClientSetupPlan,
   OctopusClientSetupProgress,
   OctopusClientSetupState,
+  OctopusSetupStorageEstimate,
 } from "../../electron";
 import type {
   ClientExtensionActionStatus,
@@ -335,8 +337,13 @@ function WorkspaceHomeGate({ runtimeHome, children }: Pick<Props, "runtimeHome" 
       welcomeAfterSetup(setupShown);
       return <>{children}</>;
     }
-    return <GateState title={matrix.title} detail={matrix.detail} tone="danger"
-      action={<OcButton onClick={() => setRetry((value) => value + 1)}>Check again</OcButton>} />;
+    return (
+      <BlockedHomeConflictGate
+        detail={matrix.detail}
+        onRetry={() => setRetry((value) => value + 1)}
+        title={matrix.title}
+      />
+    );
   }
   return <WorkspaceAccountSetupGate runtimeHome={runtimeHome} setup={snapshot.clientSetup} setupShown={setupShown}>{children}</WorkspaceAccountSetupGate>;
 }
@@ -361,6 +368,8 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
   const [loading, setLoading] = useState(accessProfile === "live");
   const [draftState, setDraftState] = useState<DraftState>(loadDraft);
   const [applyState, setApplyState] = useState<WorkspaceSetupApplyState>(APPLY_IDLE);
+  const [storageEstimate, setStorageEstimate] = useState<OctopusSetupStorageEstimate | null>(null);
+  const [previousHome, setPreviousHome] = useState<OctopusPreviousHomeRecord | null>(null);
   const refreshSequence = useRef(0);
   const inFlight = useRef<Promise<void> | null>(null);
   const activeOperationId = useRef(initialSetup?.operationId ?? "");
@@ -398,6 +407,18 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
     if (accessProfile !== "live") return;
     void refresh(snapshot === null).catch(() => {});
   }, [accessProfile, refresh, structureGeneration]);
+
+  useEffect(() => {
+    if (accessProfile !== "live") return;
+    let active = true;
+    void window.octopusTransport?.setupStorageEstimate?.().then((estimate) => {
+      if (active) setStorageEstimate(estimate);
+    }).catch(() => undefined);
+    void window.octopusTransport?.readPreviousHome?.().then((record) => {
+      if (active) setPreviousHome(record);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [accessProfile]);
 
   useEffect(() => onClientSetupProgress((progress) => {
     if (!activeOperationId.current || progress.operationId !== activeOperationId.current) return;
@@ -737,14 +758,21 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
     );
   }
   if (matrix.mode === "blocked") {
+    if (matrix.recovery === "discard_draft") {
+      return (
+        <GateState
+          action={<OcButton onClick={() => resetApplyingDraft(setDraftState, setApplyState)}>Continue with existing setup</OcButton>}
+          detail={matrix.detail}
+          title={matrix.title}
+          tone="danger"
+        />
+      );
+    }
     return (
-      <GateState
-        action={matrix.recovery === "discard_draft"
-          ? <OcButton onClick={() => resetApplyingDraft(setDraftState, setApplyState)}>Continue with existing setup</OcButton>
-          : <OcButton onClick={() => void refresh(true).catch(() => {})}>Check again</OcButton>}
+      <BlockedHomeConflictGate
         detail={matrix.detail}
+        onRetry={() => void refresh(true).catch(() => {})}
         title={matrix.title}
-        tone="danger"
       />
     );
   }
@@ -764,6 +792,11 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
       agentPresets={catalogResult.pack?.recipe.agent_presets ?? []}
       onApply={apply}
       onReviewChoices={!snapshot.clientSetup || canCancelClientSetup(snapshot.clientSetup) ? reviewChoices : undefined}
+      onRevealPreviousHome={previousHome ? () => {
+        void window.octopusTransport?.revealPreviousHome?.().catch((error) => {
+          appToast.danger(error instanceof Error ? error.message : String(error));
+        });
+      } : undefined}
       onSignIn={async () => {
         try {
           const setup = await readCurrentClientSetup();
@@ -787,7 +820,9 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
       onRetryCatalog={() => {
         void refresh(true).catch(() => {});
       }}
+      previousHome={previousHome}
       setupFiles={SETUP_FILES}
+      storageEstimate={storageEstimate}
     />
   );
 }
@@ -1531,6 +1566,130 @@ function clientSetupProgressDetail(step: OctopusClientSetupProgress["step"]): st
   if (step === "extensions") return "Applying the selected additions to the Octopus client.";
   if (step === "provider") return "Confirming the account and opening the normal provider sign-in only when it is needed.";
   return "Publishing Home, the project tree, and new-task defaults.";
+}
+
+function BlockedHomeConflictGate({
+  title,
+  detail,
+  onRetry,
+}: {
+  title: string;
+  detail: string;
+  onRetry: () => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [preview, setPreview] = useState<{ currentHome: string; proposedArchivePath: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const canArchive = Boolean(window.octopusTransport?.archiveHomeForFreshSetup && window.octopusTransport?.previewHomeArchive);
+
+  async function openConfirm() {
+    if (!window.octopusTransport?.previewHomeArchive || busy) return;
+    setBusy(true);
+    try {
+      setPreview(await window.octopusTransport.previewHomeArchive());
+      setConfirming(true);
+    } catch (error) {
+      appToast.danger(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmFreshHome() {
+    if (!window.octopusTransport?.archiveHomeForFreshSetup || busy) return;
+    setBusy(true);
+    try {
+      await window.octopusTransport.archiveHomeForFreshSetup({ reasons: [title, detail].filter(Boolean) });
+    } catch (error) {
+      appToast.danger(error instanceof Error ? error.message : String(error));
+      setBusy(false);
+    }
+  }
+
+  async function copyPath(value: string) {
+    try {
+      if (window.octopusTransport?.copyText) await window.octopusTransport.copyText(value);
+      else await navigator.clipboard.writeText(value);
+      appToast.success("Previous Home path copied.");
+    } catch (error) {
+      appToast.danger(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  if (confirming && preview) {
+    return (
+      <main className="welcome" aria-labelledby="welcome-title">
+        <header className="welcome-top">
+          <div className="welcome-brand">
+            <img className="welcome-brand-mark" src="./octopus-logo.png" alt="" />
+            <span className="welcome-brand-name">Octopus&nbsp;OS</span>
+          </div>
+        </header>
+        <div className="welcome-stage setup-stage">
+          <section className="welcome-centered app-update-conflict">
+            <span className="welcome-tag">Home conflict</span>
+            <h1 id="welcome-title" className="welcome-title">Start a fresh Home?</h1>
+            <p className="welcome-body">
+              Cancel leaves your current Home untouched. Continue moves your existing Home safely aside (nothing is deleted) and restarts Octopus into fresh setup.
+            </p>
+            <div className="app-update-conflict-grid">
+              <div className="welcome-card app-update-conflict-card">
+                <span className="welcome-card-title">{title}</span>
+                <p className="app-update-conflict-hint">{detail}</p>
+              </div>
+              <div className="welcome-card app-update-conflict-card">
+                <span className="welcome-card-title">Your previous Home will be saved at</span>
+                <div className="app-update-path-row">
+                  <code className="app-update-path-code">{preview.proposedArchivePath}</code>
+                  <button
+                    className="welcome-pill"
+                    onClick={() => void copyPath(preview.proposedArchivePath)}
+                    type="button"
+                  >
+                    Copy path
+                  </button>
+                </div>
+                <p className="app-update-conflict-hint">
+                  Your ChatGPT sign-in stays intact. Once the new Home opens, paste this path into Home chat and ask Octopus itself to inspect your previous Home and migrate what you need.
+                </p>
+              </div>
+            </div>
+          </section>
+        </div>
+        <footer className="welcome-footer" data-hidden="false">
+          <div className="welcome-footer-side welcome-footer-left">
+            <button className="welcome-back" disabled={busy} onClick={() => setConfirming(false)} type="button">
+              Cancel
+            </button>
+          </div>
+          <div className="welcome-step-count" aria-hidden="true" />
+          <div className="welcome-footer-side welcome-footer-right">
+            <button className="welcome-next" disabled={busy} onClick={() => void confirmFreshHome()} type="button">
+              {busy ? "Archiving…" : "Continue"}
+            </button>
+          </div>
+        </footer>
+      </main>
+    );
+  }
+
+  return (
+    <GateState
+      action={(
+        <div className="flex items-center justify-center gap-2">
+          <OcButton onClick={onRetry}>Check again</OcButton>
+          {canArchive ? (
+            <OcButton disabled={busy} onClick={() => void openConfirm()} variant="secondary">
+              Start fresh Home…
+            </OcButton>
+          ) : null}
+        </div>
+      )}
+      detail={detail}
+      title={title}
+      tone="danger"
+    />
+  );
 }
 
 function GateState({

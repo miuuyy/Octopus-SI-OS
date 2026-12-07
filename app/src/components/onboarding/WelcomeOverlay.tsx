@@ -34,7 +34,7 @@ const primitives: Array<{ glyph: GlyphName; name: string; copy: string }> = [
 
 const HERO_SRC = "./octopus-providers.png";
 const GITHUB_URL = "https://github.com/miuuyy/Octopus-SI-OS";
-const X_URL = "https://x.com/miuuyy";
+const X_URL = "https://x.com/miu21590";
 const DOCS_URL = "https://github.com/miuuyy/Octopus-SI-OS#readme";
 
 type IdeaTheme = { heading: string; body: string; src: string };

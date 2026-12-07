@@ -58,6 +58,18 @@ declare global {
       cancelClientContextMenu(request: { requestId: string }): Promise<{ cancelled: boolean }>;
       windowZoomFactor(): number;
       appInfo(): Promise<OctopusAppInfo>;
+      updateState?(): Promise<OctopusAppUpdateState>;
+      checkForUpdates?(): Promise<OctopusAppUpdateState>;
+      startAppUpdate?(): Promise<OctopusAppUpdateState | { installing: true; version: string; archivedHomePath: string | null }>;
+      confirmAppUpdateConflict?(): Promise<{ installing: true; version: string; archivedHomePath: string | null }>;
+      cancelAppUpdate?(): Promise<OctopusAppUpdateState>;
+      openReleasePage?(url?: string): Promise<{ opened: true; url: string }>;
+      readPreviousHome?(): Promise<OctopusPreviousHomeRecord | null>;
+      dismissPreviousHome?(): Promise<{ cleared: true }>;
+      revealPreviousHome?(): Promise<{ revealed: true; path: string }>;
+      previewHomeArchive?(): Promise<{ currentHome: string; proposedArchivePath: string }>;
+      archiveHomeForFreshSetup?(request?: { reasons?: string[] }): Promise<{ archiving: true; proposedArchivePath: string }>;
+      setupStorageEstimate?(): Promise<OctopusSetupStorageEstimate>;
       openProblemReport(): Promise<void>;
       runClientDoctor(): Promise<OctopusClientDoctorReport>;
       copyText(value: string): Promise<{ copied: true }>;
@@ -283,6 +295,7 @@ declare global {
       onApplicationConnectionProgress(listener: (progress: OctopusApplicationConnectionProgress) => void): () => void;
       onWorkspaceSetupProgress(listener: (progress: OctopusWorkspaceSetupProgress) => void): () => void;
       onClientSetupProgress(listener: (progress: OctopusClientSetupProgress) => void): () => void;
+      onUpdateState?(listener: (state: OctopusAppUpdateState) => void): () => void;
     };
   }
 }
@@ -290,6 +303,69 @@ declare global {
 export type OctopusProjectionChange = {
   generation: number;
   kind: "ledger" | "runs" | "files" | "structure";
+};
+
+export type OctopusAppUpdateState =
+  | { status: "disabled" | "idle" | "checking" | "up-to-date"; currentVersion: string; releasePageUrl: string }
+  | {
+      status: "available";
+      currentVersion: string;
+      releasePageUrl: string;
+      version: string;
+      releaseUrl: string;
+      assetBytes: number | null;
+      publishedAt: string | null;
+    }
+  | {
+      status: "downloading" | "verifying" | "extracting" | "checking_compatibility" | "installing";
+      currentVersion: string;
+      releasePageUrl: string;
+      version: string;
+      releaseUrl: string;
+      percent: number | null;
+      label: string;
+      detail: string;
+      downloadedBytes?: number;
+      totalBytes?: number | null;
+    }
+  | {
+      status: "conflict_warning";
+      currentVersion: string;
+      releasePageUrl: string;
+      version: string;
+      releaseUrl: string;
+      percent: number | null;
+      currentHome: string;
+      proposedArchivePath: string;
+      conflictReasons: string[];
+      label: string;
+      detail: string;
+    }
+  | {
+      status: "error";
+      currentVersion: string;
+      releasePageUrl: string;
+      phase: "check" | "install";
+      message: string;
+      version?: string;
+      releaseUrl?: string;
+      retryAt?: number;
+    };
+
+export type OctopusPreviousHomeRecord = {
+  previousHome: string;
+  currentHome: string;
+  archivedAt: string;
+  fromVersion: string;
+  toVersion: string;
+  reasons: string[];
+};
+
+export type OctopusSetupStorageEstimate = {
+  baselineBytes: number;
+  packageBytesById: Record<string, number>;
+  providerDownloadById: Record<string, { downloadBytes: number; installedBytes: number }>;
+  availableBytes: number | null;
 };
 
 export type OctopusClientAttachmentSelectionRequest = {

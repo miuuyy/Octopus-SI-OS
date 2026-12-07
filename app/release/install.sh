@@ -148,9 +148,11 @@ TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/octopus-install.XXXXXX")"
 MOUNT_DIR="$TEMP_DIR/volume"
 MOUNTED=""
 STAGE_APP=""
+PREVIOUS_APP=""
 cleanup() {
   if [ -n "$MOUNTED" ]; then hdiutil detach -quiet "$MOUNT_DIR" || hdiutil detach -quiet -force "$MOUNT_DIR" || true; fi
   if [ -n "$STAGE_APP" ] && [ -e "$STAGE_APP" ]; then rm -rf "$STAGE_APP"; fi
+  if [ -n "$PREVIOUS_APP" ] && [ -e "$PREVIOUS_APP" ]; then rm -rf "$PREVIOUS_APP"; fi
   rm -rf "$TEMP_DIR"
 }
 trap cleanup EXIT
@@ -189,10 +191,12 @@ STAGE_APP="$INSTALL_DIR/.Octopus.app.installing.$$"
 printf 'Copying Octopus.app to %s\n' "$INSTALL_DIR"
 ditto "$SOURCE_APP" "$STAGE_APP"
 if [ -e "$TARGET_APP" ]; then
-  PREVIOUS_APP="$TEMP_DIR/Octopus.previous.app"
+  PREVIOUS_APP="$INSTALL_DIR/.Octopus.app.previous.$$"
+  rm -rf "$PREVIOUS_APP"
   mv "$TARGET_APP" "$PREVIOUS_APP"
   if ! mv "$STAGE_APP" "$TARGET_APP"; then
     mv "$PREVIOUS_APP" "$TARGET_APP"
+    PREVIOUS_APP=""
     fail "Could not replace $TARGET_APP; the previous version was kept."
   fi
 else

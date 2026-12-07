@@ -22,6 +22,7 @@ import type {
   OctopusTouchIdStatus,
 } from "./electron";
 import { appToast, AppToastViewport } from "./toasts";
+import { AppUpdateHost } from "./components/updates/AppUpdateHost";
 import { ClientPreferencesProvider } from "./clientPreferences";
 import { useRuntimeHost } from "./runtimeHost";
 import { MAIN_CLIENT_WINDOW_BOOTSTRAP } from "./shell/clientWindowModel";
@@ -74,6 +75,13 @@ export function App() {
 
   useEffect(() => { if (!access?.authenticated) setAddingWatcher(false); }, [access?.authenticated]);
 
+  const primaryUpdateHost = windowMode ? null : (
+    <AppUpdateHost
+      accessProfile={access?.authenticated ? access.profile : null}
+      showPreviousHomeBanner={Boolean(access?.authenticated && access.profile === "live" && !showWelcome && !localUnlockRequired && !launchGate)}
+    />
+  );
+
   if (!access) {
     return (
       <>
@@ -92,6 +100,7 @@ export function App() {
           </div>
         </main>
         <AppToastViewport />
+        {primaryUpdateHost}
       </>
     );
   }
@@ -150,6 +159,7 @@ export function App() {
         }}
       />
       <AppToastViewport />
+      {primaryUpdateHost}
       </>
     );
   }
@@ -163,12 +173,13 @@ export function App() {
           onUnlock={setAccess}
         />
         <AppToastViewport />
+        {primaryUpdateHost}
       </>
     );
   }
 
   if (access.profile === "live" && runtimeHost.available && runtimeHost.phase === "probing" && !runtimeHasBeenReady) {
-    return <>{primaryWindowControls}<OctopusLoadingState className="app-loading-state" label="Opening Octopus" /><AppToastViewport /></>;
+    return <>{primaryWindowControls}<OctopusLoadingState className="app-loading-state" label="Opening Octopus" /><AppToastViewport />{primaryUpdateHost}</>;
   }
 
   const launchOverlay = access.profile === "live" && (launchGate || launchVisible)
@@ -186,7 +197,7 @@ export function App() {
     : null;
 
   if (launchGate) {
-    return <>{primaryWindowControls}{launchOverlay}<AppToastViewport /></>;
+    return <>{primaryWindowControls}{launchOverlay}<AppToastViewport />{primaryUpdateHost}</>;
   }
 
   if (!access.authenticated || !access.profile) {
@@ -199,6 +210,7 @@ export function App() {
         />
         {launchOverlay}
         <AppToastViewport />
+        {primaryUpdateHost}
       </>
     );
   }
@@ -244,6 +256,7 @@ export function App() {
       ) : null}
       {launchOverlay}
       <AppToastViewport anchorToWorkspace />
+      {primaryUpdateHost}
     </>
   );
 }
