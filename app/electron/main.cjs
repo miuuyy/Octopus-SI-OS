@@ -2865,6 +2865,7 @@ function startClientQuitCleanup() {
     }
     const archivePlan = pendingFreshHomeArchive;
     const shouldStopExternalRuntime = Boolean(updaterQuitInProgress || archivePlan);
+    if (relaunchRequested && !archivePlan && !updaterQuitInProgress) app.relaunch();
     const interrupted = relaunchRequested && !archivePlan ? 0 : terminalHost?.interruptLaunch() ?? 0;
     const stopObservation = interrupted > 0 && runtimeHost
       ? runtimeHost.waitUntilStopped()
@@ -2893,8 +2894,8 @@ function startClientQuitCleanup() {
         ...archivePlan,
         recordPath: previousHomeRecordPath,
       });
+      if (relaunchRequested && !updaterQuitInProgress) app.relaunch();
     }
-    if (relaunchRequested && !updaterQuitInProgress) app.relaunch();
   })().catch(async (error) => {
     await appendClientLog("error", "runtime.stop.failed", {
       message: error instanceof Error ? error.message : String(error),

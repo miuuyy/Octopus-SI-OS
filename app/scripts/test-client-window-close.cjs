@@ -57,6 +57,10 @@ function fixture() {
     closeUnusedWatchProjections: () => effects.push("watch.close-unused"),
     terminalHost: { closeOwner: (token) => effects.push(`terminal.close:${token}`), interruptLaunch: () => { effects.push("interrupt"); return 1; }, terminate: async () => { effects.push("terminate"); }, closeAll: () => effects.push("terminals.close") },
     runtimeHost: { waitUntilStopped: async () => true, close: () => effects.push("runtime.close") },
+    stopRuntimeCleanly: async () => ({ stopped: true, pid: null }),
+    archiveHomeDirectory: async () => {},
+    previousHomeRecordPath: "/fixture/previous-home.json",
+    resolveOctopusHome: () => "/fixture/home",
   };
   const statements = main.statements.filter((node) => {
     if (ts.isVariableStatement(node)) return node.declarationList.declarations.some((d) => d.name.getText(main) === "clientWindowClose");
@@ -66,7 +70,7 @@ function fixture() {
     return owner === "app.on" && channel === "before-quit" || owner === "ipcMain.handle" && (channel?.startsWith("octopus:client-window-close-") || channel === "octopus:access-lock" || channel === "octopus:client-relaunch");
   });
   assert.equal(statements.length, 12);
-  const integration = Function(...Object.keys(dependencies), `let quitCleanupStarted = false, quitReady = false, relaunchRequested = false;\n${statements.map((n) => n.getText(main)).join("\n")}\nreturn { host: clientWindowClose, state: () => ({quitCleanupStarted,quitReady}) };`)(...Object.values(dependencies));
+  const integration = Function(...Object.keys(dependencies), `let quitCleanupStarted = false, quitReady = false, relaunchRequested = false, updaterQuitInProgress = false, pendingFreshHomeArchive = null, clientUpdater = null;\n${statements.map((n) => n.getText(main)).join("\n")}\nreturn { host: clientWindowClose, state: () => ({quitCleanupStarted,quitReady}) };`)(...Object.values(dependencies));
   function add(id, guarded = true, token = `token-${id}`) {
     const win = new Window(id);
     entries.set(id, { win, webContentsId: id, accessToken: token, primary: id === 1 }); integration.host.trackWindow(win, `window-${id}`); subscriptions.set(id, { token });
@@ -101,6 +105,7 @@ test("a pending quit keeps account reads alive until approved resource cleanup",
   assert.equal(declarations.length, 2);
   const lifecycle = Function("app", "createChatgptSignIn", `
     let chatgptSignIn = null;
+    let updaterQuitInProgress = false, clientUpdater = null;
     const resolveOperatorCodexHome = () => "/fixture/codex", resolveOctopusHome = () => "/fixture/home";
     const clearGlobalDictationShortcut = () => {};
     const cdpViewerManager = null, processViewerManager = null, clientSurfaceDocumentStore = null,
