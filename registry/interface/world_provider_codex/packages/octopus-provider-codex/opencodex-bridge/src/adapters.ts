@@ -5,6 +5,7 @@ import { resolveOpenCodeGoTransport } from "../node_modules/@bitkyc08/opencodex/
 import { getOrAllocateRequestSessionLane } from "../node_modules/@bitkyc08/opencodex/src/server/request-log-conversation.ts";
 import type { OcxProviderConfig } from "../node_modules/@bitkyc08/opencodex/src/types.ts";
 import type { ProviderAdapter } from "../node_modules/@bitkyc08/opencodex/src/adapters/base.ts";
+import { providerDestinationResolvedError } from "../node_modules/@bitkyc08/opencodex/src/lib/destination-policy.ts";
 import { createAntigravityAcpAdapter, type AntigravityAccountConfig } from "./antigravity-acp.ts";
 import { createClaudeCliAdapter } from "./claude-cli.ts";
 import { createGrokCliAdapter } from "./grok-cli.ts";
@@ -48,6 +49,33 @@ const registered = new Set(["anthropic", "azure", "google", "openai-chat", "open
 
 export function supportsAdapter(name: string): boolean {
   return Object.hasOwn(cli, name) || registered.has(name);
+}
+
+export function isLocalSubprocessAdapter(name: string): boolean {
+  return Object.hasOwn(cli, name);
+}
+
+export async function validateStartupProviderDestination(
+  provider: {
+    id: string;
+    adapter: string;
+    base_url: string;
+    allow_private_network: boolean;
+    registry_entry?: string;
+  },
+  resolveDestination: typeof providerDestinationResolvedError = providerDestinationResolvedError,
+): Promise<void> {
+  if (isLocalSubprocessAdapter(provider.adapter)) return;
+  const destinationError = await resolveDestination(
+    provider.registry_entry ?? provider.id,
+    {
+      baseUrl: provider.base_url,
+      allowPrivateNetwork: provider.allow_private_network,
+      adapter: provider.adapter as OcxProviderConfig["adapter"],
+    },
+    { allowBenchmarkAddresses: true },
+  );
+  if (destinationError) throw new Error(`provider ${provider.id} ${destinationError}`);
 }
 
 export function createProviderAdapter(provider: OcxProviderConfig, context: Context): ProviderAdapter {

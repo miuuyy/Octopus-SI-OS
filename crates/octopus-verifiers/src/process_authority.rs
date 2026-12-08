@@ -2048,11 +2048,13 @@ fn macos_process_closure(
         }
     }
     let mut bundle_roots = BTreeSet::new();
+    let xcode_bundle = developer_dir.as_deref().and_then(macos_xcode_app_bundle);
     for library in runtime_library_paths.clone() {
         runtime_library_paths.extend(macos_runtime_library_paths(
             &library,
             &BTreeSet::new(),
             runtime_roots,
+            None,
         )?);
     }
     for executable in &executables {
@@ -2061,6 +2063,7 @@ fn macos_process_closure(
             executable,
             &executable_roots,
             runtime_roots,
+            xcode_bundle.as_deref(),
         )?);
         bundle_roots.extend(executable_roots);
     }
@@ -2157,50 +2160,47 @@ fn macos_selected_executable(
         )
     })?;
     if macos_imported_libraries(&bytes).0.contains(b"/usr/lib/libxcselect.dylib".as_slice()) {
-        let developer_dir: &PathBuf = match developer_directory {
-            Some(path) => path,
-            None => developer_directory.insert(macos_developer_directory()?),
+        let developer_dir = match developer_directory {
+            Some(path) => path.clone(),
+            None => developer_directory.insert(macos_developer_directory()?).clone(),
         };
-        let mut selectors = BTreeSet::from([PathBuf::from("/private/var/select/developer_dir"), developer_dir.clone()]);
-        selectors.extend(macos_developer_sdk_metadata_paths(developer_dir));
-        let library = developer_dir.join("usr/lib/libxcrun.dylib");
-        let canonical_library = normalize_existing_path(library.clone())?;
-        if !canonical_library.starts_with(developer_dir) || !canonical_library.is_file() {
-            return Err(format!(
-                "developer selector library '{}' is outside selected developer directory '{}' or is not a file",
-                canonical_library.display(), developer_dir.display()
-            ));
-        }
-        let libraries = BTreeSet::from([library, canonical_library]);
         let resolver = PathBuf::from("/usr/bin/xcrun");
+        let build_developer_access = |dir: &Path| -> Result<(BTreeSet<PathBuf>, BTreeSet<PathBuf>), String> {
+            let mut selectors = BTreeSet::from([PathBuf::from("/private/var/select/developer_dir"), dir.to_path_buf()]);
+            selectors.extend(macos_developer_sdk_metadata_paths(dir));
+            selectors.extend(macos_xcode_license_metadata_paths(dir));
+            let library = dir.join("usr/lib/libxcrun.dylib");
+            let canonical_library = normalize_existing_path(library.clone())?;
+            if !canonical_library.starts_with(dir) || !canonical_library.is_file() {
+                return Err(format!(
+                    "developer selector library '{}' is outside selected developer directory '{}' or is not a file",
+                    canonical_library.display(), dir.display()
+                ));
+            }
+            Ok((selectors, BTreeSet::from([library, canonical_library])))
+        };
         if executable == resolver {
+            let (selectors, libraries) = build_developer_access(&developer_dir)?;
             return Ok(Some((selectors, executable.to_path_buf(), libraries)));
         }
-        let output = std::process::Command::new(&resolver)
-            .args([OsStr::new("--no-cache"), OsStr::new("--find"), name])
-            .env_clear()
-            .env("DEVELOPER_DIR", developer_dir)
-            .output()
-            .map_err(|error| {
-                format!(
-                    "developer executable '{}' cannot be selected: {error}",
-                    executable.display()
-                )
-            })?;
-        if !output.status.success() {
-            return Err(format!(
-                "developer executable '{}' selection failed: {}",
-                executable.display(),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
-        }
-        let selected = std::str::from_utf8(&output.stdout)
-            .map_err(|error| format!("developer executable selection is not UTF-8: {error}"))?
-            .trim();
-        let selected = normalize_existing_path(PathBuf::from(selected))?;
-        if !selected.starts_with(developer_dir) || !executable_file(&selected) {
-            return Err(format!("developer executable '{}' is not an executable inside selected developer directory '{}'", selected.display(), developer_dir.display()));
-        }
+        let mut active_dir = developer_dir;
+        let selected = match macos_xcrun_find(&resolver, name, &active_dir, executable) {
+            Ok(selected) => selected,
+            Err(primary_error) => {
+                let fallback_dir = macos_selected_developer_directory()
+                    .ok()
+                    .filter(|candidate| candidate != &active_dir);
+                if let Some(fallback_dir) = fallback_dir {
+                    let selected = macos_xcrun_find(&resolver, name, &fallback_dir, executable)?;
+                    active_dir = fallback_dir.clone();
+                    *developer_directory = Some(fallback_dir);
+                    selected
+                } else {
+                    return Err(primary_error);
+                }
+            }
+        };
+        let (selectors, libraries) = build_developer_access(&active_dir)?;
         return Ok(Some((selectors, selected, libraries)));
     }
     let selector = PathBuf::from("/private/var/select").join(name);
@@ -2234,7 +2234,46 @@ fn macos_selected_executable(
 }
 
 #[cfg(target_os = "macos")]
-fn macos_developer_directory() -> Result<PathBuf, String> {
+fn macos_xcrun_find(
+    resolver: &Path,
+    name: &OsStr,
+    developer_dir: &Path,
+    executable: &Path,
+) -> Result<PathBuf, String> {
+    let output = std::process::Command::new(resolver)
+        .args([OsStr::new("--no-cache"), OsStr::new("--find"), name])
+        .env_clear()
+        .env("DEVELOPER_DIR", developer_dir)
+        .output()
+        .map_err(|error| {
+            format!(
+                "developer executable '{}' cannot be selected: {error}",
+                executable.display()
+            )
+        })?;
+    if !output.status.success() {
+        return Err(format!(
+            "developer executable '{}' selection failed: {}",
+            executable.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let selected = std::str::from_utf8(&output.stdout)
+        .map_err(|error| format!("developer executable selection is not UTF-8: {error}"))?
+        .trim();
+    let selected = normalize_existing_path(PathBuf::from(selected))?;
+    if !selected.starts_with(developer_dir) || !executable_file(&selected) {
+        return Err(format!(
+            "developer executable '{}' is not an executable inside selected developer directory '{}'",
+            selected.display(),
+            developer_dir.display()
+        ));
+    }
+    Ok(selected)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_selected_developer_directory() -> Result<PathBuf, String> {
     let output = std::process::Command::new("/usr/bin/xcode-select")
         .arg("--print-path")
         .env_clear()
@@ -2249,6 +2288,70 @@ fn macos_developer_directory() -> Result<PathBuf, String> {
         return Err("macOS developer directory selection did not return an absolute path".into());
     }
     normalize_existing_directory(path)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_command_line_tools_directory() -> Option<PathBuf> {
+    let clt = normalize_existing_directory(Path::new("/Library/Developer/CommandLineTools")).ok()?;
+    let library = normalize_existing_path(clt.join("usr/lib/libxcrun.dylib")).ok()?;
+    (library.starts_with(&clt) && library.is_file()).then_some(clt)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_xcode_app_bundle(developer_dir: &Path) -> Option<PathBuf> {
+    if developer_dir.file_name() != Some(OsStr::new("Developer")) {
+        return None;
+    }
+    let contents = developer_dir.parent()?;
+    if contents.file_name() != Some(OsStr::new("Contents")) {
+        return None;
+    }
+    let bundle = contents.parent()?;
+    bundle
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| name.ends_with(".app"))
+        .then(|| bundle.to_path_buf())
+}
+
+#[cfg(target_os = "macos")]
+fn macos_preferred_developer_directory(selected: PathBuf, command_line_tools: Option<PathBuf>) -> PathBuf {
+    if macos_xcode_app_bundle(&selected).is_some() {
+        if let Some(clt) = command_line_tools {
+            return clt;
+        }
+    }
+    selected
+}
+
+#[cfg(target_os = "macos")]
+fn macos_developer_directory() -> Result<PathBuf, String> {
+    Ok(macos_preferred_developer_directory(
+        macos_selected_developer_directory()?,
+        macos_command_line_tools_directory(),
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn macos_xcode_license_metadata_paths(developer_dir: &Path) -> BTreeSet<PathBuf> {
+    let mut paths = BTreeSet::new();
+    let Some(bundle) = macos_xcode_app_bundle(developer_dir) else {
+        return paths;
+    };
+    let mut candidates = vec![
+        bundle.join("Contents/Info.plist"),
+        bundle.join("Contents/Resources/LicenseInfo.plist"),
+        PathBuf::from("/Library/Preferences/com.apple.dt.Xcode.plist"),
+    ];
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|path| path.is_absolute()) {
+        candidates.push(home.join("Library/Preferences/com.apple.dt.Xcode.plist"));
+    }
+    for candidate in candidates {
+        if candidate.is_file() {
+            paths.insert(candidate);
+        }
+    }
+    paths
 }
 
 #[cfg(target_os = "macos")]
@@ -2342,6 +2445,7 @@ fn macos_runtime_library_paths(
     executable: &Path,
     bundle_roots: &BTreeSet<PathBuf>,
     runtime_roots: &BTreeSet<PathBuf>,
+    skip_bundle_scan: Option<&Path>,
 ) -> Result<BTreeSet<PathBuf>, String> {
     let executable_bytes = std::fs::read(executable).map_err(|error| error.to_string())?;
     let (_, executable_rpaths) = macos_imported_libraries(&executable_bytes);
@@ -2349,6 +2453,9 @@ fn macos_runtime_library_paths(
         .filter_map(|path| resolve_macos_import(path, executable, executable)).collect::<Vec<_>>();
     let mut candidates = BTreeSet::from([executable.to_path_buf()]);
     for root in bundle_roots {
+        if skip_bundle_scan == Some(root.as_path()) {
+            continue;
+        }
         collect_macos_runtime_candidates(root, &mut candidates)?;
     }
     let mut pending = candidates.into_iter().map(|path| (path, inherited_rpaths.clone())).collect::<BTreeMap<_, _>>();
@@ -3192,6 +3299,30 @@ mod native_path_tests {
             assert!(output.status.success(), "{executable}: {}", String::from_utf8_lossy(&output.stderr));
             assert!(!output.stdout.is_empty());
         }
+    }
+
+    #[test]
+    fn macos_xcode_developer_dir_prefers_command_line_tools_and_collects_xcode_license_metadata() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let xcode_app = root.path().join("Xcode.app");
+        let xcode_dev = xcode_app.join("Contents/Developer");
+        let clt = root.path().join("CommandLineTools");
+        std::fs::create_dir_all(xcode_app.join("Contents/Resources")).unwrap();
+        std::fs::create_dir_all(&xcode_dev).unwrap();
+        std::fs::create_dir_all(&clt).unwrap();
+        std::fs::write(xcode_app.join("Contents/Info.plist"), "<plist/>").unwrap();
+        std::fs::write(xcode_app.join("Contents/Resources/LicenseInfo.plist"), "<plist/>").unwrap();
+
+        assert_eq!(macos_xcode_app_bundle(&xcode_dev), Some(xcode_app.clone()));
+        assert_eq!(macos_xcode_app_bundle(&clt), None);
+        assert_eq!(macos_preferred_developer_directory(xcode_dev.clone(), Some(clt.clone())), clt);
+        assert_eq!(macos_preferred_developer_directory(xcode_dev.clone(), None), xcode_dev);
+        assert_eq!(macos_preferred_developer_directory(clt.clone(), Some(clt.clone())), clt);
+
+        let license_paths = macos_xcode_license_metadata_paths(&xcode_dev);
+        assert!(license_paths.contains(&xcode_app.join("Contents/Info.plist")));
+        assert!(license_paths.contains(&xcode_app.join("Contents/Resources/LicenseInfo.plist")));
+        assert!(macos_xcode_license_metadata_paths(&clt).is_empty());
     }
 
     #[test]

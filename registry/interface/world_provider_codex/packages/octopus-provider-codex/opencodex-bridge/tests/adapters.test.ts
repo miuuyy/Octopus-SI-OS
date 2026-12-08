@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createProviderAdapter } from "../src/adapters.ts";
+import { createProviderAdapter, isLocalSubprocessAdapter, validateStartupProviderDestination } from "../src/adapters.ts";
 import { parseRequest } from "../node_modules/@bitkyc08/opencodex/src/responses/parser.ts";
 import { getProviderRegistryEntry } from "../node_modules/@bitkyc08/opencodex/src/providers/registry.ts";
 import { providerConfigSeed } from "../node_modules/@bitkyc08/opencodex/src/providers/derive.ts";
@@ -49,4 +49,68 @@ test("shared factory preserves OpenCode Go mixed wires, caller prompts and conve
     expect(sessions[0]).toBe(sessions[1]);
     expect(sessions[0]).not.toBe(sessions[2]);
   }
+});
+
+test("startup destination validation skips local subprocess adapters and allows Fake-IP benchmark DNS for HTTP providers", async () => {
+  for (const adapter of ["antigravity-acp", "claude-cli", "grok-cli"]) {
+    expect(isLocalSubprocessAdapter(adapter)).toBe(true);
+    let called = false;
+    await validateStartupProviderDestination(
+      {
+        id: `world_provider_${adapter.replaceAll("-", "_")}`,
+        adapter,
+        base_url: "https://cloudcode-pa.googleapis.com",
+        allow_private_network: false,
+      },
+      async () => {
+        called = true;
+        return "baseUrl hostname cloudcode-pa.googleapis.com resolves to a benchmark address (198.18.92.41)";
+      },
+    );
+    expect(called).toBe(false);
+  }
+
+  expect(isLocalSubprocessAdapter("openai-responses")).toBe(false);
+  let seenOptions: { allowBenchmarkAddresses?: boolean } | undefined;
+  let seenName: string | undefined;
+  await validateStartupProviderDestination(
+    {
+      id: "world_provider_openai_home_1",
+      registry_entry: "openai",
+      adapter: "openai-responses",
+      base_url: "https://api.openai.com/v1",
+      allow_private_network: false,
+    },
+    async (name, _provider, options) => {
+      seenName = name;
+      seenOptions = options;
+      return null;
+    },
+  );
+  expect(seenName).toBe("openai");
+  expect(seenOptions).toEqual({ allowBenchmarkAddresses: true });
+
+  await expect(
+    validateStartupProviderDestination(
+      {
+        id: "world_provider_openai_home_1",
+        registry_entry: "openai",
+        adapter: "openai-responses",
+        base_url: "https://198.18.92.41/v1",
+        allow_private_network: false,
+      },
+    ),
+  ).rejects.toThrow(/benchmark address/);
+
+  await expect(
+    validateStartupProviderDestination(
+      {
+        id: "world_provider_openai_home_1",
+        registry_entry: "openai",
+        adapter: "openai-responses",
+        base_url: "https://169.254.169.254/v1",
+        allow_private_network: false,
+      },
+    ),
+  ).rejects.toThrow(/metadata endpoint/);
 });

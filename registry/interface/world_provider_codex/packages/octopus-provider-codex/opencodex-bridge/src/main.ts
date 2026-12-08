@@ -1,4 +1,4 @@
-import { createProviderAdapter, supportsAdapter } from "./adapters.ts";
+import { createProviderAdapter, supportsAdapter, validateStartupProviderDestination } from "./adapters.ts";
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { ANTIGRAVITY_ACCOUNT_PROVIDER, closeAntigravityConversations, AntigravityAccountError, antigravityAccountStatus, antigravityInstall, antigravityLogin, antigravityLogout, type AntigravityAccountConfig } from "./antigravity-acp.ts";
@@ -23,7 +23,6 @@ import {
 } from "../node_modules/@bitkyc08/opencodex/src/lib/translator-budget.ts";
 import {
   assertProviderDestinationAllowed,
-  providerDestinationResolvedError,
 } from "../node_modules/@bitkyc08/opencodex/src/lib/destination-policy.ts";
 import { isLocalUpstream } from "../node_modules/@bitkyc08/opencodex/src/lib/local-upstream.ts";
 import { redactSecretString } from "../node_modules/@bitkyc08/opencodex/src/lib/redact.ts";
@@ -1085,11 +1084,7 @@ try {
     process.exit(0);
   }
   const config = parseConfig(raw);
-  const destinationError = await providerDestinationResolvedError(config.provider.id, {
-    baseUrl: config.provider.base_url,
-    allowPrivateNetwork: config.provider.allow_private_network,
-  });
-  if (destinationError) throw new Error(`provider ${config.provider.id} ${destinationError}`);
+  await validateStartupProviderDestination(config.provider);
   if (config.provider.vertex) bindVertexCredentials(config.provider.vertex);
   await serve(config);
 } catch (error) {
