@@ -461,7 +461,12 @@ fn run_package_process(
             "source": e.to_string()
         })
     })?;
-    let environment = verifier_environment().map_err(|error| {
+    let environment = verifier_environment_for(
+        &ctx.descriptor.authority,
+        &ctx.repository_root,
+        scratch_dir.path(),
+    )
+    .map_err(|error| {
         serde_json::json!({
             "runner": "package_process",
             "verifier": ctx.descriptor.id.as_str(),
@@ -726,11 +731,186 @@ fn create_scratch_dir(
         .map_err(|error| failure("verifier scratch directory cannot be created", error))
 }
 
-fn verifier_environment() -> Result<BTreeMap<String, OsString>, String> {
-    let path = std::env::var_os("PATH")
+fn verifier_environment_for(
+    authority: &octopus_descriptors::ProcessAuthoritySpec,
+    repository_root: &Path,
+    scratch_dir: &Path,
+) -> Result<BTreeMap<String, OsString>, String> {
+    let host_path = std::env::var_os("PATH")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "host PATH is absent".to_string())?;
+    let path = resolve_verifier_search_path(authority, repository_root, scratch_dir, &host_path);
     Ok(BTreeMap::from([("PATH".to_string(), path)]))
+}
+
+fn is_bare_command(command: &str) -> bool {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let path = Path::new(trimmed);
+    !path.is_absolute() && path.components().count() == 1
+}
+
+type VerifierCommandProbeKey = (OsString, String, Vec<String>, Vec<String>, Vec<String>);
+
+fn verifier_command_probe_cache()
+-> &'static std::sync::Mutex<BTreeMap<VerifierCommandProbeKey, Option<(PathBuf, Vec<PathBuf>)>>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<BTreeMap<VerifierCommandProbeKey, Option<(PathBuf, Vec<PathBuf>)>>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(BTreeMap::new()))
+}
+
+fn probe_sandboxed_command(
+    command: &str,
+    relative_paths: &[octopus_descriptors::ProcessExecutableRelativePathSpec],
+    read_paths: &std::collections::BTreeSet<String>,
+    optional_read_paths: &std::collections::BTreeSet<String>,
+    candidate_dir: &Path,
+    repository_root: &Path,
+    scratch_dir: &Path,
+) -> bool {
+    let probe_dir = match tempfile::Builder::new()
+        .prefix("command-probe-")
+        .tempdir_in(scratch_dir)
+    {
+        Ok(dir) => dir,
+        Err(_) => return false,
+    };
+    let candidate_path = candidate_dir.as_os_str().to_os_string();
+    let spec = octopus_descriptors::ProcessAuthoritySpec {
+        executable_commands: std::collections::BTreeSet::from([command.to_string()]),
+        read_executable_relative_paths: relative_paths.to_vec(),
+        read_paths: read_paths.clone(),
+        optional_read_paths: optional_read_paths.clone(),
+        sandbox_mode: octopus_descriptors::ProcessSandboxMode::Enforced,
+        ..Default::default()
+    };
+    let environment = BTreeMap::from([("PATH".to_string(), candidate_path.clone())]);
+    let Ok(resolved) = spec.resolve(
+        repository_root,
+        &BTreeMap::new(),
+        &environment,
+        std::iter::empty(),
+        [probe_dir.path().to_path_buf()],
+        std::iter::empty(),
+        std::iter::empty(),
+    ) else {
+        return false;
+    };
+    let Ok(prepared) = resolved.authority.prepare(
+        command,
+        &[OsString::from("--version")],
+        probe_dir.path(),
+        Some(candidate_path.as_os_str()),
+        probe_dir.path(),
+    ) else {
+        return false;
+    };
+    matches!(
+        run_process_with_timeout(
+            prepared,
+            &environment,
+            probe_dir.path(),
+            Some(Duration::from_secs(2)),
+            &|| false,
+            None,
+        ),
+        Ok((true, _, _))
+    )
+}
+
+fn resolve_verifier_search_path(
+    authority: &octopus_descriptors::ProcessAuthoritySpec,
+    repository_root: &Path,
+    scratch_dir: &Path,
+    host_path: &std::ffi::OsStr,
+) -> OsString {
+    if authority.sandbox_mode != octopus_descriptors::ProcessSandboxMode::Enforced {
+        return host_path.to_os_string();
+    }
+    let directories = std::env::split_paths(host_path).collect::<Vec<_>>();
+    let mut skipped_dirs = std::collections::BTreeSet::new();
+    let mut selected_dirs = std::collections::BTreeSet::new();
+    for command in &authority.executable_commands {
+        if !is_bare_command(command) {
+            continue;
+        }
+        let matching_dirs = directories
+            .iter()
+            .filter(|dir| {
+                process_authority::resolve_executable(command, repository_root, Some(dir.as_os_str()))
+                    .is_ok()
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if matching_dirs.len() <= 1 {
+            continue;
+        }
+        let relative_bindings = authority
+            .read_executable_relative_paths
+            .iter()
+            .filter(|binding| binding.executable == *command)
+            .cloned()
+            .collect::<Vec<_>>();
+        let key: VerifierCommandProbeKey = (
+            host_path.to_os_string(),
+            command.clone(),
+            relative_bindings
+                .iter()
+                .map(|binding| binding.relative_path.clone())
+                .collect(),
+            authority.read_paths.iter().cloned().collect(),
+            authority.optional_read_paths.iter().cloned().collect(),
+        );
+        let cached = verifier_command_probe_cache()
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&key).cloned());
+        let outcome = match cached {
+            Some(entry) => entry,
+            None => {
+                let mut failed = Vec::new();
+                let mut winner = None;
+                for dir in &matching_dirs {
+                    if probe_sandboxed_command(
+                        command,
+                        &relative_bindings,
+                        &authority.read_paths,
+                        &authority.optional_read_paths,
+                        dir,
+                        repository_root,
+                        scratch_dir,
+                    ) {
+                        winner = Some(dir.clone());
+                        break;
+                    }
+                    failed.push(dir.clone());
+                }
+                let result = winner.map(|dir| (dir, failed));
+                if let Ok(mut cache) = verifier_command_probe_cache().lock() {
+                    if cache.len() >= 128 {
+                        cache.clear();
+                    }
+                    cache.insert(key, result.clone());
+                }
+                result
+            }
+        };
+        if let Some((winner, failed)) = outcome {
+            selected_dirs.insert(winner);
+            skipped_dirs.extend(failed);
+        }
+    }
+    if skipped_dirs.is_empty() {
+        return host_path.to_os_string();
+    }
+    let filtered = directories
+        .into_iter()
+        .filter(|dir| selected_dirs.contains(dir) || !skipped_dirs.contains(dir))
+        .collect::<Vec<_>>();
+    std::env::join_paths(filtered).unwrap_or_else(|_| host_path.to_os_string())
 }
 
 fn terminate_verifier_process(child: &mut std::process::Child) {
@@ -1327,5 +1507,44 @@ mod tests {
             let _ = unsafe { libc::kill(grandchild_pid, libc::SIGKILL) };
         }
         assert!(reaped, "grandchild pid {grandchild_pid} was not reaped");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sandbox_enforced_verifier_skips_non_runnable_shim_on_path() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let (shim_dir, scratch_dir) = (temp.path().join("shims"), temp.path().join("scratch"));
+        let outside_config = temp.path().join("shim-config.toml");
+        for dir in [&shim_dir, &temp.path().join("lib"), &scratch_dir] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(&outside_config, "python = '3.12'\n").unwrap();
+        let shim = shim_dir.join("python3");
+        std::fs::write(
+            &shim,
+            format!("#!/bin/sh\n/bin/cat '{}' >/dev/null || exit 1\necho 'fake shim'\n", outside_config.display()),
+        ).unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let host_path = std::env::var_os("PATH").expect("host PATH");
+        let combined_path = std::env::join_paths(
+            std::iter::once(shim_dir.clone()).chain(std::env::split_paths(&host_path)),
+        ).unwrap();
+        let authority = octopus_descriptors::ProcessAuthoritySpec {
+            executable_commands: std::collections::BTreeSet::from(["/usr/bin/env".into(), "python3".into()]),
+            read_executable_relative_paths: vec![octopus_descriptors::ProcessExecutableRelativePathSpec {
+                executable: "python3".into(),
+                relative_path: "../lib".into(),
+            }],
+            sandbox_mode: octopus_descriptors::ProcessSandboxMode::Enforced,
+            ..Default::default()
+        };
+        let resolved_path = resolve_verifier_search_path(&authority, temp.path(), &scratch_dir, combined_path.as_os_str());
+        assert!(!std::env::split_paths(&resolved_path).any(|dir| dir == shim_dir));
+        let selected = process_authority::resolve_executable("python3", temp.path(), Some(resolved_path.as_os_str()))
+            .expect("runnable python3 after shim dir");
+        assert_ne!(selected, shim.canonicalize().unwrap());
     }
 }

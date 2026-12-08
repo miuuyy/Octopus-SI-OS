@@ -1272,6 +1272,7 @@ pub(super) struct WriterHistory {
     next_seq: u64,
     current: Vec<u8>,
     pending: Option<(String, OrderedArguments, Movement)>,
+    admitted_calls: BTreeSet<ContentHash>,
     completed: BTreeMap<String, (u64, bool)>,
     applied_calls: BTreeMap<String, u64>,
     result_calls: BTreeMap<u64, ArtifactRef>,
@@ -1323,6 +1324,7 @@ fn with_history<T>(
             next_seq: 0,
             current: binding.initial_bytes()?,
             pending: None,
+            admitted_calls: BTreeSet::new(),
             completed: BTreeMap::new(),
             applied_calls: BTreeMap::new(),
             result_calls: BTreeMap::new(),
@@ -1447,6 +1449,7 @@ fn with_history<T>(
             return Err("writer snapshot integrity failed".into());
         }
         if call_edge {
+            current.admitted_calls.insert(reference.content);
             let call: octopus_tool_handlers::ToolCallArtifact =
                 serde_json::from_slice(&payload).map_err(|e| e.to_string())?;
             if manifest.label != declared.call_label
@@ -1696,7 +1699,106 @@ struct Attempt {
 }
 
 impl ProviderOutputHandoff {
+    fn writer_call_verification_failed(
+        &self,
+        declared: &CheckedRunWriter,
+        binding_run: &RunId,
+        manifest_hash: &ContentHash,
+        payload_hash: &ContentHash,
+    ) -> Result<bool, String> {
+        let limits = self.ctx.required_host_io_limits()?;
+        let evidence = CheckedRunEvidence {
+            movements_path: &self.ctx.movements_path,
+            ledger_index_path: &self.ctx.ledger_index_path,
+            blobs_dir: &self.ctx.blobs_dir,
+            max_control_frame_bytes: limits.max_control_frame_bytes,
+            max_manifest_bytes: limits.max_manifest_bytes,
+            max_payload_bytes: limits.max_payload_bytes,
+        };
+        let mut reader = FileCheckedRunReader::open(&evidence, None)?;
+        let indexed_plan = (|| -> Option<(std::collections::VecDeque<octopus_ledger_index::IndexedMovementRowRange>, u64, u64)> {
+            let index = LedgerSqliteReader::open(self.ctx.ledger_index_path.as_path()).ok()?;
+            let progress = index.progress().ok()?;
+            if progress.watermark == 0 {
+                return None;
+            }
+            let file_len = reader.reader.get_ref().metadata().ok()?.len();
+            if progress.durable_end_offset > file_len {
+                return None;
+            }
+            let tail = index.movement_row_range(progress.watermark - 1).ok()??;
+            if tail.end_offset != progress.durable_end_offset {
+                return None;
+            }
+            let rows = index
+                .movement_rows_touching_run(binding_run.as_str(), 0, progress.watermark)
+                .ok()??;
+            Some((rows.into(), progress.watermark, progress.durable_end_offset))
+        })();
+        let check_movement = |reader: &mut FileCheckedRunReader<'_>, movement: &Movement| -> Result<bool, String> {
+            if movement.kind != MovementKind::VerificationFailed
+                || movement.from != Endpoint::Interface(declared.source.clone())
+                || movement.run() != Some(binding_run)
+            {
+                return Ok(false);
+            }
+            let Some(metadata) = movement
+                .invocation_metadata
+                .as_ref()
+                .and_then(|value| value.invocation())
+            else {
+                return Ok(false);
+            };
+            if metadata.verification_failure.is_none() {
+                return Ok(false);
+            }
+            let Some(reference) = movement.artifact.as_ref() else {
+                return Ok(false);
+            };
+            if &reference.content != manifest_hash {
+                return Ok(false);
+            }
+            let (manifest, payload) = reader.artifact(reference)?;
+            Ok(manifest.label == declared.call_label && &ContentHash::of_bytes(&payload) == payload_hash)
+        };
+        if let Some((mut rows, watermark, durable_end_offset)) = indexed_plan {
+            while let Some(row) = rows.pop_front() {
+                reader
+                    .reader
+                    .seek(std::io::SeekFrom::Start(row.start_offset))
+                    .map_err(|error| error.to_string())?;
+                reader.next_seq = row.seq;
+                let Some(movement) = reader.movement_with_grant_if(row.seq, |_| false)? else {
+                    continue;
+                };
+                if check_movement(&mut reader, &movement)? {
+                    return Ok(true);
+                }
+            }
+            reader
+                .reader
+                .seek(std::io::SeekFrom::Start(durable_end_offset))
+                .map_err(|error| error.to_string())?;
+            reader.next_seq = watermark;
+        }
+        loop {
+            let seq = reader.next_seq;
+            let Some(movement) = reader.movement_with_grant_if(seq, |_| false)? else {
+                return Ok(false);
+            };
+            if check_movement(&mut reader, &movement)? {
+                return Ok(true);
+            }
+        }
+    }
+
     fn writer_attempts(&self, authoring_generation: u64) -> Result<Vec<Attempt>, String> {
+        let (binding_run, admitted_calls) = with_history(
+            &self.ctx,
+            &self.session.writer_history,
+            &self.config,
+            |history| (history.binding.run.clone(), history.admitted_calls.clone()),
+        )?;
         let paths = self.session.writer_call_generations.lock()
             .map_err(|_| "provider writer call index is poisoned".to_string())?
             .candidates(&self.hand_in_root, authoring_generation)?;
@@ -1735,6 +1837,18 @@ impl ProviderOutputHandoff {
                 continue;
             };
             if declared_generation.flatten().is_some_and(|generation| generation != authoring_generation) {
+                continue;
+            }
+            let manifest_hash = ContentHash::of_bytes(&snapshot.manifest_bytes);
+            let payload_hash = ContentHash::of_bytes(&snapshot.payload_bytes);
+            if !admitted_calls.contains(&manifest_hash)
+                && self.writer_call_verification_failed(
+                    &declared,
+                    &binding_run,
+                    &manifest_hash,
+                    &payload_hash,
+                )?
+            {
                 continue;
             }
             let call: OrderedCall = serde_json::from_value(value).map_err(|e| e.to_string())?;

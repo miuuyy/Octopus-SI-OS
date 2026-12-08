@@ -525,4 +525,75 @@ async fn exercise_interrupted_source_order(
     h.session = ProviderHandoffSession::new(&h.ctx).unwrap();
     let error = h.recover_source().await.unwrap_err();
     assert!(error.contains("admitted ledger evidence"), "{error}");
+
+    let mut rejected = h.clone();
+    rejected.ctx.movements_path = h.var_dir.join("writer-verification-failed.jsonl");
+    rejected.ctx.ledger_index_path = h.var_dir.join("writer-verification-failed.sqlite");
+    rejected.hand_in_root = h.var_dir.join("writer-verification-failed-calls");
+    let mut seed: serde_json::Value = serde_json::from_slice(&initial).unwrap();
+    let writer_id = RunId::new("run_writer_verification_failed");
+    let writer_record = separate_writer_run(&mut seed, &rejected.ctx.interface, &writer_id).unwrap();
+    std::fs::write(rejected.run_path.parent().unwrap().join(format!("{writer_id}.json")), JsonFormat::Compact.encode(&writer_record).unwrap()).unwrap();
+    let seed_bytes = JsonFormat::Compact.encode(&seed).unwrap();
+    std::fs::write(&rejected.run_path, &seed_bytes).unwrap();
+    let seed_record = RunRecord::from_bytes(&seed_bytes).unwrap();
+    rejected.config = attempt_config(&seed_record, &h.config).unwrap();
+    rejected.bound_topology = test_bound_topology(&rejected.config);
+    rejected.source_movement_seq = 1;
+    let mut rejected_ledger = vec![ledger_row(0)];
+    let stable_cp = seed_record.checkpoints.iter()
+        .find(|cp| checkpoint_record_matches_template(cp, rejected.config.checkpoint_for_role(RunAuthoringCheckpointRole::Stable).unwrap(), &run))
+        .unwrap().id.clone();
+    edge(&rejected, &mut rejected_ledger, &seed_bytes, &stable_cp, &input.artifact_file, rejected.ctx.interface.clone(), MovementKind::InterfaceOutbound);
+    let make_attempt = |text: &str| {
+        let out = InterfaceArtifactFile::write(rejected.var_dir.join("writer-vf-out"), "interface.artifact.output", text.as_bytes()).unwrap();
+        let authored = rejected.author_run(&seed_bytes, &[input.artifact.id.clone()], &[PreparedHandoff {
+            identity: artifact_identity(&out, &rejected.var_dir).unwrap(),
+            output_checkpoint: rejected.config.checkpoint_for_role(RunAuthoringCheckpointRole::ProviderArtifactOutput).unwrap().clone(),
+            verified_inputs: vec![],
+        }], true, None, false, true).unwrap();
+        let edit = CheckedRunEdit {
+            path: rejected.run_path.clone(), json_format: authored.json_format, before_hash: authored.before_hash,
+            after_hash: authored.after_hash, content: authored.content, patch: authored.patch,
+            correlation_id: format!("provider-writer-run:{run}:1:1"),
+        };
+        checked_call(&rejected, &seed_bytes, &edit, &rejected.hand_in_root)
+    };
+    let (attempt_one, attempt_two) = (make_attempt(r#"{"text":"first reply"}"#), make_attempt(r#"{"text":"error reply"}"#));
+    rejected.session = ProviderHandoffSession::new(&rejected.ctx).unwrap();
+    assert!(rejected.recover_authoring_attempt(&seed_record, &seed_bytes).err().unwrap().contains("competing attempts for one generation"));
+
+    let append_vf = |ledger: &mut Vec<Movement>, carrier: &InterfaceArtifactFile| {
+        let seq = ledger.len() as u64;
+        let metadata = InvocationMetadata::new(Default::default())
+            .with_runtime(octopus_ledger::RuntimeInvocationMetadata {
+                run: writer_id.clone(), ee: seed_record.ee.clone(), worker: seed_record.worker.clone(),
+                checkpoint: CheckpointId::new("cp_writer_call"), interface: rejected.config.authoring_source_interface.clone(),
+                epoch: 0, run_record_hash: None,
+            })
+            .with_verification_failure(octopus_ledger::VerificationFailureMetadata {
+                error: "verifier_rejected".into(), verifier: Some(octopus_descriptors::VerifierId::new("tool_call_allowed")),
+                mark: Some(octopus_descriptors::MarkId::new("tool.call.allowed")), artifact_label: Some(rejected.config.file_write_label.clone()),
+                run: Some(writer_id.clone()), checkpoint: Some(CheckpointId::new("cp_writer_call")),
+                verifier_package: None, details: Some(serde_json::json!({"exit_code": 1})),
+            });
+        ledger.push(Movement {
+            seq: octopus_ledger::Seq(seq), lamport: octopus_ledger::Lamport(seq + 1), recorded_at_unix_ms: seq + 1,
+            trace: octopus_ledger::TraceId("trace:writer-vf".into()), kind: MovementKind::VerificationFailed,
+            from: Endpoint::Interface(rejected.config.authoring_source_interface.clone()),
+            to: Endpoint::Interface(seed_record.worker.clone()),
+            artifact: Some(pin_artifact(carrier, &rejected.ctx.blobs_dir)),
+            invocation_metadata: Some(metadata.into()),
+        });
+        std::fs::write(&rejected.ctx.movements_path, ledger.iter().map(|r| format!("{}\n", serde_json::to_string(r).unwrap())).collect::<String>()).unwrap();
+    };
+    append_vf(&mut rejected_ledger, &attempt_one);
+    rejected.session = ProviderHandoffSession::new(&rejected.ctx).unwrap();
+    let AuthoringAttemptRecovery::InFlight(recovered) = rejected.recover_authoring_attempt(&seed_record, &seed_bytes).unwrap() else {
+        panic!("expected unrejected live attempt");
+    };
+    assert_eq!(recovered.manifest_path.canonicalize().unwrap(), attempt_two.manifest_path().canonicalize().unwrap());
+    append_vf(&mut rejected_ledger, &attempt_two);
+    rejected.session = ProviderHandoffSession::new(&rejected.ctx).unwrap();
+    assert!(matches!(rejected.recover_authoring_attempt(&seed_record, &seed_bytes).unwrap(), AuthoringAttemptRecovery::None));
 }
