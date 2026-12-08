@@ -2058,7 +2058,8 @@ fn macos_process_closure(
         )?);
     }
     for executable in &executables {
-        let executable_roots = macos_executable_bundle_roots(executable);
+        let mut executable_roots = macos_executable_bundle_roots(executable);
+        executable_roots.extend(macos_relocatable_rpath_roots(executable, runtime_roots));
         runtime_library_paths.extend(macos_runtime_library_paths(
             executable,
             &executable_roots,
@@ -2438,6 +2439,37 @@ fn macos_executable_bundle_roots(executable: &Path) -> BTreeSet<PathBuf> {
         }
     }
     roots
+}
+
+#[cfg(target_os = "macos")]
+fn macos_relocatable_rpath_roots(
+    executable: &Path,
+    runtime_roots: &BTreeSet<PathBuf>,
+) -> BTreeSet<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let Ok(bytes) = std::fs::read(executable) else {
+        return BTreeSet::new();
+    };
+    let (imports, rpaths) = macos_imported_libraries(&bytes);
+    let relative_imports = imports
+        .iter()
+        .filter_map(|import| import.strip_prefix(b"@rpath/"))
+        .collect::<Vec<_>>();
+    rpaths
+        .iter()
+        .filter(|rpath| rpath.starts_with(b"@executable_path/") || rpath.starts_with(b"@loader_path/"))
+        .filter_map(|rpath| resolve_macos_import(rpath, executable, executable))
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .filter(|root| root.is_dir() && root.parent().is_some_and(|parent| parent.parent().is_some()))
+        .filter(|root| !runtime_roots.iter().any(|runtime| root.starts_with(runtime)))
+        .filter(|root| {
+            relative_imports.iter().any(|relative| {
+                std::fs::metadata(root.join(OsStr::from_bytes(relative)))
+                    .is_ok_and(|metadata| metadata.is_file())
+            })
+        })
+        .collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -3251,6 +3283,76 @@ mod native_path_tests {
         let profile = std::fs::read_to_string(&prepared.args[1]).expect("prepared profile");
         assert!(profile.contains("process-exec (with no-sandbox)\n(literal \"/usr/bin/sandbox-exec\")"));
         assert!(profile.contains("lsopen"));
+    }
+
+    #[test]
+    fn macos_relocatable_rpath_root_is_readable_beside_its_executable() {
+        if !Path::new("/usr/bin/cc").exists() {
+            return;
+        }
+        let fixture = tempfile::tempdir().expect("fixture root");
+        let root = std::fs::canonicalize(fixture.path()).unwrap().join("distribution");
+        let (bin, lib) = (root.join("bin"), root.join("lib"));
+        std::fs::create_dir_all(lib.join("data")).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(lib.join("data").join("landmark.txt"), "landmark").unwrap();
+        std::fs::write(root.join("library.c"), "int fixture_value(void) { return 7; }\n").unwrap();
+        std::fs::write(
+            root.join("tool.c"),
+            "#include <mach-o/dyld.h>\n#include <stdio.h>\n#include <string.h>\n#include <libgen.h>\n\
+             int fixture_value(void);\n\
+             int main(void) { char exe[4096]; uint32_t size = sizeof exe; char path[8192];\n\
+             if (_NSGetExecutablePath(exe, &size) != 0) return 2;\n\
+             snprintf(path, sizeof path, \"%s/../lib/data/landmark.txt\", dirname(exe));\n\
+             FILE *file = fopen(path, \"r\"); if (!file) { perror(path); return 3; }\n\
+             char text[64] = {0}; fread(text, 1, sizeof text - 1, file); fclose(file);\n\
+             printf(\"%s %d\\n\", text, fixture_value()); return 0; }\n",
+        )
+        .unwrap();
+        let compile = |args: &[&OsStr]| {
+            let status = std::process::Command::new("/usr/bin/cc").args(args).status().unwrap();
+            assert!(status.success());
+        };
+        let library = lib.join("libfixture.dylib");
+        compile(&[
+            OsStr::new("-dynamiclib"), OsStr::new("-install_name"), OsStr::new("@rpath/libfixture.dylib"),
+            OsStr::new("-o"), library.as_os_str(), root.join("library.c").as_os_str(),
+        ]);
+        let tool = bin.join("tool");
+        compile(&[
+            OsStr::new("-o"), tool.as_os_str(), root.join("tool.c").as_os_str(),
+            OsStr::new("-L"), lib.as_os_str(), OsStr::new("-lfixture"),
+            OsStr::new("-Wl,-rpath,@executable_path/../lib"),
+        ]);
+        let roots = macos_relocatable_rpath_roots(&tool, &macos_runtime_roots());
+        assert_eq!(roots, BTreeSet::from([lib.clone()]));
+        let profiles = tempfile::tempdir().expect("profile root");
+        let authority = ProcessAuthority::resolve(
+            [],
+            [profiles.path().to_path_buf()],
+            [],
+            [],
+            [],
+            [],
+            false,
+            false,
+            false,
+            false,
+            false,
+            octopus_descriptors::ProcessSandboxMode::Enforced,
+        )
+        .expect("process authority");
+        let prepared = authority
+            .prepare(tool.to_str().unwrap(), &[], Path::new("/tmp"), None, profiles.path())
+            .unwrap();
+        let output = std::process::Command::new(&prepared.program)
+            .args(&prepared.args)
+            .env_clear()
+            .envs(&prepared.environment)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "landmark 7\n");
     }
 
     #[test]
