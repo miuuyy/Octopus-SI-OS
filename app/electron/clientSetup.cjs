@@ -489,8 +489,9 @@ function parseOperation(value) {
   if (clean.last_error) validateTimestamp(clean.last_error.observed_at, "Client setup operation error time");
   if (clean.plan_digest !== sha256(stableJson(clean.plan))) throw new Error("Client setup operation plan digest is invalid.");
   validatePlanInvariants(clean.plan, clean.operation_id);
-  validateStepSet(clean.steps);
-  return clean;
+  const operation = { ...clean, steps: canonicalStepOrder(clean.steps, "Client setup operation steps") };
+  validateStepSet(operation.steps);
+  return operation;
 }
 
 function parseReceipt(value) {
@@ -498,8 +499,17 @@ function parseReceipt(value) {
   validateTimestamp(value.completed_at, "Client setup receipt completion time");
   if (value.plan_digest !== sha256(stableJson(value.plan))) throw new Error("Client setup receipt plan digest is invalid.");
   validatePlanInvariants(value.plan, value.operation_id);
-  validateProofSet(value.proofs);
-  return value;
+  const receipt = { ...value, proofs: canonicalStepOrder(value.proofs, "Client setup receipt proofs") };
+  validateProofSet(receipt.proofs);
+  return receipt;
+}
+
+function canonicalStepOrder(entries, label) {
+  const steps = entries.map((entry) => entry.step);
+  if (steps.length !== STEPS.length || new Set(steps).size !== STEPS.length || !steps.every((step) => STEPS.includes(step))) {
+    throw new Error(`${label} must name each setup step exactly once.`);
+  }
+  return [...entries].sort((left, right) => STEPS.indexOf(left.step) - STEPS.indexOf(right.step));
 }
 
 function validatePlanInvariants(plan, operationId) {

@@ -35,6 +35,8 @@ async function main() {
     await refuseSealAfterProofDrift(path.join(temporary, "proof-drift"));
     await cancelBeforeWorkspace(path.join(temporary, "cancel-before-workspace"));
     await refuseCorruptOperation(path.join(temporary, "corrupt"));
+    await readEarlierStepOrder(path.join(temporary, "earlier-step-order"));
+    await refuseRepeatedStep(path.join(temporary, "repeated-step"));
   } finally {
     await fs.rm(temporary, { recursive: true, force: true });
   }
@@ -511,6 +513,47 @@ async function refuseCorruptOperation(root) {
   await store.begin({ operationId, plan: setupPlan(operationId) });
   await fs.writeFile(path.join(root, "setup-state", "operations", `${operationId}.json`), "{not-json\n", "utf8");
   await assert.rejects(store.read(operationId), /malformed JSON/);
+}
+
+const EARLIER_STEPS = ["packages", "extensions", "workspace", "provider"];
+
+function inEarlierOrder(entries) {
+  return EARLIER_STEPS.map((step) => entries.find((entry) => entry.step === step));
+}
+
+async function readEarlierStepOrder(root) {
+  const ownerState = path.join(root, "owner-state.json");
+  const setupRoot = path.join(root, "setup-state");
+  const store = createClientSetupStore({ root: setupRoot, owners: owners(ownerState) });
+  const operationId = "workspace_earlier_step_order_001";
+  await store.begin({ operationId, plan: setupPlan(operationId) });
+  const completed = await store.resume(operationId);
+  const receiptPath = path.join(setupRoot, "receipts", `${operationId}.json`);
+  const operationPath = path.join(setupRoot, "operations", `${operationId}.json`);
+  const receipt = JSON.parse(await fs.readFile(receiptPath, "utf8"));
+  const operation = JSON.parse(await fs.readFile(operationPath, "utf8"));
+  await fs.writeFile(receiptPath, `${JSON.stringify({ ...receipt, proofs: inEarlierOrder(receipt.proofs) }, null, 2)}\n`, "utf8");
+  await fs.writeFile(operationPath, `${JSON.stringify({ ...operation, steps: inEarlierOrder(operation.steps) }, null, 2)}\n`, "utf8");
+  const reopened = createClientSetupStore({ root: setupRoot, owners: owners(ownerState) });
+  const current = await reopened.readCurrent();
+  assert.equal(current.status, "complete");
+  assert.equal(current.receiptDigest, completed.receiptDigest);
+  assert.deepEqual(current.steps.map((step) => step.step), STEPS);
+  assert.equal((await reopened.resume(operationId)).receiptDigest, completed.receiptDigest);
+}
+
+async function refuseRepeatedStep(root) {
+  const ownerState = path.join(root, "owner-state.json");
+  const setupRoot = path.join(root, "setup-state");
+  const store = createClientSetupStore({ root: setupRoot, owners: owners(ownerState) });
+  const operationId = "workspace_repeated_step_001";
+  await store.begin({ operationId, plan: setupPlan(operationId) });
+  await store.resume(operationId);
+  const receiptPath = path.join(setupRoot, "receipts", `${operationId}.json`);
+  const receipt = JSON.parse(await fs.readFile(receiptPath, "utf8"));
+  const repeated = receipt.proofs.map((proof) => (proof.step === "workspace" ? receipt.proofs.find((entry) => entry.step === "provider") : proof));
+  await fs.writeFile(receiptPath, `${JSON.stringify({ ...receipt, proofs: repeated }, null, 2)}\n`, "utf8");
+  await assert.rejects(store.read(operationId), /must name each setup step exactly once/);
 }
 
 async function cancelBeforeWorkspace(root) {
