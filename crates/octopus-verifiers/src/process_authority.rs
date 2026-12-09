@@ -1443,6 +1443,7 @@ fn prepare_macos(
     readable.extend(process_closure.executables.iter().cloned());
     readable.extend(runtime_roots.iter().cloned());
     readable.extend(process_closure.bundle_roots.iter().cloned());
+    readable.extend(process_closure.relocatable_library_roots.iter().cloned());
     let mut readable_exact = authority.readable_exact.clone();
     readable_exact.extend(process_closure.selector_paths.iter().cloned());
     readable_exact.extend(process_closure.runtime_library_paths.iter().cloned());
@@ -1612,6 +1613,7 @@ fn prepare_macos(
     mapped_paths.insert(sandbox.clone());
     mapped_paths.extend(runtime_roots);
     mapped_paths.extend(process_closure.bundle_roots);
+    mapped_paths.extend(process_closure.relocatable_library_roots);
     append_macos_access(
         &mut policy,
         "file-map-executable",
@@ -2004,6 +2006,7 @@ struct MacosProcessClosure {
     executables: BTreeSet<PathBuf>,
     selector_paths: BTreeSet<PathBuf>,
     bundle_roots: BTreeSet<PathBuf>,
+    relocatable_library_roots: BTreeSet<PathBuf>,
     runtime_library_paths: BTreeSet<PathBuf>,
     developer_dir: Option<PathBuf>,
 }
@@ -2048,6 +2051,7 @@ fn macos_process_closure(
         }
     }
     let mut bundle_roots = BTreeSet::new();
+    let mut relocatable_library_roots = BTreeSet::new();
     let xcode_bundle = developer_dir.as_deref().and_then(macos_xcode_app_bundle);
     for library in runtime_library_paths.clone() {
         runtime_library_paths.extend(macos_runtime_library_paths(
@@ -2059,18 +2063,24 @@ fn macos_process_closure(
     }
     for executable in &executables {
         let executable_roots = macos_executable_bundle_roots(executable);
+        let library_roots =
+            macos_relocatable_library_roots(executable, &executable_roots, runtime_roots);
+        let mut scan_roots = executable_roots.clone();
+        scan_roots.extend(library_roots.iter().cloned());
         runtime_library_paths.extend(macos_runtime_library_paths(
             executable,
-            &executable_roots,
+            &scan_roots,
             runtime_roots,
             xcode_bundle.as_deref(),
         )?);
         bundle_roots.extend(executable_roots);
+        relocatable_library_roots.extend(library_roots);
     }
     Ok(MacosProcessClosure {
         executables,
         selector_paths,
         bundle_roots,
+        relocatable_library_roots,
         runtime_library_paths,
         developer_dir,
     })
@@ -2438,6 +2448,113 @@ fn macos_executable_bundle_roots(executable: &Path) -> BTreeSet<PathBuf> {
         }
     }
     roots
+}
+
+#[cfg(target_os = "macos")]
+fn macos_relocatable_distribution_prefix(executable: &Path) -> Option<&Path> {
+    let parent = executable.parent()?;
+    let prefix = match parent.file_name().and_then(OsStr::to_str) {
+        Some("bin" | "libexec" | "sbin") => parent.parent()?,
+        _ => parent,
+    };
+    let depth = prefix
+        .components()
+        .filter(|component| matches!(component, std::path::Component::Normal(_)))
+        .count();
+    (depth >= 3).then_some(prefix)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_accepts_relocatable_library_root(
+    executable: &Path,
+    candidate: &Path,
+    home: Option<&Path>,
+    bundle_roots: &BTreeSet<PathBuf>,
+    runtime_roots: &BTreeSet<PathBuf>,
+) -> bool {
+    let Some(prefix) = macos_relocatable_distribution_prefix(executable) else {
+        return false;
+    };
+    if home == Some(prefix) {
+        return false;
+    }
+    candidate.starts_with(prefix)
+        && candidate != prefix
+        && !executable.starts_with(candidate)
+        && !bundle_roots.iter().any(|bundle| candidate.starts_with(bundle))
+        && !runtime_roots.iter().any(|runtime| candidate.starts_with(runtime))
+}
+
+#[cfg(target_os = "macos")]
+fn macos_relocatable_library_roots(
+    executable: &Path,
+    bundle_roots: &BTreeSet<PathBuf>,
+    runtime_roots: &BTreeSet<PathBuf>,
+) -> BTreeSet<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+
+    if macos_relocatable_distribution_prefix(executable).is_none() {
+        return BTreeSet::new();
+    }
+    let Ok(bytes) = std::fs::read(executable) else {
+        return BTreeSet::new();
+    };
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .and_then(|path| std::fs::canonicalize(path).ok());
+    let (imports, rpaths) = macos_imported_libraries(&bytes);
+    let rpath_imports = imports
+        .iter()
+        .filter_map(|import| import.strip_prefix(b"@rpath/"))
+        .collect::<Vec<_>>();
+    let mut candidates = BTreeSet::new();
+    for rpath in &rpaths {
+        if !rpath.starts_with(b"@executable_path/") && !rpath.starts_with(b"@loader_path/") {
+            continue;
+        }
+        let Some(root) = resolve_macos_import(rpath, executable, executable)
+            .and_then(|path| std::fs::canonicalize(path).ok())
+            .filter(|path| path.is_dir())
+        else {
+            continue;
+        };
+        let loads_from_root = rpath_imports.iter().any(|relative| {
+            let target = root.join(OsStr::from_bytes(relative));
+            std::fs::metadata(&target).is_ok_and(|metadata| metadata.is_file())
+                && std::fs::canonicalize(&target)
+                    .ok()
+                    .is_some_and(|canonical| canonical.starts_with(&root))
+        });
+        if loads_from_root {
+            candidates.insert(root);
+        }
+    }
+    for import in &imports {
+        if !import.starts_with(b"@executable_path/") && !import.starts_with(b"@loader_path/") {
+            continue;
+        }
+        let Some(canonical) = resolve_macos_import(import, executable, executable)
+            .filter(|path| std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()))
+            .and_then(|path| std::fs::canonicalize(path).ok())
+        else {
+            continue;
+        };
+        if let Some(root) = canonical.parent().filter(|path| path.is_dir()) {
+            candidates.insert(root.to_path_buf());
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|candidate| {
+            macos_accepts_relocatable_library_root(
+                executable,
+                candidate,
+                home.as_deref(),
+                bundle_roots,
+                runtime_roots,
+            )
+        })
+        .collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -3251,6 +3368,79 @@ mod native_path_tests {
         let profile = std::fs::read_to_string(&prepared.args[1]).expect("prepared profile");
         assert!(profile.contains("process-exec (with no-sandbox)\n(literal \"/usr/bin/sandbox-exec\")"));
         assert!(profile.contains("lsopen"));
+    }
+
+    #[test]
+    fn macos_relocatable_library_root_allows_private_rpath_and_direct_imports_only() {
+        let runtime = macos_runtime_roots();
+        let bundles = BTreeSet::from([PathBuf::from("/Applications/Xcode.app")]);
+        assert!(macos_accepts_relocatable_library_root(
+            Path::new("/Users/tester/.local/share/uv/python/cpython-3.13/bin/python3.13"),
+            Path::new("/Users/tester/.local/share/uv/python/cpython-3.13/lib"),
+            Some(Path::new("/Users/tester")),
+            &bundles,
+            &runtime,
+        ));
+        for (exe, candidate) in [
+            ("/usr/local/bin/tool", "/usr/local/lib"),
+            ("/opt/homebrew/bin/tool", "/opt/homebrew/lib"),
+            ("/Users/tester/bin/tool", "/Users/tester"),
+            ("/Users/tester/bin/tool", "/Users/tester/lib"),
+            ("/Users/tester/tools/dist/bin/tool", "/Users/tester/tools/dist"),
+            ("/Users/tester/tools/dist/bin/tool", "/Users/tester/tools/dist/bin"),
+            ("/Users/tester/tools/dist/bin/tool", "/Users/tester/tools/other/lib"),
+            ("/Applications/Xcode.app/Contents/Developer/usr/bin/tool", "/Applications/Xcode.app/Contents/Developer/usr/lib"),
+        ] {
+            assert!(
+                !macos_accepts_relocatable_library_root(
+                    Path::new(exe), Path::new(candidate), Some(Path::new("/Users/tester")), &bundles, &runtime
+                ),
+                "unexpectedly accepted {candidate} for {exe}"
+            );
+        }
+        if !Path::new("/usr/bin/cc").exists() {
+            return;
+        }
+        let fixture = tempfile::tempdir().expect("fixture");
+        let root = std::fs::canonicalize(fixture.path()).unwrap().join("dist");
+        let (bin, lib) = (root.join("bin"), root.join("lib"));
+        std::fs::create_dir_all(lib.join("data")).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(lib.join("data/landmark.txt"), "ok").unwrap();
+        std::fs::write(root.join("lib.c"), "int val(void) { return 7; }\n").unwrap();
+        std::fs::write(
+            root.join("tool.c"),
+            "#include <libgen.h>\n#include <mach-o/dyld.h>\n#include <stdio.h>\nint val(void);\n\
+             int main(void){char e[4096],p[8192],b[16]={0};uint32_t s=sizeof e;\n\
+             if(_NSGetExecutablePath(e,&s))return 2;snprintf(p,sizeof p,\"%s/../lib/data/landmark.txt\",dirname(e));\n\
+             FILE*f=fopen(p,\"r\");if(!f)return 3;fread(b,1,sizeof b-1,f);fclose(f);printf(\"%s %d\\n\",b,val());return 0;}\n",
+        ).unwrap();
+        let cc = |args: &[&OsStr]| assert!(std::process::Command::new("/usr/bin/cc").args(args).status().unwrap().success());
+        let profiles = tempfile::tempdir().expect("profiles");
+        let authority = ProcessAuthority::resolve(
+            [], [profiles.path().to_path_buf()], [], [], [], [],
+            false, false, false, false, false, octopus_descriptors::ProcessSandboxMode::Enforced,
+        ).unwrap();
+        for (name, install_name, extra_link) in [
+            ("rpath_tool", "@rpath/libf.dylib", Some("-Wl,-rpath,@executable_path/../lib")),
+            ("direct_tool", "@executable_path/../lib/libf.dylib", None),
+        ] {
+            let dylib = lib.join("libf.dylib");
+            cc(&[OsStr::new("-dynamiclib"), OsStr::new("-install_name"), OsStr::new(install_name), OsStr::new("-o"), dylib.as_os_str(), root.join("lib.c").as_os_str()]);
+            let tool = bin.join(name);
+            let tool_c = root.join("tool.c");
+            let mut args = vec![OsStr::new("-o"), tool.as_os_str(), tool_c.as_os_str(), OsStr::new("-L"), lib.as_os_str(), OsStr::new("-lf")];
+            if let Some(flag) = extra_link { args.push(OsStr::new(flag)); }
+            cc(&args);
+            assert_eq!(macos_relocatable_library_roots(&tool, &BTreeSet::new(), &runtime), BTreeSet::from([lib.clone()]));
+            let prepared = authority.prepare(tool.to_str().unwrap(), &[], Path::new("/tmp"), None, profiles.path()).unwrap();
+            let profile = std::fs::read_to_string(&prepared.args[1]).unwrap();
+            let exec_section = profile.split("(allow process-exec\n").nth(1).unwrap().split(")\n").next().unwrap();
+            assert!(!exec_section.contains(&*lib.to_string_lossy()), "lib root must not receive process-exec");
+            let output = std::process::Command::new(&prepared.program).args(&prepared.args).env_clear().envs(&prepared.environment).output().unwrap();
+            assert!(output.status.success(), "{name}: {}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "ok 7\n");
+        }
     }
 
     #[test]

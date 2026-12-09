@@ -37,7 +37,14 @@ slots, paths, executables, environment names, and network or local-IPC access
 its descriptor declares. A command declared by name is found through the
 declared `PATH` and runs only from its canonical file; the name it was found
 under and each symbolic link on the way get metadata access only, so the
-process can call it by that name without reading what sits around it. The
+process can call it by that name without reading what sits around it. On
+macOS, a command's runtime closure also covers its enclosing `.app` or
+framework version bundle, and a private relocatable library directory beneath
+the executable's own distribution prefix when the executable loads a library
+from it through `@executable_path`, `@loader_path`, or a relative `@rpath` run
+path. That library directory receives read and executable-mapping access only
+(never `process-exec`), and shared top-level prefixes and the user home
+directory are excluded. The
 macOS launcher writes its Seatbelt profile to a
 private file, and every profile denies writes to the pending profile files in
 its location, so a process with broad write authority still cannot rewrite
