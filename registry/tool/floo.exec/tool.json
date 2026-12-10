@@ -1,0 +1,71 @@
+{
+  "id": "floo.exec",
+  "interface": "system_floo_sandbox",
+  "process": {
+    "bin": "target/debug/octopus-floo-sandbox-room-tool",
+    "inherit_env": [
+      "FLOO_API_KEY",
+      "FLOO_API_URL",
+      "FLOO_ORG_ID"
+    ],
+    "authority": {
+      "read_root_slots": [],
+      "write_root_slots": [],
+      "executable_root_slots": [],
+      "read_paths": [],
+      "write_paths": [],
+      "executable_paths": [],
+      "executable_commands": [],
+      "read_env_paths": [],
+      "write_env_paths": [],
+      "executable_env_paths": [],
+      "allow_network": true,
+      "allow_local_ipc": false
+    }
+  },
+  "handler_config": {
+    "operation": "exec"
+  },
+  "supported_worker_environment_kinds": [
+    "floo_sandbox"
+  ],
+  "description": "Execute one argv vector in the formed room's Floo sandbox and return bounded stdout, stderr, and exit status.",
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "argv": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536
+        },
+        "minItems": 1,
+        "maxItems": 256
+      },
+      "cwd": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "env": {
+        "type": "object",
+        "maxProperties": 256,
+        "additionalProperties": {
+          "type": "string",
+          "maxLength": 65536
+        }
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 600000
+      }
+    },
+    "required": [
+      "argv"
+    ],
+    "additionalProperties": false
+  },
+  "is_world_effect": true
+}

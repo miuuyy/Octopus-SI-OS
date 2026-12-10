@@ -1,0 +1,40 @@
+{
+  "id": "floo.status",
+  "interface": "system_floo_sandbox",
+  "process": {
+    "bin": "target/debug/octopus-floo-sandbox-room-tool",
+    "inherit_env": [
+      "FLOO_API_KEY",
+      "FLOO_API_URL",
+      "FLOO_ORG_ID"
+    ],
+    "authority": {
+      "read_root_slots": [],
+      "write_root_slots": [],
+      "executable_root_slots": [],
+      "read_paths": [],
+      "write_paths": [],
+      "executable_paths": [],
+      "executable_commands": [],
+      "read_env_paths": [],
+      "write_env_paths": [],
+      "executable_env_paths": [],
+      "allow_network": true,
+      "allow_local_ipc": false
+    }
+  },
+  "handler_config": {
+    "operation": "status"
+  },
+  "supported_worker_environment_kinds": [
+    "floo_sandbox"
+  ],
+  "description": "Report whether the formed room's Floo sandbox exists and whether it is still running, without creating one.",
+  "args_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "is_world_effect": false
+}

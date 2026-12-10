@@ -1,0 +1,47 @@
+{
+  "schema": "octopus.local_package",
+  "schema_version": 1,
+  "id": "driver.floo_sandbox",
+  "version": "1.0.0",
+  "product_kind": "driver",
+  "product_id": "floo_sandbox",
+  "release_status": "optional",
+  "display": {
+    "name": "Floo Sandbox",
+    "description": "Commands and files in an isolated Floo sandbox: a micro-VM only while a command runs, with the sandbox's files, env, and id kept between machines.",
+    "developer": "Floo",
+    "category": "worker_environment",
+    "icon": "sites"
+  },
+  "members": [
+    {
+      "registry_kind": "worker_environment_kind",
+      "owner": "floo_sandbox",
+      "primary": true
+    },
+    {
+      "registry_kind": "tool",
+      "owner": "floo.exec"
+    },
+    {
+      "registry_kind": "tool",
+      "owner": "floo.file_read"
+    },
+    {
+      "registry_kind": "tool",
+      "owner": "floo.file_write"
+    },
+    {
+      "registry_kind": "tool",
+      "owner": "floo.file_list"
+    },
+    {
+      "registry_kind": "tool",
+      "owner": "floo.status"
+    },
+    {
+      "registry_kind": "interface",
+      "owner": "system_floo_sandbox"
+    }
+  ]
+}

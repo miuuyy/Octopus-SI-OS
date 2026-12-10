@@ -1,0 +1,51 @@
+{
+  "processes": [
+    {
+      "args": [],
+      "authority": {
+        "allow_local_ipc": false,
+        "allow_network": false,
+        "allow_sandbox_delegation": true,
+        "executable_commands": [],
+        "executable_paths": [
+          "target/debug/octopus-floo-sandbox-room-tool"
+        ],
+        "executable_root_slots": [],
+        "read_paths": [],
+        "read_root_slots": [
+          "registry_interface_root",
+          "registry_tool_root",
+          "registry_worker_environment_kind_root",
+          "repo_root"
+        ],
+        "write_paths": [],
+        "write_root_slots": []
+      },
+      "bin": "target/debug/octopus-floo-sandbox-tool-door-life",
+      "coordinate_root_slots": [
+        "interface_life_install_root",
+        "registry_interface_root",
+        "registry_tool_root",
+        "registry_worker_environment_kind_root",
+        "repo_root"
+      ],
+      "inherit_env": [
+        "PATH",
+        "FLOO_API_KEY",
+        "FLOO_API_URL",
+        "FLOO_ORG_ID"
+      ],
+      "io_limits": {
+        "max_control_frame_bytes": 1048576,
+        "max_manifest_bytes": 1048576,
+        "max_payload_bytes": 268435456,
+        "max_stderr_bytes": 262144
+      },
+      "read_handles": [
+        "ledger",
+        "ledger_index",
+        "blobs"
+      ]
+    }
+  ]
+}
