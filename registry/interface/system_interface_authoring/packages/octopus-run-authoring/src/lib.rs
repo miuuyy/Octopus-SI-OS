@@ -538,6 +538,10 @@ mod property_check;
 #[path = "../tests/support/source_replay.rs"]
 mod source_replay_tests;
 
+#[cfg(test)]
+#[path = "../tests/support/owner_payload_revision.rs"]
+mod owner_payload_revision_tests;
+
 
 pub mod generated_artifacts;
 pub mod input_artifacts;
