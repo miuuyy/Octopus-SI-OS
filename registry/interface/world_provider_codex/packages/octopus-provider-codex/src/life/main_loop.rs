@@ -125,11 +125,13 @@ pub(crate) async fn codex_life(
             ) => result,
         };
         if let Err(error) = driven {
-            finish_active_controls(&active_controls).await;
-            control_task.abort();
-            let _ = control_task.await;
-            shutdown_driver(&ctx, &mut driver).await?;
-            return Err(error);
+            // The failure is already recorded against the result. Keep this life serving other runs
+            // instead of failing every restart on the same committed movement.
+            tracing::warn!(interface = ctx.interface.as_str(), run = run.as_str(), error = %error,
+                "committed awaited result could not be delivered to its restored control");
+            broker.finish();
+            remove_control_if_same(&active_controls, &run, &broker).await;
+            continue;
         }
         if broker.is_finished() || broker.is_recovered_pending() {
             if let Err(error) = fence_control_reader(&control_fence_tx, &run, broker.source_movement_seq()).await {

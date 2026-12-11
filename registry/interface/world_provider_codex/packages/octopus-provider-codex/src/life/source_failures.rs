@@ -408,7 +408,7 @@ async fn restore_completed_provider_source(
             retain_completed_source_control(ctx, descriptor, auth, driver, &broker, interrupted, run, &turn, &handoff, &outcomes).await?;
             if broker.is_finished() { return Ok(None); }
             active_controls.lock().await.insert(run.to_string(), broker.clone());
-            return committed_awaited_result(ctx, run, &broker, interrupted, &handoff, committed_before).await;
+            return committed_awaited_result(ctx, run, &broker, interrupted, committed_before).await;
         };
     validate_stopped_result_control(ctx, descriptor, run, &proof)?;
     if driver.is_none() {
@@ -436,14 +436,32 @@ async fn restore_completed_provider_source(
     Ok(None)
 }
 
+const COMMITTED_RESULT_LOOKBACK_ROWS: usize = 4096;
+
 /// The exact external result a restored control still awaits, when this life's main reader already
 /// committed its movement. A result source that failed closed before its outcome was authored leaves
 /// the checked continuity waiting, and the main reader never reads that movement again.
 pub(crate) async fn committed_awaited_result(
     ctx: &InterfaceLiftContext, run: &RunId, control: &CodexTurnControlBroker,
-    interrupted: &InterruptedEffectArbiter, handoff: &ProviderOutputHandoff, committed_before: u64,
+    interrupted: &InterruptedEffectArbiter, committed_before: u64,
 ) -> Result<Option<QueuedTurn>, String> {
-    let _ = (ctx, run, control, interrupted, handoff, committed_before);
+    let awaited = match interrupted.durable_continuity(run).await? {
+        Some(continuity) => continuity,
+        None => {
+            let Some(mut continuity) = control.recovered_pending_continuity() else { return Ok(None); };
+            continuity.interrupted_pending = continuity.pending.take();
+            continuity
+        }
+    };
+    // Newest first: the latest committed movement that is this exact result.
+    let index = octopus_ledger_index::LedgerSqliteReader::open(&ctx.ledger_index_path).map_err(|error| error.to_string())?;
+    let rows = index.tail_outbound_rows_to_interface(ctx.interface.as_str(), committed_before, COMMITTED_RESULT_LOOKBACK_ROWS)
+        .map_err(|error| error.to_string())?;
+    for row in rows {
+        if indexed_provider_source(ctx, run, row.seq).is_none() { continue; }
+        let Some(turn) = replay_provider_source(ctx, run, row.seq)? else { continue };
+        if exact_interrupted_result_source(&turn.envelope, &awaited)? { return Ok(Some(turn)); }
+    }
     Ok(None)
 }
 
