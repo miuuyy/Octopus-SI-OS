@@ -1,6 +1,6 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import type { ChatgptUsageState } from "../../account/chatgptUsageState";
-import { accountRemainingLabel, accountResetTime, accountUsageGroups } from "../../account/chatgptUsageModel";
+import { accountIndividualUsage, accountRemainingLabel, accountResetTime, accountUsageGroups } from "../../account/chatgptUsageModel";
 import { OcButton, OcSettingsRow } from "../../design-system/components";
 import { OcLoadingRows, OcLoadingText } from "../../design-system/LoadingSkeleton";
 import "./account.css";
@@ -50,8 +50,10 @@ export function AccountUsageSections({ state, signedIn, accountUnavailable = fal
         control={<AccountRemainingProgress remaining={row.remaining} label={`${group.label}: ${row.label} remaining`}
           description={accountResetTime(row.resetsAt, row.durationMins)} />} />)}
       {group.limit.individualLimit ? <OcSettingsRow className="account-usage-row" label="Monthly usage limit"
-        control={<AccountRemainingProgress remaining={group.limit.individualLimit.remainingPercent} label={`${group.label}: monthly usage remaining`} suffix="remaining"
-          description={<>{accountResetTime(group.limit.individualLimit.resetsAt, 43_200)} · {group.limit.individualLimit.used} of {group.limit.individualLimit.limit} credits used</>} />} /> : null}
+        control={group.limit.individualLimit.limit === "unlimited"
+          ? <span className="account-value">Unlimited · {accountIndividualUsage(group.limit.individualLimit)}</span>
+          : <AccountRemainingProgress remaining={group.limit.individualLimit.remainingPercent} label={`${group.label}: monthly usage remaining`} suffix="remaining"
+            description={<>{accountResetTime(group.limit.individualLimit.resetsAt, 43_200)} · {accountIndividualUsage(group.limit.individualLimit)}</>} />} /> : null}
       {group.limit.credits ? <OcSettingsRow label="Credit balance" control={<span className="account-value">
         {group.limit.credits.unlimited ? "Unlimited" : group.limit.credits.balance ?? (group.limit.credits.hasCredits ? "Unavailable" : "None")}
       </span>} /> : null}

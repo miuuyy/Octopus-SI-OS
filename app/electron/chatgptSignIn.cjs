@@ -319,6 +319,7 @@ function createChatgptSignIn(options) {
       || (credits.balance != null && typeof credits.balance !== "string"))) return false;
     const individual = limit.individualLimit;
     if (individual != null && (typeof individual.limit !== "string" || typeof individual.used !== "string"
+      || (individual.unit !== undefined && individual.unit !== "credit" && individual.unit !== "usd")
       || !Number.isFinite(individual.remainingPercent) || !Number.isFinite(individual.resetsAt))) return false;
     return limit.spendControlReached == null || typeof limit.spendControlReached === "boolean";
   }

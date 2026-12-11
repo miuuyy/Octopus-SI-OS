@@ -1642,11 +1642,49 @@
             {
               "name": "list_runs",
               "operation": "list_runs",
-              "description": "Show this run, connected peer runs and (when file read is granted) other active runs on disk with live durable ledger activity: phase, pending tool calls, recent refusals/errors and bound external inputs.",
+              "description": "Show live run activity. With no arguments, prioritize connected and busy runs. Pass page: {} to browse all visible peers and, with file read, other active runs by run ID. Pass the returned next_page as page to continue. Only peer_interfaces are connected routes.",
               "input_schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "properties": {}
+                "properties": {
+                  "page": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "run_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "One exact run ID, excluding the caller. Omit after_run_id."
+                      },
+                      "ee_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Only runs in this exact execution environment."
+                      },
+                      "phase": {
+                        "type": "string",
+                        "enum": [
+                          "not_started",
+                          "turn_open",
+                          "awaiting_tool_result",
+                          "error",
+                          "idle",
+                          "unreadable"
+                        ]
+                      },
+                      "after_seq": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Only runs with a movement later than this ledger sequence. Use observed_through_seq from a previous review."
+                      },
+                      "after_run_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Exclusive cursor from next_page. Results reflect current activity on each call."
+                      }
+                    }
+                  }
+                }
               }
             },
             {

@@ -31,6 +31,7 @@
           "openai/gpt-5.6-sol",
           "openai/gpt-5.6-terra",
           "openai/gpt-5.6-luna",
+          "openai/gpt-6.3-astra",
           "openai/gpt-6.1-sol",
           "openai/gpt-6.1-terra",
           "openai/gpt-6-sol",
@@ -1643,11 +1644,49 @@
             {
               "name": "list_runs",
               "operation": "list_runs",
-              "description": "Show this run, connected peer runs and (when file read is granted) other active runs on disk with live durable ledger activity: phase, pending tool calls, recent refusals/errors and bound external inputs.",
+              "description": "Show live run activity. With no arguments, prioritize connected and busy runs. Pass page: {} to browse all visible peers and, with file read, other active runs by run ID. Pass the returned next_page as page to continue. Only peer_interfaces are connected routes.",
               "input_schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "properties": {}
+                "properties": {
+                  "page": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "run_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "One exact run ID, excluding the caller. Omit after_run_id."
+                      },
+                      "ee_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Only runs in this exact execution environment."
+                      },
+                      "phase": {
+                        "type": "string",
+                        "enum": [
+                          "not_started",
+                          "turn_open",
+                          "awaiting_tool_result",
+                          "error",
+                          "idle",
+                          "unreadable"
+                        ]
+                      },
+                      "after_seq": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Only runs with a movement later than this ledger sequence. Use observed_through_seq from a previous review."
+                      },
+                      "after_run_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Exclusive cursor from next_page. Results reflect current activity on each call."
+                      }
+                    }
+                  }
+                }
               }
             },
             {
@@ -2523,6 +2562,28 @@
           "show_in_picker": true
         },
         {
+          "model": "openai/gpt-6.3-astra",
+          "display_name": "GPT 6.3 Astra",
+          "description": "GPT 6.3 Astra through OpenRouter.",
+          "context_window": 1050000,
+          "input_modalities": [
+            "text"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": false,
+          "default_reasoning_effort": "none",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
           "model": "openai/gpt-6.1-sol",
           "display_name": "GPT 6.1 Sol",
           "description": "GPT 6.1 Sol through OpenRouter.",
@@ -2958,6 +3019,40 @@
               "use_responses_lite": false
             },
             {
+              "slug": "openai/gpt-6.3-astra",
+              "display_name": "GPT 6.3 Astra",
+              "description": "GPT 6.3 Astra through OpenRouter.",
+              "default_reasoning_level": "none",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 5,
+              "base_instructions": "",
+              "supports_reasoning_summaries": false,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1050000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
               "slug": "openai/gpt-6.1-sol",
               "display_name": "GPT 6.1 Sol",
               "description": "GPT 6.1 Sol through OpenRouter.",
@@ -2971,7 +3066,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 5,
+              "priority": 6,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3005,7 +3100,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 6,
+              "priority": 7,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3039,7 +3134,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 7,
+              "priority": 8,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3073,7 +3168,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 8,
+              "priority": 9,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3107,7 +3202,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 9,
+              "priority": 10,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::SpawnAppServerClient;
 
-pub const CODEX_SCHEMA_BASELINE: &str = "rust-v0.172.0";
+pub const CODEX_SCHEMA_BASELINE: &str = "rust-v0.177.1";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

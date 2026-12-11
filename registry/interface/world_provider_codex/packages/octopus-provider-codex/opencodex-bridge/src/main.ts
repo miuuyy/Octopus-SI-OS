@@ -15,7 +15,8 @@ import {
 import { PROVIDER_REGISTRY } from "../node_modules/@bitkyc08/opencodex/src/providers/registry.ts";
 import { enrichProviderFromRegistry, providerConfigSeed } from "../node_modules/@bitkyc08/opencodex/src/providers/derive.ts";
 import { buildToolBridgeMaps } from "../node_modules/@bitkyc08/opencodex/src/server/responses/collaboration.ts";
-import { guardEmptyCompletionEventStream } from "../node_modules/@bitkyc08/opencodex/src/server/responses/empty-completion-guard.ts";
+import { guardEmptyCompletionEventStream, isContentEvent } from "../node_modules/@bitkyc08/opencodex/src/server/responses/empty-completion-guard.ts";
+import { isTruncatedStopReason } from "../node_modules/@bitkyc08/opencodex/src/responses/truncated-stop-reason.ts";
 import {
   createTranslatorBudget,
   isTranslatorBudgetExceededError,
@@ -761,7 +762,7 @@ async function responsesRequest(request: Request, config: BridgeConfig): Promise
     return deliver(parsed, responseModel, [{ type: "done", endTurn: true, usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }], maps, budget, abort, stallTimeoutSec, cleanup);
   }
   if (adapter.runTurn !== undefined) {
-    return deliver(parsed, responseModel, guardEmptyCompletionEventStream({
+    return deliver(parsed, responseModel, completionEvents({
       firstEvents: cliLimitEvents(turnEvents(adapter, parsed, budget, abort), config.provider.adapter),
       continuation: () => cliLimitEvents(turnEvents(adapter, parsed, budget, abort), config.provider.adapter),
     }), maps, budget, abort, stallTimeoutSec, cleanup);
@@ -780,28 +781,45 @@ async function responsesRequest(request: Request, config: BridgeConfig): Promise
       yield event;
     }
   };
-  return deliver(parsed, responseModel, endDroppedOutput(guardEmptyCompletionEventStream({
+  return deliver(parsed, responseModel, endDroppedOutput(completionEvents({
     firstEvents: watched(first),
     continuation: async () => {
       const retry = dropped
         ? { ...parsed, context: { ...parsed.context, messages: [...parsed.context.messages, droppedOutput.note(dropped)] } }
         : parsed;
-      const retried = await upstreamAttempt(config, request, adapter, retry, budget, abort);
-      if (retried instanceof Response) {
-        if (retried.status === 429) {
-          const { error } = await retried.json();
-          const quota = error?.code === "usage_limit_reached";
-          return listedEvents([{
-            type: "error", status: 429, errorType: quota ? "insufficient_quota" : "rate_limit_error",
-            code: quota ? "insufficient_quota" : "rate_limit_exceeded",
-            message: quota ? "Provider quota exhausted" : "Provider rate limit reached",
-          }]);
-        }
-        throw new Error(`retry of an empty completion failed upstream with ${retried.status}`);
-      }
-      return watched(retried);
+      const next = await adapterFor(config, request, modelId, budget);
+      const retried = await upstreamAttempt(config, request, next.adapter, retry, budget, abort);
+      return retried instanceof Response ? listedEvents([await retryFailure(retried)]) : watched(retried);
     },
   })), maps, budget, abort, stallTimeoutSec, cleanup);
+}
+
+async function* completionEvents(options: Parameters<typeof guardEmptyCompletionEventStream>[0]): AsyncGenerator<AdapterEvent> {
+  const events = guardEmptyCompletionEventStream({ ...options, preserveRetryError: event => event.type === "error" });
+  let hasOutput = false;
+  for await (const event of events) {
+    if (event.type === "text_delta" ? /\S/.test(event.text) : isContentEvent(event)) hasOutput = true;
+    if (event.type === "done" && !hasOutput && !isTruncatedStopReason(event.stopReason)) {
+      yield { type: "error", status: 502, errorType: "upstream_error", code: "empty_completion",
+        message: "The provider returned no answer or tool call.", usage: event.usage };
+      return;
+    }
+    yield event;
+  }
+}
+
+async function retryFailure(response: Response): Promise<AdapterError> {
+  const { error } = await response.json() as { error: { type: string; code: string | null; message: string } };
+  const status = response.status;
+  const quota = status === 429 && error.code === "usage_limit_reached";
+  const delay = retryAdvice(response.headers, Date.now());
+  return {
+    type: "error", status,
+    errorType: quota ? "insufficient_quota" : error.type,
+    code: quota ? "insufficient_quota" : error.code ?? undefined,
+    message: delay === null ? error.message : `${error.message}. Retry after ${delay}s.`,
+    retryable: !quota && (status === 408 || status === 429 || status >= 500),
+  };
 }
 
 const droppedOutput = {

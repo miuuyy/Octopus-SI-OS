@@ -9,7 +9,7 @@
     "postinstall": "node ./scripts/prepare-upstream.mjs"
   },
   "dependencies": {
-    "@bitkyc08/opencodex": "2.100.11"
+    "@bitkyc08/opencodex": "2.100.21"
   },
   "devDependencies": {
     "bun": "1.4.5"

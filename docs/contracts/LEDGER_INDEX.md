@@ -50,9 +50,9 @@ files they used. Formation still recomputes authority at the next arrival. See t
 | `VerificationFailed` | The artifact reached the checkpoint and its verifier did not pass. |
 | `DeliveryRefused` | The gate turned the movement back, with a typed reason. |
 
-Refusal reasons are a closed vocabulary: `no_binding`, `policy`,
+The runtime can refuse delivery with `no_binding`, `policy`,
 `verification_failed`, `unknown_interface`, `unknown_run`, `stale_epoch`,
-`checkpoint_spent`, `settled`, `malformed`.
+`checkpoint_spent`, `settled`, `registry_unstable` or `malformed`.
 
 A refusal is a movement like any other - logged and replayable. Asking for more
 than your place allows is an observable event, not a silent drop.
@@ -126,9 +126,12 @@ Who it is for - readers, in any language:
 
 What keeps it a cache:
 
-- **Disposable.** Delete the file and nothing is lost. The next boot verifies
-  the cache against the ledger and rebuilds it from zero on any mismatch. A
-  different schema generation is dropped, never migrated.
+- **Disposable.** At boot the writer reads SQLite rows in sequence order,
+  checking every projected field and byte range against the ledger projection
+  already in memory. It appends the missing tail of a matching prefix or
+  rebuilds the cache from the ledger on any mismatch. Readers see the rows,
+  watermark and byte boundary change together in one transaction. A different
+  schema generation is dropped, never migrated.
 - **Never blocks the ledger.** If ingest fails, the writer stops touching the
   broken cache, the arrival and its append proceed, and the next boot rebuilds.
   Fail-closed for truth, fail-open for cache.

@@ -394,7 +394,7 @@ async function readRunRecords(runRecordsRoot, warnings = [], cache = null) {
           mark: stringValue(row?.mark),
           artifact_label: stringValue(row?.artifact_label),
           verifier: stringValue(row?.verifier),
-          params: row?.params ?? {},
+          params: row?.params ?? null,
         })).filter((row) => row.mark),
       };
     });

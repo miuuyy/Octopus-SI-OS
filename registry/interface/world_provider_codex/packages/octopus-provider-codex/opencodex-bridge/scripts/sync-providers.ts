@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 
 type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
+type CatalogModel = { slug: string; display_name: string; context_window?: number; input_modalities?: string[]; efforts: Effort[]; default_effort?: Effort };
+
 type ProviderSpec = {
   interface: string;
   source_name: string;
@@ -37,7 +39,8 @@ type ProviderSpec = {
   };
   account?: { provider: string; client_module: string; disclosure: string[] };
   endpoint?: string;
-  models?: Array<{ slug: string; display_name: string; context_window?: number; input_modalities?: string[]; efforts: Effort[]; default_effort?: Effort }>;
+  models?: CatalogModel[];
+  additional_models?: CatalogModel[];
   model_guide?: string;
   acp?: { residual_sources: Array<Record<string, unknown>> };
   vertex?: { location: string; project: { env: string; label: string }; credentials: { env: string; label: string } };
@@ -163,8 +166,8 @@ function registryModels(spec: ProviderSpec, seed: any): ModelRow[] {
   }));
 }
 
-function declaredModels(spec: ProviderSpec): ModelRow[] {
-  return spec.models!.map((row) => ({
+function declaredModels(spec: ProviderSpec, models: CatalogModel[]): ModelRow[] {
+  return models.map((row) => ({
     slug: row.slug,
     display_name: row.display_name,
     ...(row.context_window ? { context_window: row.context_window } : {}),
@@ -484,7 +487,20 @@ for (const provider of spec.providers) {
   if (provider.endpoint && entry) throw new Error(`${provider.interface}: a registry entry already names its endpoint`);
   const baseUrl = provider.base_url ? "" : seed?.baseUrl ?? provider.endpoint;
   if (!provider.base_url && !baseUrl) throw new Error(`${provider.interface}: no base URL`);
-  const rows = provider.models ? [...declaredModels(provider), ...(provider.model ? setupModel(provider) : [])] : provider.model ? setupModel(provider) : registryModels(provider, seed);
+  const rows = provider.models ? [...declaredModels(provider, provider.models), ...(provider.model ? setupModel(provider) : [])] : provider.model ? setupModel(provider) : registryModels(provider, seed);
+  if (provider.additional_models !== undefined) {
+    if (!seed || provider.models || provider.model || !Array.isArray(provider.additional_models) || !provider.additional_models.length) {
+      throw new Error(`${provider.interface}: additional_models requires a static OpenCodex registry catalog`);
+    }
+    rows.push(...declaredModels(provider, provider.additional_models));
+  }
+  const slugs = new Set<string>();
+  for (const row of rows) {
+    if (!row.slug || row.slug !== row.slug.trim() || slugs.has(row.slug)) {
+      throw new Error(`${provider.interface}: invalid or duplicate model slug '${row.slug}'`);
+    }
+    slugs.add(row.slug);
+  }
   const folder = path.join(interfaceRoot, provider.interface);
   const logos: { logo?: string; logo_dark?: string } = {};
   if (provider.icon && provider.logo) throw new Error(`${provider.interface}: a logo comes either from an OpenCodex icon or from the interface folder`);

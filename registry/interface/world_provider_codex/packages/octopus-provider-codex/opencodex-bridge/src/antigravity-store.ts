@@ -10,6 +10,11 @@ export type Done = Extract<AdapterEvent, { type: "done" }>;
 export type Reply = { chunks: Chunk[]; call?: Call; done: Done; usageSource?: "acp_usage_update" };
 export type Head = { session: string; count: number; prefix: string; request: string };
 
+export function replayableReply(reply: Reply): boolean {
+  if (reply.call) return reply.done.stopReason === "tool_use";
+  return reply.done.stopReason === "stop" && reply.chunks.some(chunk => chunk.type === "text_delta" && chunk.text.trim().length > 0);
+}
+
 function checkedReply(text: string): Reply {
   const reply = object(JSON.parse(text));
   const call = object(reply?.call);
@@ -19,13 +24,13 @@ function checkedReply(text: string): Reply {
     const chunk = object(value);
     return chunk?.type === "text_delta" && typeof chunk.text === "string"
       || chunk?.type === "thinking_delta" && typeof chunk.thinking === "string";
-  }) || done?.type !== "done" || !["stop", "max_tokens", "tool_use"].includes(String(done.stopReason))
+  }) || done?.type !== "done"
     || (reply.call !== undefined && (!call || typeof call.id !== "string" || !call.id || typeof call.name !== "string" || !call.name || !object(call.arguments)))
-    || (done.stopReason === "tool_use") !== Boolean(call)
     || (usage !== undefined && (!object(usage) || !Number.isSafeInteger(object(usage)?.inputTokens)
       || !Number.isSafeInteger(object(usage)?.outputTokens) || !Object.values(usage as Row).every(n => Number.isSafeInteger(n) && Number(n) >= 0)))) {
     throw new Error("Antigravity's retained response is invalid.");
   }
+  if (!replayableReply(reply as Reply)) throw new Error("Antigravity's retained response is empty or incomplete.");
   if (reply.usageSource === undefined) delete done.usage;
   else if (reply.usageSource !== "acp_usage_update" || !Number.isSafeInteger(object(usage)?.contextTotalTokens)) {
     throw new Error("Antigravity's retained context usage is invalid.");

@@ -180,7 +180,7 @@ function sse(events: Array<[string | null, unknown]>): Response {
 
 const userInput = [{ role: "user", content: [{ type: "input_text", text: "hi" }] }];
 
-async function exchange(provider: Record<string, unknown>, upstreamReply: Response, model = "test-model", tools: unknown[] = [], input: unknown[] = userInput, stream = true) {
+async function exchange(provider: Record<string, unknown>, upstreamReply: Response | ((attempt: number) => Response), model = "test-model", tools: unknown[] = [], input: unknown[] = userInput, stream = true) {
   let observed: { path: string; search: string; headers: Headers; body: Record<string, unknown> } | undefined;
   let requests = 0;
   const upstream = Bun.serve({
@@ -190,7 +190,7 @@ async function exchange(provider: Record<string, unknown>, upstreamReply: Respon
       requests += 1;
       const url = new URL(request.url);
       observed = { path: url.pathname, search: url.search, headers: request.headers, body: await request.json() };
-      return upstreamReply;
+      return typeof upstreamReply === "function" ? upstreamReply(requests) : upstreamReply;
     },
   });
   servers.push(upstream);
@@ -371,6 +371,54 @@ test("Gemini prompt and response blocks retain Google's reasons for streamed and
       expect(result.text).toContain("promptFeedback" in payload ? "SAFETY" : "Provider's reason");
       expect(result.text).not.toContain("response.completed");
     }
+  }
+});
+
+const google = { adapter: "google", base_url: "", auth_header: "x-goog-api-key", auth_value_prefix: "" };
+
+test("Gemini usage without a finish reason cannot complete a partial response", async () => {
+  const parts = [{ text: "partial" }, { functionCall: { name: "exact_tool", args: {} } }];
+  const payload = { candidates: [{ content: { parts } }], usageMetadata: { totalTokenCount: 5 } };
+  for (const stream of [true, false]) {
+    const result = await exchange(google, stream ? sse([[null, payload]]) : Response.json(payload), "test-model", [exactTool], userInput, stream);
+    expect(result.requests).toBe(1);
+    expect(result.text).toContain(stream ? "response.failed" : '"status":"failed"');
+    expect(result.text).toContain("finishReason");
+    expect(result.text).not.toContain("function_call");
+  }
+  const valid = await exchange(google, sse([[null, payload], [null, { candidates: [{ finishReason: "STOP" }] }],
+    [null, { usageMetadata: { promptTokenCount: 2, candidatesTokenCount: 3, totalTokenCount: 5 } }]]), "test-model", [exactTool]);
+  expect(valid.text).toContain("response.completed");
+  expect(valid.text).toContain("response.function_call_arguments.done");
+});
+
+test("blank text and long reasoning without an answer never complete the turn", async () => {
+  for (const parts of [[{ text: " \n" }], Array(1500).fill({ thought: true, text: "thinking" })]) {
+    const result = await exchange(google, () => sse([[null, { candidates: [{ content: { parts }, finishReason: "STOP" }] }]]));
+    expect(result.text).toContain("response.failed");
+    expect(result.text).not.toContain("response.completed");
+  }
+});
+
+test("an empty completion retry preserves the provider failure", async () => {
+  for (const [provider, status, code, detail] of [
+    [google, 429, "insufficient_quota", "Provider quota exhausted"],
+    [{}, 429, "rate_limit_exceeded", "try again in 15s"],
+    [{}, 403, "provider_http_403", "Region refused"],
+  ] as const) {
+    const result = await exchange(provider, attempt => {
+      if (attempt > 1) return Response.json({ error: { code, message: status === 429 ? "private detail" : detail } },
+        { status, headers: status === 429 ? { "Retry-After": "15" } : undefined });
+      return provider === google
+        ? sse([[null, { candidates: [{ content: { parts: [{ text: "thinking", thought: true }] }, finishReason: "STOP" }] }]])
+        : sse([[null, { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }], [null, "[DONE]"]]);
+    });
+    expect(result.requests).toBe(2);
+    expect(result.text).toContain("response.failed");
+    expect(result.text).toContain(`"code":"${code}"`);
+    expect(result.text).toContain(`"retryable":${code === "rate_limit_exceeded"}`);
+    expect(result.text).toContain(detail);
+    expect(result.text).not.toContain("private detail");
   }
 });
 
@@ -861,11 +909,13 @@ async function receive(message) {
     const returned = (await response.json()).result;
     log({ session, returned });
     if (text.includes("fail-after-result")) rejectGeneration();
+    else if (text.includes("empty-after-result")) update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking" } });
     else say("Result received.");
   } else say(text.includes("quote-overflow") ? overflow : text.includes("quote-error") ? "Agent execution error: trajectory converted to zero chat messages" : "Continued.");
   if (!text.includes("no-checkpoint")) update({ sessionUpdate: "usage_update", used: 128, size: 1048576 });
   const aggregate = text.includes("aggregate") || text.includes("no-checkpoint");
-  send({ id, result: { stopReason: "end_turn", usage: { totalTokens: aggregate ? 1500000 : 128, inputTokens: aggregate ? 1499972 : 100, cachedReadTokens: 20, outputTokens: 8, thoughtTokens: 2 } } });
+  const stopReason = text.includes("limit-after-result") && !text.includes("TOOL RESULT") ? "max_tokens" : "end_turn";
+  send({ id, result: { stopReason, usage: { totalTokens: aggregate ? 1500000 : 128, inputTokens: aggregate ? 1499972 : 100, cachedReadTokens: 20, outputTokens: 8, thoughtTokens: 2 } } });
 }
 const input = createInterface({ input: process.stdin });
 input.on("line", line => receive(JSON.parse(line)).catch(error => { process.stderr.write(String(error)); process.exit(1); }));
@@ -997,6 +1047,17 @@ test("Antigravity retains native context, delivers exact external results and di
   expect(logs().filter(row => row.method === "session/prompt").at(-1).text)
     .toContain(`TOOL RESULT (call_id: ${issuedCall.call_id}):\nsaved effect`);
   expect(logs().filter(row => row.returned)).toHaveLength(beforeRecovery + 1);
+  for (const scenario of ["empty-after-result", "limit-after-result"]) {
+    const start = [user(`call-inspect ${scenario}`)];
+    const pendingReply = end(await turn(scenario, start));
+    const expectedCall = pendingReply.output.find((item: any) => item.type === "function_call");
+    const withResult = [...start, ...pendingReply.output, { type: "function_call_output", call_id: expectedCall.call_id, output: "saved result" }];
+    const before = logs().filter(row => row.returned).length;
+    if (scenario === "limit-after-result") expect((await turn(scenario, withResult)).some(e => e.type === "response.incomplete")).toBe(true);
+    expect(JSON.stringify(end(await turn(scenario, withResult)).output)).toContain("Continued.");
+    expect(logs().filter(row => row.method === "session/prompt").at(-1).text).toContain(`TOOL RESULT (call_id: ${expectedCall.call_id}):\nsaved result`);
+    expect(logs().filter(row => row.returned)).toHaveLength(before + 1);
+  }
   expect(JSON.stringify(end(await turn("alpha", [user("quote-error")])).output)).toContain("trajectory converted to zero chat messages");
   expect(end(await turn("no-tools", [user("hello")], [])).status).toBe("completed");
   const empty = logs().filter(row => row.method === "session/new").at(-1);

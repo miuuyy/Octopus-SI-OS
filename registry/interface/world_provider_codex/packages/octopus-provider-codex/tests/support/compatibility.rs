@@ -19,7 +19,9 @@ fn declared_compatibility_proves_release_and_feature_state() {
     ] {
         assert!(requirements.check_version(version).is_err());
     }
-    let version = requirements.check_version(release["version"].as_str()).unwrap();
+    let version = requirements
+        .check_version(release["version"].as_str())
+        .unwrap();
     let feature = |name: &str, enabled| ExperimentalFeature {
         name: name.into(),
         enabled,
@@ -57,6 +59,41 @@ fn declared_compatibility_proves_release_and_feature_state() {
         target.enabled = false;
         target.stage = stage;
         assert!(requirements.evidence(version.clone(), invalid).is_err());
+    }
+}
+
+#[test]
+fn account_limits_preserve_plan_and_spend_units() {
+    use octopus_appserver_proto::AccountRateLimitsUpdatedNotification;
+    use octopus_protocol::account::PlanType;
+    use octopus_protocol::auth::PlanType as AuthPlan;
+
+    for (plan, unit) in [
+        ("hc_consumption", None),
+        ("law", Some("usd")),
+        ("finserv", Some("credit")),
+    ] {
+        let account = PlanType::from(AuthPlan::from_raw_value(plan));
+        assert!(account.is_workspace_account());
+        assert_eq!(serde_json::json!(account), plan);
+        let mut limit = serde_json::json!({
+            "used": "1.25", "limit": "unlimited", "remainingPercent": 100, "resetsAt": 0
+        });
+        if let Some(unit) = unit {
+            limit["unit"] = serde_json::json!(unit);
+        }
+        let input = serde_json::json!({"rateLimits": {"planType": plan, "individualLimit": limit}});
+        let event: AccountRateLimitsUpdatedNotification = serde_json::from_value(input).unwrap();
+        let output = serde_json::json!(event);
+        assert_eq!(output["rateLimits"]["planType"], plan);
+        assert_eq!(
+            output["rateLimits"]["individualLimit"]["unit"],
+            unit.unwrap_or("credit")
+        );
+        assert_eq!(
+            output["rateLimits"]["individualLimit"]["limit"],
+            "unlimited"
+        );
     }
 }
 

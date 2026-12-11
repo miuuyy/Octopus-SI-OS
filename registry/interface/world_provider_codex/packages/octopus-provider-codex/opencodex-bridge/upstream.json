@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "repository": "https://github.com/lidge-jun/opencodex.git",
-  "tag": "v2.100.11",
-  "commit": "5c350d013261e84fd1b2d965c5b08976a8b7da24",
-  "npm_package": "@bitkyc08/opencodex@2.100.11",
-  "npm_tarball_sha1": "a7e06798394c1b9c4d9ca117a3471eca83f5bbd4",
-  "npm_integrity": "sha512-7rzk+KQLJrSIP1BzUmq+BPauX/MSnXR8x5LJp46eUD2ElY8nywD02eFQxyZiK/mbJ/PiHORP5+nnnRjRgyta0A==",
+  "tag": "v2.100.21",
+  "commit": "239bfd4806d02ca832568c09a893be70cd8c67a6",
+  "npm_package": "@bitkyc08/opencodex@2.100.21",
+  "npm_tarball_sha1": "7f4317f2994fd56e51e2dda9b52c02f697efd42a",
+  "npm_integrity": "sha512-RzGSc+yIgw7RISP62osA2CGdeX517MbEl6Hs8I2/TWAMeeheqYsFdWiB2DjIHo0KYr6fGIzOLTc+TMRkVrQ4pQ==",
   "license_file": "LICENSE.opencodex",
   "used_surfaces": [
     "src/types.ts#AdapterEvent,OcxAssistantContentPart,OcxMessage,OcxParsedRequest,OcxProviderConfig",
@@ -26,7 +26,8 @@
     "src/bridge.ts#bridgeToResponsesSSE,buildResponseJSON,formatErrorResponse,formatUsageLimitReachedResponse",
     "src/providers/registry.ts#PROVIDER_REGISTRY",
     "src/providers/derive.ts#enrichProviderFromRegistry,providerConfigSeed",
-    "src/server/responses/empty-completion-guard.ts#guardEmptyCompletionEventStream",
+    "src/server/responses/empty-completion-guard.ts#guardEmptyCompletionEventStream,isContentEvent",
+    "src/responses/truncated-stop-reason.ts#isTruncatedStopReason",
     "src/server/responses/collaboration.ts#buildToolBridgeMaps",
     "src/lib/destination-policy.ts#assertProviderDestinationAllowed,providerDestinationResolvedError",
     "src/lib/local-upstream.ts#isLocalUpstream",
@@ -55,6 +56,7 @@
   "patches": [
     "upstream/patches/caller-context.patch",
     "upstream/patches/opencode-go-argon-wire.patch",
-    "upstream/patches/google-safety-settings.patch"
+    "upstream/patches/google-safety-settings.patch",
+    "upstream/patches/google-completion.patch"
   ]
 }

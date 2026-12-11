@@ -462,6 +462,19 @@ test("usage preserves multiple buckets, unknown windows, zero remaining and rese
   assert.equal(accountUsageGroups({ ...usage, rateLimitsByLimitId: null }).length, 1);
 });
 
+test("individual usage preserves the reported currency and distinguishes an unlimited plan", () => {
+  const render = (fields) => {
+    const individualLimit = { used: "7.50", limit: "50.00", remainingPercent: 85, resetsAt: 2000000000, ...fields };
+    const value = { rateLimits: { ...limit, primary: null, individualLimit }, rateLimitsByLimitId: null, observedAtMs: 1 };
+    return renderToStaticMarkup(React.createElement(usageViews.AccountUsageSections, { state: { value }, signedIn: true }));
+  };
+  assert.match(render({}), /7\.50 of 50\.00 credits used/);
+  assert.match(render({ unit: "usd" }), /7\.50 of 50\.00 USD used/);
+  const unlimited = render({ unit: "credit", limit: "unlimited", remainingPercent: 100 });
+  assert.match(unlimited, /Unlimited · 7\.50 credits used/);
+  assert.doesNotMatch(unlimited, /100% remaining|<progress/);
+});
+
 test("usage projection fences account changes, clears unavailable values and retries only on request", async () => {
   const { createChatgptUsageState } = loadTs("account/chatgptUsageState.ts");
   const value = { rateLimits: limit, rateLimitsByLimitId: { core: limit }, observedAtMs: 1 };

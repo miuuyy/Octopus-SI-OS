@@ -64,6 +64,97 @@ function clip(text, width, ellipsis = '…') {
   return result + suffix;
 }
 
+function inspectionFailure(entry) {
+  const refused = entry.deliveryVerdict?.refused;
+  const verification = entry.verificationFailure;
+  const detail = refused?.detail ?? verification?.details;
+  const details = detail?.details;
+  const reasons = [refused?.reason, verification?.error, detail?.code, detail?.reason_detail,
+    typeof detail === 'string' ? detail : detail?.error, detail?.message, detail?.reason,
+    typeof details === 'string' ? details : details?.error, details?.message, details?.reason];
+  const message = [...new Set(reasons.filter(value => typeof value === 'string' && value.trim()))].join(' · ');
+  const parts = [];
+  if (entry.linkedOutbound) parts.push(`outbound #${entry.sourceMovementSeq}`);
+  if (entry.arrivalSeq != null) parts.push(`arrival #${entry.arrivalSeq}`);
+  if (entry.kind === 'DeliveryRefused') {
+    const target = entry.direction === 'outbound' ? ` to ${safeText(entry.toInterface).replace(/\n/g, ' ')}` : '';
+    parts.push(`delivery refused #${entry.seq}${target}`);
+  } else if (entry.kind === 'VerificationFailed') {
+    parts.push(`verification failed #${entry.seq}`);
+  } else {
+    parts.push(`rejected arrival #${entry.seq}`);
+  }
+  if (message) parts.push(clip(message, 200));
+  return parts.join(' · ');
+}
+
+function inspectionIssue(issue) {
+  const seq = `#${issue.seq}`;
+  switch (issue.code) {
+    case 'invalid_arrival_replacement': return `Arrival ${seq} cannot replace #${issue.replacesArrivalSeq}.`;
+    case 'ambiguous_pending_arrival': return `Conflicting arrivals ${issue.arrivalSeqs.map(n => '#' + n).join(', ')}.`;
+    case 'incomplete_mark_evidence': return `Mark ${seq} has incomplete evidence.`;
+    case 'ambiguous_mark_arrival': return `Mark ${seq} matches several arrivals.`;
+    case 'unmatched_mark_arrival': return `Mark ${seq} has no exact matching arrival.`;
+    case 'multiple_marks_for_arrival': return `Mark ${seq} duplicates a mark for arrival #${issue.arrivalSeq}.`;
+    case 'mark_arrival_sequence_mismatch':
+      return `Mark ${seq} names ${issue.arrivalSeq == null ? 'no arrival' : '#' + issue.arrivalSeq}. Expected #${issue.expectedArrivalSeq}.`;
+    case 'checkpoint_epoch_not_projected': return 'The checkpoint epoch is unavailable.';
+    case 'checkpoint_contract_changed_within_generation': return 'Recorded evidence differs from the current requirements or endpoints.';
+    default: return issue.code;
+  }
+}
+
+function presentInspection(value) {
+  const active = value.checkpoints.filter(checkpoint => checkpoint.active);
+  const total = active.reduce((sum, checkpoint) => sum + checkpoint.requirements.length, 0);
+  const count = (n, label) => `${n} ${label}${n === 1 ? '' : 's'}`;
+  const inline = value => safeText(value).replace(/\n/g, ' ');
+  const summary = total ? `${count(total, 'requirement')} · ${value.outstanding.length} without an exact recorded mark`
+    : 'no verification requirements';
+  const lines = [inline(value.runId), `${count(active.length, 'active checkpoint')} · ${summary}`];
+  if (!value.coverage.runProjectionStable) lines.push('The run changed during inspection. Read it again to check the evidence.');
+  if (!value.coverage.rowsRead) lines.push('The projection returned no ledger rows.');
+  const gap = value.uncertainties.find(issue => issue.code === 'movement_sequence_gap');
+  if (gap) lines.push(`Incomplete projection. Expected ledger #${gap.expectedSeq}, found #${gap.observedSeq}.`);
+  for (const checkpoint of active) {
+    const issues = value.uncertainties.filter(issue => issue.checkpointId === checkpoint.checkpointId);
+    const failures = Map.groupBy(checkpoint.failures.filter(entry => !entry.requirementLabel),
+      entry => JSON.stringify([entry.direction, entry.fromInterface, entry.toInterface]));
+    if (!checkpoint.requirements.length && !failures.size && !issues.length) continue;
+    lines.push(`\n${inline(checkpoint.checkpointId)} · epoch ${checkpoint.epoch ?? '?'} · from ${inline(checkpoint.interfaceId) || '?'}`);
+    for (const item of checkpoint.requirements) {
+      const name = `${inline(item.artifactLabel) || '?'} → ${inline(item.mark) || '?'} via ${inline(item.verifier) || '?'}`;
+      if (item.state === 'recorded_admitted') {
+        const proof = item.admittedProofs[0];
+        const replacement = proof.replacesArrivalSeq == null ? '' : ` replaces #${proof.replacesArrivalSeq}`;
+        lines.push(`  ${name} · arrival #${proof.arrivalSeq}${replacement} · mark #${proof.markSeq}`);
+        if (item.lastFailure?.seq > proof.markSeq) lines.push(`    ${inspectionFailure(item.lastFailure)}`);
+        continue;
+      }
+      const state = item.state === 'outstanding' ? 'no exact mark' : item.state;
+      lines.push(`  ${name} · ${state}`);
+      const failure = item.lastFailure;
+      if (item.lastArrivalSeq != null && item.lastArrivalSeq !== failure?.arrivalSeq && item.lastArrivalSeq !== failure?.seq) {
+        lines.push(`    latest arrival #${item.lastArrivalSeq}`);
+      }
+      if (failure) {
+        const qualifier = failure.seq < item.lastArrivalSeq ? 'earlier attempt · ' : '';
+        lines.push(`    ${qualifier}${inspectionFailure(failure)}`);
+      }
+    }
+    for (const group of failures.values()) {
+      const prefix = group.length === 1 ? '' : `latest of ${group.length} · `;
+      lines.push(`  ${prefix}${inspectionFailure(group.at(-1))}`);
+    }
+    for (const issue of issues) lines.push(`  ${inspectionIssue(issue)}`);
+  }
+  const transfers = value.relay.candidates.length;
+  lines.push(`\n${count(transfers, 'outbound transfer')} matching active bindings.`);
+  lines.push('The runtime decides admission and replay.');
+  return safeText(lines.join('\n'));
+}
+
 function wrap(text, width) {
   width = Math.max(1, width);
   const result = [];
@@ -268,4 +359,4 @@ class InlineRenderer {
   }
 }
 
-module.exports = { safeText, graphemes, cellWidth, widthOf, clip, wrap, row, composerLayout, attachmentLabel, isConversationEntry, entryRows, pickerRows, InlineRenderer };
+module.exports = { safeText, graphemes, cellWidth, widthOf, clip, wrap, row, composerLayout, attachmentLabel, isConversationEntry, entryRows, pickerRows, InlineRenderer, presentInspection };

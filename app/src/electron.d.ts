@@ -1507,13 +1507,21 @@ export type OctopusChatgptWorkspaceSwitch =
   | { state: "switched"; account: OctopusChatgptAccount; sessions: OctopusChatgptAccountSessions }
   | { state: "browser"; loginId: string; authUrl: string };
 
+export type OctopusIndividualLimit = {
+  limit: string;
+  used: string;
+  unit?: "credit" | "usd";
+  remainingPercent: number;
+  resetsAt: number;
+};
+
 export type OctopusChatgptLimit = {
   limitId: string | null;
   limitName: string | null;
   primary: OctopusProviderRateLimitWindow | null;
   secondary: OctopusProviderRateLimitWindow | null;
   credits: { hasCredits: boolean; unlimited: boolean; balance: string | null } | null;
-  individualLimit: { limit: string; used: string; remainingPercent: number; resetsAt: number } | null;
+  individualLimit: OctopusIndividualLimit | null;
   planType: string | null;
   rateLimitReachedType: string | null;
   spendControlReached: boolean | null;
@@ -1592,12 +1600,7 @@ export type OctopusProviderRateLimits = {
     unlimited: boolean;
     balance: string | null;
   } | null;
-  individualLimit: {
-    limit: string;
-    used: string;
-    remainingPercent: number;
-    resetsAt: number;
-  } | null;
+  individualLimit: OctopusIndividualLimit | null;
   planType: string;
   reachedType: string;
 };

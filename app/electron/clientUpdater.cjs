@@ -6,9 +6,13 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const {
+  acquireHomeUpdateLock,
+  checkHomeArchive,
+  checkHomeDirectory,
   inspectHomeUpdateConflicts,
-  proposedArchiveHomePath,
   readLiveRuntimePid,
+  runtimeLockCommand,
+  stopRuntimeCleanly,
   writePreviousHomeRecord,
 } = require("./homeConflict.cjs");
 
@@ -563,9 +567,12 @@ function buildMacUpdateWorkerScript({
   targetApp,
   tempRoot,
   logPath,
-  archiveHomeSource = "",
+  homeLock,
   archiveHomeDest = "",
-}) {
+  recordPath = "",
+  recordStage = "",
+}, { ditto = "/usr/bin/ditto", open = "/usr/bin/open" } = {}) {
+  const { command, args } = runtimeLockCommand();
   return [
     "#!/bin/sh",
     "set -eu",
@@ -576,12 +583,23 @@ function buildMacUpdateWorkerScript({
     `TARGET_APP=${shellQuote(targetApp)}`,
     `TEMP_ROOT=${shellQuote(tempRoot)}`,
     `LOG_PATH=${shellQuote(logPath)}`,
-    `ARCHIVE_SRC=${shellQuote(archiveHomeSource)}`,
+    `HOME_PATH=${shellQuote(homeLock.home)}`,
+    `HOME_ID=${shellQuote(homeLock.homeId)}`,
+    `STATE_ID=${shellQuote(homeLock.stateId)}`,
+    `LOCK_ID=${shellQuote(homeLock.lockId)}`,
+    `ARCHIVE_SRC=${shellQuote(archiveHomeDest ? homeLock.home : "")}`,
     `ARCHIVE_DST=${shellQuote(archiveHomeDest)}`,
+    `RECORD=${shellQuote(recordPath)}`,
+    `RECORD_STAGE=${shellQuote(recordStage)}`,
+    `DITTO=${shellQuote(ditto)}`,
+    `OPEN=${shellQuote(open)}`,
     'TARGET_DIR="$(dirname -- "$TARGET_APP")"',
     'TARGET_NAME="$(basename -- "$TARGET_APP")"',
-    'NEXT_APP="$TARGET_DIR/.${TARGET_NAME}.updating.$$"',
-    'PREV_APP="$TARGET_DIR/.${TARGET_NAME}.swap.$$"',
+    'SWAP_DIR=""',
+    'PREV_APP=""',
+    "ARCHIVING=0",
+    "PUBLISHING=0",
+    "PARENT_EXITED=0",
     "",
     'mkdir -p "$(dirname -- "$LOG_PATH")" 2>/dev/null || true',
     'log() { printf "%s %s\\n" "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$*" >> "$LOG_PATH" 2>/dev/null || true; }',
@@ -597,43 +615,98 @@ function buildMacUpdateWorkerScript({
     "  done",
     "  return 0",
     "}",
-    "relaunch_existing() {",
-    '  if [ -e "$TARGET_APP" ]; then /usr/bin/open "$TARGET_APP" >/dev/null 2>&1 || true; fi',
+    'exists() { [ -e "$1" ] || [ -L "$1" ]; }',
+    'directory() { [ -d "$1" ] && [ ! -L "$1" ]; }',
+    'move_directory() { directory "$1" && ! exists "$2" && mv "$1" "$2"; }',
+    `identity() { /usr/bin/stat ${process.platform === "darwin" ? "-f" : "-c"} '%d:%i' "$1"; }`,
+    "verify_home() {",
+    '  directory "$1" && [ "$(identity "$1")" = "$HOME_ID" ] &&',
+    '    directory "$1/state" && [ "$(identity "$1/state")" = "$STATE_ID" ] &&',
+    '    [ -f "$1/state/runtime-instance.lock" ] && [ ! -L "$1/state/runtime-instance.lock" ] &&',
+    '    [ "$(identity "$1/state/runtime-instance.lock")" = "$LOCK_ID" ]',
     "}",
+    'relaunch() { "$OPEN" "$TARGET_APP" 3>&- >/dev/null 2>&1; }',
     "fail() {",
     '  log "update failed: $*"',
-    '  rm -rf "$NEXT_APP" 2>/dev/null || true',
-    "  relaunch_existing",
     "  exit 1",
     "}",
+    "cleanup() {",
+    '  if [ -n "$SWAP_DIR" ]; then rm -rf "$SWAP_DIR" || log "could not remove $SWAP_DIR"; fi',
+    '  if [ -n "$RECORD_STAGE" ]; then rm -rf "$RECORD_STAGE" || log "could not remove $RECORD_STAGE"; fi',
+    '  rm -rf "$TEMP_ROOT" || log "could not remove $TEMP_ROOT"',
+    "}",
+    "rollback() {",
+    "  trap - EXIT",
+    "  trap '' HUP INT TERM",
+    '  if [ "$ARCHIVING" = 1 ] && exists "$ARCHIVE_DST"; then',
+    '    move_directory "$ARCHIVE_DST" "$ARCHIVE_SRC" || fail "could not restore $ARCHIVE_DST to $ARCHIVE_SRC; preserved $SWAP_DIR and $RECORD_STAGE"',
+    "  fi",
+    '  if [ -n "$SWAP_DIR" ] && exists "$PREV_APP"; then',
+    '    if ! exists "$NEXT_APP"; then',
+    '      move_directory "$TARGET_APP" "$NEXT_APP" || fail "could not move failed update aside; previous app remains at $PREV_APP"',
+    "    fi",
+    '    move_directory "$PREV_APP" "$TARGET_APP" || fail "could not restore $PREV_APP to $TARGET_APP"',
+    "  fi",
+    '  if [ "$PUBLISHING" = 1 ] && ! exists "$RECORD_STAGE/next"; then',
+    '    if exists "$RECORD_STAGE/previous"; then',
+    '      mv -f "$RECORD_STAGE/previous" "$RECORD" || fail "could not restore $RECORD_STAGE/previous"',
+    '    elif exists "$RECORD"; then',
+    '      mv "$RECORD" "$RECORD_STAGE/next" || fail "could not withdraw $RECORD"',
+    "    fi",
+    "  fi",
+    "  exec 3>&-",
+    "  cleanup",
+    '  if [ "$PARENT_EXITED" = 1 ] && directory "$TARGET_APP" && verify_home "$HOME_PATH"; then',
+    '    relaunch || log "could not relaunch $TARGET_APP"',
+    "  fi",
+    "  exit 1",
+    "}",
+    "trap rollback EXIT",
+    "trap 'fail interrupted' HUP INT TERM",
     "",
+    `${command} ${args.join(" ")} || fail "could not hold the Octopus runtime lock"`,
     'log "waiting for Octopus PID $PARENT_PID before installing v$VERSION"',
     'wait_pid "$PARENT_PID" 480 || fail "Octopus process $PARENT_PID did not exit in time"',
+    "PARENT_EXITED=1",
     'if [ -n "$RUNTIME_PID" ]; then',
     '  log "waiting for Octopus runtime PID $RUNTIME_PID"',
-    '  wait_pid "$RUNTIME_PID" 80 || log "runtime PID $RUNTIME_PID still active after wait"',
+    '  wait_pid "$RUNTIME_PID" 80 || fail "runtime PID $RUNTIME_PID still active after wait"',
     "fi",
     "",
-    'if [ -n "$ARCHIVE_SRC" ] && [ -n "$ARCHIVE_DST" ] && [ -d "$ARCHIVE_SRC" ] && [ ! -e "$ARCHIVE_DST" ]; then',
-    '  log "archiving previous Home $ARCHIVE_SRC -> $ARCHIVE_DST"',
-    '  mv "$ARCHIVE_SRC" "$ARCHIVE_DST" || fail "could not archive previous Home"',
-    "fi",
-    "",
+    'directory "$TARGET_APP" || fail "existing Octopus.app is missing"',
     '[ -x "$SOURCE_APP/Contents/MacOS/Octopus" ] || fail "staged Octopus.app is missing"',
-    'rm -rf "$NEXT_APP" "$PREV_APP"',
+    'SWAP_DIR="$(mktemp -d "$TARGET_DIR/.${TARGET_NAME}.update.XXXXXX")" || fail "could not create a staging directory"',
+    'NEXT_APP="$SWAP_DIR/next"',
+    'PREV_APP="$SWAP_DIR/previous"',
     'log "staging Octopus v$VERSION beside $TARGET_APP"',
-    '/usr/bin/ditto "$SOURCE_APP" "$NEXT_APP" || fail "could not stage Octopus.app"',
+    '"$DITTO" "$SOURCE_APP" "$NEXT_APP" || fail "could not stage Octopus.app"',
     '[ -x "$NEXT_APP/Contents/MacOS/Octopus" ] || fail "copied Octopus.app is incomplete"',
     '/usr/bin/xattr -dr com.apple.quarantine "$NEXT_APP" >/dev/null 2>&1 || true',
     "",
-    'mv "$TARGET_APP" "$PREV_APP" || fail "could not move existing Octopus.app aside"',
-    'if ! mv "$NEXT_APP" "$TARGET_APP"; then',
-    '  mv "$PREV_APP" "$TARGET_APP" 2>/dev/null || true',
-    '  fail "could not swap Octopus.app into place"',
+    'verify_home "$HOME_PATH" || fail "Home or runtime ownership changed during staging"',
+    'if [ -n "$ARCHIVE_SRC$ARCHIVE_DST$RECORD$RECORD_STAGE" ]; then',
+    '  directory "$ARCHIVE_SRC" && [ -n "$ARCHIVE_DST" ] && ! exists "$ARCHIVE_DST" || fail "Home or backup path changed before installation"',
+    '  [ -n "$RECORD" ] && [ -n "$RECORD_STAGE" ] && [ -f "$RECORD_STAGE/next" ] || fail "missing previous Home record"',
+    '  if exists "$RECORD"; then',
+    '    [ -f "$RECORD" ] && [ ! -L "$RECORD" ] && cp -p "$RECORD" "$RECORD_STAGE/previous" || fail "could not preserve $RECORD"',
+    "  fi",
     "fi",
-    'rm -rf "$PREV_APP" "$TEMP_ROOT" 2>/dev/null || true',
-    'log "v$VERSION installed; relaunching $TARGET_APP"',
-    '/usr/bin/open "$TARGET_APP" >/dev/null 2>&1 || true',
+    'move_directory "$TARGET_APP" "$PREV_APP" || fail "could not move existing Octopus.app aside"',
+    'move_directory "$NEXT_APP" "$TARGET_APP" || fail "could not swap Octopus.app into place"',
+    'if [ -n "$ARCHIVE_SRC" ]; then',
+    '  log "archiving previous Home $ARCHIVE_SRC -> $ARCHIVE_DST"',
+    '  verify_home "$ARCHIVE_SRC" || fail "Home or runtime ownership changed before archival"',
+    "  ARCHIVING=1",
+    '  if ! move_directory "$ARCHIVE_SRC" "$ARCHIVE_DST"; then ARCHIVING=0; fail "could not archive previous Home"; fi',
+    '  verify_home "$ARCHIVE_DST" || fail "Home or runtime ownership changed during archival"',
+    "  PUBLISHING=1",
+    '  [ ! -d "$RECORD" ] && [ ! -L "$RECORD" ] && mv -f "$RECORD_STAGE/next" "$RECORD" || fail "could not publish $RECORD"',
+    "fi",
+    'relaunch || fail "could not launch the updated Octopus.app"',
+    "trap - EXIT HUP INT TERM",
+    "exec 3>&-",
+    'log "v$VERSION installed; launched $TARGET_APP"',
+    "cleanup",
     "",
   ].join("\n");
 }
@@ -647,10 +720,11 @@ function defaultDependencies(createRequest) {
     sha256File,
     extractMacDmg,
     inspectHomeUpdateConflicts,
-    spawnWorker(scriptPath) {
-      return spawn("/bin/sh", [scriptPath], {
-        detached: true,
-        stdio: "ignore",
+    spawnWorker(scriptPath, lockFd) {
+      return new Promise((resolve, reject) => {
+        const child = spawn("/bin/sh", [scriptPath], { detached: true, stdio: ["ignore", "ignore", "ignore", lockFd] });
+        child.once("error", reject);
+        child.once("spawn", () => resolve(child));
       });
     },
   };
@@ -666,7 +740,7 @@ function createClientUpdateController({
   resolveHome,
   previousHomeRecordPath,
   runClientDoctor,
-  stopRuntime,
+  stopRuntime = stopRuntimeCleanly,
   requestQuitForUpdate,
   createRequest,
   publish,
@@ -845,11 +919,15 @@ function createClientUpdateController({
 
   async function finalizeInstall({ staged, archiveHome }) {
     const currentHome = typeof resolveHome === "function" ? resolveHome() : "";
-    const archiveDest = archiveHome
-      ? staged.proposedArchivePath || (currentHome ? proposedArchiveHomePath(currentHome) : "")
-      : "";
+    if (currentHome !== staged.currentHome) throw new Error("The selected Home changed. Check the update again.");
+    const archiveDest = archiveHome ? staged.proposedArchivePath : "";
+    if (archiveHome && (!currentHome || !archiveDest || !previousHomeRecordPath)) {
+      throw new Error("Cannot install the update without a destination and a record for the previous Home.");
+    }
+    if (archiveHome) checkHomeArchive(currentHome, archiveDest, staged.sourceStat);
+    else checkHomeDirectory(currentHome, staged.sourceStat);
 
-    transition({
+    const installing = transition({
       status: "installing",
       version: staged.version,
       releaseUrl: staged.releaseUrl,
@@ -860,64 +938,102 @@ function createClientUpdateController({
         : "Stopping runtime, replacing Octopus.app, and restarting…",
     });
 
-    let wrotePreviousHomeRecord = false;
-    if (archiveHome && previousHomeRecordPath && currentHome && archiveDest) {
-      writePreviousHomeRecord(previousHomeRecordPath, {
-        previousHome: archiveDest,
-        currentHome,
-        archivedAt: new Date().toISOString(),
-        fromVersion: currentVersion,
-        toVersion: staged.version,
-        reasons: staged.conflictReasons ?? [],
+    let runtimePid = null;
+    if (currentHome) {
+      const stopped = await stopRuntime(currentHome);
+      if (disposed || state !== installing) {
+        fs.rmSync(staged.tempRoot, { recursive: true, force: true });
+        return state;
+      }
+      if (!stopped?.stopped) {
+        throw new Error("The Octopus runtime did not stop. Stop it before installing this update.");
+      }
+      if (resolveHome() !== currentHome) throw new Error("The selected Home changed. Check the update again.");
+      const livePid = readLiveRuntimePid(currentHome);
+      if (livePid) throw new Error(`Octopus runtime (PID ${livePid}) is still running. Stop it before installing this update.`);
+      runtimePid = stopped.pid;
+    }
+    let recordStage = "";
+    let child;
+    const homeLock = acquireHomeUpdateLock(currentHome, staged.sourceStat);
+    try {
+      if (archiveHome) {
+        checkHomeArchive(currentHome, archiveDest, staged.sourceStat);
+        const recordDir = path.dirname(previousHomeRecordPath);
+        fs.mkdirSync(recordDir, { recursive: true, mode: 0o700 });
+        recordStage = fs.mkdtempSync(path.join(recordDir, ".previous-home-"));
+        writePreviousHomeRecord(path.join(recordStage, "next"), {
+          previousHome: archiveDest,
+          currentHome,
+          fromVersion: currentVersion,
+          toVersion: staged.version,
+          reasons: staged.conflictReasons ?? [],
+        });
+      }
+      const workerScript = buildMacUpdateWorkerScript({
+        version: staged.version,
+        parentPid: process.pid,
+        runtimePid,
+        sourceApp: staged.stagedAppPath,
+        targetApp: staged.targetApp,
+        tempRoot: staged.tempRoot,
+        logPath: path.join(logsDirectory, "octopus-update.log"),
+        homeLock,
+        archiveHomeDest: archiveDest,
+        recordPath: archiveHome ? previousHomeRecordPath : "",
+        recordStage,
       });
-      wrotePreviousHomeRecord = true;
+      const workerPath = path.join(staged.tempRoot, "update-worker.sh");
+      fs.writeFileSync(workerPath, workerScript, { mode: 0o700 });
+      homeLock.verify();
+      child = await deps.spawnWorker(workerPath, homeLock.fd);
+      if (!Number.isInteger(child?.pid) || child.pid <= 0) {
+        throw new Error("Could not start the macOS update worker.");
+      }
+      if (disposed || state !== installing) {
+        cancelWorker({ child, tempRoot: staged.tempRoot, recordStage });
+        return state;
+      }
+    } catch (error) {
+      if (recordStage) fs.rmSync(recordStage, { recursive: true, force: true });
+      throw error;
+    } finally {
+      fs.closeSync(homeLock.fd);
     }
-
-    if (typeof stopRuntime === "function" && currentHome) {
-      await stopRuntime(currentHome).catch(() => undefined);
+    const worker = { child, tempRoot: staged.tempRoot, recordStage };
+    activeWorker = worker;
+    try {
+      child.unref?.();
+      logger?.("info", "updater.worker_started", {
+        pid: child.pid,
+        version: staged.version,
+        archiveHome: Boolean(archiveHome),
+      });
+      transition({
+        status: "installing",
+        version: staged.version,
+        releaseUrl: staged.releaseUrl,
+        percent: 100,
+        label: `Restarting into Octopus v${staged.version}`,
+        detail: "Finishing installation…",
+      });
+      requestQuitForUpdate?.();
+    } catch (error) {
+      if (activeWorker === worker) {
+        cancelWorker(worker);
+        activeWorker = null;
+      }
+      throw error;
     }
-    const runtimePid = currentHome ? readLiveRuntimePid(currentHome) : null;
-    const workerScript = buildMacUpdateWorkerScript({
-      version: staged.version,
-      parentPid: process.pid,
-      runtimePid,
-      sourceApp: staged.stagedAppPath,
-      targetApp: staged.targetApp,
-      tempRoot: staged.tempRoot,
-      logPath: path.join(logsDirectory, "octopus-update.log"),
-      archiveHomeSource: archiveHome ? currentHome : "",
-      archiveHomeDest: archiveHome ? archiveDest : "",
-    });
-    const workerPath = path.join(staged.tempRoot, "update-worker.sh");
-    fs.writeFileSync(workerPath, workerScript, { mode: 0o700 });
-    const child = deps.spawnWorker(workerPath);
-    if (!Number.isInteger(child?.pid) || child.pid <= 0) {
-      throw new Error("Could not start the macOS update worker.");
-    }
-    child.unref?.();
-    activeWorker = { child, tempRoot: staged.tempRoot, version: staged.version, wrotePreviousHomeRecord };
+    if (activeWorker !== worker) return state;
     stagedInstall = null;
-    logger?.("info", "updater.worker_started", {
-      pid: child.pid,
-      version: staged.version,
-      archiveHome: Boolean(archiveHome),
-    });
-    transition({
-      status: "installing",
-      version: staged.version,
-      releaseUrl: staged.releaseUrl,
-      percent: 100,
-      label: `Restarting into Octopus v${staged.version}`,
-      detail: "Finishing installation…",
-    });
-    requestQuitForUpdate?.();
     return { installing: true, version: staged.version, archivedHomePath: archiveHome ? archiveDest : null };
   }
 
   async function startUpdate() {
     if (disposed || !enabled) throw new Error("In-app updates are only available in packaged macOS builds.");
     if (!candidate) throw new Error("No Octopus update is currently available.");
-    if (["downloading", "verifying", "extracting", "checking_compatibility", "installing"].includes(state.status)) {
+    if (checkPending || ["downloading", "verifying", "extracting", "checking_compatibility", "conflict_warning", "installing"].includes(state.status)) {
       throw new Error("An update is already in progress.");
     }
     const available = candidate;
@@ -926,6 +1042,10 @@ function createClientUpdateController({
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "octopus-update-"));
     const abortController = new AbortController();
     downloadAbort = abortController;
+    const isCurrent = () => !disposed && downloadAbort === abortController && !abortController.signal.aborted;
+    function requireCurrent() {
+      if (!isCurrent()) throw new Error("The update has been cancelled.");
+    }
     try {
       transition({
         status: "downloading",
@@ -938,6 +1058,7 @@ function createClientUpdateController({
         detail: "Downloading release checksums…",
       });
       const checksums = await deps.downloadText(available.checksumsUrl, { signal: abortController.signal });
+      requireCurrent();
       const expected = expectedChecksum(checksums, available.assetName);
       const dmgPath = path.join(tempRoot, available.assetName);
 
@@ -945,6 +1066,7 @@ function createClientUpdateController({
         expectedBytes: available.assetBytes,
         signal: abortController.signal,
         onProgress: ({ downloadedBytes, totalBytes }) => {
+          if (!isCurrent() || state.status !== "downloading") return;
           const ratio = totalBytes && totalBytes > 0 ? Math.min(1, downloadedBytes / totalBytes) : 0;
           transition({
             status: "downloading",
@@ -961,6 +1083,7 @@ function createClientUpdateController({
         },
       });
 
+      requireCurrent();
       transition({
         status: "verifying",
         version: available.version,
@@ -970,6 +1093,7 @@ function createClientUpdateController({
         detail: "Checking SHA-256 against the release manifest…",
       });
       const actual = await deps.sha256File(dmgPath, { signal: abortController.signal });
+      requireCurrent();
       if (actual !== expected) {
         throw new Error(`SHA-256 verification failed for ${available.assetName}`);
       }
@@ -984,6 +1108,7 @@ function createClientUpdateController({
       });
       const stagedAppPath = path.join(tempRoot, "stage", "Octopus.app");
       await deps.extractMacDmg(dmgPath, path.join(tempRoot, "mount"), stagedAppPath, { signal: abortController.signal });
+      requireCurrent();
       fs.rmSync(dmgPath, { force: true });
 
       transition({
@@ -996,14 +1121,15 @@ function createClientUpdateController({
       });
 
       const currentHome = typeof resolveHome === "function" ? resolveHome() : "";
-      const conflict = currentHome
-        ? await deps.inspectHomeUpdateConflicts({
-            currentHome,
-            stagedAppPath,
-            releaseBody: available.body,
-            runClientDoctor,
-          })
-        : { hasConflict: false, reasons: [], proposedArchivePath: "" };
+      const sourceStat = checkHomeDirectory(currentHome);
+      const conflict = await deps.inspectHomeUpdateConflicts({
+        currentHome,
+        stagedAppPath,
+        releaseBody: available.body,
+        runClientDoctor,
+      });
+      requireCurrent();
+      if (conflict.hasConflict) checkHomeArchive(currentHome, conflict.proposedArchivePath, sourceStat);
 
       const staged = {
         version: available.version,
@@ -1012,6 +1138,7 @@ function createClientUpdateController({
         stagedAppPath,
         targetApp,
         currentHome,
+        sourceStat,
         proposedArchivePath: conflict.proposedArchivePath,
         conflictReasons: conflict.reasons,
       };
@@ -1034,6 +1161,7 @@ function createClientUpdateController({
       return await finalizeInstall({ staged, archiveHome: false });
     } catch (error) {
       fs.rmSync(tempRoot, { recursive: true, force: true });
+      if (disposed || downloadAbort !== abortController) return state;
       if (error?.code === "ABORT_ERR" || abortController.signal.aborted) {
         return transition({
           status: "available",
@@ -1066,6 +1194,7 @@ function createClientUpdateController({
     try {
       return await finalizeInstall({ staged, archiveHome: true });
     } catch (error) {
+      if (disposed || stagedInstall !== staged) return state;
       cleanupStaged();
       const message = error instanceof Error ? error.message : String(error);
       logger?.("error", "updater.conflict_install_failed", { version: staged.version, message });
@@ -1080,19 +1209,19 @@ function createClientUpdateController({
     }
   }
 
+  function cancelWorker({ child, tempRoot, recordStage }) {
+    child.kill();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+    if (recordStage) fs.rmSync(recordStage, { recursive: true, force: true });
+  }
+
   function cancelUpdate() {
     if (downloadAbort) {
       downloadAbort.abort();
       downloadAbort = null;
     }
     if (activeWorker) {
-      try { activeWorker.child?.kill(); } catch {}
-      if (activeWorker.tempRoot) {
-        try { fs.rmSync(activeWorker.tempRoot, { recursive: true, force: true }); } catch {}
-      }
-      if (activeWorker.wrotePreviousHomeRecord && previousHomeRecordPath) {
-        try { fs.rmSync(previousHomeRecordPath, { force: true }); } catch {}
-      }
+      cancelWorker(activeWorker);
       activeWorker = null;
     }
     cleanupStaged();

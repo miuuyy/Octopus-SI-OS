@@ -65,6 +65,13 @@ with `curl`, so nothing it installs is quarantined. Do not run Octopus from the
 mounted disk image.
 
 To update, use the in-app update notification (or **Settings → About & Diagnostics → Check for updates** / **Octopus → Check for Updates…**), or quit Octopus and its runtime and run `install.sh` again. Packaged macOS builds check GitHub Releases with ETag caching, verify SHA-256 checksums and bundle signatures, and check your current Home for runtime/package compatibility conflicts before replacing `Octopus.app`. Octopus is a research preview: releases with incompatible persisted formats require a fresh Home through setup. When a conflict is detected, Octopus lets you cancel or continue — continuing preserves your previous Home intact in a sibling backup directory and gives you its path so you can ask Octopus to help migrate what you need after fresh setup. Existing Homes are never silently migrated or repaired on startup; your Codex sign-in in `~/.codex` stays intact.
+
+The installer stages the new app before moving a Home. If it cannot confirm
+that the runtime has stopped or the backup path is already occupied, it stops.
+On installation or launch-command failure it tries to restore the previous app,
+Home and backup location record. The launch command cannot confirm that the
+client finished starting. Keep your own backups in case of a power failure.
+
 To uninstall, delete `Octopus.app`; your Home (`~/.octopus` by default) and the
 Codex sign-in in `~/.codex` stay until you remove them.
 
@@ -274,8 +281,8 @@ setup can be a folder. The file and everything it brings may hold up to 1 MiB.
 
 ## Codex CLI
 
-The app carries its own Codex CLI: a pinned upstream release, checked against
-its SHA-256 when the app is packaged. You do not need to install Codex, and a
+The app bundles [Codex CLI 0.177.1](https://github.com/openai/codex/releases/tag/rust-v0.177.1)
+and verifies the pinned platform archives when packaging. You do not need to install Codex, and a
 Codex CLI you installed yourself is neither used nor updated by Octopus.
 
 Keep the managed CLI and its provider packages on the same Octopus release.

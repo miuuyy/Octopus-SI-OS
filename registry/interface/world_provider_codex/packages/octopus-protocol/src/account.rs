@@ -26,6 +26,11 @@ pub enum PlanType {
     SelfServeBusinessUsageBased,
     Business,
     Ent26,
+    #[serde(rename = "hc_consumption")]
+    #[ts(rename = "hc_consumption")]
+    HcConsumption,
+    Law,
+    FinServ,
     #[serde(rename = "enterprise_cbp_automation")]
     #[ts(rename = "enterprise_cbp_automation")]
     EnterpriseCbpAutomation,
@@ -81,6 +86,9 @@ impl PlanType {
             self,
             Self::Business
                 | Self::Ent26
+                | Self::HcConsumption
+                | Self::Law
+                | Self::FinServ
                 | Self::EnterpriseCbpAutomation
                 | Self::EnterpriseCbpUsageBased
         )
@@ -121,6 +129,9 @@ impl From<KnownPlan> for PlanType {
             KnownPlan::SelfServeBusinessUsageBased => Self::SelfServeBusinessUsageBased,
             KnownPlan::Business => Self::Business,
             KnownPlan::Ent26 => Self::Ent26,
+            KnownPlan::HcConsumption => Self::HcConsumption,
+            KnownPlan::Law => Self::Law,
+            KnownPlan::FinServ => Self::FinServ,
             KnownPlan::EnterpriseCbpAutomation => Self::EnterpriseCbpAutomation,
             KnownPlan::EnterpriseCbpUsageBased => Self::EnterpriseCbpUsageBased,
             KnownPlan::Enterprise => Self::Enterprise,

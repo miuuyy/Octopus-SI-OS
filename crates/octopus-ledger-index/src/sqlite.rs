@@ -1,7 +1,9 @@
+use std::collections::VecDeque;
 use std::ops::ControlFlow;
 use std::path::Path;
 
 use octopus_ledger::{Endpoint, Movement, MovementKind, MovementLog, Seq};
+use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 const SCHEMA_VERSION: i64 = 4;
@@ -101,25 +103,14 @@ pub struct LedgerSqliteReader {
 
 impl LedgerSqliteIndex {
     pub fn open(path: &Path) -> Result<Self, SqliteIndexError> {
-        let conn = Connection::open(path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        let mut index = Self { conn };
-        index.ensure_schema()?;
-        Ok(index)
+        Self::open_index(path, None)
     }
 
     pub fn open_healthy(
         path: &Path,
         log: &(dyn MovementLog + Send),
     ) -> Result<Self, SqliteIndexError> {
-        let mut index = Self::open(path)?;
-        if !index.verify_against(log)? {
-            index.rebuild_from(log)?;
-        } else {
-            index.ingest_from(log)?;
-        }
-        Ok(index)
+        Self::open_index(path, Some(Projection::from_log(log)))
     }
 
     pub fn open_healthy_from_movements(
@@ -127,32 +118,35 @@ impl LedgerSqliteIndex {
         log: &(dyn MovementLog + Send),
         movements: &[Movement],
     ) -> Result<Self, SqliteIndexError> {
-        validate_complete_projection(log, movements)?;
-        let mut index = Self::open(path)?;
-        if !index.verify_against_movements(log, movements)? {
-            index.rebuild_from_movements(log, movements)?;
-        } else {
-            index.ingest_from_movements(log, movements)?;
-        }
-        Ok(index)
+        Self::open_index(path, Some(Projection::from_movements(log, movements)?))
     }
 
-    fn ensure_schema(&mut self) -> Result<(), SqliteIndexError> {
-        let version: Option<i64> = self
-            .conn
-            .query_row(
-                "SELECT value FROM index_meta WHERE key = 'schema_version'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .unwrap_or(None)
-            .and_then(|v| v.parse().ok());
-        if version == Some(SCHEMA_VERSION) {
-            self.ensure_query_indexes()?;
-            return Ok(());
+    fn open_index(path: &Path, source: Option<Projection<'_>>) -> Result<Self, SqliteIndexError> {
+        let mut conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        let tx = conn.transaction()?;
+        Self::ensure_schema(&tx)?;
+        if let Some(source) = source {
+            let prefix = source.verified_prefix(&tx)?;
+            if prefix != Some(source.len) {
+                source.publish(&tx, prefix)?;
+            }
         }
-        self.conn.execute_batch(
+        tx.commit()?;
+        Ok(Self { conn })
+    }
+
+    fn ensure_schema(conn: &Connection) -> Result<(), SqliteIndexError> {
+        let has_metadata: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'index_meta')",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_metadata && cached_meta_u64(conn, "schema_version")? == Some(SCHEMA_VERSION as u64) {
+            return Self::ensure_query_indexes(conn);
+        }
+        conn.execute_batch(
             "
             DROP TABLE IF EXISTS movements;
             DROP TABLE IF EXISTS index_meta;
@@ -177,37 +171,29 @@ impl LedgerSqliteIndex {
                 start_offset INTEGER,
                 end_offset INTEGER
             );
-            CREATE INDEX idx_mv_to ON movements(to_kind, to_id, seq);
-            CREATE INDEX idx_mv_from ON movements(from_kind, from_id, seq);
-            CREATE INDEX idx_mv_artifact ON movements(artifact_id) WHERE artifact_id IS NOT NULL;
-            CREATE INDEX idx_mv_kind ON movements(kind, seq);
-            CREATE INDEX idx_mv_mark ON movements(mark) WHERE mark IS NOT NULL;
-            CREATE INDEX idx_mv_runtime_interface
-                ON movements(runtime_interface, seq) WHERE runtime_interface IS NOT NULL;
-            CREATE INDEX idx_mv_runtime_interface_outbound
-                ON movements(runtime_interface, seq)
-                WHERE runtime_interface IS NOT NULL
-                  AND kind = 'InterfaceOutbound'
-                  AND from_kind = 'interface';
-            CREATE INDEX idx_mv_interface_outbound_to
-                ON movements(to_id, seq)
-                WHERE kind = 'InterfaceOutbound'
-                  AND from_kind = 'interface'
-                  AND to_kind = 'interface';
-            CREATE INDEX idx_mv_runtime_ckpt
-                ON movements(runtime_run, runtime_checkpoint)
-                WHERE runtime_checkpoint IS NOT NULL;
             ",
         )?;
-        self.ensure_query_indexes()?;
-        self.set_meta("schema_version", &SCHEMA_VERSION.to_string())?;
-        self.set_meta("watermark", "0")?;
+        Self::ensure_query_indexes(conn)?;
+        conn.execute(
+            "INSERT INTO index_meta(key, value) VALUES ('schema_version', ?1), ('watermark', '0')",
+            [SCHEMA_VERSION.to_string()],
+        )?;
         Ok(())
     }
 
-    fn ensure_query_indexes(&self) -> Result<(), SqliteIndexError> {
-        self.conn.execute_batch(
+    fn ensure_query_indexes(conn: &Connection) -> Result<(), SqliteIndexError> {
+        conn.execute_batch(
             "
+            CREATE INDEX IF NOT EXISTS idx_mv_to ON movements(to_kind, to_id, seq);
+            CREATE INDEX IF NOT EXISTS idx_mv_from ON movements(from_kind, from_id, seq);
+            CREATE INDEX IF NOT EXISTS idx_mv_artifact ON movements(artifact_id) WHERE artifact_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_mv_kind ON movements(kind, seq);
+            CREATE INDEX IF NOT EXISTS idx_mv_mark ON movements(mark) WHERE mark IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_mv_runtime_interface
+                ON movements(runtime_interface, seq) WHERE runtime_interface IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_mv_runtime_ckpt
+                ON movements(runtime_run, runtime_checkpoint)
+                WHERE runtime_checkpoint IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_mv_artifact_label
                 ON movements(artifact_label, seq) WHERE artifact_label IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_mv_runtime_run
@@ -227,124 +213,12 @@ impl LedgerSqliteIndex {
         Ok(())
     }
 
-    fn set_meta(&self, key: &str, value: &str) -> Result<(), SqliteIndexError> {
-        self.conn.execute(
-            "INSERT INTO index_meta(key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, value],
-        )?;
-        Ok(())
-    }
-
-    fn meta_u64(&self, key: &str) -> Result<u64, SqliteIndexError> {
-        let value: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT value FROM index_meta WHERE key = ?1",
-                params![key],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
-    }
-
     pub fn watermark(&self) -> Result<u64, SqliteIndexError> {
-        self.meta_u64("watermark")
+        required_meta_u64(&self.conn, "watermark")
     }
 
     pub fn ingest_from(&mut self, log: &(dyn MovementLog + Send)) -> Result<u64, SqliteIndexError> {
-        let watermark = self.watermark()?;
-        let log_len = log.len() as u64;
-        if log_len < watermark {
-            return Err(SqliteIndexError::LogBehindIndex { watermark, log_len });
-        }
-        if log_len == watermark {
-            match log.durable_end_offset() {
-                Some(offset) => self.set_meta("durable_end_offset", &offset.to_string())?,
-                None => {
-                    self.conn.execute(
-                        "DELETE FROM index_meta WHERE key = 'durable_end_offset'",
-                        [],
-                    )?;
-                }
-            }
-            return Ok(0);
-        }
-        let tx = self.conn.transaction()?;
-        let mut expected = watermark;
-        let mut failure: Option<SqliteIndexError> = None;
-        {
-            let mut insert = tx.prepare_cached(
-                "INSERT OR REPLACE INTO movements(
-                    seq, lamport, recorded_at_unix_ms, trace, kind, mark,
-                    from_kind, from_id, to_kind, to_id,
-                    artifact_id, artifact_label, artifact_content,
-                    runtime_run, runtime_checkpoint, runtime_interface,
-                    start_offset, end_offset
-                ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
-            )?;
-            log.scan_from(Seq(watermark), &mut |movement| {
-                if movement.seq.0 != expected {
-                    failure = Some(SqliteIndexError::NonContiguousTail {
-                        expected,
-                        got: movement.seq.0,
-                    });
-                    return ControlFlow::Break(());
-                }
-                let byte_range = log.durable_row_byte_range(movement.seq);
-                let row = project(&movement);
-                if let Err(error) = insert.execute(params![
-                    row.seq as i64,
-                    row.lamport as i64,
-                    row.recorded_at_unix_ms as i64,
-                    row.trace,
-                    row.kind,
-                    row.mark,
-                    row.from_kind,
-                    row.from_id,
-                    row.to_kind,
-                    row.to_id,
-                    row.artifact_id,
-                    row.artifact_label,
-                    row.artifact_content,
-                    row.runtime_run,
-                    row.runtime_checkpoint,
-                    row.runtime_interface,
-                    byte_range.map(|range| range.0 as i64),
-                    byte_range.map(|range| range.1 as i64),
-                ]) {
-                    failure = Some(error.into());
-                    return ControlFlow::Break(());
-                }
-                expected += 1;
-                ControlFlow::Continue(())
-            });
-        }
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        tx.execute(
-            "INSERT INTO index_meta(key, value) VALUES ('watermark', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![expected.to_string()],
-        )?;
-        match log.durable_end_offset() {
-            Some(offset) => {
-                tx.execute(
-                    "INSERT INTO index_meta(key, value) VALUES ('durable_end_offset', ?1)
-                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    params![offset.to_string()],
-                )?;
-            }
-            None => {
-                tx.execute(
-                    "DELETE FROM index_meta WHERE key = 'durable_end_offset'",
-                    [],
-                )?;
-            }
-        }
-        tx.commit()?;
-        Ok(expected - watermark)
+        self.ingest(Projection::from_log(log))
     }
 
     pub fn ingest_from_movements(
@@ -352,90 +226,15 @@ impl LedgerSqliteIndex {
         log: &(dyn MovementLog + Send),
         movements: &[Movement],
     ) -> Result<u64, SqliteIndexError> {
-        validate_complete_projection(log, movements)?;
-        let watermark = self.watermark()?;
-        let log_len = log.len() as u64;
-        if log_len < watermark {
-            return Err(SqliteIndexError::LogBehindIndex { watermark, log_len });
-        }
-        if log_len == watermark {
-            match log.durable_end_offset() {
-                Some(offset) => self.set_meta("durable_end_offset", &offset.to_string())?,
-                None => {
-                    self.conn.execute(
-                        "DELETE FROM index_meta WHERE key = 'durable_end_offset'",
-                        [],
-                    )?;
-                }
-            }
-            return Ok(0);
-        }
+        self.ingest(Projection::from_movements(log, movements)?)
+    }
+
+    fn ingest(&mut self, source: Projection<'_>) -> Result<u64, SqliteIndexError> {
         let tx = self.conn.transaction()?;
-        let mut expected = watermark;
-        {
-            let mut insert = tx.prepare_cached(
-                "INSERT OR REPLACE INTO movements(
-                    seq, lamport, recorded_at_unix_ms, trace, kind, mark,
-                    from_kind, from_id, to_kind, to_id,
-                    artifact_id, artifact_label, artifact_content,
-                    runtime_run, runtime_checkpoint, runtime_interface,
-                    start_offset, end_offset
-                ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
-            )?;
-            for movement in movements.iter().skip(watermark as usize) {
-                if movement.seq.0 != expected {
-                    return Err(SqliteIndexError::NonContiguousTail {
-                        expected,
-                        got: movement.seq.0,
-                    });
-                }
-                let byte_range = log.durable_row_byte_range(movement.seq);
-                let row = project(movement);
-                insert.execute(params![
-                    row.seq as i64,
-                    row.lamport as i64,
-                    row.recorded_at_unix_ms as i64,
-                    row.trace,
-                    row.kind,
-                    row.mark,
-                    row.from_kind,
-                    row.from_id,
-                    row.to_kind,
-                    row.to_id,
-                    row.artifact_id,
-                    row.artifact_label,
-                    row.artifact_content,
-                    row.runtime_run,
-                    row.runtime_checkpoint,
-                    row.runtime_interface,
-                    byte_range.map(|range| range.0 as i64),
-                    byte_range.map(|range| range.1 as i64),
-                ])?;
-                expected += 1;
-            }
-        }
-        tx.execute(
-            "INSERT INTO index_meta(key, value) VALUES ('watermark', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![expected.to_string()],
-        )?;
-        match log.durable_end_offset() {
-            Some(offset) => {
-                tx.execute(
-                    "INSERT INTO index_meta(key, value) VALUES ('durable_end_offset', ?1)
-                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    params![offset.to_string()],
-                )?;
-            }
-            None => {
-                tx.execute(
-                    "DELETE FROM index_meta WHERE key = 'durable_end_offset'",
-                    [],
-                )?;
-            }
-        }
+        let watermark = required_meta_u64(&tx, "watermark")?;
+        let count = source.publish(&tx, Some(watermark))?;
         tx.commit()?;
-        Ok(expected - watermark)
+        Ok(count)
     }
 
     pub fn ingest_movement(
@@ -443,105 +242,24 @@ impl LedgerSqliteIndex {
         movement: &Movement,
         byte_range: Option<(u64, u64)>,
     ) -> Result<u64, SqliteIndexError> {
-        let watermark = self.watermark()?;
+        let tx = self.conn.transaction()?;
+        let watermark = required_meta_u64(&tx, "watermark")?;
         if movement.seq.0 != watermark {
             return Err(SqliteIndexError::NonContiguousTail {
                 expected: watermark,
                 got: movement.seq.0,
             });
         }
-        let tx = self.conn.transaction()?;
-        {
-            let mut insert = tx.prepare_cached(
-                "INSERT OR REPLACE INTO movements(
-                    seq, lamport, recorded_at_unix_ms, trace, kind, mark,
-                    from_kind, from_id, to_kind, to_id,
-                    artifact_id, artifact_label, artifact_content,
-                    runtime_run, runtime_checkpoint, runtime_interface,
-                    start_offset, end_offset
-                ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
-            )?;
-            let row = project(movement);
-            insert.execute(params![
-                row.seq as i64,
-                row.lamport as i64,
-                row.recorded_at_unix_ms as i64,
-                row.trace,
-                row.kind,
-                row.mark,
-                row.from_kind,
-                row.from_id,
-                row.to_kind,
-                row.to_id,
-                row.artifact_id,
-                row.artifact_label,
-                row.artifact_content,
-                row.runtime_run,
-                row.runtime_checkpoint,
-                row.runtime_interface,
-                byte_range.map(|range| range.0 as i64),
-                byte_range.map(|range| range.1 as i64),
-            ])?;
-        }
-        let next = watermark + 1;
-        tx.execute(
-            "INSERT INTO index_meta(key, value) VALUES ('watermark', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![next.to_string()],
-        )?;
-        match byte_range.map(|(_, end)| end) {
-            Some(offset) => {
-                tx.execute(
-                    "INSERT INTO index_meta(key, value) VALUES ('durable_end_offset', ?1)
-                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    params![offset.to_string()],
-                )?;
-            }
-            None => {
-                tx.execute(
-                    "DELETE FROM index_meta WHERE key = 'durable_end_offset'",
-                    [],
-                )?;
-            }
-        }
+        let row = project(movement);
+        tx.prepare_cached(INSERT_MOVEMENT)?
+            .execute(row.values(byte_range)?.map(ToSqlOutput::Borrowed))?;
+        publish_progress(&tx, watermark + 1, byte_range.map(|(_, end)| end))?;
         tx.commit()?;
         Ok(1)
     }
 
     pub fn verify_against(&self, log: &(dyn MovementLog + Send)) -> Result<bool, SqliteIndexError> {
-        let watermark = self.watermark()?;
-        let log_len = log.len() as u64;
-        if watermark > log_len {
-            return Ok(false);
-        }
-        let count: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM movements", [], |row| row.get(0))?;
-        if count as u64 != watermark {
-            return Ok(false);
-        }
-        if !self.durable_prefix_matches(log, watermark, log_len)? {
-            return Ok(false);
-        }
-        if watermark == 0 {
-            return Ok(true);
-        }
-        let last = log.read_from(Seq(watermark - 1));
-        let Some(truth) = last.first() else {
-            return Ok(false);
-        };
-        let spot: Option<(i64, String)> = self
-            .conn
-            .query_row(
-                "SELECT lamport, kind FROM movements WHERE seq = ?1",
-                params![(watermark - 1) as i64],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let Some((lamport, kind)) = spot else {
-            return Ok(false);
-        };
-        Ok(lamport as u64 == truth.lamport.0 && kind == kind_label(&truth.kind).0)
+        self.verify(Projection::from_log(log))
     }
 
     pub fn verify_against_movements(
@@ -549,74 +267,21 @@ impl LedgerSqliteIndex {
         log: &(dyn MovementLog + Send),
         movements: &[Movement],
     ) -> Result<bool, SqliteIndexError> {
-        validate_complete_projection(log, movements)?;
-        let watermark = self.watermark()?;
-        let log_len = log.len() as u64;
-        if watermark > log_len {
-            return Ok(false);
-        }
-        let count: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM movements", [], |row| row.get(0))?;
-        if count as u64 != watermark {
-            return Ok(false);
-        }
-        if !self.durable_prefix_matches(log, watermark, log_len)? {
-            return Ok(false);
-        }
-        if watermark == 0 {
-            return Ok(true);
-        }
-        let Some(truth) = movements.get((watermark - 1) as usize) else {
-            return Ok(false);
-        };
-        let spot: Option<(i64, String)> = self
-            .conn
-            .query_row(
-                "SELECT lamport, kind FROM movements WHERE seq = ?1",
-                params![(watermark - 1) as i64],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let Some((lamport, kind)) = spot else {
-            return Ok(false);
-        };
-        Ok(lamport as u64 == truth.lamport.0 && kind == kind_label(&truth.kind).0)
+        self.verify(Projection::from_movements(log, movements)?)
     }
 
-    fn durable_prefix_matches(
-        &self,
-        log: &(dyn MovementLog + Send),
-        watermark: u64,
-        log_len: u64,
-    ) -> Result<bool, SqliteIndexError> {
-        let Some(log_end_offset) = log.durable_end_offset() else {
-            return Ok(true);
-        };
-        let expected_offset = if watermark == log_len {
-            log_end_offset
-        } else {
-            let Some((start_offset, _)) = log.durable_row_byte_range(Seq(watermark)) else {
-                return Ok(false);
-            };
-            start_offset
-        };
-        Ok(self.meta_u64("durable_end_offset")? == expected_offset)
+    fn verify(&self, source: Projection<'_>) -> Result<bool, SqliteIndexError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let matches = source.verified_prefix(&tx)?.is_some();
+        tx.commit()?;
+        Ok(matches)
     }
 
     pub fn rebuild_from(
         &mut self,
         log: &(dyn MovementLog + Send),
     ) -> Result<u64, SqliteIndexError> {
-        let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM movements", [])?;
-        tx.execute(
-            "INSERT INTO index_meta(key, value) VALUES ('watermark', '0')
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [],
-        )?;
-        tx.commit()?;
-        self.ingest_from(log)
+        self.rebuild(Projection::from_log(log))
     }
 
     pub fn rebuild_from_movements(
@@ -624,16 +289,14 @@ impl LedgerSqliteIndex {
         log: &(dyn MovementLog + Send),
         movements: &[Movement],
     ) -> Result<u64, SqliteIndexError> {
-        validate_complete_projection(log, movements)?;
+        self.rebuild(Projection::from_movements(log, movements)?)
+    }
+
+    fn rebuild(&mut self, source: Projection<'_>) -> Result<u64, SqliteIndexError> {
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM movements", [])?;
-        tx.execute(
-            "INSERT INTO index_meta(key, value) VALUES ('watermark', '0')
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [],
-        )?;
+        let count = source.publish(&tx, None)?;
         tx.commit()?;
-        self.ingest_from_movements(log, movements)
+        Ok(count)
     }
 
     pub fn count(&self) -> Result<u64, SqliteIndexError> {
@@ -736,29 +399,244 @@ impl LedgerSqliteIndex {
     }
 }
 
-fn validate_complete_projection(
-    log: &(dyn MovementLog + Send),
-    movements: &[Movement],
-) -> Result<(), SqliteIndexError> {
-    let log_len = log.len() as u64;
-    if movements.len() as u64 != log_len {
-        return Err(SqliteIndexError::ProjectionLength {
-            projected: movements.len() as u64,
-            log_len,
-        });
+const INSERT_MOVEMENT: &str = "INSERT INTO movements(
+    seq, lamport, recorded_at_unix_ms, trace, kind, mark,
+    from_kind, from_id, to_kind, to_id,
+    artifact_id, artifact_label, artifact_content,
+    runtime_run, runtime_checkpoint, runtime_interface, start_offset, end_offset
+) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)";
+
+impl IndexedMovement {
+    fn values(&self, range: Option<(u64, u64)>) -> Result<[ValueRef<'_>; 18], SqliteIndexError> {
+        use ValueRef::{Integer, Null, Text};
+        fn text(value: Option<&str>) -> ValueRef<'_> {
+            value.map_or(Null, |value| Text(value.as_bytes()))
+        }
+        let (start, end) = match range {
+            Some((start, end)) => {
+                let start = sqlite_u64("start offset", start)?;
+                let end = sqlite_u64("end offset", end)?;
+                checked_indexed_row_range(self.seq, start, end)?;
+                (Integer(start), Integer(end))
+            }
+            None => (Null, Null),
+        };
+        Ok([
+            Integer(sqlite_u64("sequence", self.seq)?),
+            Integer(sqlite_u64("Lamport clock", self.lamport)?),
+            Integer(sqlite_u64("recorded time", self.recorded_at_unix_ms)?),
+            Text(self.trace.as_bytes()),
+            Text(self.kind.as_bytes()),
+            text(self.mark.as_deref()),
+            Text(self.from_kind.as_bytes()),
+            Text(self.from_id.as_bytes()),
+            Text(self.to_kind.as_bytes()),
+            Text(self.to_id.as_bytes()),
+            text(self.artifact_id.as_deref()),
+            text(self.artifact_label.as_deref()),
+            text(self.artifact_content.as_deref()),
+            text(self.runtime_run.as_deref()),
+            text(self.runtime_checkpoint.as_deref()),
+            text(self.runtime_interface.as_deref()),
+            start,
+            end,
+        ])
     }
-    for (expected, movement) in movements.iter().enumerate() {
-        if movement.seq.0 != expected as u64 {
-            return Err(SqliteIndexError::NonContiguousTail {
-                expected: expected as u64,
-                got: movement.seq.0,
-            });
+}
+
+struct Projection<'a> {
+    log: &'a (dyn MovementLog + Send),
+    movements: Option<&'a [Movement]>,
+    len: u64,
+    end: Option<u64>,
+}
+
+impl<'a> Projection<'a> {
+    fn from_log(log: &'a (dyn MovementLog + Send)) -> Self {
+        Self {
+            log,
+            movements: None,
+            len: log.len() as u64,
+            end: log.durable_end_offset(),
         }
     }
+
+    fn from_movements(
+        log: &'a (dyn MovementLog + Send),
+        movements: &'a [Movement],
+    ) -> Result<Self, SqliteIndexError> {
+        let mut source = Self::from_log(log);
+        if movements.len() as u64 != source.len {
+            return Err(SqliteIndexError::ProjectionLength {
+                projected: movements.len() as u64,
+                log_len: source.len,
+            });
+        }
+        for (expected, movement) in movements.iter().enumerate() {
+            if movement.seq.0 != expected as u64 {
+                return Err(SqliteIndexError::NonContiguousTail {
+                    expected: expected as u64,
+                    got: movement.seq.0,
+                });
+            }
+        }
+        source.movements = Some(movements);
+        Ok(source)
+    }
+
+    fn rows(
+        &self,
+        from: u64,
+        to: u64,
+    ) -> impl Iterator<Item = Result<IndexedMovement, SqliteIndexError>> + '_ {
+        let mut batch = VecDeque::new();
+        (from..to).map(move |expected| {
+            if let Some(movements) = self.movements {
+                return Ok(project(&movements[expected as usize]));
+            }
+            if batch.is_empty() {
+                let count = (to - expected).min(AUTHORITATIVE_LEDGER_SCAN_MOVEMENT_BUDGET as u64);
+                self.log.scan_from(Seq(expected), &mut |movement| {
+                    batch.push_back(project(&movement));
+                    if batch.len() as u64 == count {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    }
+                });
+            }
+            let row = batch
+                .pop_front()
+                .ok_or_else(|| SqliteIndexError::InconsistentSnapshot {
+                    message: format!(
+                        "movement log ended at {expected} before its recorded length {}",
+                        self.len
+                    ),
+                })?;
+            if row.seq != expected {
+                return Err(SqliteIndexError::NonContiguousTail {
+                    expected,
+                    got: row.seq,
+                });
+            }
+            Ok(row)
+        })
+    }
+
+    fn verified_prefix(&self, conn: &Connection) -> Result<Option<u64>, SqliteIndexError> {
+        let Some(watermark) = cached_meta_u64(conn, "watermark")?.filter(|&n| n <= self.len) else {
+            return Ok(None);
+        };
+        let expected_end = match self.end {
+            Some(_) if watermark < self.len => {
+                let Some((start, _)) = self.log.durable_row_byte_range(Seq(watermark)) else {
+                    return Ok(None);
+                };
+                Some(start)
+            }
+            end => end,
+        };
+        let offset_matches: bool = conn.query_row(
+            "SELECT (SELECT value FROM index_meta WHERE key = 'durable_end_offset') IS ?1",
+            [expected_end.map(|end| end.to_string())],
+            |row| row.get(0),
+        )?;
+        if !offset_matches {
+            return Ok(None);
+        }
+        let mut statement = conn.prepare(
+            "SELECT seq, lamport, recorded_at_unix_ms, trace, kind, mark,
+                    from_kind, from_id, to_kind, to_id,
+                    artifact_id, artifact_label, artifact_content,
+                    runtime_run, runtime_checkpoint, runtime_interface, start_offset, end_offset
+             FROM movements NOT INDEXED ORDER BY seq",
+        )?;
+        let mut rows = statement.query([])?;
+        for projected in self.rows(0, watermark) {
+            let projected = projected?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let range = self.log.durable_row_byte_range(Seq(projected.seq));
+            for (column, value) in projected.values(range)?.into_iter().enumerate() {
+                if row.get_ref(column)? != value {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(rows.next()?.is_none().then_some(watermark))
+    }
+
+    fn publish(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        prefix: Option<u64>,
+    ) -> Result<u64, SqliteIndexError> {
+        let watermark = match prefix {
+            Some(watermark) if watermark > self.len => {
+                return Err(SqliteIndexError::LogBehindIndex {
+                    watermark,
+                    log_len: self.len,
+                });
+            }
+            Some(watermark) => watermark,
+            None => {
+                tx.execute("DELETE FROM movements", [])?;
+                0
+            }
+        };
+        let mut insert = tx.prepare_cached(INSERT_MOVEMENT)?;
+        for projected in self.rows(watermark, self.len) {
+            let projected = projected?;
+            let range = self.log.durable_row_byte_range(Seq(projected.seq));
+            insert.execute(projected.values(range)?.map(ToSqlOutput::Borrowed))?;
+        }
+        publish_progress(tx, self.len, self.end)?;
+        Ok(self.len - watermark)
+    }
+}
+
+fn publish_progress(
+    tx: &rusqlite::Transaction<'_>,
+    watermark: u64,
+    end: Option<u64>,
+) -> Result<(), SqliteIndexError> {
+    let mut set = tx.prepare_cached(
+        "INSERT INTO index_meta(key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )?;
+    set.execute(["watermark", &watermark.to_string()])?;
+    match end {
+        Some(offset) => set.execute(["durable_end_offset", &offset.to_string()])?,
+        None => tx.execute(
+            "DELETE FROM index_meta WHERE key = 'durable_end_offset'",
+            [],
+        )?,
+    };
     Ok(())
 }
 
 impl LedgerSqliteReader {
+    pub fn open_contiguous_snapshot(
+        path: &Path,
+    ) -> Result<(Self, LedgerIndexProgress), SqliteIndexError> {
+        let reader = Self::open(path)?;
+        reader.conn.execute_batch("BEGIN DEFERRED")?;
+        let progress = reader.progress()?;
+        let rows: i64 = reader
+            .conn
+            .query_row("SELECT count(*) FROM movements", [], |row| row.get(0))?;
+        if rows != sqlite_u64("watermark", progress.watermark)? {
+            return Err(SqliteIndexError::InconsistentSnapshot {
+                message: format!(
+                    "found {rows} rows in an indexed prefix of {}",
+                    progress.watermark
+                ),
+            });
+        }
+        Ok((reader, progress))
+    }
+
     pub fn open(path: &Path) -> Result<Self, SqliteIndexError> {
         let conn = Connection::open_with_flags(
             path,
@@ -1241,6 +1119,17 @@ fn sqlite_u64(label: &str, value: u64) -> Result<i64, SqliteIndexError> {
     })
 }
 
+fn cached_meta_u64(conn: &Connection, key: &str) -> Result<Option<u64>, SqliteIndexError> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM index_meta WHERE key = ?1",
+            [key],
+            |row| Ok(row.get_ref(0)?.as_str().ok().and_then(|s| s.parse().ok())),
+        )
+        .optional()?
+        .flatten())
+}
+
 fn required_meta_u64(conn: &Connection, key: &str) -> Result<u64, SqliteIndexError> {
     let value: String = conn.query_row(
         "SELECT value FROM index_meta WHERE key = ?1",
@@ -1318,17 +1207,15 @@ fn project(movement: &Movement) -> IndexedMovement {
 }
 
 fn kind_label(kind: &MovementKind) -> (String, Option<String>) {
-    match serde_json::to_value(kind) {
-        Ok(serde_json::Value::String(label)) => (label, None),
-        Ok(serde_json::Value::Object(map)) => {
-            if let Some((label, value)) = map.into_iter().next() {
-                let mark = value.as_str().map(str::to_string);
-                (label, mark)
-            } else {
-                ("Unknown".to_string(), None)
-            }
+    match kind {
+        MovementKind::ArtifactMoved => ("ArtifactMoved".into(), None),
+        MovementKind::MarkOutcomeAdmitted(mark) => {
+            ("MarkOutcomeAdmitted".into(), Some(mark.as_str().into()))
         }
-        _ => ("Unknown".to_string(), None),
+        MovementKind::VerificationFailed => ("VerificationFailed".into(), None),
+        MovementKind::DeliveryRefused => ("DeliveryRefused".into(), None),
+        MovementKind::InterfaceArrival => ("InterfaceArrival".into(), None),
+        MovementKind::InterfaceOutbound => ("InterfaceOutbound".into(), None),
     }
 }
 
@@ -1578,6 +1465,17 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        let (snapshot, prefix) = LedgerSqliteReader::open_contiguous_snapshot(&path).unwrap();
+        assert_eq!(prefix.watermark, 3);
+        let writer = rusqlite::Connection::open(&path).unwrap();
+        writer
+            .execute("DELETE FROM movements WHERE seq=1", [])
+            .unwrap();
+        assert!(snapshot.movement_row_range(1).unwrap().is_some());
+        assert!(matches!(
+            LedgerSqliteReader::open_contiguous_snapshot(&path),
+            Err(SqliteIndexError::InconsistentSnapshot { .. })
+        ));
     }
 
     #[test]
@@ -1644,6 +1542,80 @@ mod tests {
         let healthy = LedgerSqliteIndex::open_healthy(&path, &log).unwrap();
         assert_eq!(healthy.count().unwrap(), 3);
         assert!(healthy.verify_against(&log).unwrap());
+    }
+
+    #[test]
+    fn boot_rejects_wrong_routes_and_ranges_and_publishes_one_complete_index() {
+        let log = OffsetLog {
+            inner: seed_log(),
+            end_offset: 300,
+        };
+        let movements = lightweight_projection(&log.inner);
+        let (_dir, path) = temp_db();
+        let mut index = LedgerSqliteIndex::open(&path).unwrap();
+        for movement in &movements {
+            index
+                .ingest_movement(movement, log.durable_row_byte_range(movement.seq))
+                .unwrap();
+        }
+        let reader = LedgerSqliteReader::open(&path).unwrap();
+        let expected = reader
+            .movement_rows_touching_run("run_alpha", 0, 3)
+            .unwrap();
+        let progress = reader.progress().unwrap();
+        for edit in [
+            "UPDATE movements SET runtime_run = 'run_other' WHERE seq = 0",
+            "UPDATE movements SET start_offset = 110 WHERE seq = 1",
+            "UPDATE movements SET mark = 'wrong' WHERE seq = 2",
+            "DELETE FROM movements WHERE seq = 1",
+        ] {
+            index.conn.execute(edit, []).unwrap();
+            assert_eq!(reader.progress().unwrap(), progress);
+            assert!(!index.verify_against(&log).unwrap(), "{edit}");
+            assert!(
+                !index.verify_against_movements(&log, &movements).unwrap(),
+                "{edit}"
+            );
+            drop(index);
+            index =
+                LedgerSqliteIndex::open_healthy_from_movements(&path, &log, &movements).unwrap();
+            assert!(index.verify_against(&log).unwrap());
+            assert_eq!(
+                reader
+                    .movement_rows_touching_run("run_alpha", 0, 3)
+                    .unwrap(),
+                expected
+            );
+        }
+        index
+            .conn
+            .execute(
+                "UPDATE index_meta SET value = 'broken' WHERE key = 'watermark'",
+                [],
+            )
+            .unwrap();
+        assert!(index.watermark().is_err());
+        drop(index);
+        let index = LedgerSqliteIndex::open_healthy(&path, &log).unwrap();
+        assert_eq!(reader.progress().unwrap(), progress);
+        index
+            .conn
+            .execute_batch(
+                "CREATE TRIGGER abort_rebuild BEFORE INSERT ON movements WHEN NEW.seq = 1
+             BEGIN SELECT RAISE(ABORT, 'interrupted rebuild'); END;",
+            )
+            .unwrap();
+        drop(index);
+        let mut index =
+            LedgerSqliteIndex::open_healthy_from_movements(&path, &log, &movements).unwrap();
+        assert!(index.rebuild_from_movements(&log, &movements).is_err());
+        assert_eq!(reader.progress().unwrap(), progress);
+        assert_eq!(
+            reader
+                .movement_rows_touching_run("run_alpha", 0, 3)
+                .unwrap(),
+            expected
+        );
     }
 
     #[test]

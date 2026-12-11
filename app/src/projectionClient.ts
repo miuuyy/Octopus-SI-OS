@@ -311,9 +311,13 @@ function normalizeProviderCredits(value: unknown): OctopusProviderRateLimits["cr
 function normalizeIndividualLimit(value: unknown): OctopusProviderRateLimits["individualLimit"] {
   const row = objectField(value);
   if (!row) return null;
+  if (row.unit !== undefined && row.unit !== "credit" && row.unit !== "usd") {
+    throw new Error("Unrecognized individual usage limit unit");
+  }
   return {
     limit: stringField(row.limit),
     used: stringField(row.used),
+    unit: row.unit ?? "credit",
     remainingPercent: numberField(row.remainingPercent ?? row.remaining_percent),
     resetsAt: numberField(row.resetsAt ?? row.resets_at),
   };

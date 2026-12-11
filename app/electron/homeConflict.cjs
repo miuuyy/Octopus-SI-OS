@@ -1,10 +1,9 @@
 "use strict";
 
 const fs = require("node:fs");
-const fsPromises = require("node:fs/promises");
 const net = require("node:net");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { writeJsonFileAtomicallySync } = require("./atomicJsonFile.cjs");
 
 const CONTROL_TIMEOUT_MS = 5_000;
@@ -115,7 +114,7 @@ function proposedArchiveHomePath(currentHome, now = new Date()) {
   const stamp = formatArchiveStamp(now);
   for (let suffix = 0; suffix < 100; suffix += 1) {
     const candidate = path.join(parent, `${base}-previous-${stamp}${suffix === 0 ? "" : `-${suffix}`}`);
-    if (!fs.existsSync(candidate)) return candidate;
+    if (!fs.lstatSync(candidate, { throwIfNoEntry: false })) return candidate;
   }
   throw new Error(`Could not choose an unused backup path beside ${resolved}`);
 }
@@ -137,19 +136,25 @@ function homeHasPersistedState(currentHome) {
 }
 
 function readLiveRuntimePid(currentHome) {
+  const file = path.join(currentHome, "state", "runtime-instance", "state.json");
+  let state;
   try {
-    const file = path.join(currentHome, "state", "runtime-instance", "state.json");
-    const state = JSON.parse(fs.readFileSync(file, "utf8"));
-    const pid = state?.pid;
-    if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0xffff_ffff) return null;
-    try {
-      process.kill(pid, 0);
-      return pid;
-    } catch (error) {
-      return error?.code === "EPERM" ? pid : null;
-    }
-  } catch {
-    return null;
+    state = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw new Error(`Could not check the Octopus runtime at ${file}: ${error.message}`, { cause: error });
+  }
+  const pid = state?.pid;
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fff_ffff) {
+    throw new Error(`Invalid Octopus runtime PID in ${file}`);
+  }
+  try {
+    process.kill(pid, 0);
+    return pid;
+  } catch (error) {
+    if (error?.code === "ESRCH") return null;
+    if (error?.code === "EPERM") return pid;
+    throw error;
   }
 }
 
@@ -340,6 +345,87 @@ async function inspectHomeUpdateConflicts({
   };
 }
 
+function checkHomeDirectory(source, expected = null) {
+  if (requireAbsolutePath(source, "OCTOPUS_HOME") !== source || source === path.parse(source).root) {
+    throw new Error("The Octopus Home must be a normalized absolute directory below the filesystem root.");
+  }
+  const stat = fs.lstatSync(source, { throwIfNoEntry: false, bigint: true });
+  if (!stat?.isDirectory() || fs.realpathSync.native(source) !== source) {
+    throw new Error(`Current Octopus Home is not a regular directory: ${source}`);
+  }
+  if (expected && (expected.dev !== stat.dev || expected.ino !== stat.ino)) {
+    throw new Error(`The Octopus Home changed: ${source}`);
+  }
+  return stat;
+}
+
+function checkHomeArchive(source, destination, expected = null) {
+  if (destination === source || path.dirname(destination) !== path.dirname(source)) {
+    throw new Error("Backup Home must be a sibling of the current Octopus Home.");
+  }
+  const stat = checkHomeDirectory(source, expected);
+  if (fs.lstatSync(destination, { throwIfNoEntry: false })) {
+    throw new Error(`Backup Home path already exists: ${destination}`);
+  }
+  return stat;
+}
+
+function runtimeLockCommand() {
+  if (process.platform === "darwin") return { command: "/usr/bin/lockf", args: ["-t", "0", "3"], busy: 75 };
+  if (process.platform === "linux") return { command: "/usr/bin/flock", args: ["-n", "3"], busy: 1 };
+  throw new Error("The Octopus runtime ownership lock is unavailable on this platform.");
+}
+
+function fileIdentity(stat) {
+  return `${stat.dev}:${stat.ino}`;
+}
+
+function acquireHomeUpdateLock(home, expected = null) {
+  const { command, args, busy } = runtimeLockCommand();
+  const homeStat = checkHomeDirectory(home, expected);
+  const state = path.join(home, "state");
+  try {
+    fs.mkdirSync(state, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+  const flags = fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
+  const stateFd = fs.openSync(state, flags | fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
+  try {
+    const stateId = fileIdentity(fs.fstatSync(stateFd, { bigint: true }));
+    const file = path.join(state, "runtime-instance.lock");
+    const fd = fs.openSync(file, flags | fs.constants.O_RDWR | fs.constants.O_CREAT, 0o600);
+    try {
+      const lockStat = fs.fstatSync(fd, { bigint: true });
+      if (!lockStat.isFile()) throw new Error(`The Octopus runtime lock is not a regular file: ${file}`);
+      const result = spawnSync(command, args, { stdio: ["ignore", "pipe", "pipe", fd], encoding: "utf8" });
+      if (result.error) throw result.error;
+      if (result.status === busy) throw new Error(`The Octopus runtime lock is busy. Stop the runtime before updating ${home}.`);
+      if (result.status !== 0) {
+        throw new Error(`Could not lock the Octopus runtime at ${file}: ${result.stderr.trim() || result.signal || result.status}`);
+      }
+      const lockId = fileIdentity(lockStat);
+      function verify(current = home) {
+        checkHomeDirectory(current, homeStat);
+        const namedState = fs.lstatSync(path.join(current, "state"), { bigint: true });
+        const namedLock = fs.lstatSync(path.join(current, "state", "runtime-instance.lock"), { bigint: true });
+        if (!namedState.isDirectory() || fileIdentity(namedState) !== stateId
+            || !namedLock.isFile() || fileIdentity(namedLock) !== lockId) {
+          throw new Error(`The Octopus runtime ownership path changed: ${current}`);
+        }
+      }
+      verify();
+      fs.fsyncSync(stateFd);
+      return { fd, home, homeId: fileIdentity(homeStat), stateId, lockId, verify };
+    } catch (error) {
+      fs.closeSync(fd);
+      throw error;
+    }
+  } finally {
+    fs.closeSync(stateFd);
+  }
+}
+
 async function archiveHomeDirectory({
   currentHome,
   archivePath,
@@ -353,26 +439,13 @@ async function archiveHomeDirectory({
   const destination = archivePath
     ? requireAbsolutePath(archivePath, "Archive Home")
     : proposedArchiveHomePath(source);
-  if (destination === source || destination.startsWith(`${source}${path.sep}`)) {
-    throw new Error("Backup Home path must be outside the current Octopus Home.");
-  }
-  const sourceStat = await fsPromises.lstat(source).catch((error) => {
-    if (error?.code === "ENOENT") return null;
-    throw error;
-  });
-  if (!sourceStat || !sourceStat.isDirectory() || sourceStat.isSymbolicLink()) {
-    throw new Error(`Current Octopus Home is not a regular directory: ${source}`);
-  }
-  if (fs.existsSync(destination)) {
-    throw new Error(`Backup Home path already exists: ${destination}`);
-  }
+  const sourceStat = checkHomeArchive(source, destination);
 
   const stopped = await stopRuntime(source);
   if (!stopped.stopped) {
     throw new Error(`Octopus runtime (PID ${stopped.pid}) is still running. Stop it before archiving this Home.`);
   }
 
-  await fsPromises.rename(source, destination);
   const record = {
     previousHome: destination,
     currentHome: source,
@@ -381,14 +454,34 @@ async function archiveHomeDirectory({
     toVersion,
     reasons,
   };
-  if (recordPath) {
-    writePreviousHomeRecord(recordPath, record);
+  const lock = acquireHomeUpdateLock(source, sourceStat);
+  try {
+    checkHomeArchive(source, destination, sourceStat);
+    lock.verify();
+    fs.renameSync(source, destination);
+    try {
+      lock.verify(destination);
+      if (recordPath) writePreviousHomeRecord(recordPath, record);
+    } catch (error) {
+      try {
+        checkHomeArchive(destination, source, sourceStat);
+        fs.renameSync(destination, source);
+      } catch (restoreError) {
+        throw new Error(`Could not archive the Home (${error.message}) or restore ${destination} to ${source}: ${restoreError.message}`, { cause: restoreError });
+      }
+      throw error;
+    }
+    return record;
+  } finally {
+    fs.closeSync(lock.fd);
   }
-  return record;
 }
 
 module.exports = {
+  acquireHomeUpdateLock,
   archiveHomeDirectory,
+  checkHomeArchive,
+  checkHomeDirectory,
   clearPreviousHomeRecord,
   homeHasPersistedState,
   inspectHomeUpdateConflicts,
@@ -396,6 +489,7 @@ module.exports = {
   readLiveRuntimePid,
   readPreviousHomeRecord,
   releaseBodyRequestsFreshHome,
+  runtimeLockCommand,
   sendControlStop,
   stopRuntimeCleanly,
   writePreviousHomeRecord,

@@ -1,10 +1,66 @@
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const MANAGED_CLI_RECEIPT: &str = "codex-cli-receipt.json";
+
+#[derive(Deserialize)]
+struct ManagedRelease {
+    tag: String,
+    version: String,
+    schemas: BTreeMap<String, String>,
+    platforms: BTreeMap<String, PlatformRelease>,
+    legal: BTreeMap<String, Attribution>,
+    notifications: NotificationPolicy,
+}
+
+#[derive(Deserialize)]
+struct PlatformRelease {
+    archive_sha256: String,
+    companions: BTreeMap<String, CompanionRelease>,
+}
+
+#[derive(Deserialize)]
+struct CompanionRelease {
+    archive_sha256: String,
+}
+
+#[derive(Deserialize)]
+struct Attribution {
+    sha256: String,
+}
+
+#[derive(Deserialize)]
+struct NotificationPolicy {
+    opt_out: Vec<String>,
+}
+
+static RELEASE: LazyLock<ManagedRelease> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../managed-cli/release.json"))
+        .expect("invalid managed Codex release manifest")
+});
+
+pub(crate) fn notification_opt_out() -> Vec<String> {
+    RELEASE.notifications.opt_out.clone()
+}
+
+fn platform_release() -> Result<&'static PlatformRelease, String> {
+    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "darwin-arm64",
+        ("macos", "x86_64") => "darwin-x64",
+        ("linux", "aarch64") => "linux-arm64",
+        ("linux", "x86_64") => "linux-x64",
+        (os, arch) => return Err(format!("no managed Codex release for {os}/{arch}")),
+    };
+    RELEASE
+        .platforms
+        .get(target)
+        .ok_or_else(|| format!("no managed Codex release for {target}"))
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -23,10 +79,10 @@ pub struct ManagedCliReceipt {
     pub executable_sha256: String,
     pub executable_bytes: u64,
     pub schema_baseline: String,
-    pub schemas: std::collections::BTreeMap<String, String>,
-    pub legal: std::collections::BTreeMap<String, String>,
+    pub schemas: BTreeMap<String, String>,
+    pub legal: BTreeMap<String, String>,
     pub signing: Option<ManagedCliSigning>,
-    pub companions: std::collections::BTreeMap<String, ManagedCliCompanion>,
+    pub companions: BTreeMap<String, ManagedCliCompanion>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -69,6 +125,17 @@ pub fn verify_managed_cli(binary: &Path) -> Result<ManagedCliReceipt, String> {
         &std::fs::read(&receipt_path).map_err(|error| fail(&error.to_string()))?,
     )
     .map_err(|error| fail(&error.to_string()))?;
+    if receipt.version != RELEASE.version
+        || receipt.schema_baseline != RELEASE.tag
+        || receipt.schema_baseline != crate::CODEX_SCHEMA_BASELINE
+        || receipt.schemas != RELEASE.schemas
+    {
+        return Err(fail(&format!(
+            "receipt for Codex {} does not match the provider's pinned release {} and protocol schemas; install the matching provider and managed CLI together",
+            receipt.version, RELEASE.version
+        )));
+    }
+    let platform = platform_release().map_err(|error| fail(&error))?;
     if receipt.schema_version != 2
         || receipt.executable != "codex"
         || receipt.schema_baseline != format!("rust-v{}", receipt.version)
@@ -77,27 +144,28 @@ pub fn verify_managed_cli(binary: &Path) -> Result<ManagedCliReceipt, String> {
                 "https://github.com/openai/codex/releases/tag/rust-v{}",
                 receipt.version
             )
-        || !sha256_hex(&receipt.archive_sha256)
+        || receipt.archive_sha256 != platform.archive_sha256
         || !sha256_hex(&receipt.executable_sha256)
         || receipt.executable_bytes == 0
         || receipt.executable_bytes > 512 * 1024 * 1024
         || crate::compatibility::release_version(&receipt.version).is_err()
-        || receipt.schemas.is_empty()
-        || receipt
-            .schemas
-            .iter()
-            .any(|(name, hash)| name.is_empty() || !sha256_hex(hash))
-        || !receipt.legal.contains_key("LICENSE")
-        || receipt
+        || receipt.legal.len() != RELEASE.legal.len()
+        || RELEASE
             .legal
             .iter()
-            .any(|(name, hash)| !matches!(name.as_str(), "LICENSE" | "NOTICE") || !sha256_hex(hash))
+            .any(|(name, evidence)| receipt.legal.get(name) != Some(&evidence.sha256))
         || receipt
             .signing
             .as_ref()
             .is_some_and(|signing| signing.kind != "ad-hoc" || !sha256_hex(&signing.before_sha256))
-        || receipt.companions.len() != 1
-        || !receipt.companions.contains_key("codex-code-mode-host")
+        || receipt.companions.len() != platform.companions.len()
+        || platform.companions.iter().any(|(name, asset)| {
+            receipt
+                .companions
+                .get(name)
+                .map(|item| &item.archive_sha256)
+                != Some(&asset.archive_sha256)
+        })
     {
         return Err(fail(
             "distribution receipt has invalid release or integrity evidence",
@@ -120,7 +188,6 @@ pub fn verify_managed_cli(binary: &Path) -> Result<ManagedCliReceipt, String> {
     verify_executable(binary, receipt.executable_bytes, &receipt.executable_sha256)?;
     for (name, companion) in &receipt.companions {
         if companion.executable != *name
-            || !sha256_hex(&companion.archive_sha256)
             || !sha256_hex(&companion.executable_sha256)
             || companion.executable_bytes == 0
             || companion.executable_bytes > 512 * 1024 * 1024

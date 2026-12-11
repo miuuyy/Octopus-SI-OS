@@ -5,7 +5,7 @@ import type { AdapterEvent, OcxMessage, OcxParsedRequest } from "../node_modules
 import type { IncomingMeta } from "../node_modules/@bitkyc08/opencodex/src/adapters/base.ts";
 import { acpPrompt, conversationMessages, digest, mcpResult, messageKey, object, replayEstimate, type Row, type ToolResult } from "./antigravity-content.ts";
 import { openToolEndpoint } from "./antigravity-mcp.ts";
-import { ConversationStore, replyEvents, type Call, type Chunk, type Done, type Reply } from "./antigravity-store.ts";
+import { ConversationStore, replayableReply, replyEvents, type Call, type Chunk, type Done, type Reply } from "./antigravity-store.ts";
 
 export type AcpConnection = {
   request(method: string, params: Row): Promise<Row>;
@@ -396,16 +396,16 @@ class Conversation {
       const call = "call" in outcome ? outcome.call : undefined;
       const done: Done = "done" in outcome ? outcome.done : { type: "done", stopReason: "tool_use", usage: usage(native) };
       const reply: Reply = { chunks: active.chunks, call, done, ...(done.usage ? { usageSource: "acp_usage_update" as const } : {}) };
-      const text = active.chunks.flatMap(chunk => chunk.type === "text_delta" ? [chunk.text] : []).join("");
-      const assistant: Extract<OcxMessage, { role: "assistant" }> = { role: "assistant", timestamp: 0, content: [] };
-      if (text) assistant.content.push({ type: "text", text });
-      if (call) assistant.content.push({ type: "toolCall", ...call });
-      if (assistant.content.length) {
+      if (replayableReply(reply)) {
+        const text = active.chunks.flatMap(chunk => chunk.type === "text_delta" ? [chunk.text] : []).join("");
+        const assistant: Extract<OcxMessage, { role: "assistant" }> = { role: "assistant", timestamp: 0, content: [] };
+        if (text) assistant.content.push({ type: "text", text });
+        if (call) assistant.content.push({ type: "toolCall", ...call });
         const last = history.at(-1);
         if (last?.role === "assistant") keys[keys.length - 1] = messageKey({ ...last, content: [...last.content, ...assistant.content] });
         else keys.push(messageKey(assistant));
+        store.finish({ session: native.session, count: keys.length, prefix: digest(keys), request }, reply);
       }
-      store.finish({ session: native.session, count: keys.length, prefix: digest(keys), request }, reply);
       for (const event of replyEvents(reply, estimate).filter(event => event.type !== "text_delta" && event.type !== "thinking_delta")) input.emit(event);
       if (!call || native.finished) await this.disconnect();
     } catch (error) {

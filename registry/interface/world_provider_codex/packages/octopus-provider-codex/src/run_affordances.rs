@@ -1342,13 +1342,8 @@ impl RunAffordances {
                 })
             }
             RunOperation::ListRuns => {
+                let request = crate::run_observation::ListRunsRequest::parse(arguments)?;
                 let peers = declared_peers(metadata, parent_record, self.config.roots.as_ref().map(|roots| roots.registry_root.as_path()));
-                if arguments
-                    .as_object()
-                    .is_none_or(|object| !object.is_empty())
-                {
-                    return Err("list_runs expects an empty object".into());
-                }
                 let include_other_runs = self.config.roots.is_some()
                     && self.config.file_read_tool.as_ref().is_some_and(|tool| {
                         metadata.grant.tools.contains(tool)
@@ -1361,6 +1356,14 @@ impl RunAffordances {
                     life_context,
                     include_other_runs,
                 );
+                let receive_interface_id = declared_receive_interface(
+                    parent_record,
+                    &metadata.runtime.as_ref().ok_or("list requires runtime metadata")?.interface,
+                )?;
+                if let Some(page) = request.page {
+                    let result = page.render(runtime.run.as_str(), &receive_interface_id, &observed)?;
+                    return Ok(NativeStep::Complete { result });
+                }
                 let mut source_run = json!({
                     "run_id": runtime.run,
                     "ee_id": runtime.ee,
@@ -1387,16 +1390,13 @@ impl RunAffordances {
                         obj.insert("external_inputs".into(), json!(&observed.source_external_inputs));
                     }
                 }
-                let receive_interface_id = declared_receive_interface(
-                    parent_record,
-                    &metadata.runtime.as_ref().ok_or("list requires runtime metadata")?.interface,
-                )?;
                 let result = crate::run_observation::format_list_runs_response(
                     source_run,
                     receive_interface_id,
                     metadata.source_movement_seq,
                     &observed,
                 );
+                let result = crate::run_observation::bounded_response(result)?;
                 Ok(NativeStep::Complete { result })
             }
             RunOperation::Wait => {

@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use octopus_interfaces::{InterfaceDescriptor, InterfaceDriverConfig};
 use octopus_login::{AuthCredentialsStoreMode, AuthManager};
@@ -20,26 +20,6 @@ pub const ENV_APP_SERVER_TOKEN: &str = "CODEX_APP_SERVER_TOKEN";
 pub const ENV_APP_SERVER_SPAWN: &str = "CODEX_APP_SERVER_SPAWN";
 pub const ENV_APP_SERVER_SPAWN_ARGS: &str = "CODEX_APP_SERVER_SPAWN_ARGS";
 pub const ENV_CODEX_HOME: &str = "CODEX_HOME";
-
-const MANAGED_CLI_RELEASE: &str = include_str!("../managed-cli/release.json");
-
-#[derive(Deserialize)]
-struct ManagedCliRelease {
-    notifications: ManagedCliNotificationPolicy,
-}
-
-#[derive(Deserialize)]
-struct ManagedCliNotificationPolicy {
-    opt_out: Vec<String>,
-}
-
-static NOTIFICATION_OPT_OUT: LazyLock<Vec<String>> = LazyLock::new(|| {
-    serde_json::from_str::<ManagedCliRelease>(MANAGED_CLI_RELEASE)
-        .map(|release| release.notifications.opt_out)
-        .unwrap_or_else(|error| {
-            panic!("managed-cli/release.json must declare its app-server notification policy: {error}")
-        })
-});
 
 pub async fn auth_manager_from_provider_home(provider_home: PathBuf) -> Arc<AuthManager> {
     AuthManager::shared(provider_home, true, AuthCredentialsStoreMode::File).await
@@ -663,7 +643,7 @@ fn octopus_initialize_params() -> InitializeParams {
         capabilities: Some(InitializeCapabilities {
             experimental_api: true,
             request_attestation: false,
-            opt_out_notification_methods: Some(NOTIFICATION_OPT_OUT.clone()),
+            opt_out_notification_methods: Some(crate::managed_cli::notification_opt_out()),
             mcp_server_openai_form_elicitation: false,
         }),
     }
@@ -1626,12 +1606,35 @@ mod tests {
             "experimental_api must be advertised so the empty-environments tool-suppression lever \
              is accepted, not rejected by the experimental gate"
         );
-        let declared: serde_json::Value = serde_json::from_str(MANAGED_CLI_RELEASE).unwrap();
+        let declared: serde_json::Value =
+            serde_json::from_str(include_str!("../managed-cli/release.json")).unwrap();
         assert_eq!(
             serde_json::json!(capabilities.opt_out_notification_methods),
             declared["notifications"]["opt_out"],
             "initialize must opt out of exactly the notifications the managed release declares"
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a materialized release under OCTOPUS_TEST_CODEX_INTERFACE_ROOT"]
+    async fn managed_release_negotiates_the_declared_features_without_sign_in() {
+        let root = PathBuf::from(std::env::var_os("OCTOPUS_TEST_CODEX_INTERFACE_ROOT").unwrap());
+        let descriptor = serde_json::from_str(include_str!("../../../interface.json")).unwrap();
+        let instance = CodexInstanceConfig::from_descriptor(&descriptor).unwrap();
+        let binary = instance.managed_cli.as_ref().unwrap().resolve_in(&root).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = spawn_config_for(
+            binary.to_str().unwrap().to_owned(),
+            build_spawn_args_for_instance(&instance, None).unwrap(),
+            Some(temp.path().to_path_buf()),
+            Some(build_curated_codex_home(temp.path()).unwrap()),
+        );
+        config.compatibility = instance.compatibility;
+        let client = SpawnAppServerClient::connect(config).await.unwrap();
+        let evidence = client.compatibility().unwrap();
+        assert_eq!(format!("rust-v{}", evidence.server_version), evidence.schema_baseline);
+        assert_eq!(evidence.features.len(), evidence.requirements.required_features.len());
+        client.shutdown().await.unwrap();
     }
 
     #[test]

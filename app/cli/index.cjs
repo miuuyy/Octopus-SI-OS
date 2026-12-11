@@ -274,10 +274,11 @@ async function main(argv = process.argv.slice(2), io = process) {
     if (command === "history") { report(await client.history(required(words.shift(), "task"))); return 0; }
     if (command === "inspect") {
       const selected = required(words.shift(), "exact run id");
+      if (words.length) throw new Error("Use octopus inspect <run-id|home|last> [--json].");
       const runId = ["home", "last"].includes(selected) ? (await client.task(selected)).id : selected;
       const inspection = await require("./inspection.cjs").inspectRun(client, runId);
       if (json) report(inspection);
-      else io.stdout.write(`${safeText(presentInspection(inspection))}\n`);
+      else io.stdout.write(`${require("./presentation.cjs").presentInspection(inspection)}\n`);
       return 0;
     }
     if (command === "stop") { report(await client.stop(required(words.shift(), "task"))); return 0; }
@@ -485,6 +486,14 @@ function createEventRenderer(io) {
 function safeText(text) { return require("./presentation.cjs").safeText(text); }
 
 function commandHelp(words) {
+  if (words[0] === "inspect") return `Octopus inspect
+
+  octopus inspect <run-id|home|last> [--home <path>] [--json]
+
+Read the active checkpoint requirements, recorded arrivals, marks and refusals.
+Use --json for all projected checkpoints, transfer evidence and coverage.
+Inspection does not run verifiers or retry deliveries.
+`;
   if (words[0] === "watch-stream") return require("./watch-stream.cjs").HELP;
   if (words[0] === "project") return `Octopus Projects\n\n  octopus project create "Project name" [--project <parent-id>] [--policy <id>]\n  octopus project policies [--project <parent-id>] [--json]\n  octopus project folders <project-id> <folder>... [--json]\n\nNew Projects use their parent's policy unless an allowed policy is selected.\nThe first folder is the Project's Primary folder; editing folders affects future tasks.\nUse 'octopus projects' to find existing Project IDs.\n`;
   if (words[0] === "agent") return `Octopus Agents\n\n  octopus agent create "Agent name" --project <id> --provider <id> --model <id> --effort <level> [--application <id>]...\n\nUse 'octopus projects --json' for Project IDs and 'octopus models --project <id> --json'\nfor the exact permitted provider, model, and reasoning choices.\nThe Agent uses that Project's configured Drivers and its default Applications;\n--application selects the Applications explicitly instead.\n`;
@@ -524,16 +533,6 @@ function presentResult(value) {
 
 function progress(io, json, text) {
   io.stderr.write(`${safeText(String(text))}\n`);
-}
-
-function presentInspection(value) {
-  const active = value.checkpoints.filter((checkpoint) => checkpoint.active);
-  const lines = [value.runId, `${active.length} active checkpoints · ${value.outstanding.length} requirements without an exact recorded mark`];
-  for (const wait of value.outstanding) lines.push(`  ${wait.artifactLabel || "Unknown artifact"} → ${wait.mark || "Unknown mark"} (${wait.state})\n    ${wait.checkpointId}`);
-  lines.push(`${value.relay.candidates.length} recorded outbound transfers match active interface bindings.`);
-  if (!value.coverage.runProjectionStable) lines.push("The run changed during inspection; read again for a consistent view.");
-  lines.push("This shows recorded evidence. Current admission and policy remain runtime decisions.");
-  return lines.join("\n");
 }
 
 function required(value, label) {

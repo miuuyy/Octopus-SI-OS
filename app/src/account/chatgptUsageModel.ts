@@ -1,4 +1,9 @@
-import type { OctopusChatgptLimit, OctopusChatgptUsage } from "../electron";
+import type { OctopusChatgptLimit, OctopusChatgptUsage, OctopusIndividualLimit } from "../electron";
+
+export function accountIndividualUsage({ limit, used, unit = "credit" }: OctopusIndividualLimit): string {
+  const amount = limit === "unlimited" ? used : `${used} of ${limit}`;
+  return `${amount} ${unit === "usd" ? "USD" : "credits"} used`;
+}
 
 export type AccountUsageWindow = {
   key: string;

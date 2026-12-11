@@ -10,6 +10,7 @@ const COMPANION = "codex-code-mode-host";
 const PENDING = ".codex-cli-pending.json";
 const LOCK = ".codex-cli-install.lock";
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+const CLI_PROBE_TIMEOUT_MS = 2 * 60 * 1000;
 const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const SCHEMA_NAME = /^(v2\/)?[A-Za-z][A-Za-z0-9]*\.json$/;
@@ -260,10 +261,11 @@ function verifySchema(binary, manifest, stage) {
   const home = path.join(stage, "probe-home"), schemas = path.join(stage, "schema");
   fs.mkdirSync(home);
   const env = { PATH: process.env.PATH || "/usr/bin:/bin", HOME: home, CODEX_HOME: home, TMPDIR: home };
-  if (execute(binary, ["--version"], { env, cwd: home }) !== `codex-cli ${manifest.version}`) {
+  const probe = { env, cwd: home, timeout: CLI_PROBE_TIMEOUT_MS };
+  if (execute(binary, ["--version"], probe) !== `codex-cli ${manifest.version}`) {
     throw new Error("Official Codex executable reports an unexpected version");
   }
-  execute(binary, ["app-server", "generate-json-schema", "--experimental", "--out", schemas], { env, cwd: home });
+  execute(binary, ["app-server", "generate-json-schema", "--experimental", "--out", schemas], probe);
   verifyNotificationCoverage(schemas, manifest.notifications);
   for (const [name, expected] of Object.entries(manifest.schemas)) {
     if (digest(path.join(schemas, name)) !== expected) throw new Error(`Official Codex protocol differs from validated schema: ${name}`);

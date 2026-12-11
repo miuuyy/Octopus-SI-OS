@@ -162,11 +162,19 @@ saves the final reply after a waited task completes.
 `delete <task-id> --yes` removes a settled task and its private active records.
 The ledger and blob evidence remain available. Home cannot be deleted.
 
-`inspect <run-id>` shows checkpoint requirements, their recorded evidence, and
-outbound transfers matching current interface bindings. It also accepts `home`
-and `last`. This is a read-only view: the runtime still decides admission and
-whether a repaired binding can catch up. JSON output includes movement and
-artifact references, coverage, and any uncertainty in the projection.
+`inspect <run-id>` groups requirements by active checkpoint and epoch. You can
+also select `home` or `last`. Numbers such as `#42` are ledger sequence numbers.
+For each matched mark, the output identifies the arrival it proves. If an
+arrival replaced an earlier pending one, the mark must name the replacement.
+For a missing mark, check the latest arrival and any verification or delivery
+failure. Refusals without a proven link to a requirement appear under the
+checkpoint.
+
+`--json` includes inactive checkpoints, artifact references, transfer candidates,
+coverage and uncertainties. Each entry in `outstanding` includes `lastArrivalSeq`
+and `lastFailure`, both null when no such evidence appears. Inspection is
+read-only. The runtime decides admission and whether a repaired binding can
+catch up.
 
 | Exit code | Meaning |
 | --- | --- |

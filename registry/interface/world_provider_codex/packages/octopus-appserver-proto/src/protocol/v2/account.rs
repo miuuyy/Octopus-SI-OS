@@ -9,6 +9,7 @@ use octopus_protocol::protocol::RateLimitReachedType as CoreRateLimitReachedType
 use octopus_protocol::protocol::RateLimitSnapshot as CoreRateLimitSnapshot;
 use octopus_protocol::protocol::RateLimitWindow as CoreRateLimitWindow;
 use octopus_protocol::protocol::SpendControlLimitSnapshot as CoreSpendControlLimitSnapshot;
+pub use octopus_protocol::protocol::SpendControlUnit;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
@@ -615,6 +616,8 @@ impl From<CoreCreditsSnapshot> for CreditsSnapshot {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct SpendControlLimitSnapshot {
+    #[serde(default)]
+    pub unit: SpendControlUnit,
     pub limit: String,
     pub used: String,
     pub remaining_percent: i32,
@@ -625,6 +628,7 @@ pub struct SpendControlLimitSnapshot {
 impl From<CoreSpendControlLimitSnapshot> for SpendControlLimitSnapshot {
     fn from(value: CoreSpendControlLimitSnapshot) -> Self {
         Self {
+            unit: value.unit,
             limit: value.limit,
             used: value.used,
             remaining_percent: value.remaining_percent,

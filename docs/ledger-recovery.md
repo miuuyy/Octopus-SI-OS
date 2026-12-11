@@ -57,10 +57,12 @@ into an inline approximation.
 
 ## Operational run tails and observation
 
-`list_runs` requests a bounded descending SQLite tail per run and returns it in
-ascending sequence order. Authoritative row decoding and sequence/run checks
-remain; missing or unusable index hints still fall back to scanning the ledger,
-including any unindexed tail.
+`list_runs` fixes the ledger byte boundary before reading run records. It
+reads the latest 512 movements per run in sequence order, using one SQLite
+snapshot to locate the indexed rows. It checks those rows against the ledger
+and scans the unindexed tail. With a missing or unusable index it scans the
+ledger up to the same boundary. A completed wait stays closed even when its
+admission falls outside the activity window or the run moves to another EE.
 
 `list_runs` allocates its output byte budget to directly connected peers before
 other discovered runs, retaining activity priority within each group. Separate
@@ -73,6 +75,23 @@ ordinary discovered runs (regardless of external inputs), while admitted calls,
 Returning a writer's result to its owner does not open a provider turn in the
 writer run; malformed or incomplete writer declarations do not receive this
 diagnostic exception.
+
+For a complete review of the visible inventory, start with
+`list_runs({"page":{}})` and send `{"page": <next_page>}` on each continuation.
+For example, `{"page":{"ee_id":"ee_research","phase":"error"}}` selects runs
+observed in the error phase in that EE. The 16 KiB bound applies to each
+page. Ordering follows the run ID even as activity changes, and one row
+lists every connected input for that run. `matching_runs_total` includes
+matches on earlier pages. New records and changes to filter membership
+are visible on each read, so counts may change.
+
+`observed_through_seq` is the last sequence in the observed ledger prefix.
+Use the first page's value as `after_seq` on the next review. It selects
+currently visible runs with later movements. Record edits alone do not count
+as movements. An unreadable ledger makes this filter fail. An empty ledger
+has no last sequence. If a run record cannot be read, `record_read_errors`
+reports the count and `observed_through_seq` is null. Keep the previous
+sequence and repeat the review after resolving the read error.
 
 Queued `interface.context.updated` notifications do not open a provider turn. On
 an `idle` run record whose latest observed artifact is

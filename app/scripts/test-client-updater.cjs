@@ -2,11 +2,11 @@
 
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
-const { EventEmitter } = require("node:events");
+const { EventEmitter, once } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { test, after } = require("node:test");
 
 const {
@@ -21,11 +21,13 @@ const {
   validateReleasePageUrl,
 } = require("../electron/clientUpdater.cjs");
 const {
+  acquireHomeUpdateLock,
   archiveHomeDirectory,
   clearPreviousHomeRecord,
   inspectHomeUpdateConflicts,
   readPreviousHomeRecord,
   releaseBodyRequestsFreshHome,
+  writePreviousHomeRecord,
 } = require("../electron/homeConflict.cjs");
 const { estimateSetupStorage } = require("../electron/setupStorageEstimate.cjs");
 
@@ -35,7 +37,7 @@ after(() => {
 });
 
 function makeTempRoot(prefix) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), prefix));
   tempRoots.push(root);
   return root;
 }
@@ -201,7 +203,7 @@ test("conflict detection ignores boilerplate wording and catches real runtime/CL
   assert.match(conflicted.proposedArchivePath, /home-previous-/);
 });
 
-test("update controller pauses on Home conflict, supports Cancel and Continue, and generates valid worker script", async () => {
+function makeUpdateController() {
   const root = makeTempRoot("oct-updater-");
   const { executablePath } = makeFakeBundle(root);
   const home = path.join(root, "octopus-home");
@@ -213,7 +215,7 @@ test("update controller pauses on Home conflict, supports Cancel and Continue, a
 
   const states = [];
   const spawnedScripts = [];
-  let quitRequested = 0;
+  const hooks = { quitRequested: 0, runtimeStopped: false, workerStarts: false, inspections: 0 };
 
   const controller = createClientUpdateController({
     currentVersion: "0.1.0",
@@ -224,8 +226,8 @@ test("update controller pauses on Home conflict, supports Cancel and Continue, a
     logsDirectory: path.join(root, "logs"),
     resolveHome: () => home,
     previousHomeRecordPath: recordPath,
-    stopRuntime: async () => ({ stopped: true, pid: null }),
-    requestQuitForUpdate: () => { quitRequested += 1; },
+    stopRuntime: async () => ({ stopped: await hooks.runtimeStopped, pid: null }),
+    requestQuitForUpdate: () => { hooks.quitRequested += 1; },
     publish: (state) => states.push(state),
     recheckIntervalMs: 0,
     dependencies: {
@@ -251,44 +253,116 @@ test("update controller pauses on Home conflict, supports Cancel and Continue, a
       }),
       downloadText: async () => `${dmgSha}  Octopus-0.1.1-macos-arm64.dmg\n`,
       downloadFile: async (_url, destination, { onProgress }) => {
+        hooks.progress = onProgress;
         fs.writeFileSync(destination, dmgBytes);
         onProgress?.({ downloadedBytes: dmgBytes.length, totalBytes: dmgBytes.length });
       },
-      extractMacDmg: (_dmgPath, _mountRoot, stagedAppPath) => {
+      extractMacDmg: async (_dmgPath, _mountRoot, stagedAppPath) => {
         const bin = path.join(stagedAppPath, "Contents", "MacOS", "Octopus");
         fs.mkdirSync(path.dirname(bin), { recursive: true });
         fs.writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        await hooks.detach?.();
         return stagedAppPath;
       },
-      inspectHomeUpdateConflicts: async () => ({
-        hasConflict: true,
-        reasons: ["Synthetic database schema conflict."],
-        proposedArchivePath: path.join(root, "octopus-home-previous-20261208-000000"),
-      }),
-      spawnWorker: (scriptPath) => {
+      inspectHomeUpdateConflicts: async () => {
+        hooks.inspections++;
+        return {
+          hasConflict: true,
+          reasons: ["Synthetic database schema conflict."],
+          proposedArchivePath: path.join(root, "octopus-home-previous-20261208-000000"),
+        };
+      },
+      spawnWorker: async (scriptPath) => {
+        if (!hooks.workerStarts) throw new Error("Worker could not start");
         spawnedScripts.push(fs.readFileSync(scriptPath, "utf8"));
         return { pid: 999999, kill() {}, unref() {} };
       },
     },
   });
+  return { controller, hooks, recordPath, states, spawnedScripts, home };
+}
 
+test("cancelled extraction, progress and runtime stop cannot advance or replace a later update", async () => {
+  const { controller, hooks, spawnedScripts } = makeUpdateController();
+  await controller.checkNow();
+  const extracting = Promise.withResolvers();
+  const detached = Promise.withResolvers();
+  hooks.detach = () => { extracting.resolve(); return detached.promise; };
+  const stale = controller.startUpdate();
+  await extracting.promise;
+  const oldProgress = hooks.progress;
+  controller.cancelUpdate();
+  hooks.detach = null;
+  const current = await controller.startUpdate();
+  oldProgress({ downloadedBytes: 1, totalBytes: 2 });
+  detached.resolve();
+  await stale;
+  assert.equal(controller.getState(), current);
+  assert.equal(hooks.inspections, 1);
+  const stopped = Promise.withResolvers();
+  hooks.runtimeStopped = stopped.promise;
+  const pending = controller.confirmConflictAndContinue();
+  controller.cancelUpdate();
+  const retry = await controller.startUpdate();
+  stopped.resolve(true);
+  await pending;
+  assert.equal(controller.getState(), retry);
+  assert.equal(spawnedScripts.length, 0);
+  controller.dispose();
+});
+
+test("an active runtime lock prevents both archive and installation before runtime state is published", async () => {
+  const { controller, hooks, home, spawnedScripts, recordPath } = makeUpdateController();
+  hooks.runtimeStopped = hooks.workerStarts = true;
+  const held = acquireHomeUpdateLock(home);
+  try {
+    await assert.rejects(archiveHomeDirectory({ currentHome: home, recordPath }), /runtime lock is busy/);
+    await controller.checkNow();
+    await controller.startUpdate();
+    await assert.rejects(controller.confirmConflictAndContinue(), /runtime lock is busy/);
+    assert.equal(spawnedScripts.length, 0);
+    assert.equal(fs.existsSync(recordPath), false);
+    assert.equal(fs.existsSync(path.join(home, "registry", "marker.json")), true);
+  } finally {
+    fs.closeSync(held.fd);
+    controller.dispose();
+  }
+});
+
+test("update controller pauses on Home conflict, supports Cancel and Continue, and generates valid worker script", async () => {
+  const { controller, hooks, recordPath, states, spawnedScripts } = makeUpdateController();
   const checked = await controller.checkNow();
   assert.equal(checked.status, "available");
   assert.equal(checked.version, "0.1.1");
 
   const paused = await controller.startUpdate();
   assert.equal(paused.status, "conflict_warning");
-  assert.equal(quitRequested, 0);
+  assert.equal(hooks.quitRequested, 0);
   assert.deepEqual(paused.conflictReasons, ["Synthetic database schema conflict."]);
 
   const cancelled = controller.cancelUpdate();
   assert.equal(cancelled.status, "available");
   assert.equal(fs.existsSync(recordPath), false);
 
+  fs.mkdirSync(path.dirname(recordPath));
+  fs.writeFileSync(recordPath, "previous record");
+  await controller.startUpdate();
+  await assert.rejects(controller.confirmConflictAndContinue(), /runtime did not stop/);
+  assert.equal(hooks.quitRequested, 0);
+  assert.equal(spawnedScripts.length, 0);
+  assert.equal(fs.readFileSync(recordPath, "utf8"), "previous record");
+
+  hooks.runtimeStopped = true;
+  await controller.startUpdate();
+  await assert.rejects(controller.confirmConflictAndContinue(), /Worker could not start/);
+  assert.equal(hooks.quitRequested, 0);
+  assert.deepEqual(fs.readdirSync(path.dirname(recordPath)), [path.basename(recordPath)]);
+
+  hooks.workerStarts = true;
   await controller.startUpdate();
   const result = await controller.confirmConflictAndContinue();
   assert.equal(result.installing, true);
-  assert.equal(quitRequested, 1);
+  assert.equal(hooks.quitRequested, 1);
   assert.equal(spawnedScripts.length, 1);
   assert.match(spawnedScripts[0], /ARCHIVE_SRC=/);
   const syntax = spawnSync("/bin/sh", ["-n", "-c", spawnedScripts[0]], { encoding: "utf8" });
@@ -297,6 +371,9 @@ test("update controller pauses on Home conflict, supports Cancel and Continue, a
   assert.ok(states.some((entry) => entry.status === "conflict_warning"));
   assert.ok(states.some((entry) => entry.status === "installing"));
 
+  assert.equal(fs.readFileSync(recordPath, "utf8"), "previous record");
+  controller.cancelUpdate();
+  assert.equal(fs.readFileSync(recordPath, "utf8"), "previous record");
   controller.dispose();
 });
 
@@ -306,6 +383,14 @@ test("archiveHomeDirectory preserves Home and persists verifiable previous-home 
   const recordPath = path.join(root, "app-support", "previous-home.json");
   fs.mkdirSync(path.join(home, "state"), { recursive: true });
   fs.writeFileSync(path.join(home, "state", "keep.txt"), "important data\n");
+
+  const runtime = path.join(home, "state", "runtime-instance");
+  fs.mkdirSync(runtime);
+  fs.writeFileSync(path.join(runtime, "state.json"), "{");
+  await assert.rejects(archiveHomeDirectory({ currentHome: home, recordPath }), /Could not check the Octopus runtime/);
+  fs.rmSync(runtime, { recursive: true });
+  await assert.rejects(archiveHomeDirectory({ currentHome: home, recordPath: root }));
+  assert.equal(fs.readFileSync(path.join(home, "state", "keep.txt"), "utf8"), "important data\n");
 
   const record = await archiveHomeDirectory({
     currentHome: home,
@@ -388,18 +473,68 @@ test("estimateSetupStorage measures package sizes and optional Antigravity serve
   assert.ok(typeof estimate.availableBytes === "number" && estimate.availableBytes > 0);
 });
 
-test("buildMacUpdateWorkerScript passes shell syntax verification", () => {
-  const script = buildMacUpdateWorkerScript({
-    version: "0.1.1",
-    parentPid: 12345,
-    runtimePid: 67890,
-    sourceApp: "/tmp/stage/Octopus.app",
-    targetApp: "/Applications/Octopus.app",
-    tempRoot: "/tmp/octopus-update-1",
-    logPath: "/Users/test/.octopus/client/logs/octopus-update.log",
-    archiveHomeSource: "/Users/test/.octopus",
-    archiveHomeDest: "/Users/test/.octopus-previous-20261208-000000",
+for (const scenario of ["missing bundle", "occupied archive", "replaced Home", "replaced lock", "launch failure", "interrupted launch", "installed", "compatible"]) {
+  test(`macOS update keeps the application, Home and archive record consistent: ${scenario}`, async () => {
+    const root = makeTempRoot("oct-user's update-");
+    const file = (name) => path.join(root, name);
+    const targetApp = makeFakeBundle(root).appDir;
+    const tempRoot = file("stage");
+    const sourceApp = makeFakeBundle(tempRoot).appDir;
+    fs.writeFileSync(path.join(targetApp, "version"), "old\n");
+    fs.writeFileSync(path.join(sourceApp, "version"), "new\n");
+    if (scenario === "missing bundle") fs.rmSync(sourceApp, { recursive: true });
+    const home = file("home");
+    const archive = file("archive");
+    const recordPath = file("previous-home.json");
+    const recordStage = file("pending");
+    fs.mkdirSync(home);
+    fs.writeFileSync(file("home/data"), "keep");
+    const firstArchive = scenario === "interrupted launch";
+    if (!firstArchive) fs.writeFileSync(recordPath, "previous record");
+    if (scenario === "occupied archive") fs.mkdirSync(archive);
+    const compatible = scenario === "compatible";
+    if (!compatible) writePreviousHomeRecord(file("pending/next"), { previousHome: archive, currentHome: home });
+    const ditto = file("copy");
+    const open = file("launch");
+    const changed = {
+      "replaced Home": "mv home original; mkdir home; mv original/state home/state; printf foreign > home/data",
+      "replaced lock": "mv home/state/runtime-instance.lock original.lock; : > home/state/runtime-instance.lock",
+    }[scenario];
+    const [probe, busy] = process.platform === "darwin" ? ["/usr/bin/lockf -t 0 4", 75] : ["/usr/bin/flock -n 4", 1];
+    fs.writeFileSync(ditto, `#!/bin/sh\nset -e\n${probe} 3>&- 4<>home/state/runtime-instance.lock && exit 93 || [ "$?" = ${busy} ]\n${changed ?? ""}\nexec cp -R "$@"\n`, { mode: 0o700 });
+    const action = scenario === "interrupted launch" ? 'kill -TERM "$PPID"' : scenario === "launch failure" ? "exit 1" : "exit 0";
+    fs.writeFileSync(open, `#!/bin/sh\ncat "$1/version" >> "$1/../launched"\nif grep -q new "$1/version"; then ${action}; fi\n`, { mode: 0o700 });
+    const logPath = file("update.log");
+    const homeLock = acquireHomeUpdateLock(home);
+    let worker;
+    try {
+      const script = buildMacUpdateWorkerScript({
+        version: "0.1.1", parentPid: "", sourceApp, targetApp, tempRoot, logPath, homeLock,
+        ...(!compatible && { archiveHomeDest: archive, recordPath, recordStage }),
+      }, { ditto, open });
+      worker = spawn("/bin/sh", ["-c", script], { cwd: root, stdio: ["ignore", "ignore", "ignore", homeLock.fd], timeout: 5000 });
+    } finally {
+      fs.closeSync(homeLock.fd);
+    }
+    const [status] = await once(worker, "close");
+    const archived = scenario === "installed";
+    const updated = archived || compatible;
+    const version = updated ? "new\n" : "old\n";
+    assert.equal(status, updated ? 0 : 1, fs.readFileSync(logPath, "utf8"));
+    assert.equal(fs.readFileSync(path.join(targetApp, "version"), "utf8"), version);
+    const rolledBack = ["launch failure", "interrupted launch"].includes(scenario);
+    if (changed) {
+      assert.match(fs.readFileSync(logPath, "utf8"), /ownership changed during staging/);
+      assert.equal(fs.existsSync(archive) || fs.existsSync(file("launched")), false);
+    } else assert.equal(fs.readFileSync(file("launched"), "utf8"), rolledBack ? "new\nold\n" : version);
+    assert.equal(fs.existsSync(home), !archived);
+    if (scenario === "replaced Home") assert.equal(fs.readFileSync(file("original/data"), "utf8"), "keep");
+    assert.equal(fs.readFileSync(path.join(archived ? archive : home, "data"), "utf8"), scenario === "replaced Home" ? "foreign" : "keep");
+    if (archived) assert.equal(readPreviousHomeRecord(recordPath)?.previousHome, archive);
+    else if (firstArchive) assert.equal(fs.existsSync(recordPath), false);
+    else assert.equal(fs.readFileSync(recordPath, "utf8"), "previous record");
+    if (scenario === "occupied archive") assert.deepEqual(fs.readdirSync(archive), []);
+    assert.equal(fs.existsSync(recordStage), false);
+    assert.equal(fs.existsSync(tempRoot), false);
   });
-  const syntax = spawnSync("/bin/sh", ["-n", "-c", script], { encoding: "utf8" });
-  assert.equal(syntax.status, 0, syntax.stderr);
-});
+}

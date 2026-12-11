@@ -1,0 +1,110 @@
+diff --git a/src/adapters/google.ts b/src/adapters/google.ts
+--- a/src/adapters/google.ts
++++ b/src/adapters/google.ts
+@@ -47,4 +47,6 @@
+ import {
+   isTranslatorBudgetExceededError,
++  releaseTranslatedEvent,
++  retainTranslatedEvent,
+   retainTranslatedEventBatch,
+   type TranslatorBudget,
+@@ -806,4 +808,12 @@
+ }
+
++function googleFinishError(reason: unknown, usage?: OcxUsage): Extract<AdapterEvent, { type: "error" }> | undefined {
++  if (reason === "STOP" || (typeof reason === "string" && googleStopReason(reason))) return;
++  const detail = typeof reason === "string" && /^[A-Z_]{1,64}$/.test(reason)
++    ? `unexpected finishReason ${reason}` : "missing or invalid finishReason";
++  return { type: "error", status: 502, code: "google_incomplete_response", errorType: "upstream_error",
++    message: `Google response ended with ${detail}.`, usage };
++}
++
+ /**
+  * Gemini delivers one complete functionCall per part, so a missing name cannot be repaired by a
+@@ -1371,4 +1381,14 @@
+       let sawTerminalSignal = false;
+       let pendingStreamThoughtSig: string | undefined;
++      const pending: AdapterEvent[] = [];
++      function* output(event: AdapterEvent): Generator<AdapterEvent> {
++        if (!pending.length && event.type !== "tool_call_start") {
++          yield event;
++          return;
++        }
++        retainTranslatedEvent(event, budget, pending.at(-1));
++        pending.push(event);
++        yield { type: "heartbeat" };
++      }
+
+       const handleDataLine = async function* (line: string): AsyncGenerator<AdapterEvent, "continue" | "content" | "terminate"> {
+@@ -1468,4 +1488,8 @@
+         };
+
++        if (lastFinishReason !== undefined) {
++          yield { type: "error", message: "Google sent another candidate after finishReason.", usage: pendingUsage };
++          return "terminate";
++        }
+         if (typeof candidate.finishReason === "string" && candidate.finishReason) {
+           lastFinishReason = candidate.finishReason;
+@@ -1522,5 +1546,5 @@
+               // Thought text is not visible output: a thoughts-only turn that drops its answer fails closed.
+               if (textEvent.type === "text_delta") sawVisibleOutput = true;
+-              yield textEvent;
++              yield* output(textEvent);
+             }
+             const inline = (part as { inlineData?: { mimeType?: string; data?: string } }).inlineData;
+@@ -1534,5 +1558,5 @@
+                   emittedContentEvent = true;
+                   sawVisibleOutput = true;
+-                  yield { type: "text_delta", text: `\n![image](${escapedPath})\n` };
++                  yield* output({ type: "text_delta", text: `\n![image](${escapedPath})\n` });
+                 } catch {
+                   yield { type: "error", message: "failed to materialize inline image" };
+@@ -1547,12 +1571,12 @@
+               sawVisibleOutput = true;
+               const restoredName = restoreGoogleToolName(functionCall.name);
+-              yield {
++              yield* output({
+                 type: "tool_call_start",
+                 id,
+                 name: restoredName,
+                 ...googleToolCallMetadataFromPart(part, pendingStreamThoughtSig),
+-              };
+-              yield { type: "tool_call_delta", arguments: JSON.stringify(functionCall.args ?? {}) };
+-              yield { type: "tool_call_end" };
++              });
++              yield* output({ type: "tool_call_delta", arguments: JSON.stringify(functionCall.args ?? {}) });
++              yield* output({ type: "tool_call_end" });
+             }
+           }
+@@ -1620,8 +1644,14 @@
+         }
+         if (!sawAnyFrame || !sawTerminalSignal) {
+-          yield { type: "error", message: "upstream stream ended without a terminal signal — possible truncation" };
++          yield { type: "error", message: "Google stream ended without finishReason." };
+           return;
+         }
++        const failure = googleFinishError(lastFinishReason, pendingUsage);
++        if (failure) {
++          yield failure;
++          return;
++        }
+         const stopReason = googleStopReason(lastFinishReason);
++        if (!stopReason) yield* pending;
+         yield {
+           type: "done",
+@@ -1640,4 +1670,5 @@
+         };
+       } finally {
++        for (const event of pending) releaseTranslatedEvent(event, budget);
+         budget.releaseRetained(bufferBytes, { kind: "live_transient" });
+         reader.releaseLock();
+@@ -1842,4 +1873,9 @@
+
+       const usage = usageFromGemini(json.usageMetadata);
++      const failure = googleFinishError(candidate.finishReason, usage);
++      if (failure) return finish([failure]);
++      if (toolCallsStarted && candidate.finishReason !== "STOP") {
++        return finish([vertexTruncationErrorEvent(candidate.finishReason, toolCallsStarted, usage, googleModeLabel(provider.googleMode))]);
++      }
+       // Mirror the streaming path: a buffered turn cut off by the token limit or a content filter
+       // must carry its stop reason, or the bridge sees a clean `done` and reports the truncated

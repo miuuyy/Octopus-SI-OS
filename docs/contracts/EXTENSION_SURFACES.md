@@ -181,9 +181,13 @@ A provider may declare a static catalog together with an environment-backed
 model alias. Selecting a catalog model uses its own upstream id. Selecting the
 alias requires its configured id.
 
-An explicit `models` list supplies the catalog the model picker shows; keep
-model additions there and regenerate. Context windows default to 400,000 tokens,
-700,000 for Claude, never above a model's declared capacity.
+An explicit `models` list supplies the catalog the model picker shows.
+For a static catalog imported from OpenCodex, `additional_models` appends
+local entries while preserving the upstream list and its default. The two
+declarations are mutually exclusive. Duplicate model IDs stop generation,
+including when upstream adds a previously local model. Edit `providers.json`
+and regenerate. Context windows default to 400,000 tokens, 700,000 for Claude,
+never above a model's declared capacity.
 
 `providers.json` also declares `compaction`: the prompt Codex sends when a
 context is compacted, and the text the bridge puts in place of Codex's own
@@ -198,6 +202,12 @@ CLI each provider starts carries an empty base prompt and
 `include_permissions_instructions=false`: the bound role is the only behavior
 text. What Codex adds that cannot be turned off is listed in the descriptor's
 `residual_ambient.residual_sources`.
+
+The managed Codex executable, its companions and the protocol schemas are
+pinned together in `managed-cli/release.json`. Packaging checks the platform
+archives. At import the provider checks the receipt against that release and
+the installed files against the receipt. An explicitly configured executable
+has a separate minimum version and must negotiate the required features.
 
 For native Codex and ChatGPT turns, reasoning and tool activity stream as they
 arrive. Assistant text is published from completed items. A final answer or a
@@ -222,6 +232,11 @@ replaying the CLI through native stream retries. The CLI and bridge share the
 declared `transport.request_timeout_ms`; expiry returns the deadline in the error.
 The bridge serves no hosted web search:
 runs search through Octopus's own `web.search` and `web.extract`.
+
+If a retry after an empty answer fails, the bridge preserves the second
+request's error and any retry timing. A Google response needs a recognized
+`finishReason`. Usage statistics alone cannot close it. The adapter withholds
+tool calls until the response ends successfully.
 
 Google's adapter accepts `private_config.opencodex.options.google_safety_settings`
 as the native array of `category` and `threshold` pairs, sent as `safetySettings`
@@ -273,7 +288,9 @@ a pending MCP call, ACP cannot reconnect that call. The provider restores the
 admitted transcript with its call ID and result in a fresh ACP session. The
 same recovery lets the bridge release an idle connection after its configured
 transport timeout while Octopus continues waiting for the tool. A retry
-of a recorded request returns its recorded response and call ID.
+of a recorded request returns its recorded response and call ID. Only a
+completed answer or a tool request advances the saved exchange. Reasoning
+without an answer cannot be replayed as a successful response.
 Replayed assistant content is ordered typed JSON, including historical calls
 and their exact arguments, rather than prose that resembles a new tool call.
 Only an actual request to the declared MCP endpoint issues a tool call.
@@ -293,6 +310,20 @@ the interface's allowed models. A provider whose models depend on the account
 declares `client_metadata`: an `interface://` import of a CommonJS module in its
 own `packages/` that exports `modelCatalog` (and optionally `probeAccount` and
 `signIn` for setup). A failing module is an error, never a static substitute.
+
+### Observing runs
+
+The provider's `list_runs` operation returns an activity summary by default.
+With `{"page":{}}` it lists visible runs in ascending ID order, one row per
+run other than the caller. Pass the returned `next_page` as `page` until it is
+null. The page accepts an exact `run_id`, exact `ee_id`, observed `phase` or
+exclusive movement sequence `after_seq`. Each page is a live observation.
+Keep the first page's `observed_through_seq` for the next review so changes
+during pagination remain eligible.
+
+Connected routes appear in `peer_interfaces`. Discovery of other active runs
+requires the configured file read tool in the grant. A filter cannot expand
+the set of visible runs or create a route to a discovered run.
 
 ### Checked run revision
 

@@ -9,9 +9,11 @@ fn managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes() {
     std::fs::create_dir_all(root.join("world_provider_chatgpt/packages/bin")).unwrap();
     let binary = owner.join("codex");
     let bytes = b"managed provider executable";
-    let license = b"upstream license fixture";
     std::fs::write(&binary, bytes).unwrap();
-    std::fs::write(owner.join("LICENSE"), license).unwrap();
+    for name in RELEASE.legal.keys() {
+        let upstream = Path::new(env!("CARGO_MANIFEST_DIR")).join("managed-cli/upstream");
+        std::fs::copy(upstream.join(name), owner.join(name)).unwrap();
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -19,27 +21,31 @@ fn managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes() {
     }
     let helper = owner.join("codex-code-mode-host");
     std::fs::copy(&binary, &helper).unwrap();
+    let platform = platform_release().unwrap();
     let receipt = ManagedCliReceipt {
         schema_version: 2,
-        version: "0.166.0".into(),
-        release_url: "https://github.com/openai/codex/releases/tag/rust-v0.166.0".into(),
-        archive_sha256: "a".repeat(64),
+        version: RELEASE.version.clone(),
+        release_url: format!(
+            "https://github.com/openai/codex/releases/tag/{}",
+            RELEASE.tag
+        ),
+        archive_sha256: platform.archive_sha256.clone(),
         executable: "codex".into(),
         executable_sha256: hex::encode(Sha256::digest(bytes)),
         executable_bytes: bytes.len() as u64,
-        schema_baseline: "rust-v0.166.0".into(),
-        schemas: std::collections::BTreeMap::from([(
-            "TurnSteerParams.json".into(),
-            "b".repeat(64),
-        )]),
-        legal: std::collections::BTreeMap::from([(
-            "LICENSE".into(),
-            hex::encode(Sha256::digest(license)),
-        )]),
-        companions: std::collections::BTreeMap::from([(
+        schema_baseline: RELEASE.tag.clone(),
+        schemas: RELEASE.schemas.clone(),
+        legal: RELEASE
+            .legal
+            .iter()
+            .map(|(name, item)| (name.clone(), item.sha256.clone()))
+            .collect(),
+        companions: BTreeMap::from([(
             "codex-code-mode-host".into(),
             ManagedCliCompanion {
-                archive_sha256: "c".repeat(64),
+                archive_sha256: platform.companions["codex-code-mode-host"]
+                    .archive_sha256
+                    .clone(),
                 executable: "codex-code-mode-host".into(),
                 executable_sha256: hex::encode(Sha256::digest(bytes)),
                 executable_bytes: bytes.len() as u64,
@@ -48,11 +54,14 @@ fn managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes() {
         )]),
         signing: None,
     };
-    std::fs::write(
-        owner.join(MANAGED_CLI_RECEIPT),
-        serde_json::to_vec(&receipt).unwrap(),
-    )
-    .unwrap();
+    let publish = |receipt: &ManagedCliReceipt| {
+        std::fs::write(
+            owner.join(MANAGED_CLI_RECEIPT),
+            serde_json::to_vec(receipt).unwrap(),
+        )
+        .unwrap();
+    };
+    publish(&receipt);
     let import = ManagedCliImport {
         executable: "interface://world_provider_codex/packages/bin/codex".into(),
     };
@@ -60,16 +69,37 @@ fn managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes() {
         import.resolve_in(&root).unwrap(),
         std::fs::canonicalize(&binary).unwrap()
     );
+    let mut stale = receipt.clone();
+    stale.version = "0.166.0".into();
+    stale.release_url = "https://github.com/openai/codex/releases/tag/rust-v0.166.0".into();
+    stale.schema_baseline = "rust-v0.166.0".into();
+    let mut altered = receipt.clone();
+    altered
+        .schemas
+        .insert("ClientRequest.json".into(), "b".repeat(64));
+    let mut foreign = receipt.clone();
+    foreign
+        .companions
+        .get_mut("codex-code-mode-host")
+        .unwrap()
+        .archive_sha256 = "c".repeat(64);
+    for invalid in [stale, altered, foreign] {
+        publish(&invalid);
+        assert!(import.resolve_in(&root).is_err());
+    }
+    publish(&receipt);
     for reference in [
         "owner://packages/bin/codex",
         "interface://world_provider_codex/../outside/codex",
         "interface://world_provider_chatgpt/packages/bin/codex",
     ] {
-        assert!(ManagedCliImport {
-            executable: reference.into()
-        }
-        .resolve_in(&root)
-        .is_err());
+        assert!(
+            ManagedCliImport {
+                executable: reference.into()
+            }
+            .resolve_in(&root)
+            .is_err()
+        );
     }
     std::fs::remove_file(&helper).unwrap();
     assert!(import.resolve_in(&root).is_err());
