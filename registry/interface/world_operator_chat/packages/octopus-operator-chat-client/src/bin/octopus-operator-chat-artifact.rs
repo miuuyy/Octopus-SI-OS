@@ -47,10 +47,7 @@ fn run() -> Result<(), String> {
             request.blobs_root.display()
         )
     })?;
-    #[cfg(windows)]
-    octopus_file_storage::windows::open_directory(&request.blobs_root)
-        .map_err(|error| format!("blob root is not a local directory: {error}"))?;
-    let blobs_root = std::fs::canonicalize(&request.blobs_root).map_err(|error| {
+    let blobs_root = octopus_operator_chat_client::canonical_directory(&request.blobs_root).map_err(|error| {
         format!(
             "blob root '{}' could not be canonicalized: {error}",
             request.blobs_root.display()
@@ -91,11 +88,8 @@ fn write_content_addressed(root: &Path, hash: &str, bytes: &[u8]) -> Result<(), 
     #[cfg(windows)]
     let opened = octopus_file_storage::windows::create_new(&temporary);
     let mut file = opened.map_err(|error| {
-            format!(
-                "blob staging '{}' create failed: {error}",
-                temporary.display()
-            )
-        })?;
+        format!("blob staging '{}' create failed: {error}", temporary.display())
+    })?;
     let staged = (|| {
         std::io::Write::write_all(&mut file, bytes).map_err(|error| {
             format!(

@@ -317,9 +317,9 @@ impl Scope {
 
     fn capture_call(&self, path: &Path) -> Result<(InterfaceArtifactManifest, Vec<u8>, ArtifactRef), String> {
         normal_path(path)?;
-        let parent = std::fs::canonicalize(path.parent().ok_or("revision call has no parent")?)
+        let parent = crate::canonical_directory(path.parent().ok_or("revision call has no parent")?)
             .map_err(|e| e.to_string())?;
-        let proposal_root = std::fs::canonicalize(&self.root).map_err(|e| e.to_string())?;
+        let proposal_root = crate::canonical_directory(&self.root).map_err(|e| e.to_string())?;
         let root = if parent == proposal_root { &self.root } else { &self.call_root };
         self.capture(root, path, &self.writer.call_label)
     }
@@ -331,8 +331,8 @@ impl Scope {
         label: &str,
     ) -> Result<(InterfaceArtifactManifest, Vec<u8>, ArtifactRef), String> {
         normal_path(path)?;
-        let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
-        if std::fs::canonicalize(path.parent().ok_or("revision artifact has no parent")?)
+        let root = crate::canonical_directory(root).map_err(|e| e.to_string())?;
+        if crate::canonical_directory(path.parent().ok_or("revision artifact has no parent")?)
             .map_err(|e| e.to_string())?
             != root
         {
@@ -722,8 +722,8 @@ pub fn verify_run_revision(request: RunRevisionVerification) -> Result<Value, St
             return Err("run revision writer advanced before its saved call was admitted".into());
         }
     }
-    if !scope.call_root.exists() || std::fs::canonicalize(proposal.call_path.parent().ok_or("revision call has no parent")?)
-        .map_err(|e| e.to_string())? != std::fs::canonicalize(&scope.call_root).map_err(|e| e.to_string())?
+    if !scope.call_root.exists() || crate::canonical_directory(proposal.call_path.parent().ok_or("revision call has no parent")?)
+        .map_err(|e| e.to_string())? != crate::canonical_directory(&scope.call_root).map_err(|e| e.to_string())?
     {
         return Err("retained revision call is outside its source-owned output root; explicit reprepare requires proof that the original call had no admitted effect".into());
     }

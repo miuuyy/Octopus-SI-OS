@@ -904,7 +904,7 @@ fn read_descriptor<T: Descriptor>(root: &Path, kind: &str, id: &str) -> Result<T
 
 fn canonical_registry_root(root: &Path) -> Result<PathBuf, String> {
     crate::require_absolute("publication registry root", root)?;
-    std::fs::canonicalize(root)
+    crate::canonical_directory(root)
         .map_err(|error| format!("publication registry root '{}': {error}", root.display()))
 }
 

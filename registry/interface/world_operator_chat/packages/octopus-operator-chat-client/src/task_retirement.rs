@@ -1,6 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(unix)]
-use std::fs::OpenOptions;
 use std::io::{BufRead, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
@@ -858,7 +856,7 @@ impl RetirementDirectoryScope {
         #[cfg(windows)]
         crate::verify_publication_home(home)?;
         if roots.interface_private_state_root != home.join("interfaces")
-            || roots.run_records_root != home.join("state/runs")
+            || roots.run_records_root != home.join("state").join("runs")
             || roots.ledger_root != home.join("ledger")
         {
             return Err("retirement directory authority requires its exact owning roots".into());
@@ -870,7 +868,7 @@ impl RetirementDirectoryScope {
                 return Err("retirement directory roots must be canonical, without aliases".into());
             }
         }
-        let transactions = home.join("client-state/workspace/transactions");
+        let transactions = home.join("client-state").join("workspace").join("transactions");
         let sources = context.selection.interface_ids.iter().flat_map(|id| [
             roots.registry_root.join("interface").join(id.as_str()),
             roots.interface_private_state_root.join(id.as_str()),
@@ -1171,21 +1169,7 @@ fn regular(path: &Path, maximum: Option<u64>) -> Result<Option<Vec<u8>>, String>
             path.display()
         ));
     }
-    #[cfg(unix)]
-    let open = {
-        use std::os::unix::fs::OpenOptionsExt;
-        OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
-    };
-    #[cfg(windows)]
-    let open = octopus_file_storage::windows::open_regular(path);
-    let file = open.map_err(|error| error.to_string())?;
-    let opened = file.metadata().map_err(|error| error.to_string())?;
-    if !opened.is_file() || opened.len() != metadata.len() {
-        return Err("retirement evidence changed during open".into());
-    }
-    let mut bytes = Vec::new();
-    file.take(metadata.len().saturating_add(1))
-        .read_to_end(&mut bytes)
+    let bytes = octopus_interfaces::read_artifact_carrier_file_bounded(path, metadata.len())
         .map_err(|error| error.to_string())?;
     if bytes.len() as u64 != metadata.len() {
         return Err("retirement evidence changed during reading".into());

@@ -381,7 +381,7 @@ pub(crate) fn configure_provider_owner_roots(
         roots.push(("provider_secret_owner_root", false));
     }
     if account {
-        let private_root = std::fs::canonicalize(private_root)
+        let private_root = crate::canonical_directory(private_root)
             .map_err(|error| format!("provider private interfaces root is unavailable: {error}"))?;
         let owner = private_root.join(credential_owner);
         let directory = owner.join("opencodex-account");
@@ -394,7 +394,7 @@ pub(crate) fn configure_provider_owner_roots(
                 );
             }
         }
-        if std::fs::canonicalize(&directory).map_err(|error| error.to_string())? != directory {
+        if crate::canonical_directory(&directory).map_err(|error| error.to_string())? != directory {
             return Err("provider account directory escaped its owner".to_string());
         }
         if driver_config

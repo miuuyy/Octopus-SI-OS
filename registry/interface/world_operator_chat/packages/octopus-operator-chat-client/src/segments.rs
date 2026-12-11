@@ -84,17 +84,28 @@ pub fn verify_publication_home(home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn canonical_directory_matches(path: &Path) -> std::io::Result<bool> {
+pub fn canonical_directory(path: &Path) -> std::io::Result<PathBuf> {
     #[cfg(unix)]
     {
-        Ok(std::fs::canonicalize(path)?.as_os_str() == path.as_os_str())
+        std::fs::canonicalize(path)
     }
     #[cfg(windows)]
     {
         use octopus_file_storage::windows;
         let dir = windows::open_directory(path)?;
-        let canonical = std::fs::canonicalize(path)?;
-        Ok(windows::normalize(&canonical)? == windows::normalize(path)?
-            && windows::identity(&dir)? == windows::identity(&windows::open_directory(&canonical)?)?)
+        let canonical = windows::normalize(&std::fs::canonicalize(path)?)?;
+        if windows::identity(&dir)? != windows::identity(&windows::open_directory(&canonical)?)? {
+            return Err(std::io::Error::other("directory changed while resolving its owner"));
+        }
+        Ok(canonical)
     }
+}
+
+pub fn canonical_directory_matches(path: &Path) -> std::io::Result<bool> {
+    let canonical = canonical_directory(path)?;
+    #[cfg(windows)]
+    let normalized = octopus_file_storage::windows::normalize(path)?;
+    #[cfg(windows)]
+    let path = normalized.as_path();
+    Ok(canonical.as_os_str() == path.as_os_str())
 }

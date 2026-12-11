@@ -54,13 +54,20 @@ jobs:
           $env:Path.Split(';') | Where-Object { $_ -and $_ -notin $originalPath -and (Test-Path -LiteralPath $_) } | Select-Object -Unique >> $env:GITHUB_PATH
       - name: Install locked desktop dependencies
         run: npm --prefix app ci --ignore-scripts
+      - name: Build and verify private storage and named pipes
+        run: |
+          node app/native/build.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs
       - name: Compile desktop, providers, runtime and installer
+        id: package
+        if: ${{ !cancelled() }}
         run: npm --prefix app run package:windows
-      - name: Verify private storage and named pipes
-        run: node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs
       - name: Install, boot a temporary Home and uninstall
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: node app/scripts/test-windows-installation.cjs
       - name: Check NTFS publication, recovery, process and terminal contracts
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail

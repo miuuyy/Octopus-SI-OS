@@ -486,7 +486,7 @@ fn artifact_path(root: &Path, id: &str) -> Result<PathBuf, String> {
 
 fn canonical_registry_root(root: &Path) -> Result<PathBuf, String> {
     crate::require_absolute("catalogue registry root", root)?;
-    std::fs::canonicalize(root)
+    crate::canonical_directory(root)
         .map_err(|error| format!("catalogue registry root '{}': {error}", root.display()))
 }
 

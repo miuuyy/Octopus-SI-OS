@@ -559,7 +559,7 @@ mod operation_routes;
 pub(crate) use operation_routes::*;
 mod segments;
 pub(crate) use segments::{check_registry_path, require_absolute, safe_policy_axis_value, safe_segment};
-pub use segments::canonical_directory_matches;
+pub use segments::{canonical_directory, canonical_directory_matches};
 #[cfg(windows)]
 pub use segments::verify_publication_home;
 

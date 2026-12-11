@@ -2616,6 +2616,24 @@ mod tests {
         assert_eq!(file_read["ok"], true);
         assert_eq!(file_read["body"]["content"], "PRIVATE-WORKSPACE");
 
+        #[cfg(unix)]
+        let (one_shot_argv, persistent_argv, input) = (
+            json!(["/bin/sh", "-lc", "printf OCTOPUS-ONESHOT"]),
+            json!(["/bin/sh"]),
+            "printf 'OCTOPUS-PROCESS\\n'\n",
+        );
+        #[cfg(windows)]
+        let (one_shot_argv, persistent_argv, input) = (
+            json!("[Console]::Write('OCTOPUS-ONESHOT')"),
+            json!([
+                PathBuf::from(std::env::var_os("SYSTEMROOT").unwrap())
+                    .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+                "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                "while ($null -ne ($line = [Console]::ReadLine())) { [Console]::WriteLine($line) }"
+            ]),
+            "OCTOPUS-PROCESS\r\n",
+        );
+
         let one_shot = invoke(
             &room,
             &recorder,
@@ -2623,8 +2641,8 @@ mod tests {
             3,
             "exec.run",
             json!({
-                "command": ["/bin/sh", "-lc", "printf OCTOPUS-ONESHOT"],
-                "timeout_ms": 5000
+                "command": one_shot_argv,
+                "timeout_ms": 15000
             }),
             &formation,
             &kind,
@@ -2641,7 +2659,7 @@ mod tests {
             root.path(),
             4,
             "process.start",
-            json!({ "argv": ["/bin/sh"], "tty": false }),
+            json!({ "argv": persistent_argv, "tty": false }),
             &formation,
             &kind,
         )
@@ -2658,7 +2676,7 @@ mod tests {
             root.path(),
             5,
             "process.write",
-            json!({ "text": "printf 'OCTOPUS-PROCESS\\n'\n" }),
+            json!({ "text": input }),
             &formation,
             &kind,
         )
@@ -2671,7 +2689,7 @@ mod tests {
             root.path(),
             6,
             "process.read",
-            json!({ "wait_ms": 2000 }),
+            json!({ "wait_ms": 15000 }),
             &formation,
             &kind,
         )
