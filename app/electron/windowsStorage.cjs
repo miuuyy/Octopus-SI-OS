@@ -91,6 +91,22 @@ async function openPlainFile(file, flags = fs.constants.O_RDONLY) {
   }
 }
 
+async function openOwnedFile(file) {
+  const handle = await openPlainFile(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+  try {
+    if (process.platform === "win32") {
+      nativeWindowsStorage().assertPrivate(file);
+      await verifyOpenedFile(file, handle);
+    } else if ((await handle.stat()).uid !== process.getuid()) {
+      throw new Error("The staged file must belong to the current user.");
+    }
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
 async function verifyOpenedFile(file, handle) {
   const [named, opened] = await Promise.all([fs.promises.lstat(file, { bigint: true }), handle.stat({ bigint: true })]);
   if (!named.isFile() || named.isSymbolicLink() || named.dev !== opened.dev || named.ino !== opened.ino) {
@@ -122,5 +138,5 @@ async function moveDirectory(source, destination) {
 
 module.exports = {
   nativeWindowsStorage, windowsSegment, absoluteHostPath, fileIdentityValue, isIdentityValue, privateEntry,
-  privateDirectorySync, prepareAccountDirectory, preparePublicationLock, createPrivateDirectory, openPlainFile, verifyOpenedFile, syncDirectory, moveFile, moveDirectory,
+  privateDirectorySync, prepareAccountDirectory, preparePublicationLock, createPrivateDirectory, openPlainFile, openOwnedFile, verifyOpenedFile, syncDirectory, moveFile, moveDirectory,
 };

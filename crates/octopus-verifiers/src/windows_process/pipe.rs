@@ -79,7 +79,7 @@ pub fn open(path: &Path, mode: LocalPipeMode) -> io::Result<OwnedHandle> {
     Ok(handle)
 }
 
-fn verify_owner(handle: &OwnedHandle, private: &PrivateSecurity) -> io::Result<()> {
+pub(super) fn verify_owner(handle: &OwnedHandle, private: &PrivateSecurity) -> io::Result<()> {
     let mut owner = null_mut();
     let mut descriptor = null_mut();
     let error = unsafe {
@@ -104,7 +104,7 @@ fn verify_owner(handle: &OwnedHandle, private: &PrivateSecurity) -> io::Result<(
     if !own {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "local pipe belongs to another user",
+            "local kernel object belongs to another user",
         ));
     }
     Ok(())

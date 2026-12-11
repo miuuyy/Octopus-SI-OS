@@ -43,6 +43,27 @@ function windowsAuthority(value, workspace) {
   }
 }
 
+function windowsPythonLife(process) {
+  const authority = process.authority;
+  if (!authority.executable_commands?.includes("python.exe")) throw new Error("Python life requires declared interpreter authority");
+  const libraries = (authority.read_executable_relative_paths ??= []);
+  if (!libraries.some(item => item.executable === "python.exe" && item.relative_path === ".")) {
+    libraries.push({ executable: "python.exe", relative_path: "." });
+  }
+  process.args = ["-IB", ...(process.args ?? [])];
+  if (!authority.read_root_slots?.includes("timezone_database_root")) return;
+  const owner = "registry/interface/world_cron/";
+  if (!process.required_files?.includes(owner + "cron_life.py") || process.doctor) {
+    throw new Error("Unknown Python clock contract in Windows distribution");
+  }
+  authority.read_root_slots = authority.read_root_slots.filter(name => name !== "timezone_database_root");
+  process.required_files.push(owner + "windows_clock.py");
+  process.doctor = {
+    args: ["-IB", "-c", "import os,runpy;runpy.run_path(os.path.join(os.path.dirname(os.environ['OCTOPUS_INTERFACE_DIR']),'world_cron','windows_clock.py'),run_name='__main__')"],
+    timeout_ms: 10000,
+  };
+}
+
 function windowsDescriptor(descriptor, { kind, owner, filename }) {
   const workspace = owner === "system_workspace_env" || kind === "tool" && owner.startsWith("workspace.");
   function map(node, key) {
@@ -52,6 +73,7 @@ function windowsDescriptor(descriptor, { kind, owner, filename }) {
       if (node.authority) {
         windowsAuthority(node.authority, workspace);
         if (node.bin) {
+          if (node.bin === "python.exe" && filename === "life.json") windowsPythonLife(node);
           const env = node.inherit_env ?? [];
           node.inherit_env = unique([...env, ...(env.includes("PATH") || env.includes("HOME") ? windowsEnvironment : ["SYSTEMROOT"])]);
         }
@@ -64,6 +86,13 @@ function windowsDescriptor(descriptor, { kind, owner, filename }) {
     return node;
   }
   map(descriptor);
+  const slots = descriptor.interface_driver_config?.host_slots;
+  if (slots?.timezone_database_root) {
+    if (descriptor.interface_driver_ref !== "cron_life" || slots.timezone_database_root.path !== "/usr/share/zoneinfo") {
+      throw new Error(`Unknown timezone source for ${owner}`);
+    }
+    delete slots.timezone_database_root;
+  }
   const cfg = descriptor.handler_config;
   if (cfg?.default_shell && cfg.allowed_shells?.some(name => shellCommands.has(name))) {
     cfg.default_shell = "powershell.exe";

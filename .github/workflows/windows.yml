@@ -1,5 +1,6 @@
 name: Windows
 on:
+  workflow_call: {}
   workflow_dispatch: {}
   push:
     branches: [main]
@@ -9,19 +10,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-${{ github.ref }}
+  group: windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  desktop:
-    name: Windows x64 desktop and CLI
+  client:
+    name: Windows native storage, pipes and renderer
     runs-on: windows-2025
-    timeout-minutes: 110
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_RELEASE_DEBUG: "0"
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
-      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+    timeout-minutes: 15
     steps:
       - run: |
           git config --global core.longpaths true
@@ -34,9 +29,83 @@ jobs:
           node-version: 24.22.3
           cache: npm
           cache-dependency-path: app/package-lock.json
+      - name: Install locked desktop dependencies
+        run: npm --prefix app ci --ignore-scripts
+      - name: Build the native filesystem module
+        run: node app/native/build.cjs
+      - name: Check private storage, named pipes and desktop interactions
+        run: node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs
+  contracts:
+    name: Windows storage and process contracts
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: mozilla-actions/sccache-action@v0.0.11
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+      - name: Check NTFS publication, recovery, process and terminal contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OCTOPUS_WINDOWS_PROCESS_AUTHORITY=$(cygpath -w "$PWD/target/debug/octopus-windows-process-authority.exe")
+          result=0
+          check() {
+            cargo test --locked "$@" || result=1
+          }
+          check -p octopus-file-storage --lib windows_publication_retains_evidence_through_reclamation
+          check -p octopus-ledger-store --lib durable_log_replays_bit_identical
+          check -p octopus-app --bin octopus control_socket_path_is_the_right_to_stop_and_restart_the_instance
+          check -p octopus-process-session-tool-runtime --test windows_authority
+          check -p octopus-process-session-tool-runtime --lib windows_delegation_
+          check -p octopus-verifiers --test windows_delegation
+          check -p octopus-workspace-substrate -p octopus-system-workspace-env -p octopus-system-room-env --lib -- windows_room_
+          check -p octopus-util-pty --test windows_job
+          check -p octopus-system-exec-env --lib private_process_room_supports_files_one_shot_exec_and_persistent_process
+          exit "$result"
+  desktop:
+    name: Windows x64 desktop and CLI
+    runs-on: windows-2025
+    timeout-minutes: 110
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ startsWith(github.ref, 'refs/tags/') && '3' || '1' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Match the release tag to the desktop version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          $version = (Get-Content -Raw app/package.json | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "The release tag must be v$version" }
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - uses: Swatinem/rust-cache@v2
         with:
           cache-targets: false
@@ -54,33 +123,27 @@ jobs:
           $env:Path.Split(';') | Where-Object { $_ -and $_ -notin $originalPath -and (Test-Path -LiteralPath $_) } | Select-Object -Unique >> $env:GITHUB_PATH
       - name: Install locked desktop dependencies
         run: npm --prefix app ci --ignore-scripts
-      - name: Build and verify private storage and named pipes
-        run: |
-          node app/native/build.cjs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs
       - name: Compile desktop, providers, runtime and installer
         id: package
-        if: ${{ !cancelled() }}
         run: npm --prefix app run package:windows
       - name: Install, boot a temporary Home and uninstall
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: node app/scripts/test-windows-installation.cjs
-      - name: Check NTFS publication, recovery, process and terminal contracts
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+      - name: Record the verified installer for release assembly
         shell: bash
+        working-directory: app/build
         run: |
           set -euo pipefail
-          cargo test --release --locked -p octopus-file-storage --lib windows_publication_retains_evidence_through_reclamation
-          cargo test --release --locked -p octopus-ledger-store --lib durable_log_replays_bit_identical
-          cargo test --release --locked -p octopus-app --bin octopus control_socket_path_is_the_right_to_stop_and_restart_the_instance
-          cargo test --release --locked -p octopus-workspace-substrate -p octopus-system-workspace-env -p octopus-system-room-env --lib -- windows_room_
-          cargo test --release --locked -p octopus-verifiers --test windows_authority
-          cargo test --release --locked -p octopus-util-pty --test windows_job
+          installer="Octopus-$(node -p "require('../package.json').version")-windows-x64-setup.exe"
+          test -s "$installer"
+          mkdir release-windows
+          mv "$installer" release-windows/
+          cd release-windows
+          sha256sum "$installer" > checksums.txt
       - uses: actions/upload-artifact@v7
         with:
           name: Octopus-windows-x64
-          path: app/build/Octopus-*-windows-x64-setup.exe
+          path: app/build/release-windows/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0

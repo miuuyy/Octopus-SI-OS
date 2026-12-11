@@ -25,6 +25,8 @@ mod process_authority;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
+pub use windows::verify_windows_delegate;
+#[cfg(windows)]
 use windows::{PrimaryFileIdentity, ToolProcessOwnerLease, try_acquire_tool_process_owner_lease,
     ensure_private_directory, open_private_read_source, materialize_private_read_source,
     quiesce_tool_process_owner_generation};
@@ -346,25 +348,6 @@ enum ToolProcessBrokerInvocation {
     InterruptedEffectUnknown,
 }
 
-fn is_reserved_tool_process_host_env(name: &str) -> bool {
-    matches!(
-        name,
-        "OCTOPUS_INTERFACE_ID"
-            | "OCTOPUS_INTERFACE_DIR"
-            | RESOLVED_INTERFACE_DESCRIPTOR_ENV
-            | INTERFACE_HOST_IO_LIMITS_ENV
-            | "OCTOPUS_VAR_DIR"
-            | TOOL_PROCESS_DURABLE_VAR_DIR_ENV
-            | "OCTOPUS_INTERFACE_VAR_DIR"
-            | "OCTOPUS_PRIVATE_READS_JSON"
-            | "OCTOPUS_ROOT_SLOTS_JSON"
-            | "OCTOPUS_MOVEMENTS_JSONL"
-            | "OCTOPUS_BLOBS_DIR"
-            | "OCTOPUS_LEDGER_INDEX_SQLITE"
-            | "TMPDIR"
-    )
-}
-
 #[derive(Clone, Debug)]
 pub struct ToolProcessEnvironment {
     pub interface: InterfaceId,
@@ -379,6 +362,8 @@ pub struct ToolProcessEnvironment {
 
 impl ToolProcessEnvironment {
     pub fn from_env() -> Result<Self, String> {
+        #[cfg(windows)]
+        octopus_verifiers::windows_process::bind_private_acl_peers().map_err(|e| e.to_string())?;
         let interface = std::env::var("OCTOPUS_INTERFACE_ID").map_err(|_| {
             "OCTOPUS_INTERFACE_ID is required by the tool-process contract".to_string()
         })?;
@@ -2296,128 +2281,27 @@ fn attest_tool_process_source_interface(
     Ok(())
 }
 
-impl ToolProcessClient {
-    fn spawn(
+struct PreparedToolLaunch {
+    prepared: process_authority::PreparedProcess,
+    environment: BTreeMap<OsString, OsString>,
+    cwd: PathBuf,
+    host_io_limits: InterfaceHostIoLimits,
+}
+
+impl PreparedToolLaunch {
+    fn resolve(
         ctx: &InterfaceLiftContext,
         declaration: &ToolProcessDeclaration,
         arguments: Option<&serde_json::Value>,
-        formation: Option<&WorkerEnvironmentFormation>,
         worker_environment_kind: Option<&WorkerEnvKindSpec>,
-        private_read_max_bytes_ceiling: u64,
-        expected_effective_declaration_hash: &str,
-        expected_private_read_snapshot_hash: &str,
-        expected_effective_environment_hash: &str,
-        expected_invocation_authority_hash: &str,
-        expected_execution_inputs_hash: &str,
+        environment: BTreeMap<String, OsString>,
+        execution: execution_inputs::ExecutionInputs,
+        generation_dir: &Path,
+        materialized: MaterializedPrivateGeneration,
+        durable_var: Option<&Path>,
     ) -> Result<Self, ToolProcessInvokeError> {
-        if formation.is_some() != worker_environment_kind.is_some() {
-            return Err(ToolProcessInvokeError::Unavailable(
-                "tool process spawn carries an incomplete worker-environment formation".to_string(),
-            ));
-        }
-        let effective_declaration_hash =
-            canonical_hash(declaration).map_err(ToolProcessInvokeError::Unavailable)?;
-        if effective_declaration_hash != expected_effective_declaration_hash {
-            return Err(ToolProcessInvokeError::Unavailable(
-                "tool process declaration changed during spawn".to_string(),
-            ));
-        }
-        let environment = effective_tool_process_environment(ctx, declaration)
-            .map_err(ToolProcessInvokeError::Unavailable)?;
-        let execution = execution_inputs::ExecutionInputCache::default()
-            .resolve(ctx, declaration, worker_environment_kind, &environment)
-            .map_err(ToolProcessInvokeError::Unavailable)?;
-        if execution.hash != expected_execution_inputs_hash {
-            return Err(ToolProcessInvokeError::Unavailable(
-                "tool executable or support files changed during spawn".into(),
-            ));
-        }
-        let executable_base = execution.base.clone();
-        let effective_environment_hash = tool_process_environment_hash(&environment);
-        if effective_environment_hash != expected_effective_environment_hash {
-            return Err(ToolProcessInvokeError::Unavailable(
-                "tool process inherited environment changed during spawn".to_string(),
-            ));
-        }
-        let invocation_authority_hash = match arguments {
-            Some(arguments) => {
-                invocation_authority_hash(&declaration.authority, &ctx.root_slots, arguments)
-            }
-            None if declaration.authority.has_argument_paths() => {
-                return Err(ToolProcessInvokeError::Unavailable(
-                    "tool process declares invocation authority without invocation arguments"
-                        .to_string(),
-                ));
-            }
-            None => Ok(empty_invocation_authority_hash()),
-        }
-        .map_err(|error| match error {
-            ProcessInvocationAuthorityError::Unavailable(error) => {
-                ToolProcessInvokeError::Unavailable(error)
-            }
-            ProcessInvocationAuthorityError::Refused(error) => {
-                ToolProcessInvokeError::Capability(error)
-            }
-        })?;
-        if invocation_authority_hash != expected_invocation_authority_hash {
-            return Err(ToolProcessInvokeError::Unavailable(
-                "tool process invocation authority changed during spawn".to_string(),
-            ));
-        }
-        let process_key = tool_process_generation_key(
-            expected_effective_declaration_hash,
-            formation,
-            expected_private_read_snapshot_hash,
-            expected_effective_environment_hash,
-            expected_invocation_authority_hash,
-            expected_execution_inputs_hash,
-        )
-        .map_err(ToolProcessInvokeError::Unavailable)?;
-        let process_root =
-            tool_process_generation_root(ctx).map_err(ToolProcessInvokeError::Unavailable)?;
-        let stderr_root = materialize_owner_private_descendant(
-            &tool_process_host_private_root(ctx).map_err(ToolProcessInvokeError::Unavailable)?,
-            &["stderr".to_string()],
-        )
-        .map_err(ToolProcessInvokeError::Unavailable)?;
-        let stderr_path = stderr_root.join(format!("{process_key}.log"));
-        match std::fs::remove_file(&stderr_path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(ToolProcessInvokeError::Unavailable(format!(
-                    "tool process private stderr '{}' cannot be reset: {error}",
-                    stderr_path.display()
-                )));
-            }
-        }
-        let private_read_max_bytes = private_read_max_bytes(
-            &declaration.private_read_subpaths,
-            private_read_max_bytes_ceiling,
-        )
-        .map_err(ToolProcessInvokeError::Unavailable)?;
-        let materialized = materialize_private_read_generation(
-            &ctx.interface_var_dir(),
-            &process_root,
-            &process_key,
-            &declaration.private_read_subpaths,
-            private_read_max_bytes,
-            expected_private_read_snapshot_hash,
-        )
-        .map_err(ToolProcessInvokeError::Unavailable)?;
+        let executable_base = execution.base;
         let process_var = materialized.state_dir;
-        let generation_dir = process_var
-            .parent()
-            .ok_or_else(|| {
-                ToolProcessInvokeError::Unavailable(
-                    "tool process state directory has no generation parent".to_string(),
-                )
-            })?
-            .to_path_buf();
-        let owner_lease = prepare_tool_process_owner_lease(&generation_dir)
-            .map_err(ToolProcessInvokeError::Unavailable)?;
-        let durable_var = materialize_tool_process_durable_dir(ctx, formation)
-            .map_err(ToolProcessInvokeError::Unavailable)?;
         let private_read_exact = materialized.exact_paths;
         let private_reads_json =
             serde_json::to_string(&materialized.private_reads).map_err(|error| {
@@ -2431,8 +2315,8 @@ impl ToolProcessClient {
         let interface_local_ipc_root = tool_process_interface_local_ipc_root(ctx)
             .map_err(ToolProcessInvokeError::Unavailable)?;
         let mut private_read_write = vec![process_var.clone()];
-        if let Some(path) = &durable_var {
-            private_read_write.push(path.clone());
+        if let Some(path) = durable_var {
+            private_read_write.push(path.to_path_buf());
         }
         if let Some(path) = &interface_local_ipc_root {
             private_read_write.push(path.clone());
@@ -2534,7 +2418,7 @@ impl ToolProcessClient {
                 &execution.arguments,
                 &executable_base,
                 environment.get("PATH").map(std::ffi::OsString::as_os_str),
-                &generation_dir,
+                generation_dir,
             )
             .map_err(ToolProcessInvokeError::Unavailable)?;
         if prepared.executable != execution.executable
@@ -2542,12 +2426,169 @@ impl ToolProcessClient {
                 .resolve(ctx, declaration, worker_environment_kind, &environment)
                 .map_err(ToolProcessInvokeError::Unavailable)?
                 .hash
-                != expected_execution_inputs_hash
+                != execution.hash
         {
             return Err(ToolProcessInvokeError::Unavailable(
                 "tool execution inputs changed after process authority formation".into(),
             ));
         }
+        let mut environment: BTreeMap<OsString, OsString> = environment
+            .into_iter()
+            .map(|(name, value)| (name.into(), value))
+            .collect();
+        environment.extend([
+            ("OCTOPUS_INTERFACE_ID".into(), ctx.interface.as_str().into()),
+            ("OCTOPUS_INTERFACE_DIR".into(), ctx.interface_registry_dir().into_os_string()),
+            (RESOLVED_INTERFACE_DESCRIPTOR_ENV.into(), interface_descriptor_json.into()),
+            (INTERFACE_HOST_IO_LIMITS_ENV.into(), host_io_limits_json.into()),
+            ("OCTOPUS_VAR_DIR".into(), process_var.clone().into_os_string()),
+            ("OCTOPUS_PRIVATE_READS_JSON".into(), private_reads_json.into()),
+            ("OCTOPUS_ROOT_SLOTS_JSON".into(), root_slots_json.into()),
+            ("TMPDIR".into(), process_var.into_os_string()),
+        ]);
+        if let Some(path) = durable_var {
+            environment.insert(TOOL_PROCESS_DURABLE_VAR_DIR_ENV.into(), path.into());
+        }
+        Ok(Self { prepared, environment, cwd: executable_base, host_io_limits })
+    }
+}
+
+impl ToolProcessClient {
+    fn spawn(
+        ctx: &InterfaceLiftContext,
+        declaration: &ToolProcessDeclaration,
+        arguments: Option<&serde_json::Value>,
+        formation: Option<&WorkerEnvironmentFormation>,
+        worker_environment_kind: Option<&WorkerEnvKindSpec>,
+        private_read_max_bytes_ceiling: u64,
+        expected_effective_declaration_hash: &str,
+        expected_private_read_snapshot_hash: &str,
+        expected_effective_environment_hash: &str,
+        expected_invocation_authority_hash: &str,
+        expected_execution_inputs_hash: &str,
+        #[cfg(windows)] source: windows::Source<'_>,
+    ) -> Result<Self, ToolProcessInvokeError> {
+        if formation.is_some() != worker_environment_kind.is_some() {
+            return Err(ToolProcessInvokeError::Unavailable(
+                "tool process spawn carries an incomplete worker-environment formation".to_string(),
+            ));
+        }
+        let effective_declaration_hash =
+            canonical_hash(declaration).map_err(ToolProcessInvokeError::Unavailable)?;
+        if effective_declaration_hash != expected_effective_declaration_hash {
+            return Err(ToolProcessInvokeError::Unavailable(
+                "tool process declaration changed during spawn".to_string(),
+            ));
+        }
+        let environment = effective_tool_process_environment(ctx, declaration)
+            .map_err(ToolProcessInvokeError::Unavailable)?;
+        let execution = execution_inputs::ExecutionInputCache::default()
+            .resolve(ctx, declaration, worker_environment_kind, &environment)
+            .map_err(ToolProcessInvokeError::Unavailable)?;
+        if execution.hash != expected_execution_inputs_hash {
+            return Err(ToolProcessInvokeError::Unavailable(
+                "tool executable or support files changed during spawn".into(),
+            ));
+        }
+        let effective_environment_hash = tool_process_environment_hash(&environment);
+        if effective_environment_hash != expected_effective_environment_hash {
+            return Err(ToolProcessInvokeError::Unavailable(
+                "tool process inherited environment changed during spawn".to_string(),
+            ));
+        }
+        let invocation_authority_hash = match arguments {
+            Some(arguments) => {
+                scoped_invocation_authority_hash(
+                    &declaration.authority, &ctx.root_slots, arguments,
+                    #[cfg(windows)]
+                    source.movement_seq(),
+                )
+            }
+            None if declaration.authority.has_argument_paths() => {
+                return Err(ToolProcessInvokeError::Unavailable(
+                    "tool process declares invocation authority without invocation arguments"
+                        .to_string(),
+                ));
+            }
+            None => Ok(empty_invocation_authority_hash()),
+        }
+        .map_err(|error| match error {
+            ProcessInvocationAuthorityError::Unavailable(error) => {
+                ToolProcessInvokeError::Unavailable(error)
+            }
+            ProcessInvocationAuthorityError::Refused(error) => {
+                ToolProcessInvokeError::Capability(error)
+            }
+        })?;
+        if invocation_authority_hash != expected_invocation_authority_hash {
+            return Err(ToolProcessInvokeError::Unavailable(
+                "tool process invocation authority changed during spawn".to_string(),
+            ));
+        }
+        let process_key = tool_process_generation_key(
+            expected_effective_declaration_hash,
+            formation,
+            expected_private_read_snapshot_hash,
+            expected_effective_environment_hash,
+            expected_invocation_authority_hash,
+            expected_execution_inputs_hash,
+        )
+        .map_err(ToolProcessInvokeError::Unavailable)?;
+        let process_root =
+            tool_process_generation_root(ctx).map_err(ToolProcessInvokeError::Unavailable)?;
+        let stderr_root = materialize_owner_private_descendant(
+            &tool_process_host_private_root(ctx).map_err(ToolProcessInvokeError::Unavailable)?,
+            &["stderr".to_string()],
+        )
+        .map_err(ToolProcessInvokeError::Unavailable)?;
+        let stderr_path = stderr_root.join(format!("{process_key}.log"));
+        match std::fs::remove_file(&stderr_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(ToolProcessInvokeError::Unavailable(format!(
+                    "tool process private stderr '{}' cannot be reset: {error}",
+                    stderr_path.display()
+                )));
+            }
+        }
+        let private_read_max_bytes = private_read_max_bytes(
+            &declaration.private_read_subpaths,
+            private_read_max_bytes_ceiling,
+        )
+        .map_err(ToolProcessInvokeError::Unavailable)?;
+        let materialized = materialize_private_read_generation(
+            &ctx.interface_var_dir(),
+            &process_root,
+            &process_key,
+            &declaration.private_read_subpaths,
+            private_read_max_bytes,
+            expected_private_read_snapshot_hash,
+        )
+        .map_err(ToolProcessInvokeError::Unavailable)?;
+        let process_var = materialized.state_dir.clone();
+        let generation_dir = process_var
+            .parent()
+            .ok_or_else(|| {
+                ToolProcessInvokeError::Unavailable(
+                    "tool process state directory has no generation parent".to_string(),
+                )
+            })?
+            .to_path_buf();
+        let owner_lease = prepare_tool_process_owner_lease(&generation_dir)
+            .map_err(ToolProcessInvokeError::Unavailable)?;
+        let durable_var = materialize_tool_process_durable_dir(ctx, formation)
+            .map_err(ToolProcessInvokeError::Unavailable)?;
+        let PreparedToolLaunch { prepared, environment, cwd, host_io_limits } =
+            PreparedToolLaunch::resolve(
+                ctx, declaration, arguments, worker_environment_kind, environment, execution,
+                &generation_dir, materialized, durable_var.as_deref(),
+            )?;
+        #[cfg(windows)]
+        let (prepared, delegation) = windows::prepare_delegation(
+            prepared, source, process_key, arguments, durable_var.as_deref(),
+            host_io_limits.max_payload_bytes,
+        )?;
         let executable = prepared.executable.clone();
         let sandbox_profile = prepared.sandbox_profile.clone();
         let mut command = tokio::process::Command::from(prepared.command());
@@ -2560,26 +2601,17 @@ impl ToolProcessClient {
             command.creation_flags(0x08000004);
             windows::ToolJob::new(owner_lease, prepared.allows_process_signals() && prepared.allows_sandbox_delegation())?
         };
+        command.env_clear();
+        #[cfg(unix)]
+        command.envs(prepared.environment).envs(environment);
+        #[cfg(windows)]
+        command.envs(environment).envs(prepared.environment);
         command
-            .env_clear()
-            .envs(prepared.environment)
-            .envs(environment)
-            .current_dir(&executable_base)
-            .env("OCTOPUS_INTERFACE_ID", ctx.interface.as_str())
-            .env("OCTOPUS_INTERFACE_DIR", ctx.interface_registry_dir())
-            .env(RESOLVED_INTERFACE_DESCRIPTOR_ENV, interface_descriptor_json)
-            .env(INTERFACE_HOST_IO_LIMITS_ENV, host_io_limits_json)
-            .env("OCTOPUS_VAR_DIR", &process_var)
-            .env("OCTOPUS_PRIVATE_READS_JSON", private_reads_json)
-            .env("OCTOPUS_ROOT_SLOTS_JSON", root_slots_json)
-            .env("TMPDIR", &process_var)
+            .current_dir(&cwd)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
-        if let Some(path) = &durable_var {
-            command.env(TOOL_PROCESS_DURABLE_VAR_DIR_ENV, path);
-        }
         let mut child = command.spawn().map_err(|error| {
             ToolProcessInvokeError::Unavailable(format!(
                 "tool process '{}' failed to spawn: {error}",
@@ -2607,7 +2639,7 @@ impl ToolProcessClient {
         #[cfg(unix)]
         drop(owner_lease);
         #[cfg(windows)]
-        owner.start(&child)?;
+        owner.start(&child, delegation)?;
         let stderr = child.stderr.take().ok_or_else(|| {
             ToolProcessInvokeError::Unavailable("tool process stderr unavailable".to_string())
         })?;
@@ -3558,7 +3590,7 @@ impl ToolProcessBrokerHost {
         let initial_process_key = {
             let mut routing = self.routing.lock().await;
             match routing.resolve_process_key(ctx, &tool, &arguments, &envelope, &self.owner) {
-                Ok(key) => key,
+                Ok((key, _)) => key,
                 Err(result) => return ToolProcessBrokerInvocation::Outcome(result),
             }
         };
@@ -3577,7 +3609,7 @@ impl ToolProcessBrokerHost {
             let current = {
                 let mut routing = self.routing.lock().await;
                 match routing.resolve_process_key(ctx, &tool, &arguments, &envelope, &self.owner) {
-                    Ok(key) => key,
+                    Ok((key, _)) => key,
                     Err(result) => return ToolProcessBrokerInvocation::Outcome(result),
                 }
             };
@@ -3761,6 +3793,8 @@ impl ToolProcessBrokerHost {
                 ctx,
                 &contract,
                 self.owner.private_read_max_bytes,
+                #[cfg(windows)]
+                source_movement_seq,
             )?);
             WorkerEnvironmentReleaseMode::ColdRecovery
         } else {
@@ -4024,11 +4058,11 @@ fn validate_worker_environment_release_runtime(
     Ok(())
 }
 
-fn spawn_worker_environment_release_process(
+fn worker_environment_release_key(
     ctx: &InterfaceLiftContext,
     contract: &WorkerEnvironmentReleaseContract,
     private_read_max_bytes_ceiling: u64,
-) -> Result<ToolProcessClient, String> {
+) -> Result<(InterfaceLiftContext, ToolProcessKey), String> {
     let mut release_ctx = ctx.clone();
     for (slot, path) in &contract.formation.door_root_bindings {
         release_ctx.root_slots.insert(slot.clone(), path.clone());
@@ -4058,18 +4092,39 @@ fn spawn_worker_environment_release_process(
             &environment,
         )?
         .hash;
+    Ok((release_ctx, ToolProcessKey {
+        declaration: contract.process.clone(),
+        effective_declaration_hash: declaration_hash,
+        formation_id: Some(contract.formation.worker_environment_id.clone()),
+        formation_scope: Some(contract.formation.scope_key()),
+        private_read_snapshot_hash: private_read_hash,
+        effective_environment_hash: environment_hash,
+        invocation_authority_hash,
+        execution_inputs_hash,
+    }))
+}
+
+fn spawn_worker_environment_release_process(
+    ctx: &InterfaceLiftContext,
+    contract: &WorkerEnvironmentReleaseContract,
+    private_read_max_bytes_ceiling: u64,
+    #[cfg(windows)] source_movement_seq: u64,
+) -> Result<ToolProcessClient, String> {
+    let (release_ctx, key) = worker_environment_release_key(ctx, contract, private_read_max_bytes_ceiling)?;
     ToolProcessClient::spawn(
         &release_ctx,
-        &contract.process,
+        &key.declaration,
         None,
         Some(&contract.formation),
         Some(&contract.kind),
         private_read_max_bytes_ceiling,
-        &declaration_hash,
-        &private_read_hash,
-        &environment_hash,
-        &invocation_authority_hash,
-        &execution_inputs_hash,
+        &key.effective_declaration_hash,
+        &key.private_read_snapshot_hash,
+        &key.effective_environment_hash,
+        &key.invocation_authority_hash,
+        &key.execution_inputs_hash,
+        #[cfg(windows)]
+        windows::Source::Release(source_movement_seq),
     )
     .map_err(tool_process_error_message)
 }
@@ -4082,7 +4137,7 @@ impl ToolProcessBrokerState {
         arguments: &serde_json::Value,
         envelope: &ToolProcessEnvelope,
         owner: &ToolDoorOwner,
-    ) -> Result<ToolProcessKey, ToolProcessBrokerResult> {
+    ) -> Result<(ToolProcessKey, FormedToolWorkerEnvironment), ToolProcessBrokerResult> {
         require_tool_in_invocation_grant(envelope, tool)
             .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
         let tool_root = ctx
@@ -4148,7 +4203,11 @@ impl ToolProcessBrokerState {
             .map_err(|error| ToolProcessBrokerResult::Unavailable { error })?;
         let effective_environment_hash = tool_process_environment_hash(&effective_environment);
         let invocation_authority_hash = if effective_declaration.authority.has_argument_paths() {
-            invocation_authority_hash(&effective_declaration.authority, &ctx.root_slots, arguments)
+            scoped_invocation_authority_hash(
+                &effective_declaration.authority, &ctx.root_slots, arguments,
+                #[cfg(windows)]
+                envelope.source_movement_seq,
+            )
                 .map_err(|error| match error {
                     ProcessInvocationAuthorityError::Unavailable(error) => {
                         ToolProcessBrokerResult::Unavailable { error }
@@ -4181,7 +4240,7 @@ impl ToolProcessBrokerState {
             )
             .map_err(|error| ToolProcessBrokerResult::Unavailable { error })?
             .hash;
-        Ok(ToolProcessKey {
+        let key = ToolProcessKey {
             declaration: effective_declaration,
             effective_declaration_hash,
             formation_id: Some(formation.worker_environment_id.clone()),
@@ -4190,7 +4249,8 @@ impl ToolProcessBrokerState {
             effective_environment_hash,
             invocation_authority_hash,
             execution_inputs_hash,
-        })
+        };
+        Ok((key, formed))
     }
 
     pub(crate) async fn invoke(
@@ -4313,10 +4373,12 @@ impl ToolProcessBrokerState {
         };
         let effective_environment_hash = tool_process_environment_hash(&effective_environment);
         let invocation_authority_hash = if effective_declaration.authority.has_argument_paths() {
-            match invocation_authority_hash(
+            match scoped_invocation_authority_hash(
                 &effective_declaration.authority,
                 &ctx.root_slots,
                 &arguments,
+                #[cfg(windows)]
+                source_movement_seq,
             ) {
                 Ok(hash) => hash,
                 Err(ProcessInvocationAuthorityError::Unavailable(error)) => {
@@ -4406,6 +4468,8 @@ impl ToolProcessBrokerState {
                 &process_key.effective_environment_hash,
                 &process_key.invocation_authority_hash,
                 &process_key.execution_inputs_hash,
+                #[cfg(windows)]
+                windows::Source::Invoke(&descriptor, &envelope),
             ) {
                 Ok(process) => process,
                 Err(ToolProcessInvokeError::Capability(error)) => {
@@ -5464,14 +5528,13 @@ fn interface_declared_env(
             }
         };
         for name in selected {
-            let name = name.trim();
-            if name.is_empty() {
+            if !ProcessAuthoritySpec::is_valid_environment_name(name) {
                 return Err(format!(
-                    "tool process interface env pointer '{}' selects an empty name",
+                    "tool process interface env pointer '{}' selects an invalid name",
                     pointer
                 ));
             }
-            if is_reserved_tool_process_host_env(name) {
+            if octopus_tool_registry::is_reserved_tool_process_env(name) {
                 return Err(format!(
                     "tool process interface env pointer '{}' selects reserved name '{}'",
                     pointer, name
@@ -5494,7 +5557,7 @@ fn effective_tool_process_environment(
     declaration: &ToolProcessDeclaration,
 ) -> Result<BTreeMap<String, std::ffi::OsString>, String> {
     for name in declaration.inherit_env.iter().chain(declaration.env.keys()) {
-        if is_reserved_tool_process_host_env(name) {
+        if octopus_tool_registry::is_reserved_tool_process_env(name) {
             return Err(format!(
                 "tool process declaration selects reserved host env '{}'",
                 name
@@ -5518,6 +5581,15 @@ fn effective_tool_process_environment(
     for (name, value) in &declaration.env {
         environment.insert(name.clone(), std::ffi::OsString::from(value));
     }
+    #[cfg(windows)]
+    {
+        let mut names = BTreeSet::new();
+        for name in environment.keys() {
+            if !names.insert(name.to_uppercase()) {
+                return Err(format!("tool process repeats Windows environment name '{name}'"));
+            }
+        }
+    }
     Ok(environment)
 }
 
@@ -5539,6 +5611,30 @@ fn tool_process_environment_hash(environment: &BTreeMap<String, std::ffi::OsStri
         );
     }
     hasher.finalize().to_hex().to_string()
+}
+
+fn scoped_invocation_authority_hash(
+    authority: &ProcessAuthoritySpec,
+    root_slots: &BTreeMap<String, PathBuf>,
+    arguments: &serde_json::Value,
+    #[cfg(windows)] movement_seq: u64,
+) -> Result<String, ProcessInvocationAuthorityError> {
+    let hash = invocation_authority_hash(authority, root_slots, arguments)?;
+    #[cfg(windows)]
+    let hash = windows_invocation_key(authority, hash, movement_seq);
+    Ok(hash)
+}
+
+#[cfg(any(windows, test))]
+fn windows_invocation_key(authority: &ProcessAuthoritySpec, hash: String, movement_seq: u64) -> String {
+    if !authority.write_argument_paths.is_empty() {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"octopus.windows.publication-invocation.v1\0");
+        hasher.update(&movement_seq.to_le_bytes());
+        hasher.update(hash.as_bytes());
+        return hasher.finalize().to_hex().to_string();
+    }
+    hash
 }
 
 fn invocation_authority_hash(
@@ -9726,7 +9822,12 @@ mod tool_process_private_boundary_tests {
         }
     }
     #[cfg(unix)]
-    use super::{configure_tool_process_owner_lease, signal_tool_process_group};
+    use super::{
+        configure_tool_process_owner_lease, prepare_tool_process_owner_lease,
+        publish_tool_process_owner, quiesce_worker_environment_owner_generations,
+        reconcile_tool_process_generations, remove_tool_process_generation,
+        signal_tool_process_group,
+    };
     use super::{
         BoundedJsonLineReader, TOOL_DOOR_EFFECT_JOURNAL_FILE, ToolDoorEffectJournal,
         ToolDoorJournalState, ToolProcessBrokerShards, ToolProcessBrokerState, ToolProcessClient,
@@ -9735,9 +9836,7 @@ mod tool_process_private_boundary_tests {
         effective_tool_process_environment, empty_invocation_authority_hash,
         invocation_authority_hash, materialize_private_read_generation,
         materialize_tool_process_durable_dir, narrow_process_declaration,
-        prepare_tool_process_owner_lease, private_read_snapshot_hash, publish_tool_process_owner,
-        quiesce_worker_environment_owner_generations, reconcile_tool_process_generations,
-        refuse_released_worker_environment, remove_tool_process_generation,
+        private_read_snapshot_hash, refuse_released_worker_environment,
         tool_door_has_exact_admitted_result,
         tool_process_environment_hash, tool_process_generation_key, tool_process_host_private_root,
         tool_process_interface_local_ipc_root, validate_tool_process_durable_var_dir,
@@ -9764,8 +9863,10 @@ mod tool_process_private_boundary_tests {
     };
     use octopus_worker_env::{
         WorkerEnvKindRegistry, WorkerEnvKindSpec, WorkerEnvironmentFormationRequest,
-        WorkerEnvironmentId, WorkerEnvironmentLifecycle, WorkerEnvironmentRecordStore,
+        WorkerEnvironmentLifecycle, WorkerEnvironmentRecordStore,
     };
+    #[cfg(unix)]
+    use octopus_worker_env::WorkerEnvironmentId;
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
 
@@ -10026,6 +10127,8 @@ mod tool_process_private_boundary_tests {
         let stdout = child.stdout.take().unwrap();
         let (_stderr_failure_tx, stderr_failure) = tokio::sync::oneshot::channel();
         ToolProcessClient {
+            #[cfg(windows)]
+            owner: None,
             child,
             stdin: Some(stdin),
             stdout: BoundedJsonLineReader::new(stdout, 64 * 1024).unwrap(),
@@ -10862,6 +10965,21 @@ mod tool_process_private_boundary_tests {
         .unwrap();
         assert_eq!(first_hash, same_hash);
         assert_ne!(first_hash, second_hash);
+    }
+
+    #[test]
+    fn windows_delegation_keeps_publication_authority_on_the_exact_source() {
+        let mut authority = ProcessAuthoritySpec::default();
+        authority.read_argument_paths.push(ProcessArgumentPathSpec {
+            pointer: "/path".into(),
+            within_root_slots: BTreeSet::from(["room".into()]),
+            include_parent: false,
+        });
+        let key = |a: &ProcessAuthoritySpec, seq| super::windows_invocation_key(a, "same paths".into(), seq);
+        assert_eq!(key(&authority, 20), key(&authority, 21));
+        authority.write_argument_paths = std::mem::take(&mut authority.read_argument_paths);
+        assert_eq!(key(&authority, 20), key(&authority, 20));
+        assert_ne!(key(&authority, 20), key(&authority, 21));
     }
 
     #[test]

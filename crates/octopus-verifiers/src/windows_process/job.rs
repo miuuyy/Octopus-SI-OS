@@ -17,7 +17,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 #[derive(Debug)]
-pub struct ProcessJob(OwnedHandle);
+pub struct ProcessJob(pub(super) OwnedHandle);
 
 pub(super) fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {

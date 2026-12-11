@@ -2098,6 +2098,7 @@ fn parse_spawn_life_config(path: &Path, bytes: &[u8]) -> Result<SpawnLifeConfig,
             .authority
             .read_env_subpaths
             .iter()
+            .chain(&process.authority.optional_read_env_subpaths)
             .chain(&process.authority.write_env_subpaths)
             .chain(&process.authority.executable_env_subpaths)
         {
@@ -2376,25 +2377,11 @@ fn append_fingerprint_part(material: &mut Vec<u8>, name: &str, bytes: &[u8]) {
 }
 
 fn is_reserved_life_env(name: &str) -> bool {
-    matches!(
-        name,
-        "OCTOPUS_INTERFACE_ID"
-            | "OCTOPUS_INTERFACE_DIR"
-            | RESOLVED_INTERFACE_DESCRIPTOR_ENV
-            | INTERFACE_HOST_IO_LIMITS_ENV
-            | "OCTOPUS_VAR_DIR"
-            | NEUTRAL_WORK_ROOT_ENV
-            | "OCTOPUS_ROOT_SLOTS_JSON"
-            | crate::BOOT_READER_ENV
-            | "OCTOPUS_MOVEMENTS_JSONL"
-            | "OCTOPUS_BLOBS_DIR"
-            | "OCTOPUS_LEDGER_INDEX_SQLITE"
-            | "TMPDIR"
-    )
+    ProcessAuthoritySpec::is_reserved_environment(name, &[NEUTRAL_WORK_ROOT_ENV, crate::BOOT_READER_ENV])
 }
 
 fn is_valid_life_env_name(name: &str) -> bool {
-    !name.is_empty() && name.trim() == name && !name.contains('=') && !name.contains('\0')
+    ProcessAuthoritySpec::is_valid_environment_name(name)
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -3474,10 +3461,13 @@ fn spawn_process_command_life(
                 }
             }
         }
+        command.env_clear();
+        #[cfg(unix)]
+        command.envs(&prepared.environment);
+        command.envs(environment);
+        #[cfg(windows)]
+        command.envs(&prepared.environment);
         command
-            .env_clear()
-            .envs(&prepared.environment)
-            .envs(environment)
             .current_dir(&executable_base)
             .env("OCTOPUS_INTERFACE_ID", ctx.interface.as_str())
             .env("OCTOPUS_INTERFACE_DIR", ctx.interface_registry_dir())

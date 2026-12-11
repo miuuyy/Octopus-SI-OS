@@ -94,6 +94,43 @@ pub struct ProcessAuthoritySpec {
 }
 
 impl ProcessAuthoritySpec {
+    pub fn is_valid_environment_name(name: &str) -> bool {
+        !name.is_empty() && name.trim() == name && !name.contains(['=', '\0'])
+    }
+
+    /// Host-attested launch fields cannot come from a declaration or an
+    /// interface's list of inherited values. Windows folds environment names.
+    pub fn is_reserved_environment(name: &str, owner_fields: &[&str]) -> bool {
+        #[cfg(windows)]
+        let normalized = name.to_uppercase();
+        #[cfg(windows)]
+        let name = normalized.as_str();
+        #[cfg(windows)]
+        if matches!(
+            name,
+            "OCTOPUS_WINDOWS_PROCESS_AUTHORITY"
+                | "OCTOPUS_WINDOWS_AUTHORITY_OWNER_SID"
+                | "OCTOPUS_PRIVATE_PIPE_TRANSPORT"
+                | "OCTOPUS_PRIVATE_PUBLICATION_TRANSPORT"
+                | "OCTOPUS_PUBLICATION_LOCK_FILE"
+        ) {
+            return true;
+        }
+        matches!(
+            name,
+            "OCTOPUS_INTERFACE_ID"
+                | "OCTOPUS_INTERFACE_DIR"
+                | "OCTOPUS_INTERFACE_DESCRIPTOR_JSON"
+                | "OCTOPUS_INTERFACE_HOST_IO_LIMITS"
+                | "OCTOPUS_VAR_DIR"
+                | "OCTOPUS_ROOT_SLOTS_JSON"
+                | "OCTOPUS_MOVEMENTS_JSONL"
+                | "OCTOPUS_BLOBS_DIR"
+                | "OCTOPUS_LEDGER_INDEX_SQLITE"
+                | "TMPDIR"
+        ) || owner_fields.contains(&name)
+    }
+
     pub fn declared_read_root_slots(&self) -> BTreeSet<&String> {
         self.read_root_slots
             .iter()
@@ -450,8 +487,7 @@ fn validate_atom(field: &str, value: &str) -> Result<(), String> {
 }
 
 fn validate_env_name(field: &str, value: &str) -> Result<(), String> {
-    validate_atom(field, value)?;
-    if value.contains('=') || value.contains('\0') {
+    if !ProcessAuthoritySpec::is_valid_environment_name(value) {
         return Err(format!(
             "process authority {field} contains invalid environment name {value:?}"
         ));

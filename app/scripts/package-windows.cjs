@@ -71,9 +71,10 @@ async function installInterpreters(bin) {
   fs.renameSync(path.join(bin, nodeFolder, "LICENSE"), path.join(bin, "LICENSE-Node.txt"));
   fs.rmdirSync(path.join(bin, nodeFolder));
   await unpackRuntime(`https://www.python.org/ftp/python/${pin.python}/python-${pin.python}-embed-amd64.zip`, pin.python_archive_sha256, python);
+  await installTimeZones(python, pin);
   const runtimes = [
     [path.join(bin, "node.exe"), node, ["-p", "process.versions.node"]],
-    [path.join(python, "python.exe"), pin.python, ["-I", "-c", "import platform;print(platform.python_version())"]],
+    [path.join(python, "python.exe"), pin.python, ["-IB", "-c", "import ctypes, platform, zoneinfo; zoneinfo.ZoneInfo('Europe/Kyiv'); print(platform.python_version())"]],
   ];
   for (const [file, expected, args] of runtimes) {
     checkBinary(file);
@@ -82,9 +83,44 @@ async function installInterpreters(bin) {
   }
 }
 
+async function installTimeZones(python, pin) {
+  await unpackRuntime(`https://files.pythonhosted.org/packages/py2.py3/t/tzdata/tzdata-${pin.tzdata}-py2.py3-none-any.whl`,
+    pin.tzdata_archive_sha256, python);
+  const cldr = path.join(python, "cldr");
+  await unpackRuntime(`https://registry.npmjs.org/cldr-core/-/cldr-core-${pin.cldr}.tgz`,
+    pin.cldr_archive_sha256, cldr, ["package/supplemental/windowsZones.json", "package/LICENSE"]);
+  const document = JSON.parse(fs.readFileSync(path.join(cldr, "package/supplemental/windowsZones.json"), "utf8"));
+  const zones = new Map();
+  for (const { mapZone } of document.supplemental.windowsZones.mapTimezones) {
+    if (mapZone._territory !== "001") continue;
+    const { _other: name, _type: key } = mapZone;
+    if (zones.has(name) || !/^[\w+-]+(?:\/[\w+-]+)*$/.test(key)
+      || !fs.statSync(path.join(python, "tzdata/zoneinfo", key)).isFile()) {
+      throw new Error(`Inconsistent CLDR mapping for ${name}: ${key}`);
+    }
+    zones.set(name, key);
+  }
+  if (!zones.has("UTC")) throw new Error("The Windows timezone mapping has no UTC entry");
+  fs.writeFileSync(path.join(python, "windows-zones.json"), JSON.stringify(Object.fromEntries(zones)) + "\n");
+  fs.renameSync(path.join(cldr, "package/LICENSE"), path.join(python, "LICENSE-CLDR.txt"));
+  fs.rmSync(cldr, { recursive: true });
+}
+
 function copyNativeModule(sourceModule, destination) {
   fs.mkdirSync(destination, { recursive: true });
   copyFile(sourceModule, path.join(destination, "octopus-filesystem.node"));
+}
+
+function reportRuntimeImports(files) {
+  const groups = new Map();
+  for (const file of files) {
+    const output = run("dumpbin.exe", ["/nologo", "/dependents", file], app, { stdio: "pipe", encoding: "utf8" });
+    const names = output.match(/\b(?:vcruntime|msvcp|concrt|vcomp|ucrtbase)\w*\.dll\b/gi) ?? [];
+    const imports = [...new Set(names.map(name => name.toLowerCase()))].sort().join(", ") || "none";
+    if (!groups.has(imports)) groups.set(imports, []);
+    groups.get(imports).push(path.basename(file));
+  }
+  for (const [imports, members] of groups) console.log(`Direct MSVC runtime imports [${imports}]: ${members.join(", ")}`);
 }
 
 async function buildWindowsRuntime({ outputRoot, mode }) {
@@ -119,6 +155,8 @@ async function buildWindowsRuntime({ outputRoot, mode }) {
   run("cargo", ["build", "--locked", "--release", ...[...targets].flatMap(name => ["--bin", name])], repoRoot);
   const native = mode === "cli" ? require("../native/build.cjs").buildClientFilesystem()
     : path.join(app, "native/build/octopus-filesystem.node");
+  reportRuntimeImports([native, path.join(bridge, "bin/octopus-opencodex-bridge.exe"),
+    ...[...targets].map(name => path.join(repoRoot, "target/release", name + ".exe"))]);
   copyNativeModule(native, path.join(outputRoot, "native/build"));
   const ownership = pack.registryExecutableOwnership(registry);
   const ownerExecutables = new Set();

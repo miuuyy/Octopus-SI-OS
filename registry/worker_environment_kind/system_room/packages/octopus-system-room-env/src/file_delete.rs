@@ -4,24 +4,9 @@ use std::path::{Path, PathBuf};
 use octopus_file_storage::publication::{self, DigestAlgorithm, PublicationOutcome, WriteGuard};
 use octopus_interfaces::InterfaceInvocationEnvelope;
 use octopus_ledger::ContentHash;
-use serde::Deserialize;
+use octopus_file_write_contract::{DeleteArgs, PublicationIdentity};
 
-use super::file_write::{canonicalize_declared_path, configured_write_roots, ensure_room_kind_granted, install_effect_record, lock_invocation};
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DeleteArgs {
-    deletes: Vec<DeleteEntry>,
-    #[serde(default)]
-    empty_directories: Vec<PathBuf>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DeleteEntry {
-    path: PathBuf,
-    expected_before_hash: String,
-}
+use super::file_write::{PublicationScope, ensure_room_kind_granted, install_effect_record, lock_invocation};
 
 /// POLICY.md §4: delete is an artifact verb. A file under this room's granted roots is
 /// removed only under a formed grant that holds the verb, guarded by its exact content hash.
@@ -38,26 +23,29 @@ pub fn execute_file_delete(
     if !grant.artifact_verbs.iter().any(|verb| verb == "delete") {
         return Err("file.delete is refused: the formed grant holds no delete artifact verb".into());
     }
-    let roots = configured_write_roots(&root_slots.values().cloned().collect::<Vec<_>>())?;
+    let scope = PublicationScope::new(&root_slots.values().cloned().collect::<Vec<_>>(), max_payload_bytes)?;
     let args: DeleteArgs = serde_json::from_value(arguments.clone())
         .map_err(|error| format!("file.delete arguments are malformed: {error}"))?;
     if args.deletes.is_empty() && args.empty_directories.is_empty() {
         return Err("file.delete names nothing to delete".into());
     }
     let within = |path: &Path| -> Result<PathBuf, String> {
-        let target = canonicalize_declared_path(path)?;
-        if target.as_path() != path || !roots.iter().any(|root| target.is_within(root) && target.as_path() != root.as_path()) {
+        let target = scope.resolve(path)?;
+        #[cfg(windows)]
+        let normalized = octopus_file_storage::windows::normalize(path).map_err(|error| error.to_string())?;
+        #[cfg(windows)]
+        let path = normalized.as_path();
+        if target.as_path() != path || scope.is_root(&target) {
             return Err(format!("file.delete target '{}' is not an exact path inside this room's granted roots", path.display()));
         }
         Ok(target.as_path().to_path_buf())
     };
-    let artifact = serde_json::to_value(&input.artifact).map_err(|error| error.to_string())?;
-    let identity = ContentHash::of_bytes(&octopus_descriptors::canonical_bytes(&artifact)).to_hex();
+    let identity = PublicationIdentity::from_artifact(&input.artifact)?;
     if !effect_root.is_absolute() { return Err("file.delete effect root must be absolute".into()); }
-    let retained = effect_root.join("delete").join(&identity);
+    let retained = identity.deletion_records(effect_root);
     let _invocation_lock = lock_invocation(&retained)?;
     #[cfg(windows)]
-    let retained = canonicalize_declared_path(&retained)?.as_path().to_owned();
+    let retained = super::file_write::canonicalize_declared_path(&retained)?.as_path().to_owned();
     let mut seen = BTreeSet::new();
     let mut targets = Vec::with_capacity(args.deletes.len());
     for entry in &args.deletes {
@@ -80,7 +68,7 @@ pub fn execute_file_delete(
     }
     let mut deleted = Vec::with_capacity(targets.len());
     for (index, (target, entry)) in targets.iter().zip(&args.deletes).enumerate() {
-        let operation = format!("file.delete:{identity}:{index}");
+        let operation = identity.delete(index);
         let receipt = WriteGuard::acquire_operation(target, true, &operation)
             .and_then(|guard| guard.remove(&operation, &entry.expected_before_hash, DigestAlgorithm::Blake3))
             .map_err(|error| format!("file.delete of '{}' failed: {error}", target.display()))?;
@@ -97,8 +85,18 @@ pub fn execute_file_delete(
     }
     let mut removed = Vec::with_capacity(directories.len());
     for (index, directory) in directories.into_iter().enumerate() {
-        let plan_path = retained.join(format!("directory-{index}.json"));
-        let destination = retained.join(format!("directory-{index}"));
+        let operation = identity.remove_directory(index);
+        let destination = identity.directory_destination(effect_root, index);
+        #[cfg(windows)]
+        let destination = octopus_file_storage::windows::normalize(&destination).map_err(|error| error.to_string())?;
+        #[cfg(windows)]
+        if scope.delegated {
+            octopus_file_storage::windows::delegated_remove_empty(&directory, &operation, &destination)
+                .map_err(|error| format!("file.delete directory publication failed: {error}"))?;
+            removed.push(directory);
+            continue;
+        }
+        let plan_path = destination.with_extension("json");
         let movement: publication::DirectoryMove = match octopus_interfaces::read_artifact_carrier_file_bounded(&plan_path, max_payload_bytes) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| format!("file.delete retained directory plan is malformed: {error}"))?,
             Err(octopus_interfaces::InterfaceArtifactFileError::ReadPayload { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
@@ -119,7 +117,6 @@ pub fn execute_file_delete(
             || movement.expected.digest_algorithm != DigestAlgorithm::Blake3 || !movement.expected.entries.is_empty() {
             return Err("file.delete retained directory plan differs from its exact empty directory".into());
         }
-        let operation = format!("file.delete:{identity}:directory:{index}");
         let published = publication::publish_directory_moves(&operation, std::slice::from_ref(&movement))
             .map_err(|error| format!("file.delete directory publication failed: {error}"))?;
         let [receipt] = published.receipts.as_slice() else { return Err("file.delete directory has no exact publication receipt".into()); };

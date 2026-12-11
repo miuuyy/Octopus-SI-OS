@@ -15,7 +15,9 @@ function clientRuntime() {
   if (pin?.schema_version !== 1 || !exactVersion.test(pin.electron) || !exactVersion.test(pin.node) || !digest.test(pin.node_headers_sha256 ?? "")
     || !archives || Object.keys(archives).sort().join(",") !== "darwin-arm64,darwin-x64,win32-x64" || !Object.values(archives).every((value) => digest.test(value))
     || !digest.test(pin.windows_x64?.node_archive_sha256 ?? "") || !exactVersion.test(pin.windows_x64?.python ?? "")
-    || !digest.test(pin.windows_x64?.python_archive_sha256 ?? "")) {
+    || !digest.test(pin.windows_x64?.python_archive_sha256 ?? "")
+    || !/^\d{4}\.\d+$/.test(pin.windows_x64?.tzdata ?? "") || !digest.test(pin.windows_x64?.tzdata_archive_sha256 ?? "")
+    || !exactVersion.test(pin.windows_x64?.cldr ?? "") || !digest.test(pin.windows_x64?.cldr_archive_sha256 ?? "")) {
     throw new Error("app/native/runtime.json is not a valid client runtime pin");
   }
   const declared = JSON.parse(fs.readFileSync(path.join(appRoot, "package.json"), "utf8")).devDependencies?.electron;

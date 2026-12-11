@@ -97,4 +97,20 @@ test("Windows private Home, exclusive moves and named pipes use the current user
   assert.match(actual, new RegExp(`^${process.pid}:[0-9]+:[0-9]+$`));
 });
 
+test("Windows relaunch keeps each account in its selected Home", { skip: process.platform !== "win32" }, async t => {
+  const { resolveClientLaunchSelection, saveClientLaunchSelection } = require("../electron/clientLaunchSelection.cjs");
+  const userRoot = await temporary(t);
+  const selectionPath = path.join(userRoot, "Octopus", "launch.json");
+  const resolve = env => resolveClientLaunchSelection({ userRoot, selectionPath, env });
+  const home = path.join(userRoot, "Рабочая среда");
+  const selected = resolve({ OCTOPUS_HOME: home, CODEX_HOME: "unrelated" });
+  assert.deepEqual(selected, { home, codexHome: path.join(home, "interfaces", "world_provider_codex", "app-server-home") });
+  saveClientLaunchSelection(selectionPath, selected);
+  assert.deepEqual(resolve({ CODEX_HOME: path.join(userRoot, ".codex") }), selected);
+  const other = resolve({ OCTOPUS_HOME: path.join(userRoot, "Other") });
+  assert.throws(() => saveClientLaunchSelection(selectionPath, { ...other, codexHome: selected.codexHome }), /selected Home/);
+  saveClientLaunchSelection(selectionPath, other);
+  assert.deepEqual(resolve({}), other);
+});
+
 require("./test-windows-browser.cjs");

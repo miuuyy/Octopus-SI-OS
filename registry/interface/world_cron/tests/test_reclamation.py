@@ -1,5 +1,6 @@
 """Completion ordering and content-addressed staging reachability."""
 import json
+import os
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -17,6 +18,26 @@ class Reclamation(unittest.TestCase):
 
     def files(self):
         return list(Path(self.module.PAYLOADS_DIR).glob('*'))
+
+    def test_binary_staging_preserves_control_bytes_and_rejects_external_links(self):
+        m = self.module
+        data = b'\x00\r\n\x1a\xff\x00'
+        manifest_path, digest = m.materialize_artifact('binary.notice', data)
+        manifest, payload = m.staging_pair(digest)
+        self.assertEqual(manifest, manifest_path)
+        self.assertEqual(Path(payload).read_bytes(), data)
+        outside = self.root / 'other'
+        if os.name == 'nt':
+            os.link(payload, outside)
+            with self.assertRaises(PermissionError):
+                m.reclaim_staging_pair(digest, [])
+        else:
+            os.rename(payload, outside)
+            os.symlink(outside, payload)
+            with self.assertRaises(RuntimeError):
+                m.reclaim_staging_pair(digest, [])
+        self.assertTrue(Path(manifest).is_file())
+        self.assertEqual(outside.read_bytes(), data)
 
     def test_completed_one_shot_reclaims_and_restarts_without_staging(self):
         self.assertEqual(self.execute(), 7)

@@ -228,13 +228,13 @@ pub(crate) fn write_roots(
 
 pub async fn run_file_write_tool_process() -> Result<(), String> {
     let environment = ToolProcessEnvironment::from_env()?;
-    let effect_root = environment
+    let durable_var = environment
         .durable_var_dir
         .as_ref()
         .ok_or_else(|| {
             "file.write requires formation-scoped durable tool-process state".to_string()
-        })?
-        .join("file-write-effects");
+        })?;
+    let effect_root = octopus_file_write_contract::effect_root(durable_var);
     octopus_tool_door_runtime::run_tool_process(Arc::new(FileWriteProcess {
         root_slots: environment.root_slots,
         effect_root,

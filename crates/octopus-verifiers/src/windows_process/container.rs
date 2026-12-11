@@ -121,14 +121,17 @@ impl Profile {
         program: &Path,
         args: impl Iterator<Item = OsString>,
         policy: &LaunchPolicy,
+        verify: super::delegation::Verify,
+        access: &super::access::Access,
     ) -> Result<u32, String> {
         let line = command_line(program, args)?;
-        self.spawn(program, line, policy).map_err(|e| {
-            format!(
-                "cannot run '{}' inside Windows AppContainer: {e}",
-                program.display()
-            )
-        })
+        self.spawn(program, line, policy, verify, access)
+            .map_err(|e| {
+                format!(
+                    "cannot run '{}' inside Windows AppContainer: {e}",
+                    program.display()
+                )
+            })
     }
 
     fn spawn(
@@ -136,6 +139,8 @@ impl Profile {
         program: &Path,
         mut command: Vec<u16>,
         policy: &LaunchPolicy,
+        verify: super::delegation::Verify,
+        access: &super::access::Access,
     ) -> io::Result<u32> {
         let mut caps: Vec<_> = self.capabilities.iter().map(Capability::enabled).collect();
         let security = SECURITY_CAPABILITIES {
@@ -159,6 +164,15 @@ impl Profile {
         ];
         let broker = super::broker::Endpoint::create()?;
         broker.inherit(&mut handles);
+        let publications = if policy.publications.is_empty() {
+            None
+        } else {
+            let endpoint = octopus_file_storage::windows::publication::Endpoint::new(
+                policy.publications.clone(),
+            )?;
+            endpoint.inherit(&mut handles)?;
+            Some(endpoint)
+        };
         let deny_children = !policy.delegate
             && !policy.application_launch
             && policy
@@ -221,13 +235,28 @@ impl Profile {
                 &mut info,
             )
         })?;
+        drop((stdin, stdout, stderr));
         let process = owned(info.hProcess)?;
         let thread = owned(info.hThread)?;
         if let Err(error) = job.assign(&process) {
             unsafe { TerminateProcess(process.as_raw_handle(), 1) };
             return Err(error);
         }
-        broker.start(&process, policy)?;
+        access.verify_existing_access(&process)?;
+        let delegation = if policy.delegate && policy.owner_sid.is_none() {
+            Some(super::delegation::Host::new(
+                policy,
+                &job,
+                self.sid(),
+                verify,
+            )?)
+        } else {
+            None
+        };
+        if let Some(endpoint) = publications {
+            endpoint.start()?;
+        }
+        broker.start(&process, policy, delegation)?;
         if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
             return Err(io::Error::other(
                 "Windows process refused to resume within its job",

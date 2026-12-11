@@ -179,4 +179,5 @@ fn windows_publication_retains_evidence_through_reclamation() {
     .unwrap();
     assert!(!movement.destination.exists());
     assert_eq!(read_receipt(&record, "second").unwrap(), Some(second));
+    windows::publication::exercise_broker(&root).unwrap();
 }

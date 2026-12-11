@@ -2,10 +2,12 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { writeJsonFileAtomicallySync } = require("./atomicJsonFile.cjs");
+const { absoluteHostPath, nativeWindowsStorage, privateDirectorySync } = require("./windowsStorage.cjs");
+const { windowsCodexHome } = require("./hostPlatform.cjs");
 
 function absolute(value, name) {
-  if (typeof value !== "string" || !value.trim() || value.length > 4096 || value.includes("\0") || !path.isAbsolute(value)) {
+  if (!absoluteHostPath(value) || !value.trim() || value.length > 4096) {
     throw new Error(`${name} must be an absolute path`);
   }
   return path.resolve(value);
@@ -16,6 +18,16 @@ function readSelection(file) {
   try { fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0)); }
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
   try {
+    if (process.platform === "win32") {
+      const native = nativeWindowsStorage();
+      native.assertPrivate(path.dirname(file));
+      native.assertPrivate(file);
+      const opened = fs.fstatSync(fd, { bigint: true });
+      const named = fs.lstatSync(file, { bigint: true });
+      if (!named.isFile() || named.dev !== opened.dev || named.ino !== opened.ino) {
+        throw new Error("Client launch selection changed while opening");
+      }
+    }
     const stat = fs.fstatSync(fd);
     if (!stat.isFile() || stat.size > 16384 || stat.nlink !== 1
         || process.platform !== "win32" && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)) {
@@ -32,10 +44,16 @@ function readSelection(file) {
 
 function resolveClientLaunchSelection({ selectionPath, userRoot, env }) {
   const configuredHome = env.OCTOPUS_HOME?.trim();
-  const configuredCodex = env.CODEX_HOME?.trim();
   const saved = configuredHome ? null : readSelection(selectionPath);
+  const home = absolute(configuredHome || saved?.home || path.join(userRoot, ".octopus"), "OCTOPUS_HOME");
+  if (process.platform === "win32") {
+    const codexHome = windowsCodexHome(home);
+    if (saved && saved.codexHome !== codexHome) throw new Error("Saved Codex account directory is outside the selected Home");
+    return { home, codexHome };
+  }
+  const configuredCodex = env.CODEX_HOME?.trim();
   return {
-    home: absolute(configuredHome || saved?.home || path.join(userRoot, ".octopus"), "OCTOPUS_HOME"),
+    home,
     codexHome: configuredCodex ? absolute(configuredCodex, "CODEX_HOME") : saved?.codexHome,
   };
 }
@@ -43,29 +61,25 @@ function resolveClientLaunchSelection({ selectionPath, userRoot, env }) {
 function saveClientLaunchSelection(file, selection) {
   const value = { schema_version: 1, home: absolute(selection.home, "Home"), codex_home: absolute(selection.codexHome, "Codex Home") };
   const root = path.dirname(file);
-  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  if (process.platform === "win32" && value.codex_home !== windowsCodexHome(value.home)) {
+    throw new Error("Codex account directory must belong to the selected Home");
+  }
+  privateDirectorySync(root);
   const stat = fs.lstatSync(root);
   if (!stat.isDirectory() || stat.isSymbolicLink() || process.platform !== "win32" && stat.uid !== process.getuid()) {
     throw new Error("Client launch selection directory is not owned by this user");
   }
-  const bytes = `${JSON.stringify(value)}\n`;
   try {
     const saved = readSelection(file);
     if (saved?.home === value.home && saved?.codexHome === value.codex_home) return;
   } catch (error) {
     throw new Error(`Client launch selection cannot be updated: ${error.message}`);
   }
-  const temporary = path.join(root, `.launch-${randomUUID()}.tmp`);
-  const fd = fs.openSync(temporary, "wx", 0o600);
-  try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); }
-  finally { fs.closeSync(fd); }
-  try {
-    fs.renameSync(temporary, file);
-    if (process.platform !== "win32") {
-      const directory = fs.openSync(root, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
-      try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
-    }
-  } finally { fs.rmSync(temporary, { force: true }); }
+  writeJsonFileAtomicallySync(file, value);
+  if (process.platform !== "win32") {
+    const directory = fs.openSync(root, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+    try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
+  }
 }
 
 module.exports = { resolveClientLaunchSelection, saveClientLaunchSelection };

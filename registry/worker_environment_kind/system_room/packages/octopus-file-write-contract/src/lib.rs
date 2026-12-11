@@ -1,3 +1,9 @@
+mod publication;
+
+pub use publication::{DeleteArgs, PublicationIdentity, effect_root};
+#[cfg(windows)]
+pub use publication::{authorized_publication_operation, windows_publications};
+
 use std::io::Write;
 
 use base64::{Engine, engine::general_purpose::STANDARD};

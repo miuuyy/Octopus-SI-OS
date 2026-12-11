@@ -1,0 +1,224 @@
+use super::*;
+use octopus_descriptors::{ArtifactId, ProcessSandboxMode};
+use octopus_file_storage::windows;
+use octopus_file_write_contract::{effect_root, windows_publications};
+use octopus_interfaces::{GrantProjection, InterfaceArtifactFile, InvocationMetadata};
+use octopus_verifiers::{process_authority::ProcessAuthority, windows_process::restricted_parent};
+use serde_json::{Value, json};
+use std::fs;
+
+const LIMIT: u64 = 1024 * 1024;
+const BEFORE: &[u8] = b"{\"phase\":\"ready\"}";
+const AFTER: &[u8] = b"{\"phase\":\"done\"}\n";
+const SIBLING: &[u8] = b"not granted";
+
+fn payload(path: &Path) -> Value {
+    json!({
+        "path":path,
+        "expected_before_hash":ContentHash::of_bytes(BEFORE).to_hex(),
+        "patch":[{"op":"replace","path":"/phase","value":"done"}],
+        "json_format":"compact",
+        "expected_after_hash":ContentHash::of_bytes(AFTER).to_hex(),
+    })
+}
+
+fn invocation(arguments: &Value) -> (ArtifactRef, Vec<u8>) {
+    let bytes = serde_json::to_vec(&json!({"tool":"file.write","arguments":arguments})).unwrap();
+    let content = ContentHash::of_bytes(&bytes);
+    let id = ArtifactId::new(format!("tool.call:{}", content.to_hex()));
+    (ArtifactRef { id, content }, bytes)
+}
+
+fn restricted_call() {
+    let durable = windows::normalize(&std::env::current_dir().unwrap()).unwrap();
+    let runs = durable.parent().unwrap().join("runs");
+    let target = runs.join("текущий.json");
+    let sibling = runs.join("other.json");
+    let arguments = payload(&target);
+    let (artifact, bytes) = invocation(&arguments);
+    let kinds = vec!["system_room".to_string()];
+    let roots = BTreeMap::from([("run_records_root".to_string(), runs)]);
+    let input = InterfaceInvocationEnvelope {
+        artifact,
+        artifact_file: InterfaceArtifactFile::write(durable.join("calls"), "tool.call", &bytes)
+            .unwrap(),
+        artifact_binding_payloads: vec![],
+        metadata: Some(InvocationMetadata::new(GrantProjection {
+            worker_environment_kinds: kinds.clone(),
+            ..Default::default()
+        })),
+    };
+    let effects = effect_root(&durable);
+    let apply = |args: &Value| execute_file_write(&input, args, &kinds, &roots, &effects, LIMIT);
+    assert!(windows::has_publication_broker());
+    assert!(fs::OpenOptions::new().write(true).open(&target).is_err());
+    assert!(fs::OpenOptions::new().write(true).open(&sibling).is_err());
+    assert!(fs::read(&sibling).is_err());
+    assert!(windows::delegated_preimage(&sibling, LIMIT).is_err());
+    assert!(apply(&payload(&sibling)).is_err());
+    let operation = publication_operation_id(&input, false, 0).unwrap();
+    let before = ContentHash::of_bytes(SIBLING).to_hex();
+    assert!(
+        WriteGuard::acquire_operation(&sibling, false, &operation)
+            .and_then(|guard| guard.publish(
+                &operation,
+                Some(&before),
+                b"changed",
+                DigestAlgorithm::Blake3
+            ))
+            .is_err()
+    );
+    let mut stale = arguments.clone();
+    stale["expected_before_hash"] = json!(ContentHash::of_bytes(b"stale").to_hex());
+    assert!(
+        apply(&stale)
+            .unwrap_err()
+            .contains("optimistic hash mismatch")
+    );
+    let result = apply(&arguments).unwrap();
+    assert_eq!(result["writes"][0]["path"], arguments["path"]);
+    assert_eq!(
+        result["writes"][0]["before_hash"],
+        ContentHash::of_bytes(BEFORE).to_hex()
+    );
+    assert_eq!(
+        result["writes"][0]["after_hash"],
+        ContentHash::of_bytes(AFTER).to_hex()
+    );
+    assert_eq!(apply(&arguments).unwrap(), result);
+}
+
+#[test]
+fn windows_room_exact_run_update_checks_preimage_and_preserves_replay() {
+    if restricted_parent().unwrap() {
+        restricted_call();
+        return;
+    }
+    let launcher = PathBuf::from(
+        std::env::var_os("OCTOPUS_WINDOWS_PROCESS_AUTHORITY")
+            .expect("set OCTOPUS_WINDOWS_PROCESS_AUTHORITY to the compiled Windows launcher"),
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let root = windows::normalize(&temp.path().canonicalize().unwrap()).unwrap();
+    windows::prepare_publication_lock(&root).unwrap();
+    let durable = root.join("effects");
+    let runs = root.join("runs");
+    fs::create_dir(&durable).unwrap();
+    fs::create_dir(&runs).unwrap();
+    let target = runs.join("текущий.json");
+    let sibling = runs.join("other.json");
+    fs::write(&target, BEFORE).unwrap();
+    fs::write(&sibling, SIBLING).unwrap();
+    let probe = root.join("probe.exe");
+    fs::copy(std::env::current_exe().unwrap(), &probe).unwrap();
+    let arguments = payload(&target);
+    let (artifact, _) = invocation(&arguments);
+    let run = || {
+        let authority = ProcessAuthority::resolve(
+            [],
+            [durable.clone()],
+            [],
+            [],
+            [target.clone()],
+            [],
+            false,
+            false,
+            false,
+            false,
+            false,
+            ProcessSandboxMode::Enforced,
+        )
+        .unwrap();
+        let name = "file_write::windows_publication::windows_room_exact_run_update_checks_preimage_and_preserves_replay";
+        let mut prepared = authority
+            .prepare(
+                probe.to_str().unwrap(),
+                &["--exact".into(), name.into(), "--nocapture".into()],
+                &durable,
+                None,
+                &root,
+            )
+            .unwrap();
+        assert_eq!(prepared.program, launcher);
+        let publications =
+            windows_publications(None, &arguments, &artifact, &durable, LIMIT).unwrap();
+        prepared.authorize_publications(publications).unwrap();
+        let result = prepared
+            .command()
+            .current_dir(&durable)
+            .env_clear()
+            .envs(&prepared.environment)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "Windows publication returned {}\n{}\n{}",
+            result.status,
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(fs::read(&sibling).unwrap(), SIBLING);
+    };
+    run();
+    assert_eq!(fs::read(&target).unwrap(), AFTER);
+    fs::write(&target, b"later version").unwrap();
+    run();
+    assert_eq!(fs::read(&target).unwrap(), b"later version");
+}
+
+#[test]
+fn windows_room_publication_order_and_deletion_are_bound_to_the_artifact() {
+    let durable = Path::new("C:/Home/state/worker");
+    let target = Path::new("C:/Home/runs/first.json");
+    let second = Path::new("C:/Home/runs/second.json");
+    let directory = Path::new("C:/Home/runs/empty");
+    let entries = [target, second].map(|path| json!({
+        "path":path, "content":"contents", "expected_before_content":null, "expected_before_hash":null,
+    }));
+    let ordered = json!({"ordered":true,"writes":entries});
+    let (artifact, _) = invocation(&ordered);
+    let calls = windows_publications(None, &ordered, &artifact, durable, LIMIT).unwrap();
+    let identity = PublicationIdentity::from_artifact(&artifact).unwrap();
+    assert_eq!(calls.len(), 2);
+    for (index, path) in [target, second].into_iter().enumerate() {
+        let call = &calls[index];
+        assert_eq!(call.path, path);
+        assert_eq!(call.operation_id, identity.write(true, index));
+        assert_eq!(call.max_bytes, LIMIT);
+        assert!(call.require_absent);
+        assert_eq!(
+            call.expected_after,
+            Some(ContentHash::of_bytes(b"contents").to_hex())
+        );
+        assert!(call.expected_before.is_none());
+        assert!(!call.remove);
+        assert!(call.directory_destination.is_none());
+    }
+    let deletion = json!({
+        "deletes":[{"path":target,"expected_before_hash":ContentHash::of_bytes(BEFORE).to_hex()}],
+        "empty_directories":[directory],
+    });
+    let (artifact, _) = invocation(&deletion);
+    let calls = windows_publications(Some("delete"), &deletion, &artifact, durable, LIMIT).unwrap();
+    let identity = PublicationIdentity::from_artifact(&artifact).unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].operation_id, identity.delete(0));
+    assert_eq!(calls[0].path, target);
+    assert!(calls[0].remove && calls[0].directory_destination.is_none());
+    assert_eq!(
+        calls[0].expected_before,
+        Some(ContentHash::of_bytes(BEFORE).to_hex())
+    );
+    assert!(!calls[0].require_absent);
+    assert_eq!(calls[1].operation_id, identity.remove_directory(0));
+    assert_eq!(calls[1].path, directory);
+    assert!(calls[1].remove);
+    assert_eq!(
+        calls[1].directory_destination,
+        Some(identity.directory_destination(&effect_root(durable), 0))
+    );
+    let repeated = json!({"writes":[payload(target),payload(target)]});
+    assert!(windows_publications(None, &repeated, &artifact, durable, LIMIT).is_err());
+    let metadata = payload(&effect_root(durable).join("blobs").join("record"));
+    assert!(windows_publications(None, &metadata, &artifact, durable, LIMIT).is_err());
+}

@@ -1,4 +1,4 @@
-use super::job::owned;
+use super::job::{checked, owned};
 use super::{validate_path, LaunchPolicy};
 use octopus_file_storage::windows as storage;
 use std::collections::BTreeMap;
@@ -9,36 +9,11 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS, WAIT_ABANDONED, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
 use windows_sys::Win32::Security::Authorization::*;
 use windows_sys::Win32::Security::*;
 use windows_sys::Win32::Storage::FileSystem::*;
-use windows_sys::Win32::System::Threading::{
-    CreateMutexW, ReleaseMutex, WaitForSingleObject, INFINITE,
-};
-
-struct ChangeLock(OwnedHandle);
-
-impl ChangeLock {
-    fn acquire() -> io::Result<Self> {
-        let private = storage::PrivateSecurity::new()?;
-        let name: Vec<_> = r"Local\Octopus.ProcessAuthority.Acl"
-            .encode_utf16()
-            .chain([0])
-            .collect();
-        let lock = owned(unsafe { CreateMutexW(private.attributes(), 0, name.as_ptr()) })?;
-        match unsafe { WaitForSingleObject(lock.as_raw_handle(), INFINITE) } {
-            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self(lock)),
-            _ => Err(io::Error::last_os_error()),
-        }
-    }
-}
-
-impl Drop for ChangeLock {
-    fn drop(&mut self) {
-        unsafe { ReleaseMutex(self.0.as_raw_handle()) };
-    }
-}
+use windows_sys::Win32::System::Threading::OpenProcessToken;
 
 struct Allocation(*mut c_void);
 
@@ -56,13 +31,36 @@ fn status(value: u32) -> io::Result<()> {
     }
 }
 
-fn target(path: &Path) -> io::Result<File> {
+enum Target {
+    Owned(File),
+    External(File),
+}
+
+fn target(path: &Path, user: PSID) -> io::Result<Target> {
     let metadata = std::fs::symlink_metadata(path)?;
     let checked = if metadata.is_dir() {
         storage::open_directory(path)?
     } else {
         storage::open_regular(path)?
     };
+    let mut owner = null_mut();
+    let mut descriptor = null_mut();
+    status(unsafe {
+        GetSecurityInfo(
+            checked.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut descriptor,
+        )
+    })?;
+    let _descriptor = Allocation(descriptor);
+    if owner.is_null() || unsafe { EqualSid(owner, user) } == 0 {
+        return Ok(Target::External(checked));
+    }
     let file = OpenOptions::new()
         .access_mode(READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
@@ -75,7 +73,7 @@ fn target(path: &Path) -> io::Result<File> {
             "process authority path changed while preparing access",
         ));
     }
-    Ok(file)
+    Ok(Target::Owned(file))
 }
 
 fn change(
@@ -83,9 +81,9 @@ fn change(
     sid: PSID,
     mode: ACCESS_MODE,
     mask: u32,
-    descendants: bool,
+    inheritance: ACE_FLAGS,
 ) -> io::Result<()> {
-    let _lock = ChangeLock::acquire()?;
+    let _lock = storage::lock_acl_changes()?;
     let mut dacl = null_mut();
     let mut descriptor = null_mut();
     status(unsafe {
@@ -109,11 +107,7 @@ fn change(
     let entry = EXPLICIT_ACCESS_W {
         grfAccessPermissions: mask,
         grfAccessMode: mode,
-        grfInheritance: if descendants {
-            SUB_CONTAINERS_AND_OBJECTS_INHERIT
-        } else {
-            0
-        },
+        grfInheritance: inheritance,
         Trustee: TRUSTEE_W {
             TrusteeForm: TRUSTEE_IS_SID,
             TrusteeType: TRUSTEE_IS_UNKNOWN,
@@ -140,9 +134,86 @@ fn change(
 pub struct Access {
     sid: PSID,
     applied: Vec<(PathBuf, File)>,
+    external: Vec<(PathBuf, File, u32)>,
 }
 
 impl Access {
+    pub fn verify_existing_access(&self, process: &OwnedHandle) -> io::Result<()> {
+        if self.external.is_empty() {
+            return Ok(());
+        }
+        let mut raw = null_mut();
+        checked(unsafe {
+            OpenProcessToken(
+                process.as_raw_handle(),
+                TOKEN_DUPLICATE | TOKEN_QUERY,
+                &mut raw,
+            )
+        })?;
+        let token = owned(raw)?;
+        let mut raw = null_mut();
+        checked(unsafe {
+            DuplicateToken(token.as_raw_handle(), SecurityIdentification, &mut raw)
+        })?;
+        let client = owned(raw)?;
+        let mapping = GENERIC_MAPPING {
+            GenericRead: FILE_GENERIC_READ,
+            GenericWrite: FILE_GENERIC_WRITE,
+            GenericExecute: FILE_GENERIC_EXECUTE,
+            GenericAll: FILE_ALL_ACCESS,
+        };
+        for (path, file, desired) in &self.external {
+            let mut descriptor = null_mut();
+            let mut acl = null_mut();
+            status(unsafe {
+                GetSecurityInfo(
+                    file.as_raw_handle(),
+                    SE_FILE_OBJECT,
+                    OWNER_SECURITY_INFORMATION
+                        | GROUP_SECURITY_INFORMATION
+                        | DACL_SECURITY_INFORMATION,
+                    null_mut(),
+                    null_mut(),
+                    &mut acl,
+                    null_mut(),
+                    &mut descriptor,
+                )
+            })?;
+            let _descriptor = Allocation(descriptor);
+            if acl.is_null() {
+                return Err(io::Error::other(
+                    "external resource has no access control list",
+                ));
+            }
+            let mut privileges = [0u64; 64];
+            let mut length = std::mem::size_of_val(&privileges) as u32;
+            let mut granted = 0;
+            let mut allowed = 0;
+            checked(unsafe {
+                AccessCheck(
+                    descriptor,
+                    client.as_raw_handle(),
+                    *desired,
+                    &mapping,
+                    privileges.as_mut_ptr().cast(),
+                    &mut length,
+                    &mut granted,
+                    &mut allowed,
+                )
+            })?;
+            if allowed == 0 || granted & desired != *desired {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!(
+                        "AppContainer does not have the declared access to externally owned '{}'",
+                        path.display()
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn release(mut self) -> Result<(), String> {
         self.clear()
     }
@@ -150,7 +221,7 @@ impl Access {
     fn clear(&mut self) -> Result<(), String> {
         let mut errors = Vec::new();
         while let Some((path, file)) = self.applied.pop() {
-            if let Err(error) = change(&file, self.sid, REVOKE_ACCESS, 0, false) {
+            if let Err(error) = change(&file, self.sid, REVOKE_ACCESS, 0, 0) {
                 errors.push(format!(
                     "cannot release '{}' from AppContainer: {error}",
                     path.display()
@@ -225,9 +296,15 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
         rules.entry(path.clone()).or_default().tree |= FILE_GENERIC_EXECUTE | FILE_GENERIC_READ;
     }
     for path in &policy.read_exact {
+        if !policy.publications.is_empty() && policy.write_exact.contains(path) {
+            continue;
+        }
         rules.entry(path.clone()).or_default().object |= FILE_GENERIC_READ;
     }
     for path in policy.write_exact.difference(&policy.metadata_parents) {
+        if !policy.publications.is_empty() {
+            continue;
+        }
         rules.entry(path.clone()).or_default().object |=
             FILE_GENERIC_WRITE | FILE_GENERIC_READ | DELETE;
     }
@@ -250,7 +327,9 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
     let mut granted = Access {
         sid,
         applied: vec![],
+        external: vec![],
     };
+    let security = storage::PrivateSecurity::new().map_err(|e| e.to_string())?;
     for (path, rule) in rules {
         validate_path(&path)?;
         if path.parent().is_none() {
@@ -259,8 +338,22 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
                 path.display()
             ));
         }
-        let file = match target(&path) {
-            Ok(file) => file,
+        let file = match target(&path, security.user_sid()) {
+            Ok(Target::Owned(file)) => file,
+            Ok(Target::External(file)) => {
+                let mut mask = rule.tree | rule.object;
+                if rule.protected || mask & !(FILE_GENERIC_READ | FILE_GENERIC_EXECUTE) != 0 {
+                    return Err(format!(
+                        "cannot change access to externally owned '{}'",
+                        path.display()
+                    ));
+                }
+                if file.metadata().map_err(|e| e.to_string())?.is_dir() {
+                    mask |= FILE_TRAVERSE;
+                }
+                granted.external.push((path, file, mask));
+                continue;
+            }
             Err(error)
                 if error.kind() == io::ErrorKind::NotFound
                     && rule.tree == 0
@@ -291,14 +384,29 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
         };
         granted.applied.push((path.clone(), file));
         let file = &granted.applied.last().unwrap().1;
+        let inheritance = if directory {
+            SUB_CONTAINERS_AND_OBJECTS_INHERIT
+        } else {
+            0
+        };
         if rule.tree != 0 || !directory {
             let mask = rule.tree | if directory { 0 } else { rule.object };
             if mask != 0 {
-                change(file, sid, GRANT_ACCESS, mask, directory).map_err(error)?;
+                change(file, sid, GRANT_ACCESS, mask, inheritance).map_err(error)?;
+                if directory && mask & FILE_TRAVERSE == 0 {
+                    change(
+                        file,
+                        sid,
+                        GRANT_ACCESS,
+                        FILE_TRAVERSE,
+                        SUB_CONTAINERS_ONLY_INHERIT,
+                    )
+                    .map_err(error)?;
+                }
             }
         }
         if directory && rule.object & !rule.tree != 0 {
-            change(file, sid, GRANT_ACCESS, rule.object, false).map_err(error)?;
+            change(file, sid, GRANT_ACCESS, rule.object | FILE_TRAVERSE, 0).map_err(error)?;
         }
         if rule.protected {
             change(
@@ -306,7 +414,7 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
                 sid,
                 DENY_ACCESS,
                 (FILE_GENERIC_WRITE & !FILE_GENERIC_READ) | DELETE | FILE_DELETE_CHILD,
-                directory,
+                inheritance,
             )
             .map_err(error)?;
         }

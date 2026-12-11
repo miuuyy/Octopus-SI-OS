@@ -1,3 +1,4 @@
+const { createPrivateDirectory, moveFile, openOwnedFile } = require("./windowsStorage.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash, randomBytes } = require("node:crypto");
@@ -184,8 +185,8 @@ function createClientAttachmentStagingStore({ root }) {
     const lastModified = nonNegativeInteger(request?.lastModified, "attachment.lastModified");
     if (size > MAX_SELECTED_FILE_BYTES) throw new Error(`Attachment '${name}' exceeds ${MAX_SELECTED_FILE_BYTES} bytes.`);
     const stageRoot = path.join(path.resolve(root()), "attachment-staging");
-    await fs.promises.mkdir(stageRoot, { recursive: true, mode: 0o700 });
-    await fs.promises.chmod(stageRoot, 0o700);
+    await createPrivateDirectory(stageRoot);
+    if (process.platform !== "win32") await fs.promises.chmod(stageRoot, 0o700);
     const id = randomBytes(24).toString("base64url");
     const partialPath = path.join(stageRoot, `${id}.partial`);
     const handle = await fs.promises.open(partialPath, "wx", 0o600);
@@ -304,7 +305,7 @@ function createClientAttachmentStagingStore({ root }) {
       await entry.handle.close();
       const digest = entry.hash.digest("hex");
       const readyPath = `${entry.partialPath.slice(0, -".partial".length)}.ready`;
-      await fs.promises.rename(entry.partialPath, readyPath);
+      await moveFile(entry.partialPath, readyPath);
       const staged = {
         contentHash: digest,
         id,
@@ -390,11 +391,11 @@ function createClientAttachmentStagingStore({ root }) {
     if (entry.size > MAX_ATTACHMENT_PREVIEW_BYTES) throw new Error(`Attachment exceeds the ${MAX_ATTACHMENT_PREVIEW_BYTES} byte preview boundary.`);
     const stat = await fs.promises.lstat(entry.payloadPath);
     if (stat.isSymbolicLink() || !stat.isFile()) throw new Error("Attachment stage is not a regular file.");
-    const handle = await fs.promises.open(entry.payloadPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const handle = await openOwnedFile(entry.payloadPath);
     let preview;
     try {
       const before = await handle.stat();
-      if (!before.isFile() || before.dev !== stat.dev || before.ino !== stat.ino || before.size !== entry.size || before.uid !== process.getuid()) {
+      if (!before.isFile() || before.dev !== stat.dev || before.ino !== stat.ino || before.size !== entry.size) {
         throw new Error("Attachment stage no longer matches its captured file and size.");
       }
       const buffer = Buffer.alloc(entry.size + 1);

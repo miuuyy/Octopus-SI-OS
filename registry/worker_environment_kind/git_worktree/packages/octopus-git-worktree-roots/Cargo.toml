@@ -1,0 +1,18 @@
+[package]
+name = "octopus-git-worktree-roots"
+edition = "2024"
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+doctest = false
+
+[target.'cfg(windows)'.dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
+
+[dev-dependencies]
+tempfile = "3.23.0"
+
+[lints]
+workspace = true

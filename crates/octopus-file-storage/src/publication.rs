@@ -413,6 +413,10 @@ impl Target {
             current_identity.as_ref() == Some(&pending.stage_identity) && current_hash == expected.after_hash
         };
         if applied {
+            #[cfg(windows)]
+            if !removing {
+                crate::windows::install_publication_access(&self.path, current.as_ref().unwrap(), predecessor.as_ref())?;
+            }
             crate::sync_ordered(staged.as_ref().unwrap())?;
             sync_directory(&self.root)?;
             sync_directory(self.path.parent().unwrap())?;
@@ -847,6 +851,11 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
         if FileIdentity::from_file(&current)? != item.pending.stage_identity {
             return Err(invalid("installed batch publication target identity mismatch"));
         }
+        #[cfg(windows)]
+        {
+            crate::windows::install_publication_access(&item.target.path, &current, item.held_current.as_ref().map(|held| &held.file))?;
+            crate::sync_ordered(&current)?;
+        }
         let mut receipt = item.expected.clone();
         receipt.outcome = PublicationOutcome::Applied;
         if let Some(staged) = stage_record_once_bounded(&item.target.receipt(item.req.operation_id), &receipt, RECORD_LIMIT)? {
@@ -1001,9 +1010,26 @@ pub struct WriteGuard {
     current: Option<HeldFile>,
     may_create: bool,
     historical: Option<PublicationReceipt>,
+    #[cfg(windows)]
+    delegated: Option<crate::windows::publication::RemoteGuard>,
 }
 
 impl WriteGuard {
+    #[cfg(windows)]
+    pub(crate) fn owns_target(&self) -> bool {
+        self.lock.is_some() && self.membership.is_some()
+    }
+
+    #[cfg(windows)]
+    fn verify_before_install(&self, expected: &str, algorithm: DigestAlgorithm) -> io::Result<()> {
+        let held = self.current.as_ref().ok_or_else(|| invalid("publication lost its locked predecessor"))?;
+        held.verify()?;
+        if digest_file(&held.file, algorithm)? != expected {
+            return Err(invalid("publication predecessor changed after preparation and requires reconciliation"));
+        }
+        Ok(())
+    }
+
     pub fn acquire(path: &Path, may_create: bool) -> io::Result<Self> {
         Self::acquire_inner(path, may_create, None, false)
     }
@@ -1026,6 +1052,15 @@ impl WriteGuard {
         namespace::validate_absolute(path)?;
         if path.file_name().is_none() || path.components().any(|part| part.as_os_str() == COORDINATION_DIRECTORY) {
             return Err(invalid("publication requires an ordinary absolute file path"));
+        }
+        #[cfg(windows)]
+        if crate::windows::has_publication_broker() {
+            let operation = operation_id.ok_or_else(|| invalid("delegated publication requires an exact operation"))?;
+            let delegated = crate::windows::publication::RemoteGuard::acquire(path, operation, create_parents, may_create)?;
+            return Ok(Self {
+                target: Target::coordinates(path.to_owned()), membership: None, lock: None, current: None,
+                may_create, historical: None, delegated: Some(delegated),
+            });
         }
         if let Some(receipt) = operation_id.map(|id| history::find_file(path, id)).transpose()?.flatten() {
             return Ok(Self::from_history(receipt, may_create));
@@ -1055,12 +1090,14 @@ impl WriteGuard {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
-        Ok(Self { target, membership: Some(membership), lock: Some(lock), current, may_create, historical: None })
+        Ok(Self { target, membership: Some(membership), lock: Some(lock), current, may_create, historical: None,
+            #[cfg(windows)] delegated: None })
     }
 
     fn from_history(receipt: PublicationReceipt, may_create: bool) -> Self {
         let target = Target::coordinates(receipt.path.clone());
-        Self { target, membership: None, lock: None, current: None, may_create, historical: Some(receipt) }
+        Self { target, membership: None, lock: None, current: None, may_create, historical: Some(receipt),
+            #[cfg(windows)] delegated: None }
     }
 
     fn prior_receipt(&self, expected: &PublicationReceipt) -> io::Result<Option<PublicationReceipt>> {
@@ -1072,6 +1109,13 @@ impl WriteGuard {
     }
 
     pub fn reconcile(&self) -> io::Result<()> {
+        #[cfg(windows)]
+        if let Some(guard) = &self.delegated {
+            if guard.reconcile(None)?.is_some_and(|receipt| receipt.outcome == PublicationOutcome::Uncertain) {
+                return Err(invalid("publication remains uncertain"));
+            }
+            return Ok(());
+        }
         if let Some(receipt) = &self.historical {
             return if receipt.outcome == PublicationOutcome::Uncertain {
                 Err(invalid("historical publication remains uncertain"))
@@ -1086,6 +1130,8 @@ impl WriteGuard {
 
     pub fn reconcile_operation(&self, operation_id: &str) -> io::Result<Option<PublicationReceipt>> {
         validate_operation(operation_id)?;
+        #[cfg(windows)]
+        if let Some(guard) = &self.delegated { return guard.reconcile(Some(operation_id)); }
         let receipt = if let Some(receipt) = &self.historical {
             if receipt.operation_id != operation_id || receipt.path != self.target.path {
                 return Err(invalid("historical guard cannot reconcile a different operation"));
@@ -1135,6 +1181,8 @@ impl WriteGuard {
             outcome: PublicationOutcome::NotApplied,
             error: None,
         };
+        #[cfg(windows)]
+        if let Some(guard) = &self.delegated { return guard.commit(&expected, None); }
         if let Some(receipt) = self.prior_receipt(&expected)? {
             return Ok(receipt);
         }
@@ -1171,6 +1219,8 @@ impl WriteGuard {
         lock.verify()?;
         membership.verify()?;
         current.verify()?;
+        #[cfg(windows)]
+        self.verify_before_install(expected_before, algorithm)?;
         replace(&target.path, &stage)?;
         crate::sync_ordered(&current.file)?;
         sync_directory(&target.root)?;
@@ -1201,6 +1251,11 @@ impl WriteGuard {
         outcome: PublicationOutcome::NotApplied,
         error: None,
     };
+    #[cfg(windows)]
+    if let Some(guard) = &self.delegated {
+        if retained_stage.is_some() { return Err(invalid("cannot import an external stage through delegated publication")); }
+        return guard.commit(&expected, Some(bytes));
+    }
     if let Some(receipt) = self.prior_receipt(&expected)? {
         return Ok(receipt);
     }
@@ -1290,6 +1345,8 @@ impl WriteGuard {
         sync_directory(&target.root)?;
         #[cfg(test)]
         interrupt_at(Interruption::Linked);
+        #[cfg(windows)]
+        self.verify_before_install(expected_before.unwrap(), algorithm)?;
         replace(&link, &target.path)?;
     }
     crate::sync_ordered(&prepared)?;

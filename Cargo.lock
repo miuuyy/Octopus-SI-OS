@@ -5263,6 +5263,8 @@ dependencies = [
  "blake3",
  "flate2",
  "octopus-descriptors",
+ "octopus-file-storage",
+ "octopus-ledger",
  "serde",
  "serde_json",
 ]
@@ -5286,12 +5288,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "octopus-git-worktree-roots"
+version = "0.1.1"
+dependencies = [
+ "octopus-file-storage",
+ "tempfile",
+]
+
+[[package]]
 name = "octopus-git-worktree-tool-runtime"
 version = "0.1.1"
 dependencies = [
  "octopus-descriptors",
+ "octopus-git-worktree-roots",
  "octopus-process-session-tool-runtime",
- "tempfile",
  "tokio",
 ]
 
@@ -5678,6 +5688,8 @@ dependencies = [
  "notify",
  "octopus-descriptors",
  "octopus-file-storage",
+ "octopus-file-write-contract",
+ "octopus-git-worktree-roots",
  "octopus-interfaces",
  "octopus-ledger",
  "octopus-tool-handlers",
@@ -6115,6 +6127,7 @@ dependencies = [
  "octopus-process-session-tool-runtime",
  "octopus-tool-handlers",
  "octopus-tool-registry",
+ "octopus-verifiers",
  "octopus-worker-env",
  "serde",
  "serde_json",

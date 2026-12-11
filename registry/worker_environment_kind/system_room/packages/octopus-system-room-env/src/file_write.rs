@@ -14,13 +14,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use fs2::FileExt;
 use octopus_file_storage::publication::{self, DigestAlgorithm, PublicationOutcome, PublicationReceipt, WriteGuard};
-use octopus_file_write_contract::{DecodeBudget, JsonFormat, Preimage};
+use octopus_file_write_contract::{DecodeBudget, JsonFormat, Preimage, PublicationIdentity};
 use octopus_interfaces::InterfaceInvocationEnvelope;
 use octopus_ledger::{ArtifactRef, ContentHash};
 use octopus_worker_env::AbsPath;
 
 #[path = "file_write/ordered.rs"]
 mod ordered;
+
+#[path = "file_write/scope.rs"]
+mod scope;
+pub(crate) use scope::PublicationScope;
+
+#[cfg(all(windows, test))]
+#[path = "../tests/support/windows_publication.rs"]
+mod windows_publication;
 
 pub fn execute_file_write_result(
     input: &InterfaceInvocationEnvelope,
@@ -47,7 +55,7 @@ pub fn execute_file_write(
     max_payload_bytes: u64,
 ) -> Result<serde_json::Value, String> {
     ensure_room_kind_granted(input, room_kinds)?;
-    let roots = configured_write_roots(&root_slots.values().cloned().collect::<Vec<_>>())?;
+    let scope = PublicationScope::new(&root_slots.values().cloned().collect::<Vec<_>>(), max_payload_bytes)?;
     if !effect_root.is_absolute() {
         return Err("file.write effect root must be absolute".into());
     }
@@ -68,14 +76,14 @@ pub fn execute_file_write(
             return Err("file.write effect record differs from its original source artifact".into());
         }
     }
-    let requests = parse_write_requests(arguments, &roots, max_payload_bytes, recorded.as_ref(), effect_root)?;
+    let requests = parse_write_requests(arguments, &scope, recorded.as_ref(), effect_root)?;
     retain_write_inputs(effect_root, &requests)?;
     bind_effect_record(input, arguments, effect_root, &requests)?;
     let mut evidence = Vec::with_capacity(requests.len());
     for (index, request) in requests.iter().enumerate() {
         let operation = publication_operation_id(input, false, index)?;
         let publication = {
-            let guard = acquire_publication(&request.target, request.before_hash.as_deref(), &roots, &operation)?;
+            let guard = scope.acquire(&request.target, request.before_hash.as_deref(), &operation)?;
             guard.publish(&operation, request.before_hash.as_deref(), request.content.as_bytes(), DigestAlgorithm::Blake3)
                 .map_err(|error| format!("file.write publication at '{}' requires reconciliation: {error}", request.target.display()))?
         };
@@ -86,7 +94,7 @@ pub fn execute_file_write(
                 publication.error.as_deref().unwrap_or("durable publication could not be established")));
         }
         evidence.push(serde_json::json!({
-            "path": request.target,
+            "path": request.evidence_path,
             "before_hash": request.before_hash,
             "after_hash": after_hash,
             "bytes": request.content.len(),
@@ -97,6 +105,7 @@ pub fn execute_file_write(
 
 struct WriteRequest {
     target: PathBuf,
+    evidence_path: PathBuf,
     content: String,
     before_hash: Option<String>,
     preimage_bytes: Option<Vec<u8>>,
@@ -123,24 +132,7 @@ pub(crate) fn lock_invocation(directory: &Path) -> Result<std::fs::File, String>
 }
 
 fn publication_operation_id(input: &InterfaceInvocationEnvelope, ordered: bool, index: usize) -> Result<String, String> {
-    let artifact = serde_json::to_value(&input.artifact).map_err(|error| error.to_string())?;
-    let identity = ContentHash::of_bytes(&octopus_descriptors::canonical_bytes(&artifact)).to_hex();
-    Ok(format!("file.write:{identity}:{}:{index}", if ordered { "ordered" } else { "ordinary" }))
-}
-
-fn acquire_publication(target: &Path, before_hash: Option<&str>, roots: &[AbsPath], operation: &str) -> Result<WriteGuard, String> {
-    let guard = if before_hash.is_none() {
-        WriteGuard::acquire_creating_operation(target, operation)
-    } else {
-        WriteGuard::acquire_operation(target, false, operation)
-    }.map_err(|error| {
-        format!("file.write publication ownership at '{}' failed: {error}", target.display())
-    })?;
-    let path = canonicalize_declared_path(target)?;
-    if path.as_path() != target || !roots.iter().any(|root| path.is_within(root)) {
-        return Err(format!("file.write target '{}' changed its granted root before publication", target.display()));
-    }
-    Ok(guard)
+    Ok(PublicationIdentity::from_artifact(&input.artifact)?.write(ordered, index))
 }
 
 fn check_publication(receipt: &PublicationReceipt, operation: &str, path: &Path, before: Option<&str>, after: &str, bytes: u64) -> Result<(), String> {
@@ -152,17 +144,6 @@ fn check_publication(receipt: &PublicationReceipt, operation: &str, path: &Path,
         return Err("file.write publication receipt differs from its immutable BLAKE3 operation".into());
     }
     Ok(())
-}
-
-fn optional_hash(path: &Path) -> Result<Option<String>, String> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(ContentHash::of_bytes(&bytes).to_hex())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!(
-            "file.write could not read target '{}' under its write lock: {error}",
-            path.display()
-        )),
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -187,12 +168,11 @@ struct FileWriteEffectEntry {
 
 fn parse_write_requests(
     arguments: &serde_json::Value,
-    roots: &[AbsPath],
-    max_payload_bytes: u64,
+    scope: &PublicationScope,
     recorded: Option<&FileWriteEffectRecord>,
     effect_root: &Path,
 ) -> Result<Vec<WriteRequest>, String> {
-    let mut budget = DecodeBudget::new(max_payload_bytes)?;
+    let mut budget = DecodeBudget::new(scope.limit)?;
     let values = match arguments.get("writes") {
         Some(serde_json::Value::Array(values)) if !values.is_empty() => values.clone(),
         Some(serde_json::Value::Array(_)) => {
@@ -213,28 +193,7 @@ fn parse_write_requests(
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| "file.write entry must include non-empty string 'path'".to_string())?;
-        let requested = PathBuf::from(path);
-        if !requested.is_absolute() {
-            return Err(format!(
-                "file.write path must be absolute (the path is the permission): {path}"
-            ));
-        }
-        let declared = AbsPath::new(&requested)
-            .map_err(|e| format!("file.write path failed closed before the root check: {e}"))?;
-        let requested = canonicalize_declared_path(declared.as_path())?;
-        if !roots.iter().any(|root| requested.is_within(root)) {
-            return Err(format!(
-                "file.write refused closed: path '{}' is outside this room's permission — the \
-                 granted roots are [{}]",
-                declared.as_str(),
-                roots
-                    .iter()
-                    .map(AbsPath::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-        let target = requested.as_path().to_path_buf();
+        let target = scope.resolve(Path::new(path))?.as_path().to_path_buf();
         if !seen.insert(target.clone()) {
             return Err(format!(
                 "file.write batch repeats path '{}'",
@@ -246,19 +205,9 @@ fn parse_write_requests(
             if pinned.path != target {
                 return Err("file.write retained path differs from its immutable invocation".into());
             }
-            pinned.before_hash.as_deref().map(|hash| read_preimage(effect_root, hash, max_payload_bytes)).transpose()?
+            pinned.before_hash.as_deref().map(|hash| read_preimage(effect_root, hash, scope.limit)).transpose()?
         } else {
-            match open_regular(&target) {
-                Ok(file) => {
-                    let mut bytes = Vec::new();
-                    file.take(max_payload_bytes.checked_add(1).ok_or("file.write read limit overflow")?)
-                        .read_to_end(&mut bytes).map_err(|error| error.to_string())?;
-                    if bytes.len() as u64 > max_payload_bytes { return Err("file.write target exceeds host payload limit".into()); }
-                    Some(bytes)
-                },
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => return Err(format!("file.write could not read existing target '{}': {error}", target.display())),
-            }
+            scope.preimage(&target)?
         };
         if let Some(before) = &observed_before_bytes { budget.charge(before.len() as u64)?; }
         let format: Option<JsonFormat> = value.get("json_format").cloned()
@@ -395,6 +344,7 @@ fn parse_write_requests(
         };
         budget.charge(content.len() as u64)?;
         requests.push(WriteRequest {
+            evidence_path: scope.evidence_path(Path::new(path), &target),
             target,
             content,
             before_hash: evidence_before_hash,
@@ -661,6 +611,17 @@ fn retain_write_inputs(effect_root: &Path, requests: &[WriteRequest]) -> Result<
     Ok(())
 }
 
+fn reject_publication_metadata(path: &Path) -> Result<(), String> {
+    if path.components().any(|component| {
+        let name = component.as_os_str();
+        name == publication::COORDINATION_DIRECTORY || (cfg!(windows)
+            && name.eq_ignore_ascii_case(std::ffi::OsStr::new(publication::COORDINATION_DIRECTORY)))
+    }) {
+        return Err("file.write publication metadata is not an ordinary file target".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn canonicalize_declared_path(path: &Path) -> Result<AbsPath, String> {
     let normalized = AbsPath::new(path)
         .map_err(|error| format!("path '{}' is invalid: {error}", path.display()))?;
@@ -672,13 +633,7 @@ pub(crate) fn canonicalize_declared_path(path: &Path) -> Result<AbsPath, String>
                 for component in suffix.iter().rev() {
                     canonical.push(component);
                 }
-                if canonical.components().any(|component| {
-                    let name = component.as_os_str();
-                    name == publication::COORDINATION_DIRECTORY || (cfg!(windows)
-                        && name.eq_ignore_ascii_case(std::ffi::OsStr::new(publication::COORDINATION_DIRECTORY)))
-                }) {
-                    return Err("file.write publication metadata is not an ordinary file target".into());
-                }
+                reject_publication_metadata(&canonical)?;
                 return AbsPath::new(&canonical).map_err(|error| {
                     format!(
                         "canonical path '{}' is invalid: {error}",

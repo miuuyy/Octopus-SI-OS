@@ -90,7 +90,7 @@ fn applied_stages_retire_only_after_durable_receipts() {
     let expected: Receipt = serde_json::from_slice(&std::fs::read(directory.join("0.prepared.json")).unwrap()).unwrap();
     let batch: Batch = serde_json::from_value(args.clone()).unwrap();
     let entry = batch.writes[0].prepare(&mut DecodeBudget::new(1 << 20).unwrap()).unwrap();
-    commit_entry(&entry, expected, &directory, 0, &input, 2, &configured_write_roots(std::slice::from_ref(&root)).unwrap()).unwrap();
+    commit_entry(&entry, expected, &directory, 0, &input, 2, &PublicationScope::new(std::slice::from_ref(&root), 1 << 20).unwrap()).unwrap();
     let receipt_path = directory.join("0.receipt.json");
     let saved = std::fs::read(&receipt_path).unwrap();
     let stage = directory.join("0.bytes");

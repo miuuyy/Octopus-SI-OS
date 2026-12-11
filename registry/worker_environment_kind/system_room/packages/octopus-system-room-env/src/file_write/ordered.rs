@@ -150,7 +150,7 @@ fn execute_batch(
     max_payload_bytes: u64,
 ) -> Result<(Vec<Receipt>, Option<String>), String> {
     ensure_room_kind_granted(input, room_kinds)?;
-    let roots = configured_write_roots(&root_slots.values().cloned().collect::<Vec<_>>())?;
+    let scope = PublicationScope::new(&root_slots.values().cloned().collect::<Vec<_>>(), max_payload_bytes)?;
     let mut batch: Batch =
         serde_json::from_value(arguments.clone()).map_err(|error| error.to_string())?;
     if !batch.ordered || batch.writes.is_empty() || !effect_root.is_absolute() {
@@ -159,19 +159,19 @@ fn execute_batch(
     let mut budget = DecodeBudget::new(max_payload_bytes)?;
     let mut paths = BTreeSet::new();
     let mut entries = Vec::with_capacity(batch.writes.len());
+    let mut evidence_paths = Vec::with_capacity(batch.writes.len());
     for entry in &mut batch.writes {
         let requested = entry.path_mut();
         if !requested.is_absolute() {
             return Err("file.write ordered path must be absolute".into());
         }
-        let path = canonicalize_declared_path(requested)?;
-        if !roots.iter().any(|root| path.is_within(root))
-            || !paths.insert(path.as_path().to_path_buf())
-        {
+        let path = scope.resolve(requested)?;
+        if !paths.insert(path.as_path().to_path_buf()) {
             return Err(
                 "file.write ordered paths must be distinct and within the granted roots".into(),
             );
         }
+        evidence_paths.push(scope.evidence_path(requested, path.as_path()));
         *requested = path.as_path().to_path_buf();
         entries.push(entry.prepare(&mut budget)?);
     }
@@ -259,7 +259,7 @@ fn execute_batch(
                 let receipt = if stopped {
                     expected
                 } else {
-                    match commit_entry(entry, expected.clone(), &directory, index, input, schema, &roots) {
+                    match commit_entry(entry, expected.clone(), &directory, index, input, schema, &scope) {
                         Ok(receipt) => receipt,
                         Err(error) => Receipt {
                             outcome: Outcome::Uncertain,
@@ -281,6 +281,9 @@ fn execute_batch(
         .filter(|(_, receipt)| schema == 2 && receipt.outcome == Outcome::Applied)
         .try_for_each(|(index, receipt)| retire_stage(&directory, index, receipt));
     let unlocked = FileExt::unlock(&lock).map_err(|error| error.to_string());
+    for (receipt, path) in receipts.iter_mut().zip(evidence_paths) {
+        receipt.path = path;
+    }
     Ok((receipts, retirement.and(unlocked).err()))
 }
 
@@ -393,10 +396,10 @@ fn commit_entry(
     index: usize,
     input: &InterfaceInvocationEnvelope,
     schema: u32,
-    roots: &[AbsPath],
+    scope: &PublicationScope,
 ) -> Result<Receipt, String> {
     let operation = publication_operation_id(input, true, index)?;
-    let guard = acquire_publication(&entry.path, receipt.before_hash.as_deref(), roots, &operation)?;
+    let guard = scope.acquire(&entry.path, receipt.before_hash.as_deref(), &operation)?;
     let prepared = directory.join(format!("{index}.prepared.json"));
     let publication = if schema == 2 {
         match open_receipt(&prepared) {
@@ -427,7 +430,7 @@ fn commit_entry(
     receipt.observed_hash = if receipt.outcome == Outcome::Applied {
         Some(receipt.after_hash.clone())
     } else {
-        optional_hash(&entry.path)?
+        scope.preimage(&entry.path)?.map(|bytes| ContentHash::of_bytes(&bytes).to_hex())
     };
     receipt.error = publication.error.clone();
     if schema == 3 { receipt.publication = Some(publication); }

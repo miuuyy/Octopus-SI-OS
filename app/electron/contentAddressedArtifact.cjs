@@ -1,3 +1,4 @@
+const { openOwnedFile, openPlainFile, syncDirectory } = require("./windowsStorage.cjs");
 const fs = require("node:fs/promises");
 const { constants } = require("node:fs");
 const crypto = require("node:crypto");
@@ -101,7 +102,7 @@ async function readStableContentAddressedChunks(filePath, expectedHash, maximumB
   const stat = await fs.lstat(filePath);
   if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`${label} is not a regular file`);
   if (stat.size > maximumBytes) throw new Error(`${label} exceeds ${maximumBytes} bytes`);
-  const handle = await fs.open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const handle = await openPlainFile(filePath, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const before = await handle.stat();
     if (!before.isFile() || before.dev !== stat.dev || before.ino !== stat.ino || before.size !== stat.size || before.size > maximumBytes) {
@@ -218,11 +219,11 @@ async function materializeContentAddressedAttachment({ blobsRoot, attachment, re
     throw new Error("Selected payload exceeds the existing attachment byte bound");
   }
   const temporary = path.join(root, `.client-payload-${crypto.randomBytes(24).toString("hex")}.tmp`);
-  const input = await fs.open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const input = await openOwnedFile(source);
   let output;
   try {
     const before = await input.stat();
-    if (!before.isFile() || before.uid !== process.getuid() || before.size !== attachment.size) {
+    if (!before.isFile() || before.size !== attachment.size) {
       throw new Error("Selected attachment stage changed before materialization");
     }
     output = await fs.open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
@@ -264,8 +265,7 @@ async function materializeContentAddressedAttachment({ blobsRoot, attachment, re
     } finally {
       await file?.close(); await removeTemporaryBlob(manifestTemporary);
     }
-    const directory = await fs.open(root, constants.O_RDONLY);
-    try { await directory.sync(); } finally { await directory.close(); }
+    await syncDirectory(root);
     await revalidate();
     return { id: `${label}:${manifestHash}`, content: Array.from(Buffer.from(manifestHash, "hex")) };
   } finally {
@@ -293,7 +293,7 @@ async function prepareContentAddressedPayloadBindings({ blobsRoot, attachments, 
 async function publishImmutableBlob(temporary, destination, digest, size) {
   try { await fs.link(temporary, destination); }
   catch (error) { if (error.code !== "EEXIST") throw error; }
-  const file = await fs.open(destination, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await openPlainFile(destination);
   try {
     const before = await file.stat();
     if (!before.isFile() || before.size !== size) throw new Error("Existing artifact cache entry has another shape or size");

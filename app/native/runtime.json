@@ -10,7 +10,11 @@
   "windows_x64": {
     "node_archive_sha256": "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f",
     "python": "3.13.17",
-    "python_archive_sha256": "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
+    "python_archive_sha256": "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38",
+    "tzdata": "2026.6",
+    "tzdata_archive_sha256": "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec",
+    "cldr": "49.0.0",
+    "cldr_archive_sha256": "085b1c7d83f00692505c79d575c21eea89534466eb3e70b455688851a45c87bc"
   },
   "node_headers_sha256": "bc93bde109befc916a62348caae708a48f9550150d786398fea2d773607c18da"
 }

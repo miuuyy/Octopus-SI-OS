@@ -1,4 +1,5 @@
 const { absoluteHostPath } = require("./windowsStorage.cjs");
+const { nativePath } = require("./hostPlatform.cjs");
 const fs = require("node:fs/promises");
 const { createReadStream } = require("node:fs");
 const path = require("node:path");
@@ -409,10 +410,10 @@ async function main() {
     throw new Error(usage);
   }
   const roots = {
-    sourceRegistryRoot: args[0],
-    activeRegistryRoot: args[1],
-    libraryRoot: args[2],
-    stateRoot: args[3],
+    sourceRegistryRoot: nativePath(args[0]),
+    activeRegistryRoot: nativePath(args[1]),
+    libraryRoot: nativePath(args[2]),
+    stateRoot: nativePath(args[3]),
   };
   if (args.length > 4) {
     const { createClientDoctorReport } = require("./clientDoctorReport.cjs");

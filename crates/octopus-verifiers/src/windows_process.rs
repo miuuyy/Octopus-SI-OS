@@ -1,6 +1,10 @@
 mod broker;
+mod delegation;
+mod peers;
+pub use peers::bind_private_acl_peers;
 pub mod pipe;
 pub use broker::open_local_pipe;
+pub use delegation::{delegate, DelegateRequest, DelegatedLaunch, Delegation};
 pub use pipe::LocalPipeMode;
 mod access;
 mod container;
@@ -118,6 +122,10 @@ pub(crate) fn validate_path(path: &Path) -> Result<(), String> {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LaunchPolicy {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) publications: Vec<octopus_file_storage::windows::publication::AuthorizedFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) owner_sid: Option<String>,
     pub(crate) directories: BTreeSet<PathBuf>,
     pub(crate) read: BTreeSet<PathBuf>,
     pub(crate) write: BTreeSet<PathBuf>,
@@ -192,15 +200,29 @@ pub fn room_argv(
         .collect()
 }
 
-pub fn run() -> Result<u32, String> {
+pub fn run(verify: fn(&DelegateRequest) -> Result<DelegatedLaunch, String>) -> Result<u32, String> {
     let mut args = std::env::args_os().skip(1);
     let manifest = args.next().ok_or("missing Windows process authority")?;
+    if restricted_parent().map_err(|e| e.to_string())? {
+        if manifest != delegation::HELPER || args.next().is_some() {
+            return Err("an AppContainer may only relay a verified launch".into());
+        }
+        return delegation::relay().map_err(|e| e.to_string());
+    }
+    std::env::remove_var("OCTOPUS_PRIVATE_PUBLICATION_TRANSPORT");
+    std::env::remove_var(delegation::OWNER_SID);
     let policy: LaunchPolicy = serde_json::from_str(
         manifest
             .to_str()
             .ok_or("non-Unicode Windows process authority")?,
     )
     .map_err(|err| format!("invalid Windows process authority: {err}"))?;
+    if !policy.publications.is_empty() {
+        policy.check_publications(&policy.publications)?;
+    }
+    if let Some(sid) = &policy.owner_sid {
+        std::env::set_var(delegation::OWNER_SID, sid);
+    }
     let program = PathBuf::from(args.next().ok_or("missing Windows executable")?);
     validate_path(&program)?;
     if !program
@@ -212,8 +234,9 @@ pub fn run() -> Result<u32, String> {
     let _program_handle =
         octopus_file_storage::windows::open_regular(&program).map_err(|err| err.to_string())?;
     let profile = container::Profile::new(policy.network)?;
+    let _peer_scopes = peers::register(&policy, profile.sid()).map_err(|e| e.to_string())?;
     let access = access::acquire(&policy, &program, profile.sid())?;
-    let outcome = profile.launch(&program, args, &policy);
+    let outcome = profile.launch(&program, args, &policy, verify, &access);
     access.release()?;
     profile.remove()?;
     outcome

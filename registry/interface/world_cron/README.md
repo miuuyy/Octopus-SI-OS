@@ -17,8 +17,12 @@ and `world_home_curation`.
 The client projects triggers in **Triggers** together with the tasks that pin
 them.
 
-The descriptor binds `timezone_database_root` to the system timezone database
-through `interface_driver_config.host_slots`; copies keep that binding.
+On macOS and Linux the descriptor binds `timezone_database_root` to the
+system timezone database through `interface_driver_config.host_slots`.
+The Windows distribution declares read access to its Python directory, which
+contains IANA time zone data and the Unicode CLDR mapping of Windows zone
+names. The clock uses the Windows setting for automatic daylight saving.
+Copies keep their template's time zone binding.
 
 A cron schedule steps through UTC minutes in its time zone. In a repeated
 fall-back hour a fixed time runs once, while wildcard minutes and hours keep

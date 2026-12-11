@@ -17,7 +17,5 @@ path = "src/bin/tool_door_life.rs"
 [dependencies]
 tokio = { workspace = true, features = ["rt", "sync", "io-std", "io-util", "time", "process"] }
 octopus-descriptors = { path = "../../../../../crates/octopus-descriptors" }
+octopus-git-worktree-roots = { path = "../octopus-git-worktree-roots" }
 octopus-tool-door-runtime = { package = "octopus-process-session-tool-runtime", path = "../../../process_session/packages/octopus-process-session-tool-runtime" }
-
-[dev-dependencies]
-tempfile = "3.23.0"

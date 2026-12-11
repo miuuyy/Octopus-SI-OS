@@ -1,6 +1,7 @@
 # Octopus for Windows
 
-The Windows x64 validation build includes the Electron desktop application,
+The Windows x64 validation build requires Windows 10 build 19041 or later.
+It includes the Electron desktop application,
 the native runtime, a PowerShell-compatible terminal client and local packages.
 It runs without WSL. Use a fresh Home on a local NTFS drive. This build is
 unsigned. It is intended for evaluation before a public Windows release.
@@ -39,11 +40,37 @@ Windows owns the caption buttons, resizing and Snap layouts. Use Alt or F10
 for the window menu, F6 to cycle through visible panes, Ctrl+Tab to move
 between tabs and Alt+Left or Alt+Right for navigation. The taskbar and tray
 reflect activity across windows. Notifications open their associated work.
+On Windows 11 build 22621 or later, the translucent sidebar can use Mica.
+Contrast themes and the system transparency setting take precedence.
+Camera, microphone and notification controls in Settings open the matching
+Windows privacy or notification page.
 
 For updates, open the release page offered by the app, quit Octopus, stop
 the runtime and run the new installer. Back up your Home first. A changed
 persisted format requires a fresh Home. Uninstalling from Windows Settings
 removes the application and leaves the Home in place.
+
+## Files and commands
+
+Use full local paths such as `C:\Users\Alex\Projects\Example`. A project on
+one drive does not grant access to the whole machine. Restricted processes
+run in AppContainer and Windows Job Objects keep their children together.
+The runtime checks a nested tool request against the original entry in the
+movement ledger before it starts the tool.
+
+For linked Git worktrees, explicitly grant `git_common_root` when the shared
+Git directory is outside the granted checkout and worktree roots. A pointer
+in `.git` cannot grant access to another directory.
+
+For a file edit that names individual destinations, the process responsible
+for publishing the change checks each destination and any required previous
+contents. The tool does not need write access to the parent directory. If
+another program changes the file or holds it open without allowing replacement,
+inspect the current file before retrying.
+
+Scheduled triggers use the bundled time zone database. Select `local` to
+follow the Windows time zone, or use an IANA zone such as `Europe/Warsaw`
+to keep a schedule in the same place when you travel.
 
 ## Platform scope
 
@@ -52,9 +79,8 @@ removes the application and leaves the Home in place.
 - Project commands use Windows PowerShell. Git and PowerShell 7 are external
   tools. Install them if your chosen commands require them.
 - The restricted project environment refuses persistent shell commands when
-  the keeper cannot retain its isolation. Some restricted operations that
-  require creating exactly one file or launching nested isolated processes
-  can also be refused. Review the requested authority before running a task.
+  the command would outlive its isolation. A nested launch is refused if its
+  authority cannot be reconstructed from the original request.
 - Windows checks use an isolated runner. Installer and runtime checks do not
   assess window placement, accessibility, notification delivery or the visual
   experience on physical displays.

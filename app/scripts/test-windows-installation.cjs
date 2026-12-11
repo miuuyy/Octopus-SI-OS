@@ -16,6 +16,29 @@ const run = (program, args, options = {}) => execFileSync(program, args, {
   timeout: 240000, windowsHide: true, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], ...options,
 });
 
+function verifyClock(root, home, options) {
+  const python = path.join(root, "bin/python/python.exe");
+  const clock = path.join(home, "registry/interface/world_cron");
+  const { parseCronActivationDocument } = require(path.join(root, "electron/projection/cronActivation.cjs"));
+  const activation = require(path.join(clock, "activation.json"));
+  const zone = "America/New_York";
+  activation.activations[0].config.schedule.timezone = zone;
+  const { config } = parseCronActivationDocument(activation, "world_cron");
+  const format = new Intl.DateTimeFormat("en-GB", { timeZone: config.schedule.timezone, hour: "2-digit", minute: "2-digit" });
+  const clientTimes = [0, 6].map(month => format.format(Date.UTC(2026, month, 1, 12)));
+  assert.deepEqual(clientTimes, ["07:00", "08:00"]);
+  const probe = [
+    "import json,runpy,sys",
+    "from datetime import datetime,timezone",
+    "zone=runpy.run_path(sys.argv[1])['resolve_timezone'](sys.argv[2])",
+    "print(json.dumps([datetime(2026,m,1,12,tzinfo=timezone.utc).astimezone(zone).strftime('%H:%M') for m in (1,7)]))",
+  ].join("\n");
+  assert.deepEqual(JSON.parse(run(python, ["-IB", "-c", probe, path.join(clock, "windows_clock.py"), zone], options)), clientTimes);
+  run(python, ["-IB", "-c", "import sys,unittest;sys.path.insert(0,sys.argv.pop(1));unittest.main(module=None)",
+    path.join(clock, "tests"), "test_reclamation.Reclamation.test_binary_staging_preserves_control_bytes_and_rejects_external_links"], options);
+  console.log("Verified trigger time zones and private staging with the installed Python interpreter");
+}
+
 async function boot(installation, home) {
   const root = path.join(installation, "resources", "app");
   const load = name => require(path.join(root, "electron", name + ".cjs"));
@@ -63,11 +86,12 @@ async function boot(installation, home) {
     packageIds.push(id);
     (entry.required_packages ?? []).forEach(include);
   };
-  for (const id of ["world_operator_chat", "world_provider_codex", "world_provider_antigravity"]) include(id);
+  for (const id of ["world_operator_chat", "world_provider_codex", "world_provider_antigravity", "world_cron"]) include(id);
   await packages.installLocalPackages({ ...roots, packageIds, operationId: randomUUID(),
     expectedSourceDigests: Object.fromEntries(packageIds.map(id => [id, byId.get(id).source_digest])) });
   console.log("Installed " + packageIds.length + " packages in a fresh Windows Home");
   console.log(run(binary, ["doctor"], options).slice(-2000));
+  verifyClock(root, home, options);
   const monitor = load("runtimeHost").createRuntimeHost({
     home: () => home, sourceRegistry: () => env.OCTOPUS_SOURCE_REGISTRY, runtimeBinary: () => binary,
     launchCwd: () => home, endpoint: () => load("interfaceTransport").normalizedEndpoint("", home, "world_operator_chat").slice(7),

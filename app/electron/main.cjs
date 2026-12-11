@@ -451,7 +451,9 @@ function loadClientEnvironment() {
   if (stat) {
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("Client environment path is not a regular file");
     if (stat.size <= 0 || stat.size > 64 * 1024) throw new Error("Client environment file has an invalid size");
-    if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
+    if (process.platform === "win32") {
+      require("./windowsStorage.cjs").nativeWindowsStorage().assertPrivate(file);
+    } else if ((stat.mode & 0o077) !== 0) {
       throw new Error("Client environment file permissions are too broad; expected mode 0600");
     }
     process.loadEnvFile(file);

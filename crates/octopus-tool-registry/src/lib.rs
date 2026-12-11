@@ -289,7 +289,7 @@ impl desc::Descriptor for ToolDescriptor {
             }
         }
         for name in &self.process.inherit_env {
-            if name.trim().is_empty() || is_reserved_tool_process_env(name) {
+            if !ProcessAuthoritySpec::is_valid_environment_name(name) || is_reserved_tool_process_env(name) {
                 return Err(format!(
                     "tool descriptor '{}' process.inherit_env contains forbidden name '{}'",
                     self.id, name
@@ -317,10 +317,10 @@ impl desc::Descriptor for ToolDescriptor {
             .process
             .env
             .keys()
-            .any(|name| name.trim().is_empty() || is_reserved_tool_process_env(name))
+            .any(|name| !ProcessAuthoritySpec::is_valid_environment_name(name) || is_reserved_tool_process_env(name))
         {
             return Err(format!(
-                "tool descriptor '{}' process.env contains an empty or reserved name",
+                "tool descriptor '{}' process.env contains an invalid or reserved name",
                 self.id
             ));
         }
@@ -346,6 +346,7 @@ impl desc::Descriptor for ToolDescriptor {
             .authority
             .read_env_subpaths
             .iter()
+            .chain(&self.process.authority.optional_read_env_subpaths)
             .chain(&self.process.authority.write_env_subpaths)
             .chain(&self.process.authority.executable_env_subpaths)
         {
@@ -395,23 +396,16 @@ impl desc::Descriptor for ToolDescriptor {
     }
 }
 
-fn is_reserved_tool_process_env(name: &str) -> bool {
-    matches!(
+pub fn is_reserved_tool_process_env(name: &str) -> bool {
+    ProcessAuthoritySpec::is_reserved_environment(
         name,
-        "OCTOPUS_INTERFACE_ID"
-            | "OCTOPUS_INTERFACE_DIR"
-            | "OCTOPUS_INTERFACE_DESCRIPTOR_JSON"
-            | "OCTOPUS_VAR_DIR"
-            | "OCTOPUS_INTERFACE_VAR_DIR"
-            | "OCTOPUS_TOOL_PROCESS_DURABLE_VAR_DIR"
-            | "OCTOPUS_PRIVATE_READS_JSON"
-            | "OCTOPUS_ROOT_SLOTS_JSON"
-            | "OCTOPUS_MAX_IN_FLIGHT_TOOL_PROCESSES"
-            | "OCTOPUS_TOOL_PROCESS_PRIVATE_READ_MAX_BYTES"
-            | "OCTOPUS_MOVEMENTS_JSONL"
-            | "OCTOPUS_BLOBS_DIR"
-            | "OCTOPUS_LEDGER_INDEX_SQLITE"
-            | "TMPDIR"
+        &[
+            "OCTOPUS_INTERFACE_VAR_DIR",
+            "OCTOPUS_TOOL_PROCESS_DURABLE_VAR_DIR",
+            "OCTOPUS_PRIVATE_READS_JSON",
+            "OCTOPUS_MAX_IN_FLIGHT_TOOL_PROCESSES",
+            "OCTOPUS_TOOL_PROCESS_PRIVATE_READ_MAX_BYTES",
+        ],
     )
 }
 
@@ -549,6 +543,19 @@ mod tests {
                 env: "OCTOPUS_INTERFACE_VAR_DIR".to_string(),
                 relative_path: "secret".to_string(),
             });
+        assert!(descriptor.validate().unwrap_err().contains("reserved env"));
+    }
+
+    #[test]
+    fn tool_environment_cannot_replace_host_evidence() {
+        let mut descriptor = descriptor_with_code_kind();
+        descriptor.process.env.insert("OCTOPUS_INTERFACE_ID=value".into(), "foreign".into());
+        assert!(descriptor.validate().is_err());
+        descriptor.process.env.clear();
+        descriptor.process.authority.optional_read_env_subpaths.push(ProcessEnvironmentSubpathSpec {
+            env: "OCTOPUS_INTERFACE_HOST_IO_LIMITS".into(),
+            relative_path: "secret".into(),
+        });
         assert!(descriptor.validate().unwrap_err().contains("reserved env"));
     }
 

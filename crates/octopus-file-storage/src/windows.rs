@@ -1,9 +1,9 @@
 use std::ffi::{OsStr, OsString};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io;
 use std::mem::{offset_of, size_of};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr::{null, null_mut};
@@ -11,17 +11,24 @@ use std::ptr::{null, null_mut};
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem as nt;
 use windows_sys::Win32::Foundation::{
-    INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_NO_MORE_FILES,
-    UNICODE_STRING,
+    INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
+    STATUS_NO_MORE_FILES, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
 use windows_sys::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
 use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_SYMLINK;
 
+pub mod publication;
+pub use publication::{
+    delegated_preimage, delegated_remove_empty, has_publication_broker,
+    is_delegated_publication_target,
+};
 mod security;
+pub(crate) use security::install_publication_access;
 pub use security::{
-    PrivateSecurity, verify_private_directory, verify_private_directory_handle, verify_private_file,
+    PrivateSecurity, lock_acl_changes, register_private_acl_peer_check, verify_private_directory,
+    verify_private_directory_handle, verify_private_file,
 };
 mod lock;
 pub(crate) use lock::ObjectLock;
@@ -61,6 +68,27 @@ pub fn identity(file: &File) -> io::Result<(u64, u64)> {
         return Err(invalid("filesystem returned no file index"));
     }
     Ok((value.dwVolumeSerialNumber.into(), index))
+}
+
+pub fn final_path(file: &File) -> io::Result<PathBuf> {
+    let mut buffer = vec![0u16; 32768];
+    let size = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+            0,
+        )
+    };
+    if size == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if size as usize >= buffer.len() {
+        return Err(invalid("storage path exceeds native limits"));
+    }
+    let actual = String::from_utf16(&buffer[..size as usize])
+        .map_err(|_| invalid("storage name is not Unicode"))?;
+    normalize(Path::new(&actual))
 }
 
 pub fn links(file: &File) -> io::Result<u32> {
@@ -146,8 +174,26 @@ fn raw_child(
     options: u32,
     security: Option<&PrivateSecurity>,
 ) -> io::Result<File> {
-    let mut wide = valid_name(name)?;
-    let length = (wide.len() * 2) as u16;
+    open_native(
+        Some(parent),
+        &mut valid_name(name)?,
+        access,
+        disposition,
+        options,
+        security,
+    )
+}
+
+fn open_native(
+    parent: Option<&File>,
+    wide: &mut [u16],
+    access: u32,
+    disposition: u32,
+    options: u32,
+    security: Option<&PrivateSecurity>,
+) -> io::Result<File> {
+    let length = u16::try_from(size_of_val(wide))
+        .map_err(|_| invalid("Windows path exceeds the native name limit"))?;
     let object_name = UNICODE_STRING {
         Length: length,
         MaximumLength: length,
@@ -156,8 +202,13 @@ fn raw_child(
     let attributes = OBJECT_ATTRIBUTES {
         Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
         ObjectName: &object_name,
-        RootDirectory: parent.as_raw_handle(),
-        Attributes: OBJ_CASE_INSENSITIVE,
+        RootDirectory: parent.map_or(null_mut(), AsRawHandle::as_raw_handle),
+        Attributes: OBJ_CASE_INSENSITIVE
+            | if parent.is_none() {
+                OBJ_DONT_REPARSE
+            } else {
+                0
+            },
         SecurityDescriptor: security.map_or(null(), |s| s.descriptor()),
         ..Default::default()
     };
@@ -241,31 +292,54 @@ pub fn normalize(path: &Path) -> io::Result<PathBuf> {
     Ok(result)
 }
 
-fn walk(path: &Path, last_access: u32) -> io::Result<File> {
+fn open_path(path: &Path, access: u32, directory: Option<bool>) -> io::Result<File> {
     let (root, names) = root_and_names(path)?;
-    let mut held = validate(
-        OpenOptions::new()
-            .access_mode(if names.is_empty() {
-                last_access | QUERY
-            } else {
-                QUERY
-            })
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(root)?,
-        Some(true),
-    )?;
-    for (offset, name) in names.iter().enumerate() {
-        let access = if offset + 1 == names.len() {
-            last_access
-        } else {
-            0
-        };
-        held = validate(
-            raw_child(&held, name, access, nt::FILE_OPEN, 0, None)?,
-            Some(true),
-        )?;
+    let drive = [
+        root.as_os_str().encode_wide().next().unwrap(),
+        b':' as u16,
+        0,
+    ];
+    let mut device = [0u16; 512];
+    let count =
+        unsafe { QueryDosDeviceW(drive.as_ptr(), device.as_mut_ptr(), device.len() as u32) };
+    if count == 0 {
+        return Err(io::Error::last_os_error());
     }
-    Ok(held)
+    let end = device[..count as usize]
+        .iter()
+        .position(|c| *c == 0)
+        .ok_or_else(|| invalid("invalid drive mapping"))?;
+    let volume =
+        String::from_utf16(&device[..end]).map_err(|_| invalid("invalid native volume path"))?;
+    if !volume
+        .strip_prefix(r"\Device\HarddiskVolume")
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|n| n.is_ascii_digit()))
+    {
+        return Err(invalid(
+            "storage requires a local volume, without a redirected drive",
+        ));
+    }
+    let mut native = device[..end].to_vec();
+    if names.is_empty() {
+        native.push(b'\\' as u16);
+    }
+    for name in names {
+        native.push(b'\\' as u16);
+        native.extend(valid_name(name)?);
+    }
+    let options = if directory == Some(false) {
+        nt::FILE_NON_DIRECTORY_FILE
+    } else {
+        0
+    };
+    validate(
+        open_native(None, &mut native, access, nt::FILE_OPEN, options, None)?,
+        directory,
+    )
+}
+
+fn walk(path: &Path, last_access: u32) -> io::Result<File> {
+    open_path(path, last_access, Some(true))
 }
 
 pub(crate) fn ancestor(path: &Path) -> io::Result<File> {
@@ -288,16 +362,11 @@ fn parent(path: &Path) -> io::Result<(File, &OsStr)> {
 }
 
 pub(crate) fn inspect(path: &Path) -> io::Result<File> {
-    if path.file_name().is_none() {
-        return walk(path, 0);
-    }
-    let (dir, name) = parent(path)?;
-    validate(inspect_child(&dir, name)?, None)
+    open_path(path, 0, None)
 }
 
 pub fn open_regular(path: &Path) -> io::Result<File> {
-    let (dir, name) = parent(path)?;
-    open_child(&dir, name, false)
+    open_path(path, FILE_GENERIC_READ, Some(false))
 }
 
 fn create(

@@ -54,7 +54,9 @@ async fn completed_fixture(root: &Path, output_count: usize) -> (InterfaceLiftCo
     let pid = client.child.id().unwrap();
     write_tool_process_owner_record(&generation, &ToolProcessOwnerRecord {
         schema_version:1, generation:"a".repeat(64), formation_id:Some(formation.worker_environment_id.to_string()),
-        process_id:pid, process_group_id:pid as i32,
+        process_id:pid,
+        #[cfg(unix)]
+        process_group_id:pid as i32,
     }).unwrap();
     let completion = client.invoke(&ctx, descriptor, input.clone(), false, false, None).await.unwrap();
     client.child.kill().await.unwrap();

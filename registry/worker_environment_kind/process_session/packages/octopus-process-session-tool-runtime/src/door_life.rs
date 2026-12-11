@@ -1444,7 +1444,7 @@ fn optional_spawned_env_path(name: &str) -> PathBuf {
         .unwrap_or_default()
 }
 
-fn spawned_context_from_env(
+pub(super) fn spawned_context_from_env(
     arrivals: tokio::sync::mpsc::Sender<InterfaceActivationArrival>,
     emissions: tokio::sync::mpsc::Sender<crate::SystemInterfaceEmission>,
 ) -> Result<InterfaceLiftContext, String> {
@@ -2391,60 +2391,129 @@ impl LedgerTailReader {
         &self,
         movement: &Movement,
     ) -> Result<InterfaceInvocationEnvelope, String> {
-        let metadata = strict_interface_outbound_metadata(movement, &self.interface)?;
-        let artifact = movement.artifact.clone().ok_or_else(|| {
+        capture_envelope(&self.interface, &self.blobs_dir, self.host_io_limits, movement)
+    }
+}
+
+fn capture_envelope(
+    interface: &InterfaceId,
+    blobs_dir: &Path,
+    limits: InterfaceHostIoLimits,
+    movement: &Movement,
+) -> Result<InterfaceInvocationEnvelope, String> {
+    let metadata = strict_interface_outbound_metadata(movement, interface)?;
+    let artifact = movement.artifact.clone().ok_or_else(|| {
+        format!(
+            "outbound movement seq {} for interface '{}' carries no artifact",
+            movement.seq.0,
+            interface.as_str()
+        )
+    })?;
+    let manifest_path = blobs_dir.join(artifact.content.to_hex());
+    let artifact_file = InterfaceArtifactFile::new(&manifest_path)
+        .map_err(|e| {
             format!(
-                "outbound movement seq {} for interface '{}' carries no artifact",
-                movement.seq.0,
-                self.interface.as_str()
+                "outbound artifact manifest blob '{}' cannot be opened as a manifest: {e}",
+                manifest_path.display()
             )
-        })?;
-        let manifest_path = self.blobs_dir.join(artifact.content.to_hex());
-        let artifact_file = InterfaceArtifactFile::new(&manifest_path)
-            .map_err(|e| {
-                format!(
-                    "outbound artifact manifest blob '{}' cannot be opened as a manifest: {e}",
-                    manifest_path.display()
-                )
-            })?
-            .with_payload_cache_root(&self.blobs_dir);
-        let captured = artifact_file
-            .read_bounded(
-                self.host_io_limits.max_manifest_bytes,
-                self.host_io_limits.max_payload_bytes,
-            )
-            .map_err(|error| {
-                format!(
-                    "outbound artifact manifest blob '{}' cannot be captured: {error}",
-                    manifest_path.display()
-                )
-            })?;
-        let artifact_file = InterfaceArtifactFile::from_captured_snapshot(
-            manifest_path.clone(),
-            captured.manifest_bytes,
-            captured.payload_bytes,
+        })?
+        .with_payload_cache_root(blobs_dir);
+    let captured = artifact_file
+        .read_bounded(
+            limits.max_manifest_bytes,
+            limits.max_payload_bytes,
         )
         .map_err(|error| {
             format!(
-                "outbound artifact manifest blob '{}' cannot be pinned as a captured carrier: {error}",
+                "outbound artifact manifest blob '{}' cannot be captured: {error}",
                 manifest_path.display()
             )
         })?;
-        let mut remaining = self.host_io_limits.max_payload_bytes;
-        let mut artifact_binding_payloads: ArtifactBindingPayloadSet = Vec::new();
-        for binding_ref in &metadata.artifact_binding_refs {
-            let binding_blob_path = self.blobs_dir.join(binding_ref.content.to_hex());
-            artifact_binding_payloads.push(resolve_artifact_binding_payload(
-                &binding_blob_path, binding_ref, self.host_io_limits, &mut remaining,
-            )?);
-        }
-        Ok(InterfaceInvocationEnvelope {
-            artifact,
-            artifact_file,
-            artifact_binding_payloads,
-            metadata: Some(metadata.clone()),
-        })
+    let artifact_file = InterfaceArtifactFile::from_captured_snapshot(
+        manifest_path.clone(),
+        captured.manifest_bytes,
+        captured.payload_bytes,
+    )
+    .map_err(|error| {
+        format!(
+            "outbound artifact manifest blob '{}' cannot be pinned as a captured carrier: {error}",
+            manifest_path.display()
+        )
+    })?;
+    let mut remaining = limits.max_payload_bytes;
+    let mut artifact_binding_payloads: ArtifactBindingPayloadSet = Vec::new();
+    for binding_ref in &metadata.artifact_binding_refs {
+        let binding_blob_path = blobs_dir.join(binding_ref.content.to_hex());
+        artifact_binding_payloads.push(resolve_artifact_binding_payload(
+            &binding_blob_path, binding_ref, limits, &mut remaining,
+        )?);
     }
+    Ok(InterfaceInvocationEnvelope {
+        artifact,
+        artifact_file,
+        artifact_binding_payloads,
+        metadata: Some(metadata.clone()),
+    })
+}
+
+#[cfg(windows)]
+pub(super) fn delegated_source(
+    ctx: &InterfaceLiftContext,
+    seq: u64,
+) -> Result<(Movement, InterfaceInvocationEnvelope), String> {
+    let handles = ctx.ledger_read_handles()?;
+    let log = octopus_file_storage::windows::open_regular(handles.movements_path)
+        .map_err(|error| format!("delegated ledger open failed: {error}"))?;
+    checked_delegated_source(ctx, seq, log)
+}
+
+#[cfg(any(windows, test))]
+fn checked_delegated_source(
+    ctx: &InterfaceLiftContext,
+    seq: u64,
+    mut log: std::fs::File,
+) -> Result<(Movement, InterfaceInvocationEnvelope), String> {
+    let handles = ctx.ledger_read_handles()?;
+    let index = LedgerSqliteReader::open(handles.ledger_index_path)?;
+    let progress = index.progress()?;
+    if seq >= progress.watermark {
+        return Err("delegated tool source is outside the durable ledger".into());
+    }
+    let row = index.bounded_interface_delivery_candidate(ctx.interface.as_str(), seq, seq + 1)?
+        .filter(|row| row.seq == seq && row.end_offset <= progress.durable_end_offset)
+        .ok_or("delegated tool source is not an indexed delivery to this interface")?;
+    let length = row.end_offset - row.start_offset;
+    if length > handles.limits.max_control_frame_bytes {
+        return Err("delegated tool source exceeds its host byte limit".into());
+    }
+    if log.metadata().map_err(|error| error.to_string())?.len() < progress.durable_end_offset {
+        return Err("delegated ledger is shorter than its published index".into());
+    }
+    log.seek(std::io::SeekFrom::Start(row.start_offset)).map_err(|error| error.to_string())?;
+    let mut bytes = vec![0u8; usize::try_from(length).map_err(|e| e.to_string())?];
+    std::io::Read::read_exact(&mut log, &mut bytes).map_err(|e| e.to_string())?;
+    let line = bytes.strip_suffix(b"\n").ok_or("delegated tool source is incomplete")?;
+    if line.contains(&b'\n') {
+        return Err("delegated tool source spans multiple ledger records".into());
+    }
+    let movement = super::decode_tool_door_recovery_movement(
+        handles.movements_path, line.strip_suffix(b"\r").unwrap_or(line),
+        usize::try_from(seq).map_err(|e| e.to_string())?, handles.limits.max_control_frame_bytes,
+    )?;
+    if movement.seq.0 != seq {
+        return Err("delegated ledger record identity changed".into());
+    }
+    let envelope = capture_envelope(&ctx.interface, handles.blobs_dir, handles.limits, &movement)?;
+    let captured = envelope.artifact_file
+        .read_manifest_bounded(handles.limits.max_manifest_bytes)
+        .map_err(|e| e.to_string())?;
+    let digest = ContentHash::of_bytes(&captured.manifest_bytes);
+    if digest != envelope.artifact.content
+        || envelope.artifact.id.as_str() != format!("{}:{}", captured.manifest.label, digest.to_hex())
+    {
+        return Err("delegated source does not match its exact artifact identity".into());
+    }
+    Ok((movement, envelope))
 }
 
 fn strict_interface_outbound_metadata(
@@ -2888,6 +2957,57 @@ mod tests {
         match endpoint {
             Endpoint::Interface(id) => ("interface", id.as_str().to_string()),
         }
+    }
+
+    #[test]
+    fn windows_delegation_requires_the_exact_indexed_door_artifact() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let blobs = root.join("blobs");
+        std::fs::create_dir(&blobs).unwrap();
+        let payload = br#"{"tool":"file.write","arguments":{}}"#;
+        let hash = ContentHash::of_bytes(payload);
+        std::fs::write(blobs.join(hash.to_hex()), payload).unwrap();
+        let manifest = serde_json::to_vec(&super::InterfaceArtifactManifest {
+            label: "tool.call".into(),
+            payload_path: root.join("unused"),
+            payload_content_hash: Some(hash.to_hex()),
+        }).unwrap();
+        let digest = ContentHash::of_bytes(&manifest);
+        let manifest_path = blobs.join(digest.to_hex());
+        std::fs::write(&manifest_path, &manifest).unwrap();
+        let mut source = outbound(1, Endpoint::Interface(InterfaceId::new("source")), "door", "door");
+        source.artifact = Some(octopus_ledger::ArtifactRef {
+            id: octopus_descriptors::ArtifactId::new(format!("tool.call:{}", digest.to_hex())),
+            content: digest,
+        });
+        let movements = [filler(0), source];
+        let (log, ranges) = write_ledger(root, &movements);
+        let index = root.join("index.sqlite");
+        index_ledger(&index, &movements, &ranges);
+        let mut ctx = InterfaceLiftContext::unprivileged(
+            InterfaceId::new("door"), root.join("interface"), None, root.join("var"),
+            log.clone(), blobs, index.clone(), BTreeMap::new(),
+            tokio::sync::mpsc::channel(1).0, CancellationToken::new(),
+        );
+        ctx.host_io_limits = Some(limits());
+        let read = |ctx, seq| super::checked_delegated_source(ctx, seq, std::fs::File::open(&log).unwrap());
+        let (source, envelope) = read(&ctx, 1).unwrap();
+        assert_eq!(source, movements[1]);
+        assert_eq!(envelope.read_artifact_payload().unwrap(), payload);
+        assert!(read(&ctx, 0).is_err());
+        assert!(read(&ctx, 2).is_err());
+        let mut other = ctx.clone();
+        other.interface = InterfaceId::new("different-door");
+        assert!(read(&other, 1).is_err());
+        let mut changed = manifest.clone();
+        changed.push(b' ');
+        std::fs::write(&manifest_path, changed).unwrap();
+        assert!(read(&ctx, 1).is_err());
+        std::fs::write(&manifest_path, manifest).unwrap();
+        rusqlite::Connection::open(index).unwrap()
+            .execute("UPDATE movements SET start_offset = 0 WHERE seq = 1", []).unwrap();
+        assert!(read(&ctx, 1).is_err());
     }
 
     #[test]

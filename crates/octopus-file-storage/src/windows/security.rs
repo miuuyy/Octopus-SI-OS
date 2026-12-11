@@ -103,6 +103,10 @@ impl User {
     }
 }
 
+pub(super) fn restricted() -> io::Result<bool> {
+    Ok(User::current()?.package().is_some())
+}
+
 pub struct PrivateSecurity {
     user: User,
     storage: LocalAllocation,
@@ -185,13 +189,52 @@ pub(super) fn verify_lock(file: &File) -> io::Result<()> {
 
 fn read_only_package(sid: PSID, mask: u32) -> bool {
     use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
-    mask & !FILE_GENERIC_READ == 0
-        && unsafe {
-            IsValidSid(sid) != 0
-                && (*GetSidIdentifierAuthority(sid)).Value == [0, 0, 0, 0, 0, 15]
-                && *GetSidSubAuthorityCount(sid) == 8
-                && *GetSidSubAuthority(sid, 0) == 2
-        }
+    mask & !FILE_GENERIC_READ == 0 && package_sid(sid)
+}
+
+fn package_sid(sid: PSID) -> bool {
+    unsafe {
+        IsValidSid(sid) != 0
+            && (*GetSidIdentifierAuthority(sid)).Value == [0, 0, 0, 0, 0, 15]
+            && *GetSidSubAuthorityCount(sid) == 8
+            && *GetSidSubAuthority(sid, 0) == 2
+    }
+}
+
+static PEER_CHECK: std::sync::OnceLock<fn(&str, &File) -> bool> = std::sync::OnceLock::new();
+
+pub fn register_private_acl_peer_check(check: fn(&str, &File) -> bool) -> io::Result<()> {
+    if !restricted()? {
+        return Err(super::invalid(
+            "peer access validation requires an AppContainer",
+        ));
+    }
+    let bound = PEER_CHECK.get_or_init(|| check);
+    if !std::ptr::fn_addr_eq(*bound, check) {
+        return Err(super::invalid(
+            "peer access validation is already registered",
+        ));
+    }
+    Ok(())
+}
+
+fn authorized_package(user: &User, sid: PSID, file: &File) -> io::Result<bool> {
+    let Some(package) = user.package() else {
+        return Ok(false);
+    };
+    if unsafe { EqualSid(sid, package) } != 0 {
+        return Ok(true);
+    }
+    if !package_sid(sid) {
+        return Ok(false);
+    }
+    let candidate = User::text(sid)?;
+    Ok(
+        std::env::var("OCTOPUS_WINDOWS_AUTHORITY_OWNER_SID").is_ok_and(|owner| owner == candidate)
+            || PEER_CHECK
+                .get()
+                .is_some_and(|check| check(&candidate, file)),
+    )
 }
 
 fn verify_private(file: &File, directory: bool, coordinator: bool) -> io::Result<()> {
@@ -246,11 +289,7 @@ fn verify_private(file: &File, directory: bool, coordinator: bool) -> io::Result
             && read_only_package(sid, unsafe { (*ace.cast::<ACCESS_ALLOWED_ACE>()).Mask })
         {
             continue;
-        } else if !coordinator
-            && user
-                .package()
-                .is_some_and(|package| unsafe { EqualSid(sid, package) != 0 })
-        {
+        } else if !coordinator && authorized_package(&user, sid, file)? {
             continue;
         } else if unsafe {
             IsWellKnownSid(sid, WinLocalSystemSid) == 0
@@ -263,6 +302,208 @@ fn verify_private(file: &File, directory: bool, coordinator: bool) -> io::Result
     }
     if !owner_access {
         return Err(super::invalid("private storage lacks owner access"));
+    }
+    Ok(())
+}
+
+struct ChangeLock(OwnedHandle);
+
+pub fn lock_acl_changes() -> io::Result<impl Drop> {
+    use windows_sys::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{CreateMutexW, INFINITE, WaitForSingleObject};
+    let private = PrivateSecurity::new()?;
+    let name: Vec<_> = r"Local\Octopus.ProcessAuthority.Acl"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let raw = unsafe { CreateMutexW(private.attributes(), 0, name.as_ptr()) };
+    if raw.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+    match unsafe { WaitForSingleObject(handle.as_raw_handle(), INFINITE) } {
+        WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(ChangeLock(handle)),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+impl Drop for ChangeLock {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::System::Threading::ReleaseMutex(self.0.as_raw_handle()) };
+    }
+}
+
+struct FileAcl {
+    _descriptor: LocalAllocation,
+    acl: *mut ACL,
+    protected: bool,
+}
+
+impl FileAcl {
+    fn read(file: &File) -> io::Result<Self> {
+        let mut descriptor = null_mut();
+        let mut acl = null_mut();
+        let status = unsafe {
+            GetSecurityInfo(
+                file.as_raw_handle(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                &mut acl,
+                null_mut(),
+                &mut descriptor,
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let _descriptor = LocalAllocation(descriptor);
+        if acl.is_null() || unsafe { IsValidAcl(acl) } == 0 {
+            return Err(super::invalid(
+                "publication object lacks a valid access list",
+            ));
+        }
+        let mut control = 0;
+        let mut revision = 0;
+        if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self {
+            _descriptor,
+            acl,
+            protected: control & SE_DACL_PROTECTED != 0,
+        })
+    }
+
+    fn copy_to(&mut self, destination: *mut ACL, parent: bool) -> io::Result<bool> {
+        use windows_sys::Win32::System::SystemServices::ACCESS_DENIED_ACE_TYPE;
+        let mut changed = false;
+        for index in 0..unsafe { (*self.acl).AceCount } {
+            let mut row = null_mut();
+            if unsafe { GetAce(self.acl, u32::from(index), &mut row) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let entry = unsafe { &mut *row.cast::<ACE_HEADER>() };
+            let kind = u32::from(entry.AceType);
+            let package = matches!(kind, ACCESS_ALLOWED_ACE_TYPE | ACCESS_DENIED_ACE_TYPE)
+                && usize::from(entry.AceSize) >= size_of::<ACCESS_ALLOWED_ACE>()
+                && package_sid(unsafe {
+                    addr_of_mut!((*row.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast()
+                });
+            if parent {
+                if !package || u32::from(entry.AceFlags) & OBJECT_INHERIT_ACE == 0 {
+                    continue;
+                }
+                entry.AceFlags = INHERITED_ACE as u8;
+                changed = true;
+            } else if package
+                && (kind == ACCESS_ALLOWED_ACE_TYPE
+                    || u32::from(entry.AceFlags) & INHERITED_ACE != 0)
+            {
+                changed = true;
+                continue;
+            }
+            if unsafe {
+                AddAce(
+                    destination,
+                    ACL_REVISION_DS,
+                    u32::MAX,
+                    row,
+                    u32::from(entry.AceSize),
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(changed)
+    }
+}
+
+pub(crate) fn install_publication_access(
+    path: &Path,
+    installed: &File,
+    previous: Option<&File>,
+) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_OPEN_REPARSE_POINT, READ_CONTROL, ReOpenFile, WRITE_DAC,
+    };
+    let _lock = lock_acl_changes()?;
+    let mut source = FileAcl::read(previous.unwrap_or(installed))?;
+    let mut buffer = vec![0u32; 16383];
+    let acl = buffer.as_mut_ptr().cast::<ACL>();
+    if unsafe { InitializeAcl(acl, size_of_val(buffer.as_slice()) as u32, ACL_REVISION_DS) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut changed = source.copy_to(acl, false)?;
+    if !source.protected {
+        let parent = super::walk(
+            path.parent()
+                .ok_or_else(|| super::invalid("publication has no parent"))?,
+            READ_CONTROL,
+        )?;
+        changed |= FileAcl::read(&parent)?.copy_to(acl, true)?;
+    }
+    if previous.is_none() && !changed {
+        return Ok(());
+    }
+    if unsafe { (*acl).AceCount } == 0 {
+        return Err(super::invalid("publication would lose all access grants"));
+    }
+    let mut size = ACL_SIZE_INFORMATION::default();
+    if unsafe {
+        GetAclInformation(
+            acl,
+            (&raw mut size).cast(),
+            size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    unsafe {
+        (*acl).AclSize = u16::try_from(size.AclBytesInUse)
+            .map_err(|_| super::invalid("publication access list exceeds Windows limit"))?;
+    }
+    let raw = unsafe {
+        ReOpenFile(
+            installed.as_raw_handle(),
+            WRITE_DAC,
+            super::SHARING,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let information = DACL_SECURITY_INFORMATION
+        | if source.protected {
+            PROTECTED_DACL_SECURITY_INFORMATION
+        } else {
+            0
+        };
+    let status = unsafe {
+        SetSecurityInfo(
+            handle.as_raw_handle(),
+            SE_FILE_OBJECT,
+            information,
+            null_mut(),
+            null_mut(),
+            acl,
+            null_mut(),
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    if super::identity(installed)? != super::identity(&super::open_regular(path)?)? {
+        return Err(super::invalid(
+            "publication changed identity during ACL installation",
+        ));
     }
     Ok(())
 }

@@ -1,5 +1,5 @@
 use super::job::{checked, owned};
-use super::{pipe, LaunchPolicy, LocalPipeMode};
+use super::{delegation, pipe, LaunchPolicy, LocalPipeMode};
 use octopus_file_storage::windows::normalize;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
@@ -21,9 +21,10 @@ const MAX_REQUEST: usize = 1 << 17;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Request {
-    path: PathBuf,
-    mode: LocalPipeMode,
+enum Request {
+    Open { path: PathBuf, mode: LocalPipeMode },
+    Delegate(delegation::Attach),
+    Peer { sid: String, file: usize },
 }
 
 struct Channel {
@@ -36,7 +37,7 @@ pub(super) struct Endpoint {
     child: Channel,
 }
 
-fn channel() -> io::Result<(File, File)> {
+pub(super) fn channel() -> io::Result<(File, File)> {
     let mut reader = null_mut();
     let mut writer = null_mut();
     checked(unsafe { CreatePipe(&mut reader, &mut writer, null(), 0) })?;
@@ -70,7 +71,17 @@ impl Endpoint {
         std::env::set_var(INHERITED, format!("{}:{}", input as usize, output as usize));
     }
 
-    pub fn start(self, child: &OwnedHandle, policy: &LaunchPolicy) -> io::Result<()> {
+    pub fn start(
+        self,
+        child: &OwnedHandle,
+        policy: &LaunchPolicy,
+        delegation: Option<delegation::Host>,
+    ) -> io::Result<()> {
+        std::env::remove_var(INHERITED);
+        let owner = policy
+            .owner_sid
+            .clone()
+            .or_else(|| delegation.as_ref().map(|host| host.owner().to_owned()));
         let target = child.try_clone()?;
         let roots = policy
             .write
@@ -80,6 +91,7 @@ impl Endpoint {
         let exact = policy
             .write_exact
             .difference(&policy.metadata_parents)
+            .filter(|_| policy.publications.is_empty())
             .map(|p| normalize(p))
             .collect::<io::Result<Vec<_>>>()?;
         let mut channel = self.parent;
@@ -87,7 +99,19 @@ impl Endpoint {
             .name("octopus-local-pipes".into())
             .spawn(move || {
                 while let Ok(request) = channel.receive() {
-                    let answer = serve(request, &roots, &exact, &target);
+                    let answer = match request {
+                        Request::Open { path, mode } => serve(path, mode, &roots, &exact, &target),
+                        Request::Delegate(attach) => match &delegation {
+                            Some(host) => host.accept(&target, attach).map(|()| 0),
+                            None => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+                        },
+                        Request::Peer { sid, file } => match &owner {
+                            Some(owner) => {
+                                super::peers::allowed(owner, &sid, &target, file).map(usize::from)
+                            }
+                            None => Ok(0),
+                        },
+                    };
                     let value = match answer {
                         Ok(raw) => raw as i64,
                         Err(err) => {
@@ -104,16 +128,17 @@ impl Endpoint {
 }
 
 fn serve(
-    request: Request,
+    path: PathBuf,
+    mode: LocalPipeMode,
     roots: &[PathBuf],
     exact: &[PathBuf],
     target: &OwnedHandle,
 ) -> io::Result<usize> {
-    let path = normalize(&request.path)?;
+    let path = normalize(&path)?;
     if !roots.iter().any(|root| path.starts_with(root)) && !exact.contains(&path) {
         return Err(io::Error::from(io::ErrorKind::PermissionDenied));
     }
-    let handle = pipe::open(&path, request.mode)?;
+    let handle = pipe::open(&path, mode)?;
     let mut remote = null_mut();
     checked(unsafe {
         DuplicateHandle(
@@ -189,12 +214,8 @@ impl Channel {
         serde_json::from_slice(&request).map_err(io::Error::other)
     }
 
-    fn open(&mut self, path: &Path, mode: LocalPipeMode) -> io::Result<OwnedHandle> {
-        let request = serde_json::to_vec(&Request {
-            path: normalize(path)?,
-            mode,
-        })
-        .map_err(io::Error::other)?;
+    fn submit(&mut self, request: Request) -> io::Result<usize> {
+        let request = serde_json::to_vec(&request).map_err(io::Error::other)?;
         if request.len() > MAX_REQUEST {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
         }
@@ -207,25 +228,65 @@ impl Channel {
         if value < 0 {
             return Err(io::Error::from_raw_os_error(value.saturating_neg() as i32));
         }
-        let raw = value as HANDLE;
-        if unsafe { GetFileType(raw) } != FILE_TYPE_PIPE {
-            return Err(io::Error::other(
-                "local transport did not provide a pipe handle",
-            ));
-        }
-        owned(raw)
+        Ok(value as usize)
     }
 }
 
-pub fn open_local_pipe(path: &Path, mode: LocalPipeMode) -> io::Result<Option<OwnedHandle>> {
+fn client() -> io::Result<Option<&'static Mutex<Channel>>> {
     static CLIENT: OnceLock<io::Result<Option<Mutex<Channel>>>> = OnceLock::new();
     match CLIENT.get_or_init(Channel::inherited) {
         Err(error) => Err(io::Error::other(error.to_string())),
-        Ok(None) => Ok(None),
-        Ok(Some(channel)) => channel
-            .lock()
-            .map_err(|_| io::Error::other("local transport unavailable"))?
-            .open(path, mode)
-            .map(Some),
+        Ok(channel) => Ok(channel.as_ref()),
     }
+}
+
+pub(super) fn require_client() -> io::Result<()> {
+    client()?
+        .map(|_| ())
+        .ok_or_else(|| io::Error::other("delegation requires a private Windows authority channel"))
+}
+
+fn submit(request: Request) -> io::Result<Option<usize>> {
+    let Some(channel) = client()? else {
+        return Ok(None);
+    };
+    channel
+        .lock()
+        .map_err(|_| io::Error::other("local transport unavailable"))?
+        .submit(request)
+        .map(Some)
+}
+
+pub(super) fn attach(request: delegation::Attach) -> io::Result<()> {
+    if submit(Request::Delegate(request))? != Some(0) {
+        return Err(io::Error::other("Windows tool delegation was refused"));
+    }
+    Ok(())
+}
+
+pub(super) fn check_peer(sid: &str, file: &File) -> bool {
+    matches!(
+        submit(Request::Peer {
+            sid: sid.to_owned(),
+            file: file.as_raw_handle() as usize
+        }),
+        Ok(Some(1))
+    )
+}
+
+pub fn open_local_pipe(path: &Path, mode: LocalPipeMode) -> io::Result<Option<OwnedHandle>> {
+    let Some(value) = submit(Request::Open {
+        path: normalize(path)?,
+        mode,
+    })?
+    else {
+        return Ok(None);
+    };
+    let raw = value as HANDLE;
+    if unsafe { GetFileType(raw) } != FILE_TYPE_PIPE {
+        return Err(io::Error::other(
+            "local transport did not provide a pipe handle",
+        ));
+    }
+    owned(raw).map(Some)
 }

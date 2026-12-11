@@ -248,6 +248,8 @@ impl ProcessAuthority {
             use crate::windows_process::{self, LaunchPolicy};
             let _ = profile_root;
             let mut policy = LaunchPolicy {
+                publications: Vec::new(),
+                owner_sid: None,
                 directories: self.writable_directories.clone(),
                 read: self.readable.clone(),
                 write: self.writable.clone(),

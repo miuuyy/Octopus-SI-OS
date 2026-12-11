@@ -12,3 +12,7 @@ blake3.workspace = true
 base64 = "0.23.1"
 flate2 = "1"
 octopus-descriptors = { path = "../../../../../crates/octopus-descriptors" }
+octopus-ledger = { path = "../../../../../crates/octopus-ledger" }
+
+[target.'cfg(windows)'.dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }

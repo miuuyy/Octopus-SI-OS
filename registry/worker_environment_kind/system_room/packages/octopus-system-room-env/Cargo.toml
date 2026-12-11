@@ -39,6 +39,7 @@ octopus-tool-registry = { path = "../../../../../crates/octopus-tool-registry" }
 octopus-worker-env = { path = "../../../../../crates/octopus-worker-env" }
 
 [target.'cfg(windows)'.dependencies]
+octopus-verifiers = { path = "../../../../../crates/octopus-verifiers" }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]

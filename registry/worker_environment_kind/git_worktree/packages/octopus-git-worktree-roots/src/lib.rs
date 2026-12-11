@@ -1,6 +1,9 @@
+#[cfg(windows)]
+use octopus_file_storage::windows as storage;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub const WORKER_ENVIRONMENT_KIND: &str = "git_worktree";
 pub const REPO_ROOT_SLOT: &str = "repo_root";
 pub const GIT_COMMON_ROOT_SLOT: &str = "git_common_root";
 
@@ -9,10 +12,7 @@ const MAX_GIT_POINTER_BYTES: u64 = 64 * 1024;
 pub fn with_git_common_root(
     root_slots: &BTreeMap<String, PathBuf>,
 ) -> Result<BTreeMap<String, PathBuf>, String> {
-    let repo_root = root_slots.get(REPO_ROOT_SLOT).ok_or_else(|| {
-        format!("git_worktree requires an exact '{REPO_ROOT_SLOT}' door root binding")
-    })?;
-    let discovered = discover_git_common_root(repo_root)?;
+    let discovered = discover_git_common_root(root_slots)?;
     if let Some(bound) = root_slots.get(GIT_COMMON_ROOT_SLOT) {
         let bound = canonical_directory(bound, "bound git common root")?;
         if bound != discovered {
@@ -28,7 +28,10 @@ pub fn with_git_common_root(
     Ok(formed)
 }
 
-pub(crate) fn discover_git_common_root(repo_root: &Path) -> Result<PathBuf, String> {
+fn discover_git_common_root(root_slots: &BTreeMap<String, PathBuf>) -> Result<PathBuf, String> {
+    let repo_root = root_slots.get(REPO_ROOT_SLOT).ok_or_else(|| {
+        format!("git_worktree requires an exact '{REPO_ROOT_SLOT}' door root binding")
+    })?;
     let repo_root = canonical_directory(repo_root, "repository root")?;
     let marker = repo_root.join(".git");
     let metadata = match std::fs::symlink_metadata(&marker) {
@@ -72,7 +75,7 @@ pub(crate) fn discover_git_common_root(repo_root: &Path) -> Result<PathBuf, Stri
                 marker.display()
             )
         })?;
-    let git_dir = resolve_pointer_target(&repo_root, git_dir);
+    let git_dir = resolve_pointer_target(&repo_root, git_dir, root_slots)?;
     let git_dir = canonical_directory(&git_dir, "git directory")?;
     let common_marker = git_dir.join("commondir");
     let common_metadata = match std::fs::symlink_metadata(&common_marker) {
@@ -93,7 +96,7 @@ pub(crate) fn discover_git_common_root(repo_root: &Path) -> Result<PathBuf, Stri
     }
     let common = read_pointer_file(&common_marker, &common_metadata, "commondir pointer")?;
     canonical_directory(
-        &resolve_pointer_target(&git_dir, &common),
+        &resolve_pointer_target(&git_dir, &common, root_slots)?,
         "git common root",
     )
 }
@@ -110,7 +113,11 @@ fn read_pointer_file(
             metadata.len()
         ));
     }
-    let body = std::fs::read_to_string(path).map_err(|error| {
+    #[cfg(windows)]
+    let body = read_checked_pointer(path, metadata.len());
+    #[cfg(not(windows))]
+    let body = std::fs::read_to_string(path);
+    let body = body.map_err(|error| {
         format!(
             "git_worktree cannot read {name} '{}': {error}",
             path.display()
@@ -126,13 +133,54 @@ fn read_pointer_file(
     Ok(value.to_string())
 }
 
-fn resolve_pointer_target(base: &Path, target: &str) -> PathBuf {
+#[cfg(windows)]
+fn read_checked_pointer(path: &Path, expected_len: u64) -> std::io::Result<String> {
+    use std::io::Read;
+    let file = storage::open_regular(path)?;
+    let changed = storage::change_time(&file)?;
+    let mut raw = String::new();
+    (&file)
+        .take(MAX_GIT_POINTER_BYTES + 1)
+        .read_to_string(&mut raw)?;
+    if raw.len() as u64 != expected_len
+        || storage::change_time(&file)? != changed
+        || storage::identity(&file)? != storage::identity(&storage::open_regular(path)?)?
+    {
+        return Err(std::io::Error::other(
+            "Git pointer changed during resolution",
+        ));
+    }
+    Ok(raw)
+}
+
+fn resolve_pointer_target(
+    base: &Path,
+    target: &str,
+    _slots: &BTreeMap<String, PathBuf>,
+) -> Result<PathBuf, String> {
     let target = PathBuf::from(target);
-    if target.is_absolute() {
+    let path = if target.is_absolute() {
         target
     } else {
         base.join(target)
+    };
+    #[cfg(windows)]
+    {
+        // A .git or commondir pointer can name an unrelated host directory.
+        // Check its scope before the trusted launcher opens the target.
+        let path = storage::normalize(&path).map_err(|error| error.to_string())?;
+        for slot in [REPO_ROOT_SLOT, "worktree_root", GIT_COMMON_ROOT_SLOT] {
+            if let Some(bound) = _slots.get(slot) {
+                let root = storage::normalize(bound).map_err(|error| error.to_string())?;
+                if path.starts_with(&root) && (path != root || slot == GIT_COMMON_ROOT_SLOT) {
+                    return Ok(path);
+                }
+            }
+        }
+        Err("git_worktree pointer exceeds the bound checkout, worktree and common roots".into())
     }
+    #[cfg(not(windows))]
+    Ok(path)
 }
 
 fn canonical_directory(path: &Path, name: &str) -> Result<PathBuf, String> {
@@ -154,12 +202,29 @@ fn canonical_directory(path: &Path, name: &str) -> Result<PathBuf, String> {
             path.display()
         ));
     }
-    std::fs::canonicalize(path).map_err(|error| {
+    #[cfg(windows)]
+    let original = storage::open_directory(path).map_err(|error| {
+        format!(
+            "git_worktree cannot open {name} '{}': {error}",
+            path.display()
+        )
+    })?;
+    let canonical = std::fs::canonicalize(path).map_err(|error| {
         format!(
             "git_worktree cannot canonicalize {name} '{}': {error}",
             path.display()
         )
-    })
+    })?;
+    #[cfg(windows)]
+    {
+        let observed = storage::open_directory(&canonical).map_err(|error| error.to_string())?;
+        if storage::identity(&original).map_err(|error| error.to_string())?
+            != storage::identity(&observed).map_err(|error| error.to_string())?
+        {
+            return Err(format!("git_worktree {name} changed during resolution"));
+        }
+    }
+    Ok(canonical)
 }
 
 #[cfg(test)]
@@ -197,8 +262,12 @@ mod tests {
         .expect("gitfile");
         std::fs::write(git_dir.join("commondir"), "../..\n").expect("commondir");
 
+        let slots = BTreeMap::from([
+            (REPO_ROOT_SLOT.into(), checkout),
+            (GIT_COMMON_ROOT_SLOT.into(), common.clone()),
+        ]);
         assert_eq!(
-            discover_git_common_root(&checkout).expect("linked checkout root forms"),
+            with_git_common_root(&slots).unwrap()[GIT_COMMON_ROOT_SLOT],
             std::fs::canonicalize(common).unwrap()
         );
     }
@@ -206,7 +275,8 @@ mod tests {
     #[test]
     fn non_git_directory_is_a_kind_local_unavailability() {
         let root = tempfile::tempdir().expect("non-git root");
-        let error = discover_git_common_root(root.path()).expect_err("git is unavailable");
+        let slots = BTreeMap::from([(REPO_ROOT_SLOT.into(), root.path().to_path_buf())]);
+        let error = with_git_common_root(&slots).expect_err("git is unavailable");
         assert!(error.contains("git_worktree is unavailable"));
         assert!(error.contains("has no .git marker"));
     }

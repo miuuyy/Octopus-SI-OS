@@ -1,6 +1,8 @@
 use super::*;
 use octopus_file_storage::windows as storage;
-use octopus_verifiers::windows_process::ProcessJob;
+use octopus_verifiers::windows_process::{
+    self, DelegateRequest, DelegatedLaunch, Delegation, ProcessJob,
+};
 use std::fs::File;
 use std::io;
 
@@ -94,12 +96,21 @@ impl ToolJob {
     pub(super) fn start(
         &self,
         child: &tokio::process::Child,
+        delegation: Option<Delegation>,
     ) -> Result<(), ToolProcessInvokeError> {
         use std::os::windows::io::BorrowedHandle;
         let handle = child.raw_handle().ok_or_else(|| {
             ToolProcessInvokeError::Unavailable("tool launch lost its child handle".into())
         })?;
         let process = unsafe { BorrowedHandle::borrow_raw(handle) };
+        if let Some(delegation) = delegation {
+            let input = child.stdin.as_ref().ok_or_else(|| {
+                ToolProcessInvokeError::Unavailable("delegated tool has no standard input".into())
+            })?;
+            delegation
+                .attach(&process, &self.job, input)
+                .map_err(ToolProcessInvokeError::Unavailable)?;
+        }
         self.job.assign_and_resume(&process).map_err(|e| {
             ToolProcessInvokeError::Unavailable(format!("tool process job attachment failed: {e}"))
         })
@@ -270,4 +281,325 @@ pub(super) fn materialize_private_read_source(
         let _ = storage::remove_file(&temporary);
     }
     copy.map_err(|error| format!("private input '{declaration}' could not be retained: {error}"))
+}
+
+pub(super) enum Source<'a> {
+    Invoke(&'a ToolDescriptor, &'a ToolProcessEnvelope),
+    Release(u64),
+}
+
+impl Source<'_> {
+    pub(super) fn movement_seq(&self) -> u64 {
+        match self {
+            Self::Invoke(_, envelope) => envelope.source_movement_seq,
+            Self::Release(seq) => *seq,
+        }
+    }
+}
+
+fn exact_publications(
+    descriptor: &ToolDescriptor,
+    artifact: &ArtifactRef,
+    metadata: &InvocationMetadata,
+    arguments: &serde_json::Value,
+    durable: &Path,
+    max_bytes: u64,
+) -> Result<Vec<storage::publication::AuthorizedFile>, String> {
+    let operation = octopus_file_write_contract::authorized_publication_operation(
+        &descriptor.process.bin,
+        &descriptor.handler_config,
+        &metadata.grant().artifact_verbs,
+    )?;
+    octopus_file_write_contract::windows_publications(
+        operation, arguments, artifact, durable, max_bytes,
+    )
+}
+
+pub(super) fn prepare_delegation(
+    mut prepared: process_authority::PreparedProcess,
+    source: Source<'_>,
+    generation: String,
+    arguments: Option<&serde_json::Value>,
+    durable: Option<&Path>,
+    max_bytes: u64,
+) -> Result<(process_authority::PreparedProcess, Option<Delegation>), ToolProcessInvokeError> {
+    let unavailable = ToolProcessInvokeError::Unavailable;
+    let restricted =
+        windows_process::restricted_parent().map_err(|error| unavailable(error.to_string()))?;
+    if restricted {
+        let request = DelegateRequest {
+            tool: match &source {
+                Source::Invoke(descriptor, _) => descriptor.id.as_str().to_owned(),
+                Source::Release(_) => String::new(),
+            },
+            movement_seq: source.movement_seq(),
+            generation,
+        };
+        let delegation = windows_process::delegate(request, &mut prepared).map_err(unavailable)?;
+        return Ok((prepared, Some(delegation)));
+    }
+    if prepared.executable != prepared.program
+        && let Source::Invoke(descriptor, envelope) = source
+        && !descriptor.process.authority.write_argument_paths.is_empty()
+    {
+        let publications = exact_publications(
+            descriptor,
+            &envelope.artifact,
+            envelope
+                .metadata
+                .as_ref()
+                .ok_or_else(|| unavailable("missing publication metadata".into()))?,
+            arguments.ok_or_else(|| unavailable("missing publication arguments".into()))?,
+            durable.ok_or_else(|| unavailable("missing publication state".into()))?,
+            max_bytes,
+        )
+        .map_err(unavailable)?;
+        prepared
+            .authorize_publications(publications)
+            .map_err(unavailable)?;
+    }
+    Ok((prepared, None))
+}
+
+mod roots;
+
+fn trusted_owner(
+    ctx: &InterfaceLiftContext,
+    descriptor: &ToolDescriptor,
+) -> Result<ToolDoorOwner, String> {
+    if descriptor.interface != ctx.interface {
+        return Err("delegated tool does not belong to this interface".into());
+    }
+    let [kind] = descriptor.supported_worker_environment_kinds.as_slice() else {
+        return Err("delegated tool must name exactly one owner".into());
+    };
+    Ok(ToolDoorOwner {
+        worker_environment_kind: kind.clone(),
+        door_interface: ctx.interface.clone(),
+        max_in_flight: 16,
+        private_read_max_bytes: 4096,
+        root_slot_transform: None,
+    })
+}
+
+struct Invocation {
+    call: ToolCallArtifact,
+    key: ToolProcessKey,
+    formed: FormedToolWorkerEnvironment,
+    owner: ToolDoorOwner,
+    descriptor: ToolDescriptor,
+}
+
+fn trusted_invocation(
+    ctx: &mut InterfaceLiftContext,
+    envelope: &InterfaceInvocationEnvelope,
+    source: &Movement,
+    routing: &mut ToolProcessBrokerState,
+) -> Result<Invocation, String> {
+    let call = decode_tool_call(envelope)?.ok_or("delegated movement is not a tool call")?;
+    let captured =
+        ToolProcessEnvelope::capture(envelope, source.seq.0, &ctx.required_host_io_limits()?)?;
+    attest_tool_process_source_interface(&ctx.interface, captured.metadata.as_ref())
+        .map_err(tool_process_error_message)?;
+    require_tool_in_invocation_grant(&captured, &call.tool)?;
+    let descriptor = routing
+        .load_effective_tool_descriptor(ctx, ctx.root_slot("registry_tool_root")?, &call.tool)?
+        .ok_or("delegated tool descriptor is unavailable")?;
+    let owner = trusted_owner(ctx, &descriptor.descriptor)?;
+    roots::trusted_door_context(ctx, &owner.worker_environment_kind)?;
+    let (key, formed) = routing
+        .resolve_process_key(ctx, &call.tool, &call.arguments, &captured, &owner)
+        .map_err(|error| format!("delegated process authority refused: {error:?}"))?;
+    if formed.formation.tool_descriptor_hashes.get(&call.tool) != Some(&descriptor.canonical_hash) {
+        return Err("delegated tool descriptor changed during formation".into());
+    }
+    Ok(Invocation {
+        call,
+        key,
+        formed,
+        owner,
+        descriptor: descriptor.descriptor,
+    })
+}
+
+fn existing_private_dir(root: &Path, parts: &[&str]) -> Result<PathBuf, String> {
+    let mut path = root.to_path_buf();
+    for part in parts {
+        path.push(part);
+    }
+    let before = storage::open_directory(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+    let after = storage::open_directory(&canonical).map_err(|e| e.to_string())?;
+    if storage::normalize(&path).map_err(|e| e.to_string())?
+        != storage::normalize(&canonical).map_err(|e| e.to_string())?
+        || storage::identity(&before).map_err(|e| e.to_string())?
+            != storage::identity(&after).map_err(|e| e.to_string())?
+    {
+        return Err("delegated private directory identity changed".into());
+    }
+    Ok(canonical)
+}
+
+fn delegated_launch(
+    request: &DelegateRequest,
+    ctx: &InterfaceLiftContext,
+    key: ToolProcessKey,
+    kind: &WorkerEnvKindSpec,
+    owner: &ToolDoorOwner,
+    invocation: Option<(
+        &InterfaceInvocationEnvelope,
+        &ToolCallArtifact,
+        &ToolDescriptor,
+    )>,
+) -> Result<DelegatedLaunch, String> {
+    let expected = tool_process_generation_key_from_process_key(&key)?;
+    if expected != request.generation {
+        return Err("delegated tool generation differs from the authorized source".into());
+    }
+    let id = key
+        .formation_id
+        .as_ref()
+        .ok_or("delegation requires a formed worker environment")?;
+    let private = existing_private_dir(&ctx.interface_var_dir(), &[".tool-process-host-state"])?;
+    let generation = existing_private_dir(&private, &["generations", &expected])?;
+    let identity = blake3::hash(id.as_str().as_bytes()).to_hex();
+    let durable = existing_private_dir(&private, &["worker-environment-state", identity.as_str()])?;
+    let state_dir = existing_private_dir(&generation, &["state"])?;
+    existing_private_dir(&generation, &["private"])?;
+    let declaration = &key.declaration;
+    let maximum = private_read_max_bytes(
+        &declaration.private_read_subpaths,
+        owner.private_read_max_bytes,
+    )?;
+    let materialized = inspect_materialized_private_generation(
+        &generation,
+        &declaration.private_read_subpaths,
+        maximum,
+        &key.private_read_snapshot_hash,
+    )?;
+    if state_dir != materialized.state_dir {
+        return Err("delegated process state left its private directory".into());
+    }
+    let environment = effective_tool_process_environment(ctx, declaration)?;
+    if tool_process_environment_hash(&environment) != key.effective_environment_hash {
+        return Err("delegated tool environment changed".into());
+    }
+    let execution = execution_inputs::ExecutionInputCache::default().resolve(
+        ctx,
+        declaration,
+        Some(kind),
+        &environment,
+    )?;
+    if execution.hash != key.execution_inputs_hash {
+        return Err("delegated execution inputs changed".into());
+    }
+    let arguments = invocation.and_then(|(_, call, _)| {
+        declaration
+            .authority
+            .has_argument_paths()
+            .then_some(&call.arguments)
+    });
+    if declaration.authority.has_argument_paths() && arguments.is_none() {
+        return Err("cold release cannot authorize invocation argument paths".into());
+    }
+    let launch = PreparedToolLaunch::resolve(
+        ctx,
+        declaration,
+        arguments,
+        Some(kind),
+        environment,
+        execution,
+        &generation,
+        materialized,
+        Some(&durable),
+    )
+    .map_err(tool_process_error_message)?;
+    let publications = if !declaration.authority.write_argument_paths.is_empty() {
+        let (envelope, call, descriptor) =
+            invocation.ok_or("publication requires a source invocation")?;
+        exact_publications(
+            descriptor,
+            &envelope.artifact,
+            envelope.metadata().map_err(|error| error.to_string())?,
+            &call.arguments,
+            &durable,
+            launch.host_io_limits.max_payload_bytes,
+        )?
+    } else {
+        Vec::new()
+    };
+    Ok(DelegatedLaunch {
+        prepared: launch.prepared,
+        cwd: launch.cwd,
+        environment: launch.environment,
+        publications,
+    })
+}
+
+pub fn verify_windows_delegate(request: &DelegateRequest) -> Result<DelegatedLaunch, String> {
+    if windows_process::restricted_parent().map_err(|e| e.to_string())? {
+        return Err("a restricted caller cannot authorize another tool".into());
+    }
+    let (arrivals, _) = tokio::sync::mpsc::channel(1);
+    let (emissions, _) = tokio::sync::mpsc::channel(1);
+    let mut ctx = door_life::spawned_context_from_env(arrivals, emissions)?;
+    let (source, envelope) = door_life::delegated_source(&ctx, request.movement_seq)?;
+    let mut routing = ToolProcessBrokerState::default();
+    if let Some(release) = decode_worker_environment_release(&envelope)? {
+        if !request.tool.is_empty() {
+            return Err("release movement cannot authorize a tool invocation".into());
+        }
+        let id = WorkerEnvironmentId::parse(&release.worker_environment_id)
+            .map_err(|e| e.to_string())?;
+        let records = WorkerEnvironmentRecordStore::new(ctx.interface_var_dir());
+        let record = read_retained_worker_environment_record(&records, &id)?;
+        if record.lifecycle == WorkerEnvironmentLifecycle::Released
+            || record.last_activity_movement_seq >= source.seq.0
+        {
+            return Err("delegated release is outside the formation lifetime".into());
+        }
+        let (opening, original) = door_life::delegated_source(&ctx, record.opened_at_movement_seq)?;
+        let verified = trusted_invocation(&mut ctx, &original, &opening, &mut routing)?;
+        if verified.formed.formation != record.formation {
+            return Err("release record differs from its admitted opening grant".into());
+        }
+        validate_worker_environment_release_runtime(&envelope, &record.formation, &verified.owner)?;
+        let contract = routing.load_worker_environment_release_contract(
+            &ctx,
+            record.formation,
+            &verified.owner,
+        )?;
+        let (release_ctx, key) =
+            worker_environment_release_key(&ctx, &contract, verified.owner.private_read_max_bytes)?;
+        return delegated_launch(
+            request,
+            &release_ctx,
+            key,
+            &contract.kind,
+            &verified.owner,
+            None,
+        );
+    }
+    let verified = trusted_invocation(&mut ctx, &envelope, &source, &mut routing)?;
+    if verified.call.tool != request.tool {
+        return Err("delegated tool differs from the source movement".into());
+    }
+    if tool_door_has_exact_admitted_result(
+        &ctx,
+        &source,
+        &verified.call,
+        &envelope,
+        default_tool_door_artifact_decoder,
+    )? {
+        return Err("delegated tool invocation already has an admitted result".into());
+    }
+    refuse_released_worker_environment(&ctx, &verified.formed.formation)?;
+    delegated_launch(
+        request,
+        &ctx,
+        verified.key,
+        &verified.formed.kind,
+        &verified.owner,
+        Some((&envelope, &verified.call, &verified.descriptor)),
+    )
 }

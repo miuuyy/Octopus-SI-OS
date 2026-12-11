@@ -14,6 +14,10 @@ doctest = false
 name = "octopus-process-session-tool-door-life"
 path = "src/bin/tool_door_life.rs"
 
+[[bin]]
+name = "octopus-windows-process-authority"
+path = "src/bin/octopus-windows-process-authority.rs"
+
 [features]
 owner-contract-tests = []
 
@@ -36,6 +40,10 @@ octopus-ledger = { path = "../../../../../crates/octopus-ledger" }
 octopus-tool-handlers = { path = "../../../../../crates/octopus-tool-handlers" }
 octopus-tool-registry = { path = "../../../../../crates/octopus-tool-registry" }
 octopus-worker-env = { path = "../../../../../crates/octopus-worker-env" }
+
+[target.'cfg(windows)'.dependencies]
+octopus-file-write-contract = { path = "../../../system_room/packages/octopus-file-write-contract" }
+octopus-git-worktree-roots = { path = "../../../git_worktree/packages/octopus-git-worktree-roots" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.182"
