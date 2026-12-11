@@ -273,6 +273,19 @@ pub(crate) fn completed_source_pending_continuity(
     Ok(Some(state))
 }
 
+/// The admitted movement of the tool call that `awaited` still waits for, read from the checked session.
+pub(crate) fn awaited_effect_movement_seq(
+    session: &[SessionContextArtifact],
+    awaited: &CodexContinuityState,
+) -> Option<u64> {
+    let key = pending_request_key(awaited.interrupted_pending.as_ref()?);
+    session.iter().rev()
+        .find(|entry| entry.label == TOOL_CALL_LABEL
+            && entry.payload.get("correlation_id").and_then(serde_json::Value::as_str)
+                .is_some_and(|call| format!("tool:{call}") == key))
+        .and_then(|entry| entry.source_movement_seq)
+}
+
 impl CodexAppServerInterfaceDriver {
     pub(crate) async fn restore_pending_control(&self, control: &CodexTurnControlBroker, continuity: CodexContinuityState) {
         control.publish(CodexTurnControlTarget::RecoveredPending {
