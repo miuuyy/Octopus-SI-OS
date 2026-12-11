@@ -6,6 +6,8 @@ const DOOR: &str = "system_room_authoring_code_mode_test";
 const PROVIDER: &str = "world_provider_test";
 const ROLE: &str = "artifact-worker-role-test";
 const PRELUDE: &str = "artifact-code-mode-prelude-test";
+const CONTEXT: &str = "artifact-provider-context-test";
+const REJECTED: &str = "checked owner changed its exact role, prelude or topology bindings";
 
 fn writer() -> CheckedRunWriter {
     CheckedRunWriter {
@@ -32,7 +34,7 @@ fn record(generation: &str, bindings: &[String], nested: &[String], payload: &[A
     let input = json!({"name":"owner_input","role":"owner_input","include_context":false,
         "interface_binding":{"interface":OWNER,"config":{"artifact_policy":{"mode":"all"}}},
         "outbound_interface_bindings":[{"interface":PROVIDER,"config":{"artifact_policy":{"mode":"all"}}}],
-        "required_verified_artifacts":[],"owner_authoring":writer()});
+        "static_artifact_bindings":[CONTEXT],"required_verified_artifacts":[],"owner_authoring":writer()});
     serde_json::to_vec(&json!({
         "id":"run_test","trace":"trace:run_test","ee":"ee_test","worker":"system_worker_test","status":"idle",
         "checkpoints":[row(&output, OWNER, PROVIDER, bindings), row(&authored, DOOR, OWNER, bindings),
@@ -68,7 +70,7 @@ fn transition(before: Vec<u8>, after: Vec<u8>) -> CheckedRunTransition {
 }
 
 fn ids(extra: &[&str]) -> Vec<String> {
-    [ROLE, PRELUDE].iter().chain(extra).map(|id| (*id).to_owned()).collect()
+    [ROLE, PRELUDE, CONTEXT].iter().chain(extra).map(|id| (*id).to_owned()).collect()
 }
 
 #[test]
@@ -86,10 +88,54 @@ fn owner_generation_after_provider_payload_revision_keeps_its_role_and_prelude_b
     let foreign = record("second", &ids(&["artifact-not-granted"]), &ids(&[]), std::slice::from_ref(&image));
     assert_eq!(validate_checked_owner_transition(&transition(first.clone(), foreign)).unwrap_err(),
         "checked owner changed its exact role, prelude or topology bindings");
-    let without_prelude = record("second", &[ROLE.to_owned(), image.id.as_str().to_owned()], &ids(&[]), std::slice::from_ref(&image));
+    let without_prelude = record("second", &[ROLE.to_owned(), CONTEXT.to_owned(), image.id.as_str().to_owned()], &ids(&[]), std::slice::from_ref(&image));
     assert_eq!(validate_checked_owner_transition(&transition(first.clone(), without_prelude)).unwrap_err(),
         "checked owner changed its exact role, prelude or topology bindings");
     let unselected = record("second", &attached, &ids(&[]), &[]);
     assert_eq!(validate_checked_owner_transition(&transition(record("first", &ids(&[]), &ids(&[]), &[]), unselected)).unwrap_err(),
         "checked owner changed its exact role, prelude or topology bindings");
+}
+
+fn selected(id: &str) -> ArtifactRef {
+    ArtifactRef { id: ArtifactId::new(id), content: ContentHash::of_bytes(id.as_bytes()) }
+}
+
+fn with_access(record: Vec<u8>, generation: &str, id: &str, access: serde_json::Value) -> Vec<u8> {
+    let mut value: serde_json::Value = serde_json::from_slice(&record).unwrap();
+    let authored = format!("code_mode_{generation}_authoring_result");
+    let row = value["checkpoints"].as_array_mut().unwrap().iter_mut().find(|row| row["id"] == authored.as_str()).unwrap();
+    row["artifact_bindings"].as_array_mut().unwrap().iter_mut().find(|binding| binding["id"] == id).unwrap()["access"] = access;
+    serde_json::to_vec(&value).unwrap()
+}
+
+#[test]
+fn owner_generation_drops_payload_its_provider_no_longer_sends() {
+    let image = image();
+    let attached = ids(&[image.id.as_str()]);
+    let selected = record("second", &attached, &attached, std::slice::from_ref(&image));
+    let emptied = record("third", &ids(&[]), &attached, std::slice::from_ref(&image));
+    validate_checked_owner_transition(&transition(selected, emptied)).unwrap();
+}
+
+#[test]
+fn owner_payload_binding_stays_read_only() {
+    let image = image();
+    let first = record("first", &ids(&[]), &ids(&[]), std::slice::from_ref(&image));
+    let second = record("second", &ids(&[image.id.as_str()]), &ids(&[]), std::slice::from_ref(&image));
+    for access in [json!({"read":true,"change":true}), json!({"read":true,"create":true}), json!({"read":true,"delete":true})] {
+        let widened = with_access(second.clone(), "second", image.id.as_str(), access);
+        assert_eq!(validate_checked_owner_transition(&transition(first.clone(), widened)).unwrap_err(), REJECTED);
+    }
+}
+
+#[test]
+fn owner_keeps_role_and_context_bindings_its_provider_also_selected() {
+    let image = image();
+    for protected in [ROLE, CONTEXT] {
+        let payload = [image.clone(), selected(protected)];
+        let first = record("first", &ids(&[]), &ids(&[]), &payload);
+        let kept = ids(&[image.id.as_str()]).into_iter().filter(|id| id != protected).collect::<Vec<_>>();
+        let dropped = record("second", &kept, &ids(&[]), &payload);
+        assert_eq!(validate_checked_owner_transition(&transition(first, dropped)).unwrap_err(), REJECTED, "{protected} was dropped");
+    }
 }
