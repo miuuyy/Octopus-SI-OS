@@ -121,6 +121,8 @@ export function AppUpdateHost({
   showPreviousHomeBanner?: boolean;
 }) {
   const update = useAppUpdateState();
+  const windows = window.octopusTransport?.platform === "win32";
+  const canInstall = accessProfile === "live" && !windows;
   const previousHome = usePreviousHomeRecord();
   const [dismissedVersion, setDismissedVersion] = useState<string>(readDismissedVersion);
   const [actionInFlight, setActionInFlight] = useState<null | "starting" | "confirming" | "cancelling">(null);
@@ -232,7 +234,9 @@ export function AppUpdateHost({
               <strong className="app-update-banner-title">Octopus {update.version} is available</strong>
               <span className="app-update-banner-detail">
                 New release ready{update.assetBytes ? ` · ${formatStorageBytes(update.assetBytes)}` : ""}.
-                {accessProfile !== "live" ? " Unlock Administrator to install in-app, or open the release page." : ""}
+                {windows
+                  ? " Download the Windows installer and quit Octopus before running it."
+                  : !canInstall ? " Unlock Administrator to install in-app, or open the release page." : ""}
               </span>
             </div>
             <button
@@ -245,7 +249,7 @@ export function AppUpdateHost({
             </button>
           </div>
           <div className="app-update-banner-actions">
-            {accessProfile === "live" ? (
+            {canInstall ? (
               <OcButton disabled={actionInFlight !== null} onClick={() => void startUpdate()} size="sm" variant="primary">
                 Download &amp; update
               </OcButton>
@@ -253,9 +257,9 @@ export function AppUpdateHost({
             <OcButton
               onClick={() => void openRelease(update.releaseUrl)}
               size="sm"
-              variant={accessProfile === "live" ? "secondary" : "primary"}
+              variant={canInstall ? "secondary" : "primary"}
             >
-              View release
+              {windows ? "Open release page" : "View release"}
             </OcButton>
           </div>
         </section>

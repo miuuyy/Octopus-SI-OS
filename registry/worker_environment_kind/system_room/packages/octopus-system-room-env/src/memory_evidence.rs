@@ -126,7 +126,7 @@ fn blob(blobs: &Path, hash: &ContentHash) -> Result<Vec<u8>, Refusal> {
         return Err(unavailable(format!("the recorded artifact exceeds {MAX_BLOB_BYTES} bytes")));
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(&path)
+    crate::file_write::open_regular(&path)
         .and_then(|file| file.take(MAX_BLOB_BYTES + 1).read_to_end(&mut bytes))
         .map_err(|error| unavailable(format!("the recorded artifact cannot be read: {}", error.kind())))?;
     if bytes.len() as u64 > MAX_BLOB_BYTES || ContentHash::of_bytes(&bytes) != *hash {

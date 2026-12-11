@@ -19,6 +19,8 @@ pub struct ResolvedProcessAuthority {
 
 #[derive(Clone, Debug)]
 pub struct ProcessAuthority {
+    #[cfg(windows)]
+    writable_directories: BTreeSet<PathBuf>,
     sandbox_mode: octopus_descriptors::ProcessSandboxMode,
     readable: BTreeSet<PathBuf>,
     writable: BTreeSet<PathBuf>,
@@ -47,9 +49,23 @@ pub struct PreparedProcess {
     pub sandbox_profile: Option<std::sync::Arc<SandboxProfileFile>>,
     #[cfg(target_os = "linux")]
     linux_lease: Option<std::sync::Arc<crate::linux_process::LinuxLease>>,
+    #[cfg(windows)]
+    allow_sandbox_delegation: bool,
+    #[cfg(windows)]
+    allow_process_signals: bool,
 }
 
 impl PreparedProcess {
+    #[cfg(windows)]
+    pub fn allows_sandbox_delegation(&self) -> bool {
+        self.allow_sandbox_delegation
+    }
+
+    #[cfg(windows)]
+    pub fn allows_process_signals(&self) -> bool {
+        self.allow_process_signals
+    }
+
     pub fn command(&self) -> std::process::Command {
         let mut command = std::process::Command::new(&self.program);
         command.args(&self.args);
@@ -129,6 +145,8 @@ impl ProcessAuthority {
         readable_exact.extend(writable_exact.iter().cloned());
         readable_exact.extend(executable_exact.iter().cloned());
         Ok(Self {
+            #[cfg(windows)]
+            writable_directories: BTreeSet::new(),
             sandbox_mode,
             readable,
             writable,
@@ -203,10 +221,17 @@ impl ProcessAuthority {
                 program: executable.clone(),
                 args: args.to_vec(),
                 executable,
+                #[cfg(not(windows))]
                 environment: BTreeMap::new(),
+                #[cfg(windows)]
+                environment: crate::windows_process::launch_environment(None)?,
                 sandbox_profile: None,
                 #[cfg(target_os = "linux")]
                 linux_lease: None,
+                #[cfg(windows)]
+                allow_sandbox_delegation: self.allow_sandbox_delegation,
+                #[cfg(windows)]
+                allow_process_signals: self.allow_process_signals,
             });
         }
         #[cfg(target_os = "macos")]
@@ -218,7 +243,43 @@ impl ProcessAuthority {
             let _ = profile_root;
             return linux::prepare(self, executable, args, &cwd);
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(windows)]
+        {
+            use crate::windows_process::{self, LaunchPolicy};
+            let _ = profile_root;
+            let mut policy = LaunchPolicy {
+                directories: self.writable_directories.clone(),
+                read: self.readable.clone(),
+                write: self.writable.clone(),
+                execute: self.executable.clone(),
+                read_exact: self.readable_exact.clone(),
+                write_exact: self.writable_exact.clone(),
+                execute_exact: self.executable_exact.clone(),
+                metadata_parents: self.writable_exact_parents.clone(),
+                network: self.allow_network,
+                local_ipc: self.allow_local_ipc,
+                application_launch: self.allow_application_launch,
+                delegate: self.allow_sandbox_delegation,
+                process_signals: self.allow_process_signals,
+                deny_write: self.quiet_deny_write_exact.clone(),
+            };
+            policy.read_exact.extend(self.executable_links.clone());
+            let launcher = windows_process::launcher()?;
+            let mut environment = windows_process::launch_environment(Some(&mut policy))?;
+            if policy.delegate {
+                environment.insert(windows_process::LAUNCHER_ENV.into(), launcher.clone().into());
+            }
+            return Ok(PreparedProcess {
+                program: launcher,
+                args: policy.command_arguments(&executable, args)?,
+                executable,
+                environment,
+                sandbox_profile: None,
+                allow_sandbox_delegation: self.allow_sandbox_delegation,
+                allow_process_signals: self.allow_process_signals,
+            });
+        }
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
             let _ = (args, cwd, search_path, executable, profile_root);
             Err(
@@ -561,10 +622,13 @@ impl ProcessAuthoritySpecExecution for ProcessAuthoritySpec {
             environment,
             false,
         )?);
-        writable.extend(resolve_optional_environment_paths(
+        let optional_writes = resolve_optional_environment_paths(
             &self.optional_write_env_paths,
             environment,
-        )?);
+        )?;
+        #[cfg(windows)]
+        let optional_writes = existing_windows_write_paths(optional_writes)?;
+        writable.extend(optional_writes);
         executable.extend(resolve_environment_paths(
             &self.executable_env_paths,
             environment,
@@ -664,6 +728,16 @@ impl ProcessAuthoritySpecExecution for ProcessAuthoritySpec {
         )?
         .with_executable_links(executable_links)
         .with_writable_exact_parents(writable_exact_parents);
+        #[cfg(windows)]
+        let authority = {
+            let mut authority = authority;
+            authority.writable_directories = self.write_root_slots.iter()
+                .chain(&self.optional_write_root_slots)
+                .filter_map(|slot| root_slots.get(slot))
+                .filter(|path| path.as_os_str() != "/")
+                .cloned().collect();
+            authority
+        };
         Ok(ResolvedProcessAuthority {
             authority,
             root_slots,
@@ -697,6 +771,10 @@ fn resolve_declared_paths(
             if path.is_absolute() {
                 Ok(path.to_path_buf())
             } else {
+                #[cfg(windows)]
+                if raw == "/" {
+                    return Ok(path.to_path_buf());
+                }
                 Ok(repository_root.join(path))
             }
         })
@@ -842,6 +920,31 @@ fn resolve_optional_environment_paths(
         .cloned()
         .collect::<BTreeSet<_>>();
     resolve_environment_paths(&present, environment, false)
+}
+
+#[cfg(windows)]
+fn existing_windows_write_paths(paths: BTreeSet<PathBuf>) -> Result<BTreeSet<PathBuf>, String> {
+    use octopus_file_storage::windows::{normalize, open_directory, open_regular};
+    let mut present = BTreeSet::new();
+    for path in paths {
+        let failure = |error| format!(
+            "cannot inspect optional Windows write path '{}': {error}",
+            path.display()
+        );
+        let normalized = normalize(&path).map_err(failure)?;
+        let metadata = match std::fs::symlink_metadata(&normalized) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(failure(error)),
+        };
+        if metadata.is_dir() {
+            open_directory(&normalized).map_err(failure)?;
+        } else {
+            open_regular(&normalized).map_err(failure)?;
+        }
+        present.insert(normalized);
+    }
+    Ok(present)
 }
 
 fn resolve_environment_subpaths(
@@ -994,11 +1097,13 @@ fn resolve_argument_paths(
                     )
                 },
             )?;
+            #[cfg(windows)]
+            crate::windows_process::validate_path(Path::new(raw))?;
             let path = normalize_declared_exact_path(PathBuf::from(raw))?;
             let inside = declaration.within_root_slots.iter().any(|slot| {
                 root_slots
                     .get(slot)
-                    .is_some_and(|root| path.as_path() == root.as_path() || path.starts_with(root))
+                    .is_some_and(|root| root.as_os_str() == "/" || path.starts_with(root))
             });
             if !inside {
                 return Err(format!(
@@ -1024,7 +1129,7 @@ fn resolve_argument_paths(
                 if !declaration.within_root_slots.iter().any(|slot| {
                     root_slots
                         .get(slot)
-                        .is_some_and(|root| parent.starts_with(root))
+                        .is_some_and(|root| root.as_os_str() == "/" || parent.starts_with(root))
                 }) {
                     return Err(format!(
                         "process authority {field} pointer {:?} selected root path '{}' whose parent is outside the declared roots",
@@ -1091,6 +1196,13 @@ fn values_at_pointer_pattern<'a>(
 }
 
 fn normalize_existing_path(path: PathBuf) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        if path.as_os_str() == "/" {
+            return Ok(path);
+        }
+        crate::windows_process::validate_path(&path)?;
+    }
     if !path.is_absolute() {
         return Err(format!(
             "process authority path '{}' is not absolute",
@@ -1106,6 +1218,13 @@ fn normalize_existing_path(path: PathBuf) -> Result<PathBuf, String> {
 }
 
 fn normalize_declared_exact_path(path: PathBuf) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        if path.as_os_str() == "/" {
+            return Ok(path);
+        }
+        crate::windows_process::validate_path(&path)?;
+    }
     if !path.is_absolute() {
         return Err(format!(
             "process authority exact path '{}' is not absolute",
@@ -1114,7 +1233,9 @@ fn normalize_declared_exact_path(path: PathBuf) -> Result<PathBuf, String> {
     }
     let mut existing = path.as_path();
     let mut suffix = Vec::new();
-    while !existing.exists() {
+    while !existing.try_exists().map_err(|error| {
+        format!("process authority path '{}' cannot be inspected: {error}", existing.display())
+    })? {
         let name = existing.file_name().ok_or_else(|| {
             format!(
                 "process authority exact path '{}' has no existing ancestor",
@@ -1168,6 +1289,15 @@ fn normalize_existing_directory(path: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+fn search_candidate(root: PathBuf, command: &Path) -> PathBuf {
+    let candidate = root.join(command);
+    #[cfg(windows)]
+    if command.extension().is_none() {
+        return candidate.with_extension("exe");
+    }
+    candidate
+}
+
 pub fn resolve_executable(
     declared: &str,
     cwd: &Path,
@@ -1196,7 +1326,8 @@ pub fn resolve_executable(
             format!("process executable '{declared}' requires declared PATH resolution")
         })?;
         std::env::split_paths(&search_path)
-            .map(|root| root.join(path))
+            .filter(|root| !cfg!(windows) || root.is_absolute())
+            .map(|root| search_candidate(root, path))
             .find(|candidate| executable_file(candidate))
             .ok_or_else(|| format!("process executable '{declared}' is absent from PATH"))?
     };
@@ -1262,7 +1393,8 @@ pub fn resolve_optional_executable(
             format!("process executable '{declared}' requires declared PATH resolution")
         })?;
         let Some(found) = std::env::split_paths(&search_path)
-            .map(|root| root.join(path))
+            .filter(|root| !cfg!(windows) || root.is_absolute())
+            .map(|root| search_candidate(root, path))
             .find(|candidate| executable_file(candidate))
         else {
             return Ok(None);
@@ -1356,7 +1488,8 @@ fn search_path_links(
     }
     let Some(mut current) = search_path.and_then(|search_path| {
         std::env::split_paths(search_path)
-            .map(|root| root.join(path))
+            .filter(|root| !cfg!(windows) || root.is_absolute())
+            .map(|root| search_candidate(root, path))
             .find(|candidate| executable_file(candidate))
     }) else {
         return Ok(links);
@@ -1412,7 +1545,11 @@ fn executable_file(path: &Path) -> bool {
         use std::os::unix::fs::PermissionsExt;
         metadata.permissions().mode() & 0o111 != 0
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         true
     }
@@ -2870,8 +3007,12 @@ mod future_write_authority_tests {
             network, false, false, false, false,
             octopus_descriptors::ProcessSandboxMode::Enforced,
         ).expect("whole host authority");
+        #[cfg(unix)]
+        let executable = "/usr/bin/true".to_string();
+        #[cfg(windows)]
+        let executable = std::env::current_exe().unwrap().display().to_string();
         let prepared = whole(true)
-            .prepare("/usr/bin/true", &[], root.path(), None, root.path())
+            .prepare(&executable, &[], root.path(), None, root.path())
             .expect("whole host process");
         assert!(prepared.sandbox_profile.is_none());
         assert!(!whole(false).grants_whole_host());

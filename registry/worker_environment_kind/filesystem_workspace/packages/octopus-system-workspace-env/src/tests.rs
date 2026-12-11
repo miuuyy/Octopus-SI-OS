@@ -959,3 +959,30 @@ async fn apply_patch_failure_reports_the_partial_room_effect() {
         "line2\n"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_room_powershell_respects_unmodified_command_text_and_exact_argv() {
+    let config = super::workspace_handler_config(&ToolCall {
+        tool_id: "workspace.exec".into(),
+        arguments: json!({}),
+        handler_config: json!({
+            "operation": "start_command",
+            "default_shell": "powershell.exe",
+            "allowed_shells": ["powershell.exe", "pwsh.exe"],
+            "allow_login_shell": false
+        }),
+    }).unwrap();
+    let parse = |args| super::workspace_exec::command_argv("workspace.exec", &args, &config);
+    let script = r#"Write-Output "Привет, $env:USERNAME""#;
+    assert_eq!(
+        parse(json!({"command":script})).unwrap(),
+        ["powershell.exe", "-NoLogo", "-NoProfile", "-Command", script]
+    );
+    assert!(parse(json!({"command":script, "login":true})).is_err());
+    assert!(parse(json!({"command":script, "shell":"cmd"})).is_err());
+    assert_eq!(
+        parse(json!({"command":["tool.exe", "a b", "$x"]})).unwrap(),
+        ["tool.exe", "a b", "$x"]
+    );
+}

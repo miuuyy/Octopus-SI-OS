@@ -1,5 +1,5 @@
+const { absoluteHostPath, createPrivateDirectory, moveFile, openPlainFile, syncDirectory } = require("./windowsStorage.cjs");
 const crypto = require("node:crypto");
-const fs = require("node:fs");
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
 const Ajv2020 = require("ajv/dist/2020");
@@ -36,8 +36,8 @@ function createClientSetupStore(options) {
   const owners = normalizeOwners(options?.owners);
 
   async function ensureRoot() {
-    await fsPromises.mkdir(operationsRoot, { recursive: true, mode: 0o700 });
-    await fsPromises.mkdir(receiptsRoot, { recursive: true, mode: 0o700 });
+    await createPrivateDirectory(operationsRoot);
+    await createPrivateDirectory(receiptsRoot);
     for (const candidate of [root, operationsRoot, receiptsRoot]) {
       const stat = await fsPromises.lstat(candidate);
       if (!stat.isDirectory() || stat.isSymbolicLink()) {
@@ -633,8 +633,7 @@ async function readJsonIfPresent(file, label) {
 }
 
 async function stableReadFile(file, maximumBytes, label) {
-  const noFollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
-  const handle = await fsPromises.open(file, fs.constants.O_RDONLY | noFollow);
+  const handle = await openPlainFile(file);
   try {
     const before = await handle.stat();
     if (!before.isFile() || before.size > maximumBytes) throw new Error(`${label} exceeds its size limit or is not a regular file`);
@@ -655,7 +654,7 @@ async function writeJsonAtomic(file, value) {
   const temporary = temporaryPath(file);
   await writeTemporary(temporary, bytes);
   try {
-    await fsPromises.rename(temporary, file);
+    await moveFile(temporary, file);
     await syncDirectory(path.dirname(file));
   } catch (error) {
     await fsPromises.unlink(temporary).catch(() => undefined);
@@ -669,8 +668,7 @@ async function writeJsonCreate(file, value) {
   const temporary = temporaryPath(file);
   await writeTemporary(temporary, bytes);
   try {
-    await fsPromises.link(temporary, file);
-    await fsPromises.unlink(temporary);
+    await moveFile(temporary, file, false);
     await syncDirectory(path.dirname(file));
   } catch (error) {
     await fsPromises.unlink(temporary).catch(() => undefined);
@@ -690,15 +688,6 @@ async function writeTemporary(file, bytes) {
 
 function temporaryPath(file) {
   return path.join(path.dirname(file), `.${path.basename(file)}-${process.pid}-${crypto.randomUUID()}.tmp`);
-}
-
-async function syncDirectory(directory) {
-  const handle = await fsPromises.open(directory, "r");
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
 }
 
 function withClientSetupLock(root, operation, tails = transactionTails) {
@@ -748,7 +737,7 @@ function reportProgress(listener, operationId, step, phase, percent, detail) {
 
 function requiredAbsolutePath(value, label) {
   const text = typeof value === "string" ? value.trim() : "";
-  if (!text || !path.isAbsolute(text)) throw new Error(`${label} must be an absolute path.`);
+  if (!text || !absoluteHostPath(text)) throw new Error(`${label} must be an absolute path.`);
   return text;
 }
 

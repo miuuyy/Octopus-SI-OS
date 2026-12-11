@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 hex.workspace = true
 base64 = "0.23.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
@@ -34,7 +35,6 @@ octopus-app-server-interface = { path = "../../../../interface/world_operator_ch
 octopus-runtime = { path = "../../../../../crates/octopus-runtime" }
 octopus-app-server = { path = "../../../../../crates/octopus-app-server", features = ["owner-contract-tests"] }
 octopus-ledger-index = { path = "../../../../../crates/octopus-ledger-index" }
-octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 octopus-file-write-contract = { path = "../../../system_room/packages/octopus-file-write-contract" }
 octopus-interface-activation-app-server-transport = { path = "../../../../interface/world_operator_chat/packages/octopus-interface-activation-app-server-transport" }
 octopus-interface-transport = { path = "../../../../../crates/octopus-interface-transport" }

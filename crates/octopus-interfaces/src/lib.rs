@@ -1088,6 +1088,9 @@ fn read_open_regular_file_stable_bounded(
     maximum_bytes: u64,
     surface: CarrierSurface,
 ) -> Result<Vec<u8>, InterfaceArtifactFileError> {
+    #[cfg(windows)]
+    let changed_before = octopus_file_storage::windows::change_time(&file)
+        .map_err(|source| surface.read_error(path, source))?;
     let before = file
         .metadata()
         .map_err(|source| surface.read_error(path, source))?;
@@ -1114,7 +1117,12 @@ fn read_open_regular_file_stable_bounded(
     let after = file
         .metadata()
         .map_err(|source| surface.read_error(path, source))?;
-    if observed != before.len() || !same_open_file_state(&before, &after) {
+    #[cfg(windows)]
+    let changed = changed_before != octopus_file_storage::windows::change_time(&file)
+        .map_err(|source| surface.read_error(path, source))?;
+    #[cfg(unix)]
+    let changed = false;
+    if changed || observed != before.len() || !same_open_file_state(&before, &after) {
         return Err(InterfaceArtifactFileError::ChangedDuringRead {
             surface: surface.name(), path: path.display().to_string(),
         });
@@ -1141,13 +1149,7 @@ fn open_regular_file_no_follow(
     path: &Path,
     surface: CarrierSurface,
 ) -> Result<std::fs::File, InterfaceArtifactFileError> {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
+    octopus_file_storage::windows::open_regular(path)
         .map_err(|source| surface.read_error(path, source))
 }
 
@@ -1361,9 +1363,16 @@ fn open_binding_carrier_no_follow(path: &Path) -> Result<std::fs::File, Interfac
 }
 
 fn validate_binding_carrier_path(path: &Path) -> Result<(), InterfaceArtifactFileError> {
-    if !path.is_absolute() || path.canonicalize()
-        .map_err(|error| CarrierSurface::Payload.read_error(path, error))? != path
-    {
+    let canonical = path.canonicalize().map_err(|error| CarrierSurface::Payload.read_error(path, error))?;
+    #[cfg(windows)]
+    let exact = {
+        let normalize = |value: &Path| octopus_file_storage::windows::normalize(value)
+            .map_err(|error| CarrierSurface::Payload.read_error(value, error));
+        normalize(path)? == normalize(&canonical)?
+    };
+    #[cfg(not(windows))]
+    let exact = canonical == path;
+    if !path.is_absolute() || !exact {
         return Err(InterfaceArtifactFileError::UnsafeCarrier {
             surface: "payload", path: path.display().to_string(),
             detail: "bound payload path is not its exact canonical path",

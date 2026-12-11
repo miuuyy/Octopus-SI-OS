@@ -195,6 +195,7 @@ async function startupChecks() {
   let guard, engineAvailable = false;
   const engineProof = Object.freeze({ receipt: "packaged-source-proof" });
   const context = vm.createContext({ path, console, process: { resourcesPath: "/client/Octopus.app/Contents/Resources", execPath: "/client/Octopus.app/Contents/MacOS/Octopus", arch: "arm64", versions: { node: clientRuntime.node, electron: clientRuntime.electron } }, resolveOctopusHome: () => "/test/home", initializeRuntimeHost: async () => {}, app: { whenReady: async () => {}, isPackaged: true }, clientSetupPackageRoots: () => ({ activeRegistryRoot: "/test/home/registry", stateRoot: "/test/home/client/package-state" }),
+    isWindows: false,
     registerLocalPackageMutationGuard({ guard: callback }) { calls.push("guard"); guard = callback; return () => {}; },
     async withLocalPackageInstallation(_options, callback) { return callback(installation); },
     fs: { promises: { async lstat() { return { isFile: () => true, isSymbolicLink: () => false, size: 256 }; }, async readFile(file) { return JSON.stringify(file.endsWith("host.json") ? machine : door); }, async realpath(file) { return file; } } },

@@ -1,3 +1,4 @@
+const hostPlatform = require("./hostPlatform.cjs");
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const net = require("node:net");
@@ -34,10 +35,17 @@ function createProcessViewerManager(options) {
       }
     }
     const credential = await readViewerCredential(descriptor.data.auth_file);
-    const socketMetadata = await fs.lstat(descriptor.viewerUrl);
-    if (!socketMetadata.isSocket() || socketMetadata.isSymbolicLink()
-      || (socketMetadata.mode & 0o077) !== 0) {
-      throw new Error("Process viewer endpoint is not a private local socket");
+    if (process.platform === "win32") {
+      const pipe = hostPlatform.localEndpoint(descriptor.viewerUrl);
+      if (!require("./windowsStorage.cjs").nativeWindowsStorage().pipeIdentity(pipe)) {
+        throw new Error("Process viewer pipe is not ready");
+      }
+    } else {
+      const socketMetadata = await fs.lstat(descriptor.viewerUrl);
+      if (!socketMetadata.isSocket() || socketMetadata.isSymbolicLink()
+        || (socketMetadata.mode & 0o077) !== 0) {
+        throw new Error("Process viewer endpoint is not a private local socket");
+      }
     }
     const sessionId = crypto.randomBytes(18).toString("base64url");
     const session = new ProcessViewerSession({
@@ -146,7 +154,7 @@ class ProcessViewerSession {
         resolve: () => { clearTimeout(timeout); resolve(); },
         reject: (error) => { clearTimeout(timeout); reject(error); },
       };
-      const socket = net.createConnection({ path: this.descriptor.viewerUrl });
+      const socket = net.createConnection({ path: hostPlatform.localEndpoint(this.descriptor.viewerUrl) });
       this.socket = socket;
       socket.setNoDelay(true);
       socket.on("connect", () => {
@@ -414,7 +422,7 @@ async function readViewerCredential(file) {
   if (!path.isAbsolute(file)) throw new Error("Process viewer credential path is unavailable");
   const metadata = await fs.lstat(file);
   if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size < 16 || metadata.size > 256
-    || (metadata.mode & 0o077) !== 0) {
+    || !require("./windowsStorage.cjs").privateEntry(file, metadata.mode)) {
     throw new Error("Process viewer credential is invalid");
   }
   const value = (await fs.readFile(file, "utf8")).trim();

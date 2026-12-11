@@ -189,19 +189,22 @@ impl RoomProjectionCursor {
                 self.path.display()
             ));
         }
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true);
         #[cfg(unix)]
-        {
+        let opened = {
             use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW);
-        }
-        let mut file = options.open(&self.path).map_err(|error| {
+            std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&self.path)
+        };
+        #[cfg(windows)]
+        let opened = octopus_file_storage::windows::open_regular(&self.path);
+        let mut file = opened.map_err(|error| {
             format!(
                 "MCP stdio projected event cursor '{}' cannot be opened: {error}",
                 self.path.display()
             )
         })?;
+        #[cfg(windows)]
+        octopus_file_storage::windows::verify_private_file(&file)
+            .map_err(|error| format!("MCP stdio cursor is not a private file: {error}"))?;
         validate_projection_cursor_metadata(
             &self.path,
             &file.metadata().map_err(|error| {
@@ -302,13 +305,7 @@ impl RoomProjectionCursor {
                     self.path.display()
                 )
             })?;
-            let directory = std::fs::File::open(parent).map_err(|error| {
-                format!(
-                    "MCP stdio projected event cursor directory '{}' cannot be opened: {error}",
-                    parent.display()
-                )
-            })?;
-            directory.sync_all().map_err(|error| {
+            octopus_file_storage::sync_directory_all(parent).map_err(|error| {
                 format!(
                     "MCP stdio projected event cursor directory '{}' cannot be synced: {error}",
                     parent.display()
@@ -371,14 +368,15 @@ fn create_projection_cursor_temp(
             std::process::id(),
             sequence
         ));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
         #[cfg(unix)]
-        {
+        let opened = {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-        }
-        match options.open(&temp) {
+            std::fs::OpenOptions::new().write(true).create_new(true)
+                .mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&temp)
+        };
+        #[cfg(windows)]
+        let opened = octopus_file_storage::windows::create_private_file(&temp);
+        match opened {
             Ok(file) => return Ok((temp, file)),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
@@ -460,8 +458,7 @@ impl McpStdioRoom {
             .map_err(|error| ToolProcessError::Unavailable(error.to_string()))?;
         match std::fs::create_dir(&call_root) {
             Ok(()) => {
-                std::fs::File::open(&result_root)
-                    .and_then(|file| file.sync_all())
+                octopus_file_storage::sync_directory_all(&result_root)
                     .map_err(|error| ToolProcessError::Unavailable(error.to_string()))?;
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -1427,6 +1424,13 @@ fn is_transport_failure(message: &str) -> bool {
         || lower.contains("session terminated")
 }
 
+fn sync_result_file(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(windows)]
+    { octopus_file_storage::sync_ordered(file) }
+    #[cfg(unix)]
+    { file.sync_all() }
+}
+
 fn materialize_completed_result(
     root: &Path,
     completed: &InterfaceArtifactFile,
@@ -1441,18 +1445,16 @@ fn materialize_completed_result(
             .read_manifest()
             .map_err(|error| error.to_string())?;
         std::fs::File::open(&manifest.payload_path)
-            .and_then(|file| file.sync_all())
+            .and_then(|file| sync_result_file(&file))
             .map_err(|error| error.to_string())?;
         std::fs::File::open(artifact.manifest_path())
-            .and_then(|file| file.sync_all())
+            .and_then(|file| sync_result_file(&file))
             .map_err(|error| error.to_string())?;
         std::fs::hard_link(artifact.manifest_path(), completed.manifest_path())
             .map_err(|error| error.to_string())?;
-        std::fs::File::open(root)
-            .and_then(|file| file.sync_all())
+        octopus_file_storage::sync_directory_all(root)
             .map_err(|error| error.to_string())?;
-        std::fs::File::open(root.parent().ok_or("MCP result root has no parent")?)
-            .and_then(|file| file.sync_all())
+        octopus_file_storage::sync_directory_all(root.parent().ok_or("MCP result root has no parent")?)
             .map_err(|error| error.to_string())?;
         Ok(())
     };

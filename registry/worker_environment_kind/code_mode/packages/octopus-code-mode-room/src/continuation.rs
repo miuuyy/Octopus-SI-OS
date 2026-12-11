@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1275,6 +1275,8 @@ pub fn validate_directory(path: &Path) -> Result<(), String> {
             return Err("code mode private directory is not owner-only".into());
         }
     }
+    #[cfg(windows)]
+    octopus_file_storage::windows::verify_private_directory(path).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -1295,9 +1297,18 @@ fn read_record_bytes(path: &Path) -> Result<Vec<u8>, String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW);
     }
-    let mut file = options
-        .open(path)
-        .map_err(|e| format!("code mode record {}: {e}", path.display()))?;
+    #[cfg(windows)]
+    let mut file = {
+        use octopus_file_storage::windows as storage;
+        let file = storage::open_regular(path).map_err(|e| format!("code mode record {}: {e}", path.display()))?;
+        storage::verify_private_file(&file).map_err(|e| e.to_string())?;
+        if storage::links(&file).map_err(|e| e.to_string())? != 1 {
+            return Err("code mode private record ownership changed".into());
+        }
+        file
+    };
+    #[cfg(unix)]
+    let mut file = options.open(path).map_err(|e| format!("code mode record {}: {e}", path.display()))?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() || metadata.len() > RECORD_BYTES as u64 {
         return Err("code mode record is not a bounded regular file".into());
@@ -1350,7 +1361,10 @@ fn publish_record(path: &Path, value: &impl Serialize, exact_existing: bool) -> 
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
+    #[cfg(unix)]
     let mut file = options.open(&temporary).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let mut file = octopus_file_storage::windows::create_private_file(&temporary).map_err(|e| e.to_string())?;
     let outcome: Result<bool, String> = (|| {
         file.write_all(&bytes).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
@@ -1381,8 +1395,7 @@ fn publish_record(path: &Path, value: &impl Serialize, exact_existing: bool) -> 
     if exact_existing && !moved && read_record_bytes(path)? != bytes {
         return Err(format!("code mode prospective record {} conflicts with its immutable bytes", path.display()));
     }
-    File::open(parent)
-        .and_then(|file| file.sync_all())
+    octopus_file_storage::sync_directory_all(parent)
         .map_err(|e| e.to_string())
 }
 
@@ -1398,7 +1411,9 @@ fn rename_record_exclusive(source: &Path, target: &Path) -> std::io::Result<()> 
         let status = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, source.as_ptr(), libc::AT_FDCWD, target.as_ptr(), libc::RENAME_NOREPLACE) };
         if status == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    { octopus_file_storage::windows::rename(source, target, false) }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = (source, target);
         Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "atomic exclusive installation publication is unsupported on this platform"))

@@ -932,7 +932,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
         >
           <OcMenuItem label="Copy path" leadingIcon="copy" onClick={() => void copyChangePath(fileMenu.path)} />
           {fileSurface && onOpenFile ? <OcMenuItem label="Open file" leadingIcon="file" onClick={() => openChange(fileMenu.path)} /> : null}
-          {fileSurface ? <OcMenuItem label="Reveal in Finder" leadingIcon="folderOpen" onClick={() => void revealChangeInFileManager(fileMenu.path)} /> : null}
+          {fileSurface ? <OcMenuItem label={window.octopusTransport?.platform === "win32" ? "Show in File Explorer" : "Reveal in Finder"} leadingIcon="folderOpen" onClick={() => void revealChangeInFileManager(fileMenu.path)} /> : null}
           {mutableReview && fileMenuChange ? <OcMenuItem disabled={Boolean(pendingOperatorAction) || operatorChanges[fileMenu.path]?.content === "reverted"} label={fileMenuChange.stage === "staged" ? "Unstage file" : "Stage file"} leadingIcon={fileMenuChange.stage === "staged" ? "arrowLeft" : "check"} onClick={() => { void performOperatorAction(fileMenuChange.stage === "staged" ? "unstage" : "stage", [fileMenu.path]); setFileMenu(null); }} /> : null}
           {mutableReview && fileMenuChange && !fileMenuChange.binary ? <OcMenuItem disabled={Boolean(pendingOperatorAction)} label={operatorChanges[fileMenu.path]?.content === "reverted" ? "Apply changes" : "Revert changes"} leadingIcon={operatorChanges[fileMenu.path]?.content === "reverted" ? "changes" : "retry"} onClick={() => { requestContentAction(operatorChanges[fileMenu.path]?.content === "reverted" ? "apply" : "revert", [fileMenu.path]); setFileMenu(null); }} /> : null}
         </OcMenuSurface>

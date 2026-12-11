@@ -60,6 +60,8 @@ struct ClientDoctorLayout {
 
 enum ClientDoctorRunner {
     Electron(PathBuf),
+    #[cfg(windows)]
+    PackagedNode(PathBuf),
     Node,
 }
 
@@ -338,11 +340,19 @@ async fn run_client_doctor(
             command.env_clear().env("ELECTRON_RUN_AS_NODE", "1");
             command
         }
+        #[cfg(windows)]
+        ClientDoctorRunner::PackagedNode(executable) => {
+            let mut command = tokio::process::Command::new(executable);
+            command.env_clear();
+            command
+        }
         ClientDoctorRunner::Node => {
             let node = std::env::var("OCTOPUS_NODE").ok();
             tokio::process::Command::new(client_doctor_node(node.as_deref()))
         }
     };
+    #[cfg(windows)]
+    windows_doctor_environment(&mut command)?;
     command
         .arg(&layout.script)
         .arg(&layout.source_registry_root)
@@ -427,10 +437,10 @@ fn client_doctor_layout(installation_root: &Path) -> Result<Option<ClientDoctorL
         let executable = installation_root
             .parent()
             .and_then(Path::parent)
-            .map(|contents| contents.join("MacOS/Octopus"))
+            .map(|root| root.join(if cfg!(windows) { "Octopus.exe" } else { "MacOS/Octopus" }))
             .ok_or_else(|| {
                 format!(
-                    "packaged installation '{}' has no application Contents root",
+                    "packaged installation '{}' has no application root",
                     installation_root.display()
                 )
             })?;
@@ -447,13 +457,23 @@ fn client_doctor_layout(installation_root: &Path) -> Result<Option<ClientDoctorL
             runner: ClientDoctorRunner::Electron(executable),
         }));
     }
-    let cli_script = installation_root.join("client-doctor.cjs");
+    let cli_script = installation_root.join(if cfg!(windows) { "cli/client-doctor.cjs" } else { "client-doctor.cjs" });
     if cli_script.is_file() {
+        #[cfg(windows)]
+        let runner = {
+            let executable = installation_root.join("bin").join("node.exe");
+            if !executable.is_file() {
+                return Err(format!("packaged CLI doctor runner is missing: {}", executable.display()));
+            }
+            ClientDoctorRunner::PackagedNode(executable)
+        };
+        #[cfg(not(windows))]
+        let runner = ClientDoctorRunner::Node;
         return Ok(Some(ClientDoctorLayout {
             script: cli_script,
             source_registry_root: installation_root.join("local-packages/registry"),
             library_root: installation_root.join("local-packages"),
-            runner: ClientDoctorRunner::Node,
+            runner,
         }));
     }
     if installation_root.join("local-packages/registry").is_dir() {
@@ -643,6 +663,15 @@ async fn run_probes(jobs: Vec<ProbeJob>) -> Vec<ProbeOutcome> {
     outcomes
 }
 
+#[cfg(windows)]
+fn windows_doctor_environment(command: &mut tokio::process::Command) -> Result<(), String> {
+    command.creation_flags(0x08000000)
+        .envs(octopus_verifiers::windows_process::system_environment()?)
+        .env("TMP", std::env::temp_dir())
+        .env("TEMP", std::env::temp_dir());
+    Ok(())
+}
+
 async fn run_probe(job: &ProbeJob) -> Result<(), String> {
     let mut command = tokio::process::Command::new(&job.executable.executable);
     command
@@ -656,6 +685,8 @@ async fn run_probe(job: &ProbeJob) -> Result<(), String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    windows_doctor_environment(&mut command)?;
     if let Some(root) = &job.neutral_work_root {
         command.env(NEUTRAL_WORK_ROOT_ENV, root);
     }

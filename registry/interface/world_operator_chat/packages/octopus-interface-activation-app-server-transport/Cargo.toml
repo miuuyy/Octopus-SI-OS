@@ -11,6 +11,7 @@ path = "src/lib.rs"
 doctest = false
 
 [dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 hex.workspace = true
 octopus-app-server-interface = { path = "../octopus-app-server-interface" }
 octopus-run-authoring = { path = "../../../system_interface_authoring/packages/octopus-run-authoring" }

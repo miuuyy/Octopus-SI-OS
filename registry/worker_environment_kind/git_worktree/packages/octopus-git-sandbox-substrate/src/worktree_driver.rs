@@ -722,21 +722,14 @@ fn verify_existing_abandoned_formation(
     Ok(())
 }
 
-#[cfg(unix)]
 fn sync_directory(path: &Path) -> Result<(), WorkerEnvError> {
-    std::fs::File::open(path)
-        .and_then(|directory| directory.sync_all())
+    octopus_file_storage::sync_directory_all(path)
         .map_err(|error| {
             open_failed(format!(
                 "syncing abandoned-formation marker directory {} failed: {error}",
                 path.display()
             ))
         })
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> Result<(), WorkerEnvError> {
-    Ok(())
 }
 
 fn read_abandoned_formation(
@@ -1240,11 +1233,17 @@ fn validate_attached_worktree(
 
 fn git_command(workdir: &AbsPath) -> std::process::Command {
     let mut command = std::process::Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        command.args(["-c", "core.longpaths=true"]);
+    }
     command
         .env_remove("GIT_CONFIG")
         .env_remove("GIT_CONFIG_SYSTEM")
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
         .arg("-C")
         .arg(workdir.as_path());
     command
@@ -1887,11 +1886,11 @@ fn sync_symlink(source: &Path, target: &Path) -> Result<(), WorkerEnvError> {
             source.display()
         ))
     })?;
-    create_snapshot_symlink(&link_target, target)
+    create_snapshot_symlink(source, &link_target, target)
 }
 
 #[cfg(unix)]
-fn create_snapshot_symlink(link_target: &Path, target: &Path) -> Result<(), WorkerEnvError> {
+fn create_snapshot_symlink(_source: &Path, link_target: &Path, target: &Path) -> Result<(), WorkerEnvError> {
     std::os::unix::fs::symlink(link_target, target).map_err(|e| {
         open_failed(format!(
             "creating dirty snapshot symlink {} -> {} failed: {e}",
@@ -1902,8 +1901,18 @@ fn create_snapshot_symlink(link_target: &Path, target: &Path) -> Result<(), Work
 }
 
 #[cfg(windows)]
-fn create_snapshot_symlink(link_target: &Path, target: &Path) -> Result<(), WorkerEnvError> {
-    std::os::windows::fs::symlink_file(link_target, target).map_err(|e| {
+fn create_snapshot_symlink(source: &Path, link_target: &Path, target: &Path) -> Result<(), WorkerEnvError> {
+    use std::os::windows::fs::{FileTypeExt, symlink_dir, symlink_file};
+    let metadata = std::fs::symlink_metadata(source)
+        .map_err(|error| open_failed(format!("checking snapshot link '{}': {error}", source.display())))?;
+    let kind = metadata.file_type();
+    if kind.is_symlink_dir() {
+        symlink_dir(link_target, target)
+    } else if kind.is_symlink_file() {
+        symlink_file(link_target, target)
+    } else {
+        return Err(open_failed(format!("snapshot link '{}' changed type", source.display())));
+    }.map_err(|e| {
         open_failed(format!(
             "creating dirty snapshot symlink {} -> {} failed: {e}",
             target.display(),
@@ -1915,6 +1924,19 @@ fn create_snapshot_symlink(link_target: &Path, target: &Path) -> Result<(), Work
 fn remove_snapshot_target(target: &Path) -> Result<(), WorkerEnvError> {
     match std::fs::symlink_metadata(target) {
         Ok(metadata) => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::{FileTypeExt, MetadataExt};
+                use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+                if metadata.file_type().is_symlink_dir() {
+                    return std::fs::remove_dir(target).map_err(|error| {
+                        open_failed(format!("removing worktree directory link {}: {error}", target.display()))
+                    });
+                }
+                if !metadata.file_type().is_symlink_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Err(open_failed(format!("cannot replace a reparse point at {}", target.display())));
+                }
+            }
             if metadata.file_type().is_dir() {
                 std::fs::remove_dir_all(target).map_err(|e| {
                     open_failed(format!(

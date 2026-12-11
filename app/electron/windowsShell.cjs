@@ -1,0 +1,289 @@
+"use strict";
+
+const { TITLEBAR_HEIGHT } = require("./windowChrome.cjs");
+
+const WINDOWS_APP_ID = "com.octopus.os";
+const NEW_WINDOW_ARGUMENT = "--octopus-new-window";
+
+function windowFrame({ release, nativeTheme, systemPreferences, translucent, zoom, overlay }) {
+  const [major, , build] = release.split(".").map(Number);
+  const supportsMaterial = major > 10 || (major === 10 && build >= 22621);
+  const contrast = nativeTheme.inForcedColorsMode || nativeTheme.shouldUseHighContrastColors;
+  const dark = nativeTheme.shouldUseDarkColors;
+  const solid = contrast ? systemPreferences.getColor("window") : dark ? "#171717" : "#f7f7f7";
+  const mica = supportsMaterial && overlay && translucent && !contrast && !nativeTheme.prefersReducedTransparency;
+  return {
+    backgroundColor: mica ? "#00000000" : solid,
+    ...(supportsMaterial ? { backgroundMaterial: mica ? "mica" : "none" } : {}),
+    titleBarStyle: overlay ? "hidden" : "default",
+    ...(overlay ? { titleBarOverlay: {
+      height: Math.round(TITLEBAR_HEIGHT * zoom),
+      color: contrast ? solid : "#00000000",
+      symbolColor: contrast ? systemPreferences.getColor("window-text") : dark ? "#f5f5f5" : "#191919",
+    } } : {}),
+  };
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function intersection(a, b) {
+  return Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) *
+    Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+}
+
+function validRect(bounds) {
+  return bounds && [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)
+    && bounds.width > 0 && bounds.height > 0;
+}
+
+function placeOnDisplay(state, displays, primary, minimum) {
+  const prior = state.bounds;
+  const previous = state.workArea;
+  const display = displays.find((entry) => state.displayId !== undefined && entry.id === state.displayId)
+    ?? (validRect(prior) ? displays.reduce((best, entry) =>
+      intersection(prior, entry.workArea) > intersection(prior, best.workArea) ? entry : best, primary) : primary);
+  const area = display.workArea;
+  const minWidth = Math.min(area.width, minimum.width);
+  const minHeight = Math.min(area.height, minimum.height);
+  const width = clamp(prior.width, minWidth, area.width);
+  const height = clamp(prior.height, minHeight, area.height);
+  function position(axis, dimension, size) {
+    const start = area[axis], travel = area[dimension] - size;
+    if (!validRect(prior)) return Math.round(start + travel / 2);
+    if (validRect(previous) && (previous[axis] !== start || previous[dimension] !== area[dimension])) {
+      const oldTravel = previous[dimension] - prior[dimension];
+      const fraction = oldTravel > 0 ? (prior[axis] - previous[axis]) / oldTravel : 0.5;
+      return clamp(start + travel * fraction, start, start + travel);
+    }
+    return clamp(prior[axis], start, start + travel);
+  }
+  return {
+    ...state,
+    bounds: { width, height, x: position("x", "width", width), y: position("y", "height", height) },
+    minWidth, minHeight,
+  };
+}
+
+function reconcileDisplays(win, screen, minimum) {
+  if (win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
+  const bounds = win.getBounds();
+  const displays = screen.getAllDisplays();
+  const placed = placeOnDisplay({ bounds }, displays, screen.getPrimaryDisplay(), minimum);
+  const [width, height] = win.getMinimumSize();
+  if (width !== placed.minWidth || height !== placed.minHeight) win.setMinimumSize(placed.minWidth, placed.minHeight);
+  if (win.isMaximized() || win.isSnapped()) return;
+  const caption = { ...bounds, height: Math.min(TITLEBAR_HEIGHT, bounds.height) };
+  const accessible = displays.some(({ workArea }) =>
+    intersection(caption, workArea) >= 160 * 24 && bounds.width <= workArea.width && bounds.height <= workArea.height);
+  if (!accessible) win.setBounds(placed.bounds);
+}
+
+function bindWindowsInput(win, { menu, newWindow, navigate }) {
+  let altAlone = false;
+  const reset = () => { altAlone = false; };
+  win.on("blur", reset);
+  win.webContents.on("before-mouse-event", (_event, input) => {
+    if (input.type === "mouseDown") reset();
+  });
+  win.webContents.on("before-input-event", (event, input) => {
+    const altReleased = input.type === "keyUp" && input.code === "AltLeft" && altAlone;
+    const plain = !input.shift && !input.control && !input.meta && !input.isComposing && !input.isAutoRepeat;
+    altAlone = input.type === "keyDown" && plain && input.code === "AltLeft";
+    if (input.isComposing || input.isAutoRepeat) return;
+    if (plain && (altReleased || (!input.alt && input.type === "keyDown" && input.code === "F10"))) {
+      event.preventDefault();
+      menu(win);
+    } else if (input.type === "keyDown" && !input.alt && !input.meta) {
+      if (input.control && input.shift && input.code === "KeyN") {
+        event.preventDefault();
+        newWindow(win);
+      } else if (plain && input.code === "F11") {
+        event.preventDefault();
+        win.setFullScreen(!win.isFullScreen());
+      }
+    }
+  });
+  win.on("app-command", (event, command) => {
+    reset();
+    if (command === "browser-backward" || command === "browser-forward") {
+      if (navigate(win, command === "browser-backward" ? "back" : "forward")) event.preventDefault();
+    }
+  });
+}
+
+function popupMenu(win, Menu, template, location) {
+  const zoom = win.webContents.getZoomFactor();
+  const { width, height } = win.getContentBounds();
+  if (!Number.isFinite(location?.x) || !Number.isFinite(location?.y) || !Number.isFinite(zoom) || zoom <= 0) {
+    throw new Error("The application menu needs a valid point in the client window.");
+  }
+  const menu = Menu.buildFromTemplate(template);
+  return new Promise((resolve, reject) => {
+    const contents = win.webContents;
+    const cleanup = () => {
+      win.removeListener("closed", done);
+      contents.removeListener("did-start-navigation", navigated);
+      contents.removeListener("render-process-gone", cancel);
+    };
+    const done = () => {
+      cleanup();
+      resolve();
+    };
+    const cancel = () => {
+      done();
+      if (!win.isDestroyed()) menu.closePopup(win);
+    };
+    const navigated = (event, _url, inPlace, mainFrame) => {
+      if ((event.isMainFrame ?? mainFrame) && !(event.isSameDocument ?? inPlace)) cancel();
+    };
+    win.once("closed", done);
+    contents.on("did-start-navigation", navigated);
+    contents.once("render-process-gone", cancel);
+    try {
+      menu.popup({
+        window: win,
+        x: clamp(location.x * zoom, 0, width - 1),
+        y: clamp(location.y * zoom, 0, height - 1),
+        callback: done,
+      });
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
+  });
+}
+
+function unreadIcon(nativeImage, systemPreferences) {
+  const color = systemPreferences.getColor("highlight");
+  const rgb = [5, 3, 1].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
+  const outline = systemPreferences.getColor("highlight-text");
+  const border = [5, 3, 1].map((i) => Number.parseInt(outline.slice(i, i + 2), 16));
+  const size = 32;
+  const pixels = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; ++y) {
+    for (let x = 0; x < size; ++x) {
+      const distance = Math.hypot(x - 15.5, y - 15.5);
+      const opacity = Math.max(0, Math.min(1, 15.5 - distance));
+      const i = (y * size + x) * 4;
+      const channels = distance <= 11.5 ? rgb : border;
+      for (let j = 0; j < 3; ++j) pixels[i + j] = Math.round(channels[j] * opacity);
+      pixels[i + 3] = Math.round(255 * opacity);
+    }
+  }
+  return nativeImage.createFromBitmap(pixels, { width: size, height: size, scaleFactor: 2 });
+}
+
+function createWindowsShell({ app, Tray, Menu, Notification, nativeImage, nativeTheme, systemPreferences, screen, iconPath, executable,
+  entries, selected, focus, newWindow, authenticated, dispatch, refresh, minimum, report }) {
+  const tray = new Tray(iconPath);
+  let owner = null;
+  let unread = 0;
+  let refreshTimer;
+  const notifications = new Set();
+  function showNotification(win, token, request) {
+    if (!Notification.isSupported()) return Promise.resolve(false);
+    if (typeof request?.title !== "string" || !request.title.trim() || typeof request.body !== "string" || typeof request.silent !== "boolean") {
+      throw new Error("A desktop notification needs a title, body and sound preference.");
+    }
+    const toast = new Notification({ title: request.title.slice(0, 256), body: request.body.slice(0, 1024), silent: request.silent });
+    return new Promise((resolve, reject) => {
+      function finish(activate, error) {
+        if (!notifications.delete(item)) return;
+        clearTimeout(timer);
+        if (error) { reject(error); return; }
+        const clicked = activate && authenticated(win) === token;
+        if (clicked) focus(win);
+        resolve(clicked);
+      }
+      const item = { win, cancel() { finish(false); toast.close(); } };
+      const timer = setTimeout(item.cancel, 15 * 60_000);
+      timer.unref();
+      if (notifications.size >= 32) notifications.values().next().value.cancel();
+      notifications.add(item);
+      toast.once("click", () => finish(true));
+      toast.once("close", () => finish(false));
+      toast.once("failed", (_event, message) => finish(false, new Error(message)));
+      try { toast.show(); } catch (error) { finish(false, error); }
+    });
+  }
+  function syncBadge() {
+    const label = unread === 1 ? "1 unread item" : unread + " unread items";
+    tray.setToolTip(unread ? "Octopus · " + label : "Octopus");
+    if (!owner || owner.isDestroyed()) return;
+    owner.setOverlayIcon(unread ? unreadIcon(nativeImage, systemPreferences) : null, unread ? label : "");
+    owner.setThumbnailToolTip(unread ? "Octopus · " + label : "Octopus");
+  }
+  function setUnread(win, count) {
+    if (!Number.isSafeInteger(count) || count < 0) throw new Error("Invalid unread count.");
+    if (owner === win && count === unread) return;
+    owner = win;
+    unread = count;
+    syncBadge();
+  }
+  function clear(win) {
+    for (const item of notifications) if (item.win === win) item.cancel();
+    if (win !== owner) return;
+    setUnread(win, 0);
+    owner = null;
+  }
+  function contextMenu() {
+    const source = selected();
+    const token = authenticated(source);
+    const command = (label, id) => ({
+      label, enabled: Boolean(token), click() {
+        if (token && authenticated(source) === token) {
+          focus(source);
+          dispatch(source, id);
+        }
+      },
+    });
+    tray.popUpContextMenu(Menu.buildFromTemplate([
+      { label: "&Show Octopus", click: () => focus(selected()) },
+      { label: "New &Window", enabled: Boolean(token), click: () => newWindow(source) },
+      command("New &Task", "new_chat"),
+      command("Open &Home", "open_voice"),
+      { type: "separator" },
+      command("Settin&gs…", "open_settings"),
+      { label: "E&xit Octopus", click: () => app.quit() },
+    ]));
+  }
+  if (app.isPackaged && !app.setUserTasks([{
+    program: executable, arguments: NEW_WINDOW_ARGUMENT, iconPath: executable,
+    iconIndex: 0, title: "New window", description: "Open a new Octopus window",
+  }])) report("Windows did not accept the Octopus Jump List.");
+  tray.on("click", () => focus(selected()));
+  tray.on("right-click", contextMenu);
+  syncBadge();
+  function themeChanged() {
+    for (const { win } of entries()) refresh(win);
+    syncBadge();
+  }
+  function displaysChanged() {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      for (const { win } of entries()) {
+        reconcileDisplays(win, screen, minimum);
+        refresh(win);
+      }
+    }, 250);
+    refreshTimer.unref();
+  }
+  nativeTheme.on("updated", themeChanged);
+  screen.on("display-removed", displaysChanged);
+  screen.on("display-metrics-changed", displaysChanged);
+  function dispose() {
+    clearTimeout(refreshTimer);
+    for (const item of notifications) item.cancel();
+    nativeTheme.removeListener("updated", themeChanged);
+    screen.removeListener("display-removed", displaysChanged);
+    screen.removeListener("display-metrics-changed", displaysChanged);
+    tray.destroy();
+  }
+  return { setUnread, clear, dispose, showNotification };
+}
+
+module.exports = {
+  WINDOWS_APP_ID, NEW_WINDOW_ARGUMENT, windowFrame, placeOnDisplay, reconcileDisplays, bindWindowsInput, popupMenu, createWindowsShell,
+};

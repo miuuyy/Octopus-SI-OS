@@ -446,21 +446,56 @@ mod tests {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 mod platform {
-    use std::path::Path;
+    use super::{MAX_SECRET_BYTES, MIN_SECRET_BYTES};
+    use octopus_file_storage::windows as storage;
+    use std::fs::File;
+    use std::io::{self, Read};
+    use std::path::{Component, Path};
 
-    pub(super) fn load_private_file(_path: &Path) -> Result<Vec<u8>, std::io::Error> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "direct exec-server secret handles require a Unix host",
-        ))
+    pub(super) fn load_private_file(path: &Path) -> io::Result<Vec<u8>> {
+        let directory = storage::open_directory(
+            path.parent().ok_or_else(|| io::Error::other("direct exec-server handle needs a parent"))?
+        )?;
+        let name = path.file_name().ok_or_else(|| io::Error::other("direct exec-server handle needs a filename"))?;
+        load(&directory, name)
     }
 
-    pub(super) fn load_beneath(_root: &Path, _relative: &str) -> Result<Vec<u8>, std::io::Error> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "direct exec-server secret handles require a Unix host",
-        ))
+    pub(super) fn load_beneath(root: &Path, relative: &str) -> io::Result<Vec<u8>> {
+        let mut directory = storage::open_directory(root)?;
+        let mut names = Path::new(relative).components().peekable();
+        while let Some(component) = names.next() {
+            let Component::Normal(name) = component else {
+                return Err(io::Error::other("direct exec-server handle must be relative to its private root"));
+            };
+            if names.peek().is_none() {
+                return load(&directory, name);
+            }
+            directory = storage::open_child(&directory, name, true)?;
+        }
+        Err(io::Error::other("direct exec-server handle must not be empty"))
+    }
+
+    fn load(directory: &File, name: &std::ffi::OsStr) -> io::Result<Vec<u8>> {
+        let mut file = storage::open_child(directory, name, false)?;
+        storage::verify_private_file(&file)?;
+        let changed = storage::change_time(&file)?;
+        if storage::links(&file)? != 1 {
+            return Err(io::Error::other("direct exec-server handle has multiple hard links"));
+        }
+        let mut bytes = Vec::new();
+        Read::by_ref(&mut file).take((MAX_SECRET_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+        if !(MIN_SECRET_BYTES..=MAX_SECRET_BYTES).contains(&bytes.len()) {
+            return Err(io::Error::other(format!("direct exec-server handle must contain {MIN_SECRET_BYTES}..={MAX_SECRET_BYTES} bytes")));
+        }
+        let named = storage::open_child(directory, name, false)?;
+        if storage::identity(&file)? != storage::identity(&named)?
+            || changed != storage::change_time(&file)?
+            || bytes.len() as u64 != file.metadata()?.len()
+        {
+            return Err(io::Error::other("direct exec-server handle changed during reading"));
+        }
+        Ok(bytes)
     }
 }

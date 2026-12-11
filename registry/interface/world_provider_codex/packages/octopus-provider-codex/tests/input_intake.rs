@@ -1,3 +1,8 @@
+#[cfg(unix)]
+use tokio::net::UnixListener as ProviderTestListener;
+#[cfg(windows)]
+use octopus_interface_transport::local_pipe::LocalListener as ProviderTestListener;
+
 #[path = "../../../../world_operator_chat/packages/octopus-operator-chat-client/tests/support/composition_fixture.rs"]
 mod support;
 
@@ -392,7 +397,7 @@ async fn admitted_publication_seed(
         ctx.root_slots.insert("app_server_control_root".into(),root.join("control"));
         let path = octopus_app_server_interface::interface_control_socket_path_from_root(&root.join("control"),&plan.authoring.source_interface_id.clone().into());
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let socket = tokio::net::UnixListener::bind(path).unwrap();
+        let socket = ProviderTestListener::bind(path).unwrap();
         let descriptor = ctx.descriptor_snapshot.as_ref().unwrap();
         let failed = session.failed_source_handoff(&ctx,descriptor,&admitted.id,&input,seq).unwrap();
         let descriptor_value = serde_json::to_value(descriptor).unwrap();

@@ -1,0 +1,79 @@
+name: Windows
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  desktop:
+    name: Windows x64 desktop and CLI
+    runs-on: windows-2025
+    timeout-minutes: 110
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+    steps:
+      - run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+      - name: Prepare the x64 Visual Studio environment
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "Missing C++ build tools" }
+          $originalPath = $env:Path.Split(';')
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          foreach ($key in 'INCLUDE','LIB','LIBPATH','VSINSTALLDIR','VCINSTALLDIR','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','VSCMD_ARG_TGT_ARCH','VSCMD_ARG_HOST_ARCH') {
+            $value = [Environment]::GetEnvironmentVariable($key)
+            if ($value) { "$key=$value" >> $env:GITHUB_ENV }
+          }
+          $env:Path.Split(';') | Where-Object { $_ -and $_ -notin $originalPath -and (Test-Path -LiteralPath $_) } | Select-Object -Unique >> $env:GITHUB_PATH
+      - name: Install locked desktop dependencies
+        run: npm --prefix app ci --ignore-scripts
+      - name: Compile desktop, providers, runtime and installer
+        run: npm --prefix app run package:windows
+      - name: Verify private storage and named pipes
+        run: node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs
+      - name: Install, boot a temporary Home and uninstall
+        run: node app/scripts/test-windows-installation.cjs
+      - name: Check NTFS publication, recovery, process and terminal contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -p octopus-file-storage --lib windows_publication_retains_evidence_through_reclamation
+          cargo test --release --locked -p octopus-ledger-store --lib durable_log_replays_bit_identical
+          cargo test --release --locked -p octopus-app --bin octopus control_socket_path_is_the_right_to_stop_and_restart_the_instance
+          cargo test --release --locked -p octopus-workspace-substrate -p octopus-system-workspace-env -p octopus-system-room-env --lib -- windows_room_
+          cargo test --release --locked -p octopus-verifiers --test windows_authority
+          cargo test --release --locked -p octopus-util-pty --test windows_job
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Octopus-windows-x64
+          path: app/build/Octopus-*-windows-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

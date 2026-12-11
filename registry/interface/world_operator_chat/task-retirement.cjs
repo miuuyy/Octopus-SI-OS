@@ -55,7 +55,8 @@ const nullableError = (value) => value === null || typeof value === "string" && 
 
 function absolutePath(value) {
   if (typeof value !== "string" || !path.isAbsolute(value) || path.normalize(value) !== value
-    || value.includes("\\") || /\p{Cc}/u.test(value) || value.split("/").includes(".octopus-publication")) {
+    || (process.platform === "win32" ? !/^[a-z]:\\/i.test(value) : value.includes("\\"))
+    || /\p{Cc}/u.test(value) || value.split(path.sep).includes(".octopus-publication")) {
     throw new Error("Task retirement directory path must be an ordinary absolute normalized path");
   }
   return value;
@@ -63,6 +64,10 @@ function absolutePath(value) {
 
 function identity(value) {
   exact(value, ["device", "inode"], "file identity");
+  if (process.platform === "win32") {
+    const { fileIdentityPart } = require("./client/windowsHost.cjs");
+    return { device: fileIdentityPart(value.device), inode: fileIdentityPart(value.inode) };
+  }
   if (!unsigned(value.device) || !unsigned(value.inode)) throw new Error("Task retirement file identity exceeds the exact integer range");
   return { device: value.device, inode: value.inode };
 }
@@ -154,11 +159,11 @@ function publicationResult(value, command) {
   }
 }
 
-function createTaskRetirementBarrier(binary, runCommand) {
+function createTaskRetirementBarrier(binary, runCommand, octopusHome) {
   return Object.freeze({
     async verifyBefore(context) {
       directoryInventory(context.directory_inventory);
-      const result = await runCommand(binary, "--verify-task-retirement", context);
+      const result = await runCommand(binary, "--verify-task-retirement", context, undefined, octopusHome);
       if (result?.ready !== true || Object.keys(result).length !== 1) {
         throw new Error("Task retirement preflight returned no exact readiness proof");
       }
@@ -167,7 +172,7 @@ function createTaskRetirementBarrier(binary, runCommand) {
       const encodedContext = JSON.stringify(context);
       if (Buffer.byteLength(encodedContext) + 1 > MAX_FRAME_BYTES) throw new Error("Task retirement context exceeds its frame bound");
       const heldContext = JSON.parse(encodedContext);
-      const owner = openHold(binary, heldContext);
+      const owner = openHold(binary, heldContext, octopusHome);
       let result, error, failed = false;
       try {
         await owner.request(heldContext, owner.proof);
@@ -218,9 +223,10 @@ function createTaskRetirementBarrier(binary, runCommand) {
   });
 }
 
-function openHold(binary, context) {
+function openHold(binary, context, octopusHome) {
   const inventoryDigest = directoryInventory(context.directory_inventory);
-  const child = spawn(binary, ["--hold-task-retirement"], { stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(binary, ["--hold-task-retirement"], { stdio: ["pipe", "pipe", "pipe"],
+    ...require("./client/windowsHost.cjs").launchOptions(octopusHome) });
   let pending = null, failure = null, ended = false, closing = false, releasing = false, buffer = "", stderr = "";
   let requests = Promise.resolve(), boundary = context.prior_proof?.ledger_boundary;
   const fail = (error) => {

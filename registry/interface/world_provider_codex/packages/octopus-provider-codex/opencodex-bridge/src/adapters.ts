@@ -32,7 +32,15 @@ const cli: Record<string, (provider: OcxProviderConfig, context: Context) => Pro
     return createClaudeCliAdapter(provider, {
       timeoutMs: context.requestTimeoutMs,
       spawn: (command, args, options) => spawn(command, args, {
-        ...options, env: { ...options.env, CLAUDE_CODE_TMPDIR: directory },
+        ...options, windowsHide: true,
+        env: {
+          ...options.env,
+          ...(process.platform === "win32" ? {
+            SystemRoot: process.env.SystemRoot, USERPROFILE: process.env.HOME,
+            TEMP: directory, TMP: directory,
+          } : {}),
+          CLAUDE_CODE_TMPDIR: directory,
+        },
       }),
       usageAdmission: async () => ({ state: "unknown", checkedAt: Date.now() }),
       usageRefusal: () => undefined,

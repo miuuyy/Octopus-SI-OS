@@ -1,3 +1,4 @@
+const { absoluteHostPath } = require("./windowsStorage.cjs");
 const fs = require("node:fs/promises");
 const { createReadStream } = require("node:fs");
 const path = require("node:path");
@@ -111,7 +112,7 @@ async function diagnoseZeroLedgerGhostRuns(roots) {
   const runsRoot = host.host_manifest_version === 1 && typeof host.root_refs?.run_records_root === "string"
     ? host.root_refs.run_records_root
     : "";
-  if (!path.isAbsolute(runsRoot)) {
+  if (!absoluteHostPath(runsRoot)) {
     return {
       checks: 1,
       findings: [finding(
@@ -217,7 +218,7 @@ async function collectBoundContextArtifacts(roots) {
 
   const octopusHome = path.dirname(roots.activeRegistryRoot);
   const host = await readJsonIfPresent(path.join(octopusHome, "host.json"));
-  const runsRoot = typeof host?.root_refs?.run_records_root === "string" && path.isAbsolute(host.root_refs.run_records_root)
+  const runsRoot = typeof host?.root_refs?.run_records_root === "string" && absoluteHostPath(host.root_refs.run_records_root)
     ? host.root_refs.run_records_root
     : path.join(octopusHome, "state", "runs");
   for (const entry of await directoryEntries(runsRoot)) {
@@ -335,7 +336,7 @@ async function isUnconfiguredHome(roots) {
     if (nonCoordination(await directoryEntries(path.join(octopusHome, "client-state", "workspace", "receipts")))) return false;
     if (nonCoordination(await directoryEntries(path.join(octopusHome, "client-state", "workspace", "transactions")))) return false;
     const host = await readJsonIfPresent(path.join(octopusHome, "host.json"));
-    const runsRoot = typeof host?.root_refs?.run_records_root === "string" && path.isAbsolute(host.root_refs.run_records_root)
+    const runsRoot = typeof host?.root_refs?.run_records_root === "string" && absoluteHostPath(host.root_refs.run_records_root)
       ? host.root_refs.run_records_root
       : path.join(octopusHome, "state", "runs");
     const runs = await directoryEntries(runsRoot);
@@ -385,7 +386,7 @@ function packageRoots(value) {
     "stateRoot",
   ].map((field) => {
     const candidate = value[field];
-    if (typeof candidate !== "string" || !path.isAbsolute(candidate)) {
+    if (typeof candidate !== "string" || !absoluteHostPath(candidate)) {
       throw new Error(`client doctor ${field} must be an absolute path`);
     }
     return [field, path.resolve(candidate)];

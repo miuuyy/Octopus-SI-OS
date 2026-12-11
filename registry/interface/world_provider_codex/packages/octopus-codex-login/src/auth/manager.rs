@@ -173,6 +173,8 @@ impl std::fmt::Display for RefreshTokenError {
 enum RefreshReason {
     ProactiveExpiry,
     Scheduled,
+    #[cfg(windows)]
+    UnauthorizedRecovery,
 }
 
 impl RefreshReason {
@@ -180,6 +182,8 @@ impl RefreshReason {
         match self {
             Self::ProactiveExpiry => "proactive_expiry",
             Self::Scheduled => "scheduled",
+            #[cfg(windows)]
+            Self::UnauthorizedRecovery => "unauthorized_recovery",
         }
     }
 }
@@ -552,6 +556,21 @@ impl AuthManager {
             return Some(auth);
         }
         self.auth_cached()
+    }
+
+    #[cfg(windows)]
+    pub async fn renew_chatgpt_account(&self, expected: &CodexAuth) -> std::io::Result<CodexAuth> {
+        if !expected.is_chatgpt_auth() || expected.get_account_id().is_none() {
+            return Err(std::io::Error::other("A signed-in ChatGPT account is required"));
+        }
+        self.refresh_if_unchanged(RefreshReason::UnauthorizedRecovery, expected)
+            .await
+            .map_err(|_| std::io::Error::other("ChatGPT credential refresh failed"))?;
+        let current = self.auth_cached();
+        if !same_chatgpt_owner(Some(expected), current.as_ref()) || self.auth_store_failure().is_some() {
+            return Err(std::io::Error::other("ChatGPT account changed during refresh"));
+        }
+        current.ok_or_else(|| std::io::Error::other("ChatGPT account is signed out"))
     }
 
     pub async fn reload(&self) -> bool {

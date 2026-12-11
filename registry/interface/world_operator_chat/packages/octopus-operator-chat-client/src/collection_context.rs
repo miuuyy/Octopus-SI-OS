@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use octopus_context_collections::{
     BoundCollection, CatalogueLimits, CollectionCatalogue, MAX_DESCRIPTOR_BYTES, ScopeContext,
@@ -500,28 +500,7 @@ fn read_json(path: &Path, limit: u64) -> Result<(Value, u64), String> {
 }
 
 fn regular_path(path: &Path) -> Result<(), String> {
-    if !path.is_absolute() {
-        return Err("catalogue registry path must be absolute".into());
-    }
-    let mut current = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::RootDir | Component::Normal(_) => current.push(component.as_os_str()),
-            _ => return Err(format!("unsafe catalogue path '{}'", path.display())),
-        }
-        match std::fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(format!(
-                    "catalogue path '{}' contains a symlink",
-                    current.display()
-                ));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    Ok(())
+    crate::check_registry_path(path, "catalogue")
 }
 
 fn catalogue_source(id: &str, value: &Value, admitted: Option<&ArtifactRef>) -> Result<Option<ArtifactRef>, String> {

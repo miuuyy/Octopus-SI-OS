@@ -392,14 +392,15 @@ function workerEnvironmentsProjection(store) {
       if (validDirectCoordinates) {
         try {
           const [socketStat, authStat, resolvedInterfaceVarDir, resolvedSocketParent, resolvedAuth] = await Promise.all([
-            fs.lstat(address),
+            process.platform === "win32"
+              ? require("../windowsStorage.cjs").nativeWindowsStorage().pipeIdentity(require("../hostPlatform.cjs").localEndpoint(address))
+              : fs.lstat(address),
             fs.lstat(authFile),
             fs.realpath(interfaceVarDir),
             fs.realpath(path.dirname(address)),
             fs.realpath(authFile),
           ]);
-          validDirectEndpoint = socketStat.isSocket()
-            && !socketStat.isSymbolicLink()
+          validDirectEndpoint = (process.platform === "win32" ? Boolean(socketStat) : socketStat.isSocket() && !socketStat.isSymbolicLink())
             && authStat.isFile()
             && !authStat.isSymbolicLink()
             && isPathInside(resolvedInterfaceVarDir, resolvedSocketParent)

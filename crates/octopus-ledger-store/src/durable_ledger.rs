@@ -1,5 +1,11 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(not(windows))]
+use std::fs::{OpenOptions, hard_link, remove_file};
+#[cfg(windows)]
+use octopus_file_storage::windows::{hard_link, remove_file, open_regular};
+#[cfg(not(windows))]
+fn open_regular(path: &Path) -> std::io::Result<File> { File::open(path) }
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -28,6 +34,7 @@ struct LedgerIdentity {
 }
 
 impl LedgerIdentity {
+    #[cfg(unix)]
     fn of(path: &Path) -> LedgerResult<Self> {
         let metadata = std::fs::metadata(path).map_err(|e| io_err(path, &e))?;
         Ok(Self::from_metadata(&metadata))
@@ -43,13 +50,18 @@ impl LedgerIdentity {
         }
     }
 
-    #[cfg(not(unix))]
-    fn from_metadata(metadata: &std::fs::Metadata) -> Self {
-        Self {
-            device: 0,
-            inode: 0,
-            len: metadata.len(),
-        }
+    #[cfg(windows)]
+    fn of(path: &Path) -> LedgerResult<Self> {
+        let file = open_regular(path).map_err(|error| io_err(path, &error))?;
+        Self::from_file(path, &file)
+    }
+
+    #[cfg(windows)]
+    fn from_file(path: &Path, file: &File) -> LedgerResult<Self> {
+        let (device, inode) = octopus_file_storage::windows::identity(file)
+            .map_err(|error| io_err(path, &error))?;
+        let len = file.metadata().map_err(|error| io_err(path, &error))?.len();
+        Ok(Self { device, inode, len })
     }
 }
 
@@ -66,9 +78,21 @@ struct MetadataFileFingerprint {
     modified: std::time::SystemTime,
     #[cfg(unix)]
     changed: (i64, i64),
+    #[cfg(windows)]
+    changed: i64,
 }
 
 impl MetadataFileFingerprint {
+    #[cfg(windows)]
+    fn from_file(path: &Path, file: &File) -> LedgerResult<Self> {
+        Ok(Self {
+            identity: LedgerIdentity::from_file(path, file)?,
+            modified: file.metadata().and_then(|m| m.modified()).map_err(|error| io_err(path, &error))?,
+            changed: octopus_file_storage::windows::change_time(file).map_err(|error| io_err(path, &error))?,
+        })
+    }
+
+    #[cfg(unix)]
     fn from_metadata(path: &Path, metadata: &std::fs::Metadata) -> LedgerResult<Self> {
         Ok(Self {
             identity: LedgerIdentity::from_metadata(metadata),
@@ -229,12 +253,19 @@ impl DurableMovementDecoder {
 
     fn metadata_fingerprint(&self, hash: ContentHash) -> LedgerResult<MetadataFileFingerprint> {
         let path = self.blobs.blob_path(&hash);
-        match std::fs::metadata(&path) {
+        #[cfg(unix)]
+        let inspected = std::fs::metadata(&path);
+        #[cfg(windows)]
+        let inspected = open_regular(&path);
+        match inspected {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 Err(LedgerError::BlobMissing(hash))
             }
             Err(error) => Err(io_err(&path, &error)),
+            #[cfg(unix)]
             Ok(metadata) => MetadataFileFingerprint::from_metadata(&path, &metadata),
+            #[cfg(windows)]
+            Ok(file) => MetadataFileFingerprint::from_file(&path, &file),
         }
     }
 
@@ -369,6 +400,9 @@ impl DurableLog {
             committed_len,
         } = Self::index_rows(&path, &metadata)?;
         Self::discard_torn_tail(&path, committed_len)?;
+        #[cfg(windows)]
+        let file = octopus_file_storage::windows::open_append(&path).map_err(|error| io_err(&path, &error))?;
+        #[cfg(unix)]
         let file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -376,7 +410,16 @@ impl DurableLog {
             .map_err(|e| io_err(&path, &e))?;
         let file_metadata = file.metadata().map_err(|e| io_err(&path, &e))?;
         let end_offset = file_metadata.len();
+        #[cfg(unix)]
         let identity = LedgerIdentity::from_metadata(&file_metadata);
+        #[cfg(windows)]
+        let identity = LedgerIdentity::from_file(&path, &file)?;
+        if identity.len != committed_len || end_offset != committed_len {
+            return Err(LedgerError::Io {
+                path: path.display().to_string(),
+                message: "durable ledger changed during recovery".to_string(),
+            });
+        }
         Ok(Self {
             path,
             file,
@@ -441,7 +484,7 @@ impl DurableLog {
         start_seq: usize,
         visit: &mut dyn FnMut(u64, Movement, Option<ContentHash>) -> ControlFlow<()>,
     ) -> LedgerResult<u64> {
-        let file = match File::open(path) {
+        let file = match open_regular(path) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(e) => return Err(io_err(path, &e)),
@@ -482,7 +525,7 @@ impl DurableLog {
         end_offset: Option<u64>,
         visit: &mut dyn FnMut(u64, Movement) -> ControlFlow<()>,
     ) -> LedgerResult<u64> {
-        let mut file = match File::open(path) {
+        let mut file = match open_regular(path) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(e) => return Err(io_err(path, &e)),
@@ -532,6 +575,9 @@ impl DurableLog {
         if metadata.len() <= committed_len {
             return Ok(());
         }
+        #[cfg(windows)]
+        let file = octopus_file_storage::windows::open_regular_rw(path).map_err(|error| io_err(path,&error))?;
+        #[cfg(unix)]
         let file = OpenOptions::new()
             .write(true)
             .open(path)
@@ -901,17 +947,17 @@ impl DurableBlobs {
             f.flush().map_err(|e| io_err(&tmp, &e))?;
             verify_blob_file(&tmp, &hash)?;
             sync_blob_data(&f).map_err(|e| io_err(&tmp, &e))?;
-            let existing_stamp = match std::fs::hard_link(&tmp, &path) {
+            let existing_stamp = match hard_link(&tmp, &path) {
                 Ok(()) => None,
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     Some(verify_blob_file_with_stamp(&path, &hash)?)
                 }
                 Err(error) => return Err(io_err(&path, &error)),
             };
-            std::fs::remove_file(&tmp).map_err(|error| io_err(&tmp, &error))?;
+            remove_file(&tmp).map_err(|error| io_err(&tmp, &error))?;
             let stamp = match existing_stamp {
                 Some(stamp) => stamp,
-                None => FileStamp::of(&f.metadata().map_err(|error| io_err(&path, &error))?),
+                None => FileStamp::from_file(&f).map_err(|error| io_err(&path, &error))?,
             };
             Ok(StagedBlob {
                 hash,
@@ -919,15 +965,17 @@ impl DurableBlobs {
             })
         })();
         if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = remove_file(&tmp);
         }
         result
     }
 
     pub fn try_get(&self, hash: &ContentHash) -> LedgerResult<Option<Vec<u8>>> {
         let path = self.blob_path(hash);
-        match std::fs::read(&path) {
-            Ok(b) => {
+        match open_regular(&path) {
+            Ok(mut file) => {
+                let mut b = Vec::new();
+                file.read_to_end(&mut b).map_err(|e| io_err(&path, &e))?;
                 let actual = ContentHash::of_bytes(&b);
                 if &actual != hash {
                     return Err(LedgerError::BlobIntegrity {
@@ -961,7 +1009,7 @@ fn verify_existing_blob(
     path: &Path,
     expected: &ContentHash,
 ) -> LedgerResult<Option<FileStamp>> {
-    match File::open(path) {
+    match open_regular(path) {
         Ok(file) => verify_open_blob_file(file, path, expected).map(Some),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(io_err(path, &error)),
@@ -972,7 +1020,7 @@ fn verify_blob_file_with_stamp(
     path: &Path,
     expected: &ContentHash,
 ) -> LedgerResult<FileStamp> {
-    let file = File::open(path).map_err(|error| io_err(path, &error))?;
+    let file = open_regular(path).map_err(|error| io_err(path, &error))?;
     verify_open_blob_file(file, path, expected)
 }
 
@@ -1000,20 +1048,11 @@ fn verify_open_blob_file(
             actual,
         });
     }
-    let metadata = file.metadata().map_err(|error| io_err(path, &error))?;
-    Ok(FileStamp::of(&metadata))
+    FileStamp::from_file(&file).map_err(|error| io_err(path, &error))
 }
 
-#[cfg(unix)]
 fn sync_directory(path: &Path) -> LedgerResult<()> {
-    File::open(path)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|error| io_err(path, &error))
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> LedgerResult<()> {
-    Ok(())
+    octopus_file_storage::sync_directory_all(path).map_err(|error| io_err(path, &error))
 }
 
 impl BlobStore for DurableBlobs {
@@ -1048,6 +1087,8 @@ fn io_err(path: impl AsRef<Path>, e: &std::io::Error) -> LedgerError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use std::fs::OpenOptions;
     use octopus_descriptors::{ArtifactId, CheckpointId, InterfaceId, RunId};
     use octopus_ledger::{
         ArtifactRef, CheckpointAdmissionMetadata, Endpoint, InMemoryBlobs, MovementKind,

@@ -57,12 +57,13 @@ function nativeFixture(env = {}) {
   } };
   const spawn = (_binary, _args, options) => {
     const child = new EventEmitter();
+    assert.equal(options.windowsHide, true);
     child.spawnEnv = options.env;
     child.cachedAccount = persisted;
     child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
     child.stdout.setEncoding = child.stderr.setEncoding = () => {};
     child.kill = () => { child.killed = true; };
-    child.stdin = { write(line) {
+    child.stdin = Object.assign(new EventEmitter(), { write(line) {
       const request = JSON.parse(line);
       calls.push({ ...request, home: options.env.CODEX_HOME });
       if (request.id === undefined) return;
@@ -95,7 +96,7 @@ function nativeFixture(env = {}) {
       if (request.method === "account/read" && control.accountReply) control.accountReply(reply);
       else if (request.method === "model/list" && control.modelReply) control.modelReply(reply);
       else queueMicrotask(reply);
-    } };
+    } });
     children.push(child);
     return child;
   };

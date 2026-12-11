@@ -1,5 +1,5 @@
 const crypto = require("node:crypto");
-const { constants } = require("node:fs");
+const { openPlainFile, syncDirectory, createPrivateDirectory } = require("./windowsStorage.cjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { projectionReadRequest } = require("./projectionReadContract.cjs");
@@ -24,12 +24,12 @@ async function submitClientInterfaceArtifact(options, request) {
   }
   const digest = crypto.createHash("sha256").update(bytes).digest("hex");
   const payloadRoot = path.join(artifactRoot, "interface-artifacts");
-  await fs.mkdir(payloadRoot, { recursive: true, mode: 0o700 });
-  await fs.chmod(payloadRoot, 0o700);
+  await createPrivateDirectory(payloadRoot);
+  if (process.platform !== "win32") await fs.chmod(payloadRoot, 0o700);
   const payloadPath = path.join(payloadRoot, `${safeFilename(label)}-${digest}.json`);
   await writeContentAddressedBytes(payloadPath, bytes, digest);
   const verdict = await requiredFunction(options?.handInArtifact, "handInArtifact")({
-    endpoint: transferPath.startsWith("/") ? `unix://${transferPath}` : transferPath,
+    endpoint: path.isAbsolute(transferPath) ? `unix://${transferPath}` : transferPath,
     interfaceId,
     manifest: { label, payload_path: payloadPath },
     timeoutMs,
@@ -62,7 +62,7 @@ async function publishContentAddressedFile(source, destination, expectedDigest, 
   } catch (error) {
     if (error?.code !== "EEXIST") throw error;
   }
-  const handle = await fs.open(destination, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const handle = await openPlainFile(destination);
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.size !== expectedSize) {
@@ -76,12 +76,7 @@ async function publishContentAddressedFile(source, destination, expectedDigest, 
   } finally {
     await handle.close();
   }
-  const directory = await fs.open(path.dirname(destination), "r");
-  try {
-    await directory.sync();
-  } finally {
-    await directory.close();
-  }
+  await syncDirectory(path.dirname(destination));
 }
 
 function createClientArtifactStreamStore(options) {
@@ -99,8 +94,8 @@ function createClientArtifactStreamStore(options) {
     await resolveReadyTarget(options, interfaceId);
     const artifactRoot = resolveClientArtifactsRoot(options, interfaceId);
     const streamRoot = path.join(artifactRoot, "interface-artifacts", "streams");
-    await fs.mkdir(streamRoot, { recursive: true, mode: 0o700 });
-    await fs.chmod(streamRoot, 0o700);
+    await createPrivateDirectory(streamRoot);
+    if (process.platform !== "win32") await fs.chmod(streamRoot, 0o700);
     const streamId = crypto.randomBytes(24).toString("base64url");
     const partialPath = path.join(streamRoot, `${streamId}.partial`);
     const handle = await fs.open(partialPath, "wx", 0o600);

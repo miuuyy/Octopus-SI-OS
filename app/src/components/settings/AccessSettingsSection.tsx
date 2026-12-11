@@ -48,7 +48,7 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
   }, [accessProfile]);
 
   useEffect(() => {
-    if (accessProfile !== "live") return;
+    if (accessProfile !== "live" || window.octopusTransport?.platform === "win32") return;
     let cancelled = false;
     readTouchIdStatus()
       .then((value) => {
@@ -329,7 +329,7 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
               </OcButton>
             </div>
           </div>
-          {accessProfile === "live" ? (
+          {accessProfile === "live" && window.octopusTransport?.platform !== "win32" ? (
             <OcSettingsRow {...settingsTargetProps("access.touch-id")}
               className="border-t border-token-border"
               control={(
@@ -529,15 +529,48 @@ function PermissionRows() {
   const [permissionError, setPermissionError] = useState("");
   useAppErrorToast(permissionError);
 
+  const windows = window.octopusTransport?.platform === "win32";
   useEffect(() => {
-    let cancelled = false;
-    window.octopusTransport?.cameraAccessStatus?.()
-      .then((status) => {
-        if (!cancelled) setCamera(status);
-      })
-      .catch(() => undefined);
-    return () => { cancelled = true; };
-  }, []);
+    const transport = window.octopusTransport;
+    if (!transport) return;
+    let generation = 0;
+    const refresh = () => {
+      const current = ++generation;
+      const failure = (error: unknown) => {
+        if (generation === current) setPermissionError(error instanceof Error ? error.message : String(error));
+      };
+      setPermissionError("");
+      void transport.cameraAccessStatus().then(status => {
+        if (generation === current) setCamera(status);
+      }).catch(failure);
+      if (windows) {
+        if (!transport.microphoneAccessStatus) {
+          failure("The Windows microphone settings are unavailable.");
+          return;
+        }
+        void transport.microphoneAccessStatus().then(status => {
+          if (generation === current) setMicrophone(status);
+        }).catch(failure);
+      }
+    };
+    refresh();
+    if (windows) window.addEventListener("focus", refresh);
+    return () => {
+      ++generation;
+      if (windows) window.removeEventListener("focus", refresh);
+    };
+  }, [windows]);
+
+  async function openWindowsSettings(device: "camera" | "microphone" | "notifications") {
+    setPermissionError("");
+    try {
+      const open = window.octopusTransport?.openWindowsPrivacySettings;
+      if (!open) throw new Error("Windows Settings is unavailable.");
+      await open(device);
+    } catch (error) {
+      setPermissionError(error instanceof Error ? error.message : String(error));
+    }
+  }
 
   async function requestCamera() {
     setPermissionError("");
@@ -565,10 +598,12 @@ function PermissionRows() {
         control={(
           <div className="settings-inline-actions">
             <OcStatus
-              label={camera ? (camera.granted ? "Allowed" : camera.status) : "Not requested"}
+              label={camera ? (camera.granted ? "Allowed" : camera.status) : windows ? "Not reported" : "Not requested"}
               tone={camera?.granted ? "success" : "muted"}
             />
-            {!camera?.granted ? <OcButton onClick={() => void requestCamera()}>Request</OcButton> : null}
+            {!camera?.granted && (windows
+              ? <OcButton onClick={() => void openWindowsSettings("camera")}>Open camera settings</OcButton>
+              : <OcButton onClick={() => void requestCamera()}>Request</OcButton>)}
           </div>
         )}
         description="Used by gesture control and camera-based surfaces."
@@ -578,15 +613,22 @@ function PermissionRows() {
         control={(
           <div className="settings-inline-actions">
             <OcStatus
-              label={microphone ? (microphone.granted ? "Allowed" : microphone.status) : "Not requested"}
+              label={microphone ? (microphone.granted ? "Allowed" : microphone.status) : windows ? "Not reported" : "Not requested"}
               tone={microphone?.granted ? "success" : "muted"}
             />
-            {!microphone?.granted ? <OcButton onClick={() => void requestMicrophone()}>Request</OcButton> : null}
+            {!microphone?.granted && (windows
+              ? <OcButton onClick={() => void openWindowsSettings("microphone")}>Open microphone settings</OcButton>
+              : <OcButton onClick={() => void requestMicrophone()}>Request</OcButton>)}
           </div>
         )}
         description="Used by dictation and Voice."
         label="Microphone"
       />
+      {windows ? <OcSettingsRow
+        control={<OcButton onClick={() => void openWindowsSettings("notifications")}>Open notification settings</OcButton>}
+        description="Choose whether Windows displays Octopus notifications and plays sounds."
+        label="Windows notifications"
+      /> : null}
     </>
   );
 }

@@ -27,6 +27,7 @@ impl BootMovementFrontier {
 }
 
 pub const BOOT_READER_ENV: &str = "OCTOPUS_VERIFIED_READER_PREFIX";
+#[cfg(unix)]
 const RECENT_DELIVERIES: usize = 32;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -129,6 +130,7 @@ impl BootMovementFrontier {
 }
 
 impl BootRoutes {
+    #[cfg(unix)]
     pub(super) fn rows(&self) -> u64 {
         self.boundary.rows
     }
@@ -211,8 +213,35 @@ fn stamp(root: &Path) -> io::Result<(u64, u64, u64, i64, i64)> {
     Ok((m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec()))
 }
 
+#[cfg(windows)]
+fn stamp(root: &Path) -> io::Result<(u64, u64, u64, i64, i64)> {
+    use octopus_file_storage::windows;
+    use std::os::windows::fs::MetadataExt;
+    let file = windows::open_regular(&root.join("movements.jsonl"))?;
+    let metadata = file.metadata()?;
+    let (volume, index) = windows::identity(&file)?;
+    Ok((volume, index, metadata.len(), windows::change_time(&file)?, metadata.last_write_time() as i64))
+}
+
+impl CleanStop {
+    fn matches(&self, root: &Path) -> io::Result<bool> {
+        let current = stamp(root)?;
+        if self.prefix_blake3.is_none() {
+            return Ok(self.ledger == current);
+        }
+        #[cfg(windows)]
+        return Ok(false);
+        #[cfg(unix)]
+        Ok(current.0 == self.ledger.0
+            && current.1 == self.ledger.1
+            && current.2 >= self.ledger.2
+            && (current.2 > self.ledger.2 || current == self.ledger)
+            && hash_prefix(&root.join("movements.jsonl"), Some(self.ledger.2), None)
+                .is_ok_and(|hash| Some(hash.hasher.finalize().to_hex().as_str()) == self.prefix_blake3.as_deref()))
+    }
+}
+
 impl InterfaceActivationReconciler {
-    #[cfg(unix)]
     fn sleep_cache(&self) -> PathBuf {
         self.octopus_home.join("state/life-clean-stop.json")
     }
@@ -221,77 +250,57 @@ impl InterfaceActivationReconciler {
         &mut self,
         frontier: Option<BootMovementFrontier>,
     ) -> io::Result<()> {
+        let path = self.sleep_cache();
         #[cfg(unix)]
-        {
-            use std::fs::File;
+        let opened = {
             use std::os::unix::fs::OpenOptionsExt;
-            let path = self.sleep_cache();
-            let file = match std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(&path)
-            {
-                Ok(f) => f,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-                Err(e) => return Err(e),
-            };
-            // Consume the cache durably before any lift; a crash now costs a cold start.
-            std::fs::remove_file(&path)?;
-            File::open(path.parent().unwrap())?.sync_all()?;
-            let Some(frontier) = frontier else {
-                return Ok(());
-            };
-            let Some(root) = &self.durable_root else {
-                return Ok(());
-            };
-            if !file.metadata()?.is_file() {
-                return Ok(());
-            }
-            const LIMIT: u64 = 8 * 1024 * 1024;
-            let mut bytes = Vec::new();
-            file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-            if bytes.len() as u64 <= LIMIT
-                && let Ok(saved) = serde_json::from_slice::<CleanStop>(&bytes)
-                && {
-                    let current = stamp(root)?;
-                    if let Some(expected) = &saved.prefix_blake3 {
-                        current.0 == saved.ledger.0
-                            && current.1 == saved.ledger.1
-                            && current.2 >= saved.ledger.2
-                            && (current.2 > saved.ledger.2 || current == saved.ledger)
-                            && hash_prefix(
-                                &root.join("movements.jsonl"),
-                                Some(saved.ledger.2),
-                                None,
-                            )
-                            .is_ok_and(|hash| hash.hasher.finalize().to_hex().as_str() == expected)
-                    } else {
-                        saved.ledger == current
-                    }
-                }
-            {
-                self.cold_sleep = saved
-                    .sleepers
-                    .into_iter()
-                    .filter(|(id, point)| {
-                        point.through <= frontier.rows
-                            && frontier.latest.get(id).is_none_or(|n| *n < point.through)
-                    })
-                    .collect();
-            }
+            std::fs::OpenOptions::new().read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path)
+        };
+        #[cfg(windows)]
+        let opened = octopus_file_storage::windows::open_regular(&path);
+        let file = match opened {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        // Consume the cache durably before any lift; a crash now costs a cold start.
+        #[cfg(unix)]
+        std::fs::remove_file(&path)?;
+        #[cfg(windows)]
+        octopus_file_storage::windows::remove_file(&path)?;
+        octopus_file_storage::sync_directory_all(path.parent().unwrap())?;
+        let Some(frontier) = frontier else {
+            return Ok(());
+        };
+        let Some(root) = &self.durable_root else {
+            return Ok(());
+        };
+        if !file.metadata()?.is_file() {
+            return Ok(());
         }
-        #[cfg(not(unix))]
-        let _ = frontier;
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 <= LIMIT
+            && let Ok(saved) = serde_json::from_slice::<CleanStop>(&bytes)
+            && saved.matches(root)?
+        {
+            self.cold_sleep = saved.sleepers.into_iter()
+                .filter(|(id, point)| {
+                    point.through <= frontier.rows
+                        && frontier.latest.get(id).is_none_or(|n| *n < point.through)
+                }).collect();
+        }
         Ok(())
     }
 
-    #[cfg(unix)]
     fn sleepers(&self) -> BTreeMap<InterfaceId, SleepPoint> {
         let mut sleepers = self.cold_sleep.clone();
         for (id, life) in &self.lifted {
-            if life.sleeping
-                && life.held_sockets.is_none()
-                && let Some(through) = life.asleep_through
+            #[cfg(unix)]
+            if life.held_sockets.is_some() { continue; }
+            if life.sleeping && let Some(through) = life.asleep_through
             {
                 sleepers.insert(
                     id.clone(),
@@ -307,25 +316,23 @@ impl InterfaceActivationReconciler {
 
     pub(super) fn remember_sleep(&mut self) -> io::Result<()> {
         #[cfg(unix)]
-        {
-            self.disarm_live_sleep()?;
-            let Some(root) = &self.durable_root else {
-                return Ok(());
-            };
-            let sleepers = self.sleepers();
-            if !sleepers.is_empty() {
-                self.write_sleep(&CleanStop {
-                    ledger: stamp(root)?,
-                    prefix_blake3: None,
-                    sleepers,
-                })?;
-            }
+        self.disarm_live_sleep()?;
+        let Some(root) = &self.durable_root else {
+            return Ok(());
+        };
+        let sleepers = self.sleepers();
+        if !sleepers.is_empty() {
+            self.write_sleep(&CleanStop {
+                ledger: stamp(root)?,
+                prefix_blake3: None,
+                sleepers,
+            })?;
         }
         Ok(())
     }
 
-    #[cfg(unix)]
     fn write_sleep(&self, cache: &CleanStop) -> io::Result<()> {
+        #[cfg(unix)]
         use std::os::unix::fs::OpenOptionsExt;
         // A missing/torn receipt costs cold lifts. Never open an existing
         // inode for truncation, and never run a covered life before disarm.
@@ -334,6 +341,9 @@ impl InterfaceActivationReconciler {
             return Err(io::Error::other("sleep checkpoint exceeds size limit"));
         }
         let path = self.sleep_cache();
+        #[cfg(windows)]
+        let mut f = octopus_file_storage::windows::create_private_file(&path)?;
+        #[cfg(unix)]
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -341,7 +351,7 @@ impl InterfaceActivationReconciler {
             .open(&path)?;
         f.write_all(&bytes)?;
         f.sync_all()?;
-        std::fs::File::open(path.parent().unwrap())?.sync_all()
+        octopus_file_storage::sync_directory_all(path.parent().unwrap())
     }
 
     #[cfg(unix)]

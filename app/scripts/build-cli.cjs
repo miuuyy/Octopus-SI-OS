@@ -1,4 +1,5 @@
 const path = require("node:path");
+const fsSync = require("node:fs");
 const fs = require("node:fs/promises");
 const { build } = require("esbuild");
 const { spawnSync } = require("node:child_process");
@@ -23,7 +24,7 @@ async function buildCli({ runtime = false, target = null, outputDir = process.en
     define: { "import.meta.env.DEV": "false" },
     logLevel: "warning",
   });
-  if (runtime) {
+  if (runtime && cli.platform !== "win32") {
     const repoRoot = path.dirname(appRoot);
     const registry = path.join(repoRoot, "registry");
     const packager = require("./runtime-package.cjs").createRuntimePackager({ repoRoot, appRoot, outputRoot: path.join(outdir, "runtime"), platform: cli.platform });
@@ -44,9 +45,28 @@ async function buildCli({ runtime = false, target = null, outputDir = process.en
     packager.materializeProviderLife(provider, "octopus-provider-opencodex-life");
     packager.materializeProviderLife(path.join(provider, "intake"), "octopus-input-intake-life");
     packager.validateOpenCodexOwnerAssets(provider);
-    require("./package-cli.cjs").packageCliRuntime({ appRoot, target: cli.triple, outputDir: outdir });
   }
+  if (runtime) await require("./package-cli.cjs").packageCliRuntime({ appRoot, target: cli.triple, outputDir: outdir });
   return outdir;
+}
+
+function buildWindowsLauncher(directory) {
+  const cli = resolveCliTarget({ target: "x86_64-pc-windows-msvc" });
+  const out = path.resolve(directory);
+  fsSync.mkdirSync(out, { recursive: true });
+  const build = fsSync.mkdtempSync(path.join(out, ".launcher-"));
+  try {
+    const source = path.join(__dirname, "windows-cli-launcher.cpp");
+    run("cl.exe", ["/nologo", "/W4", "/WX", "/utf-8", "/O2", "/MT", "/EHsc", "/std:c++17", source,
+      "/Fe:octopus.exe", "/link", "/SUBSYSTEM:CONSOLE", "/DYNAMICBASE", "/NXCOMPAT"], build);
+    const binary = path.join(build, "octopus.exe");
+    if (!require("./runtime-package.cjs").isPackagedExecutable(binary, cli.platform)) {
+      throw new Error(`The CLI launcher must be an executable for ${cli.triple}. Use the x64 Visual Studio developer shell.`);
+    }
+    const destination = path.join(out, "octopus.exe");
+    fsSync.renameSync(binary, destination);
+    return destination;
+  } finally { fsSync.rmSync(build, { recursive: true, force: true }); }
 }
 
 function run(command, args, cwd) {
@@ -67,4 +87,4 @@ if (require.main === module) Promise.resolve().then(() => {
   process.exitCode = 1;
 });
 
-module.exports = { buildCli };
+module.exports = { buildCli, buildWindowsLauncher };

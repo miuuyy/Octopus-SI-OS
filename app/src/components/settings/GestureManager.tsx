@@ -430,7 +430,7 @@ function GestureTraceStatusLine({ cameraLive, now, status }: { cameraLive: boole
           size="sm"
           variant="secondary"
         >
-          Reveal in Finder
+          {window.octopusTransport?.platform === "win32" ? "Show in File Explorer" : "Reveal in Finder"}
         </OcButton>
       </span>
     );

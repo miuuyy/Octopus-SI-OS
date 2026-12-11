@@ -35,6 +35,11 @@ const version = spawnSync(executable, ["--version"], { encoding: "utf8" });
 if (version.status !== 0 || version.stdout.trim() !== expectedVersion) {
   throw new Error(`pinned Bun version mismatch: expected ${expectedVersion}`);
 }
-const result = spawnSync(executable, process.argv.slice(2), { stdio: "inherit" });
+const args = process.argv.slice(2);
+if (platform === "win32" && args[0] === "build" && args.includes("--compile")) {
+  const output = args.indexOf("--outfile");
+  if (output >= 0 && args[output + 1] && !args[output + 1].toLowerCase().endsWith(".exe")) args[output + 1] += ".exe";
+}
+const result = spawnSync(executable, args, { stdio: "inherit", windowsHide: true });
 if (result.error) throw result.error;
 if (result.status !== 0) process.exit(result.status ?? 1);

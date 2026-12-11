@@ -16,6 +16,18 @@ use octopus_exec::{
 };
 use octopus_util_pathuri::PathUri;
 use octopus_worker_env::{AbsPath, ProjectedSandbox, WorkerEnvironmentId};
+#[cfg(unix)]
+use tokio::net::{UnixListener as KeeperListener, UnixStream as KeeperStream};
+#[cfg(windows)]
+use octopus_interface_transport::local_pipe::{connect as connect_keeper, LocalListener as KeeperListener};
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::NamedPipeServer as KeeperStream;
+use octopus_file_storage::sync_directory_all as sync_registry;
+
+#[cfg(unix)]
+async fn connect_keeper(path: &Path) -> std::io::Result<KeeperStream> {
+    KeeperStream::connect(path).await
+}
 
 pub const PERSISTENT_PROCESS_KEEPER_FLAG: &str = "--octopus-persistent-process-keeper";
 const KEEPER_SPEC_SCHEMA_VERSION: u32 = 1;
@@ -213,21 +225,25 @@ impl WorkspaceProcessStore {
     fn retire(&self, spec: &KeeperSpec) -> Result<(), String> {
         let path = self.spec_path(&spec.process_id);
         retire_spec(&path, spec)?;
-        for path in [spec.socket.clone(), path.with_extension("log")] {
-            let _ = std::fs::remove_file(path);
-        }
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(&spec.socket);
+        let _ = std::fs::remove_file(path.with_extension("log"));
         Ok(())
     }
 
     async fn lock_starts(&self) -> Result<std::fs::File, String> {
         use fs2::FileExt;
-        let file = private_options().write(true).create(true).truncate(false)
-            .open(self.registry.join("starts.lock")).map_err(|error| error.to_string())?;
+        let path = self.registry.join("starts.lock");
+        #[cfg(windows)]
+        let lock = octopus_file_storage::windows::open_or_create(&path);
+        #[cfg(unix)]
+        let lock = private_options().write(true).create(true).truncate(false).open(path);
+        let file = lock.map_err(|error| error.to_string())?;
         let deadline = tokio::time::Instant::now() + KEEPER_READY_TIMEOUT;
         loop {
             match file.try_lock_exclusive() {
                 Ok(()) => return Ok(file),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
                     if tokio::time::Instant::now() >= deadline {
                         return Err("persistent process start is still owned by another invocation".into());
                     }
@@ -314,6 +330,12 @@ impl WorkspaceProcessManager {
                 },
             )
             .await;
+        }
+        #[cfg(windows)]
+        if octopus_verifiers::windows_process::restricted_parent()
+            .map_err(|error| format!("cannot inspect Windows workspace process authority: {error}"))?
+        {
+            return Err("Windows AppContainer cannot retain a command keeper independently of its tool process. No command was started.".into());
         }
         if argv.is_empty() || argv.iter().any(String::is_empty) {
             return Err("persistent coder process argv must contain non-empty strings".to_string());
@@ -700,7 +722,13 @@ async fn ask_keeper(
     spec: &KeeperSpec,
     request: &KeeperRequest,
 ) -> Result<KeeperResponse, KeeperFailure> {
-    let mut stream = match tokio::net::UnixStream::connect(&spec.socket).await {
+    let deadline = tokio::time::Instant::now() + request.answer_window(spec);
+    let connected = tokio::time::timeout_at(deadline, connect_keeper(&spec.socket))
+        .await
+        .map_err(|_| KeeperFailure::Failed(format!(
+            "persistent process '{}' keeper connection timed out", spec.process_id
+        )))?;
+    let mut stream = match connected {
         Ok(stream) => stream,
         Err(error)
             if matches!(
@@ -735,7 +763,7 @@ async fn ask_keeper(
         serde_json::from_str::<KeeperResponse>(&line)
             .map_err(|error| format!("keeper response is malformed: {error}"))
     };
-    tokio::time::timeout(request.answer_window(spec), exchange)
+    tokio::time::timeout_at(deadline, exchange)
         .await
         .map_err(|_| {
             KeeperFailure::Failed(format!(
@@ -840,6 +868,11 @@ async fn spawn_keeper(
         .kill_on_drop(false);
     #[cfg(unix)]
     command.process_group(0);
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW};
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB);
+    }
     let mut child = command.spawn().map_err(|error| {
         format!(
             "persistent process keeper '{}' failed to start: {error}",
@@ -848,7 +881,7 @@ async fn spawn_keeper(
     })?;
     let deadline = tokio::time::Instant::now() + KEEPER_READY_TIMEOUT;
     loop {
-        if tokio::net::UnixStream::connect(&spec.socket).await.is_ok() {
+        if matches!(tokio::time::timeout_at(deadline, connect_keeper(&spec.socket)).await, Ok(Ok(_))) {
             tokio::spawn(async move {
                 let _ = child.wait().await;
             });
@@ -897,37 +930,39 @@ fn retire_spec(path: &Path, spec: &KeeperSpec) -> Result<(), String> {
         }
         Err(error) => return Err(format!("persistent process record cannot be retained: {error}")),
     }
-    std::fs::File::open(retained.parent().expect("retained process parent"))
-        .and_then(|directory| directory.sync_all()).map_err(|error| error.to_string())?;
-    private_options().write(true).create(true).truncate(false).open(retired_marker(path))
-        .and_then(|file| file.sync_all()).map_err(|error| error.to_string())?;
+    sync_registry(retained.parent().expect("retained process parent")).map_err(|error| error.to_string())?;
+    let marker = retired_marker(path);
+    #[cfg(windows)]
+    let file = octopus_file_storage::windows::open_or_create(&marker);
+    #[cfg(unix)]
+    let file = private_options().write(true).create(true).truncate(false).open(marker);
+    file.and_then(|file| file.sync_all()).map_err(|error| error.to_string())?;
     match std::fs::remove_file(path) {
         Ok(()) => {},
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
         Err(error) => return Err(format!("persistent process live record cannot be retired: {error}")),
     }
-    std::fs::File::open(path.parent().expect("process registry parent"))
-        .and_then(|directory| directory.sync_all()).map_err(|error| error.to_string())
+    sync_registry(path.parent().expect("process registry parent")).map_err(|error| error.to_string())
 }
 
+#[cfg(unix)]
 fn private_options() -> std::fs::OpenOptions {
+    use std::os::unix::fs::OpenOptionsExt;
     let mut options = std::fs::OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+    options.mode(0o600);
     options
 }
 
 fn write_private_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
-    let mut file = private_options().write(true).create_new(true).open(path)
-        .map_err(|error| format!("persistent process record '{}' cannot be created: {error}", path.display()))?;
+    #[cfg(windows)]
+    let new_file = octopus_file_storage::windows::create_private_file(path);
+    #[cfg(unix)]
+    let new_file = private_options().write(true).create_new(true).open(path);
+    let mut file = new_file.map_err(|error| format!("persistent process record '{}' cannot be created: {error}", path.display()))?;
     file.write_all(bytes).and_then(|()| file.sync_all())
         .map_err(|error| format!("persistent process record cannot be written: {error}"))?;
-    std::fs::File::open(path.parent().ok_or("persistent process record has no parent")?)
-        .and_then(|directory| directory.sync_all())
+    sync_registry(path.parent().ok_or("persistent process record has no parent")?)
         .map_err(|error| format!("persistent process registry cannot be synced: {error}"))
 }
 
@@ -954,8 +989,7 @@ fn retain_response(path: &Path, response: &KeeperResponse) -> Result<(), String>
     let published = path.with_extension("response");
     std::fs::hard_link(&staged, &published)
         .map_err(|error| format!("persistent process outcome cannot be published: {error}"))?;
-    std::fs::File::open(path.parent().ok_or("persistent process outcome has no parent")?)
-        .and_then(|directory| directory.sync_all())
+    sync_registry(path.parent().ok_or("persistent process outcome has no parent")?)
         .map_err(|error| format!("persistent process outcome cannot be synced: {error}"))?;
     std::fs::remove_file(staged).map_err(|error| error.to_string())
 }
@@ -992,6 +1026,25 @@ fn keeper_directory(path: &Path) -> Result<(), String> {
     create_private_directory(path, false)
 }
 
+#[cfg(windows)]
+fn create_private_directory(path: &Path, recursive: bool) -> Result<(), String> {
+    use octopus_file_storage::windows::{create_private_directory, verify_private_directory};
+    if recursive {
+        if let Some(parent) = path.parent()
+            && !parent.try_exists().map_err(|error| error.to_string())?
+        {
+            self::create_private_directory(parent, true)?;
+        }
+    }
+    match create_private_directory(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => verify_private_directory(path),
+        Err(error) => Err(error),
+    }
+    .map_err(|error| format!("persistent process registry '{}' is not private: {error}", path.display()))
+}
+
+#[cfg(unix)]
 fn create_private_directory(path: &Path, recursive: bool) -> Result<(), String> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(recursive);
@@ -1081,13 +1134,14 @@ pub async fn run_persistent_process_keeper(spec_path: PathBuf) -> Result<(), Str
         )
     })?;
     write_private_new(&spec_path.with_extension("started"), b"")?;
+    #[cfg(unix)]
     match std::fs::symlink_metadata(&spec.socket) {
         Ok(_) => std::fs::remove_file(&spec.socket)
             .map_err(|error| format!("stale keeper socket cannot be removed: {error}"))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(format!("keeper socket cannot be inspected: {error}")),
     }
-    let listener = tokio::net::UnixListener::bind(&spec.socket).map_err(|error| {
+    let listener = KeeperListener::bind(&spec.socket).map_err(|error| {
         format!(
             "keeper socket '{}' cannot be bound: {error}",
             spec.socket.display()
@@ -1111,6 +1165,7 @@ pub async fn run_persistent_process_keeper(spec_path: PathBuf) -> Result<(), Str
     {
         Ok(process) => process,
         Err(error) => {
+            #[cfg(unix)]
             let _ = std::fs::remove_file(&spec.socket);
             return Err(error);
         }
@@ -1164,6 +1219,7 @@ pub async fn run_persistent_process_keeper(spec_path: PathBuf) -> Result<(), Str
             }
         }
     }
+    #[cfg(unix)]
     let _ = std::fs::remove_file(&keeper.spec.socket);
     let _requests = keeper.requests.lock().await;
     retire_spec(&keeper.spec_path, &keeper.spec)?;
@@ -1178,13 +1234,16 @@ impl Keeper {
         self.delivered.load(Ordering::SeqCst) && self.managed.state.lock().await.closed
     }
 
-    async fn answer(&self, stream: tokio::net::UnixStream) -> Result<(), String> {
-        let (reader, mut writer) = stream.into_split();
+    async fn answer(&self, stream: KeeperStream) -> Result<(), String> {
+        let (reader, mut writer) = tokio::io::split(stream);
         let mut line = String::new();
         tokio::io::BufReader::new(reader.take(KEEPER_FRAME_BYTES))
             .read_line(&mut line)
             .await
             .map_err(|error| format!("keeper request cannot be read: {error}"))?;
+        if line.is_empty() {
+            return Ok(());
+        }
         let response = match serde_json::from_str::<KeeperRequest>(&line) {
             Ok(request) => self.respond(request).await,
             Err(error) => KeeperResponse::Refused {
@@ -1743,26 +1802,54 @@ pub fn resolve_persistent_process_program(
     let Some(program) = argv.first_mut() else {
         return Err("persistent coder process argv must not be empty".to_string());
     };
+    #[cfg(windows)]
+    if !Path::new(program).is_absolute() && Path::new(program).components().any(|component| {
+        matches!(component, std::path::Component::Prefix(_) | std::path::Component::RootDir)
+    }) {
+        return Err("a Windows executable needs a drive-qualified or relative path".into());
+    }
     if program.contains('/') || program.contains('\\') {
+        #[cfg(windows)]
+        {
+            let supplied = Path::new(program);
+            let mut resolved = cwd.join(supplied);
+            if resolved.extension().is_none() {
+                resolved.set_extension("exe");
+            }
+            if !resolved.is_absolute() || !executable_file(&resolved) {
+                return Err(format!("persistent coder executable '{program}' is not a file"));
+            }
+            *program = resolved.into_os_string().into_string()
+                .map_err(|_| "persistent coder executable is not UTF-8".to_string())?;
+        }
         return Ok(());
     }
     let path = env
         .get("PATH")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| format!("persistent coder executable '{program}' requires PATH"))?;
+    #[cfg(windows)]
+    let executable = if Path::new(program).extension().is_none() {
+        format!("{program}.exe")
+    } else {
+        program.clone()
+    };
+    #[cfg(unix)]
+    let executable = program.as_str();
     let resolved = std::env::split_paths(path)
         .map(|entry| {
             if entry.as_os_str().is_empty() {
-                cwd.join(program.as_str())
+                cwd.join(&executable)
             } else if entry.is_absolute() {
-                entry.join(program.as_str())
+                entry.join(&executable)
             } else {
-                cwd.join(entry).join(program.as_str())
+                cwd.join(entry).join(&executable)
             }
         })
         .find(|candidate| executable_file(candidate))
         .ok_or_else(|| format!("persistent coder executable '{program}' was not found in PATH"))?;
-    *program = resolved.to_string_lossy().into_owned();
+    *program = resolved.into_os_string().into_string()
+        .map_err(|_| "persistent coder executable is not UTF-8".to_string())?;
     Ok(())
 }
 

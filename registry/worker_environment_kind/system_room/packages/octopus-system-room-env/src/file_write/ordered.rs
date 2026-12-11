@@ -284,6 +284,10 @@ fn execute_batch(
     Ok((receipts, retirement.and(unlocked).err()))
 }
 
+#[cfg(windows)]
+use octopus_file_storage::windows::open_regular as open_receipt;
+
+#[cfg(unix)]
 fn open_receipt(path: &Path) -> std::io::Result<std::fs::File> {
     if !std::fs::symlink_metadata(path)?.is_file() {
         return Err(std::io::Error::other("file.write ordered receipt is not a regular file"));

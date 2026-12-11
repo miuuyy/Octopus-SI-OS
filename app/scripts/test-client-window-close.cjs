@@ -39,6 +39,7 @@ function fixture() {
     createClientWindowCloseHost, app, console: { error() {} }, ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
     clientWindows: { entryForWebContents: (id) => entries.get(id), entries: () => [...entries.values()].filter((entry) => !entry.win.dead), clearAccessToken: (token) => { for (const entry of entries.values()) if (entry.accessToken === token) entry.accessToken = ""; } },
     getClientAccessController: () => controller,
+    windowsShell: { clear: win => effects.push(`windows.clear:${win.id}`) },
     clientSupportHost: { closeOwner: (token) => effects.push(`support.close:${token}`) },
     runtimeEventSubscriptions: subscriptions, sendClientWindowEvent: (win, channel, payload) => win.webContents.send(channel, payload),
     globalDictationAccessToken: "foreign", clearGlobalDictationShortcut: () => effects.push("dictation.clear"),
@@ -207,6 +208,7 @@ test("actual logout IPC settles token peers before revoke, preserves cancellatio
   assert.equal(f.revoked.has("shared"), false); await reply(b, true);
   assert.equal((await pending).authenticated, false); assert.equal((await duplicate).authenticated, false);
   assert.equal(f.effects.filter((effect) => effect === "access.lock:shared").length, 1);
+  assert.deepEqual(f.effects.filter((effect) => effect.startsWith("windows.clear:")), ["windows.clear:1", "windows.clear:2"]);
   assert.equal(f.effects.filter((effect) => effect === "watch.close-unused").length, 1);
   assert.deepEqual(f.effects.filter((effect) => effect.startsWith("desktop.pause:")), ["desktop.pause:1", "desktop.pause:2", "desktop.pause:11", "desktop.pause:13", "desktop.pause:10"]);
   for (const kind of ["permissions", "settings"]) assert.deepEqual(f.effects.filter((effect) => effect.startsWith(`desktop.${kind}.close:`)), [1, 2, 11, 13, 10].map((id) => `desktop.${kind}.close:${id}`));

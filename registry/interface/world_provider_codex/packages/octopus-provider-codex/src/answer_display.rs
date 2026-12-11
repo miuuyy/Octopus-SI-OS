@@ -235,7 +235,7 @@ impl AnswerDisplayReceipt {
             }
             Err(error) => return Err(error.error),
         }
-        std::fs::File::open(root)?.sync_all()
+        octopus_file_storage::sync_directory_ordered(root)
     }
 }
 

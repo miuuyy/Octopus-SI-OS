@@ -26,7 +26,9 @@ use octopus_worker_env::{
 use serde_json::{json, Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 #[cfg(unix)]
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::UnixListener as ViewerListener;
+#[cfg(windows)]
+use octopus_interface_transport::local_pipe::LocalListener as ViewerListener;
 
 const ROOM: &str = "system_exec_env";
 const INTERFACE_LOCAL_IPC_ROOT_SLOT: &str = "interface_local_ipc_root";
@@ -290,6 +292,8 @@ impl ProcessRoom {
         let mut argv = process_argv(object, &shell)?;
         let tty = optional_bool(object, "tty")?.unwrap_or(true);
         let mut env = optional_string_map(object, "env")?.unwrap_or_default();
+        #[cfg(windows)]
+        windows_room_environment(&mut env, &room_workspace)?;
         if let Ok(path) = std::env::var("PATH") {
             env.entry("PATH".to_string()).or_insert(path);
         }
@@ -794,12 +798,22 @@ impl ProcessRoom {
             .map_err(|error| format!("process room runtime paths are invalid: {error}"))?;
             let exec_environment = Environment::create(None, runtime_paths)
                 .map_err(|error| format!("process room environment failed to form: {error}"))?;
+            #[cfg(not(windows))]
             let shell = exec_environment
                 .info()
                 .await
                 .map_err(|error| format!("process room shell discovery failed: {error}"))?
                 .shell
                 .path;
+            #[cfg(windows)]
+            let shell = {
+                let root = std::env::var("SYSTEMROOT").map_err(|e| format!("process room requires SYSTEMROOT: {e}"))?;
+                let executable = PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+                if !executable.is_absolute() || !executable.is_file() {
+                    return Err(format!("Windows PowerShell is unavailable at '{}'", executable.display()));
+                }
+                executable.to_string_lossy().into_owned()
+            };
             let viewer_token = viewer_token()?;
             remove_private_file(&viewer_auth)?;
             write_private_text(&viewer_auth, &viewer_token)?;
@@ -1211,14 +1225,52 @@ fn resolve_workspace_write_path(
     Ok(target)
 }
 
+#[cfg(windows)]
+fn windows_room_environment(env: &mut HashMap<String, String>, workspace: &Path) -> Result<(), String> {
+    let root = std::env::var("SYSTEMROOT")
+        .map_err(|error| format!("process_session requires SYSTEMROOT: {error}"))?;
+    if !Path::new(&root).is_absolute() {
+        return Err("process_session SYSTEMROOT must be absolute".into());
+    }
+    let mut normalized = HashMap::new();
+    for (name, value) in env.drain() {
+        let key = name.to_ascii_uppercase();
+        if normalized.insert(key.clone(), value).is_some() {
+            return Err(format!("process_session environment repeats Windows variable '{key}'"));
+        }
+    }
+    let workspace = workspace.to_str().ok_or("process_session workspace is not Unicode")?;
+    for key in ["TEMP", "TMP", "USERPROFILE", "HOME"] {
+        normalized.insert(key.to_string(), workspace.to_string());
+    }
+    normalized.insert("COMSPEC".into(), format!(r"{root}\System32\cmd.exe"));
+    normalized.insert("SYSTEMROOT".into(), root);
+    *env = normalized;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn shell_argv(shell: &str, command: Option<&str>) -> Vec<String> {
+    let mut argv = vec![shell.to_string(), "-NoLogo".into(), "-NoProfile".into()];
+    if let Some(command) = command {
+        let bytes: Vec<_> = command.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        argv.extend(["-EncodedCommand".into(), BASE64_STANDARD.encode(bytes)]);
+    }
+    argv
+}
+
+#[cfg(not(windows))]
+fn shell_argv(shell: &str, command: Option<&str>) -> Vec<String> {
+    match command {
+        Some(command) => vec![shell.to_string(), "-lc".to_string(), command.to_string()],
+        None => vec![shell.to_string(), "-l".to_string()],
+    }
+}
+
 fn process_argv(object: &Map<String, Value>, shell: &str) -> Result<Vec<String>, String> {
     let command = match object.get("command") {
         None => None,
-        Some(Value::String(command)) if !command.trim().is_empty() => Some(vec![
-            shell.to_string(),
-            "-lc".to_string(),
-            command.to_string(),
-        ]),
+        Some(Value::String(command)) if !command.trim().is_empty() => Some(shell_argv(shell, Some(command))),
         Some(Value::Array(items)) => {
             let argv = items
                 .iter()
@@ -1252,10 +1304,28 @@ fn process_argv(object: &Map<String, Value>, shell: &str) -> Result<Vec<String>,
             Err("process.start argv must not be empty".to_string())
         }
         (None, Some(argv)) => Ok(argv),
-        (None, None) => Ok(vec![shell.to_string(), "-l".to_string()]),
+        (None, None) => Ok(shell_argv(shell, None)),
     }
 }
 
+#[cfg(windows)]
+fn resolve_argv_program(
+    argv: &mut [String],
+    env: &HashMap<String, String>,
+    workspace: &Path,
+) -> Result<(), String> {
+    let program = argv.first_mut().ok_or("process argv must not be empty")?;
+    let path = octopus_exec::resolve_windows_program(
+        std::ffi::OsStr::new(program),
+        workspace,
+        env.get("PATH").map(std::ffi::OsStr::new),
+    ).map_err(|error| error.to_string())?;
+    *program = path.into_os_string().into_string()
+        .map_err(|_| "process executable path is not Unicode")?;
+    Ok(())
+}
+
+#[cfg(unix)]
 fn resolve_argv_program(
     argv: &mut [String],
     env: &HashMap<String, String>,
@@ -1293,13 +1363,6 @@ fn is_executable_file(path: &Path) -> bool {
 
     std::fs::metadata(path)
         .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
-}
-
-#[cfg(not(unix))]
-fn is_executable_file(path: &Path) -> bool {
-    std::fs::metadata(path)
-        .map(|metadata| metadata.is_file())
         .unwrap_or(false)
 }
 
@@ -1592,18 +1655,18 @@ fn room_live_state(state: &RoomState) -> Value {
     })
 }
 
-#[cfg(unix)]
 async fn spawn_viewer_listener(
     room: Arc<tokio::sync::Mutex<RoomState>>,
 ) -> Result<tokio::task::JoinHandle<()>, String> {
     let socket = room.lock().await.viewer_socket.clone();
     remove_private_socket(&socket)?;
-    let listener = UnixListener::bind(&socket).map_err(|error| {
+    let listener = ViewerListener::bind(&socket).map_err(|error| {
         format!(
             "process viewer socket '{}' cannot bind: {error}",
             socket.display()
         )
     })?;
+    #[cfg(unix)]
     if let Err(error) = set_owner_only(&socket) {
         let _ = remove_private_socket(&socket);
         return Err(error);
@@ -1618,16 +1681,11 @@ async fn spawn_viewer_listener(
     }))
 }
 
-#[cfg(not(unix))]
-async fn spawn_viewer_listener(
-    _room: Arc<tokio::sync::Mutex<RoomState>>,
-) -> Result<tokio::task::JoinHandle<()>, String> {
-    Err("process_session direct viewer requires a local IPC transport on this platform".to_string())
-}
-
-#[cfg(unix)]
-async fn serve_viewer_connection(room: Arc<tokio::sync::Mutex<RoomState>>, stream: UnixStream) {
-    let (reader, mut writer) = stream.into_split();
+async fn serve_viewer_connection(
+    room: Arc<tokio::sync::Mutex<RoomState>>,
+    stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+) {
+    let (reader, mut writer) = tokio::io::split(stream);
     let mut lines = BufReader::new(reader).lines();
     let Ok(Some(auth_line)) = lines.next_line().await else {
         return;
@@ -1740,7 +1798,6 @@ fn viewer_replay_notice(events: &octopus_exec::ExecProcessEventReceiver) -> Opti
     })
 }
 
-#[cfg(unix)]
 async fn recv_viewer_event(
     events: &mut Option<octopus_exec::ExecProcessEventReceiver>,
 ) -> Result<ExecProcessEvent, String> {
@@ -1986,8 +2043,10 @@ async fn direct_restart(
                 state.workspace.to_string_lossy().to_string(),
             );
             env.insert("TERM".to_string(), "xterm-256color".to_string());
+            #[cfg(windows)]
+            windows_room_environment(&mut env, &state.workspace)?;
             SafeLaunchSpec {
-                argv: vec![state.shell.clone(), "-l".to_string()],
+                argv: shell_argv(&state.shell, None),
                 env,
                 tty: true,
                 label: "Login shell",
@@ -2055,9 +2114,8 @@ fn viewer_error(request_id: Option<&str>, error: String) -> Value {
     })
 }
 
-#[cfg(unix)]
 async fn write_viewer_message(
-    writer: &mut tokio::net::unix::OwnedWriteHalf,
+    writer: &mut (impl tokio::io::AsyncWrite + Unpin),
     value: &Value,
 ) -> Result<(), String> {
     let mut encoded = serde_json::to_vec(value).map_err(|error| error.to_string())?;
@@ -2072,14 +2130,14 @@ async fn write_viewer_message(
 }
 
 fn write_private_text(path: &Path, value: &str) -> Result<(), String> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
     #[cfg(unix)]
-    {
+    let private_file = {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path).map_err(|error| {
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+    };
+    #[cfg(windows)]
+    let private_file = octopus_file_storage::windows::create_private_file(path);
+    let mut file = private_file.map_err(|error| {
         format!(
             "private process viewer credential '{}' cannot be created: {error}",
             path.display()
@@ -2091,42 +2149,35 @@ fn write_private_text(path: &Path, value: &str) -> Result<(), String> {
             path.display()
         )
     })?;
-    set_owner_only(path)
+    #[cfg(unix)]
+    set_owner_only(path)?;
+    Ok(())
 }
 
 fn viewer_token() -> Result<String, String> {
-    #[cfg(not(unix))]
-    {
-        return Err(
-            "process_session direct viewer has no secure entropy source on this platform"
-                .to_string(),
-        );
-    }
+    let mut entropy = [0u8; 32];
     #[cfg(unix)]
     {
-        let mut entropy = [0u8; 32];
         let mut source = std::fs::File::open("/dev/urandom")
             .map_err(|error| format!("process viewer entropy source is unavailable: {error}"))?;
         std::io::Read::read_exact(&mut source, &mut entropy)
             .map_err(|error| format!("process viewer entropy could not be read: {error}"))?;
-        Ok(BASE64_STANDARD.encode(entropy))
     }
+    #[cfg(windows)]
+    getrandom::fill(&mut entropy)
+        .map_err(|error| format!("process viewer entropy source is unavailable: {error}"))?;
+    Ok(BASE64_STANDARD.encode(entropy))
 }
 
+#[cfg(unix)]
 fn set_owner_only(path: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(
-            |error| {
-                format!(
-                    "private process viewer path '{}' cannot be protected: {error}",
-                    path.display()
-                )
-            },
-        )?;
-    }
-    Ok(())
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|error| {
+        format!(
+            "private process viewer path '{}' cannot be protected: {error}",
+            path.display()
+        )
+    })
 }
 
 fn remove_private_socket(path: &Path) -> Result<(), String> {

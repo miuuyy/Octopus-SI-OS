@@ -989,7 +989,15 @@
                 movements.len()
             );
             let cursor = restarted.interface_var_dir().join("ledger-cursor.turn-control.json");
-            let durable = (std::fs::read(&cursor).unwrap(), std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&cursor).unwrap()));
+            #[cfg(unix)]
+            fn cursor_identity(path: &std::path::Path) -> u64 {
+                std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(path).unwrap())
+            }
+            #[cfg(windows)]
+            fn cursor_identity(path: &std::path::Path) -> (u64, u64) {
+                octopus_file_storage::windows::identity(&std::fs::File::open(path).unwrap()).unwrap()
+            }
+            let durable = (std::fs::read(&cursor).unwrap(), cursor_identity(&cursor));
             let mut foreign = movements.last().unwrap().clone();
             foreign.seq = Seq(movements.len() as u64);
             foreign.lamport = Lamport(movements.len() as u64 + 1);
@@ -1002,7 +1010,7 @@
             .await
             .unwrap();
             assert_eq!(
-                (std::fs::read(&cursor).unwrap(), std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&cursor).unwrap())),
+                (std::fs::read(&cursor).unwrap(), cursor_identity(&cursor)),
                 durable,
                 "settled foreign ledger progress stays volatile"
             );

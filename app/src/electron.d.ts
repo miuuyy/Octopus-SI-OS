@@ -54,6 +54,14 @@ export type OctopusClientWindowCloseResolution = OctopusClientWindowCloseGuard &
 declare global {
   interface Window {
     octopusTransport?: {
+      readonly platform: NodeJS.Platform;
+      readonly windowsTitlebarOverlay: boolean;
+      showWindowsMenu?(point: { x: number; y: number }): Promise<void>;
+      setWindowsUnreadCount?(count: number): Promise<void>;
+      readonly canShowWindowsNotifications?: boolean;
+      openWindowsPrivacySettings?(device: "microphone" | "camera" | "notifications"): Promise<void>;
+      microphoneAccessStatus?(): Promise<OctopusMicrophoneAccess>;
+      showWindowsNotification?(request: { title: string; body: string; silent: boolean }): Promise<boolean>;
       showClientContextMenu(request: OctopusClientContextMenuRequest): Promise<OctopusClientContextMenuResult>;
       cancelClientContextMenu(request: { requestId: string }): Promise<{ cancelled: boolean }>;
       windowZoomFactor(): number;
@@ -1227,6 +1235,7 @@ export type OctopusArtifactStreamAbortOutcome = {
 };
 
 export type OctopusWindowState = {
+  windowsTitlebarOverlay?: boolean;
   customWindowControls: boolean;
   nativeControlInset: number;
   fullScreen: boolean;

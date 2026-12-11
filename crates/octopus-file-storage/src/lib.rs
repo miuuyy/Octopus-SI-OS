@@ -1,4 +1,6 @@
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(not(windows))]
+use std::fs::OpenOptions;
 use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 
@@ -7,6 +9,8 @@ mod compression;
 
 pub mod publication;
 pub mod metadata;
+#[cfg(windows)]
+pub mod windows;
 
 pub fn sync_ordered(file: &File) -> io::Result<()> {
     #[cfg(target_vendor = "apple")]
@@ -17,7 +21,9 @@ pub fn sync_ordered(file: &File) -> io::Result<()> {
         }
         Ok(())
     }
-    #[cfg(not(target_vendor = "apple"))]
+    #[cfg(windows)]
+    { windows::sync(file) }
+    #[cfg(not(any(windows, target_vendor = "apple")))]
     {
         file.sync_all()
     }
@@ -47,7 +53,17 @@ pub fn sync_filesystem_ordered(file: &File) -> io::Result<bool> {
 }
 
 pub fn sync_directory_ordered(path: &Path) -> io::Result<()> {
-    sync_ordered(&File::open(path)?)
+    #[cfg(windows)]
+    { windows::sync(&windows::open_directory(path)?) }
+    #[cfg(not(windows))]
+    { sync_ordered(&File::open(path)?) }
+}
+
+pub fn sync_directory_all(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    { sync_directory_ordered(path) }
+    #[cfg(not(windows))]
+    { File::open(path)?.sync_all() }
 }
 
 pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<File> {
@@ -64,6 +80,9 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<File> {
     let mut file = match prepared {
         Some(file) => file,
         None => {
+            #[cfg(windows)]
+            let mut file = windows::create_new(path)?;
+            #[cfg(not(windows))]
             let mut file = OpenOptions::new()
                 .read(true)
                 .write(true)

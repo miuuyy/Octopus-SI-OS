@@ -66,3 +66,6 @@ wiremock = "0.6"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.182"
+
+[target.'cfg(windows)'.dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }

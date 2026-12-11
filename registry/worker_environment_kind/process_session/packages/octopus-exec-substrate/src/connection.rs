@@ -1,5 +1,3 @@
-#[cfg(windows)]
-use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -17,6 +15,7 @@ use tokio::io::AsyncWrite;
 use tokio::process::Child;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
+#[cfg(any(unix, test))]
 use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -29,6 +28,7 @@ use tokio::io::BufReader;
 use tokio::io::BufWriter;
 
 pub(crate) const CHANNEL_CAPACITY: usize = 128;
+#[cfg(unix)]
 const STDIO_TERMINATION_GRACE_PERIOD: Duration = Duration::from_secs(2);
 #[cfg(test)]
 pub(crate) const WEBSOCKET_KEEPALIVE_INTERVAL: Duration = Duration::from_millis(25);
@@ -42,6 +42,24 @@ pub(crate) enum JsonRpcConnectionEvent {
     Disconnected { reason: Option<String> },
 }
 
+pub(crate) struct StdioChild {
+    pub child: Child,
+    #[cfg(windows)]
+    job: octopus_util_pty::JobObject,
+}
+
+impl StdioChild {
+    pub fn spawn(command: &mut tokio::process::Command) -> std::io::Result<Self> {
+        #[cfg(windows)]
+        {
+            let (child, job) = octopus_util_pty::JobObject::spawn_contained(command)?;
+            Ok(Self { child, job })
+        }
+        #[cfg(not(windows))]
+        { Ok(Self { child: command.spawn()? }) }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum JsonRpcTransport {
     Plain,
@@ -49,7 +67,7 @@ pub(crate) enum JsonRpcTransport {
 }
 
 impl JsonRpcTransport {
-    fn from_child_process(child_process: Child) -> Self {
+    fn from_child_process(child_process: StdioChild) -> Self {
         Self::Stdio {
             transport: StdioTransport::spawn(child_process),
         }
@@ -74,7 +92,7 @@ struct StdioTransportHandle {
 }
 
 impl StdioTransport {
-    fn spawn(child_process: Child) -> Self {
+    fn spawn(child_process: StdioChild) -> Self {
         let (terminate_tx, terminate_rx) = watch::channel(false);
         let handle = Arc::new(StdioTransportHandle {
             terminate_tx,
@@ -103,7 +121,28 @@ impl Drop for StdioTransportHandle {
     }
 }
 
-fn spawn_stdio_child_supervisor(mut child_process: Child, mut terminate_rx: watch::Receiver<bool>) {
+#[cfg(windows)]
+fn spawn_stdio_child_supervisor(child_process: StdioChild, mut terminate_rx: watch::Receiver<bool>) {
+    let StdioChild { mut child, job } = child_process;
+    tokio::spawn(async move {
+        let result = tokio::select! {
+            result = child.wait() => Some(result),
+            () = wait_for_stdio_termination(&mut terminate_rx) => None,
+        };
+        if let Err(error) = job.terminate() {
+            warn!("exec-server stdio job termination failed: {error}");
+        }
+        drop(job);
+        match result {
+            Some(exit) => log_stdio_child_wait_result(exit),
+            None => log_stdio_child_wait_result(child.wait().await),
+        }
+    });
+}
+
+#[cfg(unix)]
+fn spawn_stdio_child_supervisor(child: StdioChild, mut terminate_rx: watch::Receiver<bool>) {
+    let mut child_process = child.child;
     let process_group_id = child_process.id();
     tokio::spawn(async move {
         tokio::select! {
@@ -129,6 +168,7 @@ async fn wait_for_stdio_termination(terminate_rx: &mut watch::Receiver<bool>) {
     }
 }
 
+#[cfg(unix)]
 async fn terminate_stdio_child(child_process: &mut Child, process_group_id: Option<u32>) {
     terminate_process_tree(child_process, process_group_id);
     match timeout(STDIO_TERMINATION_GRACE_PERIOD, child_process.wait()).await {
@@ -142,74 +182,35 @@ async fn terminate_stdio_child(child_process: &mut Child, process_group_id: Opti
     }
 }
 
+#[cfg(unix)]
 fn terminate_process_tree(child_process: &mut Child, process_group_id: Option<u32>) {
     let Some(process_group_id) = process_group_id else {
         kill_direct_child(child_process, "terminate");
         return;
     };
 
-    #[cfg(unix)]
     if let Err(err) = crate::pty::process_group::terminate_process_group(process_group_id) {
         warn!("failed to terminate exec-server stdio process group {process_group_id}: {err}");
         kill_direct_child(child_process, "terminate");
     }
-
-    #[cfg(windows)]
-    if !kill_windows_process_tree(process_group_id) {
-        kill_direct_child(child_process, "terminate");
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = process_group_id;
-        kill_direct_child(child_process, "terminate");
-    }
 }
 
+#[cfg(unix)]
 fn kill_process_tree(child_process: &mut Child, process_group_id: Option<u32>) {
     let Some(process_group_id) = process_group_id else {
         kill_direct_child(child_process, "kill");
         return;
     };
 
-    #[cfg(unix)]
     if let Err(err) = crate::pty::process_group::kill_process_group(process_group_id) {
         warn!("failed to kill exec-server stdio process group {process_group_id}: {err}");
     }
-
-    #[cfg(windows)]
-    if !kill_windows_process_tree(process_group_id) {
-        kill_direct_child(child_process, "kill");
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = process_group_id;
-        kill_direct_child(child_process, "kill");
-    }
 }
 
+#[cfg(unix)]
 fn kill_direct_child(child_process: &mut Child, action: &str) {
     if let Err(err) = child_process.start_kill() {
         debug!("failed to {action} exec-server stdio child: {err}");
-    }
-}
-
-#[cfg(windows)]
-fn kill_windows_process_tree(pid: u32) -> bool {
-    let pid = pid.to_string();
-    match std::process::Command::new("taskkill")
-        .args(["/PID", pid.as_str(), "/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-    {
-        Ok(status) => status.success(),
-        Err(err) => {
-            warn!("failed to run taskkill for exec-server stdio process tree {pid}: {err}");
-            false
-        }
     }
 }
 
@@ -456,7 +457,7 @@ impl JsonRpcConnection {
         }
     }
 
-    pub(crate) fn with_child_process(mut self, child_process: Child) -> Self {
+    pub(crate) fn with_child_process(mut self, child_process: StdioChild) -> Self {
         self.transport = JsonRpcTransport::from_child_process(child_process);
         self
     }
@@ -601,7 +602,8 @@ mod tests {
     use futures::channel::mpsc as futures_mpsc;
     use futures::task::AtomicWaker;
     use tokio::net::TcpListener;
-    use tokio::time::timeout;
+    #[cfg(any(unix, test))]
+use tokio::time::timeout;
     use tokio_tungstenite::accept_async;
     use tokio_tungstenite::connect_async;
 

@@ -126,7 +126,7 @@ import type { HomeViewMode } from "../voice/VoiceView";
 import { useMarkActivity } from "../activity/useMarkActivity";
 import { dispatchClientCommand, subscribeClientCommands, type ClientCommandId } from "../../clientActions";
 import { clientDialogOwnsCommands,
-  dismissTopClientLayer, formatKeyboardShortcut, keyboardCommandConflictsWithEditing, keyboardCommandForEvent, keyboardTargetHasEditableOwner, keyboardTargetHasRichEditingOwner, useKeyboardShortcuts } from "../../keyboardShortcuts";
+  cycleWindowsPaneFocus, dismissTopClientLayer, formatKeyboardShortcut, keyboardCommandConflictsWithEditing, keyboardCommandForEvent, keyboardTargetHasEditableOwner, keyboardTargetHasRichEditingOwner, useKeyboardShortcuts } from "../../keyboardShortcuts";
 import { subscribeAirHandGestures, useGestureShortcutPreferences, useSetGestureShortcutPreferences } from "../../gestureShortcuts";
 import { useCustomGestureDispatch } from "../../customGestures";
 import { useGestureFocus } from "../../gestureFocus";
@@ -690,6 +690,14 @@ export function OperatorShell({
     homeViewMode, homeChatIdentityReady, homeRunId, secondaryPaneOpen, secondarySurface?.rendererKind,
     secondaryRunIdentityReady, secondaryChatWorkspace.activeRunId, secondaryHomeViewMode]);
   const markActivity = useMarkActivity(accessProfile, runtimeHost.home, clientWindow.primary, inboxOpen || activeNavigationSection === "inbox", visibleChatRunIds);
+  useEffect(() => {
+    if (!clientWindow.primary || window.octopusTransport?.platform !== "win32") return;
+    let active = true;
+    void window.octopusTransport.setWindowsUnreadCount?.(markActivity.unreadCount).catch((error) => {
+      if (active) appToast.warning(error instanceof Error ? error.message : String(error));
+    });
+    return () => { active = false; };
+  }, [clientWindow.primary, markActivity.unreadCount, accessProfile, runtimeHost.home]);
   const [activitySelection, setActivitySelection] = useState<MarkActivityItem | null>(null);
   const [activitySelectionGroup, setActivitySelectionGroup] = useState<readonly string[]>([]);
   const [secondaryMovementSelection, setSecondaryMovementSelection] = useState<MarkActivityItem | null>(null);
@@ -2616,8 +2624,33 @@ export function OperatorShell({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || commandMenuOpen) return;
+      if (event.defaultPrevented || commandMenuOpen || event.isComposing || event.getModifierState?.("AltGraph")) return;
       if (clientDialogOwnsCommands()) return;
+      if (window.octopusTransport?.platform === "win32" && !event.altKey && !event.metaKey) {
+        if (event.target instanceof Element && event.target.closest('[data-shortcut-capture="true"]')) return;
+        if (!event.ctrlKey && event.key === "F6") {
+          if (!event.repeat && cycleWindowsPaneFocus(event.shiftKey)) event.preventDefault();
+          return;
+        }
+        if (event.ctrlKey && event.code === "KeyW" && !event.shiftKey) {
+          if (event.target instanceof Element && event.target.closest(".xterm")) return;
+          event.preventDefault();
+          if (event.repeat) return;
+          if (systemOverlayOpen) closeSystemOverlays();
+          else if (secondaryPaneOpen && activeSecondaryTab && (activePane === "secondary" || primaryPaneBlocked)) {
+            void closeSecondaryTab(activeSecondaryTab.id);
+          } else window.octopusTransport.windowControl("close");
+          return;
+        }
+        if (!systemOverlayOpen && event.ctrlKey && event.key === "Tab" && secondaryPaneOpen && secondaryTabs.length) {
+          event.preventDefault();
+          const current = secondaryTabs.findIndex((tab) => tab.id === activeSecondaryTabId);
+          const start = current < 0 && event.shiftKey ? 0 : current;
+          const index = (start + (event.shiftKey ? -1 : 1) + secondaryTabs.length) % secondaryTabs.length;
+          selectSecondaryTab(secondaryTabs[index].id);
+          return;
+        }
+      }
       const command = keyboardCommandForEvent(event, keyboardShortcuts);
       if (systemOverlayOpen) {
         if (command === "open_settings" || command === "navigate_back") {
@@ -2643,7 +2676,8 @@ export function OperatorShell({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [commandMenuOpen, keyboardShortcuts, openNavigationSection, shortcutNavigationDestinations, systemOverlayOpen]);
+  }, [activePane, activeSecondaryTab, activeSecondaryTabId, closeSecondaryTab, closeSystemOverlays, commandMenuOpen, keyboardShortcuts,
+    openNavigationSection, primaryPaneBlocked, secondaryPaneOpen, secondaryTabs, selectSecondaryTab, shortcutNavigationDestinations, systemOverlayOpen]);
 
   useEffect(() => {
     const surface = visibleSurfaces.find((candidate) => candidate.id === activeClientSurfaceIdentity.surfaceId);

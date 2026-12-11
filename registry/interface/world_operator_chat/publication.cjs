@@ -149,8 +149,11 @@ function publicationNumber(value, maximum = Number.MAX_SAFE_INTEGER) {
 
 function directoryPath(value, relative = false) {
   if (typeof value !== "string" || !value || value.includes("\0") || Buffer.from(value).toString() !== value
-    || path.isAbsolute(value) === relative || path.normalize(value) !== value
-    || value.split("/").some(part => [".", "..", ".octopus-publication"].includes(part))
+    || path.isAbsolute(value) === relative || (relative ? path.posix : path).normalize(value) !== value
+    || (relative && value.includes("\\"))
+    || (!relative && process.platform === "win32" && !/^[a-z]:\\/i.test(value))
+    || value.split(relative ? "/" : path.sep).some(part => [".", "..", ".octopus-publication"].includes(part))
+    || (relative && process.platform === "win32" && value.split("/").some(part => /[:<>|"?*]|[. ]$/.test(part)))
     || (relative ? value.split("/").some(part => !part) : value !== path.resolve(value) || value === path.parse(value).root)) {
     throw new Error("directory publication requires an ordinary normalized path");
   }
@@ -168,7 +171,9 @@ function compareDirectoryPaths(left, right) {
 
 function directoryIdentity(value) {
   publicationObject(value, ["device", "inode"], "directory identity");
-  return { device: publicationNumber(value.device), inode: publicationNumber(value.inode) };
+  if (process.platform !== "win32") return { device: publicationNumber(value.device), inode: publicationNumber(value.inode) };
+  const { fileIdentityPart } = require("./client/windowsHost.cjs");
+  return { device: fileIdentityPart(value.device), inode: fileIdentityPart(value.inode) };
 }
 
 function directoryPreimage(value) {
@@ -181,7 +186,7 @@ function directoryPreimage(value) {
   return { identity: directoryIdentity(value.identity), mode: publicationNumber(value.mode, 0o7777), digest_algorithm: "sha256",
     entries: value.entries.map(entry => {
       publicationObject(entry, ["relative_path", "kind", "identity", "mode", "bytes", "digest"], "directory entry");
-      const relative = directoryPath(entry.relative_path, true), parent = path.dirname(relative);
+      const relative = directoryPath(entry.relative_path, true), parent = path.posix.dirname(relative);
       if (previous !== undefined && compareDirectoryPaths(previous, relative) >= 0
         || parent !== "." && parents.get(parent) !== "directory"
         || !["directory", "file", "symlink"].includes(entry.kind)

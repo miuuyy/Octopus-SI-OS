@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { clientProcessEnvironment } = require("./paths.cjs");
 const { createApplicationConnectionHost, createRegistryConnectionTargets } = require("../electron/applicationConnection.cjs");
 const { readRegularJsonDocument, requirePlainDirectory } = require("../electron/projection/jsonFiles.cjs");
 const { parseApplicationManifest } = require("../electron/projection/sidecars.cjs");
@@ -89,7 +90,7 @@ async function connectApplication(environment, options) {
     resolveTargets: createRegistryConnectionTargets({
       registryRoot: () => registryRoot,
       octopusHome: () => environment.home,
-      launchEnvironment: () => ({ ...process.env, ...(environment.launchEnv ?? {}) }),
+      launchEnvironment: () => clientProcessEnvironment(environment),
       openExternal,
     }),
     scope: () => environment.home,

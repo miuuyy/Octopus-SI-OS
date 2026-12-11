@@ -1,0 +1,711 @@
+use std::ffi::{OsStr, OsString};
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::mem::{offset_of, size_of};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::path::{Component, Path, PathBuf, Prefix};
+use std::ptr::{null, null_mut};
+
+use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+use windows_sys::Wdk::Storage::FileSystem as nt;
+use windows_sys::Win32::Foundation::{
+    INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_NO_MORE_FILES,
+    UNICODE_STRING,
+};
+use windows_sys::Win32::Storage::FileSystem::*;
+use windows_sys::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
+use windows_sys::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
+use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_SYMLINK;
+
+mod security;
+pub use security::{
+    PrivateSecurity, verify_private_directory, verify_private_directory_handle, verify_private_file,
+};
+mod lock;
+pub(crate) use lock::ObjectLock;
+pub use lock::{
+    bind_publication_lock, bound_publication_lock_path, prepare_publication_lock,
+    publication_lock_path,
+};
+
+const SHARING: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+const QUERY: u32 = FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn checked(status: i32) -> io::Result<()> {
+    if status < 0 {
+        return Err(io::Error::from_raw_os_error(
+            unsafe { RtlNtStatusToDosError(status) } as i32,
+        ));
+    }
+    Ok(())
+}
+
+fn info(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
+    let mut value = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut value) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(value)
+}
+
+pub fn identity(file: &File) -> io::Result<(u64, u64)> {
+    let value = info(file)?;
+    let index = u64::from(value.nFileIndexHigh) << 32 | u64::from(value.nFileIndexLow);
+    if index == 0 {
+        return Err(invalid("filesystem returned no file index"));
+    }
+    Ok((value.dwVolumeSerialNumber.into(), index))
+}
+
+pub fn links(file: &File) -> io::Result<u32> {
+    Ok(info(file)?.nNumberOfLinks)
+}
+
+pub fn change_time(file: &File) -> io::Result<i64> {
+    let mut value = FILE_BASIC_INFO::default();
+    if unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            (&raw mut value).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(value.ChangeTime)
+}
+
+fn valid_name(name: &OsStr) -> io::Result<Vec<u16>> {
+    let value = name
+        .to_str()
+        .ok_or_else(|| invalid("path must contain valid Unicode"))?;
+    if value.is_empty()
+        || value.ends_with(['.', ' '])
+        || value.contains(['/', '\\', ':', '"', '<', '>', '|', '?', '*'])
+        || value.chars().any(|c| c.is_ascii_control())
+    {
+        return Err(invalid("expected one ordinary Windows path component"));
+    }
+    let stem = value
+        .split('.')
+        .next()
+        .unwrap()
+        .trim_end()
+        .to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|p| {
+        stem.strip_prefix(p).is_some_and(|s| {
+            matches!(
+                s,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    }) {
+        return Err(invalid("reserved Windows device name"));
+    }
+    let encoded: Vec<_> = name.encode_wide().collect();
+    if encoded.len() > 255 {
+        return Err(invalid(
+            "filesystem component exceeds 255 UTF-16 code units",
+        ));
+    }
+    Ok(encoded)
+}
+
+fn validate(file: File, directory: Option<bool>) -> io::Result<File> {
+    let metadata = file.metadata()?;
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(invalid(
+            "a reparse point is not an ordinary filesystem object",
+        ));
+    }
+    if directory == Some(true) && !metadata.is_dir() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    if directory == Some(false) && !metadata.is_file() {
+        return Err(invalid("expected an ordinary file"));
+    }
+    Ok(file)
+}
+
+fn raw_child(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    disposition: u32,
+    options: u32,
+    security: Option<&PrivateSecurity>,
+) -> io::Result<File> {
+    let mut wide = valid_name(name)?;
+    let length = (wide.len() * 2) as u16;
+    let object_name = UNICODE_STRING {
+        Length: length,
+        MaximumLength: length,
+        Buffer: wide.as_mut_ptr(),
+    };
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+        ObjectName: &object_name,
+        RootDirectory: parent.as_raw_handle(),
+        Attributes: OBJ_CASE_INSENSITIVE,
+        SecurityDescriptor: security.map_or(null(), |s| s.descriptor()),
+        ..Default::default()
+    };
+    let mut result = null_mut();
+    let mut status = IO_STATUS_BLOCK::default();
+    checked(unsafe {
+        nt::NtCreateFile(
+            &mut result,
+            access | QUERY,
+            &attributes,
+            &mut status,
+            null(),
+            FILE_ATTRIBUTE_NORMAL,
+            SHARING,
+            disposition,
+            options
+                | nt::FILE_SYNCHRONOUS_IO_NONALERT
+                | if disposition == nt::FILE_CREATE {
+                    0
+                } else {
+                    nt::FILE_OPEN_REPARSE_POINT
+                },
+            null(),
+            0,
+        )
+    })?;
+    Ok(unsafe { File::from_raw_handle(result) })
+}
+
+pub fn open_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<File> {
+    let options = if directory {
+        0
+    } else {
+        nt::FILE_NON_DIRECTORY_FILE
+    };
+    validate(
+        raw_child(
+            parent,
+            name,
+            FILE_GENERIC_READ,
+            nt::FILE_OPEN,
+            options,
+            None,
+        )?,
+        Some(directory),
+    )
+}
+
+pub(crate) fn inspect_child(parent: &File, name: &OsStr) -> io::Result<File> {
+    raw_child(parent, name, 0, nt::FILE_OPEN, 0, None)
+}
+
+fn root_and_names(path: &Path) -> io::Result<(PathBuf, Vec<&OsStr>)> {
+    let mut components = path.components();
+    let drive = match components.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => letter,
+            _ => return Err(invalid("publication requires a local drive")),
+        },
+        _ => return Err(invalid("publication requires an absolute drive path")),
+    };
+    if components.next() != Some(Component::RootDir) {
+        return Err(invalid("publication requires a drive root"));
+    }
+    let root = PathBuf::from(format!("{}:\\", drive as char));
+    let names = components
+        .map(|item| match item {
+            Component::Normal(name) => Ok(name),
+            _ => Err(invalid("parent and current components are not valid here")),
+        })
+        .collect::<io::Result<_>>()?;
+    Ok((root, names))
+}
+
+pub fn normalize(path: &Path) -> io::Result<PathBuf> {
+    let (mut result, names) = root_and_names(path)?;
+    for name in names {
+        valid_name(name)?;
+        result.push(name);
+    }
+    Ok(result)
+}
+
+fn walk(path: &Path, last_access: u32) -> io::Result<File> {
+    let (root, names) = root_and_names(path)?;
+    let mut held = validate(
+        OpenOptions::new()
+            .access_mode(if names.is_empty() {
+                last_access | QUERY
+            } else {
+                QUERY
+            })
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(root)?,
+        Some(true),
+    )?;
+    for (offset, name) in names.iter().enumerate() {
+        let access = if offset + 1 == names.len() {
+            last_access
+        } else {
+            0
+        };
+        held = validate(
+            raw_child(&held, name, access, nt::FILE_OPEN, 0, None)?,
+            Some(true),
+        )?;
+    }
+    Ok(held)
+}
+
+pub(crate) fn ancestor(path: &Path) -> io::Result<File> {
+    walk(path, 0)
+}
+
+pub(crate) fn child_ancestor(parent: &File, name: &OsStr) -> io::Result<File> {
+    validate(inspect_child(parent, name)?, Some(true))
+}
+
+pub fn open_directory(path: &Path) -> io::Result<File> {
+    walk(path, FILE_GENERIC_READ | FILE_TRAVERSE)
+}
+
+fn parent(path: &Path) -> io::Result<(File, &OsStr)> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| invalid("expected a child path"))?;
+    Ok((walk(path.parent().unwrap(), 0)?, name))
+}
+
+pub(crate) fn inspect(path: &Path) -> io::Result<File> {
+    if path.file_name().is_none() {
+        return walk(path, 0);
+    }
+    let (dir, name) = parent(path)?;
+    validate(inspect_child(&dir, name)?, None)
+}
+
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    let (dir, name) = parent(path)?;
+    open_child(&dir, name, false)
+}
+
+fn create(
+    path: &Path,
+    disposition: u32,
+    access: u32,
+    directory: bool,
+    security: Option<&PrivateSecurity>,
+) -> io::Result<File> {
+    let (parent, name) = parent(path)?;
+    let options = if directory {
+        nt::FILE_DIRECTORY_FILE
+    } else {
+        nt::FILE_NON_DIRECTORY_FILE
+    };
+    validate(
+        raw_child(
+            &parent,
+            name,
+            access,
+            disposition,
+            options | nt::FILE_WRITE_THROUGH,
+            security,
+        )?,
+        Some(directory),
+    )
+}
+
+pub fn create_private_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<File> {
+    let security = PrivateSecurity::for_child(parent)?;
+    let (access, options) = if directory {
+        (FILE_GENERIC_READ, nt::FILE_DIRECTORY_FILE)
+    } else {
+        (
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            nt::FILE_NON_DIRECTORY_FILE,
+        )
+    };
+    let file = validate(
+        raw_child(
+            parent,
+            name,
+            access,
+            nt::FILE_CREATE,
+            options | nt::FILE_WRITE_THROUGH,
+            Some(&security),
+        )?,
+        Some(directory),
+    )?;
+    if directory {
+        verify_private_directory_handle(&file)?;
+    } else {
+        verify_private_file(&file)?;
+    }
+    Ok(file)
+}
+
+pub fn create_private_directory(path: &Path) -> io::Result<()> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| invalid("private storage needs a child path"))?;
+    let dir = walk(path.parent().unwrap(), FILE_TRAVERSE | READ_CONTROL)?;
+    create_private_child(&dir, name, true).map(drop)
+}
+
+pub fn create_private_file(path: &Path) -> io::Result<File> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| invalid("private storage needs a child path"))?;
+    let dir = walk(path.parent().unwrap(), FILE_TRAVERSE | READ_CONTROL)?;
+    create_private_child(&dir, name, false)
+}
+
+pub fn rename_child(parent: &File, from: &OsStr, to: &OsStr, replace: bool) -> io::Result<()> {
+    let file = mutable_child(parent, from, false)?;
+    rename_at(&file, parent, to, replace)
+}
+
+pub fn remove_child(parent: &File, name: &OsStr) -> io::Result<()> {
+    unlink_handle(&mutable_child(parent, name, false)?)
+}
+
+pub fn create_new(path: &Path) -> io::Result<File> {
+    create(
+        path,
+        nt::FILE_CREATE,
+        FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+        false,
+        None,
+    )
+}
+
+pub fn open_regular_rw(path: &Path) -> io::Result<File> {
+    create(
+        path,
+        nt::FILE_OPEN,
+        FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+        false,
+        None,
+    )
+}
+
+pub fn open_child_for_removal(parent: &File, name: &OsStr) -> io::Result<File> {
+    validate(
+        raw_child(
+            parent,
+            name,
+            FILE_GENERIC_READ | DELETE,
+            nt::FILE_OPEN,
+            nt::FILE_WRITE_THROUGH,
+            None,
+        )?,
+        Some(false),
+    )
+}
+
+pub fn open_or_create(path: &Path) -> io::Result<File> {
+    create(
+        path,
+        nt::FILE_OPEN_IF,
+        FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+        false,
+        None,
+    )
+}
+
+pub fn open_append(path: &Path) -> io::Result<File> {
+    create(path, nt::FILE_OPEN_IF, FILE_APPEND_DATA, false, None)
+}
+
+pub fn create_directory(path: &Path) -> io::Result<()> {
+    create(path, nt::FILE_CREATE, FILE_GENERIC_READ, true, None).map(drop)
+}
+
+pub fn names(directory: &File, limit: usize) -> io::Result<Vec<OsString>> {
+    let mut entries = Vec::new();
+    let mut words = vec![0u64; 8192];
+    let size = size_of_val(words.as_slice());
+    let mut restart = true;
+    loop {
+        let mut block = IO_STATUS_BLOCK::default();
+        let status = unsafe {
+            nt::NtQueryDirectoryFile(
+                directory.as_raw_handle(),
+                null_mut(),
+                None,
+                null(),
+                &mut block,
+                words.as_mut_ptr().cast(),
+                size as u32,
+                nt::FileNamesInformation,
+                false,
+                null(),
+                restart,
+            )
+        };
+        if status == STATUS_NO_MORE_FILES {
+            break;
+        }
+        checked(status)?;
+        let used = block.Information;
+        if used > size || used == 0 {
+            return Err(invalid("invalid directory listing size"));
+        }
+        let data = unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), used) };
+        restart = false;
+        let mut remaining = data;
+        loop {
+            let head = remaining
+                .get(..12)
+                .ok_or_else(|| invalid("incomplete directory entry"))?;
+            let next = u32::from_ne_bytes(head[0..4].try_into().unwrap()) as usize;
+            let len = u32::from_ne_bytes(head[8..12].try_into().unwrap()) as usize;
+            if len == 0 || len > 510 || !len.is_multiple_of(2) {
+                return Err(invalid("invalid directory entry name size"));
+            }
+            let name = remaining
+                .get(12..12 + len)
+                .ok_or_else(|| invalid("incomplete directory name"))?;
+            let wide: Vec<_> = name
+                .chunks_exact(2)
+                .map(|w| u16::from_ne_bytes([w[0], w[1]]))
+                .collect();
+            let item = OsString::from_wide(&wide);
+            if item != "." && item != ".." {
+                if entries.len() >= limit {
+                    return Err(invalid("directory membership exceeds its manifest bound"));
+                }
+                valid_name(&item)?;
+                entries.push(item);
+            }
+            if next == 0 {
+                break;
+            }
+            if next < 12 + len || next >= remaining.len() {
+                return Err(invalid("invalid directory entry offset"));
+            }
+            remaining = &remaining[next..];
+        }
+    }
+    entries.sort();
+    Ok(entries)
+}
+
+pub(crate) fn link_target(parent: &File, name: &OsStr) -> io::Result<Vec<u8>> {
+    let handle = inspect_child(parent, name)?;
+    let mut buf = vec![0u8; 16384];
+    let mut used = 0u32;
+    if unsafe {
+        DeviceIoControl(
+            handle.as_raw_handle(),
+            FSCTL_GET_REPARSE_POINT,
+            null(),
+            0,
+            buf.as_mut_ptr().cast(),
+            buf.len() as u32,
+            &mut used,
+            null_mut(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    if used < 20 || u32::from_ne_bytes(buf[..4].try_into().unwrap()) != IO_REPARSE_TAG_SYMLINK {
+        return Err(invalid(
+            "directory publication rejects non-symlink reparse points",
+        ));
+    }
+    let offset = 20 + usize::from(u16::from_ne_bytes([buf[8], buf[9]]));
+    let length = usize::from(u16::from_ne_bytes([buf[10], buf[11]]));
+    if length == 0 || !(offset | length).is_multiple_of(2) || offset + length > used as usize {
+        return Err(invalid("invalid reparse point data"));
+    }
+    let wide: Vec<_> = buf[offset..offset + length]
+        .chunks_exact(2)
+        .map(|w| u16::from_ne_bytes([w[0], w[1]]))
+        .collect();
+    let target = String::from_utf16(&wide).map_err(|_| invalid("symlink target is not Unicode"))?;
+    if let Some(path) = target.strip_prefix(r"\??\") {
+        if let Some(rest) = path.strip_prefix(r"UNC\") {
+            return Ok(format!(r"\\{rest}").into_bytes());
+        }
+        if path.as_bytes().get(1) == Some(&b':') && path.as_bytes()[0].is_ascii_alphabetic() {
+            return Ok(path.as_bytes().to_vec());
+        }
+    }
+    Ok(target.into_bytes())
+}
+
+fn set_name(file: &File, dir: &File, name: &OsStr, information: i32, flags: u32) -> io::Result<()> {
+    let wide = valid_name(name)?;
+    let length = wide.len() * 2;
+    let offset = offset_of!(nt::FILE_RENAME_INFORMATION, FileName);
+    let size = (offset + length).max(size_of::<nt::FILE_RENAME_INFORMATION>());
+    let mut storage = vec![0usize; size.div_ceil(size_of::<usize>())];
+    let ptr = storage.as_mut_ptr().cast::<nt::FILE_RENAME_INFORMATION>();
+    unsafe {
+        (*ptr).Anonymous.Flags = flags;
+        (*ptr).RootDirectory = dir.as_raw_handle();
+        (*ptr).FileNameLength = length as u32;
+        std::ptr::copy_nonoverlapping(
+            wide.as_ptr(),
+            storage.as_mut_ptr().cast::<u8>().add(offset).cast(),
+            wide.len(),
+        );
+    }
+    let mut result = IO_STATUS_BLOCK::default();
+    checked(unsafe {
+        nt::NtSetInformationFile(
+            file.as_raw_handle(),
+            &mut result,
+            ptr.cast(),
+            size as u32,
+            information,
+        )
+    })
+}
+
+pub(crate) fn rename_at(
+    source: &File,
+    dest_parent: &File,
+    dest_name: &OsStr,
+    replace: bool,
+) -> io::Result<()> {
+    let flags = if replace {
+        nt::FILE_RENAME_REPLACE_IF_EXISTS | nt::FILE_RENAME_POSIX_SEMANTICS
+    } else {
+        0
+    };
+    set_name(
+        source,
+        dest_parent,
+        dest_name,
+        nt::FileRenameInformationEx,
+        flags,
+    )
+}
+
+pub(crate) fn mutable_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<File> {
+    validate(
+        raw_child(
+            parent,
+            name,
+            DELETE,
+            nt::FILE_OPEN,
+            nt::FILE_WRITE_THROUGH,
+            None,
+        )?,
+        Some(directory),
+    )
+}
+
+pub fn rename(source: &Path, destination: &Path, replace: bool) -> io::Result<()> {
+    let (src_parent, src_name) = parent(source)?;
+    let src = validate(
+        raw_child(
+            &src_parent,
+            src_name,
+            DELETE,
+            nt::FILE_OPEN,
+            nt::FILE_WRITE_THROUGH,
+            None,
+        )?,
+        None,
+    )?;
+    let (dst_parent, dst_name) = parent(destination)?;
+    rename_at(&src, &dst_parent, dst_name, replace)
+}
+
+pub fn hard_link(source: &Path, destination: &Path) -> io::Result<()> {
+    let (src_parent, name) = parent(source)?;
+    let handle = validate(
+        raw_child(
+            &src_parent,
+            name,
+            0,
+            nt::FILE_OPEN,
+            nt::FILE_WRITE_THROUGH,
+            None,
+        )?,
+        Some(false),
+    )?;
+    let (dst_parent, dst_name) = parent(destination)?;
+    set_name(&handle, &dst_parent, dst_name, nt::FileLinkInformation, 0)
+}
+
+pub fn unlink_handle(file: &File) -> io::Result<()> {
+    let disposition = nt::FILE_DISPOSITION_INFORMATION_EX {
+        Flags: nt::FILE_DISPOSITION_DELETE | nt::FILE_DISPOSITION_POSIX_SEMANTICS,
+    };
+    let mut result = IO_STATUS_BLOCK::default();
+    checked(unsafe {
+        nt::NtSetInformationFile(
+            file.as_raw_handle(),
+            &mut result,
+            (&raw const disposition).cast(),
+            size_of_val(&disposition) as u32,
+            nt::FileDispositionInformationEx,
+        )
+    })
+}
+
+pub fn unlink_exact(
+    parent: &File,
+    name: &OsStr,
+    directory: bool,
+    expected: (u64, u64),
+) -> io::Result<()> {
+    let file = raw_child(
+        parent,
+        name,
+        DELETE,
+        nt::FILE_OPEN,
+        nt::FILE_WRITE_THROUGH,
+        None,
+    )?;
+    let metadata = file.metadata()?;
+    if metadata.is_dir() != directory || identity(&file)? != expected {
+        return Err(invalid(
+            "reclamation entry differs from its original identity",
+        ));
+    }
+    unlink_handle(&file)
+}
+
+pub fn remove_file(path: &Path) -> io::Result<()> {
+    let (dir, name) = parent(path)?;
+    unlink_handle(&mutable_child(&dir, name, false)?)
+}
+
+pub(crate) fn sync(file: &File) -> io::Result<()> {
+    let access = if file.metadata()?.is_dir() {
+        FILE_ADD_FILE
+    } else {
+        FILE_APPEND_DATA
+    };
+    let handle = unsafe {
+        ReOpenFile(
+            file.as_raw_handle(),
+            access | SYNCHRONIZE,
+            SHARING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    let flush = unsafe { File::from_raw_handle(handle) };
+    let mut status = IO_STATUS_BLOCK::default();
+    checked(unsafe { nt::NtFlushBuffersFileEx(flush.as_raw_handle(), 0, null(), 0, &mut status) })
+}

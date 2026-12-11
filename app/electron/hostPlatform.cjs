@@ -1,0 +1,46 @@
+const crypto = require("node:crypto");
+const path = require("node:path");
+
+function nativePath(value, platform = process.platform) {
+  if (platform !== "win32") return value;
+  const windows = value.replaceAll("/", "\\");
+  if (/^\\\\\?\\UNC\\/i.test(windows)) return "\\\\" + windows.slice(8);
+  if (/^\\\\\?\\[a-z]:\\/i.test(windows)) return windows.slice(4);
+  return windows;
+}
+
+function localEndpoint(value, platform = process.platform) {
+  if (platform !== "win32") return value;
+  const logical = nativePath(value, platform);
+  if (!/^[a-z]:\\/i.test(logical) || logical.includes("\0") || path.win32.normalize(logical) !== logical) {
+    throw new Error("A local Windows endpoint must be an absolute, normalized drive path");
+  }
+  const key = logical.replace(/[A-Z]/g, ch => ch.toLowerCase());
+  return "\\\\.\\pipe\\octopus-" + crypto.createHash("sha256").update(key, "utf8").digest("hex");
+}
+
+function executableName(name, platform = process.platform) {
+  return platform === "win32" && !/\.exe$/i.test(name) ? name + ".exe" : name;
+}
+
+function isExecutable(stat, platform = process.platform) {
+  return !!stat?.isFile() && (platform === "win32" || !!(Number(stat.mode) & 0o111));
+}
+
+function windowsCodexHome(home) {
+  return path.win32.join(home, "interfaces", "world_provider_codex", "app-server-home");
+}
+
+function runtimeEnvironment(root, home, platform = process.platform) {
+  if (platform !== "win32") return {};
+  const codex = windowsCodexHome(home);
+  return {
+    OCTOPUS_PUBLICATION_LOCK_FILE: path.win32.join(home, "state", "publication.lock"),
+    OCTOPUS_MACHINE_CODEX_AUTH_FILE: path.win32.join(codex, "auth.json"),
+    OCTOPUS_MACHINE_CODEX_AUTH_LOCK_FILE: path.win32.join(codex, "auth.lock"),
+    HOME: require("node:os").homedir(),
+    PATH: [path.win32.join(root, "bin", "python"), path.win32.join(root, "bin"), process.env.PATH].filter(Boolean).join(";"),
+  };
+}
+
+module.exports = { nativePath, localEndpoint, executableName, isExecutable, windowsCodexHome, runtimeEnvironment };

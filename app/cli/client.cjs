@@ -13,6 +13,7 @@ const { createClientAttachmentStagingStore, stageClientAttachmentPaths } = requi
 const { submitClientInterfaceArtifact } = require("../electron/clientArtifacts.cjs");
 const { commitProjectionClientAuthoring } = require("../electron/clientWorkspaceAuthoring.cjs");
 const { mutateWorkspaceProject } = require("../electron/workspaceSetup.cjs");
+const { argumentPath, clientProcessEnvironment } = require("./paths.cjs");
 const { taskRetirementBarrier, requireDistribution } = require("./environment.cjs");
 const shared = require("../build/cli/shared.cjs");
 
@@ -29,9 +30,11 @@ function createClient(environment, dependencies = {}) {
     localPackageRegistry: () => env.packageRoots.sourceRegistryRoot,
     localPackageLibrary: () => env.packageRoots.libraryRoot,
     octopusHome: () => env.home,
+    runtimeLaunchEnvironment: () => env.launchEnv,
     projectEePolicies: async () => {
       const { stdout } = await execute(env.runtimeBinary, ["project-ee-policies"], {
-        env: { ...process.env, ...env.launchEnv },
+        env: clientProcessEnvironment(env),
+        windowsHide: true,
         cwd: env.installationRoot,
         maxBuffer: 32 * 1024 * 1024,
         timeout: 120_000,
@@ -217,7 +220,7 @@ function createClient(environment, dependencies = {}) {
     let failure;
     try {
       if (input.files?.length) {
-        const result = await stageClientAttachmentPaths(input.files.map((file) => path.resolve(file)), {
+        const result = await stageClientAttachmentPaths(input.files.map((file) => argumentPath(file)), {
           stageFile: (request, file) => staging.stageFile(owner, request, file),
           stageBytes: (request, bytes) => staging.stageBytes(owner, request, bytes),
           discard: async (handle) => staging.discard(await staging.consume(owner, handle)),
@@ -561,7 +564,7 @@ function createClient(environment, dependencies = {}) {
     const bytes = Buffer.from(result.base64, "base64");
     if (result.attachment_id !== attachmentId || result.content_hash !== attachmentId || bytes.length !== result.size
       || createHash("sha256").update(bytes).digest("hex") !== attachmentId) throw new Error("Attachment integrity verification failed.");
-    const file = path.resolve(destination);
+    const file = argumentPath(destination);
     await fs.writeFile(file, bytes, { flag: "wx", mode: 0o600 });
     return { path: file, size: bytes.length, contentHash: attachmentId };
   }

@@ -261,7 +261,11 @@ fn validate_name(field: &str, value: &str) -> Result<(), String> {
 
 fn validate_env_name(field: &str, value: &str) -> Result<(), String> {
     validate_name(field, value)?;
-    if RESERVED_ENV.contains(&value) || value == "PATH" {
+    if RESERVED_ENV.contains(&value) || value == "PATH" || cfg!(windows) && (
+        RESERVED_ENV.iter().any(|name| name.eq_ignore_ascii_case(value))
+        || ["PATH", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "SYSTEMROOT"]
+            .iter().any(|name| name.eq_ignore_ascii_case(value))
+    ) {
         return Err(format!(
             "MCP stdio room {field} contains reserved environment variable '{value}'"
         ));

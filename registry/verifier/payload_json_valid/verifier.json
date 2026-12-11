@@ -1,7 +1,7 @@
 {
   "id": "payload_json_valid",
   "package": "payload_json_valid",
-  "script": "verify.sh",
+  "script": "verify.py",
   "authority": {
     "read_root_slots": [],
     "write_root_slots": [],
@@ -9,7 +9,7 @@
     "read_paths": [],
     "write_paths": [],
     "executable_paths": [],
-    "executable_commands": ["/bin/sh", "/bin/cat", "python3"],
+    "executable_commands": ["/usr/bin/env", "python3"],
     "read_executable_relative_paths": [{"executable": "python3", "relative_path": "../lib"}],
     "read_env_paths": [],
     "write_env_paths": [],

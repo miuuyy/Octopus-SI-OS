@@ -6,6 +6,8 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+const BINARY: &str = if cfg!(windows) { "codex.exe" } else { "codex" };
+
 pub const MANAGED_CLI_RECEIPT: &str = "codex-cli-receipt.json";
 
 #[derive(Deserialize)]
@@ -54,6 +56,8 @@ fn platform_release() -> Result<&'static PlatformRelease, String> {
         ("macos", "x86_64") => "darwin-x64",
         ("linux", "aarch64") => "linux-arm64",
         ("linux", "x86_64") => "linux-x64",
+        ("windows", "aarch64") => "win32-arm64",
+        ("windows", "x86_64") => "win32-x64",
         (os, arch) => return Err(format!("no managed Codex release for {os}/{arch}")),
     };
     RELEASE
@@ -137,7 +141,8 @@ pub fn verify_managed_cli(binary: &Path) -> Result<ManagedCliReceipt, String> {
     }
     let platform = platform_release().map_err(|error| fail(&error))?;
     if receipt.schema_version != 2
-        || receipt.executable != "codex"
+        || receipt.executable != BINARY
+        || binary.file_name() != Some(std::ffi::OsStr::new(BINARY))
         || receipt.schema_baseline != format!("rust-v{}", receipt.version)
         || receipt.release_url
             != format!(
@@ -187,7 +192,7 @@ pub fn verify_managed_cli(binary: &Path) -> Result<ManagedCliReceipt, String> {
     }
     verify_executable(binary, receipt.executable_bytes, &receipt.executable_sha256)?;
     for (name, companion) in &receipt.companions {
-        if companion.executable != *name
+        if companion.executable != format!("{name}{}", std::env::consts::EXE_SUFFIX)
             || !sha256_hex(&companion.executable_sha256)
             || companion.executable_bytes == 0
             || companion.executable_bytes > 512 * 1024 * 1024
@@ -198,7 +203,7 @@ pub fn verify_managed_cli(binary: &Path) -> Result<ManagedCliReceipt, String> {
             return Err(fail("companion receipt has invalid integrity evidence"));
         }
         verify_executable(
-            &directory.join(name),
+            &directory.join(&companion.executable),
             companion.executable_bytes,
             &companion.executable_sha256,
         )?;
@@ -256,7 +261,7 @@ impl ManagedCliImport {
             })?;
         let components = relative.split('/').collect::<Vec<_>>();
         if components.len() < 4
-            || components.last() != Some(&"codex")
+            || components.last() != Some(&BINARY)
             || components[1] != "packages"
             || components.iter().any(|component| {
                 component.is_empty()

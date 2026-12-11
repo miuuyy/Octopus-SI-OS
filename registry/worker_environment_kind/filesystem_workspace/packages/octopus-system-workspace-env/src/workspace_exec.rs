@@ -648,6 +648,22 @@ pub(crate) fn command_argv(
                     reason: "login shell is disabled by the tool descriptor".to_string(),
                 });
             }
+            #[cfg(windows)]
+            if ["powershell.exe", "pwsh.exe"].iter().any(|shell| shell.eq_ignore_ascii_case(&requested_shell)) {
+                if login {
+                    return Err(ToolHandlerError::InvalidArguments {
+                        tool_id: tool_id.to_string(),
+                        reason: "PowerShell does not have a login shell mode".to_string(),
+                    });
+                }
+                return Ok(vec![
+                    requested_shell,
+                    "-NoLogo".into(),
+                    "-NoProfile".into(),
+                    "-Command".into(),
+                    command.to_string(),
+                ]);
+            }
             Ok(vec![
                 requested_shell,
                 if login { "-lc" } else { "-c" }.to_string(),

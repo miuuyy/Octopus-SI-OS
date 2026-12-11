@@ -1,9 +1,24 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{File, Metadata, OpenOptions};
+use std::fs::File;
+#[cfg(unix)]
+use std::fs::{Metadata, OpenOptions};
+#[cfg(windows)]
+use win32::{Metadata, entry_metadata, handle_metadata, create_directory, private_directory, hard_link, remove_file, replace};
+#[cfg(unix)]
+use std::fs::{symlink_metadata as entry_metadata, hard_link, create_dir as create_directory, remove_file, rename as replace};
+#[cfg(unix)]
+fn handle_metadata(file: &File) -> io::Result<Metadata> { file.metadata() }
+#[cfg(unix)]
+fn private_directory(path:&Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(path)
+}
+
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,6 +28,8 @@ mod directory;
 mod history;
 mod namespace;
 mod native;
+#[cfg(windows)]
+mod win32;
 mod reclaim;
 
 pub use access::{
@@ -64,6 +81,10 @@ pub struct PublicationReceipt {
 }
 
 pub fn read_receipt(path: &Path, operation_id: &str) -> io::Result<Option<PublicationReceipt>> {
+    #[cfg(windows)]
+    let path = crate::windows::normalize(path)?;
+    #[cfg(windows)]
+    let path = path.as_path();
     namespace::validate_absolute(path)?;
     validate_operation(operation_id)?;
     if path.file_name().is_none() || path.components().any(|part| part.as_os_str() == COORDINATION_DIRECTORY) {
@@ -75,22 +96,31 @@ pub fn read_receipt(path: &Path, operation_id: &str) -> io::Result<Option<Public
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileIdentity {
+    #[cfg_attr(windows, serde(with = "win32::decimal"))]
     pub device: u64,
+    #[cfg_attr(windows, serde(with = "win32::decimal"))]
     pub inode: u64,
 }
 
 impl FileIdentity {
+    pub fn from_file(file: &File) -> io::Result<Self> {
+        #[cfg(unix)]
+        { Self::of(&file.metadata()?) }
+        #[cfg(windows)]
+        {
+            let (device, inode) = crate::windows::identity(file)?;
+            Ok(Self { device, inode })
+        }
+    }
+
     fn of(metadata: &Metadata) -> io::Result<Self> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
             Ok(Self { device: metadata.dev(), inode: metadata.ino() })
         }
-        #[cfg(not(unix))]
-        {
-            let _ = metadata;
-            Err(io::Error::new(io::ErrorKind::Unsupported, "file publication requires durable file identity"))
-        }
+        #[cfg(windows)]
+        { Ok(metadata.identity.clone()) }
     }
 }
 
@@ -105,6 +135,8 @@ struct PendingPublication {
 
 struct HeldFile {
     file: File,
+    #[cfg(windows)]
+    _guard: crate::windows::ObjectLock,
     path: PathBuf,
     directory: bool,
     version: Option<FileVersion>,
@@ -114,7 +146,6 @@ struct HeldFile {
 struct FileVersion {
     length: u64,
     modified: std::time::SystemTime,
-    #[cfg(unix)]
     changed: (i64, i64),
 }
 
@@ -126,29 +157,44 @@ impl FileVersion {
             length: metadata.len(), modified: metadata.modified()?,
             #[cfg(unix)]
             changed: (metadata.ctime(), metadata.ctime_nsec()),
+            #[cfg(windows)]
+            changed: (metadata.changed, 0),
         })
     }
 }
 
 impl HeldFile {
+    #[cfg(unix)]
+    fn identity(&self) -> io::Result<FileIdentity> {
+        FileIdentity::from_file(&self.file)
+    }
+
     fn acquire(path: PathBuf, exclusive: bool, wait: bool) -> io::Result<Self> {
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
-        secure_options(&mut options);
-        let file = options.open(&path)?;
+        #[cfg(windows)]
+        let file = crate::windows::open_or_create(&path)?;
+        #[cfg(unix)]
+        let file = {
+            let mut options = OpenOptions::new();
+            options.read(true).write(true).create(true).truncate(false);
+            secure_options(&mut options);
+            options.open(&path)?
+        };
         if !file.metadata()?.is_file() {
             return Err(invalid("publication lock is not a regular file"));
         }
+        #[cfg(windows)]
+        let _guard = win32::lock(&file, exclusive, wait)?;
+        #[cfg(unix)]
         take_lock(&file, exclusive, wait)?;
-        let held = Self { file, path, directory: false, version: None };
+        let held = Self { file, #[cfg(windows)] _guard, path, directory: false, version: None };
         held.verify()?;
         Ok(held)
     }
 
     fn verify(&self) -> io::Result<()> {
-        let current = std::fs::symlink_metadata(&self.path)?;
+        let current = entry_metadata(&self.path)?;
         if (if self.directory { !current.is_dir() } else { !current.is_file() })
-            || FileIdentity::of(&current)? != FileIdentity::of(&self.file.metadata()?)?
+            || FileIdentity::of(&current)? != FileIdentity::from_file(&self.file)?
         {
             return Err(invalid("publication lock was replaced while held"));
         }
@@ -161,15 +207,22 @@ impl HeldFile {
     }
 
     fn existing(path: PathBuf, exclusive: bool, directory: bool, wait: bool) -> io::Result<Self> {
+        #[cfg(unix)]
         let file = if directory { File::open(&path)? } else { open_regular(&path)? };
+        #[cfg(windows)]
+        let file = if directory { native::directory(&path)? } else { open_regular(&path)? };
+        #[cfg(windows)]
+        let _guard = win32::lock(&file, exclusive, wait)?;
+        #[cfg(unix)]
         take_lock(&file, exclusive, wait)?;
-        let version = if directory || exclusive { None } else { Some(FileVersion::of(&file.metadata()?)?) };
-        let held = Self { file, path, directory, version };
+        let version = if directory || exclusive { None } else { Some(FileVersion::of(&handle_metadata(&file)?)?) };
+        let held = Self { file, #[cfg(windows)] _guard, path, directory, version };
         held.verify()?;
         Ok(held)
     }
 }
 
+#[cfg(unix)]
 fn take_lock(file: &File, exclusive: bool, wait: bool) -> io::Result<()> {
     match (exclusive, wait) {
         (true, true) => FileExt::lock_exclusive(file),
@@ -200,7 +253,14 @@ impl Target {
         if !path.is_absolute() || path.file_name().is_none() {
             return Err(invalid("publication target must be an absolute file path"));
         }
+        #[cfg(unix)]
         let parent = std::fs::canonicalize(path.parent().unwrap())?;
+        #[cfg(windows)]
+        let parent = {
+            let path = crate::windows::normalize(path.parent().unwrap())?;
+            crate::windows::ancestor(&path)?;
+            path
+        };
         let name = path.file_name().unwrap();
         if path.components().any(|component| component.as_os_str() == COORDINATION_DIRECTORY) {
             return Err(invalid("publication metadata is not a publication target"));
@@ -239,12 +299,12 @@ impl Target {
 
     fn retain_predecessor_with_sync(&self, operation_id: &str, file: &File, sync: bool) -> io::Result<()> {
         let path = self.predecessor(operation_id);
-        match std::fs::hard_link(&self.path, &path) {
+        match hard_link(&self.path, &path) {
             Ok(()) => (),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
             Err(error) => return Err(error),
         }
-        if FileIdentity::of(&open_regular(&path)?.metadata()?)? != FileIdentity::of(&file.metadata()?)? {
+        if FileIdentity::from_file(&open_regular(&path)?)? != FileIdentity::from_file(&file)? {
             return Err(invalid("publication predecessor has foreign retained identity"));
         }
         if sync {
@@ -323,7 +383,7 @@ impl Target {
         }
         let stage = self.stage(&expected.operation_id);
         let staged = current_file(&stage)?;
-        let stage_identity = staged.as_ref().map(|file| FileIdentity::of(&file.metadata()?)).transpose()?;
+        let stage_identity = staged.as_ref().map(FileIdentity::from_file).transpose()?;
         let stage_hash = staged.as_ref().map(|file| digest_file(file, expected.digest_algorithm)).transpose()?;
         if !removing && (stage_identity.as_ref() != Some(&pending.stage_identity)
             || stage_hash != expected.after_hash
@@ -332,7 +392,7 @@ impl Target {
             return Err(invalid("publication intent lost its exact staged bytes"));
         }
         let current = current_file(&self.path)?;
-        let current_identity = current.as_ref().map(|file| FileIdentity::of(&file.metadata()?)).transpose()?;
+        let current_identity = current.as_ref().map(FileIdentity::from_file).transpose()?;
         let current_hash = current.as_ref().map(|file| digest_file(file, expected.digest_algorithm)).transpose()?;
         let predecessor = if pending.schema_version >= 3 && pending.before_identity.is_some() {
             current_file(&self.predecessor(&expected.operation_id))?
@@ -340,7 +400,7 @@ impl Target {
         let retained_before = match &pending.before_identity {
             None => true,
             Some(identity) => match &predecessor {
-                Some(file) => FileIdentity::of(&file.metadata()?)? == *identity
+                Some(file) => FileIdentity::from_file(&file)? == *identity
                     && Some(digest_file(file, expected.digest_algorithm)?) == expected.before_hash,
                 None => false,
             },
@@ -383,19 +443,19 @@ impl Target {
     fn retire_pending(&self, pending: &PendingPublication) -> io::Result<()> {
         for path in [self.install(), self.stage(&pending.receipt.operation_id)] {
             if let Some(file) = current_file(&path)? {
-                if FileIdentity::of(&file.metadata()?)? != pending.stage_identity {
+                if FileIdentity::from_file(&file)? != pending.stage_identity {
                     return Err(invalid("publication cleanup found foreign file identity"));
                 }
-                std::fs::remove_file(path)?;
+                remove_file(path)?;
             }
         }
         if pending.schema_version >= 3 {
             let path = self.predecessor(&pending.receipt.operation_id);
             if let Some(file) = current_file(&path)? {
-                if Some(FileIdentity::of(&file.metadata()?)?) != pending.before_identity {
+                if Some(FileIdentity::from_file(&file)?) != pending.before_identity {
                     return Err(invalid("publication cleanup found foreign predecessor identity"));
                 }
-                std::fs::remove_file(path)?;
+                remove_file(path)?;
             }
         }
         sync_directory(&self.root)?;
@@ -434,6 +494,13 @@ pub struct BatchPublish<'a> {
 const BATCH_CHUNK_SIZE: usize = 192;
 
 pub fn publish_batch(requests: &[BatchPublish<'_>]) -> io::Result<Vec<PublicationReceipt>> {
+    #[cfg(windows)]
+    let normalized = requests.iter().map(|r| crate::windows::normalize(r.path)).collect::<io::Result<Vec<_>>>()?;
+    #[cfg(windows)]
+    let requests = requests.iter().zip(&normalized)
+        .map(|(req, path)| BatchPublish { path, ..*req }).collect::<Vec<_>>();
+    #[cfg(windows)]
+    let requests = requests.as_slice();
     if requests.is_empty() {
         return Ok(Vec::new());
     }
@@ -630,9 +697,9 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
         } else {
             remove_if_present(&stage_path)?;
             let file = if let Some(retained_path) = req.retained_stage {
-                std::fs::hard_link(retained_path, &stage_path)?;
+                hard_link(retained_path, &stage_path)?;
                 let file = open_regular(&stage_path)?;
-                if FileIdentity::of(&file.metadata()?)? != FileIdentity::of(&retained.as_ref().unwrap().metadata()?)? {
+                if FileIdentity::from_file(&file)? != FileIdentity::from_file(retained.as_ref().unwrap())? {
                     return Err(invalid("retained publication stage changed while being imported"));
                 }
                 file
@@ -646,7 +713,7 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
             let before_identity = if observed.as_deref() == req.expected_before {
                 if let Some(current) = current {
                     target.retain_predecessor_with_sync(req.operation_id, &current, false)?;
-                    let identity = FileIdentity::of(&current.metadata()?)?;
+                    let identity = FileIdentity::from_file(&current)?;
                     predecessor_files.push(current);
                     Some(identity)
                 } else {
@@ -659,7 +726,7 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
                 schema_version: 3,
                 receipt: expected.clone(),
                 before_identity,
-                stage_identity: FileIdentity::of(&file.metadata()?)?,
+                stage_identity: FileIdentity::from_file(&file)?,
             };
             (file, pending, true)
         };
@@ -703,11 +770,11 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
         if item.req.expected_before.is_some() {
             has_replacements = true;
             let link = item.target.install();
-            match std::fs::hard_link(&item.stage_path, &link) {
+            match hard_link(&item.stage_path, &link) {
                 Ok(()) => (),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    if FileIdentity::of(&open_regular(&link)?.metadata()?)?
-                        != FileIdentity::of(&item.prepared.metadata()?)?
+                    if FileIdentity::from_file(&open_regular(&link)?)?
+                        != FileIdentity::from_file(&item.prepared)?
                     {
                         return Err(invalid("publication install link has foreign file identity"));
                     }
@@ -748,7 +815,12 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
     }
 
     // Phase 2: verify ownership and install every target.
+    #[cfg(windows)]
+    let mut stage_locks = Vec::with_capacity(ready_to_install.len());
     for item in &ready_to_install {
+        #[cfg(windows)]
+        stage_locks.push(win32::lock(&item.prepared, true, false)?);
+        #[cfg(unix)]
         item.prepared.try_lock_exclusive()?;
         item.lock.verify()?;
         membership.verify()?;
@@ -756,9 +828,9 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
             current.verify()?;
         }
         if item.req.expected_before.is_none() {
-            std::fs::hard_link(&item.stage_path, &item.target.path)?;
+            hard_link(&item.stage_path, &item.target.path)?;
         } else {
-            std::fs::rename(item.target.install(), &item.target.path)?;
+            replace(item.target.install(), &item.target.path)?;
         }
     }
     {
@@ -772,7 +844,7 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
     for item in &ready_to_install {
         let current = current_file(&item.target.path)?
             .ok_or_else(|| invalid("installed batch publication target disappeared"))?;
-        if FileIdentity::of(&current.metadata()?)? != item.pending.stage_identity {
+        if FileIdentity::from_file(&current)? != item.pending.stage_identity {
             return Err(invalid("installed batch publication target identity mismatch"));
         }
         let mut receipt = item.expected.clone();
@@ -796,19 +868,19 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
     for item in &ready_to_install {
         for path in [item.target.install(), item.stage_path.clone()] {
             if let Some(file) = current_file(&path)? {
-                if FileIdentity::of(&file.metadata()?)? != item.pending.stage_identity {
+                if FileIdentity::from_file(&file)? != item.pending.stage_identity {
                     return Err(invalid("publication cleanup found foreign file identity"));
                 }
-                std::fs::remove_file(path)?;
+                remove_file(path)?;
             }
         }
         if item.pending.schema_version >= 3 {
             let predecessor_path = item.target.predecessor(item.req.operation_id);
             if let Some(file) = current_file(&predecessor_path)? {
-                if Some(FileIdentity::of(&file.metadata()?)?) != item.pending.before_identity {
+                if Some(FileIdentity::from_file(&file)?) != item.pending.before_identity {
                     return Err(invalid("publication cleanup found foreign predecessor identity"));
                 }
-                std::fs::remove_file(predecessor_path)?;
+                remove_file(predecessor_path)?;
             }
         }
         remove_if_present(&item.target.pending())?;
@@ -866,7 +938,7 @@ fn create_missing_parents_batch(parents: &BTreeSet<PathBuf>) -> io::Result<()> {
             return Err(invalid("directory creation ancestor is not a directory"));
         }
         for dir in absent.into_iter().rev() {
-            match std::fs::create_dir(&dir) {
+            match create_directory(&dir) {
                 Ok(()) => {
                     if let Some(parent) = dir.parent() {
                         created_parents.insert(parent.to_path_buf());
@@ -893,7 +965,7 @@ fn sync_batch_barrier(files: &[&File], dirs: &BTreeSet<PathBuf>) -> io::Result<b
         let mut synced_devices = BTreeSet::new();
         let mut all_synced = true;
         for file in files {
-            let dev = FileIdentity::of(&file.metadata()?)?.device;
+            let dev = FileIdentity::from_file(&file)?.device;
             if synced_devices.insert(dev) && !crate::sync_filesystem_ordered(file)? {
                 all_synced = false;
                 break;
@@ -902,7 +974,7 @@ fn sync_batch_barrier(files: &[&File], dirs: &BTreeSet<PathBuf>) -> io::Result<b
         if all_synced {
             for dir in dirs {
                 let handle = File::open(dir)?;
-                let dev = FileIdentity::of(&handle.metadata()?)?.device;
+                let dev = FileIdentity::from_file(&handle)?.device;
                 if synced_devices.insert(dev) && !crate::sync_filesystem_ordered(&handle)? {
                     all_synced = false;
                     break;
@@ -947,6 +1019,10 @@ impl WriteGuard {
     }
 
     fn acquire_inner(path: &Path, may_create: bool, operation_id: Option<&str>, create_parents: bool) -> io::Result<Self> {
+        #[cfg(windows)]
+        let path = crate::windows::normalize(path)?;
+        #[cfg(windows)]
+        let path = path.as_path();
         namespace::validate_absolute(path)?;
         if path.file_name().is_none() || path.components().any(|part| part.as_os_str() == COORDINATION_DIRECTORY) {
             return Err(invalid("publication requires an ordinary absolute file path"));
@@ -1080,7 +1156,7 @@ impl WriteGuard {
         if current_file(&stage)?.is_some() {
             return Err(invalid("removal tombstone already exists without a settled receipt"));
         }
-        let identity = FileIdentity::of(&current.file.metadata()?)?;
+        let identity = FileIdentity::from_file(&current.file)?;
         target.retain_predecessor(operation_id, &current.file)?;
         let pending = PendingPublication {
             schema_version: 4,
@@ -1095,7 +1171,7 @@ impl WriteGuard {
         lock.verify()?;
         membership.verify()?;
         current.verify()?;
-        std::fs::rename(&target.path, &stage)?;
+        replace(&target.path, &stage)?;
         crate::sync_ordered(&current.file)?;
         sync_directory(&target.root)?;
         sync_directory(target.path.parent().unwrap())?;
@@ -1155,9 +1231,9 @@ impl WriteGuard {
     } else {
         remove_if_present(&stage)?;
         let file = if let Some(retained_path) = retained_stage {
-            std::fs::hard_link(retained_path, &stage)?;
+            hard_link(retained_path, &stage)?;
             let file = open_regular(&stage)?;
-            if FileIdentity::of(&file.metadata()?)? != FileIdentity::of(&retained.as_ref().unwrap().metadata()?)? {
+            if FileIdentity::from_file(&file)? != FileIdentity::from_file(retained.as_ref().unwrap())? {
                 return Err(invalid("retained publication stage changed while being imported"));
             }
             file
@@ -1177,9 +1253,9 @@ impl WriteGuard {
             schema_version: 3,
             receipt: expected.clone(),
             before_identity: if observed.as_deref() == expected_before {
-                current.as_ref().map(|file| FileIdentity::of(&file.metadata()?)).transpose()?
+                current.as_ref().map(FileIdentity::from_file).transpose()?
             } else { None },
-            stage_identity: FileIdentity::of(&file.metadata()?)?,
+            stage_identity: FileIdentity::from_file(&file)?,
         };
         write_record_once(&pending_path, &pending)?;
         file
@@ -1189,6 +1265,9 @@ impl WriteGuard {
             return Ok(receipt);
         }
     }
+    #[cfg(windows)]
+    let _stage_lock = win32::lock(&prepared, true, false)?;
+    #[cfg(unix)]
     prepared.try_lock_exclusive()?;
     lock.verify()?;
     membership.verify()?;
@@ -1196,13 +1275,13 @@ impl WriteGuard {
     #[cfg(test)]
     interrupt_at(Interruption::Prepared);
     if expected_before.is_none() {
-        std::fs::hard_link(&stage, &target.path)?;
+        hard_link(&stage, &target.path)?;
     } else {
         let link = target.install();
-        match std::fs::hard_link(&stage, &link) {
+        match hard_link(&stage, &link) {
             Ok(()) => (),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                if FileIdentity::of(&open_regular(&link)?.metadata()?)? != FileIdentity::of(&prepared.metadata()?)? {
+                if FileIdentity::from_file(&open_regular(&link)?)? != FileIdentity::from_file(&prepared)? {
                     return Err(invalid("publication install link has foreign file identity"));
                 }
             }
@@ -1211,7 +1290,7 @@ impl WriteGuard {
         sync_directory(&target.root)?;
         #[cfg(test)]
         interrupt_at(Interruption::Linked);
-        std::fs::rename(&link, &target.path)?;
+        replace(&link, &target.path)?;
     }
     crate::sync_ordered(&prepared)?;
     sync_directory(target.path.parent().unwrap())?;
@@ -1233,6 +1312,10 @@ pub struct ReadGuard {
 
 impl ReadGuard {
     pub fn try_acquire(paths: &[PathBuf], directories: &[PathBuf]) -> io::Result<Self> {
+        #[cfg(windows)]
+        let (paths, directories) = (win32::normalize_all(paths)?, win32::normalize_all(directories)?);
+        #[cfg(windows)]
+        let (paths, directories) = (paths.as_slice(), directories.as_slice());
         let mut parents = BTreeSet::new();
         for path in paths {
             namespace::validate_absolute(path)?;
@@ -1270,7 +1353,7 @@ impl ReadGuard {
                 }
                 drop(recovery);
                 if let Some(lock) = lock.as_mut() {
-                    lock.version = Some(FileVersion::of(&lock.file.metadata()?)?);
+                    lock.version = Some(FileVersion::of(&handle_metadata(&lock.file)?)?);
                 }
                 if target.pending().try_exists()? {
                     return Err(io::Error::new(io::ErrorKind::WouldBlock, "publication changed during recovery"));
@@ -1321,6 +1404,9 @@ impl ReadGuard {
 }
 
 pub fn create_dir_all(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    let original = crate::windows::normalize(path)?;
+    #[cfg(unix)]
     let original = path.to_path_buf();
     let path = namespace::normalize(path)?;
     let guard = NamespaceGuard::acquire(&[(path.clone(), true), (original.clone(), false)], true)?;
@@ -1340,13 +1426,7 @@ fn coordination_root(parent: &Path) -> io::Result<PathBuf> {
 
 fn coordination_root_with_sync(parent: &Path, sync_dir: bool) -> io::Result<PathBuf> {
     let root = parent.join(COORDINATION_DIRECTORY);
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    match builder.create(&root) {
+    match private_directory(&root) {
         Ok(()) => {
             if sync_dir {
                 sync_directory(parent)?;
@@ -1360,6 +1440,8 @@ fn coordination_root_with_sync(parent: &Path, sync_dir: bool) -> io::Result<Path
 }
 
 fn validate_coordination_root(root: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    crate::windows::verify_private_directory(root)?;
     let metadata = std::fs::symlink_metadata(root)?;
     if !metadata.is_dir() {
         return Err(invalid("publication metadata directory is not a real directory"));
@@ -1382,6 +1464,7 @@ fn current_file(path: &Path) -> io::Result<Option<File>> {
     }
 }
 
+#[cfg(unix)]
 fn secure_options(options: &mut OpenOptions) {
     #[cfg(unix)]
     {
@@ -1390,6 +1473,10 @@ fn secure_options(options: &mut OpenOptions) {
     }
 }
 
+#[cfg(windows)]
+use crate::windows::open_regular;
+
+#[cfg(unix)]
 fn open_regular(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -1402,10 +1489,15 @@ fn open_regular(path: &Path) -> io::Result<File> {
 }
 
 fn write_new_regular(path: &Path, bytes: &[u8]) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create_new(true);
-    secure_options(&mut options);
-    let mut file = options.open(path)?;
+    #[cfg(windows)]
+    let mut file = crate::windows::create_new(path)?;
+    #[cfg(unix)]
+    let mut file = {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        secure_options(&mut options);
+        options.open(path)?
+    };
     file.write_all(bytes)?;
     Ok(file)
 }
@@ -1453,8 +1545,8 @@ fn stage_record_once_bounded<T: Serialize>(path: &Path, record: &T, limit: u64) 
 }
 
 fn commit_staged_record(staged: StagedRecord) -> io::Result<()> {
-    let installed = std::fs::hard_link(&staged.temporary, &staged.path);
-    let cleanup = std::fs::remove_file(&staged.temporary);
+    let installed = hard_link(&staged.temporary, &staged.path);
+    let cleanup = remove_file(&staged.temporary);
     installed?;
     cleanup?;
     Ok(())
@@ -1477,8 +1569,8 @@ fn write_record_once_bounded<T: Serialize>(path: &Path, record: &T, limit: u64) 
     let temporary = path.with_file_name(temporary_name);
     let file = write_new_regular(&temporary, &bytes)?;
     crate::sync_ordered(&file)?;
-    let installed = std::fs::hard_link(&temporary, path);
-    let cleanup = std::fs::remove_file(&temporary);
+    let installed = hard_link(&temporary, path);
+    let cleanup = remove_file(&temporary);
     installed?;
     cleanup?;
     sync_directory(path.parent().unwrap())
@@ -1516,7 +1608,7 @@ fn hash(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
 fn invalid(message: impl Into<String>) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, message.into()) }
 fn sync_directory(path: &Path) -> io::Result<()> { crate::sync_directory_ordered(path) }
 fn remove_if_present(path: &Path) -> io::Result<()> {
-    match std::fs::remove_file(path) {
+    match remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),

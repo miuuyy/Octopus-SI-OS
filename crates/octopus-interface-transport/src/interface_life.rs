@@ -320,6 +320,7 @@ pub struct InterfaceLiftContext {
     pub cancel: CancellationToken,
     pub(crate) readiness: InterfaceLifeReadiness,
     pub(crate) asleep: InterfaceLifeSleep,
+    #[cfg(unix)]
     pub(crate) inherited_sockets: InheritedSockets,
 }
 
@@ -365,9 +366,9 @@ pub(crate) struct InheritedSocket {
     pub(crate) connections: Vec<std::os::fd::OwnedFd>,
 }
 
+#[cfg(unix)]
 #[derive(Clone, Default)]
 pub(crate) struct InheritedSockets {
-    #[cfg(unix)]
     sockets: Arc<std::sync::Mutex<Vec<InheritedSocket>>>,
 }
 
@@ -384,6 +385,7 @@ impl InheritedSockets {
 
 pub const INHERITED_SOCKETS_ENV: &str = "OCTOPUS_INHERITED_SOCKETS";
 
+#[cfg(unix)]
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InheritedSocketDescriptors {
@@ -509,6 +511,7 @@ impl InterfaceLiftContext {
             cancel,
             readiness: InterfaceLifeReadiness::default(),
             asleep: InterfaceLifeSleep::default(),
+            #[cfg(unix)]
             inherited_sockets: InheritedSockets::default(),
         }
     }
@@ -1360,7 +1363,18 @@ fn append_path_metadata_fingerprint(
     for value in executable_file_stamp(&metadata) {
         append_fingerprint_part(material, "file-state", &value.to_le_bytes());
     }
-    if read_unsettled && !FileStamp::of(&metadata).is_settled(observed) {
+    #[cfg(unix)]
+    let stamp = FileStamp::of(&metadata);
+    #[cfg(windows)]
+    let stamp = {
+        let file = octopus_file_storage::windows::open_regular(path).map_err(|error| error.to_string())?;
+        let ((volume, index), changed) = windows_version(&file).map_err(|error| error.to_string())?;
+        for value in [volume, index, changed as u64] {
+            append_fingerprint_part(material, "file-state", &value.to_le_bytes());
+        }
+        FileStamp::from_file(&file).map_err(|error| error.to_string())?
+    };
+    if read_unsettled && !stamp.is_settled(observed) {
         let digest = ImportedExecutableVerification::default().digest(path, &metadata)?;
         append_fingerprint_part(material, "unsettled-content", digest.sha256.as_bytes());
     }
@@ -1513,13 +1527,14 @@ struct ExecutableDigest {
 
 #[derive(Default)]
 pub(crate) struct ImportedExecutableVerification {
-    #[cfg(unix)]
     digests: BTreeMap<PathBuf, CachedExecutableDigest>,
 }
 
-#[cfg(unix)]
 struct CachedExecutableDigest {
+    #[cfg(unix)]
     stamp: [u64; 10],
+    #[cfg(windows)]
+    stamp: FileStamp,
     digest: ExecutableDigest,
     observed: bool,
     settled: bool,
@@ -1544,7 +1559,6 @@ fn executable_file_stamp(metadata: &std::fs::Metadata) -> [u64; 10] {
 
 impl ImportedExecutableVerification {
     pub(crate) fn finish_pass(&mut self) {
-        #[cfg(unix)]
         self.digests
             .retain(|_, cached| std::mem::take(&mut cached.observed));
     }
@@ -1567,35 +1581,39 @@ impl ImportedExecutableVerification {
             )
         };
         let observed_before_read = SystemTime::now();
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true);
         #[cfg(unix)]
-        {
+        let mut file = {
             use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        let mut file = options.open(path).map_err(inspect)?;
+            std::fs::OpenOptions::new().read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(path).map_err(inspect)?
+        };
+        #[cfg(windows)]
+        let mut file = octopus_file_storage::windows::open_regular(path).map_err(inspect)?;
+        #[cfg(windows)]
+        let stamp = FileStamp::from_file(&file).map_err(inspect)?;
         let before = file.metadata().map_err(inspect)?;
         if !before.is_file() || before.len() != expected.len() {
             return Err(changed());
         }
         #[cfg(unix)]
-        {
-            let stamp = executable_file_stamp(&before);
-            if stamp != executable_file_stamp(expected) {
-                self.digests.remove(path);
-                return Err(changed());
-            }
-            if let Some(cached) = self.digests.get_mut(path)
-                && cached.stamp == stamp
-                && cached.settled
-                && FileStamp::of(&before).is_settled(observed_before_read)
-            {
-                cached.observed = true;
-                return Ok(cached.digest.clone());
-            }
+        let stamp = executable_file_stamp(&before);
+        #[cfg(unix)]
+        let settled = FileStamp::of(&before).is_settled(observed_before_read);
+        #[cfg(windows)]
+        let settled = stamp.is_settled(observed_before_read);
+        #[cfg(unix)]
+        if stamp != executable_file_stamp(expected) {
             self.digests.remove(path);
+            return Err(changed());
         }
+        if let Some(cached) = self.digests.get_mut(path)
+            && cached.stamp == stamp && cached.settled && settled
+        {
+            cached.observed = true;
+            return Ok(cached.digest.clone());
+        }
+        self.digests.remove(path);
         let mut hash = <Sha256 as sha2::Digest>::new();
         let mut bytes = 0;
         let mut buffer = [0; 64 * 1024];
@@ -1621,19 +1639,19 @@ impl ImportedExecutableVerification {
         {
             return Err(changed());
         }
+        #[cfg(windows)]
+        if stamp != FileStamp::from_file(&file).map_err(inspect)?
+            || stamp != FileStamp::from_file(&octopus_file_storage::windows::open_regular(path).map_err(inspect)?).map_err(inspect)?
+        {
+            return Err(changed());
+        }
         let digest = ExecutableDigest {
             bytes,
             sha256: hex::encode(sha2::Digest::finalize(hash)),
         };
-        #[cfg(unix)]
         self.digests.insert(
             path.to_path_buf(),
-            CachedExecutableDigest {
-                stamp: executable_file_stamp(&before),
-                digest: digest.clone(),
-                observed: true,
-                settled: FileStamp::of(&before).is_settled(observed_before_read),
-            },
+            CachedExecutableDigest { stamp, digest: digest.clone(), observed: true, settled },
         );
         Ok(digest)
     }
@@ -2255,7 +2273,7 @@ fn materialize_private_var_directories(
                     ));
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    std::fs::create_dir(&current).map_err(|error| {
+                    octopus_file_storage::windows::create_private_directory(&current).map_err(|error| {
                         format!(
                             "life private VAR directory '{}' cannot be created: {error}",
                             current.display()
@@ -2269,6 +2287,7 @@ fn materialize_private_var_directories(
                     ));
                 }
             }
+            octopus_file_storage::windows::verify_private_directory(&current).map_err(|error| error.to_string())?;
             let canonical = std::fs::canonicalize(&current).map_err(|error| {
                 format!(
                     "life private VAR directory '{}' cannot be canonicalized: {error}",
@@ -2448,6 +2467,9 @@ fn validate_private_environment_directory_metadata(
             ));
         }
     }
+    #[cfg(windows)]
+    octopus_file_storage::windows::verify_private_directory(path)
+        .map_err(|error| format!("interface private directory '{}' is not owner-only: {error}", path.display()))?;
     Ok(())
 }
 
@@ -2621,8 +2643,8 @@ fn ensure_private_environment_owner_dir(
                 builder.mode(0o700);
                 builder.create(&owner_dir)
             };
-            #[cfg(not(unix))]
-            let create_result = std::fs::create_dir(&owner_dir);
+            #[cfg(windows)]
+            let create_result = octopus_file_storage::windows::create_private_directory(&owner_dir);
             match create_result {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -2694,6 +2716,21 @@ pub fn read_private_environment_document(
     })?;
     validate_private_environment_directory_metadata(var_dir, &var_dir_metadata)?;
     validate_private_environment_file_metadata(&path, &metadata)?;
+    #[cfg(windows)]
+    let bytes = {
+        use octopus_file_storage::windows;
+        let inspect = |error| format!("interface '{interface}' private environment cannot be read: {error}");
+        let mut file = windows::open_regular(&path).map_err(inspect)?;
+        windows::verify_private_file(&file).map_err(inspect)?;
+        let before = windows_version(&file).map_err(inspect)?;
+        let mut bytes = Vec::new();
+        file.by_ref().take(INTERFACE_PRIVATE_ENVIRONMENT_MAX_BYTES + 1).read_to_end(&mut bytes).map_err(inspect)?;
+        if bytes.len() as u64 != metadata.len() || before != windows_version(&file).map_err(inspect)? {
+            return Err(format!("interface '{interface}' private environment changed while reading"));
+        }
+        bytes
+    };
+    #[cfg(unix)]
     let bytes = std::fs::read(&path).map_err(|error| {
         format!(
             "interface '{}' private environment cannot be read: {error}",
@@ -2766,10 +2803,7 @@ impl SpawnLifeCommand {
         #[cfg(not(unix))]
         {
             let path = std::env::temp_dir().join(format!("octopus-life-{key}"));
-            std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
-            if !std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?.is_dir() {
-                return Err(format!("neutral working directory '{}' is not a directory", path.display()));
-            }
+            crate::ensure_owner_only_directory(&path, "neutral working directory")?;
             std::fs::canonicalize(path).map(Some).map_err(|error| error.to_string())
         }
     }
@@ -3163,9 +3197,8 @@ fn spawn_process_command_life(
                 .create(&var_dir)
                 .map_err(|e| format!("var dir '{}' cannot be created: {e}", var_dir.display()))?;
         }
-        #[cfg(not(unix))]
-        std::fs::create_dir_all(&var_dir)
-            .map_err(|e| format!("var dir '{}' cannot be created: {e}", var_dir.display()))?;
+        #[cfg(windows)]
+        crate::ensure_owner_only_directory(&var_dir, "interface private directory")?;
         let var_dir = std::fs::canonicalize(&var_dir).map_err(|error| {
             format!(
                 "var dir '{}' cannot be canonicalized: {error}",
@@ -3356,7 +3389,7 @@ fn spawn_process_command_life(
                     slot
                 )
             })?;
-            if !root.is_absolute() {
+            if !crate::is_host_root(root) {
                 return Err(format!(
                     "life process coordinate root slot '{}' is not absolute: {}",
                     slot,
@@ -3396,16 +3429,17 @@ fn spawn_process_command_life(
             return Err("interface life executable escapes its exact owner before spawn".into());
         }
         let mut command = tokio::process::Command::from(prepared.command());
-        let child_ownership = crate::InterfaceLifeOwnership::try_acquire_life(
+        let _child_ownership = crate::InterfaceLifeOwnership::try_acquire_life(
             ctx.var_dir.parent().ok_or("interface life has no private root")?, &ctx.interface,
         )?.ok_or("interface process lost its lifetime ownership before spawn")?;
         #[cfg(unix)]
         let inherited_sockets = ctx.inherited_sockets.take();
+        #[cfg(unix)]
         let mut inherited_sockets_env = None;
         #[cfg(unix)]
         {
             command.process_group(0);
-            child_ownership.inherit_into(&mut command);
+            _child_ownership.inherit_into(&mut command);
             if !inherited_sockets.is_empty() {
                 use std::os::fd::AsRawFd;
                 let descriptors = inherited_sockets
@@ -3456,6 +3490,7 @@ fn spawn_process_command_life(
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(unix)]
         if let Some(inherited_sockets_env) = inherited_sockets_env {
             command.env(INHERITED_SOCKETS_ENV, inherited_sockets_env);
         }
@@ -3483,8 +3518,12 @@ fn spawn_process_command_life(
             tracing::warn!(error = %error, "life stderr capture retention failed");
             eprintln!("{error}");
         }
-        let mut child = LifeProcess::spawn(&mut command)
-            .await
+        #[cfg(windows)]
+        command.env("TEMP", &var_dir).env("TMP", &var_dir);
+        let mut child = LifeProcess::spawn(
+            &mut command,
+            #[cfg(windows)] prepared.allows_sandbox_delegation(),
+        ).await
             .map_err(|e| format!("life spawn '{}' failed: {e}", executable.display()))?;
         #[cfg(unix)]
         drop(inherited_sockets);
@@ -4167,16 +4206,55 @@ fn read_regular_file_beneath(
     ))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn windows_version(file: &std::fs::File) -> std::io::Result<((u64, u64), i64)> {
+    use octopus_file_storage::windows;
+    Ok((windows::identity(file)?, windows::change_time(file)?))
+}
+
+#[cfg(windows)]
 fn read_regular_file_beneath(
     path: &Path,
-    _output_roots: &[PathBuf],
-    _maximum_bytes: u64,
+    output_roots: &[PathBuf],
+    maximum_bytes: u64,
 ) -> Result<Vec<u8>, String> {
-    Err(format!(
-        "spawned interface output '{}' cannot be captured safely on this platform",
-        path.display()
-    ))
+    use octopus_file_storage::windows;
+    let inspect = |error| format!("cannot read interface output '{}': {error}", path.display());
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
+        return Err(format!("interface output '{}' is not an absolute normalized path", path.display()));
+    }
+    let canonical = std::fs::canonicalize(path).map_err(inspect)?;
+    let (root, relative) = output_roots.iter().filter_map(|root| {
+        let root = std::fs::canonicalize(root).ok()?;
+        let relative = canonical.strip_prefix(&root).ok()?;
+        Some((root, relative))
+    }).max_by_key(|(root, _)| root.components().count())
+        .ok_or_else(|| format!("interface output '{}' lies outside its declared roots", path.display()))?;
+    let mut file = windows::open_directory(&root).map_err(inspect)?;
+    let mut parts = relative.components().peekable();
+    if parts.peek().is_none() {
+        return Err(format!("interface output '{}' names its output root", path.display()));
+    }
+    while let Some(part) = parts.next() {
+        let Component::Normal(name) = part else {
+            return Err(format!("interface output '{}' has a non-normal component", path.display()));
+        };
+        file = windows::open_child(&file, name, parts.peek().is_some()).map_err(inspect)?;
+    }
+    let before = windows_version(&file).map_err(inspect)?;
+    if before != windows_version(&windows::open_regular(path).map_err(inspect)?).map_err(inspect)? {
+        return Err(format!("interface output '{}' changed before reading", path.display()));
+    }
+    let expected = file.metadata().map_err(inspect)?.len();
+    if expected > maximum_bytes {
+        return Err(format!("interface output '{}' exceeds its {maximum_bytes} byte limit", path.display()));
+    }
+    let mut bytes = Vec::new();
+    file.by_ref().take(maximum_bytes.saturating_add(1)).read_to_end(&mut bytes).map_err(inspect)?;
+    if bytes.len() as u64 != expected || before != windows_version(&file).map_err(inspect)? {
+        return Err(format!("interface output '{}' changed while reading", path.display()));
+    }
+    Ok(bytes)
 }
 
 fn validate_host_io_limits(limits: InterfaceHostIoLimits) -> Result<(), String> {
@@ -4216,6 +4294,7 @@ async fn write_spawned_life_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use octopus_ledger::{ContentHash, InMemoryBlobs};
 
     #[cfg(unix)]
@@ -4306,6 +4385,7 @@ mod tests {
             cancel: CancellationToken::new(),
             readiness: InterfaceLifeReadiness::default(),
             asleep: InterfaceLifeSleep::default(),
+            #[cfg(unix)]
             inherited_sockets: InheritedSockets::default(),
         }
     }

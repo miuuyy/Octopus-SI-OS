@@ -670,11 +670,12 @@ function traceFileOpenTarget(value: string, run: RunProjection | null, toolId?: 
     ? run.workerEnvironments
     : run?.workerEnvironment.id ? [run.workerEnvironment] : [];
   function targetForAbsolutePath(absolutePath: string): FilesOpenTarget | Omit<WorkerEnvironmentPaneTarget, "schemaVersion"> {
-    const normalized = absolutePath.replaceAll("\\", "/");
+    const normalize = (input: string) => input.replaceAll("\\", "/").replace(/^[a-z](?=:\/)/, (drive) => drive.toUpperCase());
+    const normalized = normalize(absolutePath);
     const matches = environments.filter((environment) => !toolId || environment.tools.includes(toolId))
       .flatMap((environment) => environment.surfaces.flatMap((surface) => {
         if (surface.kind !== "files" || surface.mode !== "direct" || !surface.root.trim()) return [];
-        const root = surface.root.trim().replaceAll("\\", "/").replace(/\/+$/, "");
+        const root = normalize(surface.root.trim()).replace(/\/+$/, "");
         if (normalized !== root && !normalized.startsWith(`${root}/`)) return [];
         const filePath = normalized.slice(root.length).replace(/^\//, "");
         if (filePath.split("/").includes("..") || filePath.includes("\0")) throw new Error("Invalid file path.");

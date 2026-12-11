@@ -85,7 +85,7 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   destination("general.work-mode", "general", "Work mode", "Choose detailed or concise projected activity in task chats.", "setting", ["technical detail", "reasoning", "tools"]),
   destination("general.provider", "general", "Provider", "Choose the default declared provider interface for new tasks.", "setting", ["model", "codex", "interface"]),
   destination("general.on-launch", "general", "On launch", "Restore the last active surface when the client opens.", "destination", ["startup"]),
-  destination("general.open-at-login", "general", "Open at login", "Launch the packaged Octopus client after operating-system sign-in.", "setting", ["startup", "macos"]),
+  destination("general.open-at-login", "general", "Open at login", "Launch the packaged Octopus client after operating-system sign-in.", "setting", ["startup", "login"]),
   destination("general.keep-awake", "general", "Keep awake", "Prevent the device from sleeping while a run is executing.", "setting", ["sleep", "run"]),
   destination("general.export-setup", "general", "Export setup", "Save this Home's space, projects and capabilities as a setup file another Octopus can import.", "action", ["setup file", "import", "template", "share", "backup"], "live"),
   destination("notifications.mark-activity", "general", "Inbox notifications", "Notify about new messages, requests, and marks selected in Inbox.", "setting", ["notifications", "messages", "requests", "marks", "worker", "unfocused"]),
@@ -158,11 +158,13 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   destination("test.reset", "test-lab", "Reset test state", "Clear Test-only layouts, preferences, schedules, and gestures.", "action", ["delete", "fixtures"], "lab"),
 ];
 
+const windows = typeof window !== "undefined" && window.octopusTransport?.platform === "win32";
 const SECTION_BY_ID = new Map(SETTINGS_SECTIONS.map((section) => [section.id, section]));
 const DESTINATION_BY_ID = new Map(SETTINGS_DESTINATIONS.map((destination) => [destination.id, destination]));
 
 export function availableSettingsSections(profile: OctopusClientAccessProfile): SettingsSectionDefinition[] {
-  return SETTINGS_SECTIONS.filter((section) => section.profile === undefined || section.profile === profile);
+  return SETTINGS_SECTIONS.filter((section) => !(windows && section.id === "computer-use")
+    && (section.profile === undefined || section.profile === profile));
 }
 
 export function searchSettings(query: string, profile: OctopusClientAccessProfile): SettingsSearchResult[] {
@@ -170,6 +172,7 @@ export function searchSettings(query: string, profile: OctopusClientAccessProfil
   if (!normalizedQuery) return [];
   const tokens = normalizedQuery.split(" ").filter(Boolean);
   return SETTINGS_DESTINATIONS.flatMap((destination) => {
+    if (windows && (destination.sectionId === "computer-use" || destination.id === "access.touch-id")) return [];
     if (destination.profile && destination.profile !== profile) return [];
     const section = SECTION_BY_ID.get(destination.sectionId);
     if (!section || (section.profile && section.profile !== profile)) return [];

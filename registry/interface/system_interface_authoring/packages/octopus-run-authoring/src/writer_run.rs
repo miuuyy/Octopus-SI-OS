@@ -113,8 +113,20 @@ impl WriterCallIndex {
             };
             #[cfg(unix)]
             let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
-            #[cfg(not(unix))]
-            let inode = 0;
+            #[cfg(windows)]
+            let inode = {
+                use octopus_file_storage::windows;
+                let opened = if metadata.is_dir() {
+                    windows::open_directory(&entry.path())
+                } else {
+                    windows::open_regular(&entry.path())
+                };
+                match opened {
+                    Ok(file) => windows::identity(&file)?.1,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error),
+                }
+            };
             entries.push((entry.file_name(), metadata.len(), metadata.modified()?, inode));
         }
         entries.sort();

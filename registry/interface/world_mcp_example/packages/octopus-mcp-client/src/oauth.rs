@@ -790,7 +790,7 @@ fn write_state(path: &Path, state: &OAuthState) -> Result<(), OAuthError> {
 }
 
 #[cfg(unix)]
-fn read_state_bytes(path: &Path) -> Result<Option<Vec<u8>>, OAuthError> {
+fn open_state_file(path: &Path) -> Result<Option<std::fs::File>, OAuthError> {
     use std::os::fd::{AsRawFd, FromRawFd};
 
     let Some((directory, leaf)) = open_state_directory(path, false)? else {
@@ -811,7 +811,13 @@ fn read_state_bytes(path: &Path) -> Result<Option<Vec<u8>>, OAuthError> {
         }
         return Err(state_error(path, error));
     }
-    let mut file = unsafe { std::fs::File::from_raw_fd(descriptor) };
+    Ok(Some(unsafe { std::fs::File::from_raw_fd(descriptor) }))
+}
+
+fn read_state_bytes(path: &Path) -> Result<Option<Vec<u8>>, OAuthError> {
+    let Some(mut file) = open_state_file(path)? else {
+        return Ok(None);
+    };
     let before = validate_state_file(path, &file)?;
     let mut bytes = Vec::new();
     std::io::Read::by_ref(&mut file)
@@ -974,55 +980,71 @@ fn validate_state_file(
     ))
 }
 
-#[cfg(not(unix))]
-fn read_state_bytes(path: &Path) -> Result<Option<Vec<u8>>, OAuthError> {
-    if !path.exists() {
-        return Ok(None);
+#[cfg(windows)]
+fn open_state_file(path: &Path) -> Result<Option<std::fs::File>, OAuthError> {
+    use octopus_file_storage::windows;
+    let parent = path.parent().ok_or_else(|| state_error(path, "state path has no parent"))?;
+    let name = path.file_name().ok_or_else(|| state_error(path, "state path has no file name"))?;
+    let dir = match windows::open_directory(parent) {
+        Ok(dir) => dir,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(state_error(path, error)),
+    };
+    windows::verify_private_directory_handle(&dir).map_err(|error| state_error(path, error))?;
+    match windows::open_child(&dir, name, false) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(state_error(path, error)),
     }
-    let mut file = std::fs::File::open(path).map_err(|error| state_error(path, error))?;
-    let metadata = file.metadata().map_err(|error| state_error(path, error))?;
-    if !metadata.is_file() || metadata.len() > MAX_STATE_BYTES {
-        return Err(OAuthError::State {
-            path: path.to_path_buf(),
-            reason: "state handle must be a bounded regular file".to_string(),
-        });
-    }
-    let mut bytes = Vec::new();
-    std::io::Read::by_ref(&mut file)
-        .take(MAX_STATE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| state_error(path, error))?;
-    if bytes.len() as u64 > MAX_STATE_BYTES {
-        return Err(OAuthError::State {
-            path: path.to_path_buf(),
-            reason: format!("state exceeds {MAX_STATE_BYTES} bytes"),
-        });
-    }
-    Ok(Some(bytes))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn validate_state_file(path: &Path, file: &std::fs::File) -> Result<((u64, u64), u64, i64, u64), OAuthError> {
+    use std::os::windows::fs::MetadataExt;
+    use octopus_file_storage::windows;
+    let check = |error| state_error(path, error);
+    windows::verify_private_file(file).map_err(check)?;
+    let metadata = file.metadata().map_err(check)?;
+    if metadata.len() > MAX_STATE_BYTES {
+        return Err(state_error(path, format!("state exceeds {MAX_STATE_BYTES} bytes")));
+    }
+    Ok((windows::identity(file).map_err(check)?, metadata.len(),
+        windows::change_time(file).map_err(check)?, metadata.last_write_time()))
+}
+
+#[cfg(windows)]
 fn write_state_bytes(path: &Path, bytes: &[u8]) -> Result<(), OAuthError> {
-    let parent = path.parent().ok_or_else(|| OAuthError::State {
-        path: path.to_path_buf(),
-        reason: "state path has no parent".to_string(),
-    })?;
-    std::fs::create_dir_all(parent).map_err(|error| state_error(path, error))?;
-    let temp = path.with_extension(format!("tmp-{}", random_urlsafe(16)?));
-    let result = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
+    use octopus_file_storage::windows;
+    let parent = path.parent().ok_or_else(|| state_error(path, "state path has no parent"))?;
+    octopus_interface_transport::ensure_owner_only_directory(parent, "OAuth state")
+        .map_err(|error| state_error(path, error))?;
+    let name = path.file_name().ok_or_else(|| state_error(path, "state path has no file name"))?;
+    let directory = windows::open_directory(parent).map_err(|error| state_error(path, error))?;
+    windows::verify_private_directory_handle(&directory).map_err(|error| state_error(path, error))?;
+    let temp_name = format!(".oauth-{}.tmp", random_urlsafe(16)?);
+    let temp = std::ffi::OsStr::new(&temp_name);
+    let mut file = windows::create_private_child(&directory, temp, false)
+        .map_err(|error| state_error(path, error))?;
+    let result = (|| -> std::io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
-        std::fs::rename(&temp, path)
+        windows::verify_private_file(&file)?;
+        if windows::identity(&directory)? != windows::identity(&windows::open_directory(parent)?)? {
+            return Err(std::io::Error::other("OAuth state directory changed during write"));
+        }
+        windows::rename_child(&directory, temp, name, true)
     })();
     if let Err(error) = result {
-        let _ = std::fs::remove_file(&temp);
+        let _ = windows::remove_child(&directory, temp);
         return Err(state_error(path, error));
     }
-    Ok(())
+    let current = open_state_file(path)?.ok_or_else(|| state_error(path, "published state disappeared"))?;
+    if windows::identity(&current).map_err(|error| state_error(path, error))?
+        != windows::identity(&file).map_err(|error| state_error(path, error))?
+    {
+        return Err(state_error(path, "published state changed identity"));
+    }
+    octopus_file_storage::sync_directory_all(parent).map_err(|error| state_error(path, error))
 }
 
 fn state_error(path: &Path, error: impl std::fmt::Display) -> OAuthError {
@@ -1235,23 +1257,8 @@ fn random_urlsafe(bytes: usize) -> Result<String, OAuthError> {
 }
 
 fn fill_secure_random(value: &mut [u8]) -> Result<(), OAuthError> {
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        let mut source = std::fs::File::open("/dev/urandom")
-            .map_err(|error| OAuthError::Config(format!("secure randomness failed: {error}")))?;
-        source
-            .read_exact(value)
-            .map_err(|error| OAuthError::Config(format!("secure randomness failed: {error}")))?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = value;
-        Err(OAuthError::Config(
-            "secure OS randomness is unavailable on this target".to_string(),
-        ))
-    }
+    getrandom::fill(value)
+        .map_err(|error| OAuthError::Config(format!("secure randomness failed: {error}")))
 }
 
 fn base64_urlsafe_no_pad(value: &[u8]) -> String {

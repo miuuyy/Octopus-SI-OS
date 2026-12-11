@@ -66,7 +66,8 @@ async function readLine(stream: ReadableStream<Uint8Array>): Promise<string> {
   }
 }
 
-const bridgeBinary = process.env.OCTOPUS_TEST_BRIDGE_BINARY ?? resolve(import.meta.dir, "../bin/octopus-opencodex-bridge");
+const bridgeBinary = process.env.OCTOPUS_TEST_BRIDGE_BINARY ?? resolve(import.meta.dir,
+  process.platform === "win32" ? "../bin/octopus-opencodex-bridge.exe" : "../bin/octopus-opencodex-bridge");
 
 async function spawnBridge(value: unknown, env?: Record<string, string>, cwd?: string): Promise<SpawnedBridge> {
   const child = Bun.spawn([bridgeBinary], { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd, ...(env ? { env } : {}) });
@@ -164,8 +165,7 @@ test("model outside the exact interface grant is rejected before upstream", asyn
 test("unknown config fields fail closed before the listener starts", async () => {
   const value = config("http://127.0.0.1:1/v1") as ReturnType<typeof config> & { fallback_provider?: string };
   value.fallback_provider = "forbidden";
-  const binary = resolve(import.meta.dir, "../bin/octopus-opencodex-bridge");
-  const child = Bun.spawn([binary], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([bridgeBinary], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
   child.stdin.write(JSON.stringify(value));
   child.stdin.end();

@@ -1,3 +1,7 @@
+const {
+  absoluteHostPath, createPrivateDirectory, fileIdentityValue, isIdentityValue, moveDirectory, moveFile,
+  openPlainFile, privateEntry, syncDirectory, windowsSegment,
+} = require("./windowsStorage.cjs");
 const crypto = require("node:crypto");
 const fsSync = require("node:fs");
 const fs = require("node:fs/promises");
@@ -486,11 +490,11 @@ function parseClientAuthoringPlan(value) {
         `Client authoring removal ${index + 1} destination`,
       ),
       type: "directory",
-      expectedDev: requiredFileIdentityNumber(
+      expectedDev: requiredIdentity(
         removal.expectedDev,
         `Client authoring removal ${index + 1} device`,
       ),
-      expectedIno: requiredFileIdentityNumber(
+      expectedIno: requiredIdentity(
         removal.expectedIno,
         `Client authoring removal ${index + 1} inode`,
       ),
@@ -619,7 +623,7 @@ function parseRetirementDirectoryInventory(value) {
     exactObject(pin, ["path", "identity"], ["path", "identity"], "Retirement directory pin");
     exactObject(pin.identity, ["device", "inode"], ["device", "inode"], "Retirement directory identity");
     return { path: requiredAbsolutePath(pin.path, "Retirement directory path"), identity: {
-      device: requiredFileIdentityNumber(pin.identity.device, "Retirement directory device"), inode: requiredFileIdentityNumber(pin.identity.inode, "Retirement directory inode") } };
+      device: requiredIdentity(pin.identity.device, "Retirement directory device"), inode: requiredIdentity(pin.identity.inode, "Retirement directory inode") } };
   });
   const originals = inventory.originals.map(original => {
     exactObject(original, ["file", "expected_digest", "content"], ["file", "expected_digest", "content"], "Retirement directory original");
@@ -720,7 +724,7 @@ async function ensureStateRoots(roots) {
 function parseProjectSourceFolders(value) {
   if (!Array.isArray(value) || value.length > 64) throw new Error("Choose at most 64 source folders.");
   const folders = value.map((folder) => {
-    if (typeof folder !== "string" || !path.isAbsolute(folder) || folder.includes("\0")) throw new Error("Source folders must be absolute directory paths.");
+    if (!absoluteHostPath(folder)) throw new Error("Source folders must be absolute directory paths.");
     return path.normalize(folder);
   });
   return [...new Set(folders)];
@@ -2387,7 +2391,7 @@ async function stageWorkspaceTransaction(roots, request, writes, receipt, schema
     roots.transactionsRoot,
     `.stage-${request.operationId}-${crypto.randomBytes(8).toString("hex")}`,
   );
-  await fs.mkdir(stagingRoot, { recursive: false, mode: 0o700 });
+  await createPrivateDirectory(stagingRoot, { exclusive: true });
   await fs.mkdir(path.join(stagingRoot, "after"), { mode: 0o700 });
   await fs.mkdir(path.join(stagingRoot, "before"), { mode: 0o700 });
   await syncDirectory(roots.transactionsRoot);
@@ -2465,7 +2469,7 @@ async function stageWorkspaceTransaction(roots, request, writes, receipt, schema
           write.before_file ? fsSync.statSync(path.join(stagingRoot, write.before_file)).size : 0, publicationAttempt) })),
     };
     await writeJournal(stagingRoot, journal);
-    await fs.rename(stagingRoot, transactionRoot);
+    await moveDirectory(stagingRoot, transactionRoot);
     await syncDirectory(roots.transactionsRoot);
     return transactionRoot;
   } catch (error) {
@@ -2492,7 +2496,7 @@ async function stageClientAuthoringTransaction(roots, plan) {
     roots.transactionsRoot,
     `.stage-${plan.operationId}-${crypto.randomBytes(8).toString("hex")}`,
   );
-  await fs.mkdir(stagingRoot, { recursive: false, mode: 0o700 });
+  await createPrivateDirectory(stagingRoot, { exclusive: true });
   await fs.mkdir(path.join(stagingRoot, "after"), { mode: 0o700 });
   await fs.mkdir(path.join(stagingRoot, "before"), { mode: 0o700 });
   await fs.mkdir(path.join(stagingRoot, "removed"), { mode: 0o700 });
@@ -2594,7 +2598,7 @@ async function stageClientAuthoringTransaction(roots, plan) {
       ...(plan.retirement ? { retirement: { schema_version: 2, selection: plan.retirement,
         selection_digest: sha256(Buffer.from(stableJson(plan.retirement))), directory_inventory: directoryInventory, proof: null } } : {}),
     }));
-    await fs.rename(stagingRoot, transactionRoot);
+    await moveDirectory(stagingRoot, transactionRoot);
     await syncDirectory(roots.transactionsRoot);
     return transactionRoot;
   } catch (error) {
@@ -3567,7 +3571,7 @@ async function finalizeRolledBackRetirement(roots, transactionRoot, journal) {
   await writeRollbackEvidence(roots, journal);
   const cleanupRoot = path.join(roots.transactionsRoot, `.rollback-${journal.operation_id}`);
   if (await pathExists(cleanupRoot)) throw new Error("Task retirement rollback cleanup path already exists");
-  await fs.rename(transactionRoot, cleanupRoot);
+  await moveDirectory(transactionRoot, cleanupRoot);
   await syncDirectory(roots.transactionsRoot);
   await cleanupRolledBackRetirement(roots, cleanupRoot);
 }
@@ -3889,8 +3893,8 @@ function parseClientAuthoringJournalRemoval(value, index, journal) {
   const parsed = {
     destination: requiredAbsolutePath(removal.destination, `Client authoring journal removal ${index + 1} destination`),
     type: "directory",
-    expected_dev: requiredFileIdentityNumber(removal.expected_dev, `Client authoring journal removal ${index + 1} device`),
-    expected_ino: requiredFileIdentityNumber(removal.expected_ino, `Client authoring journal removal ${index + 1} inode`),
+    expected_dev: requiredIdentity(removal.expected_dev, `Client authoring journal removal ${index + 1} device`),
+    expected_ino: requiredIdentity(removal.expected_ino, `Client authoring journal removal ${index + 1} inode`),
     tree_digest: requiredDigest(removal.tree_digest, `Client authoring journal removal ${index + 1} tree digest`),
     tree_entries: treeEntries,
     tombstone: optionalRelativeFile(removal.tombstone, `Client authoring journal removal ${index + 1} tombstone`),
@@ -3915,7 +3919,7 @@ function parseDirectoryPreimage(value) {
   const preimage = exactObject(value, fields, fields, "Workspace directory preimage");
   const identity = value => {
     exactObject(value, ["device", "inode"], ["device", "inode"], "Workspace directory identity");
-    return { device: requiredFileIdentityNumber(value.device, "Directory device"), inode: requiredFileIdentityNumber(value.inode, "Directory inode") };
+    return { device: requiredIdentity(value.device, "Directory device"), inode: requiredIdentity(value.inode, "Directory inode") };
   };
   const mode = value => {
     if (!Number.isInteger(value) || value < 0 || value > 0o7777) throw new Error("Workspace directory has an invalid mode");
@@ -3932,7 +3936,7 @@ function parseDirectoryPreimage(value) {
     const relative = requiredPortableRelativePath(entry.relative_path, "Workspace directory member path");
     if (relative.split("/").includes(".octopus-publication") || Buffer.from(relative).toString() !== relative
       || previous !== undefined && compareDirectoryPaths(previous, relative) >= 0
-      || path.dirname(relative) !== "." && parents.get(path.dirname(relative)) !== "directory"
+      || path.posix.dirname(relative) !== "." && parents.get(path.posix.dirname(relative)) !== "directory"
       || !["directory", "file", "symlink"].includes(entry.kind)
       || entry.kind === "directory" && (entry.digest !== null || entry.bytes !== 0)
       || entry.kind !== "directory" && entry.digest === null) throw new Error("Workspace directory has invalid member order or content evidence");
@@ -4894,7 +4898,7 @@ async function snapshotClientAuthoringRemoval(removal) {
 async function inspectClientAuthoringRemoval(candidate, type) {
   let stat;
   try {
-    stat = await fs.lstat(candidate);
+    stat = await fs.lstat(candidate, { bigint: true });
   } catch (error) {
     if (error?.code === "ENOENT") return { exists: false };
     throw error;
@@ -4904,8 +4908,8 @@ async function inspectClientAuthoringRemoval(candidate, type) {
   }
   return {
     exists: true,
-    dev: stat.dev,
-    ino: stat.ino,
+    dev: fileIdentityValue(stat.dev),
+    ino: fileIdentityValue(stat.ino),
     ...(await clientAuthoringTreeSnapshot(candidate, type)),
   };
 }
@@ -4965,7 +4969,7 @@ async function publicDirectoryEntries(directory) {
 
 async function requirePublicationMetadata(directory) {
   const stat = await fs.lstat(directory);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0 || await fs.realpath(directory) !== directory) {
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !privateEntry(directory, stat.mode) || await fs.realpath(directory) !== directory) {
     throw new Error("Workspace publication metadata must be a plain private directory");
   }
 }
@@ -5235,6 +5239,11 @@ function requiredContractToken(value, label) {
   return value;
 }
 
+function requiredIdentity(value, label) {
+  if (!isIdentityValue(value)) throw new Error(`${label} must be an exact file identity`);
+  return value;
+}
+
 function requiredFileIdentityNumber(value, label) {
   if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${label} must be a non-negative safe integer`);
   return value;
@@ -5253,7 +5262,7 @@ function optionalText(value, label, maxLength) {
 }
 
 function requiredAbsolutePath(value, label) {
-  if (typeof value !== "string" || !path.isAbsolute(value)) throw new Error(`${label} must be an absolute path`);
+  if (!absoluteHostPath(value)) throw new Error(`${label} must be an absolute path`);
   return path.resolve(value);
 }
 
@@ -5273,7 +5282,7 @@ function optionalRelativeFile(value, label) {
     typeof value !== "string"
     || path.isAbsolute(value)
     || value.includes("\0")
-    || value.split(/[\\/]/).includes("..")
+    || value.split(/[\\/]/).some(part => part === ".." || (process.platform === "win32" && !windowsSegment(part)))
   ) {
     throw new Error(`${label} must be a confined relative path`);
   }
@@ -5288,7 +5297,8 @@ function requiredPortableRelativePath(value, label) {
     || value.startsWith("\\")
     || value.includes("\0")
     || value.includes("\\")
-    || value.split("/").some((segment) => !segment || segment === "." || segment === "..")
+    || value.split("/").some((segment) => !segment || segment === "." || segment === ".."
+      || (process.platform === "win32" && !windowsSegment(segment)))
   ) {
     throw new Error(`${label} must be a confined portable relative path`);
   }
@@ -5334,8 +5344,7 @@ async function readFileIfPresent(file) {
 }
 
 async function readFileNoFollow(file) {
-  const flags = fsSync.constants.O_RDONLY | fsSync.constants.O_NOFOLLOW;
-  const handle = await fs.open(file, flags);
+  const handle = await openPlainFile(file);
   try {
     const stat = await handle.stat();
     if (!stat.isFile()) throw new Error(`${file} is not a plain file`);
@@ -5350,12 +5359,7 @@ async function writeJsonAtomic(file, value, mode, flag) {
   const temporary = `${file}.${process.pid}-${crypto.randomBytes(8).toString("hex")}.tmp`;
   try {
     await writeSyncedFile(temporary, body, mode, "wx");
-    if (flag === "wx") {
-      await fs.link(temporary, file);
-      await fs.unlink(temporary);
-    } else {
-      await fs.rename(temporary, file);
-    }
+    await moveFile(temporary, file, flag !== "wx");
     await syncDirectory(path.dirname(file));
   } finally {
     await fs.unlink(temporary).catch((error) => {
@@ -5404,16 +5408,7 @@ async function runBounded(items, operation, concurrency = 16) {
 }
 
 async function syncFile(file) {
-  const handle = await fs.open(file, fsSync.constants.O_RDONLY | fsSync.constants.O_NOFOLLOW);
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-}
-
-async function syncDirectory(directory) {
-  const handle = await fs.open(directory, "r");
+  const handle = await openPlainFile(file, process.platform === "win32" ? fsSync.constants.O_RDWR : fsSync.constants.O_RDONLY);
   try {
     await handle.sync();
   } finally {

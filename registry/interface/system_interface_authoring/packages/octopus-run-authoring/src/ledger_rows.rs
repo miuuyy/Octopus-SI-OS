@@ -166,19 +166,26 @@ pub(crate) struct LedgerFile {
 
 impl LedgerFile {
     pub(crate) fn of(file: &std::fs::File) -> Result<Self, String> {
-        let metadata = file.metadata().map_err(|error| error.to_string())?;
-        Ok(Self::from_metadata(&metadata))
+        #[cfg(unix)]
+        let (device, inode) = {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = file.metadata().map_err(|error| error.to_string())?;
+            (metadata.dev(), metadata.ino())
+        };
+        #[cfg(windows)]
+        let (device, inode) = octopus_file_storage::windows::identity(file).map_err(|error| error.to_string())?;
+        Ok(Self { device, inode })
     }
 
-    #[cfg(unix)]
-    pub(crate) fn from_metadata(metadata: &std::fs::Metadata) -> Self {
-        use std::os::unix::fs::MetadataExt;
-        Self { device: metadata.dev(), inode: metadata.ino() }
-    }
-
-    #[cfg(not(unix))]
-    pub(crate) fn from_metadata(_: &std::fs::Metadata) -> Self {
-        Self { device: 0, inode: 0 }
+    pub(crate) fn open(path: &Path) -> Result<(std::fs::File, Self, u64), String> {
+        #[cfg(windows)]
+        let opened = octopus_file_storage::windows::open_regular(path);
+        #[cfg(unix)]
+        let opened = std::fs::File::open(path);
+        let file = opened.map_err(|e| format!("provider ledger index cannot open '{}': {e}", path.display()))?;
+        let identity = Self::of(&file)?;
+        let length = file.metadata().map_err(|error| error.to_string())?.len();
+        Ok((file, identity, length))
     }
 }
 
@@ -397,9 +404,19 @@ fn blob_fingerprint(path: &Path) -> Option<BlobFingerprint> {
     })
 }
 
-#[cfg(not(unix))]
-fn blob_fingerprint(_: &Path) -> Option<BlobFingerprint> {
-    None
+#[cfg(windows)]
+fn blob_fingerprint(path: &Path) -> Option<BlobFingerprint> {
+    use octopus_file_storage::windows;
+    use std::os::windows::fs::MetadataExt;
+    let file = windows::open_regular(path).ok()?;
+    let (device, inode) = windows::identity(&file).ok()?;
+    let metadata = file.metadata().ok()?;
+    let ticks = |value: i64| (value.div_euclid(10_000_000), value.rem_euclid(10_000_000) * 100);
+    Some(BlobFingerprint {
+        device, inode, len: metadata.len(),
+        modified: ticks(metadata.last_write_time().try_into().ok()?),
+        changed: ticks(windows::change_time(&file).ok()?),
+    })
 }
 
 #[derive(Clone)]

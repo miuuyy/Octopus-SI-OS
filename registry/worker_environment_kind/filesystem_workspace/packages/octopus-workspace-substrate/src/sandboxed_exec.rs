@@ -12,8 +12,10 @@ use octopus_worker_env::{
     AbsPath, CapturedExecFailure, ExecOutput, ProjectedSandbox, WorkerEnvError,
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use octopus_worker_env::NetworkCeiling;
+#[cfg(windows)]
+use octopus_verifiers::windows_process::ProcessJob;
 
 pub fn sandboxed_room_process_argv(
     sandbox: &ProjectedSandbox,
@@ -35,7 +37,11 @@ pub fn sandboxed_room_process_argv(
 }
 
 pub(crate) fn sandboxed_tmp_dir(sandbox: &ProjectedSandbox, cwd: &AbsPath) -> Option<PathBuf> {
-    for candidate in ["/private/tmp", "/tmp"] {
+    #[cfg(windows)]
+    let candidates = [std::env::temp_dir()];
+    #[cfg(unix)]
+    let candidates = [PathBuf::from("/private/tmp"), PathBuf::from("/tmp")];
+    for candidate in candidates {
         if let Ok(canonical) = std::fs::canonicalize(candidate)
             && canonical != Path::new("/")
             && let Ok(abs) = AbsPath::new(&canonical)
@@ -143,7 +149,24 @@ fn platform_sandboxed_room_process_argv(
     Ok(process_argv)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+fn platform_sandboxed_room_process_argv(
+    sandbox: &ProjectedSandbox,
+    cwd: &AbsPath,
+    argv: Vec<String>,
+) -> Result<Vec<String>, WorkerEnvError> {
+    octopus_verifiers::windows_process::room_argv(
+        sandbox.readable_roots().iter().map(|root| root.as_path().to_owned()).collect(),
+        sandbox.writable_roots().iter().map(|root| root.as_path().to_owned()).collect(),
+        sandbox.read_only_subpaths().iter().map(|root| root.as_path().to_owned()).collect(),
+        sandbox.network() == NetworkCeiling::Full,
+        cwd.as_path(),
+        argv,
+    )
+    .map_err(WorkerEnvError::ExecFailed)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn platform_sandboxed_room_process_argv(
     _sandbox: &ProjectedSandbox,
     _cwd: &AbsPath,
@@ -156,36 +179,6 @@ fn platform_sandboxed_room_process_argv(
     ))
 }
 
-#[cfg(target_os = "linux")]
-pub fn run_sandboxed_in_room(
-    sandbox: &ProjectedSandbox,
-    sandbox_mode: ProcessSandboxMode,
-    cwd: &AbsPath,
-    argv: Vec<String>,
-    timeout: Duration,
-    max_output_bytes: usize,
-    cancelled: &AtomicBool,
-) -> Result<ExecOutput, WorkerEnvError> {
-    let process_argv = sandboxed_room_process_argv(sandbox, sandbox_mode, cwd, argv)?;
-    let (program, process_args) = process_argv
-        .split_first()
-        .ok_or_else(|| WorkerEnvError::ExecFailed("sandbox floor produced empty argv".into()))?;
-    let tmp_dir = sandboxed_tmp_dir(sandbox, cwd);
-    let mut command = Command::new(program);
-    command.args(process_args).current_dir(cwd.as_path());
-    set_tmp_dir(&mut command, tmp_dir.as_deref());
-    let output = run_bounded_command(
-        command,
-        timeout,
-        max_output_bytes,
-        &format!("command under {program} (sandbox_mode={sandbox_mode:?})"),
-        cancelled,
-    )?;
-
-    Ok(output)
-}
-
-#[cfg(target_os = "macos")]
 pub fn run_sandboxed_in_room(
     sandbox: &ProjectedSandbox,
     sandbox_mode: ProcessSandboxMode,
@@ -212,26 +205,8 @@ pub fn run_sandboxed_in_room(
     )
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub fn run_sandboxed_in_room(
-    _sandbox: &ProjectedSandbox,
-    _sandbox_mode: ProcessSandboxMode,
-    _cwd: &AbsPath,
-    _argv: Vec<String>,
-    _timeout: Duration,
-    _max_output_bytes: usize,
-    _cancelled: &AtomicBool,
-) -> Result<ExecOutput, WorkerEnvError> {
-    Err(WorkerEnvError::ExecFailed(
-        "sandboxed room exec has no platform floor here; refusing to run unsandboxed \
-         (fail-closed)"
-            .into(),
-    ))
-}
-
 const COMMAND_CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 
-#[cfg(unix)]
 fn run_bounded_command(
     mut command: Command,
     timeout: Duration,
@@ -267,6 +242,10 @@ fn run_bounded_command(
             }),
         });
     }
+    #[cfg(windows)]
+    let job = ProcessJob::new().map_err(|error| {
+        WorkerEnvError::ExecFailed(format!("{action} could not create a process job: {error}"))
+    })?;
     configure_process_group(&mut command);
     let mut child = command
         .stdin(Stdio::null())
@@ -276,14 +255,23 @@ fn run_bounded_command(
         .map_err(|error| {
             WorkerEnvError::ExecFailed(format!("{action} failed to spawn: {error}"))
         })?;
+    #[cfg(windows)]
+    if let Err(error) = job.assign_and_resume(&child) {
+        let died = child.kill().and_then(|_| child.wait());
+        return Err(WorkerEnvError::ExecFailed(format!(
+            "{action} could not start in its process job: {error}, suspended root termination: {died:?}"
+        )));
+    }
     let started = Instant::now();
     let mut stdout = CommandCapture::new(child.stdout.take(), max_output_bytes);
     let mut stderr = CommandCapture::new(child.stderr.take(), max_output_bytes);
     let mut owned = OwnedCommand {
         #[cfg(target_os = "macos")]
         group: octopus_util_pty::owned_process_group::OwnedProcessGroup::from_child(child),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(unix, not(target_os = "macos")))]
         process_group: child.id(),
+        #[cfg(windows)]
+        job,
         #[cfg(not(target_os = "macos"))]
         child,
         cleaned: false,
@@ -354,7 +342,6 @@ fn run_bounded_command(
                 }
             }
         }
-        #[cfg(unix)]
         match owned.group_has_exited() {
             Ok(exited) => group_exited = exited,
             Err(error) => {
@@ -436,8 +423,10 @@ struct OwnedCommand {
     group: octopus_util_pty::owned_process_group::OwnedProcessGroup,
     #[cfg(not(target_os = "macos"))]
     child: Child,
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     process_group: u32,
+    #[cfg(windows)]
+    job: ProcessJob,
     cleaned: bool,
 }
 
@@ -452,8 +441,10 @@ impl OwnedCommand {
     fn kill_group(&self) -> std::io::Result<()> {
         #[cfg(target_os = "macos")]
         { self.group.signal(libc::SIGKILL).map(|_| ()) }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(unix, not(target_os = "macos")))]
         { kill_command_group(self.process_group) }
+        #[cfg(windows)]
+        { self.job.terminate(1) }
     }
 
     fn kill_root(&mut self) -> std::io::Result<()> {
@@ -463,12 +454,13 @@ impl OwnedCommand {
         { self.child.kill() }
     }
 
-    #[cfg(unix)]
     fn group_has_exited(&self) -> std::io::Result<bool> {
         #[cfg(target_os = "macos")]
         { self.group.reap_if_finished() }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(unix, not(target_os = "macos")))]
         { octopus_util_pty::process_group::process_group_has_exited(self.process_group) }
+        #[cfg(windows)]
+        { self.job.active_processes().map(|count| count == 0) }
     }
 }
 
@@ -482,7 +474,7 @@ impl Drop for OwnedCommand {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn kill_command_group(process_group: u32) -> std::io::Result<()> {
     octopus_util_pty::process_group::kill_process_group(process_group)
 }
@@ -531,11 +523,62 @@ fn set_capture_nonblocking(reader: &impl std::os::fd::AsRawFd) -> std::io::Resul
     Ok(())
 }
 
+trait CapturePipe: Read {
+    fn prepare(&self) -> std::io::Result<()>;
+    fn read_available(&mut self, buffer: &mut [u8]) -> std::io::Result<usize>;
+}
+
 #[cfg(unix)]
-impl<R: Read + std::os::fd::AsRawFd> CommandCapture<R> {
+impl<R: Read + std::os::fd::AsRawFd> CapturePipe for R {
+    fn prepare(&self) -> std::io::Result<()> {
+        set_capture_nonblocking(self)
+    }
+
+    fn read_available(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.read(buffer)
+    }
+}
+
+#[cfg(windows)]
+impl<R: Read + std::os::windows::io::AsRawHandle> CapturePipe for R {
+    fn prepare(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn read_available(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        use std::io::{Error, ErrorKind};
+        use std::ptr::null_mut;
+        use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED};
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+        let mut available = 0;
+        let success = unsafe {
+            PeekNamedPipe(self.as_raw_handle(), null_mut(), 0, null_mut(), &mut available, null_mut())
+        };
+        if success == 0 {
+            let error = Error::last_os_error();
+            return match error.raw_os_error().map(|code| code as u32) {
+                Some(ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED) => Ok(0),
+                _ => Err(error),
+            };
+        }
+        if available == 0 {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        let length = (available as usize).min(buffer.len());
+        self.read(&mut buffer[..length])
+    }
+}
+
+#[cfg(windows)]
+fn wait_for_capture<R, E>(_: &CommandCapture<R>, _: &CommandCapture<E>) -> std::io::Result<()> {
+    std::thread::sleep(Duration::from_millis(5));
+    Ok(())
+}
+
+impl<R: CapturePipe> CommandCapture<R> {
     fn new(reader: Option<R>, max_output_bytes: usize) -> Self {
         let error = match reader.as_ref() {
-            Some(reader) => set_capture_nonblocking(reader)
+            Some(reader) => reader.prepare()
                 .err()
                 .map(|error| error.to_string()),
             None => Some("capture pipe is unavailable".to_string()),
@@ -555,7 +598,7 @@ impl<R: Read + std::os::fd::AsRawFd> CommandCapture<R> {
         let mut progressed = false;
         let mut buffer = [0u8; 64 * 1024];
         for _ in 0..4 {
-            match reader.read(&mut buffer) {
+            match reader.read_available(&mut buffer) {
                 Ok(0) => {
                     self.eof = true;
                     self.reader.take();
@@ -663,8 +706,13 @@ fn configure_process_group(command: &mut Command) {
     command.process_group(0);
 }
 
-#[cfg(not(unix))]
-fn configure_process_group(_command: &mut Command) {}
+#[cfg(windows)]
+fn configure_process_group(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+
+    command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+}
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
@@ -966,4 +1014,30 @@ mod tests {
             &AbsPath::new(&root).unwrap(), vec!["/usr/bin/true".into()]).is_err());
         let _ = std::fs::remove_dir_all(root);
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn windows_room_job_captures_both_pipes_and_enforces_the_deadline() {
+    fn command(script: &str) -> Command {
+        let mut process = Command::new("powershell.exe");
+        process.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+        process
+    }
+
+    let cancelled = AtomicBool::new(false);
+    let output = run_bounded_command(
+        command("[Console]::Out.Write('abcdef'); [Console]::Error.Write('err'); exit 17"),
+        Duration::from_secs(30), 4, "capture", &cancelled,
+    ).unwrap();
+    assert_eq!(output.exit_code, 17);
+    assert_eq!(output.stdout, b"abef");
+    assert_eq!(output.stdout_total_bytes, 6);
+    assert!(output.stdout_truncated);
+    assert_eq!(output.stderr, b"err");
+    assert!(!output.timed_out);
+    let expired = run_bounded_command(
+        command("Start-Sleep -Seconds 60"), Duration::from_millis(300), 128, "timeout", &cancelled,
+    ).unwrap();
+    assert!(expired.timed_out);
 }

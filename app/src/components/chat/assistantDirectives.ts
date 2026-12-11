@@ -140,9 +140,11 @@ export function normalizeDirectivePath(value: string): string {
 export function directivePathWithinRoot(value: string, root: string): string | null {
   const rawPath = value.trim().replaceAll("\\", "/");
   if (!rawPath || rawPath.includes("\0")) return null;
-  const path = normalizeDirectivePath(value);
-  const normalizedRoot = normalizeDirectivePath(root).replace(/\/$/, "");
+  const canonicalDrive = (input: string) => normalizeDirectivePath(input).replace(/^[a-z](?=:\/)/, (drive) => drive.toUpperCase());
+  const path = canonicalDrive(value);
+  const normalizedRoot = canonicalDrive(root).replace(/\/$/, "");
   if (!path || !normalizedRoot || path === normalizedRoot) return null;
+  if (/^[A-Za-z]:/.test(rawPath) && !/^[A-Za-z]:\//.test(rawPath)) return null;
   let relativePath = path;
   if (path.startsWith(`${normalizedRoot}/`)) relativePath = path.slice(normalizedRoot.length + 1);
   const rootName = normalizedRoot.split("/").filter(Boolean).at(-1) ?? "";

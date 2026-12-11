@@ -12,8 +12,34 @@ use octopus_operator_chat_client::run_revision::{
     inspect_input_payloads, prepare_run_revision, verify_run_revision,
 };
 
+#[cfg(windows)]
+fn bind_publication_home() -> Result<(), String> {
+    use octopus_file_storage::windows;
+    use std::path::Path;
+    let required = |name: &str| {
+        let value = std::env::var_os(name).ok_or_else(|| format!("{name} is required for publication"))?;
+        windows::normalize(Path::new(&value)).map_err(|error| format!("invalid {name}: {error}"))
+    };
+    let home = required("OCTOPUS_HOME")?;
+    let lock = required("OCTOPUS_PUBLICATION_LOCK_FILE")?;
+    if lock != home.join("state").join("publication.lock") {
+        return Err("publication lock differs from the selected Home".into());
+    }
+    windows::prepare_publication_lock(&home).map(drop).map_err(|error| error.to_string())
+}
+
 fn main() {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(windows)]
+    if arguments.len() == 1 && matches!(arguments[0].to_str(),
+        Some("--publish-files" | "--snapshot-directory" | "--publish-directory-moves"
+             | "--reclaim-directory" | "--hold-task-retirement" | "--verify-task-retirement"))
+    {
+        if let Err(error) = bind_publication_home() {
+            eprintln!("operator publication cannot bind to the selected Home: {error}");
+            std::process::exit(1);
+        }
+    }
     if arguments.len() == 1 && arguments[0] == "--publish-files" {
         match read_publication_request().and_then(file_publication::publish_files) {
             Ok(result) => match serde_json::to_string(&result) {

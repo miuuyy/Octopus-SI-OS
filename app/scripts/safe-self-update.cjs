@@ -1712,7 +1712,7 @@ function packageInspectionRoots(bundle, home, layout = null) {
 function packageRoots(bundle, home, layout = null) {
   const roots = packageInspectionRoots(bundle, home, layout), root = installation(bundle, layout);
   const { createPackageStoragePublisher } = require(path.join(electronRoot(bundle, layout), "packageStorage.cjs"));
-  return { ...roots, publication: createPackageStoragePublisher(roots.sourceRegistryRoot, root) };
+  return { ...roots, publication: createPackageStoragePublisher(roots.sourceRegistryRoot, root, home) };
 }
 const localPackages = (bundle, layout = null) => require(path.join(electronRoot(bundle, layout), "localPackages.cjs"));
 const CHAT_CLIENT_PACKAGE = "world_operator_chat";

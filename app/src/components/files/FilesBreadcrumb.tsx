@@ -16,12 +16,18 @@ export function FilesBreadcrumb({ root, path, label, onSelectFile }: {
     ? [...(rootLabel ? [rootLabel] : []), ...path.split("/").filter(Boolean)]
     : [root?.path.replaceAll("\\", "/").match(/^\/?([a-z]:)(?:\/|$)/i)?.[1] ?? "/"];
   const displayPath = parts.join("/");
-  return <div className="os-files-breadcrumb" title={label || path || root?.path}>
+  const windowsPath = !label && root && /^[A-Za-z]:[\\/]/.test(root.path)
+    ? [root.path.replace(/[\\/]+$/, ""), path ?? ""].join("\\").replaceAll("/", "\\")
+    : "";
+  return <div className="os-files-breadcrumb" title={windowsPath || label || path || root?.path}>
     <ol className="os-files-breadcrumb-path" onCopy={(event) => {
       const text = breadcrumbSelection(event.currentTarget);
       if (text === null) return;
       event.preventDefault();
-      event.clipboardData.setData("text/plain", text === displayPath ? displayPath.replaceAll("\\", "/") : text);
+      const copy = windowsPath
+        ? text === displayPath ? windowsPath : text.replaceAll("/", "\\")
+        : text === displayPath ? displayPath.replaceAll("\\", "/") : text;
+      event.clipboardData.setData("text/plain", copy);
     }}>
       {parts.map((part, index) => {
         const current = index === parts.length - 1;

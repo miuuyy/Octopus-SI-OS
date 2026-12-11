@@ -78,6 +78,38 @@ test("version comparison and release asset URL validation fail closed", () => {
   assert.equal(macApplicationPath("/Applications/Octopus.app/Contents/MacOS/Octopus"), "/Applications/Octopus.app");
 });
 
+test("Windows offers the exact release page only for an uploaded matching installer and cannot install silently", async () => {
+  const name = releaseAssetName("0.1.1", "win32", "x64");
+  assert.equal(name, "Octopus-0.1.1-windows-x64-setup.exe");
+  assert.equal(releaseAssetName("0.1.1", "win32", "arm64"), null);
+  const base = "https://github.com/miuuyy/Octopus-SI-OS/releases";
+  const installer = { name, size: 1000, state: "uploaded", browser_download_url: `${base}/download/v0.1.1/${name}` };
+  const release = { tag_name: "v0.1.1", html_url: "https://example.org/", assets: [] };
+  const checks = [];
+  const updater = createClientUpdateController({
+    platform: "win32", arch: "x64", currentVersion: "0.1.0", packaged: true, retryDelaysMs: [],
+    dependencies: { fetchRelease: async etag => {
+      checks.push(etag);
+      return etag ? { notModified: true } : { etag: "release", release };
+    } },
+  });
+  try {
+    for (const assets of [[], [{ ...installer, state: "starter" }], [installer, installer],
+      [{ ...installer, browser_download_url: installer.browser_download_url.replace("v0.1.1", "v0.1.2") }]]) {
+      release.assets = assets;
+      assert.equal((await updater.checkNow()).status, "error");
+    }
+    release.assets = [installer];
+    const available = await updater.checkNow();
+    assert.equal(available.status, "available");
+    assert.equal(available.releaseUrl, `${base}/tag/v0.1.1`);
+    assert.equal(validateReleasePageUrl(installer.browser_download_url), base);
+    assert.deepEqual(await updater.checkNow(), available);
+    assert.deepEqual(checks, [null, null, null, null, null, "release"]);
+    await assert.rejects(updater.startUpdate(), /Windows installer/);
+  } finally { updater.dispose(); }
+});
+
 test("downloader handles bare EventEmitter responses, ETag 304, file streaming, and GitHub rate-limit headers", async () => {
   const root = makeTempRoot("oct-dl-");
   const seenHeaders = [];

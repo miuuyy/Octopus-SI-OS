@@ -4,6 +4,8 @@ mod interface_life;
 mod life_ownership;
 mod life_process;
 pub mod runtime_instance;
+#[cfg(windows)]
+pub mod local_pipe;
 
 pub use life_ownership::InterfaceLifeOwnership;
 
@@ -286,6 +288,7 @@ struct LiftedInterfaceLife {
     sleeping: bool,
     woken: bool,
     asleep_through: Option<u64>,
+    #[cfg(unix)]
     socket_roots: Vec<PathBuf>,
     #[cfg(unix)]
     held_sockets: Option<HeldSockets>,
@@ -335,6 +338,7 @@ enum InterfaceLifeEvent {
         lift_id: u64,
         declaration: InterfaceSleepDeclaration,
     },
+    #[cfg(unix)]
     Knocked {
         interface: InterfaceId,
         lift_id: u64,
@@ -759,9 +763,8 @@ impl InterfaceActivationReconciler {
                 asleep: Default::default(),
                 #[cfg(unix)]
                 inherited_sockets: interface_life::InheritedSockets::new(inherited_sockets),
-                #[cfg(not(unix))]
-                inherited_sockets: Default::default(),
             };
+            #[cfg(unix)]
             let socket_roots = [APP_SERVER_CONTROL_ROOT_SLOT, INTERFACE_LOCAL_IPC_ROOT_SLOT]
                 .into_iter()
                 .filter_map(|slot| ctx.root_slots.get(slot).cloned())
@@ -839,6 +842,7 @@ impl InterfaceActivationReconciler {
                     sleeping: false,
                     woken: false,
                     asleep_through: None,
+                    #[cfg(unix)]
                     socket_roots,
                     #[cfg(unix)]
                     held_sockets: None,
@@ -1095,6 +1099,7 @@ impl InterfaceActivationReconciler {
                 None
             }
             InterfaceLifeEvent::Asleep { interface, lift_id, declaration } => {
+                #[cfg(unix)]
                 let events = self.life_exit_tx.clone();
                 let current = self
                     .lifted
@@ -1151,6 +1156,7 @@ impl InterfaceActivationReconciler {
                 }
                 None
             }
+            #[cfg(unix)]
             InterfaceLifeEvent::Knocked { interface, lift_id } => {
                 if self
                     .lifted
@@ -1439,8 +1445,8 @@ impl InterfaceActivationReconciler {
                         }
                     }
                 }
-                #[cfg(not(unix))]
-                match std::fs::create_dir(&private_interfaces) {
+                #[cfg(windows)]
+                match octopus_file_storage::windows::create_private_directory(&private_interfaces) {
                     Ok(()) => {}
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
                     Err(error) => {
@@ -2009,6 +2015,10 @@ fn classify_interface_watch_event(
     scope
 }
 
+pub fn is_host_root(path: &Path) -> bool {
+    path.is_absolute() || (cfg!(windows) && path.as_os_str() == "/")
+}
+
 fn life_root_slots(
     registry_root: &Path,
     octopus_home: &Path,
@@ -2032,13 +2042,13 @@ fn life_root_slots(
             )
         })?;
         let mut root = PathBuf::from(raw);
-        if !root.is_absolute() {
+        if !is_host_root(&root) {
             return Err(format!(
                 "host manifest '{}' root_refs.{name} is not absolute: {raw}",
                 path.display()
             ));
         }
-        if root.exists() {
+        if root.is_absolute() && root.exists() {
             root = std::fs::canonicalize(&root).map_err(|error| {
                 format!(
                     "host manifest '{}' root_refs.{name} path '{}' cannot be canonicalized: {error}",
@@ -2134,7 +2144,7 @@ fn merge_interface_root_slots(
                 descriptor.id, name
             ));
         }
-        if !path.is_absolute() {
+        if !is_host_root(path) {
             return Err(format!(
                 "interface '{}' host_slots override '{}' is not absolute: {}",
                 descriptor.id,
@@ -2198,7 +2208,20 @@ fn interface_local_ipc_base(octopus_home: &Path) -> PathBuf {
     octopus_home.join("ipc")
 }
 
-fn ensure_owner_only_directory(path: &Path, label: &str) -> Result<(), String> {
+#[cfg(windows)]
+pub fn ensure_owner_only_directory(path: &Path, label: &str) -> Result<(), String> {
+    use octopus_file_storage::windows;
+    match windows::create_private_directory(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            windows::verify_private_directory(path)
+        }
+        Err(error) => Err(error),
+    }.map_err(|error| format!("cannot establish private {label} '{}': {error}", path.display()))
+}
+
+#[cfg(unix)]
+pub fn ensure_owner_only_directory(path: &Path, label: &str) -> Result<(), String> {
     let mut metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Some(metadata),
         Ok(_) => {
@@ -2262,8 +2285,6 @@ fn ensure_owner_only_directory(path: &Path, label: &str) -> Result<(), String> {
             )?;
         }
     }
-    #[cfg(not(unix))]
-    let _ = metadata;
     Ok(())
 }
 
@@ -2592,6 +2613,7 @@ mod interface_life_switch_tests {
                     sleeping: false,
                     woken: false,
                     asleep_through: None,
+                    #[cfg(unix)]
                     socket_roots: Vec::new(),
                     #[cfg(unix)]
                     held_sockets: None,

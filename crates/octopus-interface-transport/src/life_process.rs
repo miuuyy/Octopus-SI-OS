@@ -16,6 +16,8 @@ pub(crate) struct LifeProcess {
     group: octopus_util_pty::owned_process_group::OwnedProcessGroup,
     #[cfg(not(target_os = "macos"))]
     child: tokio::process::Child,
+    #[cfg(windows)]
+    job: octopus_verifiers::windows_process::ProcessJob,
     #[cfg(all(unix, not(target_os = "macos")))]
     closed: bool,
 }
@@ -37,7 +39,10 @@ impl Drop for LifeProcess {
 }
 
 impl LifeProcess {
-    pub(crate) async fn spawn(command: &mut Command) -> Result<Self, String> {
+    pub(crate) async fn spawn(
+        command: &mut Command,
+        #[cfg(windows)] allow_breakaway: bool,
+    ) -> Result<Self, String> {
         #[cfg(target_os = "macos")]
         {
             let mut child = command.as_std_mut().spawn().map_err(|e| e.to_string())?;
@@ -69,8 +74,28 @@ impl LifeProcess {
         }
         #[cfg(not(target_os = "macos"))]
         {
+            #[cfg(windows)]
+            let job = {
+                use octopus_verifiers::windows_process::ProcessJob;
+                use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+                command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+                if allow_breakaway { ProcessJob::new_allow_breakaway() } else { ProcessJob::new() }
+                    .map_err(|error| format!("life job cannot be created: {error}"))?
+            };
             let mut child = command.spawn().map_err(|e| e.to_string())?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::io::BorrowedHandle;
+                let raw = child.raw_handle().ok_or("spawned life has no process handle")?;
+                let assigned = job.assign_and_resume(&unsafe { BorrowedHandle::borrow_raw(raw) });
+                if let Err(error) = assigned {
+                    let _ = child.kill().await;
+                    return Err(format!("life job cannot take ownership: {error}"));
+                }
+            }
             Ok(Self {
+                #[cfg(windows)]
+                job,
                 pid: child.id().ok_or("life child has no owned PID")?,
                 stdin: child.stdin.take(),
                 stdout: child.stdout.take(),
@@ -155,10 +180,14 @@ impl LifeProcess {
                 tokio::time::sleep(OBSERVATION_INTERVAL).await;
             }
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            if self.child.id().is_some() {
-                self.child.kill().await?;
+            if self.job.active_processes()? > 0 {
+                self.job.terminate(1)?;
+            }
+            self.child.wait().await?;
+            while self.job.active_processes()? > 0 {
+                tokio::time::sleep(OBSERVATION_INTERVAL).await;
             }
             Ok(())
         }

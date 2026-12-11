@@ -3,13 +3,31 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { copyTree, copyFile } = require("./package-copy.cjs");
-const { readGeneratedSourcePaths, assertDeclaredGeneratedOutput } = require("./generated-source-boundary.cjs");
+const { readGeneratedSourcePaths, assertDeclaredGeneratedOutput, isGeneratedSourcePath } = require("./generated-source-boundary.cjs");
+
+function executableName(binary, platform) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(binary)) throw new Error(`Invalid runtime executable name: ${binary}`);
+  return platform === "win32" && !/\.exe$/i.test(binary) ? `${binary}.exe` : binary;
+}
+
+function isPackagedExecutable(file, platform) {
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile()) return false;
+  if (platform !== "win32") return (stat.mode & 0o111) !== 0;
+  const header = Buffer.alloc(4096);
+  const fd = fs.openSync(file, "r");
+  try {
+    const length = fs.readSync(fd, header, 0, header.length, 0);
+    return matchesExecutableTarget(header.subarray(0, length), { platform, architecture: "x64" });
+  } finally { fs.closeSync(fd); }
+}
 
 function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = process.platform }) {
   for (const [name, value] of Object.entries({ repoRoot, appRoot, outputRoot })) {
     if (typeof value !== "string" || !path.isAbsolute(value)) throw new Error(`${name} must be absolute`);
   }
   const bundledAppRoot = outputRoot;
+  const executable = (name) => executableName(name, platform);
   const generatedOutputs = readGeneratedSourcePaths(repoRoot);
   const openCodexOwnerRoot = path.join(repoRoot, "registry", "interface", "world_provider_codex", "packages", "octopus-provider-codex");
   const managedCodexRoot = path.join(openCodexOwnerRoot, "managed-cli");
@@ -92,6 +110,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
   }
 
   function registryCopyFilter(candidate) {
+    if (platform === "win32" && isGeneratedSourcePath(path.relative(repoRoot, candidate), generatedOutputs)) return false;
     return !candidate.split(path.sep).some((part) => (
       part === ".git"
       || part === "target"
@@ -107,6 +126,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
     "octopus-operator-chat-topology",
     "octopus-secret-store",
     ...(platform === "linux" ? ["octopus-linux-process-authority"] : []),
+    ...(platform === "win32" ? ["octopus-windows-process-authority"] : []),
   ]);
 
   function collectBundledBinaries(source) {
@@ -123,11 +143,14 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
     return [...new Set([...installationBinaries, ...installationReferences])].sort();
   }
 
-  function materializeProviderLife(ownerRoot, binary) {
-    const source = path.join(repoRoot, "target", "release", binary);
-    const destination = path.join(ownerRoot, "life-bin", binary);
-    assertDeclaredGeneratedOutput(destination, repoRoot, generatedOutputs);
+  function materializeProviderLife(ownerRoot, binary, { destinationRoot = ownerRoot } = {}) {
+    const source = path.join(repoRoot, "target", "release", executable(binary));
+    const destination = path.join(destinationRoot, "life-bin", executable(binary));
+    assertDeclaredGeneratedOutput(path.join(ownerRoot, "life-bin", executable(binary)), repoRoot, generatedOutputs);
     assertDeclaredGeneratedOutput(path.join(ownerRoot, "build-receipt.json"), repoRoot, generatedOutputs);
+    if (destinationRoot !== ownerRoot && !path.resolve(destinationRoot).startsWith(path.resolve(bundledAppRoot) + path.sep)) {
+      throw new Error(`Provider life destination is outside the bundle: ${destinationRoot}`);
+    }
     const stat = fs.statSync(source);
     if (!stat.isFile()) throw new Error(`built provider life is not a regular file: ${source}`);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
@@ -136,7 +159,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
     const bytes = fs.readFileSync(destination);
     const receipt = {
       schema_version: 1,
-      executable: `life-bin/${binary}`,
+      executable: `life-bin/${executable(binary)}`,
       executable_sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
       executable_bytes: bytes.length,
       inputs: {
@@ -144,18 +167,17 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
         "Cargo.toml": crypto.createHash("sha256").update(fs.readFileSync(path.join(openCodexOwnerRoot, "Cargo.toml"))).digest("hex"),
       },
     };
-    fs.writeFileSync(path.join(ownerRoot, "build-receipt.json"), `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o644 });
+    fs.writeFileSync(path.join(destinationRoot, "build-receipt.json"), `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o644 });
   }
 
   function validateOpenCodexOwnerAssets(ownerRoot) {
-    const life = path.join(ownerRoot, "life-bin", openCodexLifeBinary);
+    const life = path.join(ownerRoot, "life-bin", executable(openCodexLifeBinary));
     const lifeReceiptFile = path.join(ownerRoot, "build-receipt.json");
     const bridgeRoot = path.join(ownerRoot, "opencodex-bridge");
-    const bridge = path.join(bridgeRoot, "bin", "octopus-opencodex-bridge");
+    const bridge = path.join(bridgeRoot, "bin", executable("octopus-opencodex-bridge"));
     const receiptFile = path.join(bridgeRoot, "build-receipt.json");
     for (const executable of [life, bridge]) {
-      const stat = fs.statSync(executable);
-      if (!stat.isFile() || (stat.mode & 0o111) === 0) {
+      if (!isPackagedExecutable(executable, platform)) {
         throw new Error(`OpenCodex owner executable is not runnable: ${executable}`);
       }
     }
@@ -164,7 +186,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
     const lifeDigest = crypto.createHash("sha256").update(lifeBytes).digest("hex");
     if (
       lifeReceipt?.schema_version !== 1
-      || lifeReceipt.executable !== `life-bin/${openCodexLifeBinary}`
+      || lifeReceipt.executable !== `life-bin/${executable(openCodexLifeBinary)}`
       || lifeReceipt.executable_bytes !== lifeBytes.length
       || lifeReceipt.executable_sha256 !== lifeDigest
     ) {
@@ -182,7 +204,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
     };
     if (
       receipt?.schema_version !== 1
-      || receipt.executable !== "bin/octopus-opencodex-bridge"
+      || receipt.executable !== `bin/${executable("octopus-opencodex-bridge")}`
       || receipt.executable_bytes !== bridgeBytes.length
       || receipt.executable_sha256 !== bridgeDigest
       || typeof upstream?.npm_package !== "string"
@@ -223,9 +245,9 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
     fs.mkdirSync(destination, { recursive: true });
     const installed = [];
     for (const binary of binaries) {
-      const source = path.join(repoRoot, "target", "release", binary);
+      const source = path.join(repoRoot, "target", "release", executable(binary));
       if (!fs.existsSync(source)) throw new Error(`built runtime binary is missing: ${source}`);
-      const target = path.join(destination, binary);
+      const target = path.join(destination, executable(binary));
       copyFile(source, target);
       fs.chmodSync(target, 0o755);
       installed.push(target);
@@ -286,7 +308,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
         const key = keys.at(-1);
         if (registryKind === "interface" && key === "bin") {
           materializeOwnerExecutable(root, registryKind, owner, binary, ownerExecutables);
-          return `owner://packages/bin/${binary}`;
+          return `owner://packages/bin/${executable(binary)}`;
         }
         if (registryKind === "tool" && key === "bin") {
           const descriptor = value;
@@ -295,11 +317,11 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
             : [];
           if (kinds.length !== 1) throw new Error(`tool '${owner}' has no exact executable owner`);
           materializeOwnerExecutable(root, "worker_environment_kind", kinds[0], binary, ownerExecutables);
-          return `owner://packages/bin/${binary}`;
+          return `owner://packages/bin/${executable(binary)}`;
         }
         if (registryKind === "worker_environment_kind" && keys.includes("tool_process_bins")) {
           materializeOwnerExecutable(root, registryKind, owner, binary, ownerExecutables);
-          return `owner://packages/bin/${binary}`;
+          return `owner://packages/bin/${executable(binary)}`;
         }
         if (registryKind === "interface" && key === "command" && ownership.doorInterfaceKinds.has(owner)) {
           const kind = executableKindForInterface(ownership, owner, binary);
@@ -307,20 +329,20 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
             throw new Error(`door '${owner}' has no exact kind owner for command '${binary}'`);
           }
           materializeOwnerExecutable(root, "worker_environment_kind", kind, binary, ownerExecutables);
-          return `owner://packages/bin/${binary}`;
+          return `owner://packages/bin/${executable(binary)}`;
         }
         if (registryKind === "interface" && keys.includes("executable_paths")) {
           const kind = executableKindForInterface(ownership, owner, binary);
           if (kind) {
             materializeOwnerExecutable(root, "worker_environment_kind", kind, binary, ownerExecutables);
-            return path.posix.join("..", "..", "worker_environment_kind", kind, "packages", "bin", binary);
+            return path.posix.join("..", "..", "worker_environment_kind", kind, "packages", "bin", executable(binary));
           }
           materializeOwnerExecutable(root, registryKind, owner, binary, ownerExecutables);
-          return `packages/bin/${binary}`;
+          return `packages/bin/${executable(binary)}`;
         }
         if (registryKind === "interface" && keys.includes("executables")) {
           materializeOwnerExecutable(root, registryKind, owner, binary, ownerExecutables);
-          return `owner://packages/bin/${binary}`;
+          return `owner://packages/bin/${executable(binary)}`;
         }
         if (registryKind === "tool" && keys.includes("executable_paths")) {
           const descriptor = value;
@@ -329,15 +351,17 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
             : [];
           if (kinds.length !== 1) throw new Error(`tool '${owner}' has no exact executable owner`);
           materializeOwnerExecutable(root, "worker_environment_kind", kinds[0], binary, ownerExecutables);
-          return `packages/bin/${binary}`;
+          return `packages/bin/${executable(binary)}`;
         }
         installationReferences.add(binary);
-        return `bin/${binary}`;
+        return `bin/${executable(binary)}`;
       });
       if (registryKind === "interface") {
         rewritten = rewriteInterfaceExecutableImports(rewritten);
       }
-      fs.writeFileSync(file, `${JSON.stringify(rewritten, null, 2)}\n`);
+      if (JSON.stringify(rewritten) !== JSON.stringify(value)) {
+        fs.writeFileSync(file, `${JSON.stringify(rewritten, null, 2)}\n`);
+      }
     });
   }
 
@@ -387,12 +411,12 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
 
   function materializeOwnerExecutable(registry, registryKind, owner, binary, ownerExecutables) {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(owner)) throw new Error(`invalid executable owner '${registryKind}/${owner}'`);
-    const source = path.join(repoRoot, "target", "release", binary);
+    const source = path.join(repoRoot, "target", "release", executable(binary));
     if (!fs.statSync(source).isFile()) throw new Error(`built owner executable is missing: ${source}`);
     const ownerRoot = path.join(registry, registryKind, owner);
     if (!fs.statSync(ownerRoot).isDirectory()) throw new Error(`executable owner folder is missing: ${ownerRoot}`);
     const targetRoot = path.join(ownerRoot, "packages", "bin");
-    const target = path.join(targetRoot, binary);
+    const target = path.join(targetRoot, executable(binary));
     fs.mkdirSync(targetRoot, { recursive: true });
     if (!fs.existsSync(target)) copyFile(source, target);
     fs.chmodSync(target, 0o755);
@@ -466,15 +490,13 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
       if (fs.existsSync(ownerRoot)) validateOpenCodexOwnerAssets(ownerRoot);
     }
     for (const binary of binaries) {
-      const file = path.join(bundledAppRoot, "bin", binary);
-      const stat = fs.statSync(file);
-      if (!stat.isFile() || (stat.mode & 0o111) === 0) {
+      const file = path.join(bundledAppRoot, "bin", executable(binary));
+      if (!isPackagedExecutable(file, platform)) {
         throw new Error(`packaged executable is not a runnable regular file: ${file}`);
       }
     }
     for (const file of ownerExecutables) {
-      const stat = fs.statSync(file);
-      if (!stat.isFile() || (stat.mode & 0o111) === 0) {
+      if (!isPackagedExecutable(file, platform)) {
         throw new Error(`package-owned executable is not runnable: ${file}`);
       }
     }
@@ -581,6 +603,13 @@ const MACH_CPU_TYPE_ARM64 = 0x0100000c;
 function matchesExecutableTarget(buffer, target) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 20 || !target) return false;
   const { platform, architecture } = target;
+  if (platform === "win32") {
+    if (buffer.length < 64 || buffer.readUInt16LE(0) !== 0x5a4d) return false;
+    const pe = buffer.readUInt32LE(60);
+    if (pe < 64 || pe + 26 > buffer.length || buffer.readUInt32LE(pe) !== 0x4550
+        || buffer.readUInt16LE(pe + 24) !== 0x20b || (buffer.readUInt16LE(pe + 22) & 0x2002) !== 2) return false;
+    return architecture === "x64" && buffer.readUInt16LE(pe + 4) === 0x8664;
+  }
   if (platform === "linux") {
     if (
       buffer[0] !== 0x7f
@@ -611,12 +640,13 @@ function isOpenCodexBridgeCurrent(bridgeRoot, target = { platform: process.platf
   try {
     if (typeof bridgeRoot !== "string" || !bridgeRoot.length || !target) return false;
     const resolvedRoot = path.resolve(bridgeRoot);
-    const bridge = path.join(resolvedRoot, "bin", "octopus-opencodex-bridge");
+    const bridgeName = executableName("octopus-opencodex-bridge", target.platform);
+    const bridge = path.join(resolvedRoot, "bin", bridgeName);
     const receiptFile = path.join(resolvedRoot, "build-receipt.json");
     const upstreamFile = path.join(resolvedRoot, "upstream.json");
 
     const bridgeStat = fs.lstatSync(bridge);
-    if (!bridgeStat.isFile() || bridgeStat.isSymbolicLink() || (bridgeStat.mode & 0o111) === 0) return false;
+    if (!bridgeStat.isFile() || (target.platform !== "win32" && (bridgeStat.mode & 0o111) === 0)) return false;
     for (const metaFile of [receiptFile, upstreamFile]) {
       const stat = fs.lstatSync(metaFile);
       if (!stat.isFile() || stat.isSymbolicLink()) return false;
@@ -626,7 +656,7 @@ function isOpenCodexBridgeCurrent(bridgeRoot, target = { platform: process.platf
     const upstream = JSON.parse(fs.readFileSync(upstreamFile, "utf8"));
     if (
       receipt?.schema_version !== 1
-      || receipt.executable !== "bin/octopus-opencodex-bridge"
+      || receipt.executable !== `bin/${bridgeName}`
       || typeof receipt.executable_bytes !== "number"
       || typeof receipt.executable_sha256 !== "string"
       || !/^[0-9a-f]{64}$/.test(receipt.executable_sha256)
@@ -692,6 +722,7 @@ function isOpenCodexBridgeCurrent(bridgeRoot, target = { platform: process.platf
 }
 
 module.exports = {
+  isPackagedExecutable,
   createRuntimePackager,
   stripArgsForPlatform,
   matchesExecutableTarget,

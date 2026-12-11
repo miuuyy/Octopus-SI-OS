@@ -772,7 +772,12 @@ impl<'a> Memory<'a> {
 
     fn real_directory(&self, path: &Path, create: bool) -> Result<bool, ToolHandlerError> {
         match std::fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                #[cfg(windows)]
+                octopus_file_storage::windows::open_directory(path)
+                    .map_err(|error| self.execution(format!("memory path '{}': {error}", path.display())))?;
+                Ok(true)
+            }
             Ok(_) => Err(self.execution(format!("memory path '{}' is not a real directory", path.display()))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
                 match std::fs::create_dir(path) {
@@ -821,7 +826,7 @@ fn install_new(staging: &Path, target: &Path, bytes: &[u8], after: &str) -> Resu
     match linked {
         Ok(()) => crate::file_write::sync_parent(target),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let current = std::fs::read(target).map_err(|error| error.to_string())?;
+            let current = read_entry(target).map_err(|error| error.to_string())?;
             if ContentHash::of_bytes(&current).to_hex() == after {
                 Ok(())
             } else {
@@ -833,7 +838,7 @@ fn install_new(staging: &Path, target: &Path, bytes: &[u8], after: &str) -> Resu
 }
 
 fn replace_exact(staging: &Path, target: &Path, bytes: &[u8], before: &str, after: &str) -> Result<(), String> {
-    let current = std::fs::read(target)
+    let current = read_entry(target)
         .map_err(|error| format!("memory entry '{}' cannot be read: {error}", target.display()))?;
     let current = ContentHash::of_bytes(&current).to_hex();
     if current == after {
@@ -843,21 +848,83 @@ fn replace_exact(staging: &Path, target: &Path, bytes: &[u8], before: &str, afte
         return Err(format!("memory entry '{}' changed since this save was planned", target.display()));
     }
     let staged = crate::file_write::stage_write(staging, target, bytes)?;
-    if let Err(error) = exchange(&staged, target) {
+    let previous = displace(&staged, target).map_err(|error| {
         let _ = std::fs::remove_file(&staged);
-        return Err(format!("memory entry '{}' cannot be replaced: {error}", target.display()));
-    }
-    let displaced = std::fs::read(&staged).map(|old| ContentHash::of_bytes(&old).to_hex());
+        format!("memory entry '{}' cannot be replaced: {error}", target.display())
+    })?;
+    let displaced = read_entry(&previous).map(|old| ContentHash::of_bytes(&old).to_hex());
     if displaced.as_deref().ok() != Some(before) {
-        let restored = exchange(&staged, target);
-        let _ = std::fs::remove_file(&staged);
-        return Err(match restored {
-            Ok(()) => format!("memory entry '{}' changed while it was being replaced", target.display()),
-            Err(error) => format!("memory entry '{}' changed while it was being replaced and could not be restored: {error}", target.display()),
+        return Err(match displace(&previous, target) {
+            Ok(rejected) => {
+                let _ = std::fs::remove_file(rejected);
+                format!("memory entry '{}' changed while it was being replaced", target.display())
+            }
+            Err(error) => format!("memory entry '{}' changed while it was being replaced and could not be restored from '{}': {error}", target.display(), previous.display()),
         });
     }
-    let _ = std::fs::remove_file(&staged);
+    let _ = std::fs::remove_file(previous);
     crate::file_write::sync_parent(target)
+}
+
+fn read_entry(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    crate::file_write::open_regular(path)?.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+#[cfg(unix)]
+fn displace(staged: &Path, target: &Path) -> std::io::Result<PathBuf> {
+    exchange(staged, target)?;
+    Ok(staged.to_owned())
+}
+
+#[cfg(windows)]
+fn displace(staged: &Path, target: &Path) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind};
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null;
+    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+
+    fn wide(path: &Path) -> std::io::Result<Vec<u16>> {
+        let canonical = std::fs::canonicalize(path.parent().ok_or_else(|| {
+            Error::new(ErrorKind::InvalidInput, "entry has no parent")
+        })?)?.join(path.file_name().ok_or_else(|| {
+            Error::new(ErrorKind::InvalidInput, "entry has no name")
+        })?);
+        Ok(canonical.as_os_str().encode_wide().chain([0]).collect())
+    }
+
+    let mut backup_name = staged.as_os_str().to_owned();
+    backup_name.push(".previous");
+    let backup = PathBuf::from(backup_name);
+    match std::fs::symlink_metadata(&backup) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+        Ok(_) => return Err(Error::new(ErrorKind::AlreadyExists, format!("displaced memory entry still at '{}'", backup.display()))),
+    }
+    octopus_file_storage::windows::open_regular(target)?;
+    octopus_file_storage::windows::open_regular(staged)?;
+    let old = wide(target)?;
+    let replacement = wide(staged)?;
+    let save = wide(&backup)?;
+    let ok = unsafe {
+        ReplaceFileW(old.as_ptr(), replacement.as_ptr(), save.as_ptr(), 0, null(), null())
+    };
+    if ok == 0 {
+        let error = Error::last_os_error();
+        if backup.try_exists()? {
+            if !target.try_exists()? {
+                std::fs::rename(&backup, target).map_err(|restore| {
+                    Error::other(format!("{error}, failed to restore '{}': {restore}", backup.display()))
+                })?;
+            } else {
+                return Err(Error::other(format!("{error}, displaced file retained at '{}'", backup.display())));
+            }
+        }
+        return Err(error);
+    }
+    Ok(backup)
 }
 
 #[cfg(target_vendor = "apple")]
@@ -887,7 +954,7 @@ fn exchange(left: &Path, right: &Path) -> std::io::Result<()> {
     }
 }
 
-#[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+#[cfg(all(unix, not(any(target_vendor = "apple", target_os = "linux"))))]
 fn exchange(_left: &Path, _right: &Path) -> std::io::Result<()> {
     Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "atomic exchange is unavailable on this platform"))
 }

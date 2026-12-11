@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(unix)]
 use std::fs::OpenOptions;
 use std::io::{BufRead, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -438,14 +439,21 @@ enum RetirementDirectoryResponse {
     },
 }
 
-fn retirement_identity(metadata: &std::fs::Metadata) -> Result<FileIdentity, String> {
+fn retirement_identity(path: &Path, metadata: &std::fs::Metadata) -> Result<FileIdentity, String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
+        let _ = path;
         Ok(FileIdentity { device: metadata.dev(), inode: metadata.ino() })
     }
-    #[cfg(not(unix))]
-    { let _ = metadata; Err("retirement directory identity requires native filesystem support".into()) }
+    #[cfg(windows)]
+    {
+        use octopus_file_storage::windows;
+        let _ = metadata;
+        let (device, inode) = windows::open_directory(path)
+            .and_then(|file| windows::identity(&file)).map_err(|e| e.to_string())?;
+        Ok(FileIdentity { device, inode })
+    }
 }
 
 fn inventory_id(value: &Value) -> Result<&str, String> {
@@ -847,6 +855,8 @@ impl RetirementDirectoryScope {
     fn new(context: &TaskRetirementContext, retired: bool) -> Result<Self, String> {
         let roots = &context.roots;
         let home = roots.interface_private_state_root.parent().ok_or("retirement has no owning Home")?;
+        #[cfg(windows)]
+        crate::verify_publication_home(home)?;
         if roots.interface_private_state_root != home.join("interfaces")
             || roots.run_records_root != home.join("state/runs")
             || roots.ledger_root != home.join("ledger")
@@ -856,7 +866,7 @@ impl RetirementDirectoryScope {
         for root in [&roots.registry_root, &roots.interface_private_state_root,
             &roots.run_records_root, &roots.ledger_root]
         {
-            if std::fs::canonicalize(root).map_err(|error| error.to_string())?.as_os_str() != root.as_os_str() {
+            if !crate::canonical_directory_matches(root).map_err(|error| error.to_string())? {
                 return Err("retirement directory roots must be canonical, without aliases".into());
             }
         }
@@ -922,7 +932,7 @@ impl RetirementDirectoryScope {
             self.path(path)?;
             match std::fs::symlink_metadata(path) {
                 Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink()
-                    && retirement_identity(&metadata)? == *identity => {}
+                    && retirement_identity(path, &metadata)? == *identity => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound
                     && (self.recovering || self.removed.contains(path)) => {}
                 _ => return Err(format!("retirement directory '{}' changed its exact identity", path.display())),
@@ -968,13 +978,30 @@ impl RetirementDirectoryScope {
 
     fn path(&self, path: &Path) -> Result<(), String> {
         let text = path.to_str().ok_or("retirement directory path must be UTF-8")?;
-        if !path.is_absolute() || path.components().any(|part| !matches!(part, Component::RootDir | Component::Normal(_)))
-            || text.split('/').skip(1).any(|part| part.is_empty() || part == "." || part == "..")
-            || text.contains('\\') || text.chars().any(char::is_control)
-            || path.components().any(|part| matches!(part.as_os_str().to_str(), Some(".octopus-publication" | ".life-ownership")))
+        #[cfg(windows)]
+        octopus_file_storage::windows::normalize(path).map_err(|e| e.to_string())?;
+        if !path.is_absolute()
+            || path.components().collect::<PathBuf>().as_os_str() != path.as_os_str()
+            || path.components().any(|part| matches!(part, Component::CurDir | Component::ParentDir))
+            || cfg!(unix) && text.contains('\\')
+            || text.chars().any(char::is_control)
+            || path.components().filter_map(|part| part.as_os_str().to_str()).any(|part| {
+                [".octopus-publication", ".life-ownership"].iter().any(|reserved| {
+                    if cfg!(windows) { part.eq_ignore_ascii_case(reserved) } else { part == *reserved }
+                })
+            })
         {
             return Err("retirement directory path must be an ordinary absolute normalized path".into());
         }
+        #[cfg(windows)]
+        if let Some(parent) = path.parent() {
+            match octopus_file_storage::windows::open_directory(parent) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        #[cfg(unix)]
         for ancestor in path.ancestors().skip(1) {
             match std::fs::symlink_metadata(ancestor) {
                 Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
@@ -1144,14 +1171,14 @@ fn regular(path: &Path, maximum: Option<u64>) -> Result<Option<Vec<u8>>, String>
             path.display()
         ));
     }
-    let mut options = OpenOptions::new();
-    options.read(true);
     #[cfg(unix)]
-    {
+    let open = {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(path).map_err(|error| error.to_string())?;
+        OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
+    };
+    #[cfg(windows)]
+    let open = octopus_file_storage::windows::open_regular(path);
+    let file = open.map_err(|error| error.to_string())?;
     let opened = file.metadata().map_err(|error| error.to_string())?;
     if !opened.is_file() || opened.len() != metadata.len() {
         return Err("retirement evidence changed during open".into());
@@ -1516,6 +1543,8 @@ fn registry_documents(root: &Path, filename: &str, pins: &mut BTreeMap<PathBuf, 
         if !kind.is_dir() { continue; }
         let id = entry.file_name().into_string().map_err(|_| "retirement registry owner is not UTF-8")?;
         if id == ".octopus-publication" {
+            #[cfg(windows)]
+            octopus_file_storage::windows::verify_private_directory(&entry.path()).map_err(|e| e.to_string())?;
             #[cfg(unix)] {
                 use std::os::unix::fs::PermissionsExt;
                 if entry.metadata().map_err(|error| error.to_string())?.permissions().mode() & 0o077 != 0 {

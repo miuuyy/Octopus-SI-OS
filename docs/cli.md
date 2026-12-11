@@ -7,12 +7,12 @@ The terminal does not need Computer Use to send work or read its results.
 
 ## Build and open
 
-The distribution targets macOS 14 or later, and Linux on x86-64 and arm64 as a
-headless runtime. Use the Node.js and Rust versions listed in
+The distribution targets macOS 14 or later and headless Linux on x86-64 and
+arm64. A Windows x64 validation build is available from source. Use the Node.js and Rust versions listed in
 [Getting started](getting-started.md#prerequisites). On macOS, install the
 Xcode Command Line Tools listed there as well.
 On Linux, install the [C and ALSA build prerequisites](linux.md#build-prerequisites).
-From the checkout:
+To build from the checkout on macOS or Linux, run
 
 ```sh
 npm ci --prefix app
@@ -31,14 +31,54 @@ the volume; `target/` and `app/build/` can be deleted when you need it back.
 
 A distribution is built on the machine it targets. The build resolves the host
 to one of `aarch64-apple-darwin`, `x86_64-apple-darwin`,
-`aarch64-unknown-linux-gnu` and `x86_64-unknown-linux-gnu`; `--target=<triple>`
-states the expected one and fails when the host differs, and any other host is
-refused. `runtime-build-receipt.json` in the output records the target and what
+`aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu` and
+`x86_64-pc-windows-msvc`. Use `--target=<triple>` to require an exact host
+match. `runtime-build-receipt.json` in the output records the target and what
 it carries. A Linux distribution holds the runtime, the registry and the
 provider executables, copied with ordinary file copies and left unsigned. It
 includes the pinned Linux Codex transport and the Node-based package doctor.
-The native client file helper and desktop helper are macOS components. Process isolation on Linux is set
+macOS and Windows each have a native client file helper. Process isolation on Linux is set
 up separately, see [Linux](linux.md).
+
+### Windows PowerShell
+
+The Windows x64 desktop installer offers to add the CLI to your user
+`PATH`. Open a new terminal after installing. If you leave that option
+unchecked, use `& "$env:LOCALAPPDATA\Programs\Octopus\cli-bin\octopus.exe"`
+in place of `octopus`. The launcher uses the bundled Node executable and
+keeps the terminal's current directory. WSL is not required.
+
+```powershell
+octopus --version
+octopus setup
+octopus status --json
+octopus exec --attach ".\Meeting notes.txt" "Summarize these notes"
+octopus tasks
+```
+
+Use a local directory for Home. The default is `$HOME\.octopus`. A Windows
+Home has its own Codex sign-in. Selecting a different Home changes which
+account files the client uses. The terminal and desktop reach the same local
+runtime over Windows named pipes.
+
+For the standalone client build, use an x64 Visual Studio developer
+PowerShell with the MSVC Rust toolchain. From the repository root run
+
+```powershell
+npm ci --prefix app
+npm --prefix app run build:cli
+node app\cli\index.cjs --help
+node app\cli\index.cjs setup
+```
+
+In an interactive chat, quote paths with spaces, for example
+`/attach "C:\Project notes\Status.txt"`. Use Ctrl+J to insert a line
+break when the terminal reserves Alt+Enter. Ctrl+Delete removes the next
+word and Ctrl+Z undoes the edit.
+For redirected prompts (`octopus exec -`), use UTF-8 or a UTF-16 file
+with a byte order mark. Both little-endian and big-endian files are accepted.
+
+### Selecting a Home
 
 To use an existing desktop Home, select that exact directory:
 
@@ -52,8 +92,8 @@ no separate terminal task store. The runtime is shared; exiting the CLI leaves
 it and admitted work running.
 
 An empty Home opens setup. Choose an application pack, workspace name, optional
-first Project, model, and reasoning level. Existing machine provider sign-in
-can be reused; otherwise setup prints the native sign-in address to open in
+first Project, model, and reasoning level. When the selected provider needs
+sign-in, setup prints the native sign-in address to open in
 your browser. Once configured, normal startup opens Home. Setup can also be
 started explicitly with `./octopus setup`. An explicit `--service-tier <id>`
 selects a tier from the model catalogue and preserves it in Home and setup
@@ -187,10 +227,11 @@ catch up.
 `status --json` reports runtime and client readiness separately. An empty Home
 can have a running runtime before setup creates its client interface. Runtime
 startup logs are under the selected Home's `client/logs/runtime-terminal.log`.
-`up --foreground` runs transaction recovery, starts the runtime attached in the
-foreground with stdout and stderr inherited, forwards `SIGTERM`, `SIGINT`, and
-`SIGHUP`, and fails closed if a runtime is already running for that Home; use it
-for service supervisors such as `systemd` (see
+`up --foreground` runs transaction recovery and starts the runtime attached to
+the terminal with stdout and stderr inherited. It refuses to join a running
+runtime. On Windows the terminal requests a clean stop from the runtime it
+started. On Unix it forwards `SIGTERM`, `SIGINT`, and `SIGHUP`. This mode also
+works with service supervisors such as `systemd` (see
 [Linux](linux.md#run-as-a-systemd-service)).
 `down`, `restart`, and `doctor` forward to the selected runtime binary with the
 same `--home` and `--bundle` resolution; pass `--json` for structured output

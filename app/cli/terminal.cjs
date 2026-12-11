@@ -2,6 +2,7 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { argumentPath } = require('./paths.cjs');
 const { StringDecoder } = require('node:string_decoder');
 const {
   safeText, graphemes, widthOf, clip, wrap, row, composerLayout,
@@ -144,6 +145,7 @@ class Draft {
       case 'backspace': this.erase(previousBoundary(this.text, this.cursor), this.cursor); break;
       case 'delete': this.erase(this.cursor, nextBoundary(this.text, this.cursor)); break;
       case 'kill-word': this.erase(this.wordLeft(), this.cursor, true); break;
+      case 'kill-next-word': this.erase(this.cursor, this.wordRight(), true); break;
       case 'kill-start': this.erase(this.lineStart(), this.cursor, true); break;
       case 'kill-end': this.erase(this.cursor, this.lineEnd(), true); break;
       case 'yank': this.insert(this.kill); break;
@@ -177,6 +179,7 @@ const ESCAPE_KEYS = {
   '\x1b[H': 'home', '\x1b[F': 'end', '\x1bOH': 'home', '\x1bOF': 'end',
   '\x1b[1~': 'home', '\x1b[4~': 'end', '\x1b[7~': 'home', '\x1b[8~': 'end',
   '\x1b[3~': 'delete', '\x1b[5~': 'page-up', '\x1b[6~': 'page-down',
+  '\x1b[3;5~': 'kill-next-word', '\x1b[127;5u': 'kill-word',
   '\x1b[Z': 'backtab', '\x1b[1;5C': 'word-right', '\x1b[1;5D': 'word-left',
   '\x1b[1;3C': 'word-right', '\x1b[1;3D': 'word-left', '\x1b[1;5H': 'start',
   '\x1b[1;5F': 'finish', '\x1bOP': 'help', '\x1b[11~': 'help',
@@ -263,20 +266,24 @@ class InputDecoder {
   close() { clearTimeout(this.timer); this.buffer = ''; this.paste = null; }
 }
 
-function splitPaths(text) {
+function splitPaths(text, platform = process.platform) {
+  const windows = platform === "win32";
   const parts = [];
   let part = '';
   let quote = '';
   let escaped = false;
-  for (const char of text.trim()) {
+  const input = text.trim();
+  for (let index = 0; index < input.length; index++) {
+    const char = input[index];
     if (escaped) { part += char; escaped = false; }
-    else if (char === '\\' && quote !== "'") escaped = true;
+    else if (!windows && char === '\\' && quote !== "'") escaped = true;
+    else if (windows && quote === "'" && char === quote && input[index + 1] === quote) { part += char; index++; }
     else if (quote && char === quote) quote = '';
-    else if (!quote && (char === '"' || char === "'")) quote = char;
+    else if (!quote && (char === '"' || (char === "'" && (!windows || !part)))) quote = char;
     else if (!quote && /\s/.test(char)) { if (part) parts.push(part); part = ''; }
     else part += char;
   }
-  if (quote || escaped) throw new Error('Unfinished quote or backslash in the file path.');
+  if (quote || escaped) throw new Error(windows ? 'Unfinished quote in the file path.' : 'Unfinished quote or backslash in the file path.');
   if (part) parts.push(part);
   return parts;
 }
@@ -449,6 +456,7 @@ class InteractiveTerminal {
       process.on('SIGINT', this.onInterrupt);
       process.on('SIGTERM', this.onTerminate);
       process.on('SIGHUP', this.onTerminate);
+      if (process.platform === 'win32') process.on('SIGBREAK', this.onTerminate);
     }
     this.onAbort = () => this.quit('aborted');
     this.options.signal?.addEventListener('abort', this.onAbort, { once: true });
@@ -463,7 +471,7 @@ class InteractiveTerminal {
           this.notice(`Home: ${status.home || '(not supplied by client)'}${status.state ? ` · ${status.state}` : ''}`);
           if (this.options.runId) await this.resume(this.options.runId);
           else await this.initializeSelection(status.selection || {});
-          if (this.options.files?.length) await this.attach(this.options.files.map((file) => `'${String(file).replaceAll("'", "'\\''")}'`).join(' '));
+          if (this.options.files?.length) await this.attach(this.options.files);
           if (this.options.initialPrompt) this.draft.set(this.options.initialPrompt);
           if (this.run) {
             if (this.options.providerId && this.options.providerId !== this.run.providerId) throw new Error('This task is bound to another provider. Choose a new task to change providers.');
@@ -870,12 +878,12 @@ class InteractiveTerminal {
   }
 
   async attach(text) {
-    const paths = splitPaths(text);
+    const paths = Array.isArray(text) ? text : splitPaths(text);
     if (!paths.length) throw new Error('Enter a file path to attach. Quote paths containing spaces.');
     const files = [];
     for (const value of paths) {
       if (/[\x00-\x1f\x7f-\x9f]/.test(value)) throw new Error('The file path contains terminal control characters.');
-      const absolute = path.resolve(this.options.cwd || process.cwd(), value.startsWith('~/') ? path.join(this.options.userHome || process.env.HOME || '', value.slice(2)) : value);
+      const absolute = argumentPath(value, this.options.cwd, this.options.userHome, 'Attachment');
       const stat = await fs.stat(absolute);
       if (!stat.isFile() && !stat.isDirectory()) throw new Error(`${safeText(value)} is not a file or folder.`);
       await fs.access(absolute, require('node:fs').constants.R_OK);
@@ -1279,7 +1287,11 @@ class InteractiveTerminal {
     this.output.removeListener('resize', this.onResize);
     this.output.removeListener('error', this.onOutputError);
     if (this.onInterrupt) process.removeListener('SIGINT', this.onInterrupt);
-    if (this.onTerminate) { process.removeListener('SIGTERM', this.onTerminate); process.removeListener('SIGHUP', this.onTerminate); }
+    if (this.onTerminate) {
+      process.removeListener('SIGTERM', this.onTerminate);
+      process.removeListener('SIGHUP', this.onTerminate);
+      if (process.platform === 'win32') process.removeListener('SIGBREAK', this.onTerminate);
+    }
     this.options.signal?.removeEventListener('abort', this.onAbort);
     this.input.setRawMode(this.rawBefore);
     if (!this.flowingBefore) this.input.pause();

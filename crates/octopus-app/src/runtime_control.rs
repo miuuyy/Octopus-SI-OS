@@ -1,4 +1,11 @@
+#[cfg(unix)]
 use std::io::{BufRead, Write};
+#[cfg(windows)]
+use octopus_interface_transport::local_pipe;
+#[cfg(unix)]
+type ControlStream = tokio::net::UnixStream;
+#[cfg(windows)]
+type ControlStream = tokio::net::windows::named_pipe::NamedPipeServer;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -64,6 +71,7 @@ pub fn socket_path(octopus_home: &Path) -> PathBuf {
 
 pub struct RuntimeControl {
     path: PathBuf,
+    #[cfg(unix)]
     listener: std::os::unix::net::UnixListener,
     stopping: Arc<std::sync::Mutex<Option<RuntimeControlRequest>>>,
     interface_failures: Arc<OnceLock<InterfaceFailures>>,
@@ -72,11 +80,13 @@ pub struct RuntimeControl {
 impl RuntimeControl {
     pub fn bind(octopus_home: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let path = socket_path(octopus_home);
+        #[cfg(unix)]
         match std::fs::symlink_metadata(&path) {
             Ok(_) => std::fs::remove_file(&path)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
+        #[cfg(unix)]
         let listener = std::os::unix::net::UnixListener::bind(&path)
             .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
             .map_err(|error| {
@@ -92,6 +102,7 @@ impl RuntimeControl {
         }
         Ok(Self {
             path,
+            #[cfg(unix)]
             listener,
             stopping: Arc::new(std::sync::Mutex::new(None)),
             interface_failures: Arc::new(OnceLock::new()),
@@ -118,12 +129,27 @@ impl RuntimeControl {
             .enable_all()
             .build()
             .map_err(|error| format!("runtime control executor cannot start: {error}"))?;
+        #[cfg(windows)]
+        let listener = {
+            let _entered = executor.enter();
+            local_pipe::LocalListener::bind(&self.path)
+                .map_err(|error| format!("runtime control pipe cannot be bound: {error}"))
+        };
+        #[cfg(windows)]
+        let listener = match listener {
+            Ok(listener) => listener,
+            Err(error) => {
+                executor.shutdown_background();
+                return Err(error);
+            }
+        };
         let handle = std::thread::Builder::new()
             .name("octopus-runtime-control".into())
             .spawn(move || {
                 executor.block_on(async move {
+                    let serving = self.serve(octopus_home, cancel, restart, #[cfg(windows)] listener);
                     tokio::select! {
-                        () = self.serve(octopus_home, cancel, restart) => {}
+                        () = serving => {}
                         () = stop.cancelled() => {}
                     }
                 });
@@ -137,7 +163,9 @@ impl RuntimeControl {
         octopus_home: PathBuf,
         cancel: CancellationToken,
         restart: Arc<AtomicBool>,
+        #[cfg(windows)] listener: local_pipe::LocalListener,
     ) {
+        #[cfg(unix)]
         let listener = match tokio::net::UnixListener::from_std(self.listener) {
             Ok(listener) => listener,
             Err(error) => {
@@ -197,21 +225,25 @@ impl Drop for ControlThread {
 }
 
 async fn answer(
-    stream: tokio::net::UnixStream,
+    stream: ControlStream,
     octopus_home: &Path,
     cancel: &CancellationToken,
     restart: &AtomicBool,
     stopping: &std::sync::Mutex<Option<RuntimeControlRequest>>,
     interface_failures: &OnceLock<InterfaceFailures>,
 ) -> Result<(), String> {
-    let peer = stream
-        .peer_cred()
-        .map_err(|error| format!("control peer cannot be identified: {error}"))?;
-    let (reader, mut writer) = stream.into_split();
-    let response = if peer.uid() != current_uid() {
-        ResponseFrame::Refused {
-            error: format!("control peer uid {} is not the runtime owner", peer.uid()),
-        }
+    #[cfg(unix)]
+    let refusal = {
+        let peer = stream.peer_cred()
+            .map_err(|error| format!("control peer cannot be identified: {error}"))?;
+        (peer.uid() != rustix::process::geteuid().as_raw())
+            .then(|| format!("control peer uid {} is not the runtime owner", peer.uid()))
+    };
+    #[cfg(windows)]
+    let refusal: Option<String> = None;
+    let (reader, mut writer) = tokio::io::split(stream);
+    let response = if let Some(error) = refusal {
+        ResponseFrame::Refused { error }
     } else {
         let mut line = String::new();
         tokio::io::BufReader::new(tokio::io::AsyncReadExt::take(reader, MAX_FRAME_BYTES))
@@ -285,17 +317,6 @@ fn read_status(
     })
 }
 
-fn current_uid() -> u32 {
-    #[cfg(unix)]
-    {
-        rustix::process::geteuid().as_raw()
-    }
-    #[cfg(not(unix))]
-    {
-        0
-    }
-}
-
 pub enum Answer {
     Status(RuntimeControlStatus),
     Unreachable(std::io::Error),
@@ -335,17 +356,40 @@ pub fn request(octopus_home: &Path, request: RuntimeControlRequest) -> Result<An
         std::io::Read::take(std::io::BufReader::new(&stream), MAX_RESPONSE_BYTES)
             .read_line(&mut line)
             .map_err(|error| format!("runtime control response cannot be read: {error}"))?;
-        match serde_json::from_str::<ResponseFrame>(&line)
-            .map_err(|error| format!("runtime control response is malformed: {error}"))?
-        {
-            ResponseFrame::Status(status) => Ok(Answer::Status(status)),
-            ResponseFrame::Refused { error } => Err(format!("runtime refused the control request: {error}")),
-        }
+        parse_response(&line)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = (octopus_home, request);
-        Err("the runtime control socket requires Unix domain sockets".to_string())
+        let path = socket_path(octopus_home);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().map_err(|error| error.to_string())?;
+        runtime.block_on(async {
+            tokio::time::timeout(CONNECTION_TIMEOUT, async {
+                let mut stream = match local_pipe::connect(&path).await {
+                    Ok(stream) => stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound =>
+                        return Ok(Answer::Unreachable(error)),
+                    Err(error) => return Err(format!("runtime control pipe '{}' cannot be reached: {error}", path.display())),
+                };
+                let mut frame = serde_json::to_vec(&RequestFrame { request }).map_err(|e| e.to_string())?;
+                frame.push(b'\n');
+                stream.write_all(&frame).await.map_err(|e| format!("runtime control request cannot be sent: {e}"))?;
+                let mut line = String::new();
+                tokio::io::BufReader::new(tokio::io::AsyncReadExt::take(stream, MAX_RESPONSE_BYTES))
+                    .read_line(&mut line).await
+                    .map_err(|e| format!("runtime control response cannot be read: {e}"))?;
+                parse_response(&line)
+            }).await.map_err(|_| "runtime control request timed out".to_string())?
+        })
+    }
+}
+
+fn parse_response(line: &str) -> Result<Answer, String> {
+    match serde_json::from_str::<ResponseFrame>(line)
+        .map_err(|error| format!("runtime control response is malformed: {error}"))?
+    {
+        ResponseFrame::Status(status) => Ok(Answer::Status(status)),
+        ResponseFrame::Refused { error } => Err(format!("runtime refused the control request: {error}")),
     }
 }
 
@@ -409,15 +453,23 @@ pub fn await_successor(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn control_socket_path_is_the_right_to_stop_and_restart_the_instance() {
+        #[cfg(windows)]
+        for path in [r"C:\Users\Лена\Octopus Home\state\runtime-instance\control.sock",
+            r"\\?\c:\users\Лена\octopus home\state\runtime-instance\control.sock"]
+        {
+            assert_eq!(local_pipe::name(path).unwrap(),
+                r"\\.\pipe\octopus-30ab386abba04399504be20abd8c8909a2a4f89472a6f8e94eb175ce50e02c7d");
+        }
         let temporary = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(temporary.path()).unwrap();
         let instance = crate::runtime_instance::RuntimeInstance::acquire(&home).unwrap();
+        assert!(crate::runtime_instance::RuntimeInstance::acquire(&home).is_err());
         let control = RuntimeControl::bind(&home).unwrap();
         assert_eq!(control.path(), socket_path(&home));
         let (failures, observed) = tokio::sync::watch::channel(std::collections::BTreeMap::new());

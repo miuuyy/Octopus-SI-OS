@@ -47,7 +47,7 @@ function decode(owner, row) {
   if (record.userInitiated) record.path = observed.savePath;
   return record;
 }
-function createStandardDownloadHistory({ maxEntries = 2000, maxBytes = 16 * 1024 * 1024 } = {}) {
+function createStandardDownloadHistory({ hostStorage, maxEntries = 2000, maxBytes = 16 * 1024 * 1024 } = {}) {
   const stores = new Map(), sessions = new WeakMap(), items = new WeakMap();
   function storeForRoom(room, requireActive = true) {
     const store = sessions.get(room.session);
@@ -58,7 +58,7 @@ function createStandardDownloadHistory({ maxEntries = 2000, maxBytes = 16 * 1024
     check(typeof owner?.workerEnvironmentId === 'string' && owner.workerEnvironmentId.length > 0
       && /^[a-f0-9]{64}$/.test(owner.formationPin), 'Standard downloads require an exact formed owner');
     check(!stores.has(directory), 'Standard download storage is already open');
-    const storage = openStandardHistoryStorage({ directory, create: true, maxEntries, maxBytes, identity: { api: API, owner } });
+    const storage = openStandardHistoryStorage({ directory, hostStorage, create: true, maxEntries, maxBytes, identity: { api: API, owner } });
     const store = { storage, owner: structuredClone(owner), scope: scope(owner), closed: false, live: new Map() };
     const rows = () => storage.rows().map(row => {
       validRow(store.owner, row.value);

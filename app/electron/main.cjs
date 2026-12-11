@@ -1,4 +1,5 @@
-const { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeTheme, net: electronNet, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences } = require("electron");
+const hostPlatform = require("./hostPlatform.cjs");
+const { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net: electronNet, Notification, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences, Tray } = require("electron");
 const net = require("node:net");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -9,12 +10,22 @@ const { NATIVE_CONTROL_INSET, nativeTrafficLightPosition, nativeControlInset } =
 const { resolveClientLaunchSelection, saveClientLaunchSelection } = require("./clientLaunchSelection.cjs");
 const { writeJsonFileAtomicallySync } = require("./atomicJsonFile.cjs");
 
+const isWindows = process.platform === "win32";
+const windows = require("./windowsShell.cjs");
+if (isWindows) app.setAppUserModelId(windows.WINDOWS_APP_ID);
+let windowsShell = null;
+
 const clientLaunchSelectionPath = path.join(app.getPath("appData"), "Octopus", "launch.json");
 const previousHomeRecordPath = path.join(app.getPath("appData"), "Octopus", "previous-home.json");
 const clientLaunchSelection = resolveClientLaunchSelection({ selectionPath: clientLaunchSelectionPath, userRoot: os.homedir(), env: process.env });
 const hasLocalHome = Boolean(process.env.OCTOPUS_HOME?.trim()) || fs.existsSync(path.join(clientLaunchSelection.home, "registry"));
 process.env.OCTOPUS_HOME = clientLaunchSelection.home;
-if (clientLaunchSelection.codexHome) process.env.CODEX_HOME = clientLaunchSelection.codexHome;
+if (isWindows) {
+  const storage = require("./windowsStorage.cjs");
+  storage.privateDirectorySync(clientLaunchSelection.home);
+  process.env.OCTOPUS_PUBLICATION_LOCK_FILE = storage.preparePublicationLock(clientLaunchSelection.home);
+  delete process.env.CODEX_HOME;
+} else if (clientLaunchSelection.codexHome) process.env.CODEX_HOME = clientLaunchSelection.codexHome;
 const clientEnvironment = loadClientEnvironment();
 const clientProfileRoot = path.join(resolveOctopusHome(), "client");
 fs.mkdirSync(clientProfileRoot, { recursive: true, mode: 0o700 });
@@ -269,19 +280,21 @@ const clientWindowClose = createClientWindowCloseHost({
   },
   reportError(error) { console.error("Client window close failed:", error); },
 });
+function clientMenuOwner(event) {
+  const entry = clientWindows.entryForWebContents(event.sender.id);
+  if (!entry || entry.win.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame) return null;
+  const expected = isDev
+    ? new URL(process.env.VITE_DEV_SERVER_URL)
+    : require("node:url").pathToFileURL(path.join(__dirname, "../dist/index.html"));
+  const actual = new URL(event.senderFrame.url);
+  if (actual.protocol !== expected.protocol || actual.host !== expected.host || actual.pathname !== expected.pathname
+    || actual.username || actual.password) return null;
+  return entry.win;
+}
+
 const clientContextMenu = createClientContextMenuHost({
   Menu,
-  resolveOwner(event) {
-    const entry = clientWindows.entryForWebContents(event.sender.id);
-    if (!entry || entry.win.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame) return null;
-    const expected = isDev
-      ? new URL(process.env.VITE_DEV_SERVER_URL)
-      : require("node:url").pathToFileURL(path.join(__dirname, "../dist/index.html"));
-    const actual = new URL(event.senderFrame.url);
-    if (actual.protocol !== expected.protocol || actual.host !== expected.host || actual.pathname !== expected.pathname
-      || actual.username || actual.password) return null;
-    return entry.win;
-  },
+  resolveOwner: clientMenuOwner,
   reportError(error) { console.error("Native context-menu cleanup failed:", error); },
 });
 const powerSaveBlockers = new Map();
@@ -363,7 +376,7 @@ async function checkForUpdatesFromMenu() {
   if (state.status === "disabled") {
     void dialog.showMessageBox({
       type: "info",
-      message: "In-app updates are only available in packaged macOS builds.",
+      message: "Check for updates is available in packaged macOS and Windows x64 builds.",
       detail: `Current version: ${state.currentVersion}`,
     });
   } else if (state.status === "up-to-date") {
@@ -722,7 +735,7 @@ async function taskRetirementBarrier(octopusHome) {
   if (resolveOctopusHome() !== octopusHome) throw new Error("Home changed during task retirement");
   const client = await getOperatorChatClientLoader().load();
   return (await client.loadOperatorTaskLifecycle({
-    registryRoot: () => path.join(octopusHome, "registry"), installationRoot: resolveInstallationRoot,
+    octopusHome: () => octopusHome, registryRoot: () => path.join(octopusHome, "registry"), installationRoot: resolveInstallationRoot,
   })).retirementBarrier;
 }
 
@@ -746,7 +759,7 @@ function commitProjectionClientAuthoring(octopusHome, registryRoot, request) {
 }
 
 function workspaceStorage(octopusHome) {
-  const publisher = require("./packageStorage.cjs").createPackageStoragePublisher(resolveLocalPackageRegistry(), resolveInstallationRoot());
+  const publisher = require("./packageStorage.cjs").createPackageStoragePublisher(resolveLocalPackageRegistry(), resolveInstallationRoot(), octopusHome);
   return Object.freeze(Object.fromEntries(["publishFiles", "snapshotDirectory", "publishDirectoryMoves", "reclaimDirectory"].map(method =>
     [method, async (...args) => {
       if (resolveOctopusHome() !== octopusHome) throw new Error("Home changed during workspace publication");
@@ -851,7 +864,8 @@ async function startNativeBrowserEngine() {
         || config.private_config.browser_room.transport.host_root_slot !== "browser_native_host_root") throw new Error("The installed browser door does not declare the native host transport.");
       const overrides = config.host_slots;
       const hasOverride = overrides && Object.prototype.hasOwnProperty.call(overrides, "browser_native_host_root");
-      const hostRoot = hasOverride ? overrides.browser_native_host_root?.path : machine.root_refs?.browser_native_host_root;
+      const configuredHost = hasOverride ? overrides.browser_native_host_root?.path : machine.root_refs?.browser_native_host_root;
+      const hostRoot = isWindows && typeof configuredHost === "string" ? hostPlatform.nativePath(configuredHost) : configuredHost;
       if (typeof hostRoot !== "string" || !path.isAbsolute(hostRoot) || path.resolve(hostRoot) !== hostRoot) throw new Error("Browser setup requires an explicit canonical absolute browser_native_host_root in host.json or the browser door's host_slots.");
       const modulePath = path.join(roots.activeRegistryRoot, "worker_environment_kind", "browser_session", "packages", "octopus-browser-session-env", "native", "electron-host.cjs");
       if (await fs.promises.realpath(modulePath) !== modulePath) throw new Error("The installed native browser module path must not contain symbolic links.");
@@ -862,7 +876,9 @@ async function startNativeBrowserEngine() {
       const { createBrowserEngineHost } = require(modulePath);
       if (typeof createBrowserEngineHost !== "function") throw new Error("The installed browser kind has no native engine host export.");
       nativeBrowserModuleLoaded = true;
-      const host = createBrowserEngineHost({ electron: require("electron"), hostRoot, engineMode: browserEngine.mode, engineProof: browserEngine.engineProof, descriptorHash: (bytes) => Buffer.from(require("@noble/hashes/blake3.js").blake3(bytes)).toString("hex"), onEvent: (event) => {
+      const host = createBrowserEngineHost({ electron: require("electron"), hostRoot, engineMode: browserEngine.mode, engineProof: browserEngine.engineProof,
+        ...(isWindows ? { windowsStorage: require("./windowsStorage.cjs"), localEndpoint: hostPlatform.localEndpoint, nativePath: hostPlatform.nativePath } : {}),
+        descriptorHash: (bytes) => Buffer.from(require("@noble/hashes/blake3.js").blake3(bytes)).toString("hex"), onEvent: (event) => {
         if (["targets", "downloads", "human-download", "download-history-error"].includes(event.type)) projectionStores.get("live")?.invalidate();
         else getNativeBrowserSurface().onEvent(event);
       } });
@@ -887,7 +903,7 @@ async function planBrowserNativeHost(request) {
     const helper = require(modulePath);
     if (typeof helper.planBrowserNativeHost !== "function") throw new Error("The installed browser kind has no native host setup planner.");
     nativeBrowserModuleLoaded = true;
-    return helper.planBrowserNativeHost(request);
+    return helper.planBrowserNativeHost(isWindows ? { ...request, windowsStorage: require("./windowsStorage.cjs"), nativePath: hostPlatform.nativePath } : request);
   });
 }
 
@@ -1524,7 +1540,7 @@ function clientSetupPackageRoots() {
   const sourceRegistryRoot = resolveLocalPackageRegistry();
   return {
     sourceRegistryRoot,
-    publication: require("./packageStorage.cjs").createPackageStoragePublisher(sourceRegistryRoot, resolveInstallationRoot()),
+    publication: require("./packageStorage.cjs").createPackageStoragePublisher(sourceRegistryRoot, resolveInstallationRoot(), octopusHome),
     activeRegistryRoot: path.join(octopusHome, "registry"),
     libraryRoot: resolveLocalPackageLibrary(),
     stateRoot: path.join(octopusHome, "client", "package-state"),
@@ -2060,6 +2076,8 @@ const windowAppearances = new WeakMap();
 const windowChromeVisibility = new WeakMap();
 const nativeChromeWindows = new WeakSet();
 const customChromeWindows = new WeakSet();
+const windowsOverlay = new WeakSet();
+const windowShortcuts = new WeakMap();
 const historyNavigationStates = new WeakMap();
 const windowPointerMonitors = new WeakMap();
 
@@ -2087,13 +2105,21 @@ function loadAppZoomFactor() {
 }
 
 function persistAppZoomFactor() {
-  const temporary = `${clientZoomPath}.${process.pid}.${randomUUID()}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify({ version: 1, factor: appZoomFactor })}\n`, { mode: 0o600, flag: "wx" });
-  fs.renameSync(temporary, clientZoomPath);
-  fs.chmodSync(clientZoomPath, 0o600);
+  writeJsonFileAtomicallySync(clientZoomPath, { version: 1, factor: appZoomFactor });
+}
+
+function windowsFrame(overlay, win) {
+  return windows.windowFrame({
+    release: os.release(), nativeTheme, systemPreferences, overlay,
+    translucent: windowAppearances.get(win)?.translucent ?? true, zoom: appZoomFactor,
+  });
 }
 
 function syncNativeWindowButtons(win) {
+  if (isWindows && windowsOverlay.has(win) && !win.isDestroyed() && !win.isFullScreen()) {
+    win.setTitleBarOverlay(windowsFrame(true, win).titleBarOverlay);
+    return;
+  }
   if (process.platform !== "darwin" || !win || win.isDestroyed() || !nativeChromeWindows.has(win)) return;
   if (win.isFullScreen()) return;
   const visible = windowChromeVisibility.get(win) !== false;
@@ -2105,6 +2131,11 @@ function resetWindowChromeState(win) {
   if (!win || win.isDestroyed()) return;
   setWindowPointerWatch(win, false);
   windowChromeVisibility.delete(win);
+  if (isWindows) {
+    windowsShell?.clear(win);
+    windowShortcuts.delete(win);
+    historyNavigationStates.delete(win);
+  }
   syncNativeWindowButtons(win);
 }
 
@@ -2127,7 +2158,8 @@ function updateAppZoomFactor(next) {
 
 function bindAppZoomShortcuts(win) {
   win.webContents.on("before-input-event", (event, input) => {
-    if (!(input.meta || input.control) || input.alt) return;
+    if (input.type !== "keyDown" || input.isComposing || input.alt) return;
+    if (isWindows ? !input.control || input.meta : !(input.meta || input.control)) return;
     const code = input.code || "";
     if (code === "Equal" || code === "NumpadAdd") {
       event.preventDefault();
@@ -2151,7 +2183,10 @@ function createWindow(inheritedAccessToken = "", options = {}) {
   if (primary && clientWindows.primaryEntry()) throw new Error("The primary Octopus client window already exists.");
   const iconPath = appIconPath();
   const isMac = process.platform === "darwin";
-  const windowState = primary ? loadWindowState() : peerClientWindowState();
+  const state = primary ? loadWindowState() : peerClientWindowState();
+  const windowState = isWindows
+    ? windows.placeOnDisplay(state, screen.getAllDisplays(), screen.getPrimaryDisplay(), MIN_WINDOW_BOUNDS)
+    : state;
   const accessClaim = createAccessInheritanceClaim(inheritedAccessToken);
   const win = new BrowserWindow({
     width: windowState.bounds.width,
@@ -2159,13 +2194,15 @@ function createWindow(inheritedAccessToken = "", options = {}) {
     ...(Number.isFinite(windowState.bounds.x) && Number.isFinite(windowState.bounds.y)
       ? { x: windowState.bounds.x, y: windowState.bounds.y }
       : {}),
-    minWidth: MIN_WINDOW_BOUNDS.width,
-    minHeight: MIN_WINDOW_BOUNDS.height,
+    minWidth: windowState.minWidth ?? MIN_WINDOW_BOUNDS.width,
+    minHeight: windowState.minHeight ?? MIN_WINDOW_BOUNDS.height,
     title: "Octopus",
     ...(iconPath ? { icon: iconPath } : {}),
-    backgroundColor: isMac ? "#00000000" : "#181818",
+    ...(isWindows ? windowsFrame(true) : {
+      backgroundColor: isMac ? "#00000000" : "#181818",
+      titleBarStyle: "hidden",
+    }),
     show: false,
-    titleBarStyle: "hidden",
     transparent: false,
     ...(isMac ? {
       acceptFirstMouse: true,
@@ -2182,7 +2219,11 @@ function createWindow(inheritedAccessToken = "", options = {}) {
       webviewTag: true,
       spellcheck: true,
       v8CacheOptions: "bypassHeatCheckAndEagerCompile",
-      ...(accessClaim ? { additionalArguments: [`--octopus-access-claim=${accessClaim}`] } : {}),
+      ...(accessClaim || isWindows ? { additionalArguments: [
+        ...(accessClaim ? [`--octopus-access-claim=${accessClaim}`] : []),
+        ...(isWindows ? ["--octopus-windows-overlay"] : []),
+        ...(isWindows && primary && Notification.isSupported() ? ["--octopus-windows-notifications"] : []),
+      ] } : {}),
     },
   });
   win.webContents.on("will-attach-webview", (event, _preferences, _params, details) => {
@@ -2218,7 +2259,21 @@ function createWindow(inheritedAccessToken = "", options = {}) {
   });
 
   if (isMac) nativeChromeWindows.add(win);
-  else customChromeWindows.add(win);
+  else if (isWindows) {
+    windowsOverlay.add(win);
+    windows.bindWindowsInput(win, {
+      menu: (target) => void showWindowsMenu(target).catch(reportWindowsShellError),
+      newWindow: openNewClientWindowFromMenu,
+      navigate(target, direction) {
+        const history = historyNavigationStates.get(target);
+        if (!target.webContents.isFocused() || !(direction === "back" ? history?.canNavigateBack : history?.canNavigateForward)) return false;
+        sendClientWindowEvent(target, "octopus:navigate-" + direction);
+        return true;
+      },
+    });
+    win.on("restore", () => windows.reconcileDisplays(win, screen, MIN_WINDOW_BOUNDS));
+    win.on("closed", () => windowsShell?.clear(win));
+  } else customChromeWindows.add(win);
   applyWindowBackdrop(win, true);
 
   win.once("ready-to-show", () => {
@@ -2374,10 +2429,12 @@ function createQuickTaskWindow(accessToken) {
     minWidth: 520,
     minHeight: 320,
     title: "Quick task — Octopus",
-    backgroundColor: isMac ? (nativeTheme.shouldUseDarkColors ? "#171717" : "#f7f7f7") : "#181818",
     show: false,
-    titleBarStyle: isMac ? "hidden" : "hidden",
-    trafficLightPosition: { x: -100, y: -100 },
+    ...(isWindows ? { ...windowsFrame(false), icon: appIconPath() } : {
+      backgroundColor: isMac ? (nativeTheme.shouldUseDarkColors ? "#171717" : "#f7f7f7") : "#181818",
+      titleBarStyle: "hidden",
+      trafficLightPosition: { x: -100, y: -100 },
+    }),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       backgroundThrottling: false,
@@ -2439,10 +2496,12 @@ function createWorkerEnvironmentWindow(accessToken, target) {
     minWidth: 620,
     minHeight: 440,
     title: "Worker Environment — Octopus",
-    backgroundColor: isMac ? (nativeTheme.shouldUseDarkColors ? "#171717" : "#f7f7f7") : "#181818",
     show: false,
-    titleBarStyle: "hidden",
-    trafficLightPosition: { x: -100, y: -100 },
+    ...(isWindows ? { ...windowsFrame(false), icon: appIconPath() } : {
+      backgroundColor: isMac ? (nativeTheme.shouldUseDarkColors ? "#171717" : "#f7f7f7") : "#181818",
+      titleBarStyle: "hidden",
+      trafficLightPosition: { x: -100, y: -100 },
+    }),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -2510,10 +2569,12 @@ function createTaskMonitorWindow(accessToken, runId) {
     minWidth: 380,
     minHeight: 420,
     title: "Task Monitor — Octopus",
-    backgroundColor: isMac ? (nativeTheme.shouldUseDarkColors ? "#171717" : "#f7f7f7") : "#181818",
     show: false,
-    titleBarStyle: "hidden",
-    trafficLightPosition: { x: -100, y: -100 },
+    ...(isWindows ? { ...windowsFrame(false), icon: appIconPath() } : {
+      backgroundColor: isMac ? (nativeTheme.shouldUseDarkColors ? "#171717" : "#f7f7f7") : "#181818",
+      titleBarStyle: "hidden",
+      trafficLightPosition: { x: -100, y: -100 },
+    }),
     alwaysOnTop: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -2635,6 +2696,7 @@ function loadWindowState() {
     maximized: Boolean(saved.maximized),
     fullscreen: Boolean(saved.fullscreen),
   };
+  if (isWindows) return { ...state, displayId: saved.displayId, workArea: saved.workArea };
   if (Number.isFinite(state.bounds.x) && Number.isFinite(state.bounds.y)) {
     const { screen } = require("electron");
     const visible = screen.getAllDisplays().some((display) => {
@@ -2669,9 +2731,13 @@ function trackWindowState(win) {
   let timer = null;
   const capture = () => {
     timer = null;
-    if (win.isDestroyed()) return;
+    if (win.isDestroyed() || (isWindows && win.isMinimized())) return;
+    const bounds = win.isMaximized() || win.isFullScreen() || (isWindows && win.isSnapped())
+      ? win.getNormalBounds() : win.getBounds();
+    const display = isWindows ? screen.getDisplayMatching(bounds) : null;
     const state = {
-      bounds: win.isMaximized() || win.isFullScreen() ? win.getNormalBounds() : win.getBounds(),
+      bounds,
+      ...(display ? { displayId: display.id, workArea: display.workArea } : {}),
       maximized: win.isMaximized(),
       fullscreen: win.isFullScreen(),
     };
@@ -2684,10 +2750,15 @@ function trackWindowState(win) {
   for (const event of ["resize", "move", "maximize", "unmaximize", "enter-full-screen", "leave-full-screen"]) {
     win.on(event, schedule);
   }
-  win.on("close", () => {
+  function flush() {
     if (timer) clearTimeout(timer);
     capture();
-  });
+  }
+  win.on("close", flush);
+  if (isWindows) {
+    win.on("query-session-end", flush);
+    win.on("session-end", flush);
+  }
 }
 
 function attachContextMenu(win) {
@@ -2765,8 +2836,7 @@ function authenticatedClientWindowToken(win) {
   }
 }
 
-function openNewClientWindowFromMenu() {
-  const focused = BrowserWindow.getFocusedWindow();
+function openNewClientWindowFromMenu(focused = BrowserWindow.getFocusedWindow()) {
   const source = clientWindows.entryForWindow(focused)?.win
     ?? clientWindows.select({ focusedWindow: focused })?.win;
   const token = authenticatedClientWindowToken(source);
@@ -2787,10 +2857,12 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   saveClientLaunchSelection(clientLaunchSelectionPath, { home: resolveOctopusHome(), codexHome: resolveOperatorCodexHome() });
-  app.on("second-instance", () => {
+  app.on("second-instance", (_event, argv) => {
     void app.whenReady().then(() => {
+      if (quitCleanupStarted) return;
       ensureRuntimeHost();
-      focusAppropriateClientWindow();
+      if (isWindows && argv?.includes(windows.NEW_WINDOW_ARGUMENT)) openNewClientWindowFromMenu();
+      else focusAppropriateClientWindow();
       if (hasLocalHome) return initializeRuntimeHost();
     }).catch((error) => appendClientLog("error", "client.startup_failed", {
       message: error instanceof Error ? error.message : String(error),
@@ -2800,6 +2872,21 @@ if (!gotSingleInstanceLock) {
   app.whenReady().then(() => {
     setAppIdentity();
     applyThemePreference(loadStoredThemePreference());
+    if (isWindows) {
+      windowsShell = windows.createWindowsShell({
+        app, Menu, Tray, Notification, nativeImage, nativeTheme, systemPreferences, screen,
+        entries: () => clientWindows.entries(),
+        selected: () => selectedClientWindow(undefined),
+        iconPath: appIconPath(), executable: process.execPath, minimum: MIN_WINDOW_BOUNDS,
+        focus: (win) => win ? revealClientWindow(win) : focusAppropriateClientWindow(),
+        newWindow: openNewClientWindowFromMenu,
+        authenticated: authenticatedClientWindowToken,
+        dispatch: (win, command) => sendClientWindowEvent(win, "octopus:native-client-command", command),
+        refresh: (win) => applyWindowBackdrop(win, true),
+        report: reportWindowsShellError,
+      });
+      app.once("will-quit", () => { windowsShell.dispose(); windowsShell = null; });
+    }
     grantLocalMediaPermissions();
     ensureRuntimeHost();
     createWindow();
@@ -2952,6 +3039,8 @@ function clientShortcutToElectronAccelerator(value) {
     ArrowDown: "Down",
     ArrowLeft: "Left",
     ArrowRight: "Right",
+    PageUp: "PageUp",
+    PageDown: "PageDown",
     Tab: "Tab",
     Backspace: "Backspace",
     Delete: "Delete",
@@ -3398,10 +3487,10 @@ function getChatgptSignIn() {
     chatgptSignIn = createChatgptSignIn({
       codexBinary: () => {
         const root = resolveInstallationRoot();
-        const bundled = path.join(root, "bin", "codex");
+        const bundled = path.join(root, "bin", hostPlatform.executableName("codex"));
         if (app.isPackaged) return bundled;
         if (require("node:fs").existsSync(bundled)) return bundled;
-        const repoManaged = path.join(root, "registry", "interface", "world_provider_codex", "packages", "bin", "codex");
+        const repoManaged = path.join(root, "registry", "interface", "world_provider_codex", "packages", "bin", hostPlatform.executableName("codex"));
         if (require("node:fs").existsSync(repoManaged)) return repoManaged;
         return bundled;
       },
@@ -3715,7 +3804,10 @@ function disconnectWatchProfile(id) {
   const recipients = projectionRecipients("watch", id);
   closeWatchProjectionStore(id);
   const controller = getClientAccessController();
-  for (const token of controller.revokeWatcher(id)) clientWindows.clearAccessToken(token);
+  for (const token of controller.revokeWatcher(id)) {
+    if (windowsShell && clientWindows.primaryEntry()?.accessToken === token) windowsShell.clear(clientWindows.primaryEntry().win);
+    clientWindows.clearAccessToken(token);
+  }
   for (const sender of recipients) sender.send("octopus:client-access-locked", controller.status(""));
 }
 
@@ -3966,6 +4058,7 @@ async function leaveClientProfile(event, token, switchProfile) {
       }
       clientWindows.clearAccessToken(token);
       for (const entry of targets) {
+        windowsShell?.clear(entry.win);
         if (!switchProfile || entry.win.webContents !== sender) sendClientWindowEvent(entry.win, "octopus:client-access-locked", locked);
       }
       closeUnusedWatchProjections();
@@ -4075,7 +4168,7 @@ ipcMain.handle("octopus:global-dictation-shortcut", async (_event, token, reques
   globalDictationAccessToken = token;
   return { enabled: true, shortcut, registered: true };
 });
-ipcMain.handle("octopus:native-command-shortcuts", async (_event, token, shortcuts) => {
+ipcMain.handle("octopus:native-command-shortcuts", async (event, token, shortcuts) => {
   getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
   const allowed = new Set([
     "new_chat",
@@ -4103,13 +4196,20 @@ ipcMain.handle("octopus:native-command-shortcuts", async (_event, token, shortcu
     "open_model_picker",
     "open_side_task",
   ]);
-  nativeCommandShortcuts = Object.fromEntries(Object.entries(objectOrEmpty(shortcuts)).flatMap(([command, values]) => {
+  const configured = Object.fromEntries(Object.entries(objectOrEmpty(shortcuts)).flatMap(([command, values]) => {
     if (!allowed.has(command) || !Array.isArray(values)) return [];
     const accelerator = values.map(clientShortcutToElectronAccelerator).find(Boolean);
     return accelerator ? [[command, accelerator]] : [];
   }));
-  setApplicationMenu();
-  return { configured: Object.keys(nativeCommandShortcuts).length };
+  if (isWindows) {
+    const owner = clientMenuOwner(event);
+    if (!owner || authenticatedClientWindowToken(owner) !== token) throw new Error("Menu shortcuts require their client window.");
+    windowShortcuts.set(owner, configured);
+  } else {
+    nativeCommandShortcuts = configured;
+    setApplicationMenu();
+  }
+  return { configured: Object.keys(configured).length };
 });
 ipcMain.handle("octopus:login-item-settings", async (_event, token, request) => {
   getClientAccessController().requireSession(token, ["live"]);
@@ -4130,28 +4230,22 @@ ipcMain.handle("octopus:administrator-access-update", async (_event, token, requ
   return result;
 });
 
+async function mediaAccessStatus(device, request) {
+  if (!isWindows && process.platform !== "darwin") return { granted: true, status: "browser-managed" };
+  const status = systemPreferences.getMediaAccessStatus(device);
+  if (isWindows || !request || !["not-determined", "unknown"].includes(status)) return { granted: status === "granted", status };
+  const granted = await systemPreferences.askForMediaAccess(device);
+  return { granted, status: granted ? "granted" : systemPreferences.getMediaAccessStatus(device) };
+}
+
 ipcMain.handle("octopus:request-microphone-access", async (_event, token) => {
   getClientAccessController().requireSession(token);
-  if (process.platform !== "darwin") {
-    return { granted: true, status: "browser-managed" };
-  }
-  const status = systemPreferences.getMediaAccessStatus("microphone");
-  if (status === "granted") return { granted: true, status };
-  if (status !== "not-determined" && status !== "unknown") {
-    return { granted: false, status };
-  }
-  const granted = await systemPreferences.askForMediaAccess("microphone");
-  return {
-    granted,
-    status: granted ? "granted" : systemPreferences.getMediaAccessStatus("microphone"),
-  };
+  return mediaAccessStatus("microphone", true);
 });
 
 ipcMain.handle("octopus:camera-access-status", async (_event, token) => {
   getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
-  if (process.platform !== "darwin") return { granted: true, status: "browser-managed" };
-  const status = systemPreferences.getMediaAccessStatus("camera");
-  return { granted: status === "granted", status };
+  return mediaAccessStatus("camera", false);
 });
 
 ipcMain.handle("octopus:gesture-trace-save", async (_event, token, text) => {
@@ -4166,23 +4260,48 @@ ipcMain.handle("octopus:gesture-trace-reveal", async (_event, token, target) => 
 
 ipcMain.handle("octopus:request-camera-access", async (_event, token) => {
   getClientAccessController().requireSession(token);
-  if (process.platform !== "darwin") {
-    return { granted: true, status: "browser-managed" };
-  }
-  const status = systemPreferences.getMediaAccessStatus("camera");
-  if (status === "granted") return { granted: true, status };
-  if (status !== "not-determined" && status !== "unknown") {
-    return { granted: false, status };
-  }
-  const granted = await systemPreferences.askForMediaAccess("camera");
-  return {
-    granted,
-    status: granted ? "granted" : systemPreferences.getMediaAccessStatus("camera"),
-  };
+  return mediaAccessStatus("camera", true);
 });
 
 ipcMain.handle("octopus:client-context-menu", (event, request) => clientContextMenu.show(event, request));
 ipcMain.handle("octopus:client-context-menu-cancel", (event, request) => clientContextMenu.cancel(event, request));
+
+if (isWindows) {
+  const settingsPages = new Map([
+    ["camera", "ms-settings:privacy-webcam"],
+    ["microphone", "ms-settings:privacy-microphone"],
+    ["notifications", "ms-settings:notifications"],
+  ]);
+  ipcMain.handle("octopus:microphone-access-status", (_event, token) => {
+    getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
+    return mediaAccessStatus("microphone", false);
+  });
+  ipcMain.handle("octopus:windows-privacy-settings", (event, token, device) => {
+    const win = clientMenuOwner(event);
+    if (!win || !token || authenticatedClientWindowToken(win) !== token) throw new Error("Windows Settings requires an unlocked client window.");
+    const uri = settingsPages.get(device);
+    if (!uri) throw new Error("Unknown Windows Settings page.");
+    return shell.openExternal(uri);
+  });
+  ipcMain.handle("octopus:windows-menu", (event, point) => {
+    const win = clientMenuOwner(event);
+    if (!win || !win.isFocused()) throw new Error("The application menu needs the focused client window.");
+    return showWindowsMenu(win, point);
+  });
+  function windowsActivityOwner(event, token) {
+    const win = clientMenuOwner(event);
+    if (!win || win !== clientWindows.primaryEntry()?.win || !token || token !== authenticatedClientWindowToken(win)) {
+      throw new Error("Only the unlocked primary window can publish activity.");
+    }
+    return win;
+  }
+  ipcMain.handle("octopus:windows-unread-count", (event, token, count) => {
+    windowsShell.setUnread(windowsActivityOwner(event, token), count);
+  });
+  ipcMain.handle("octopus:windows-notification", (event, token, request) => {
+    return windowsShell.showNotification(windowsActivityOwner(event, token), token, request);
+  });
+}
 
 ipcMain.handle("octopus:window-state", async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -4226,7 +4345,10 @@ ipcMain.on("octopus:window-control", (event, action) => {
   if (!win || win.isDestroyed()) return;
   if (action === "close") win.close();
   else if (action === "minimize") win.minimize();
-  else if (action === "zoom") win.setFullScreen(!win.isFullScreen());
+  else if (action === "zoom" && isWindows) {
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  } else if (action === "zoom") win.setFullScreen(!win.isFullScreen());
 });
 
 ipcMain.on("octopus:window-appearance", (event, appearance) => {
@@ -4557,11 +4679,13 @@ ipcMain.handle("octopus:client-setup-cancel", async (_event, token, request) => 
 
 ipcMain.handle("octopus:client-setup-resume", async (event, token, request) => {
   getClientAccessController().requireSession(token, ["live"]);
+  const setupWindow = isWindows ? BrowserWindow.fromWebContents(event.sender) : null;
   try {
     const result = await getClientSetupStore().resume(request, {
       onProgress: (progress) => {
         latestSetupProgress = { ...progress, state: "running", at: new Date().toISOString() };
         void appendClientLog("info", "setup.progress", progress).catch(() => {});
+        if (setupWindow && !setupWindow.isDestroyed()) setupWindow.setProgressBar(progress.percent / 100);
         if (!event.sender.isDestroyed()) event.sender.send("octopus:client-setup-progress", progress);
       },
     });
@@ -4571,6 +4695,8 @@ ipcMain.handle("octopus:client-setup-resume", async (event, token, request) => {
     if (latestSetupProgress) latestSetupProgress = { ...latestSetupProgress, state: "failed", phase: "failed", at: new Date().toISOString() };
     void appendClientLog("error", "setup.failed", { message: error instanceof Error ? error.message : String(error) }).catch(() => {});
     throw error;
+  } finally {
+    if (setupWindow && !setupWindow.isDestroyed()) setupWindow.setProgressBar(-1);
   }
 });
 
@@ -4734,7 +4860,7 @@ ipcMain.handle("octopus:os-workspace-mutate", async (event, token, request) => {
     await retryNativeBrowserAfterSetup();
   } else {
     const taskLifecycle = (await (await loadOperatorChatClient()).loadOperatorTaskLifecycle({
-      registryRoot: () => registryRoot, installationRoot: resolveInstallationRoot,
+      octopusHome: () => octopusHome, registryRoot: () => registryRoot, installationRoot: resolveInstallationRoot,
     })).taskLifecycle;
     outcome = await mutateOctopusOsWorkspace(
       registryRoot,
@@ -5219,7 +5345,7 @@ ipcMain.handle("octopus:runtime-status", async (_event, token, request) => {
   }
   const probe = await new Promise((resolve) => {
     const socket = target.kind === "unix"
-      ? net.createConnection(target.path)
+      ? net.createConnection(hostPlatform.localEndpoint(target.path))
       : net.createConnection({ host: target.host, port: target.port });
     let done = false;
     const finish = (up, error) => {
@@ -5655,14 +5781,54 @@ function setAppIdentity() {
 }
 
 function setApplicationMenu() {
-  if (process.platform !== "darwin") return;
+  if (isWindows) Menu.setApplicationMenu(null);
+  else if (process.platform === "darwin") Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate()));
+}
+
+function reportWindowsShellError(error) {
+  void appendClientLog("warn", "client.windows.shell", {
+    message: error instanceof Error ? error.message : String(error),
+  }).catch(() => {});
+}
+
+function showWindowsMenu(win, point = { x: 8, y: 46 }) {
+  return windows.popupMenu(win, Menu, applicationMenuTemplate(win), point);
+}
+
+function windowsWindowList(win) {
+  const entries = clientWindows.entries();
+  let number = 1;
+  return {
+    label: "&Window",
+    submenu: [
+      { role: "minimize" },
+      { label: win.isMaximized() ? "Restore" : "Maximize", enabled: !win.isFullScreen(), click: () => {
+        if (win.isMaximized()) win.unmaximize();
+        else win.maximize();
+      } },
+      { type: "separator" },
+      ...entries.map((entry) => ({
+        type: "checkbox", checked: entry.win === win, label: entry.primary ? "Main Window" : "Window " + ++number,
+        click: () => revealClientWindow(entry.win),
+      })),
+    ],
+  };
+}
+
+function applicationMenuTemplate(win = null) {
+  const shortcuts = win ? windowShortcuts.get(win) ?? {} : nativeCommandShortcuts;
+  const token = win ? authenticatedClientWindowToken(win) : null;
   const commandItem = (label, command) => ({
     label,
-    ...(nativeCommandShortcuts[command] ? { accelerator: nativeCommandShortcuts[command] } : {}),
-    click: () => sendNativeClientCommand(command),
+    ...(shortcuts[command] ? { accelerator: shortcuts[command] } : {}),
+    ...(win ? { enabled: Boolean(token), registerAccelerator: false } : {}),
+    click: () => {
+      if (!win) sendNativeClientCommand(command);
+      else if (token && authenticatedClientWindowToken(win) === token) sendClientWindowEvent(win, "octopus:native-client-command", command);
+    },
   });
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
-    {
+  return [
+    ...(win ? [] : [{
       label: "Octopus",
       submenu: [
         { role: "about", label: "About Octopus" },
@@ -5677,11 +5843,12 @@ function setApplicationMenu() {
         { type: "separator" },
         { role: "quit", label: "Quit Octopus" },
       ],
-    },
+    }]),
     {
-      label: "File",
+      label: win ? "&File" : "File",
       submenu: [
-        { label: "New Window", click: () => openNewClientWindowFromMenu() },
+        { label: "New Window", click: () => openNewClientWindowFromMenu(win ?? undefined),
+          ...(win ? { enabled: Boolean(token), accelerator: "Ctrl+Shift+N", registerAccelerator: false } : {}) },
         commandItem("New Tab", "new_workspace_tab"),
         { type: "separator" },
         commandItem("New Task", "new_chat"),
@@ -5692,11 +5859,16 @@ function setApplicationMenu() {
         commandItem("Copy Working Directory", "copy_working_directory"),
         commandItem("Pin or Unpin Task", "toggle_pin_task"),
         { type: "separator" },
-        { role: "close" },
+        ...(win ? [
+          commandItem("Settings…", "open_settings"),
+          { type: "separator" },
+          { label: "Close Window", accelerator: "Alt+F4", registerAccelerator: false, click: () => win.close() },
+          { label: "E&xit Octopus", click: () => app.quit() },
+        ] : [{ role: "close" }]),
       ],
     },
     {
-      label: "Edit",
+      label: win ? "&Edit" : "Edit",
       submenu: [
         { role: "undo" },
         { role: "redo" },
@@ -5710,7 +5882,7 @@ function setApplicationMenu() {
       ],
     },
     {
-      label: "View",
+      label: win ? "&View" : "View",
       submenu: [
         commandItem("Command Menu…", "open_command_menu"),
         commandItem("Focus Browser Address", "focus_browser_address"),
@@ -5729,24 +5901,35 @@ function setApplicationMenu() {
         commandItem("Open Model Picker", "open_model_picker"),
         commandItem("Open Side Task", "open_side_task"),
         { type: "separator" },
-        { role: "togglefullscreen" },
+        ...(win ? [
+          { label: "Zoom In", accelerator: "Ctrl+Plus", registerAccelerator: false, click: () => updateAppZoomFactor(appZoomFactor + APP_ZOOM_STEP) },
+          { label: "Zoom Out", accelerator: "Ctrl+-", registerAccelerator: false, click: () => updateAppZoomFactor(appZoomFactor - APP_ZOOM_STEP) },
+          { label: "Actual Size", accelerator: "Ctrl+0", registerAccelerator: false, click: () => updateAppZoomFactor(DEFAULT_APP_ZOOM_FACTOR) },
+          { type: "separator" },
+          { label: win.isFullScreen() ? "Exit Full Screen" : "Full Screen", accelerator: "F11", registerAccelerator: false, click: () => win.setFullScreen(!win.isFullScreen()) },
+        ] : [{ role: "togglefullscreen" }]),
       ],
     },
-    { role: "windowMenu" },
+    win ? windowsWindowList(win) : { role: "windowMenu" },
     {
-      label: "Help", role: "help",
+      label: win ? "&Help" : "Help", role: "help",
       submenu: [
         { label: "Documentation", click: () => openHelpLink("https://github.com/miuuyy/Octopus-SI-OS/blob/main/docs/client.md") },
         { label: "Troubleshooting", click: () => openHelpLink("https://github.com/miuuyy/Octopus-SI-OS/blob/main/TROUBLESHOOTING.md") },
         { type: "separator" },
         { label: "Report a Problem…", click: () => {
-          const win = BrowserWindow.getFocusedWindow();
-          const token = win ? clientWindows.entryForWebContents(win.webContents.id)?.accessToken ?? "" : "";
-          getClientSupportHost().open(token);
+          const source = win ?? BrowserWindow.getFocusedWindow();
+          getClientSupportHost().open(authenticatedClientWindowToken(source));
         } },
+        ...(win ? [
+          { label: "Check for Updates…", click: () => { void checkForUpdatesFromMenu(); } },
+          { label: "Release Notes", click: () => openHelpLink("https://github.com/miuuyy/Octopus-SI-OS/releases") },
+          { type: "separator" },
+          { label: "About Octopus", click: () => app.showAboutPanel() },
+        ] : []),
       ],
     },
-  ]));
+  ];
 }
 
 function openHelpLink(url) {
@@ -5761,6 +5944,7 @@ function sendNativeClientCommand(command) {
 }
 
 function appIconPath() {
+  if (isWindows && app.isPackaged) return path.join(process.resourcesPath, "octopus.ico");
   const candidates = [
     isDev ? path.join(__dirname, "../public/octopus-dev-dock-icon.png") : "",
     process.platform === "darwin" ? path.join(__dirname, "../dist/octopus.icns") : "",
@@ -5866,6 +6050,7 @@ function resolveRuntimeBinary() {
 }
 
 function resolveRuntimeLaunchCommand() {
+  if (process.platform === "win32") return "& '" + resolveRuntimeBinary().replaceAll("'", "''") + "' up";
   return `${shellDisplay(resolveRuntimeBinary())} up`;
 }
 
@@ -5889,6 +6074,7 @@ function resolveRuntimeLaunchEnv() {
       ...env,
       OCTOPUS_INSTALLATION_ROOT: root,
       PATH: [path.join(root, "bin"), process.env.PATH ?? ""].join(path.delimiter),
+      ...hostPlatform.runtimeEnvironment(root, resolveOctopusHome()),
     };
   }
   const targets = [path.join(root, "target", "release"), path.join(root, "target", "debug")];
@@ -5910,6 +6096,7 @@ function resolveOctopusHome() {
 }
 
 function resolveOperatorCodexHome() {
+  if (process.platform === "win32") return hostPlatform.windowsCodexHome(resolveOctopusHome());
   const configured = stringValue(process.env.CODEX_HOME);
   if (configured && !path.isAbsolute(configured)) {
     throw new Error("CODEX_HOME must be absolute");
@@ -6089,6 +6276,7 @@ function windowStateSnapshot(win) {
   return {
     nativeControlInset: win && nativeChromeWindows.has(win) ? nativeControlInset(appZoomFactor) : win && customChromeWindows.has(win) ? NATIVE_CONTROL_INSET : 0,
     customWindowControls: Boolean(win && customChromeWindows.has(win)),
+    ...(isWindows ? { windowsTitlebarOverlay: windowsOverlay.has(win) } : {}),
     fullScreen: Boolean(win && !win.isDestroyed() && win.isFullScreen()),
     maximized: Boolean(win && !win.isDestroyed() && win.isMaximized()),
     opaqueSurface: Boolean(win && !win.isDestroyed() && windowBackdropModes.get(win)),
@@ -6102,7 +6290,19 @@ function publishWindowState(win) {
 }
 
 function applyWindowBackdrop(win, force = false) {
-  if (process.platform !== "darwin" || win.isDestroyed()) return;
+  if (win.isDestroyed()) return;
+  if (isWindows) {
+    const frame = windowsFrame(windowsOverlay.has(win), win);
+    const opaque = frame.backgroundMaterial !== "mica";
+    if (!force && windowBackdropModes.get(win) === opaque) return;
+    win.setBackgroundColor(frame.backgroundColor);
+    if (frame.backgroundMaterial) win.setBackgroundMaterial(frame.backgroundMaterial);
+    if (frame.titleBarOverlay && !win.isFullScreen()) win.setTitleBarOverlay(frame.titleBarOverlay);
+    windowBackdropModes.set(win, opaque);
+    publishWindowState(win);
+    return;
+  }
+  if (process.platform !== "darwin") return;
   const appearance = windowAppearances.get(win);
   const translucent = appearance?.translucent !== false;
   const bounds = win.getBounds();

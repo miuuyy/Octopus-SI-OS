@@ -83,7 +83,7 @@ resolved executable, such as an interpreter's standard library, declare
   configuration and binding edits are picked up without restarting the app.
 - Stopping a life stops its whole process group. Each start keeps a bounded
   stderr capture in the interface's private directory (the sixteen newest).
-- On Linux, an active reader with the declared ledger read handle can send
+- On Linux and Windows, an active reader with the declared ledger read handle can send
   `{"kind":"wait_for_ledger"}` on stdout. The host shares one file watch for
   the journal and replies on stdin with `{"kind":"ledger_changed"}`. The
   first reply lets the reader recheck after subscribing. Further replies
@@ -95,6 +95,14 @@ resolved executable, such as an interpreter's standard library, declare
   it in the frame; the runtime holds the socket while it sleeps and the first
   byte of a caller wakes it with the caller still connected. World-listening
   lives never sleep.
+
+On Windows the logical absolute path of each local endpoint identifies a
+named pipe. The name uses SHA-256 over the normalized UTF-8 drive path with
+backslashes, without the extended path prefix and with ASCII letters folded
+to lower case. The name is an address. Opening it requires authority over
+the endpoint. A Windows interface serving a pipe stays active while bound.
+An orderly stop can preserve the sleep of a ledger reader by checking the
+volume, file ID, change time, last write time and length at startup.
 
 A process that needs a working directory outside project ancestry declares
 `OCTOPUS_NEUTRAL_WORK_ROOT` in `authority.write_env_paths`. The host prepares

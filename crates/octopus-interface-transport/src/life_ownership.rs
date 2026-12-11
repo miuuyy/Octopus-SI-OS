@@ -1,5 +1,5 @@
 use octopus_descriptors::InterfaceId;
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{File, TryLockError};
 use std::path::{Component, Path};
 
 pub struct InterfaceLifeOwnership {
@@ -58,6 +58,9 @@ impl InterfaceLifeOwnership {
         }
         let root = std::fs::canonicalize(private_root).map_err(|e| e.to_string())?;
         let locks = root.join(".life-ownership");
+        #[cfg(windows)]
+        crate::ensure_owner_only_directory(&locks, "life ownership directory")?;
+        #[cfg(unix)]
         match std::fs::create_dir(&locks) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -68,16 +71,16 @@ impl InterfaceLifeOwnership {
             return Err("interface life ownership lock root must be a regular directory".into());
         }
         let path = locks.join(format!("{}.lock", interface.as_str()));
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
-        {
+        let file = {
             use std::os::unix::fs::OpenOptionsExt;
-            options
+            std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
                 .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-        }
-        let file = options.open(&path).map_err(|e| e.to_string())?;
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+                .open(&path).map_err(|e| e.to_string())?
+        };
+        #[cfg(windows)]
+        let file = octopus_file_storage::windows::open_or_create(&path).map_err(|e| e.to_string())?;
         if !file.metadata().map_err(|e| e.to_string())?.is_file() {
             return Err("interface life ownership lock must be a regular file".into());
         }
@@ -99,6 +102,14 @@ impl InterfaceLifeOwnership {
             use std::os::unix::fs::MetadataExt;
             let opened = file.metadata().map_err(|e| e.to_string())?;
             if opened.dev() != named.dev() || opened.ino() != named.ino() {
+                return Err("interface life ownership lock identity changed".into());
+            }
+        }
+        #[cfg(windows)]
+        {
+            use octopus_file_storage::windows;
+            let current = windows::open_regular(&path).map_err(|e| e.to_string())?;
+            if windows::identity(&file).map_err(|e| e.to_string())? != windows::identity(&current).map_err(|e| e.to_string())? {
                 return Err("interface life ownership lock identity changed".into());
             }
         }

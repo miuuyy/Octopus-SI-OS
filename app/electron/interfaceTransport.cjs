@@ -1,3 +1,4 @@
+const hostPlatform = require("./hostPlatform.cjs");
 const crypto = require("node:crypto");
 const net = require("node:net");
 const path = require("node:path");
@@ -49,7 +50,7 @@ function handInArtifact(request) {
       let refused = false;
       const attempt = target.kind === "unix"
         ? new WebSocket("ws://localhost/", {
-          createConnection: () => net.createConnection(target.path),
+          createConnection: () => net.createConnection(hostPlatform.localEndpoint(target.path)),
           handshakeTimeout: timeoutMs,
           maxPayload: 1024 * 1024,
           perMessageDeflate: false,
@@ -145,7 +146,7 @@ function normalizedEndpoint(value, octopusHome, interfaceId) {
   if (!configured || configured === "unix://") {
     return defaultInterfaceEndpoint(octopusHome, interfaceId);
   }
-  if (configured.startsWith("/")) return `unix://${configured}`;
+  if (path.isAbsolute(configured)) return `unix://${configured}`;
   if (configured.startsWith("http://")) return `ws://${configured.slice("http://".length)}`;
   if (configured.startsWith("https://")) return `wss://${configured.slice("https://".length)}`;
   return configured;

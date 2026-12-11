@@ -217,8 +217,8 @@ function buildZip(files: Array<{ name: string; content: Buffer; method?: 0 | 8 }
   return Buffer.concat([...locals, cd, eocd]);
 }
 
-test("Antigravity release manifest pins Linux x64/arm64 and macOS targets and fails closed on unsupported arch", () => {
-  for (const key of ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"] as const) {
+test("Antigravity release manifest pins Windows, Linux and macOS targets and fails closed on unsupported arch", () => {
+  for (const key of ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64"] as const) {
     const entry = antigravityReleaseAsset(key);
     expect(entry.url.startsWith("https://dl.google.com/agy-extensions/releases/")).toBe(true);
     expect(entry.sha256).toMatch(/^[a-f0-9]{64}$/);

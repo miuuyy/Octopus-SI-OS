@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -376,26 +377,23 @@ pub(crate) fn admit_decision(
 
 fn create_record<T: Serialize>(path: &Path, record: &T) -> Result<bool, String> {
     let parent = path.parent().ok_or("operator approval record has no parent")?;
+    #[cfg(unix)]
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let metadata = std::fs::symlink_metadata(parent).map_err(|error| error.to_string())?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err("operator approval store is not a private directory".into());
-    }
-    if metadata.permissions().mode() & 0o077 != 0 {
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
-            .map_err(|error| error.to_string())?;
-    }
+    octopus_interface_transport::ensure_owner_only_directory(parent, "operator approval store")?;
     let bytes = serde_json::to_vec(record).map_err(|error| error.to_string())?;
     if bytes.len() as u64 > RECORD_LIMIT {
         return Err("operator approval record exceeds its byte bound".into());
     }
-    let mut file = match std::fs::OpenOptions::new()
+    #[cfg(unix)]
+    let opened = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-    {
+        .open(path);
+    #[cfg(windows)]
+    let opened = octopus_file_storage::windows::create_private_file(path);
+    let mut file = match opened {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
         Err(error) => return Err(format!("operator approval record cannot be created: {error}")),
@@ -403,20 +401,32 @@ fn create_record<T: Serialize>(path: &Path, record: &T) -> Result<bool, String> 
     file.write_all(&bytes)
         .and_then(|_| file.sync_all())
         .map_err(|error| error.to_string())?;
-    std::fs::File::open(parent)
-        .and_then(|directory| directory.sync_all())
+    octopus_file_storage::sync_directory_all(parent)
         .map_err(|error| error.to_string())?;
     Ok(true)
 }
 
 fn read_record<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
-    let mut file = std::fs::OpenOptions::new()
+    #[cfg(unix)]
+    let opened = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .map_err(|error| format!("operator approval record is unavailable: {error}"))?;
+        .open(path);
+    #[cfg(windows)]
+    let opened = {
+        use octopus_file_storage::windows;
+        windows::open_regular(path).and_then(|file| {
+            windows::verify_private_file(&file)?;
+            Ok(file)
+        })
+    };
+    let mut file = opened.map_err(|error| format!("operator approval record is unavailable: {error}"))?;
     let metadata = file.metadata().map_err(|error| error.to_string())?;
-    if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > RECORD_LIMIT {
+    #[cfg(unix)]
+    let links = metadata.nlink();
+    #[cfg(windows)]
+    let links = octopus_file_storage::windows::links(&file).map_err(|e| e.to_string())?;
+    if !metadata.is_file() || links != 1 || metadata.len() > RECORD_LIMIT {
         return Err("operator approval record must be a bounded single-link file".into());
     }
     let mut bytes = Vec::new();

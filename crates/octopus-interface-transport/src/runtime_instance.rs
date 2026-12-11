@@ -1,15 +1,13 @@
 use std::io;
 use std::path::Path;
 
+use std::fs::File;
 #[cfg(unix)]
-use std::fs::{File, Metadata};
-#[cfg(unix)]
+use std::fs::Metadata;
 use std::path::{Component, PathBuf};
 
 pub struct RuntimeInstanceLock {
-    #[cfg(unix)]
     directories: Vec<(PathBuf, File)>,
-    #[cfg(unix)]
     file: File,
 }
 
@@ -48,10 +46,42 @@ impl RuntimeInstanceLock {
             guard.directories.last().unwrap().1.sync_all()?;
             Ok(guard)
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            let _ = home;
-            Err(io::Error::new(io::ErrorKind::Unsupported, "exact runtime ownership requires native file identity"))
+            use std::fs::TryLockError;
+            use octopus_file_storage::windows;
+            let home = windows::normalize(home)?;
+            if home.parent().is_none() {
+                return Err(invalid("runtime ownership requires a Home below the drive root"));
+            }
+            let parent = home.join("state");
+            let mut path = PathBuf::new();
+            let mut directories = Vec::new();
+            for part in parent.components() {
+                path.push(part.as_os_str());
+                if !matches!(part, Component::Normal(_)) { continue; }
+                let directory = match hold_entry(&path, true, false) {
+                    Ok(directory) => directory,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        match windows::create_private_directory(&path) {
+                            Ok(()) => (),
+                            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
+                            Err(error) => return Err(error),
+                        }
+                        hold_entry(&path, true, false)?
+                    }
+                    Err(error) => return Err(error),
+                };
+                directories.push((path.clone(), directory));
+            }
+            let file = hold_entry(&path.join("runtime-instance.lock"), false, true)?;
+            file.try_lock().map_err(|error| match error {
+                TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+                TryLockError::Error(error) => error,
+            })?;
+            let guard = Self { directories, file };
+            guard.verify()?;
+            Ok(guard)
         }
     }
 
@@ -71,9 +101,19 @@ impl RuntimeInstanceLock {
             }
             Ok(())
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            Err(io::Error::new(io::ErrorKind::Unsupported, "exact runtime ownership requires native file identity"))
+            use octopus_file_storage::windows::identity;
+            for (path, held) in &self.directories {
+                if identity(&hold_entry(path, true, false)?)? != identity(held)? {
+                    return Err(invalid("runtime ownership parent was replaced while held"));
+                }
+            }
+            let path = self.directories.last().unwrap().0.join("runtime-instance.lock");
+            if identity(&hold_entry(&path, false, false)?)? != identity(&self.file)? {
+                return Err(invalid("runtime ownership lock was replaced while held"));
+            }
+            Ok(())
         }
     }
 }
@@ -110,5 +150,29 @@ fn create_directory(parent: &File, name: &std::ffi::OsStr) -> io::Result<()> {
     parent.sync_all()
 }
 
-#[cfg(unix)]
+#[cfg(windows)]
+fn hold_entry(path: &Path, directory: bool, create: bool) -> io::Result<File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let mut options = std::fs::OpenOptions::new();
+    options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
+    if directory {
+        options.access_mode(FILE_READ_ATTRIBUTES);
+    } else {
+        options.read(true).write(create).create(create).truncate(false);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || (directory && !metadata.is_dir()) || (!directory && !metadata.is_file())
+    {
+        return Err(invalid("runtime ownership requires a regular entry without reparse points"));
+    }
+    Ok(file)
+}
+
 fn invalid(message: &str) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, message) }

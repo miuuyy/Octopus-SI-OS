@@ -6,6 +6,10 @@ const path = require("node:path");
 const { spawn, execFile } = require("node:child_process");
 const { parseEnv, promisify } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
+const { absolute, argumentPath, bundleRoot, environmentKeys, clientProcessEnvironment } = require("./paths.cjs");
+const { localEndpoint, executableName, isExecutable, runtimeEnvironment, windowsCodexHome } = require("../electron/hostPlatform.cjs");
+const { absoluteHostPath, privateDirectorySync, privateEntry, openPlainFile, preparePublicationLock } = require("../electron/windowsStorage.cjs");
+const windows = process.platform === "win32";
 const { createRuntimeHost } = require("../electron/runtimeHost.cjs");
 const { normalizedEndpoint } = require("../electron/interfaceTransport.cjs");
 const { createChatgptSignIn } = require("../electron/chatgptSignIn.cjs");
@@ -18,7 +22,7 @@ const { createOperatorChatClientLoader } = require("../electron/operatorChatClie
 
 const privateEnvironments = new WeakMap();
 const starts = new Map();
-const PACKAGE_COMMAND = "npm --prefix app run build:cli (or node app/scripts/package-cli.cjs to package existing release binaries)";
+const PACKAGE_COMMAND = windows ? "npm --prefix app run build:cli" : "npm --prefix app run build:cli (or node app/scripts/package-cli.cjs to package existing release binaries)";
 const execute = promisify(execFile);
 const RUNTIME_COMMANDS = new Set(["bootstrap", "down", "restart", "doctor"]);
 const RUNTIME_COMMAND_OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024;
@@ -29,7 +33,7 @@ function taskRetirementBarrier(environment) {
     const loader = createOperatorChatClientLoader({ packageRoots: () => environment.packageRoots,
       clientPath: () => path.join(registryRoot, "interface", "world_operator_chat", "client.cjs") });
     const client = await loader.load();
-    return (await client.loadOperatorTaskLifecycle({ registryRoot: () => registryRoot,
+    return (await client.loadOperatorTaskLifecycle({ registryRoot: () => registryRoot, octopusHome: () => environment.home,
       installationRoot: () => environment.installationRoot })).retirementBarrier;
   };
   return {
@@ -43,11 +47,12 @@ function buildLaunchPath(runtimeBinary, installationRoot, userRoot, inheritedPat
   const appendUnique = (dir) => {
     if (typeof dir === "string" && dir.length > 0 && !parts.includes(dir)) parts.push(dir);
   };
+  if (windows) appendUnique(path.join(installationRoot, "bin", "python"));
   appendUnique(path.dirname(runtimeBinary));
   appendUnique(path.join(installationRoot, "bin"));
   for (const part of (inheritedPath ?? "").split(path.delimiter)) appendUnique(part);
   const localBin = path.join(userRoot, ".local", "bin");
-  if (!parts.includes(localBin)) {
+  if (!windows && !parts.includes(localBin)) {
     try {
       if (fs.statSync(localBin).isDirectory()) parts.push(localBin);
     } catch {}
@@ -64,13 +69,15 @@ function resolvePackageRoots(options = {}) {
 }
 
 function resolveEnvironmentPaths(options, packageInspection) {
-  const ambient = { ...(options.env ?? process.env) };
+  const ambient = environmentKeys(options.env ?? process.env);
   const userRoot = absolute(options.userHome ?? os.homedir(), "user home");
   const requestedHome = options.home === undefined ? null : argumentPath(options.home, options.cwd, userRoot, "--home");
   const initialHome = requestedHome ?? absolute(ambient.OCTOPUS_HOME || path.join(userRoot, ".octopus"), "OCTOPUS_HOME");
+  validateHome(initialHome);
   const fileEnvironment = readEnvironmentFile(path.join(initialHome, ".env"));
-  const merged = { ...fileEnvironment, ...ambient };
+  const merged = { ...environmentKeys(fileEnvironment), ...ambient };
   const home = requestedHome ?? absolute(merged.OCTOPUS_HOME || initialHome, "OCTOPUS_HOME");
+  if (home !== initialHome) validateHome(home);
   const repoRoot = absolute(options.repoRoot ?? merged.OCTOPUS_REPO_ROOT ?? path.resolve(__dirname, "../.."), "repository root");
   if (options.bundle && options.installationRoot) throw new Error("Choose either --bundle or installationRoot.");
   const installationRoot = options.bundle
@@ -79,16 +86,21 @@ function resolveEnvironmentPaths(options, packageInspection) {
   const sourceRegistry = absolute(options.sourceRegistry ?? merged.OCTOPUS_SOURCE_REGISTRY ?? path.join(installationRoot, "registry"), "source registry");
   const repoInstallation = installationRoot === repoRoot;
   const runtimeBinary = absolute(options.runtimeBinary ?? merged.OCTOPUS_RUNTIME_BIN
-    ?? path.join(installationRoot, ...(repoInstallation ? ["target", "release"] : ["bin"]), "octopus"), "runtime binary");
-  if (runtimeBinary.split(path.sep).some((part, index, parts) => part === "debug" && parts[index - 1] === "target")) {
+    ?? path.join(installationRoot, ...(repoInstallation ? ["target", "release"] : ["bin"]), executableName("octopus")), "runtime binary");
+  const binaryParts = (windows ? runtimeBinary.toLowerCase() : runtimeBinary).split(path.sep);
+  if (binaryParts.some((part, index, parts) => part === "debug" && parts[index - 1] === "target")) {
     throw new Error("The terminal client requires a release runtime; target/debug is not supported.");
   }
-  const codexHome = absolute(options.codexHome ?? merged.CODEX_HOME ?? path.join(userRoot, ".codex"), "CODEX_HOME");
+  const codexHome = windows ? windowsCodexHome(home)
+    : absolute(options.codexHome ?? merged.CODEX_HOME ?? path.join(userRoot, ".codex"), "CODEX_HOME");
+  if (windows && options.codexHome !== undefined && absolute(options.codexHome, "CODEX_HOME") !== codexHome) {
+    throw new Error("Windows uses a separate Codex sign-in inside the selected Octopus Home.");
+  }
   if (options.codexBinary && options.codexBundle) throw new Error("Choose either codexBinary or codexBundle.");
   const codexBinary = absolute(options.codexBinary ?? merged.OCTOPUS_CODEX_BIN
-    ?? (options.codexBundle ? path.join(bundleRoot(argumentPath(options.codexBundle, options.cwd, userRoot, "Codex bundle")), "bin", "codex")
-      : repoInstallation ? path.join(sourceRegistry, "interface", "world_provider_codex", "packages", "bin", "codex")
-        : path.join(installationRoot, "bin", "codex")), "Codex binary");
+    ?? (options.codexBundle ? path.join(bundleRoot(argumentPath(options.codexBundle, options.cwd, userRoot, "Codex bundle")), "bin", executableName("codex"))
+      : repoInstallation ? path.join(sourceRegistry, "interface", "world_provider_codex", "packages", "bin", executableName("codex"))
+        : path.join(installationRoot, "bin", executableName("codex"))), "Codex binary");
   const packageRoots = {
     sourceRegistryRoot: absolute(options.localPackageRegistry ?? merged.OCTOPUS_LOCAL_PACKAGE_REGISTRY
       ?? (repoInstallation ? sourceRegistry : path.join(installationRoot, "local-packages", "registry")), "local package registry"),
@@ -98,8 +110,9 @@ function resolveEnvironmentPaths(options, packageInspection) {
     stateRoot: path.join(home, "client", "package-state"),
   };
   if (packageInspection) return packageRoots;
-  packageRoots.publication = require("../electron/packageStorage.cjs").createPackageStoragePublisher(packageRoots.sourceRegistryRoot, installationRoot);
+  packageRoots.publication = require("../electron/packageStorage.cjs").createPackageStoragePublisher(packageRoots.sourceRegistryRoot, installationRoot, home);
   const launchEnv = {
+    ...runtimeEnvironment(installationRoot, home),
     OCTOPUS_HOME: home,
     OCTOPUS_SOURCE_REGISTRY: sourceRegistry,
     OCTOPUS_INSTALLATION_ROOT: installationRoot,
@@ -109,18 +122,17 @@ function resolveEnvironmentPaths(options, packageInspection) {
     PATH: buildLaunchPath(runtimeBinary, installationRoot, userRoot, merged.PATH),
   };
   const endpoint = normalizedEndpoint(options.endpoint ?? merged.OCTOPUS_APP_LISTEN ?? "", home, "world_operator_chat");
-  if (!endpoint.startsWith("unix://")) throw new Error("The local terminal client requires a Unix runtime endpoint.");
+  if (!endpoint.startsWith("unix://")) throw new Error("The terminal client requires a local runtime endpoint.");
   requireSocketLength(endpoint.slice(7));
   const result = {
     home, repoRoot, installationRoot, sourceRegistry, runtimeBinary, launchEnv, endpoint, packageRoots,
     codexHome, codexBinary, logPath: path.join(home, "client", "logs", "runtime-terminal.log"),
     launchCwd: repoInstallation ? repoRoot : userRoot,
   };
-  const childEnv = { ...merged, ...launchEnv, CODEX_HOME: codexHome };
-  delete childEnv.OCTOPUS_CLIENT_ADMIN_SECRET;
-  delete childEnv.OCTOPUS_CLIENT_LAB_SECRET;
+  const childEnv = clientProcessEnvironment(result, merged);
+  if (!windows) childEnv.CODEX_HOME = codexHome;
   delete childEnv.OCTOPUS_APP_LISTEN;
-  if (options.endpoint || merged.OCTOPUS_APP_LISTEN) childEnv.OCTOPUS_APP_LISTEN = endpoint;
+  if (options.endpoint || merged.OCTOPUS_APP_LISTEN) childEnv.OCTOPUS_APP_LISTEN = windows ? endpoint.slice(7) : endpoint;
   privateEnvironments.set(result, { childEnv, configuredEndpoint: Boolean(options.endpoint || merged.OCTOPUS_APP_LISTEN) });
   return result;
 }
@@ -254,7 +266,7 @@ async function start(environment, options = {}) {
 }
 
 function runtimeChildEnv(environment) {
-  const baseEnv = privateEnvironments.get(environment)?.childEnv ?? { ...process.env, ...environment.launchEnv };
+  const baseEnv = privateEnvironments.get(environment)?.childEnv ?? clientProcessEnvironment(environment);
   const childEnv = { ...baseEnv };
   const octopusNode = childEnv.OCTOPUS_NODE || process.env.OCTOPUS_NODE;
   if (octopusNode) {
@@ -272,6 +284,11 @@ function runtimeChildEnv(environment) {
 }
 
 async function recoverStoppedTransactions(environment, host, signal) {
+  assertNotAborted(signal);
+  if (windows) {
+    privateDirectorySync(environment.home);
+    await preparePublicationLock(environment.home);
+  }
   const assertStopped = async () => {
     assertNotAborted(signal);
     const current = await host.probe();
@@ -299,6 +316,7 @@ async function runRuntimeCommand(environment, command, options = {}) {
     const child = spawn(environment.runtimeBinary, [command], {
       cwd: environment.launchCwd,
       env: childEnv,
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -401,7 +419,7 @@ async function startForeground(environment, options = {}) {
   await recoverStoppedTransactions(environment, host, options.signal);
   assertNotAborted(options.signal);
   const childEnv = runtimeChildEnv(environment);
-  const signals = options.signals ?? ["SIGTERM", "SIGINT", "SIGHUP"];
+  const signals = options.signals ?? (windows ? ["SIGTERM", "SIGINT", "SIGHUP", "SIGBREAK"] : ["SIGTERM", "SIGINT", "SIGHUP"]);
   const signalTarget = options.signalTarget ?? process;
   const stdio = options.stdio ?? ["ignore", "inherit", "inherit"];
   return new Promise((resolve, reject) => {
@@ -427,7 +445,15 @@ async function startForeground(environment, options = {}) {
       else resolve(result);
     };
     const forward = (sig) => {
+      if (windows && forwardedSignal) return;
       forwardedSignal = sig;
+      if (windows) {
+        stopWindowsForegroundRuntime(environment, child, host).catch((error) => {
+          child.unref();
+          finish(error);
+        });
+        return;
+      }
       try { child.kill(sig); } catch {}
     };
     const onAbort = () => forward("SIGTERM");
@@ -453,6 +479,28 @@ async function startForeground(environment, options = {}) {
   });
 }
 
+async function stopWindowsForegroundRuntime(environment, child, host) {
+  const deadline = Date.now() + 10_000;
+  while (child.exitCode === null && child.signalCode === null) {
+    const current = await host.probe();
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (current.error) throw runtimeError(current.error, environment);
+    if (current.pid != null && current.pid !== child.pid) {
+      throw runtimeError("The Home now belongs to another runtime. It was left running.", environment);
+    }
+    if (current.pid === child.pid && current.phase === "stopping") return;
+    if (current.pid === child.pid && current.phase !== "starting_runtime") {
+      const result = await runRuntimeCommand(environment, "down");
+      if (!result.ok && child.exitCode === null && child.signalCode === null) {
+        throw runtimeError(result.stderr.trim() || "The foreground runtime did not acknowledge shutdown.", environment);
+      }
+      return;
+    }
+    if (Date.now() >= deadline) throw runtimeError("The foreground runtime has no control endpoint yet. Run 'octopus down' when it is ready.", environment);
+    await delay(100);
+  }
+}
+
 async function launchRuntime(environment, options) {
   const host = runtimeHost(environment);
   let observed = await host.probe();
@@ -464,18 +512,22 @@ async function launchRuntime(environment, options) {
     requireDistribution(environment);
     await recoverStoppedTransactions(environment, host, options.signal);
     assertNotAborted(options.signal);
-    await fsp.mkdir(path.dirname(environment.logPath), { recursive: true, mode: 0o700 });
-    const log = await fsp.open(environment.logPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW, 0o600);
+    if (windows) privateDirectorySync(path.dirname(environment.logPath));
+    else await fsp.mkdir(path.dirname(environment.logPath), { recursive: true, mode: 0o700 });
+    const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND;
+    const log = windows ? await openPlainFile(environment.logPath, flags)
+      : await fsp.open(environment.logPath, flags | fs.constants.O_NOFOLLOW, 0o600);
     try {
       const stat = await log.stat();
       if (!stat.isFile() || stat.nlink !== 1) throw new Error("Runtime log must be a regular private file.");
-      await log.chmod(0o600);
+      if (windows) privateEntry(environment.logPath, stat.mode);
+      else await log.chmod(0o600);
       await log.write(`\n${new Date().toISOString()} Starting ${environment.runtimeBinary} up\n`);
       options.onProgress({ phase: "starting_runtime", command: `${environment.runtimeBinary} up`, home: environment.home, logPath: environment.logPath });
       child = spawn(environment.runtimeBinary, ["up"], {
         cwd: environment.launchCwd,
         env: runtimeChildEnv(environment),
-        detached: true, stdio: ["ignore", log.fd, log.fd],
+        detached: true, windowsHide: true, stdio: ["ignore", log.fd, log.fd],
       });
       child.once("error", (error) => { exit = { error }; });
       child.once("exit", (code, signal) => { exit = { code, signal }; });
@@ -538,7 +590,8 @@ function projectionStore(environment) {
     projectEePolicies: async () => {
       const { stdout } = await execute(environment.runtimeBinary, ["project-ee-policies"], {
         cwd: environment.installationRoot,
-        env: privateEnvironments.get(environment)?.childEnv ?? { ...process.env, ...environment.launchEnv },
+        env: runtimeChildEnv(environment),
+        windowsHide: true,
         maxBuffer: 32 * 1024 * 1024, timeout: 120_000,
       });
       return JSON.parse(stdout);
@@ -546,12 +599,21 @@ function projectionStore(environment) {
   });
 }
 
+function validateHome(home) {
+  if (!windows) return;
+  if (!absoluteHostPath(home) || path.parse(home).root === home) throw new Error("Windows Home must be a directory below a local drive root.");
+  const stat = fs.lstatSync(home, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Windows Home must be an ordinary directory.");
+  privateEntry(home, stat.mode);
+}
+
 function readEnvironmentFile(file) {
   let stat;
   try { stat = fs.lstatSync(file); }
   catch (error) { if (error.code === "ENOENT") return {}; throw new Error(`Client environment cannot be inspected: ${error.message}`); }
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > 64 * 1024) throw new Error("Client environment must be a bounded regular .env file.");
-  if (process.platform !== "win32" && (stat.mode & 0o077)) throw new Error("Client environment file permissions are too broad; expected mode 0600.");
+  if (!privateEntry(file, stat.mode)) throw new Error("Client environment file permissions are too broad; expected mode 0600.");
   return parseEnv(fs.readFileSync(file, "utf8"));
 }
 
@@ -583,36 +645,28 @@ function requireDistribution(environment) {
 function environmentValue(environment, key) {
   if (typeof key !== "string" || !key) return null;
   const env = privateEnvironments.get(environment)?.childEnv ?? process.env;
-  const value = env?.[key];
+  const value = env?.[windows ? key.toUpperCase() : key];
   return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
 function requireExecutable(file, label, environment = null) {
   try {
     const stat = fs.statSync(file);
-    if (!stat.isFile()) throw new Error("not a file");
-    fs.accessSync(file, fs.constants.X_OK);
+    if (!isExecutable(stat)) throw new Error("not an executable");
+    if (!windows) fs.accessSync(file, fs.constants.X_OK);
   } catch {
     throw new Error(`The ${label} binary is unavailable at '${file}'. ${distributionHint(environment)}`);
   }
 }
 
-function bundleRoot(root) { return root.endsWith(".app") ? path.join(root, "Contents", "Resources", "app") : root; }
-function absolute(value, label) {
-  if (typeof value !== "string" || !value.trim() || value.includes("\0") || !path.isAbsolute(value)) throw new Error(`${label} must be an absolute path.`);
-  return path.resolve(value);
-}
-function argumentPath(value, cwd = process.cwd(), userRoot = os.homedir(), label) {
-  if (typeof value !== "string" || !value.trim() || value.includes("\0")) throw new Error(`${label} requires a path.`);
-  return path.resolve(cwd, value === "~" ? userRoot : value.startsWith("~/") ? path.join(userRoot, value.slice(2)) : value);
-}
 function requireSocketLength(file) {
+  if (windows) { localEndpoint(file); return; }
   const limit = process.platform === "darwin" ? 103 : 107;
   if (Buffer.byteLength(file) > limit) throw new Error(`Octopus Home is too long for a Unix socket (${limit} bytes maximum). Choose a shorter --home.`);
 }
 function socketAccepts(file, timeoutMs) {
   return new Promise((resolve) => {
-    const socket = net.createConnection(file);
+    const socket = net.createConnection(localEndpoint(file));
     const timer = setTimeout(() => finish(false), positiveTimeout(timeoutMs));
     let settled = false;
     function finish(value) { if (settled) return; settled = true; clearTimeout(timer); socket.destroy(); resolve(value); }

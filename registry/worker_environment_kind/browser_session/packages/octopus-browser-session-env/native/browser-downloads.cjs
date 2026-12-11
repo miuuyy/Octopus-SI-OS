@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('node:fs/promises');
-const { constants } = require('node:fs');
+const { createBrowserStorage } = require('./browser-storage.cjs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const CHUNK_BYTES = 8 * 1024 * 1024;
@@ -30,7 +30,7 @@ function overrides(response) {
 }
 function origin(body) { return { source_movement_seq: body.source_movement_seq, artifact_content_hash: body.artifact_content_hash, invocation_nonce: body.invocation_nonce, tool: body.tool.id, tool_descriptor_hash: body.formation.tool_descriptor_hashes[body.tool.id], formation_pin: body.formation.formation_pin }; }
 
-function createBrowserDownloads({ hostRoot, hostGeneration, requireTarget, emit, humanDownloads, isModelActive }) {
+function createBrowserDownloads({ hostRoot, storage = createBrowserStorage(), hostGeneration, requireTarget, emit, humanDownloads, isModelActive }) {
   check(typeof isModelActive === 'function', 'Downloads require the exact native page control state');
   const records = new Map();
   const manual = new Map();
@@ -92,10 +92,10 @@ function createBrowserDownloads({ hostRoot, hostGeneration, requireTarget, emit,
     return true;
   }
   async function file(record) {
-    const handle = await fs.open(record.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const handle = await storage.open(record.path);
     try {
       const stat = await handle.stat();
-      check(stat.isFile() && stat.nlink === 1 && stat.uid === process.getuid() && stat.size <= record.maxBytes, 'Native download file does not satisfy its admitted bound');
+      check(stat.isFile() && stat.nlink === 1 && storage.access(record.path, stat) && stat.size <= record.maxBytes, 'Native download file does not satisfy its admitted bound');
       return { handle, stat };
     } catch (error) { await handle.close(); throw error; }
   }
@@ -170,12 +170,13 @@ function createBrowserDownloads({ hostRoot, hostGeneration, requireTarget, emit,
       check(!previous || ['imported', 'cancelled', 'interrupted', 'failed', 'expired'].includes(previous.status), 'This target already owns an uncollected or pending download');
       if (previous?.path) await fs.unlink(previous.path).catch(error => { if (error.code !== 'ENOENT') throw error; });
       const root = path.join(hostRoot, 'downloads', hostGeneration(), target.room.handle);
-      await fs.mkdir(root, { recursive: true, mode: 0o700 });
       for (const name of [path.join(hostRoot, 'downloads'), path.dirname(root), root]) {
-        const stat = await fs.lstat(name); check(stat.isDirectory() && !stat.isSymbolicLink() && stat.uid === process.getuid() && (stat.mode & 0o777) === 0o700, 'Download storage is not private to the native browser owner');
+        await storage.mkdir(name);
+        const stat = await fs.lstat(name);
+        check(stat.isDirectory() && !stat.isSymbolicLink() && storage.access(name, stat, 0o700) && await fs.realpath(name) === name, 'Download storage is not private to the native browser owner');
       }
       const id = crypto.randomBytes(16).toString('hex'), filename = path.join(root, id);
-      const handle = await fs.open(filename, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); await handle.close();
+      const handle = await storage.create(filename); await handle.close();
       const record = { id, target, path: filename, maxBytes: params.max_bytes, status: 'armed', arm: origin(body), waiters: new Set() };
       record.timer = setTimeout(() => stop(record, 'expired', 'No matching download response arrived before the declared timeout'), params.timeout_ms);
       records.set(target.id, record); publish(record); return view(record);
@@ -226,21 +227,30 @@ function createBrowserDownloads({ hostRoot, hostGeneration, requireTarget, emit,
     check(record && room.active, 'Download is not retained in this exact room');
     return retained(record.target);
   }
-  function discard(record, reason) {
-    stop(record, 'cancelled', reason); clearTimeout(record.timer); clearTimeout(record.allowTimer); records.delete(record.target.id);
-    const unlink = () => { void fs.unlink(record.path).catch(() => {}); };
-    if (record.item && !record.nativeDone) { record.item.once('done', unlink); record.item.once('destroyed', unlink); }
-    else unlink();
+  async function discard(record, reason) {
+    stop(record, 'cancelled', reason); clearTimeout(record.timer); clearTimeout(record.allowTimer);
+    const unlink = async () => {
+      try { await fs.unlink(record.path); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    };
+    if (record.item && !record.nativeDone) {
+      const closed = () => {
+        record.item.removeListener('done', closed); record.item.removeListener('destroyed', closed);
+        unlink().catch(error => emit({ type: 'download-error', targetId: record.target.id, error: error.message }));
+      };
+      record.item.once('done', closed); record.item.once('destroyed', closed);
+    } else await unlink();
+    if (records.get(record.target.id) === record) records.delete(record.target.id);
   }
   function release(target, reason) {
     const record = records.get(target.id); if (!record) return;
     if (record.item && target.room.active) return;
-    discard(record, reason);
+    discard(record, reason).catch(error => emit({ type: 'download-error', targetId: target.id, error: error.message }));
   }
-  function releaseRoom(room, reason) {
+  async function releaseRoom(room, reason) {
     for (const item of manual.get(room) ?? []) item.cancel();
     manual.delete(room);
-    for (const record of records.values()) if (record.target.room === room) discard(record, reason);
+    for (const record of records.values()) if (record.target.room === room) await discard(record, reason);
   }
   return { ready, observe, event, willDownload, command, targetFor, release, releaseRoom, list: target => { const value = records.get(target.id); return value ? [view(value)] : []; }, owns: method => Object.values(METHODS).some(methods => methods.includes(method)) };
 }

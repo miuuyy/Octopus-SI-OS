@@ -30,7 +30,11 @@ const PROVIDER_ACCOUNT_ROOT_SLOT: &str = "provider_account_root";
 const REGISTRY_INTERFACE_ROOT_SLOT: &str = "registry_interface_root";
 const OPENCODEX_OWNER_INTERFACE: &str = "world_provider_codex";
 const BRIDGE_RELATIVE_ROOT: &str = "packages/octopus-provider-codex/opencodex-bridge";
-const BRIDGE_EXECUTABLE: &str = "bin/octopus-opencodex-bridge";
+const BRIDGE_EXECUTABLE: &str = if cfg!(windows) {
+    "bin/octopus-opencodex-bridge.exe"
+} else {
+    "bin/octopus-opencodex-bridge"
+};
 const BRIDGE_BUILD_RECEIPT: &str = "build-receipt.json";
 const BRIDGE_READY_TIMEOUT: Duration = Duration::from_secs(20);
 const BRIDGE_READY_MAX_BYTES: usize = 64 * 1024;
@@ -765,6 +769,10 @@ fn resolve_account(
                 .to_string(),
         );
     }
+    #[cfg(windows)]
+    let directory = octopus_util_abspath::AbsolutePathBuf::from_absolute_path_checked(directory)
+        .map_err(|e| format!("Windows account directory is not absolute: {e}"))?
+        .into_path_buf();
     Ok(Some(BridgeAccount {
         provider: provider.clone(),
         directory,
@@ -1249,6 +1257,15 @@ async fn spawn_bridge(
         }
     }
     command.env("TMPDIR", cwd);
+    #[cfg(windows)]
+    {
+        crate::spawn::windows_child(&mut command, cwd);
+        if environment.iter().any(|name| name == "HOME")
+            && let Some(home) = std::env::var_os("HOME")
+        {
+            command.env("USERPROFILE", home);
+        }
+    }
     let mut child = command.spawn().map_err(|error| {
         format!(
             "OpenCodex bridge executable '{}' could not be spawned: {error}",

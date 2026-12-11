@@ -19,7 +19,8 @@ async function until(condition, message) {
 }
 const PASSWORD = "fixture-administrator";
 const WINDOW_SETTERS = ["setBackgroundColor", "setVibrancy", "setWindowButtonVisibility", "setWindowButtonPosition", "setAlwaysOnTop",
-  "setIgnoreMouseEvents", "setVisibleOnAllWorkspaces", "setContentSize", "showInactive", "hide", "maximize", "minimize", "center"];
+  "setIgnoreMouseEvents", "setVisibleOnAllWorkspaces", "setContentSize", "showInactive", "hide", "maximize", "minimize", "center",
+  "setBackgroundMaterial", "setTitleBarOverlay", "setOverlayIcon", "setThumbnailToolTip", "setProgressBar"];
 
 function fakeElectron(world) {
   const windows = [];
@@ -29,6 +30,7 @@ function fakeElectron(world) {
     constructor() { super(); this.id = ++nextWebContentsId; this.sent = []; this.destroyed = false; this.mainFrame = { url: "file:///index.html" }; }
     send(channel, ...args) { this.sent.push([channel, ...args]); }
     isDestroyed() { return this.destroyed; }
+    isFocused() { return focused?.webContents === this; }
     setZoomFactor(value) { this.zoom = value; }
     getZoomFactor() { return this.zoom ?? 1; }
     setWindowOpenHandler(handler) { this.windowOpenHandler = handler; }
@@ -60,6 +62,9 @@ function fakeElectron(world) {
     isVisible() { return this.visible; }
     isMinimized() { return this.minimized; }
     isMaximized() { return false; }
+    isSnapped() { return false; }
+    getMinimumSize() { return [this.options.minWidth, this.options.minHeight]; }
+    setBounds(bounds) { this.bounds = { ...bounds }; }
     isFullScreen() { return this.fullScreen; }
     setFullScreen(value) { this.fullScreen = Boolean(value); this.calls.push(["setFullScreen", value]); }
     isDestroyed() { return this.destroyed; }
@@ -104,6 +109,7 @@ function fakeElectron(world) {
     setPath: (name, value) => { paths[name] = value; },
     setAppLogsPath: (value) => { paths.logs = value; },
     setName: () => {},
+    setAppUserModelId: (id) => { world.appId = id; },
     setAboutPanelOptions: () => {},
     requestSingleInstanceLock: () => true,
     whenReady: () => world.ready,
@@ -133,6 +139,18 @@ function fakeElectron(world) {
     module: {
       app,
       BrowserWindow,
+      Tray: class extends EventEmitter {
+        constructor() { super(); world.tray = this; }
+        setToolTip(value) { this.tooltip = value; }
+        popUpContextMenu(menu) { this.menu = menu; }
+        destroy() { this.destroyed = true; }
+      },
+      nativeImage: { createFromBitmap: (pixels, options) => ({ pixels, options }) },
+      Notification: class extends EventEmitter {
+        static isSupported() { return true; }
+        show() { world.toast = this; }
+        close() { this.emit("close"); }
+      },
       clipboard: { writeText: (text) => { world.clipboard = text; } },
       dialog: { showOpenDialog: async () => world.openResult ?? ({ canceled: true, filePaths: [] }), showSaveDialog: async () => world.saveResult ?? ({ canceled: true }), showMessageBox: async () => ({ response: 0 }) },
       globalShortcut: {
@@ -144,22 +162,28 @@ function fakeElectron(world) {
         on: (channel, handler) => { listeners.set(channel, handler); },
       },
       Menu: {
-        buildFromTemplate: (template) => ({ template, popup: () => {} }),
+        buildFromTemplate: (template) => ({ template, popup: (options) => {
+          world.popup = { template, options };
+          options.callback?.();
+        } }),
         setApplicationMenu: (menu) => { world.menu = menu; },
       },
-      nativeTheme: { themeSource: "system", shouldUseDarkColors: true },
+      nativeTheme: Object.assign(new EventEmitter(), { themeSource: "system", shouldUseDarkColors: true }),
       net: { fetch: async () => { throw new Error("offline fixture"); } },
       powerSaveBlocker: { start: () => 1, stop: () => {}, isStarted: () => false },
       safeStorage,
-      screen: {
+      screen: Object.assign(new EventEmitter(), {
+        getPrimaryDisplay() { return this.getAllDisplays()[0]; },
         getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1440, height: 900 }, scaleFactor: world.scaleFactor }],
         getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 }, scaleFactor: world.scaleFactor }),
         getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 }, scaleFactor: world.scaleFactor }),
         getCursorScreenPoint: () => world.cursorPoint ?? ({ x: 0, y: 0 }),
-      },
+      }),
       session: { defaultSession: { setPermissionRequestHandler: () => {}, setPermissionCheckHandler: () => {} } },
       shell: { openExternal: async (url) => { world.events.push(["external", url]); }, openPath: async () => "", showItemInFolder: () => {} },
       systemPreferences: world.touchId === false ? {} : {
+        getMediaAccessStatus: device => world.mediaAccess?.[device] ?? "granted",
+        getColor: (key) => ({ window: "#000000", "window-text": "#ffff00", highlight: "#003399", "highlight-text": "#ffffff" })[key],
         promptTouchID: async (reason) => {
           world.events.push(["touch-id", reason]);
           if (world.touchIdRefused) throw new Error("Touch ID was cancelled.");
@@ -316,6 +340,19 @@ async function launchMain(options = {}) {
   for (const [relative, value] of Object.entries(options.files ?? {})) writeFixture(path.join(home, "client", relative), value);
   const electron = fakeElectron(world);
   const replaced = overrides(world);
+  if (options.platform === "win32") {
+    replaced["node:os"] = () => ({ ...os, release: () => "10.0.26100" });
+    replaced["./hostPlatform.cjs"] = (real) => ({ ...real, windowsCodexHome: () => codexHome });
+    replaced["./windowsStorage.cjs"] = () => ({
+      privateDirectorySync: directory => fs.mkdirSync(directory, { recursive: true, mode: 0o700 }),
+      preparePublicationLock(directory) {
+        assert.equal(directory, home);
+        const lock = path.join(directory, "publication.lock");
+        fs.writeFileSync(lock, "", { mode: 0o600 });
+        return lock;
+      },
+    });
+  }
   if (options.defaultHome) replaced["node:os"] = () => ({ ...os, homedir: () => root });
   const env = {
     PATH: process.env.PATH,
@@ -1091,3 +1128,106 @@ export const outcome: Exact<ClientWindowOpenOutcome, { opened: true; windowId: s
   assert.deepEqual(diagnostics, []);
 });
 
+
+test("Windows shell keeps caption controls, taskbar and menus with their client window", async () => {
+  const main = await launchMain({ platform: "win32", files: {
+    "window-state.json": { bounds: { x: -1850, y: -920, width: 1540, height: 1120 } },
+  } });
+  const [primary] = main.windows();
+  const { webContents: content } = primary;
+  content.mainFrame.url = require("node:url").pathToFileURL(primary.loads[0][1]).href;
+  primary.show();
+  primary.focus();
+  assert.equal(main.world.appId, "com.octopus.os");
+  assert.equal(main.world.menu, null);
+  assert.deepEqual(primary.getBounds(), { x: 0, y: 0, width: 1440, height: 900 });
+  assert.equal(primary.options.backgroundMaterial, "mica");
+  assert.equal(primary.options.titleBarOverlay.height, 48);
+  const state = () => main.invoke("octopus:window-state", primary);
+  assert.equal((await state()).windowsTitlebarOverlay, true);
+  assert.equal((await state()).customWindowControls, false);
+  assert.equal((await state()).nativeControlInset, 0);
+  const input = (code, extra) => content.emit("before-input-event", { preventDefault() {} }, { type: "keyDown", code, ...extra });
+  input("Equal", { control: true });
+  input("Equal", { control: true, type: "keyUp" });
+  const overlay = () => primary.calls.filter(([method]) => method === "setTitleBarOverlay").at(-1)[1];
+  assert.equal(overlay().height, 53);
+  const theme = main.electron.module.nativeTheme;
+  theme.inForcedColorsMode = true;
+  theme.emit("updated");
+  assert.equal(overlay().symbolColor, "#ffff00");
+  assert.equal((await state()).opaqueSurface, true);
+  theme.inForcedColorsMode = false;
+  theme.prefersReducedTransparency = true;
+  theme.emit("updated");
+  assert.equal((await state()).opaqueSurface, true);
+  theme.prefersReducedTransparency = false;
+  theme.emit("updated");
+  assert.equal((await state()).opaqueSurface, false);
+  input("AltRight", { control: true, alt: true });
+  input("AltRight", { type: "keyUp" });
+  input("AltLeft", { alt: true });
+  input("ArrowLeft", { alt: true });
+  input("AltLeft", { type: "keyUp" });
+  assert.equal(main.world.popup, undefined);
+  input("F10");
+  const menuTask = () => main.world.popup.template[0].submenu.find(({ label }) => label === "New Task");
+  assert.equal(menuTask().enabled, false);
+  const token = await main.unlock(primary);
+  main.world.mediaAccess = { camera: "denied", microphone: "restricted" };
+  assert.deepEqual(await main.invoke("octopus:camera-access-status", primary, token), { granted: false, status: "denied" });
+  assert.deepEqual(await main.invoke("octopus:request-microphone-access", primary, token), { granted: false, status: "restricted" });
+  main.world.mediaAccess.microphone = "granted";
+  assert.deepEqual(await main.invoke("octopus:microphone-access-status", primary, token), { granted: true, status: "granted" });
+  await assert.rejects(main.invoke("octopus:windows-privacy-settings", primary, token, "other"), /Unknown/);
+  await main.invoke("octopus:windows-privacy-settings", primary, token, "microphone");
+  assert.deepEqual(main.eventsOf("external").at(-1), ["external", "ms-settings:privacy-microphone"]);
+  await main.invoke("octopus:native-command-shortcuts", primary, token, { new_chat: ["Mod+KeyN"] });
+  await main.invoke("octopus:windows-menu", primary, { x: 8, y: 40 });
+  assert.equal(main.world.popup.options.y, 44);
+  assert.equal(menuTask().accelerator, "CommandOrControl+N");
+  menuTask().click();
+  assert.deepEqual(content.sentOn("octopus:native-client-command"), [["new_chat"]]);
+  main.sendSync("octopus:history-navigation-state", primary, { canNavigateBack: true });
+  primary.emit("app-command", { preventDefault() {} }, "browser-backward");
+  assert.equal(content.sentOn("octopus:navigate-back").length, 1);
+  await main.invoke("octopus:windows-unread-count", primary, token, 3);
+  assert.match(main.world.tray.tooltip, /3 unread/);
+  const notify = () => main.invoke("octopus:windows-notification", primary, token, { title: "Ready", body: "", silent: true });
+  primary.minimized = true;
+  const firstClick = notify();
+  await settle();
+  main.world.toast.emit("click");
+  assert.equal(await firstClick, true);
+  assert.equal(primary.minimized, false);
+  const pendingClick = notify();
+  await settle();
+  main.emitApp("second-instance", {}, ["Octopus.exe", "--octopus-new-window"]);
+  await until(() => main.windows().length === 2, "Jump List opened a peer");
+  const peer = main.windows()[1];
+  peer.webContents.mainFrame.url = content.mainFrame.url;
+  assert.equal(main.sendSync("octopus:access-inherit", peer, claimOf(peer)), token);
+  await assert.rejects(main.invoke("octopus:windows-unread-count", peer, token, 42), /unlocked primary/);
+  await main.invoke("octopus:access-lock", primary, token);
+  main.world.toast.emit("click");
+  assert.equal(await pendingClick, false);
+  assert.equal(main.world.tray.tooltip, "Octopus");
+  assert.equal(primary.calls.filter(([method]) => method === "setOverlayIcon").at(-1)[1], null);
+  menuTask().click();
+  assert.deepEqual(content.sentOn("octopus:native-client-command"), [["new_chat"]]);
+  main.emitApp("will-quit");
+  assert.equal(main.world.tray.destroyed, true);
+});
+
+test("Windows keeps a restored caption on the same display when its scale and position change", () => {
+  const { placeOnDisplay, windowFrame } = require("../electron/windowsShell.cjs");
+  const original = { displayId: 2, workArea: { x: 1440, y: 0, width: 2400, height: 1200 },
+    bounds: { x: 2640, y: 300, width: 1200, height: 900 } };
+  const primary = { id: 1, workArea: { x: 0, y: 0, width: 1366, height: 720 } };
+  const left = { id: 2, workArea: { x: -1600, y: -80, width: 1600, height: 960 } };
+  const restored = placeOnDisplay(original, [primary, left], primary, { width: 480, height: 600 });
+  assert.deepEqual(restored.bounds, { x: -1200, y: -20, width: 1200, height: 900 });
+  const ten = windowFrame({ release: "10.0.19045", nativeTheme: {}, translucent: true, zoom: 1, overlay: true });
+  assert.equal(ten.backgroundMaterial, undefined);
+  assert.notEqual(ten.backgroundColor, "#00000000");
+});

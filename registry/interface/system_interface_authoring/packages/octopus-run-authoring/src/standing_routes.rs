@@ -457,8 +457,7 @@ fn append_journal(ctx: &InterfaceLiftContext, record: &RunRecord, line: &Journal
         .and_then(|_| file.sync_all())
         .map_err(|error| error.to_string())?;
     std::fs::rename(&staged, &path).map_err(|error| error.to_string())?;
-    std::fs::File::open(parent)
-        .and_then(|directory| directory.sync_all())
+    octopus_file_storage::sync_directory_all(parent)
         .map_err(|error| error.to_string())
 }
 

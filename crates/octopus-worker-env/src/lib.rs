@@ -111,20 +111,63 @@ impl WekDescriptorHash {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize)]
+#[cfg_attr(not(windows), derive(Deserialize))]
 pub struct AbsPath(String);
+
+#[cfg(windows)]
+impl<'de> Deserialize<'de> for AbsPath {
+    fn deserialize<D: serde::Deserializer<'de>>(data: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(data)?;
+        Self::new(Path::new(&value)).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(windows)]
+fn windows_segment(value: &str) -> bool {
+    if value.ends_with([' ', '.'])
+        || value.contains([':', '<', '>', '"', '|', '?', '*', '/'])
+        || value.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let stem = value.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    !matches!(stem.as_str(), "AUX" | "CON" | "PRN" | "NUL" | "CONIN$" | "CONOUT$")
+        && !["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(suffix, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+            })
+        })
+}
 
 impl AbsPath {
     pub fn new(p: &Path) -> Result<Self, WorkerEnvError> {
+        #[cfg(windows)]
+        if p.as_os_str() == "/" {
+            return Ok(Self("/".to_string()));
+        }
         if !p.is_absolute() {
             return Err(WorkerEnvError::NonAbsolutePath(p.display().to_string()));
         }
+        #[cfg(windows)]
+        let volume = match p.components().next() {
+            Some(Component::Prefix(prefix)) => match prefix.kind() {
+                std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => {
+                    format!("{}:", char::from(letter.to_ascii_uppercase()))
+                }
+                _ => return Err(WorkerEnvError::NonAbsolutePath(p.display().to_string())),
+            },
+            _ => return Err(WorkerEnvError::NonAbsolutePath(p.display().to_string())),
+        };
+        #[cfg(not(windows))]
+        let volume = "";
         let mut stack: Vec<String> = Vec::new();
         for comp in p.components() {
             match comp {
                 Component::RootDir => {}
                 Component::CurDir => {}
                 Component::Prefix(_) => {
+                    #[cfg(not(windows))]
                     return Err(WorkerEnvError::NonAbsolutePath(p.display().to_string()));
                 }
                 Component::ParentDir => {
@@ -139,11 +182,15 @@ impl AbsPath {
                     let s = seg
                         .to_str()
                         .ok_or_else(|| WorkerEnvError::NonAbsolutePath(p.display().to_string()))?;
+                    #[cfg(windows)]
+                    if !windows_segment(s) {
+                        return Err(WorkerEnvError::NonAbsolutePath(p.display().to_string()));
+                    }
                     stack.push(s.to_string());
                 }
             }
         }
-        Ok(Self(format!("/{}", stack.join("/"))))
+        Ok(Self(format!("{volume}/{}", stack.join("/"))))
     }
     pub fn as_path(&self) -> &Path {
         Path::new(&self.0)
@@ -152,12 +199,7 @@ impl AbsPath {
         &self.0
     }
     pub fn is_within(&self, root: &AbsPath) -> bool {
-        let child_segs: Vec<&str> = self.0.split('/').filter(|s| !s.is_empty()).collect();
-        let root_segs: Vec<&str> = root.0.split('/').filter(|s| !s.is_empty()).collect();
-        if root_segs.len() > child_segs.len() {
-            return false;
-        }
-        root_segs.iter().zip(child_segs.iter()).all(|(r, c)| r == c)
+        root.0 == "/" || self.as_path().starts_with(root.as_path())
     }
 }
 

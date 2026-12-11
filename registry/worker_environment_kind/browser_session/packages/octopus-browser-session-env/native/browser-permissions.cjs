@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('node:fs/promises');
-const { constants } = require('node:fs');
+const { createBrowserStorage } = require('./browser-storage.cjs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const canonical = value => Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object'
@@ -42,16 +42,16 @@ function response(request, value) {
   assert(offer(request).offered_choices.some(choice => choice.decision === value.decision && choice.persistence === value.selected_persistence), 'Browser permission response selected an unoffered choice');
 }
 
-function createBrowserPermissions({ hostRoot, maxBytes, maxRecords }) {
+function createBrowserPermissions({ hostRoot, storage = createBrowserStorage(), maxBytes, maxRecords }) {
   const directory = path.join(hostRoot, 'user-permissions'), file = path.join(directory, 'preferences.json');
   let writing = Promise.resolve();
   assert(Number.isSafeInteger(maxBytes) && maxBytes > 0 && Number.isSafeInteger(maxRecords) && maxRecords > 0, 'Browser preference bounds are absent');
   async function root() {
     const owner = await fs.lstat(hostRoot);
-    assert(owner.isDirectory() && !owner.isSymbolicLink() && owner.uid === process.getuid() && (owner.mode & 0o777) === 0o700 && await fs.realpath(hostRoot) === hostRoot, 'Browser host root changed');
-    await fs.mkdir(directory, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
+    assert(owner.isDirectory() && !owner.isSymbolicLink() && storage.access(hostRoot, owner, 0o700) && await fs.realpath(hostRoot) === hostRoot, 'Browser host root changed');
+    await storage.mkdir(directory);
     const stat = await fs.lstat(directory);
-    assert(stat.isDirectory() && !stat.isSymbolicLink() && stat.uid === process.getuid() && (stat.mode & 0o777) === 0o700 && await fs.realpath(directory) === directory, 'Browser preference owner directory changed');
+    assert(stat.isDirectory() && !stat.isSymbolicLink() && storage.access(directory, stat, 0o700) && await fs.realpath(directory) === directory, 'Browser preference owner directory changed');
   }
   function validate(record) {
     exact(record, ['id', 'subject', 'session', 'response', 'source_artifact', 'source_movement_seq']);
@@ -69,10 +69,10 @@ function createBrowserPermissions({ hostRoot, maxBytes, maxRecords }) {
   async function read() {
     await root();
     let handle;
-    try { handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW); }
+    try { handle = await storage.open(file); }
     catch (error) { if (error.code === 'ENOENT') return []; throw error; }
     try {
-      const stat = await handle.stat(); assert(stat.isFile() && stat.uid === process.getuid() && stat.nlink === 1 && (stat.mode & 0o777) === 0o600 && stat.size <= maxBytes, 'Browser preference file ownership or bound changed');
+      const stat = await handle.stat(); assert(stat.isFile() && stat.nlink === 1 && storage.access(file, stat, 0o600) && stat.size <= maxBytes, 'Browser preference file ownership or bound changed');
       const bytes = await handle.readFile(); assert(bytes.length <= maxBytes, 'Browser preference file exceeds bound');
       const value = JSON.parse(bytes); exact(value, ['schema_version', 'records']);
       assert(value.schema_version === 1 && Array.isArray(value.records) && value.records.length <= maxRecords, 'Browser preference format is invalid');
@@ -83,11 +83,12 @@ function createBrowserPermissions({ hostRoot, maxBytes, maxRecords }) {
   async function write(records, revalidate) {
     const bytes = Buffer.from(JSON.stringify({ schema_version: 1, records })); assert(bytes.length <= maxBytes && records.length <= maxRecords, 'Browser preference storage is full');
     const temporary = path.join(directory, `${crypto.randomUUID()}.tmp`);
-    const handle = await fs.open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    const handle = await storage.create(temporary);
     try {
       try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
       if (revalidate) await revalidate();
-      await fs.rename(temporary, file); const owner = await fs.open(directory, constants.O_RDONLY); try { await owner.sync(); } finally { await owner.close(); }
+      await storage.replace(temporary, file);
+      await storage.syncDirectory(directory);
     }
     finally { await fs.unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
   }

@@ -47,6 +47,9 @@ fn run() -> Result<(), String> {
             request.blobs_root.display()
         )
     })?;
+    #[cfg(windows)]
+    octopus_file_storage::windows::open_directory(&request.blobs_root)
+        .map_err(|error| format!("blob root is not a local directory: {error}"))?;
     let blobs_root = std::fs::canonicalize(&request.blobs_root).map_err(|error| {
         format!(
             "blob root '{}' could not be canonicalized: {error}",
@@ -83,11 +86,11 @@ fn write_content_addressed(root: &Path, hash: &str, bytes: &[u8]) -> Result<(), 
         return verify_blob(&path, bytes);
     }
     let temporary = root.join(format!(".{hash}.{}.tmp", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(|error| {
+    #[cfg(unix)]
+    let opened = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary);
+    #[cfg(windows)]
+    let opened = octopus_file_storage::windows::create_new(&temporary);
+    let mut file = opened.map_err(|error| {
             format!(
                 "blob staging '{}' create failed: {error}",
                 temporary.display()
@@ -106,7 +109,11 @@ fn write_content_addressed(root: &Path, hash: &str, bytes: &[u8]) -> Result<(), 
                 temporary.display()
             )
         })?;
-        match std::fs::hard_link(&temporary, &path) {
+        #[cfg(unix)]
+        let installed = std::fs::hard_link(&temporary, &path);
+        #[cfg(windows)]
+        let installed = octopus_file_storage::windows::hard_link(&temporary, &path);
+        match installed {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 verify_blob(&path, bytes)
@@ -126,7 +133,7 @@ fn write_content_addressed(root: &Path, hash: &str, bytes: &[u8]) -> Result<(), 
 }
 
 fn verify_blob(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let existing = std::fs::read(path)
+    let existing = octopus_interfaces::read_artifact_carrier_file_bounded(path, bytes.len() as u64)
         .map_err(|error| format!("blob '{}' read failed: {error}", path.display()))?;
     if existing != bytes {
         return Err(format!(

@@ -1,0 +1,243 @@
+:root[data-octopus-os="win32"] {
+  --vscode-font-weight: 400;
+  --windows-caption-left: 0px;
+  --windows-caption-right: 0px;
+  --windows-caption-height: 48px;
+  --windows-focus: var(--color-ring);
+}
+
+:root[data-octopus-os="win32"][data-octopus-window-chrome="overlay"]:not([data-window-fullscreen]) {
+  --windows-caption-left: env(titlebar-area-x, 0px);
+  --windows-caption-right: max(0px, calc(100vw - env(titlebar-area-width, 100vw) - var(--windows-caption-left)));
+  --windows-caption-height: max(48px, env(titlebar-area-height, 0px));
+}
+
+:root[data-octopus-os="win32"] .app-titlebar {
+  left: var(--windows-caption-left);
+  right: var(--windows-caption-right);
+  width: auto;
+  height: var(--app-shell-titlebar-height);
+  --windows-actions-right: calc(var(--app-titlebar-tray-width) + 6px);
+}
+
+:root[data-octopus-os="win32"] .app-shell:not(.is-fullscreen) .app-shell-page {
+  margin-top: var(--app-shell-titlebar-height);
+  height: calc(100% - var(--app-shell-titlebar-height));
+}
+
+:root[data-octopus-os="win32"] .app-shell {
+  --app-shell-titlebar-height: var(--windows-caption-height);
+}
+
+:root[data-octopus-os="win32"] .app-shell:has(> .app-titlebar[data-stacked-tools]) {
+  --windows-tool-row: 38px;
+  --app-shell-titlebar-height: calc(var(--windows-caption-height) + var(--windows-tool-row));
+}
+
+:root[data-octopus-os="win32"] .app-titlebar[data-stacked-tools] {
+  align-items: flex-start;
+  --windows-actions-right: calc(6px - var(--windows-caption-right));
+}
+
+:root[data-octopus-os="win32"] .app-titlebar[data-stacked-tools] :is(.app-titlebar-system-tray, .app-titlebar-controls) {
+  height: var(--windows-caption-height);
+}
+
+:root[data-octopus-os="win32"] .app-titlebar[data-stacked-tools] .app-titlebar-dock-slot {
+  position: absolute;
+  left: calc(6px - var(--windows-caption-left));
+  top: var(--windows-caption-height);
+  height: var(--windows-tool-row);
+  margin-left: 0;
+  max-width: max(0px, calc(100vw - var(--windows-action-width) - 20px));
+}
+
+:root[data-octopus-os="win32"] .app-titlebar[data-stacked-tools] .app-titlebar-pane-actions {
+  top: var(--windows-caption-height);
+  height: var(--windows-tool-row);
+}
+
+:root[data-octopus-os="win32"] .app-titlebar[data-stacked-tools] :is(.app-titlebar-surface-context-slot, .app-titlebar-surface-title-inline) {
+  display: none;
+}
+
+:root[data-octopus-os="win32"] .app-titlebar-controls {
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+:root[data-octopus-os="win32"] .windows-menu-button {
+  width: 32px;
+  height: 32px;
+}
+
+:root[data-octopus-os="win32"] .windows-menu-error {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 40px));
+  padding: 10px 12px;
+  background: var(--oc-color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  color: var(--oc-color-danger);
+}
+
+:root[data-octopus-os="win32"] .app-titlebar-dock-slot {
+  min-width: 0;
+  flex-shrink: 1;
+  max-width: max(0px, calc(100% - var(--app-titlebar-controls-right) - var(--app-shell-titlebar-right) - 38px));
+}
+
+:root[data-octopus-os="win32"] .navigation-rail {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+:root[data-octopus-os="win32"] .navigation-menu-item {
+  flex-shrink: 0;
+  min-height: 30px;
+}
+
+:root[data-octopus-os="win32"] .app-titlebar-surface-title-inline {
+  flex: 0 1 auto;
+  max-width: 20%;
+  margin-right: var(--app-shell-titlebar-right);
+}
+
+:root[data-octopus-os="win32"] .app-titlebar-surface-context-slot:has(+ .app-titlebar-surface-title-inline) {
+  margin-right: 0;
+}
+
+:root[data-octopus-os="win32"][data-window-inactive] .app-titlebar {
+  color: var(--color-token-text-secondary);
+}
+
+:root[data-octopus-os="win32"][data-window-inactive] .app-titlebar :is(.navigation-menu-item, .app-titlebar-action):not(:hover):not([aria-current="page"]) {
+  color: var(--color-text-tertiary);
+}
+
+:root[data-octopus-os="win32"] .welcome-top {
+  min-height: var(--windows-caption-height);
+  padding: 9px calc(12px + var(--windows-caption-right)) 9px calc(14px + var(--windows-caption-left));
+}
+
+:root[data-octopus-os="win32"] .welcome-top::before {
+  inset-inline: var(--windows-caption-left) var(--windows-caption-right);
+}
+
+:root[data-octopus-os="win32"] .welcome-top .welcome-brand {
+  -webkit-app-region: drag;
+}
+
+:root[data-octopus-os="win32"] :is(.worker-environment-window-titlebar, .task-monitor-titlebar, .quick-task-titlebar) {
+  -webkit-app-region: no-drag;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+:root[data-octopus-os="win32"] :is(.worker-environment-window-title-left, .task-monitor-titlebar-left),
+:root[data-octopus-os="win32"] .quick-task-titlebar [aria-label="Close quick task"] {
+  display: none;
+}
+
+:root[data-octopus-os="win32"] :is(.worker-environment-window-title-actions, .task-monitor-titlebar-actions) {
+  margin-left: auto;
+}
+
+:root[data-octopus-os="win32"] :is(.worker-environment-window-title, .task-monitor-titlebar-title) {
+  left: 12px;
+  justify-content: flex-start;
+}
+
+:root[data-octopus-os="win32"].electron-window-resizing #root {
+  visibility: visible;
+}
+
+:root[data-octopus-os="win32"].electron-window-resizing :is(.app-shell, .app-shell-page, .workspace-pane, .app-titlebar) {
+  transition: none;
+}
+
+:root[data-octopus-os="win32"].translucent-sidebar:not(.electron-opaque) .app-shell {
+  --app-shell-page-window-fill: transparent;
+  --app-shell-sidebar-docked-background: color-mix(in srgb, var(--color-surface) 48%, transparent);
+}
+
+:root[data-octopus-os="win32"].electron-opaque .app-shell {
+  --app-shell-page-window-fill: var(--color-surface-secondary);
+}
+
+:root[data-octopus-os="win32"] :is(.app-shell-sidebar-slot, .settings-main, .settings-rail-nav, .inbox-overlay-main, .inbox-overlay-rail-scroll, .task-monitor-scroll) {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+:root[data-octopus-os="win32"] :where(.app-titlebar, .settings-page, .welcome, .workspace-pane, .app-shell-sidebar-slot) :is(button, a, [role="button"], [role="tab"], [role="menuitem"], [role="switch"]):focus-visible {
+  outline: 2px solid var(--windows-focus);
+  outline-offset: -2px;
+}
+
+@container titlebar (max-width: 580px) {
+  :root[data-octopus-os="win32"] .app-titlebar-surface-title-inline { display: none; }
+  :root[data-octopus-os="win32"] .windows-menu-error {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 40px));
+  padding: 10px 12px;
+  background: var(--oc-color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  color: var(--oc-color-danger);
+}
+
+:root[data-octopus-os="win32"] .app-titlebar-dock-slot { margin-left: 2px; }
+  :root[data-octopus-os="win32"] .navigation-menu-item { padding-inline: 5px; }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :root[data-octopus-os="win32"] :is(.app-shell, .sidebar, .welcome, .oc-menu-surface, .octopus-command-menu) {
+    background: var(--bg);
+    backdrop-filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  :root[data-octopus-os="win32"] {
+    --windows-focus: Highlight;
+    --color-ring: Highlight;
+  }
+
+  :root[data-octopus-os="win32"] :is(.oc-menu-surface, .octopus-command-menu, [role="dialog"], [role="listbox"], .app-shell-page-region) {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+
+  :root[data-octopus-os="win32"] :is([aria-current="page"], [aria-selected="true"], [aria-pressed="true"], [role="switch"][aria-checked="true"]) {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  :root[data-octopus-os="win32"] :is(.top-tray-unread, .app-titlebar-action-badge, .navigation-rail-unread) {
+    border: 2px solid Highlight;
+  }
+
+  :root[data-octopus-os="win32"] :is(button, input, textarea, select, a, [tabindex]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  :root[data-octopus-os="win32"] * {
+    scrollbar-color: auto;
+  }
+}
+
+:root[data-octopus-os="win32"].reduce-motion :is(.app-titlebar, .navigation-rail, .navigation-rail-unread, .app-shell-page-region, .workspace-surface-pane-header, .app-titlebar-action, .navigation-menu-item) {
+  animation: none;
+  transition: none;
+}

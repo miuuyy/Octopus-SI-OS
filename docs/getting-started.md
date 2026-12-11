@@ -1,7 +1,10 @@
 # Getting started
 
-The research preview runs locally on macOS (with a headless Linux runtime via
-the [terminal client](cli.md)). Install a published binary as described below,
+The research preview runs locally on macOS and through the headless Linux
+[terminal client](cli.md). For the Windows x64 desktop and CLI validation
+build, see [Octopus for Windows](windows.md).
+
+On macOS, install a published binary as described below,
 or [build from source](#build-from-source). You finish setup inside the app:
 onboarding starts with **Sign in with ChatGPT** (no separate CLI login), and
 workspace setup includes both Antigravity (defaulting Home to Gemini 4 Neon)

@@ -21,12 +21,15 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
   const [shortcutError, setShortcutError] = useState("");
   useAppErrorToast(shortcutError);
   const rows = useMemo(() => {
+    const enter = formatKeyboardShortcut("Enter");
+    const send = formatKeyboardShortcut("Mod+Enter");
+    const newline = formatKeyboardShortcut("Shift+Enter");
     const sendKeys = preferences.sendShortcut === "enter"
-      ? ["↵"]
-      : preferences.sendShortcut === "cmd-if-multiline" ? ["↵ (single line)", "⌘↵ (multiline)"] : ["⌘↵"];
+      ? [enter]
+      : preferences.sendShortcut === "cmd-if-multiline" ? [enter + " (single line)", send + " (multiline)"] : [send];
     const newlineKeys = preferences.sendShortcut === "enter"
-      ? ["⇧↵"]
-      : preferences.sendShortcut === "cmd-if-multiline" ? ["⇧↵ (single line)", "↵ (multiline)"] : ["↵"];
+      ? [newline]
+      : preferences.sendShortcut === "cmd-if-multiline" ? [newline + " (single line)", enter + " (multiline)"] : [enter];
     return [
       ...clientCommands.map((command) => ({
         id: `command:${command.id}`,
@@ -35,7 +38,14 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
         keys: (shortcuts[command.id] ?? []).map(formatKeyboardShortcut),
         detail: command.detail,
       })),
-      { id: "surface-index", action: "Jump to surface 1–9", command: null, keys: ["⌘1–9"], detail: "Open a fixed product surface" },
+      { id: "surface-index", action: "Jump to surface 1–9", command: null, keys: [formatKeyboardShortcut("Mod+Digit1") + "–9"], detail: "Open a fixed product surface" },
+      ...(window.octopusTransport?.platform === "win32" ? [
+        { id: "menu", action: "Application menu", command: null, keys: ["Alt", "F10"], detail: "Open the Octopus menu" },
+        { id: "focus-cycle", action: "Move between panes", command: null, keys: ["F6", "Shift+F6"], detail: "Move keyboard focus forward or backward" },
+        { id: "switch-tab", action: "Switch tabs", command: null, keys: ["Ctrl+Tab", "Ctrl+Shift+Tab"], detail: "Select the next or previous tab" },
+        { id: "close-tab", action: "Close tab or window", command: null, keys: ["Ctrl+W"], detail: "Close the active tab or the current window" },
+        { id: "fullscreen", action: "Full screen", command: null, keys: ["F11"], detail: "Enter or exit full screen" },
+      ] : []),
       { id: "send", action: "Send message", command: null, keys: sendKeys, detail: "Send the current composer message" },
       { id: "queue", action: "Queue message while replying", command: null,
         keys: [formatKeyboardShortcut(preferences.sendShortcut === "enter" ? "Mod+Enter" : "Mod+Shift+Enter")],
@@ -196,7 +206,11 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
 }
 
 function capturedShortcut(event: ReactKeyboardEvent<HTMLInputElement>): string {
-  if (["Meta", "Control", "Alt", "Shift"].includes(event.key)) return "";
+  if (["Meta", "Control", "Alt", "AltGraph", "Shift"].includes(event.key)) return "";
+  if (window.octopusTransport?.platform === "win32") {
+    const shortcut = keyboardShortcutFromEvent(event);
+    return shortcut ? formatKeyboardShortcut(shortcut) : formatKeyboardShortcut(event.code || event.key);
+  }
   const parts = [
     event.ctrlKey ? "⌃" : "",
     event.altKey ? "⌥" : "",

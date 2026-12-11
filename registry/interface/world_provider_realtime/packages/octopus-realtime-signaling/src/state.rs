@@ -118,13 +118,8 @@ pub struct Store {
 impl Store {
     pub fn open(root: &Path, max_bytes: u64) -> Result<Self, String> {
         let path = root.join("voice-state.json");
-        let state = match std::fs::metadata(&path) {
-            Ok(metadata) => {
-                if !metadata.is_file() || metadata.len() > max_bytes {
-                    return Err("realtime private state exceeds its declared boundary".into());
-                }
-                let bytes =
-                    std::fs::read(&path).map_err(|_| "realtime private state is unreadable")?;
+        let state = match octopus_interfaces::read_artifact_carrier_file_bounded(&path, max_bytes) {
+            Ok(bytes) => {
                 let state: StoredState = serde_json::from_slice(&bytes)
                     .map_err(|_| "realtime private state is malformed")?;
                 if state.version != 1 {
@@ -135,11 +130,12 @@ impl Store {
                 }
                 state
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => StoredState {
+            Err(octopus_interfaces::InterfaceArtifactFileError::ReadPayload { source, .. })
+                if source.kind() == std::io::ErrorKind::NotFound => StoredState {
                 version: 1,
                 ..Default::default()
             },
-            Err(_) => return Err("realtime private state cannot be inspected".into()),
+            Err(error) => return Err(format!("realtime private state cannot be inspected: {error}")),
         };
         Ok(Self {
             path,
@@ -160,23 +156,32 @@ impl Store {
             .ok_or("private state has no owner directory")?;
         std::fs::create_dir_all(root).map_err(|_| "realtime owner directory cannot be created")?;
         let next = root.join("voice-state.next");
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
         #[cfg(unix)]
-        {
+        let opened = {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options
-            .open(&next)
-            .map_err(|_| "realtime private state cannot be prepared")?;
+            std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&next)
+        };
+        #[cfg(windows)]
+        let opened = {
+            use octopus_file_storage::windows;
+            windows::verify_private_directory(root).and_then(|()| windows::open_or_create(&next))
+                .and_then(|file| {
+                    windows::verify_private_file(&file)?;
+                    file.set_len(0)?;
+                    Ok(file)
+                })
+        };
+        let mut file = opened.map_err(|e| format!("realtime private state cannot be prepared: {e}"))?;
         file.write_all(&bytes)
             .and_then(|_| file.sync_all())
             .map_err(|_| "realtime private state cannot be persisted")?;
-        std::fs::rename(&next, &self.path)
-            .map_err(|_| "realtime private state cannot be installed")?;
-        std::fs::File::open(root)
-            .and_then(|file| file.sync_all())
+        drop(file);
+        #[cfg(unix)]
+        let install = std::fs::rename(&next, &self.path);
+        #[cfg(windows)]
+        let install = octopus_file_storage::windows::rename(&next, &self.path, true);
+        install.map_err(|e| format!("realtime private state cannot be installed: {e}"))?;
+        octopus_file_storage::sync_directory_all(root)
             .map_err(|_| "realtime private state directory cannot be synced".to_string())
     }
 }

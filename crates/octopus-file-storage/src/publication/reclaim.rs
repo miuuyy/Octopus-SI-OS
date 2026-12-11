@@ -110,7 +110,7 @@ fn finish(intent: &Intent, path: &Path) -> io::Result<()> {
     let marker = marker(&intent.tombstone);
     if let Some(fence) = read_record::<Fence>(&marker)? {
         validate_fence(&fence, intent, &marker)?;
-        std::fs::remove_file(&marker)?;
+        remove_file(&marker)?;
         sync_directory(marker.parent().unwrap())?;
     }
     Ok(())
@@ -191,12 +191,12 @@ fn write_progress(path: &Path, progress: &Progress) -> io::Result<()> {
     let temporary = path.with_extension(format!("{}.{}.tmp", std::process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed)));
     let file = write_new_regular(&temporary, &bytes)?;
     crate::sync_ordered(&file)?;
-    std::fs::rename(&temporary, path)?;
+    replace(&temporary, path)?;
     sync_directory(path.parent().unwrap())
 }
 
 fn validate_frontier(intent: &Intent, progress: &Progress) -> io::Result<bool> {
-    let parent = std::fs::symlink_metadata(intent.tombstone.parent().unwrap())?;
+    let parent = entry_metadata(intent.tombstone.parent().unwrap())?;
     if !parent.is_dir() || FileIdentity::of(&parent)? != intent.parent_identity {
         return Err(invalid("reclamation parent changed after the durable intent was prepared"));
     }
@@ -235,7 +235,13 @@ fn unlink_unsynced(path: &Path, directory: bool, parent_identity: &FileIdentity,
         if result != 0 { return Err(io::Error::last_os_error()); }
         Ok(parent)
     }
-    #[cfg(not(unix))] { let _ = (path, directory, parent_identity, identity); Err(io::Error::new(io::ErrorKind::Unsupported, "exact tombstone reclamation requires native unlink")) }
+    #[cfg(windows)]
+    {
+        let parent = native::pinned_directory(path.parent().ok_or_else(|| invalid("reclamation entry has no parent"))?, parent_identity)?;
+        let name = path.file_name().ok_or_else(|| invalid("reclamation entry has no name"))?;
+        crate::windows::unlink_exact(&parent, name, directory, (identity.device, identity.inode))?;
+        Ok(parent)
+    }
 }
 
 fn unlink(path: &Path, directory: bool, parent_identity: &FileIdentity, identity: &FileIdentity) -> io::Result<()> {
@@ -251,6 +257,10 @@ fn entry_parent_identity<'a>(intent: &'a Intent, relative: &Path) -> io::Result<
 }
 
 pub fn reclaim_directory(tombstone: &Path, proof: &DirectoryMoveReceipt, expected: &DirectoryPreimage) -> io::Result<()> {
+    #[cfg(windows)]
+    let tombstone = crate::windows::normalize(tombstone)?;
+    #[cfg(windows)]
+    let tombstone = tombstone.as_path();
     directory::validate_receipt(proof)?;
     if proof.outcome != PublicationOutcome::Applied || expected != &proof.movement.expected || tombstone != proof.movement.destination {
         return Err(invalid("reclamation requires the original applied destination and exact public manifest"));
@@ -292,7 +302,7 @@ pub fn reclaim_directory(tombstone: &Path, proof: &DirectoryMoveReceipt, expecte
         history::export_tree(&tombstone, &expected.identity, &root)?;
         let manifest = directory::capture(&tombstone, expected.digest_algorithm, true, &expected.identity)?;
         let intent = Intent { schema_version: 1, tombstone: tombstone.clone(), publication: proof.clone(),
-            parent_identity: FileIdentity::of(&std::fs::symlink_metadata(tombstone.parent().unwrap())?)?, manifest };
+            parent_identity: FileIdentity::of(&entry_metadata(tombstone.parent().unwrap())?)?, manifest };
         validate_intent(&intent, &path, false)?;
         write_record_once_bounded(&path, &intent, history::DIRECTORY_LIMIT)?;
         intent

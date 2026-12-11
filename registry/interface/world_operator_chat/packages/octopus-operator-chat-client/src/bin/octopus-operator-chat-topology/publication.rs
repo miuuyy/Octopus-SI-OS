@@ -48,10 +48,19 @@ fn valid_hash(value: &serde_json::Value) -> bool {
 }
 
 fn normal_absolute(path: &Path) -> bool {
-    path.is_absolute() && path.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+    #[cfg(windows)]
+    if octopus_file_storage::windows::normalize(path).is_err() { return false; }
+    path.is_absolute() && path.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_) | Component::Prefix(_)))
         && path.components().collect::<PathBuf>().as_os_str() == path.as_os_str()
         && !path.as_os_str().as_encoded_bytes().contains(&0)
-        && !path.components().any(|part| part.as_os_str() == publication::COORDINATION_DIRECTORY)
+        && !path.components().any(|part| {
+            let name = part.as_os_str();
+            if cfg!(windows) {
+                name.eq_ignore_ascii_case(publication::COORDINATION_DIRECTORY)
+            } else {
+                name == publication::COORDINATION_DIRECTORY
+            }
+        })
 }
 
 fn hash(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
@@ -128,10 +137,11 @@ fn identity(path: &Path) -> io::Result<Option<(u64, u64)>> {
         use std::os::unix::fs::MetadataExt;
         Ok(Some((metadata.dev(), metadata.ino())))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
+        use octopus_file_storage::windows;
         let _ = metadata;
-        Err(io::Error::new(io::ErrorKind::Unsupported, "conditioned publication requires native file identity"))
+        windows::identity(&windows::open_regular(path)?).map(Some)
     }
 }
 
@@ -155,6 +165,8 @@ pub(super) fn publish_files(request: FilePublicationRequest) -> Result<FilePubli
         if !normal_absolute(&condition.octopus_home) || condition.preimages.len() > 4096 {
             return Err("publication condition requires a normal absolute Home and bounded preimages".into());
         }
+        #[cfg(windows)]
+        octopus_operator_chat_client::verify_publication_home(&condition.octopus_home)?;
         let mut seen = BTreeSet::new();
         for pin in &condition.preimages {
             if !normal_absolute(&pin.path) || !valid_hash(&pin.sha256) || !seen.insert(&pin.path)
@@ -197,7 +209,7 @@ pub(super) fn publish_files(request: FilePublicationRequest) -> Result<FilePubli
                 if let Some(owner) = &ownership {
                     owner.verify()?;
                     let parent = write.path.parent().ok_or_else(|| invalid("conditioned publication target has no parent"))?;
-                    if std::fs::canonicalize(parent)?.as_os_str() != parent.as_os_str() {
+                    if !octopus_operator_chat_client::canonical_directory_matches(parent)? {
                         return Err(invalid("conditioned publication target parent must be canonical"));
                     }
                 }

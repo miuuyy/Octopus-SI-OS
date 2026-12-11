@@ -47,6 +47,16 @@
         "--uid=",
         "--stderrthreshold=2"
       ]
+    },
+    "win32-x64": {
+      "url": "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.5.2-windows-x86_64.zip",
+      "sha256": "5cbadd4f4df698572473d8890fc26ec2dc1724501f06e3a963941daec2bd21d6",
+      "archive_bytes": 105407645,
+      "executable": "agy_acp_server.exe",
+      "harness": "localharness_external.exe",
+      "executable_bytes": 58368800,
+      "harness_bytes": 155357336,
+      "args": []
     }
   }
 }

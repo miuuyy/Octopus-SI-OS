@@ -7,6 +7,10 @@ const { Readable, Transform } = require("node:stream");
 
 const RECEIPT = "codex-cli-receipt.json";
 const COMPANION = "codex-code-mode-host";
+const WINDOWS = process.platform === "win32";
+const executableName = name => WINDOWS ? `${name}.exe` : name;
+const BINARY = executableName("codex");
+const HELPER_BINARY = executableName(COMPANION);
 const PENDING = ".codex-cli-pending.json";
 const LOCK = ".codex-cli-install.lock";
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
@@ -81,7 +85,14 @@ function releaseManifest(file = path.join(__dirname, "release.json")) {
     }
   }
   for (const [platform, asset] of Object.entries(manifest.platforms)) {
-    const entry = { "darwin-arm64": "codex-aarch64-apple-darwin", "darwin-x64": "codex-x86_64-apple-darwin", "linux-x64": "codex-x86_64-unknown-linux-musl", "linux-arm64": "codex-aarch64-unknown-linux-musl" }[platform];
+    const entry = {
+      "darwin-arm64": "codex-aarch64-apple-darwin",
+      "darwin-x64": "codex-x86_64-apple-darwin",
+      "linux-x64": "codex-x86_64-unknown-linux-musl",
+      "linux-arm64": "codex-aarch64-unknown-linux-musl",
+      "win32-x64": "codex-x86_64-pc-windows-msvc.exe",
+      "win32-arm64": "codex-aarch64-pc-windows-msvc.exe",
+    }[platform];
     if (!entry || !fields(asset, ["archive_entry", "archive_bytes", "archive_sha256", "url", "companions"]) || asset.archive_entry !== entry
         || asset.url !== `https://github.com/openai/codex/releases/download/${manifest.tag}/${asset.archive_entry}.tar.gz`
         || !SHA256.test(asset.archive_sha256) || !Number.isSafeInteger(asset.archive_bytes)
@@ -117,12 +128,12 @@ function atomicJson(file, value) {
     fs.renameSync(temporary, file);
   }
   finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); }
-  const directory = fs.openSync(path.dirname(file), "r");
-  try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
+  if (WINDOWS) syncFile(file);
+  else syncFile(path.dirname(file));
 }
 
 function syncFile(file) {
-  const fd = fs.openSync(file, "r");
+  const fd = fs.openSync(file, WINDOWS ? "r+" : "r");
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
@@ -141,7 +152,7 @@ function sameSchemas(left, right) {
 
 function validateReceipt(receipt) {
   if (!fields(receipt, ["schema_version", "version", "release_url", "archive_sha256", "executable", "executable_sha256", "executable_bytes", "schema_baseline", "schemas", "legal", "signing", "companions"])
-      || receipt.schema_version !== 2 || typeof receipt.version !== "string" || !VERSION.test(receipt.version) || receipt.executable !== "codex"
+      || receipt.schema_version !== 2 || typeof receipt.version !== "string" || !VERSION.test(receipt.version) || receipt.executable !== BINARY
       || receipt.schema_baseline !== `rust-v${receipt.version}`
       || receipt.release_url !== `https://github.com/openai/codex/releases/tag/rust-v${receipt.version}`
       || !SHA256.test(receipt.archive_sha256) || !SHA256.test(receipt.executable_sha256)
@@ -159,7 +170,7 @@ function validateReceipt(receipt) {
 
 function validCompanion(value) {
   return fields(value, ["archive_sha256", "executable", "executable_sha256", "executable_bytes", "signing"])
-    && value.executable === COMPANION && SHA256.test(value.archive_sha256) && SHA256.test(value.executable_sha256)
+    && value.executable === HELPER_BINARY && SHA256.test(value.archive_sha256) && SHA256.test(value.executable_sha256)
     && Number.isSafeInteger(value.executable_bytes) && value.executable_bytes > 0 && value.executable_bytes <= 512 * 1024 * 1024
     && (value.signing === null || (fields(value.signing, ["kind", "before_sha256"])
       && value.signing.kind === "ad-hoc" && SHA256.test(value.signing.before_sha256)));
@@ -169,7 +180,7 @@ function executableReceipts(receipt) { return [receipt, receipt.companions[COMPA
 
 function verifiedBinary(file, receipt) {
   const stat = fs.lstatSync(file);
-  return stat.isFile() && stat.size === receipt.executable_bytes && !!(stat.mode & 0o111) && digest(file) === receipt.executable_sha256;
+  return stat.isFile() && stat.size === receipt.executable_bytes && (WINDOWS || !!(stat.mode & 0o111)) && digest(file) === receipt.executable_sha256;
 }
 
 function verifyInstallation(root) {
@@ -227,7 +238,7 @@ async function downloadArchive(url, destination, expectedBytes) {
 }
 
 function execute(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout: 30000, maxBuffer: 4 * 1024 * 1024, ...options });
+  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, timeout: 30000, maxBuffer: 4 * 1024 * 1024, ...options });
   if (result.error || result.status !== 0) throw new Error(`Codex distribution command failed: ${command}: ${result.error?.message || result.stderr || result.status}`);
   return result.stdout.trim();
 }
@@ -260,7 +271,11 @@ function verifyNotificationCoverage(schemas, policy) {
 function verifySchema(binary, manifest, stage) {
   const home = path.join(stage, "probe-home"), schemas = path.join(stage, "schema");
   fs.mkdirSync(home);
-  const env = { PATH: process.env.PATH || "/usr/bin:/bin", HOME: home, CODEX_HOME: home, TMPDIR: home };
+  const env = { PATH: process.env.PATH, HOME: home, CODEX_HOME: home, TMPDIR: home };
+  if (WINDOWS) {
+    Object.assign(env, { USERPROFILE: home, LOCALAPPDATA: home, APPDATA: home, TEMP: home, TMP: home,
+      SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR });
+  }
   const probe = { env, cwd: home, timeout: CLI_PROBE_TIMEOUT_MS };
   if (execute(binary, ["--version"], probe) !== `codex-cli ${manifest.version}`) {
     throw new Error("Official Codex executable reports an unexpected version");
@@ -282,7 +297,8 @@ function recoverPending(root, manifest, asset) {
       || pending.receipt?.companions?.[COMPANION]?.signing !== null
       || !sameSchemas(pending.receipt?.schemas, manifest.schemas)
       || !sameSchemas(pending.receipt?.legal, Object.fromEntries(Object.entries(manifest.legal).map(([name, evidence]) => [name, evidence.sha256])))
-      || !/^\.codex-stage-[A-Za-z0-9]+\/codex$/.test(pending.candidate)) {
+      || typeof pending.candidate !== "string" || !/^\.codex-stage-[A-Za-z0-9]+$/.test(path.posix.dirname(pending.candidate))
+      || pending.candidate !== `${path.posix.dirname(pending.candidate)}/${BINARY}`) {
     throw new Error("Unfinished Codex installation has invalid or different release evidence");
   }
   validateReceipt(pending.receipt);
@@ -302,7 +318,10 @@ function recoverPending(root, manifest, asset) {
     return { source, shipped };
   });
   for (const { source, shipped } of attribution) if (source !== shipped) fs.renameSync(source, shipped);
-  for (const { binary, staged, installed } of executables) if (!installed) fs.renameSync(staged, binary);
+  for (const { binary, staged, installed } of executables) {
+    if (!installed) fs.renameSync(staged, binary);
+    if (WINDOWS) syncFile(binary);
+  }
   atomicJson(path.join(root, RECEIPT), pending.receipt);
   verifyInstallation(root);
   fs.unlinkSync(pendingFile);
@@ -331,7 +350,7 @@ async function materialize({ destination, platform = `${process.platform}-${proc
         }
         return existing;
       }
-    } else if (["codex", COMPANION].some(name => fs.existsSync(path.join(destination, name)))) throw new Error("Refusing to overwrite a Codex binary without distribution evidence");
+    } else if ([BINARY, HELPER_BINARY].some(name => fs.existsSync(path.join(destination, name)))) throw new Error("Refusing to overwrite a Codex binary without distribution evidence");
     stage = fs.mkdtempSync(path.join(destination, ".codex-stage-"));
     const stageExecutable = async (asset, name) => {
       const archive = path.join(stage, `${name}.tar.gz`);
@@ -339,22 +358,23 @@ async function materialize({ destination, platform = `${process.platform}-${proc
       if (fs.statSync(archive).size !== asset.archive_bytes || digest(archive) !== asset.archive_sha256) {
         throw new Error(`Official Codex archive SHA-256 does not match the pinned release: ${name}`);
       }
-      const entries = execute("tar", ["-tzf", archive]).split("\n");
+      const tar = WINDOWS ? path.join(process.env.SystemRoot, "System32", "tar.exe") : "tar";
+      const entries = execute(tar, ["-tzf", path.basename(archive)], { cwd: stage }).split(/\r?\n/);
       if (entries.length !== 1 || entries[0] !== asset.archive_entry) throw new Error("Official Codex archive has unexpected entries");
-      execute("tar", ["-xzf", archive, "-C", stage, asset.archive_entry]);
+      execute(tar, ["-xzf", path.basename(archive), asset.archive_entry], { cwd: stage, timeout: CLI_PROBE_TIMEOUT_MS });
       const candidate = path.join(stage, name);
       fs.renameSync(path.join(stage, asset.archive_entry), candidate);
       if (!fs.lstatSync(candidate).isFile() || fs.statSync(candidate).size > 512 * 1024 * 1024) {
         throw new Error("Official Codex archive did not contain a bounded regular executable");
       }
-      fs.chmodSync(candidate, 0o755);
+      if (!WINDOWS) fs.chmodSync(candidate, 0o755);
       syncFile(candidate);
       return { archive_sha256: asset.archive_sha256, executable: name, executable_sha256: digest(candidate),
         executable_bytes: fs.statSync(candidate).size, signing: null };
     };
-    const primary = await stageExecutable(asset, "codex");
-    const companions = { [COMPANION]: await stageExecutable(asset.companions[COMPANION], COMPANION) };
-    const candidate = path.join(stage, "codex");
+    const primary = await stageExecutable(asset, BINARY);
+    const companions = { [COMPANION]: await stageExecutable(asset.companions[COMPANION], HELPER_BINARY) };
+    const candidate = path.join(stage, BINARY);
     verifySchema(candidate, manifest, stage);
     fs.mkdirSync(path.join(stage, "upstream"));
     for (const [name, evidence] of Object.entries(manifest.legal)) {
@@ -363,14 +383,16 @@ async function materialize({ destination, platform = `${process.platform}-${proc
       syncFile(path.join(stage, "upstream", name));
     }
     syncFile(candidate);
-    syncFile(path.join(stage, "upstream"));
-    syncFile(stage);
+    if (!WINDOWS) {
+      syncFile(path.join(stage, "upstream"));
+      syncFile(stage);
+    }
     const receipt = {
       schema_version: 2, version: manifest.version, release_url: manifest.release_url,
       ...primary, companions, schema_baseline: manifest.tag, schemas: manifest.schemas,
       legal: Object.fromEntries(Object.entries(manifest.legal).map(([name, evidence]) => [name, evidence.sha256])), signing: null,
     };
-    atomicJson(path.join(destination, PENDING), { candidate: path.relative(destination, candidate), receipt });
+    atomicJson(path.join(destination, PENDING), { candidate: path.posix.join(path.basename(stage), BINARY), receipt });
     recoverPending(destination, manifest, asset);
     return receipt;
   } finally {
@@ -383,8 +405,8 @@ function copyInstallation(source, destination) {
   const receipt = verifyInstallation(source);
   fs.mkdirSync(destination, { recursive: true });
   for (const { executable } of executableReceipts(receipt)) {
-    fs.copyFileSync(path.join(source, executable), path.join(destination, executable), fs.constants.COPYFILE_FICLONE);
-    fs.chmodSync(path.join(destination, executable), 0o755);
+    fs.copyFileSync(path.join(source, executable), path.join(destination, executable), WINDOWS ? 0 : fs.constants.COPYFILE_FICLONE);
+    if (!WINDOWS) fs.chmodSync(path.join(destination, executable), 0o755);
   }
   fs.copyFileSync(path.join(source, RECEIPT), path.join(destination, RECEIPT));
   for (const name of Object.keys(readJson(path.join(source, RECEIPT)).legal)) fs.copyFileSync(path.join(source, name), path.join(destination, name));

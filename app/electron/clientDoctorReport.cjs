@@ -1,6 +1,6 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
-const { constants } = require("node:fs");
+const { absoluteHostPath, openPlainFile, windowsSegment } = require("./windowsStorage.cjs");
 const path = require("node:path");
 const { inspectLocalPackageDiagnostics } = require("./localPackages.cjs");
 
@@ -49,7 +49,7 @@ async function inspectRegistryFile(options) {
     throw new Error("select one registry JSON file inside an owner folder");
   }
   for (const root of [sourceRegistryRoot, activeRegistryRoot]) {
-    if (!path.isAbsolute(root) || !(await fs.lstat(root)).isDirectory()) throw new Error("invalid registry root");
+    if (!absoluteHostPath(root) || !(await fs.lstat(root)).isDirectory()) throw new Error("invalid registry root");
   }
   const [source, active, manifest, identity] = await Promise.all([
     readJsonSnapshot(sourceRegistryRoot, relative),
@@ -96,7 +96,7 @@ function sameFile(left, right) {
 
 function safeRelativePath(value) {
   if (typeof value !== "string" || !value || value.length > 512
-    || value.split("/").some((part) => !part || part === "." || part === ".." || /[\\\x00-\x1f\x7f]/.test(part))) {
+    || value.split("/").some((part) => !part || part === "." || part === ".." || (process.platform === "win32" && !windowsSegment(part)) || /[\\\x00-\x1f\x7f]/.test(part))) {
     throw new Error("invalid relative registry path");
   }
   return value;
@@ -114,7 +114,7 @@ async function readJsonSnapshot(root, relative) {
     const before = await fs.lstat(file);
     if (!before.isFile()) return { state: "unsafe_path" };
     if (before.size > MAX_JSON_BYTES) return { state: "size_limit_exceeded" };
-    handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    handle = await openPlainFile(file);
     const opened = await handle.stat();
     if (!sameStat(before, opened)) return { state: "changed_during_read" };
     const buffer = Buffer.alloc(before.size + 1);

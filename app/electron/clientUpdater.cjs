@@ -55,6 +55,7 @@ function releaseVersion(tagName) {
 }
 
 function releaseAssetName(version, platform = process.platform, arch = process.arch) {
+  if (platform === "win32" && arch === "x64") return `Octopus-${version}-windows-x64-setup.exe`;
   if (platform === "darwin" && ["arm64", "x64"].includes(arch)) {
     return `Octopus-${version}-macos-${arch}.dmg`;
   }
@@ -72,7 +73,8 @@ function expectedChecksum(contents, assetName) {
 function validateReleaseAssetUrl(raw, version, assetName) {
   const url = new URL(raw);
   const expectedPath = `/${REPOSITORY}/releases/download/v${version}/${assetName}`;
-  if (url.protocol !== "https:" || url.hostname !== "github.com" || url.pathname !== expectedPath) {
+  if (url.origin !== "https://github.com" || url.pathname !== expectedPath
+      || url.username || url.password || url.search || url.hash) {
     throw new Error(`GitHub returned an unexpected release asset URL for ${assetName}`);
   }
   return url.toString();
@@ -88,9 +90,10 @@ function validateReleasePageUrl(raw) {
   const url = new URL(raw);
   const prefix = `/${REPOSITORY}/releases`;
   if (
-    url.protocol !== "https:"
-    || url.hostname !== "github.com"
-    || (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`))
+    url.origin !== "https://github.com"
+    || (url.pathname !== prefix && !(url.pathname.startsWith(`${prefix}/tag/v`) && parseVersion(url.pathname.slice(prefix.length + 6))))
+    || url.search
+    || url.hash
     || url.username
     || url.password
   ) {
@@ -830,9 +833,9 @@ function createClientUpdateController({
     if (!background) transition({ status: "checking" });
     try {
       const fetched = await deps.fetchRelease(lastEtag);
-      failedChecks = 0;
-      if (fetched?.etag) lastEtag = fetched.etag;
       if (fetched?.notModified) {
+        if (!lastEtag) throw new Error("GitHub returned an update response without a previous release.");
+        failedChecks = 0;
         if (candidate && compareVersions(candidate.version, currentVersion) > 0) {
           return transition({
             status: "available",
@@ -847,8 +850,11 @@ function createClientUpdateController({
         return next;
       }
       const release = fetched?.release ?? fetched;
+      lastEtag = null;
       if (release?.draft === true || release?.prerelease === true) {
         candidate = null;
+        failedChecks = 0;
+        lastEtag = fetched?.etag ?? null;
         const next = transition({ status: "up-to-date" });
         scheduleRecheck();
         return next;
@@ -856,6 +862,8 @@ function createClientUpdateController({
       const version = releaseVersion(release?.tag_name);
       if (compareVersions(version, currentVersion) <= 0) {
         candidate = null;
+        failedChecks = 0;
+        lastEtag = fetched?.etag ?? null;
         const next = transition({ status: "up-to-date" });
         scheduleRecheck();
         return next;
@@ -863,21 +871,29 @@ function createClientUpdateController({
       const assetName = releaseAssetName(version, platform, arch);
       if (!assetName) return transition({ status: "disabled" });
       const assets = Array.isArray(release?.assets) ? release.assets : [];
-      const asset = assets.find((item) => item?.name === assetName);
+      const matches = assets.filter((item) => item?.name === assetName);
+      const asset = matches[0];
       const checksums = assets.find((item) => item?.name === "checksums.txt");
-      if (!asset?.browser_download_url || !checksums?.browser_download_url) {
+      if (platform === "win32") {
+        if (!/^v\d+\.\d+\.\d+$/.test(release.tag_name) || matches.length !== 1 || asset.state !== "uploaded"
+            || !Number.isSafeInteger(asset.size) || asset.size <= 0 || !asset.browser_download_url) {
+          throw new Error(`Release v${version} has no verified listing for ${assetName}.`);
+        }
+      } else if (!asset?.browser_download_url || !checksums?.browser_download_url) {
         throw new Error(`Release v${version} is missing ${assetName} or checksums.txt`);
       }
       candidate = {
         version,
         assetName,
         assetUrl: validateReleaseAssetUrl(asset.browser_download_url, version, assetName),
-        checksumsUrl: validateReleaseAssetUrl(checksums.browser_download_url, version, "checksums.txt"),
+        checksumsUrl: platform === "win32" ? null : validateReleaseAssetUrl(checksums.browser_download_url, version, "checksums.txt"),
         assetBytes: Number.isFinite(asset.size) && asset.size > 0 ? asset.size : null,
-        releaseUrl: validateReleasePageUrl(release.html_url || releasePageUrlForVersion(version)),
+        releaseUrl: releasePageUrlForVersion(version),
         publishedAt: typeof release.published_at === "string" ? release.published_at : null,
         body: typeof release.body === "string" ? release.body : "",
       };
+      failedChecks = 0;
+      lastEtag = fetched?.etag ?? null;
       logger?.("info", "updater.available", { currentVersion, version, platform, arch });
       return transition({
         status: "available",
@@ -1031,7 +1047,8 @@ function createClientUpdateController({
   }
 
   async function startUpdate() {
-    if (disposed || !enabled) throw new Error("In-app updates are only available in packaged macOS builds.");
+    if (platform === "win32") throw new Error("Open the release page and run the Windows installer after quitting Octopus.");
+    if (disposed || !enabled) throw new Error("In-app installation is only available in packaged macOS builds.");
     if (!candidate) throw new Error("No Octopus update is currently available.");
     if (checkPending || ["downloading", "verifying", "extracting", "checking_compatibility", "conflict_warning", "installing"].includes(state.status)) {
       throw new Error("An update is already in progress.");

@@ -22,8 +22,17 @@ mod execution_loading_tests;
 mod invocation_context_tests;
 mod process_authority;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::{PrimaryFileIdentity, ToolProcessOwnerLease, try_acquire_tool_process_owner_lease,
+    ensure_private_directory, open_private_read_source, materialize_private_read_source,
+    quiesce_tool_process_owner_generation};
 #[cfg(unix)]
-use std::ffi::{CString, OsString};
+type PrimaryFileIdentity = std::fs::Metadata;
+use std::ffi::OsString;
+#[cfg(unix)]
+use std::ffi::CString;
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 #[cfg(unix)]
@@ -2085,6 +2094,8 @@ async fn write_tool_process_outputs(
 }
 
 struct ToolProcessClient {
+    #[cfg(windows)]
+    owner: Option<windows::ToolJob>,
     child: tokio::process::Child,
     stdin: Option<tokio::process::ChildStdin>,
     stdout: BoundedJsonLineReader<tokio::process::ChildStdout>,
@@ -2113,7 +2124,7 @@ struct ToolProcessCompletion {
 
 struct ToolProcessPrimaryInput {
     directory: std::fs::File,
-    files: Vec<(std::ffi::OsString, ContentHash, std::fs::Metadata)>,
+    files: Vec<(std::ffi::OsString, ContentHash, PrimaryFileIdentity)>,
 }
 
 async fn hand_completed_tool_outputs(
@@ -2141,7 +2152,6 @@ async fn hand_completed_tool_outputs(
     }
 }
 
-#[cfg(unix)]
 impl ToolProcessPrimaryInput {
     fn capture_invocation(root: &Path, request_id: u64, envelope: &ToolProcessWireEnvelope, limits: &InterfaceHostIoLimits) -> Result<Self, String> {
         let mut owned = Self::capture(root, request_id, &envelope.manifest_path, limits)?;
@@ -2154,8 +2164,6 @@ impl ToolProcessPrimaryInput {
     }
 
     fn capture(root: &Path, request_id: u64, manifest_path: &Path, limits: &InterfaceHostIoLimits) -> Result<Self, String> {
-        use std::os::fd::{AsRawFd, FromRawFd};
-        use std::os::unix::fs::OpenOptionsExt;
         let root = root.canonicalize().map_err(|error| error.to_string())?;
         let request_root = root.join(request_id.to_string());
         let directory_path = request_root.join("artifact");
@@ -2168,18 +2176,26 @@ impl ToolProcessPrimaryInput {
         if snapshot.manifest.payload_path.parent() != Some(directory_path.as_path()) {
             return Err("tool-process primary payload left its exact request directory".into());
         }
-        let mut directory = std::fs::OpenOptions::new().read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY).open(&root)
-            .map_err(|error| error.to_string())?;
-        for component in [request_id.to_string(), "artifact".to_string()] {
-            let component = std::ffi::CString::new(component).map_err(|error| error.to_string())?;
-            let descriptor = unsafe { libc::openat(directory.as_raw_fd(), component.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
-            if descriptor < 0 {
-                return Err(format!("tool-process primary input directory cannot be opened: {}", std::io::Error::last_os_error()));
+        #[cfg(windows)]
+        let directory = octopus_file_storage::windows::open_directory(&directory_path)
+            .map_err(|e| format!("tool-process input directory could not be opened: {e}"))?;
+        #[cfg(unix)]
+        let directory = {
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut directory = std::fs::OpenOptions::new().read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY).open(&root)
+                .map_err(|error| error.to_string())?;
+            for component in [request_id.to_string(), "artifact".to_string()] {
+                let component = std::ffi::CString::new(component).map_err(|error| error.to_string())?;
+                let descriptor = unsafe { libc::openat(directory.as_raw_fd(), component.as_ptr(),
+                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+                if descriptor < 0 {
+                    return Err(format!("tool-process primary input directory cannot be opened: {}", std::io::Error::last_os_error()));
+                }
+                directory = unsafe { std::fs::File::from_raw_fd(descriptor) };
             }
-            directory = unsafe { std::fs::File::from_raw_fd(descriptor) };
-        }
+            directory
+        };
         let mut owned = Self { directory, files: Vec::with_capacity(2) };
         for (path, expected) in [(manifest_path, snapshot.manifest_bytes.as_slice()),
             (snapshot.manifest.payload_path.as_path(), snapshot.payload_bytes.as_slice())]
@@ -2192,6 +2208,10 @@ impl ToolProcessPrimaryInput {
         Ok(owned)
     }
 
+}
+
+#[cfg(unix)]
+impl ToolProcessPrimaryInput {
     fn read_file(&self, name: &std::ffi::OsStr, maximum: u64) -> Result<(Vec<u8>, std::fs::Metadata), String> {
         use std::os::fd::{AsRawFd, FromRawFd};
         use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
@@ -2237,19 +2257,6 @@ impl ToolProcessPrimaryInput {
         self.directory.sync_all().map_err(|error| {
             format!("tool-process primary input retirement directory sync failed: {error}")
         })
-    }
-}
-
-#[cfg(not(unix))]
-impl ToolProcessPrimaryInput {
-    fn capture_invocation(_root: &Path, _request_id: u64, _envelope: &ToolProcessWireEnvelope, _limits: &InterfaceHostIoLimits) -> Result<Self, String> {
-        Err("tool-process primary input retirement requires descriptor-relative file operations".into())
-    }
-    fn capture(_root: &Path, _request_id: u64, _manifest_path: &Path, _limits: &InterfaceHostIoLimits) -> Result<Self, String> {
-        Err("tool-process primary input retirement requires descriptor-relative file operations".into())
-    }
-    fn retire(self) -> Result<(), String> {
-        Err("tool-process primary input retirement requires descriptor-relative file operations".into())
     }
 }
 
@@ -2546,7 +2553,13 @@ impl ToolProcessClient {
         let mut command = tokio::process::Command::from(prepared.command());
         #[cfg(unix)]
         command.process_group(0);
+        #[cfg(unix)]
         configure_tool_process_owner_lease(&mut command, &owner_lease);
+        #[cfg(windows)]
+        let owner = {
+            command.creation_flags(0x08000004);
+            windows::ToolJob::new(owner_lease, prepared.allows_process_signals() && prepared.allows_sandbox_delegation())?
+        };
         command
             .env_clear()
             .envs(prepared.environment)
@@ -2591,7 +2604,10 @@ impl ToolProcessClient {
                 executable.display()
             )));
         }
+        #[cfg(unix)]
         drop(owner_lease);
+        #[cfg(windows)]
+        owner.start(&child)?;
         let stderr = child.stderr.take().ok_or_else(|| {
             ToolProcessInvokeError::Unavailable("tool process stderr unavailable".to_string())
         })?;
@@ -2626,6 +2642,8 @@ impl ToolProcessClient {
         }
         let input_root = process_var.join("invocations");
         Ok(Self {
+            #[cfg(windows)]
+            owner: Some(owner),
             child,
             stdin: Some(stdin),
             stdout: BoundedJsonLineReader::new(stdout, host_io_limits.max_control_frame_bytes)
@@ -3135,6 +3153,11 @@ impl ToolProcessClient {
             return Err(format!(
                 "tool process exited unsuccessfully during protocol shutdown: {status}"
             ));
+        }
+        #[cfg(windows)]
+        if let Some(owner) = self.owner.as_ref() {
+            owner.stop().await?;
+            self.owner.take();
         }
         remove_tool_process_generation(&self.generation_root, &self.generation_dir)
     }
@@ -5815,6 +5838,8 @@ fn validate_tool_process_durable_var_dir(path: PathBuf) -> Result<PathBuf, Strin
             path.display()
         ));
     }
+    #[cfg(windows)]
+    octopus_file_storage::windows::verify_private_directory(&path).map_err(|e| e.to_string())?;
     let canonical = std::fs::canonicalize(&path).map_err(|error| {
         format!(
             "{TOOL_PROCESS_DURABLE_VAR_DIR_ENV} '{}' cannot be canonicalized: {error}",
@@ -5842,53 +5867,6 @@ fn validate_tool_process_durable_var_dir(path: PathBuf) -> Result<PathBuf, Strin
     Ok(canonical)
 }
 
-#[cfg(not(unix))]
-fn ensure_private_directory(path: &Path) -> Result<(), String> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-        Ok(_) => {
-            return Err(format!(
-                "tool process private directory '{}' is not a real directory",
-                path.display()
-            ));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let mut builder = std::fs::DirBuilder::new();
-            builder.recursive(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            builder.create(path).map_err(|error| {
-                format!(
-                    "tool process private directory '{}' cannot be created: {error}",
-                    path.display()
-                )
-            })?;
-        }
-        Err(error) => {
-            return Err(format!(
-                "tool process private directory '{}' cannot be inspected: {error}",
-                path.display()
-            ));
-        }
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(
-            |error| {
-                format!(
-                    "tool process private directory '{}' permissions cannot be set: {error}",
-                    path.display()
-                )
-            },
-        )?;
-    }
-    Ok(())
-}
-
 static PRIVATE_READ_SNAPSHOT_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 static TOOL_PROCESS_OWNER_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
@@ -5905,9 +5883,11 @@ struct ToolProcessOwnerRecord {
     generation: String,
     formation_id: Option<String>,
     process_id: u32,
+    #[cfg(unix)]
     process_group_id: i32,
 }
 
+#[cfg(unix)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ToolProcessOwnerState {
     Locked,
@@ -5919,9 +5899,6 @@ enum ToolProcessOwnerState {
 struct ToolProcessOwnerLease {
     file: std::fs::File,
 }
-
-#[cfg(not(unix))]
-struct ToolProcessOwnerLease;
 
 fn tool_process_generation_name(generation: &Path) -> Result<&str, String> {
     let name = generation
@@ -6001,16 +5978,6 @@ fn try_acquire_tool_process_owner_lease(
     Ok(Some(ToolProcessOwnerLease { file }))
 }
 
-#[cfg(not(unix))]
-fn try_acquire_tool_process_owner_lease(
-    generation: &Path,
-) -> Result<Option<ToolProcessOwnerLease>, String> {
-    Err(format!(
-        "tool process generation '{}' cannot prove process-group ownership on this platform",
-        generation.display()
-    ))
-}
-
 fn acquire_tool_process_owner_lease(generation: &Path) -> Result<ToolProcessOwnerLease, String> {
     let lease = try_acquire_tool_process_owner_lease(generation)?.ok_or_else(|| {
         format!(
@@ -6018,6 +5985,7 @@ fn acquire_tool_process_owner_lease(generation: &Path) -> Result<ToolProcessOwne
             generation.display()
         )
     })?;
+    #[cfg(unix)]
     if let Some(record) = read_tool_process_owner_record(generation)?
         && process_group_exists(record.process_group_id)?
     {
@@ -6049,14 +6017,6 @@ fn process_group_exists(process_group_id: i32) -> Result<bool, String> {
     }
 }
 
-#[cfg(not(unix))]
-fn process_group_exists(process_group_id: i32) -> Result<bool, String> {
-    Err(format!(
-        "tool process group {process_group_id} cannot be inspected on this platform"
-    ))
-}
-
-#[cfg(unix)]
 async fn quiesce_worker_environment_owner_generations(
     root: &Path,
     worker_environment_id: &WorkerEnvironmentId,
@@ -6129,17 +6089,6 @@ async fn quiesce_worker_environment_owner_generations(
         remove_tool_process_generation(&root, &generation)?;
     }
     Ok(())
-}
-
-#[cfg(not(unix))]
-async fn quiesce_worker_environment_owner_generations(
-    root: &Path,
-    _worker_environment_id: &WorkerEnvironmentId,
-) -> Result<(), String> {
-    Err(format!(
-        "tool process generation root '{}' cannot reconcile process groups on this platform",
-        root.display()
-    ))
 }
 
 #[cfg(unix)]
@@ -6276,13 +6225,6 @@ fn signal_tool_process_group(process_group_id: i32, signal: i32) -> Result<(), S
     }
 }
 
-#[cfg(not(unix))]
-fn signal_tool_process_group(process_group_id: i32, _signal: i32) -> Result<(), String> {
-    Err(format!(
-        "tool process group {process_group_id} cannot be signalled on this platform"
-    ))
-}
-
 async fn quiesce_orphaned_generation_owner(
     ctx: &InterfaceLiftContext,
     process_key: &ToolProcessKey,
@@ -6328,7 +6270,6 @@ async fn quiesce_orphaned_generation_owners(
     Ok(())
 }
 
-#[cfg(unix)]
 async fn quiesce_orphaned_generation(generation: &Path) -> Result<(), String> {
     match std::fs::symlink_metadata(generation) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
@@ -6350,11 +6291,6 @@ async fn quiesce_orphaned_generation(generation: &Path) -> Result<(), String> {
         return Ok(());
     };
     quiesce_tool_process_owner_generation(generation, &record).await
-}
-
-#[cfg(not(unix))]
-async fn quiesce_orphaned_generation(_generation: &Path) -> Result<(), String> {
-    Ok(())
 }
 
 fn read_tool_process_owner_record(
@@ -6409,11 +6345,16 @@ fn read_tool_process_owner_record(
             .as_deref()
             .is_some_and(|id| WorkerEnvironmentId::parse(id).is_err())
         || record.process_id == 0
-        || record.process_group_id <= 0
-        || record.process_id != record.process_group_id as u32
     {
         return Err(format!(
             "tool process owner record '{}' violates its generation identity",
+            path.display()
+        ));
+    }
+    #[cfg(unix)]
+    if record.process_group_id <= 0 || record.process_id != record.process_group_id as u32 {
+        return Err(format!(
+            "tool process owner record '{}' has an invalid process group",
             path.display()
         ));
     }
@@ -6456,54 +6397,39 @@ fn configure_tool_process_owner_lease(
     }
 }
 
-#[cfg(not(unix))]
-fn configure_tool_process_owner_lease(
-    _command: &mut tokio::process::Command,
-    _lease: &ToolProcessOwnerLease,
-) {
-}
-
-#[cfg(unix)]
 fn publish_tool_process_owner(
     generation: &Path,
     process_id: u32,
     formation_id: Option<&str>,
 ) -> Result<(), String> {
-    let process_group_id = i32::try_from(process_id)
-        .map_err(|_| "tool process id exceeds Unix process-group range".to_string())?;
-    let observed_group = unsafe { libc::getpgid(process_group_id) };
-    if observed_group < 0 {
-        return Err(format!(
-            "tool process {process_id} process group cannot be inspected: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    if observed_group != process_group_id {
-        return Err(format!(
-            "tool process {process_id} joined unexpected process group {observed_group}"
-        ));
-    }
+    #[cfg(unix)]
+    let process_group_id = {
+        let process_group_id = i32::try_from(process_id)
+            .map_err(|_| "tool process id exceeds Unix process-group range".to_string())?;
+        let observed_group = unsafe { libc::getpgid(process_group_id) };
+        if observed_group < 0 {
+            return Err(format!(
+                "tool process {process_id} process group cannot be inspected: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        if observed_group != process_group_id {
+            return Err(format!(
+                "tool process {process_id} joined unexpected process group {observed_group}"
+            ));
+        }
+        process_group_id
+    };
     let generation_name = tool_process_generation_name(generation)?.to_string();
     let record = ToolProcessOwnerRecord {
         schema_version: 1,
         generation: generation_name,
         formation_id: formation_id.map(str::to_string),
         process_id,
+        #[cfg(unix)]
         process_group_id,
     };
     write_tool_process_owner_record(generation, &record)
-}
-
-#[cfg(not(unix))]
-fn publish_tool_process_owner(
-    generation: &Path,
-    _process_id: u32,
-    _formation_id: Option<&str>,
-) -> Result<(), String> {
-    Err(format!(
-        "tool process generation '{}' cannot publish process-group ownership on this platform",
-        generation.display()
-    ))
 }
 
 fn write_tool_process_owner_record(
@@ -6579,13 +6505,7 @@ fn write_tool_process_owner_record(
 }
 
 fn sync_tool_process_owner_directory(generation: &Path) -> Result<(), String> {
-    let directory = std::fs::File::open(generation).map_err(|error| {
-        format!(
-            "tool process generation '{}' cannot be opened for sync: {error}",
-            generation.display()
-        )
-    })?;
-    directory.sync_all().map_err(|error| {
+    octopus_file_storage::sync_directory_all(generation).map_err(|error| {
         format!(
             "tool process generation '{}' cannot be synced: {error}",
             generation.display()
@@ -6612,13 +6532,7 @@ fn remove_tool_process_generation(root: &Path, generation: &Path) -> Result<(), 
                     generation.display()
                 )
             })?;
-            let root_handle = std::fs::File::open(root).map_err(|error| {
-                format!(
-                    "tool process generation root '{}' cannot be opened for sync: {error}",
-                    root.display()
-                )
-            })?;
-            root_handle.sync_all().map_err(|error| {
+            octopus_file_storage::sync_directory_all(root).map_err(|error| {
                 format!(
                     "tool process generation root '{}' cannot be synced: {error}",
                     root.display()
@@ -6796,13 +6710,14 @@ fn materialize_private_read_generation(
         std::process::id(),
         sequence
     ));
-    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(windows)]
+    let created = octopus_file_storage::windows::create_private_directory(&temporary);
     #[cfg(unix)]
-    {
+    let created = {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(&temporary).map_err(|error| {
+        std::fs::DirBuilder::new().mode(0o700).create(&temporary)
+    };
+    created.map_err(|error| {
         format!(
             "tool process private generation '{}' cannot be created: {error}",
             temporary.display()
@@ -6847,13 +6762,7 @@ fn materialize_private_read_generation(
                 ));
             }
         }
-        let directory = std::fs::File::open(&process_root).map_err(|error| {
-            format!(
-                "tool process generation root '{}' cannot be opened for sync: {error}",
-                process_root.display()
-            )
-        })?;
-        directory.sync_all().map_err(|error| {
+        octopus_file_storage::sync_directory_all(&process_root).map_err(|error| {
             format!(
                 "tool process generation root '{}' cannot be synced: {error}",
                 process_root.display()
@@ -6874,13 +6783,14 @@ fn materialize_private_read_generation(
 
 fn create_private_generation_subdir(root: &Path, name: &str) -> Result<PathBuf, String> {
     let path = root.join(name);
-    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(windows)]
+    let created = octopus_file_storage::windows::create_private_directory(&path);
     #[cfg(unix)]
-    {
+    let created = {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(&path).map_err(|error| {
+        std::fs::DirBuilder::new().mode(0o700).create(&path)
+    };
+    created.map_err(|error| {
         format!(
             "tool process private generation directory '{}' cannot be created: {error}",
             path.display()
@@ -7130,7 +7040,6 @@ fn hash_private_read_source(
     Ok(Some((digest.finalize(), size)))
 }
 
-#[cfg(unix)]
 fn private_read_components(declaration: &str) -> Result<Vec<OsString>, String> {
     let relative = Path::new(declaration);
     if relative.is_absolute() || relative.as_os_str().is_empty() {
@@ -7238,18 +7147,6 @@ fn open_private_read_source(
     }
     Err(format!(
         "tool process private read path {:?} is empty",
-        declaration
-    ))
-}
-
-#[cfg(not(unix))]
-fn open_private_read_source(
-    _interface_var_dir: &Path,
-    declaration: &str,
-    _optional: bool,
-) -> Result<Option<std::fs::File>, String> {
-    Err(format!(
-        "tool process private read path {:?} has no no-follow host implementation on this platform",
         declaration
     ))
 }
@@ -7454,19 +7351,6 @@ fn materialize_private_read_source(
     }
     let (digest, size) = result?;
     Ok((root.join(declaration), digest, size))
-}
-
-#[cfg(not(unix))]
-fn materialize_private_read_source(
-    _process_var_dir: &Path,
-    declaration: &str,
-    _max_bytes: u64,
-    _source: &mut std::fs::File,
-) -> Result<(PathBuf, blake3::Hash, u64), String> {
-    Err(format!(
-        "tool process private read path {:?} has no atomic host materialization on this platform",
-        declaration
-    ))
 }
 
 #[derive(Debug)]
@@ -7878,13 +7762,7 @@ fn validate_tool_door_journal_transition(
 }
 
 fn sync_tool_door_journal_parent(parent: &Path) -> Result<(), String> {
-    let directory = std::fs::File::open(parent).map_err(|error| {
-        format!(
-            "tool-door completion journal directory '{}' cannot be opened: {error}",
-            parent.display()
-        )
-    })?;
-    directory.sync_all().map_err(|error| {
+    octopus_file_storage::sync_directory_all(parent).map_err(|error| {
         format!(
             "tool-door completion journal directory '{}' cannot be synced: {error}",
             parent.display()
@@ -9847,18 +9725,20 @@ mod tool_process_private_boundary_tests {
             }
         }
     }
+    #[cfg(unix)]
+    use super::{configure_tool_process_owner_lease, signal_tool_process_group};
     use super::{
         BoundedJsonLineReader, TOOL_DOOR_EFFECT_JOURNAL_FILE, ToolDoorEffectJournal,
         ToolDoorJournalState, ToolProcessBrokerShards, ToolProcessBrokerState, ToolProcessClient,
         ToolProcessEnvelope, ToolProcessKey, WorkerEnvironmentReleaseRequest, canonical_hash,
-        configure_tool_process_owner_lease, default_tool_door_artifact_decoder,
+        default_tool_door_artifact_decoder,
         effective_tool_process_environment, empty_invocation_authority_hash,
         invocation_authority_hash, materialize_private_read_generation,
         materialize_tool_process_durable_dir, narrow_process_declaration,
         prepare_tool_process_owner_lease, private_read_snapshot_hash, publish_tool_process_owner,
         quiesce_worker_environment_owner_generations, reconcile_tool_process_generations,
         refuse_released_worker_environment, remove_tool_process_generation,
-        signal_tool_process_group, tool_door_has_exact_admitted_result,
+        tool_door_has_exact_admitted_result,
         tool_process_environment_hash, tool_process_generation_key, tool_process_host_private_root,
         tool_process_interface_local_ipc_root, validate_tool_process_durable_var_dir,
     };

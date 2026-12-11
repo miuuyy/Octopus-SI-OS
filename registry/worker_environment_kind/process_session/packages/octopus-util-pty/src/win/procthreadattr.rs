@@ -1,8 +1,6 @@
-#![allow(clippy::uninit_vec)]
-
 use super::psuedocon::HPCON;
-use anyhow::ensure;
 use anyhow::Error;
+use anyhow::ensure;
 use std::ffi::c_void;
 use std::io::Error as IoError;
 use std::mem;
@@ -15,7 +13,7 @@ const PROC_THREAD_ATTRIBUTE_JOB_LIST: usize = 0x0002000D;
 const PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE: usize = 0x00020016;
 
 pub struct ProcThreadAttributeList {
-    data: Vec<u8>,
+    data: Vec<usize>,
     job_list: Vec<HANDLE>,
 }
 
@@ -30,8 +28,7 @@ impl ProcThreadAttributeList {
                 &mut bytes_required,
             )
         };
-        let mut data = Vec::with_capacity(bytes_required);
-        unsafe { data.set_len(bytes_required) };
+        let mut data = vec![0usize; bytes_required.div_ceil(mem::size_of::<usize>())];
 
         let attr_ptr = data.as_mut_slice().as_mut_ptr() as *mut _;
         let res = unsafe {

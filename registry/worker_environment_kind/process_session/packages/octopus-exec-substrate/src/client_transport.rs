@@ -335,20 +335,21 @@ impl ExecServerClient {
     pub(crate) async fn connect_stdio_command(
         args: StdioExecServerConnectArgs,
     ) -> Result<Self, ExecServerError> {
-        let mut child = stdio_command_process(&args.command)
+        let mut command = stdio_command_process(&args.command);
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .stderr(Stdio::piped());
+        let mut transport = crate::connection::StdioChild::spawn(&mut command)
             .map_err(ExecServerError::Spawn)?;
 
-        let stdin = child.stdin.take().ok_or_else(|| {
+        let stdin = transport.child.stdin.take().ok_or_else(|| {
             ExecServerError::Protocol("spawned exec-server command has no stdin".to_string())
         })?;
-        let stdout = child.stdout.take().ok_or_else(|| {
+        let stdout = transport.child.stdout.take().ok_or_else(|| {
             ExecServerError::Protocol("spawned exec-server command has no stdout".to_string())
         })?;
-        if let Some(stderr) = child.stderr.take() {
+        if let Some(stderr) = transport.child.stderr.take() {
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stderr).lines();
                 loop {
@@ -366,7 +367,7 @@ impl ExecServerClient {
 
         Self::connect(
             JsonRpcConnection::from_stdio(stdout, stdin, "exec-server stdio command".to_string())
-                .with_child_process(child),
+                .with_child_process(transport),
             args.into(),
         )
         .await

@@ -1,18 +1,16 @@
-#![allow(clippy::expect_used)]
 #![allow(clippy::upper_case_acronyms)]
 
 use super::WinChild;
 use crate::win::job::JobObject;
 use crate::win::procthreadattr::ProcThreadAttributeList;
+use anyhow::Error;
 use anyhow::bail;
 use anyhow::ensure;
-use anyhow::Error;
 use filedescriptor::FileDescriptor;
 use filedescriptor::OwnedHandle;
 use lazy_static::lazy_static;
 use portable_pty::cmdbuilder::CommandBuilder;
 use shared_library::shared_library;
-use std::env;
 use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::io::Error as IoError;
@@ -33,7 +31,6 @@ use winapi::um::handleapi::*;
 use winapi::um::processthreadsapi::*;
 use winapi::um::winbase::CREATE_UNICODE_ENVIRONMENT;
 use winapi::um::winbase::EXTENDED_STARTUPINFO_PRESENT;
-use winapi::um::winbase::STARTF_USESTDHANDLES;
 use winapi::um::winbase::STARTUPINFOEXW;
 use winapi::um::wincon::COORD;
 use winapi::um::winnt::HANDLE;
@@ -66,13 +63,12 @@ shared_library!(Ntdll,
 );
 
 lazy_static! {
-    static ref CONPTY: ConPtyFuncs = ConPtyFuncs::open(Path::new("kernel32.dll")).expect(
-        "this system does not support conpty.  Windows 10 October 2018 or newer is required",
-    );
+    static ref CONPTY: Result<ConPtyFuncs, String> = ConPtyFuncs::open(Path::new("kernel32.dll"))
+        .map_err(|error| format!("Windows ConPTY is unavailable: {error:?}"));
 }
 
 pub fn conpty_supported() -> bool {
-    windows_build_number().is_some_and(|build| build >= MIN_CONPTY_BUILD)
+    windows_build_number().is_some_and(|build| build >= MIN_CONPTY_BUILD) && CONPTY.is_ok()
 }
 
 fn windows_build_number() -> Option<u32> {
@@ -88,9 +84,9 @@ fn windows_build_number() -> Option<u32> {
 }
 
 pub struct PsuedoCon {
+    api: &'static ConPtyFuncs,
     con: HPCON,
-    _input: FileDescriptor,
-    _output: FileDescriptor,
+    startup_pipes: Option<(FileDescriptor, FileDescriptor)>,
 }
 
 unsafe impl Send for PsuedoCon {}
@@ -98,7 +94,7 @@ unsafe impl Sync for PsuedoCon {}
 
 impl Drop for PsuedoCon {
     fn drop(&mut self) {
-        unsafe { (CONPTY.ClosePseudoConsole)(self.con) };
+        unsafe { (self.api.ClosePseudoConsole)(self.con) };
     }
 }
 
@@ -108,9 +104,12 @@ impl PsuedoCon {
     }
 
     pub fn new(size: COORD, input: FileDescriptor, output: FileDescriptor) -> Result<Self, Error> {
+        let api = CONPTY
+            .as_ref()
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
         let mut con: HPCON = INVALID_HANDLE_VALUE;
         let result = unsafe {
-            (CONPTY.CreatePseudoConsole)(
+            (api.CreatePseudoConsole)(
                 size,
                 input.as_raw_handle() as _,
                 output.as_raw_handle() as _,
@@ -120,17 +119,17 @@ impl PsuedoCon {
         };
         ensure!(
             result == S_OK,
-            "failed to create psuedo console: HRESULT {result}"
+            "failed to create pseudoconsole: HRESULT {result}"
         );
         Ok(Self {
+            api,
             con,
-            _input: input,
-            _output: output,
+            startup_pipes: Some((input, output)),
         })
     }
 
     pub fn resize(&self, size: COORD) -> Result<(), Error> {
-        let result = unsafe { (CONPTY.ResizePseudoConsole)(self.con, size) };
+        let result = unsafe { (self.api.ResizePseudoConsole)(self.con, size) };
         ensure!(
             result == S_OK,
             "failed to resize console to {}x{}: HRESULT: {}",
@@ -141,15 +140,10 @@ impl PsuedoCon {
         Ok(())
     }
 
-    pub fn spawn_command(&self, cmd: CommandBuilder) -> anyhow::Result<WinChild> {
+    pub fn spawn_command(&mut self, cmd: CommandBuilder) -> anyhow::Result<WinChild> {
         let job = Arc::new(JobObject::create()?);
         let mut si: STARTUPINFOEXW = unsafe { mem::zeroed() };
         si.StartupInfo.cb = mem::size_of::<STARTUPINFOEXW>() as u32;
-        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-        si.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
-        si.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
-        si.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
-
         let mut attrs = ProcThreadAttributeList::with_capacity(2)?;
         attrs.set_pty(self.con)?;
         attrs.set_job(job.as_raw_handle().cast())?;
@@ -160,8 +154,8 @@ impl PsuedoCon {
         let (mut exe, mut cmdline) = build_cmdline(&cmd)?;
         let cmd_os = OsString::from_wide(&cmdline);
 
-        let cwd = resolve_current_directory(&cmd);
-        let mut env_block = build_environment_block(&cmd);
+        let cwd = resolve_current_directory(&cmd)?;
+        let mut env_block = build_environment_block(&cmd)?;
 
         let res = unsafe {
             CreateProcessW(
@@ -172,7 +166,7 @@ impl PsuedoCon {
                 0,
                 EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
                 env_block.as_mut_ptr() as *mut _,
-                cwd.as_ref().map_or(ptr::null(), std::vec::Vec::as_ptr),
+                cwd.as_ptr(),
                 &mut si.StartupInfo,
                 &mut pi,
             )
@@ -182,7 +176,7 @@ impl PsuedoCon {
             let msg = format!(
                 "CreateProcessW `{:?}` in cwd `{:?}` failed: {}",
                 cmd_os,
-                cwd.as_ref().map(|c| OsString::from_wide(c)),
+                OsString::from_wide(&cwd),
                 err
             );
             log::error!("{msg}");
@@ -192,58 +186,62 @@ impl PsuedoCon {
         let _main_thread = unsafe { OwnedHandle::from_raw_handle(pi.hThread as _) };
         let proc = unsafe { OwnedHandle::from_raw_handle(pi.hProcess as _) };
 
+        self.startup_pipes.take();
         Ok(WinChild::new(proc, job))
     }
 }
 
-fn resolve_current_directory(cmd: &CommandBuilder) -> Option<Vec<u16>> {
-    let home = cmd
-        .get_env("USERPROFILE")
-        .and_then(|path| Path::new(path).is_dir().then(|| path.to_owned()));
+fn resolve_current_directory(cmd: &CommandBuilder) -> anyhow::Result<Vec<u16>> {
     let cwd = cmd
         .get_cwd()
-        .and_then(|path| Path::new(path).is_dir().then(|| path.to_owned()));
-    let dir = cwd.or(home)?;
-
-    let mut wide = Vec::new();
-    if Path::new(&dir).is_relative() {
-        if let Ok(current_dir) = env::current_dir() {
-            wide.extend(current_dir.join(&dir).as_os_str().encode_wide());
-        } else {
-            wide.extend(dir.encode_wide());
-        }
-    } else {
-        wide.extend(dir.encode_wide());
-    }
-    wide.push(0);
-    Some(wide)
+        .ok_or_else(|| anyhow::anyhow!("ConPTY requires a working directory"))?;
+    let path = Path::new(cwd);
+    ensure!(
+        path.is_absolute() && path.is_dir(),
+        "ConPTY working directory is unavailable: {}",
+        path.display()
+    );
+    Ok(cwd.encode_wide().chain([0]).collect())
 }
 
-fn build_environment_block(cmd: &CommandBuilder) -> Vec<u16> {
+fn build_environment_block(cmd: &CommandBuilder) -> anyhow::Result<Vec<u16>> {
     let mut block = Vec::new();
     for (key, value) in cmd.iter_full_env_as_str() {
+        ensure!(
+            !key.is_empty() && !key.contains(['=', '\0']) && !value.contains('\0'),
+            "invalid ConPTY environment entry"
+        );
         block.extend(OsStr::new(key).encode_wide());
         block.push(b'=' as u16);
         block.extend(OsStr::new(value).encode_wide());
         block.push(0);
     }
+    if block.is_empty() {
+        block.push(0);
+    }
     block.push(0);
-    block
+    Ok(block)
 }
 
 fn build_cmdline(cmd: &CommandBuilder) -> anyhow::Result<(Vec<u16>, Vec<u16>)> {
-    let exe_os: OsString = if cmd.is_default_prog() {
-        cmd.get_env("ComSpec")
-            .unwrap_or(OsStr::new("cmd.exe"))
-            .to_os_string()
+    let program = if cmd.is_default_prog() {
+        cmd.get_env("COMSPEC")
+            .ok_or_else(|| anyhow::anyhow!("ConPTY requires COMSPEC for its default program"))?
     } else {
-        let argv = cmd.get_argv();
-        let Some(first) = argv.first() else {
-            anyhow::bail!("missing program name");
-        };
-        search_path(cmd, first)
+        cmd.get_argv()
+            .first()
+            .ok_or_else(|| anyhow::anyhow!("missing program name"))?
+            .as_os_str()
     };
-
+    let cwd = cmd
+        .get_cwd()
+        .ok_or_else(|| anyhow::anyhow!("ConPTY requires a working directory"))?;
+    let exe_os = super::resolve_windows_program(program, Path::new(cwd), cmd.get_env("PATH"))?
+        .into_os_string();
+    ensure!(
+        !exe_os.encode_wide().any(|c| c == 0),
+        "invalid ConPTY executable path"
+    );
     let mut cmdline = Vec::new();
     append_quoted(&exe_os, &mut cmdline);
     for arg in cmd.get_argv().iter().skip(1) {
@@ -260,30 +258,6 @@ fn build_cmdline(cmd: &CommandBuilder) -> anyhow::Result<(Vec<u16>, Vec<u16>)> {
     exe.push(0);
 
     Ok((exe, cmdline))
-}
-
-fn search_path(cmd: &CommandBuilder, exe: &OsStr) -> OsString {
-    if let Some(path) = cmd.get_env("PATH") {
-        let extensions = cmd.get_env("PATHEXT").unwrap_or(OsStr::new(".EXE"));
-        for path in env::split_paths(path) {
-            let candidate = path.join(exe);
-            if candidate.exists() {
-                return candidate.into_os_string();
-            }
-
-            for ext in env::split_paths(extensions) {
-                let ext = ext.to_str().unwrap_or("");
-                let path = path
-                    .join(exe)
-                    .with_extension(ext.strip_prefix('.').unwrap_or(ext));
-                if path.exists() {
-                    return path.into_os_string();
-                }
-            }
-        }
-    }
-
-    exe.to_os_string()
 }
 
 fn append_quoted(arg: &OsStr, cmdline: &mut Vec<u16>) {
@@ -333,8 +307,8 @@ fn append_quoted(arg: &OsStr, cmdline: &mut Vec<u16>) {
 
 #[cfg(test)]
 mod tests {
-    use super::windows_build_number;
     use super::MIN_CONPTY_BUILD;
+    use super::windows_build_number;
 
     #[test]
     fn windows_build_number_returns_value() {

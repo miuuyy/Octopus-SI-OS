@@ -170,6 +170,13 @@ pub(crate) fn resolve_declared_private_auth_store(
             "{MACHINE_CODEX_AUTH_FILE_ENV} must name an absolute Codex auth file"
         ));
     }
+    #[cfg(windows)]
+    {
+        let lock = std::env::var_os("OCTOPUS_MACHINE_CODEX_AUTH_LOCK_FILE").map(PathBuf::from);
+        if lock.as_deref() != Some(declared_auth_file.with_file_name("auth.lock").as_path()) {
+            return Err("Windows Codex account lock must belong to the declared account directory".into());
+        }
+    }
     let maximum_bytes = ctx.required_host_io_limits()?.max_payload_bytes;
     prepare_machine_codex_auth_store_home(&declared_auth_file, maximum_bytes)
 }
@@ -203,6 +210,12 @@ pub(crate) fn prepare_machine_codex_auth_store_home(
         )
     })?;
     let prepared = prepare_private_auth_store_home(parent, Path::new(name), maximum_bytes)?;
+    #[cfg(windows)]
+    let prepared = octopus_util_abspath::AbsolutePathBuf::from_absolute_path_checked(prepared)
+        .map_err(|e| e.to_string())?.into_path_buf();
+    #[cfg(windows)]
+    let declared_home = octopus_util_abspath::AbsolutePathBuf::from_absolute_path_checked(declared_home)
+        .map_err(|e| e.to_string())?.into_path_buf();
     if prepared != declared_home {
         return Err(format!(
             "machine Codex home resolved to '{}' instead of declared '{}'",

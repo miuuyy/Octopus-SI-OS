@@ -364,17 +364,20 @@ impl CodexAppServerInterfaceDriver {
                 "the current provider auth store could not be cleared after app-server logout",
             ));
         }
-        let real_auth = auth_store_home.join("auth.json");
-        let curated_auth = app_server_home.join("auth.json");
-        let _ = std::fs::remove_file(&curated_auth);
-        if crate::config::link_auth_boundary(&real_auth, &curated_auth).is_err() {
-            return sink.send(provider_operation_error(
-                PROVIDER_ACCOUNT_LOGOUT_LABEL,
-                "auth_store_boundary_restore_failed",
-                "auth_store",
-                false,
-                "the isolated app-server auth link could not be restored after logout",
-            ));
+        #[cfg(not(windows))]
+        {
+            let real_auth = auth_store_home.join("auth.json");
+            let curated_auth = app_server_home.join("auth.json");
+            let _ = std::fs::remove_file(&curated_auth);
+            if crate::config::link_auth_boundary(&real_auth, &curated_auth).is_err() {
+                return sink.send(provider_operation_error(
+                    PROVIDER_ACCOUNT_LOGOUT_LABEL,
+                    "auth_store_boundary_restore_failed",
+                    "auth_store",
+                    false,
+                    "the isolated app-server auth link could not be restored after logout",
+                ));
+            }
         }
         self.login_states.lock().await.clear();
         sink.send(CodexTurnOutput::client(

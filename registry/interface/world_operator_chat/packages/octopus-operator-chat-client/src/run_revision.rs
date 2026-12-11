@@ -1,4 +1,4 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use octopus_descriptors::{ArtifactId, InterfaceId};
 use octopus_interface_transport::SpawnLifeConfig;
@@ -518,8 +518,7 @@ pub fn prepare_run_revision(request: RunRevisionRequest) -> Result<Value, String
     )
     .map_err(|e| e.to_string())?;
     match std::fs::hard_link(retained.manifest_path(), &scope.proposal_path) {
-        Ok(()) => std::fs::File::open(&scope.root)
-            .and_then(|file| file.sync_all())
+        Ok(()) => octopus_file_storage::sync_directory_all(&scope.root)
             .map_err(|e| e.to_string())?,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error.to_string()),
@@ -735,11 +734,11 @@ pub fn verify_run_revision(request: RunRevisionVerification) -> Result<Value, St
 }
 
 fn normal_path(path: &Path) -> Result<(), String> {
-    if !path.is_absolute()
-        || path
-            .components()
-            .any(|part| !matches!(part, Component::RootDir | Component::Normal(_)))
-    {
+    #[cfg(windows)]
+    octopus_file_storage::windows::normalize(path).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    if !path.is_absolute() || path.components()
+        .any(|part| !matches!(part, std::path::Component::RootDir | std::path::Component::Normal(_))) {
         return Err("run revision requires normal absolute paths".into());
     }
     Ok(())

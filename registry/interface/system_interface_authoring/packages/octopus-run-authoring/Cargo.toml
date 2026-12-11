@@ -11,6 +11,7 @@ name = "octopus_run_authoring"
 path = "src/lib.rs"
 
 [dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 hex.workspace = true
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true

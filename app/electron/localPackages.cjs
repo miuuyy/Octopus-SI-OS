@@ -1,3 +1,7 @@
+const {
+  absoluteHostPath, createPrivateDirectory, fileIdentityValue, isIdentityValue, moveFile, openPlainFile,
+  privateEntry, syncDirectory, windowsSegment,
+} = require("./windowsStorage.cjs");
 const crypto = require("node:crypto");
 const fsSync = require("node:fs");
 const fs = require("node:fs/promises");
@@ -833,7 +837,7 @@ async function ensurePackageState(roots) {
   await fs.mkdir(roots.activeRegistryRoot, { recursive: true, mode: 0o700 });
   await requirePlainDirectory(roots.activeRegistryRoot, roots.activeRegistryRoot);
   for (const directory of [roots.stateRoot, roots.receiptsRoot, roots.transactionsRoot]) {
-    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    await createPrivateDirectory(directory);
     await requirePlainDirectory(directory, directory);
   }
 }
@@ -2080,11 +2084,11 @@ async function snapshotDirectory(rootValue, options = {}) {
       .sort((left, right) => left.name.localeCompare(right.name));
     for (const entry of entries) {
       const absolute = path.join(directory, entry.name);
-      const relative = path.join(relativeDirectory, entry.name);
+      const relative = path.posix.join(relativeDirectory, entry.name);
       if (SOURCE_EXCLUDES.has(entry.name)) { excludedEntries.push(absolute); continue; }
       const stat = await lstatExact(absolute);
       if (entry.name === ".octopus-publication") {
-        if (!stat.isDirectory() || stat.isSymbolicLink() || (Number(stat.mode) & 0o077) !== 0) throw new Error(`Invalid private publication directory: ${absolute}`);
+        if (!stat.isDirectory() || stat.isSymbolicLink() || !privateEntry(absolute, stat.mode)) throw new Error(`Invalid private publication directory: ${absolute}`);
         continue;
       }
       if (stat.isSymbolicLink()) throw new Error(`local package contains a symbolic link: ${absolute}`);
@@ -2940,7 +2944,7 @@ async function packageTransactionEntries(roots, { allowMissing = false } = {}) {
     : await fs.readdir(roots.transactionsRoot, { withFileTypes: true });
   if (entries.some(entry => entry.name === ".octopus-publication")) {
     const stat = await fs.lstat(path.join(roots.transactionsRoot, ".octopus-publication"));
-    if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) throw new Error("Invalid package publication metadata directory");
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !privateEntry(path.join(roots.transactionsRoot, ".octopus-publication"), stat.mode)) throw new Error("Invalid package publication metadata directory");
   }
   return entries.filter(entry => entry.name !== ".octopus-publication");
 }
@@ -2952,7 +2956,7 @@ async function recoverLocalPackageTransactionsUnlocked(roots) {
   const recovered = [];
   for (const entry of entries.filter(entry => TRANSACTION_PUBLICATION_TEMP.test(entry.name))) {
     const file = path.join(roots.transactionsRoot, entry.name), stat = await fs.lstat(file);
-    if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) throw new Error("Invalid uncommitted package publication file");
+    if (!stat.isFile() || stat.isSymbolicLink() || !privateEntry(file, stat.mode)) throw new Error("Invalid uncommitted package publication file");
     await fs.unlink(file);
     await syncDirectory(roots.transactionsRoot);
   }
@@ -3496,15 +3500,15 @@ async function copySnapshot(snapshot, targetRoot, onFile = () => {}, options = {
     await syncDirectory(path.dirname(targetRoot));
   }
   if (!collectPreimage) return undefined;
-  const rootStat = await fs.lstat(targetRoot);
+  const rootStat = await lstatExact(targetRoot);
   const entries = [];
   for (const relativeDirectory of snapshot.directories.filter(Boolean)) {
-    const dirStat = await fs.lstat(path.join(targetRoot, relativeDirectory));
+    const dirStat = await lstatExact(path.join(targetRoot, relativeDirectory));
     entries.push({
       relative_path: snapshotRelativePath(relativeDirectory),
       kind: "directory",
-      identity: { device: dirStat.dev, inode: dirStat.ino },
-      mode: dirStat.mode & 0o7777,
+      identity: { device: fileIdentityValue(dirStat.dev), inode: fileIdentityValue(dirStat.ino) },
+      mode: Number(dirStat.mode) & 0o7777,
       bytes: 0,
       digest: null,
     });
@@ -3522,8 +3526,8 @@ async function copySnapshot(snapshot, targetRoot, onFile = () => {}, options = {
   entries.sort((left, right) => compareDirectoryPaths(left.relative_path, right.relative_path));
   return {
     preimage: {
-      identity: { device: rootStat.dev, inode: rootStat.ino },
-      mode: rootStat.mode & 0o7777,
+      identity: { device: fileIdentityValue(rootStat.dev), inode: fileIdentityValue(rootStat.ino) },
+      mode: Number(rootStat.mode) & 0o7777,
       digest_algorithm: "sha256",
       entries,
     },
@@ -3545,8 +3549,8 @@ async function copySnapshotFile(file, targetRoot, options = {}) {
     const rel = snapshotRelativePath(file.relative_path);
     const record = {
       relative_path: rel,
-      dev: Number(finalStat.dev),
-      ino: Number(finalStat.ino),
+      dev: fileIdentityValue(finalStat.dev),
+      ino: fileIdentityValue(finalStat.ino),
       mode: Number(finalStat.mode),
       size: Number(finalStat.size),
       devBig: finalStat.dev,
@@ -3560,7 +3564,7 @@ async function copySnapshotFile(file, targetRoot, options = {}) {
     if (collectedFileStats) collectedFileStats.set(rel, record);
     return record;
   };
-  const source = await fs.open(file.path, fsSync.constants.O_RDONLY | fsSync.constants.O_NOFOLLOW);
+  const source = await openPlainFile(file.path);
   try {
     const before = await fstatExact(source);
     if (!before.isFile()) throw new Error(`local package source is not a regular file: ${file.path}`);
@@ -3658,13 +3662,13 @@ async function copySnapshotFile(file, targetRoot, options = {}) {
     }
     let recordedStat = null;
     try {
-      if (file.body === undefined && platform === "linux") {
+      if (file.body === undefined && (platform === "linux" || platform === "win32")) {
         const beforeSize = Number(before.size);
         if (beforeSize !== expectedSize || (Number(before.mode) & 0o777) !== expectedMode) {
           throw new Error(`local package source changed while copying '${file.path}'`);
         }
         let reflinked = false;
-        if (!copyState.reflinkUnsupported) {
+        if (platform === "linux" && !copyState.reflinkUnsupported) {
           try {
             await copyFileFn(
               file.path,
@@ -3749,7 +3753,7 @@ async function copySnapshotFile(file, targetRoot, options = {}) {
           || before.mtimeNs !== stat.mtimeNs || before.ctimeNs !== stat.ctimeNs) {
           throw new Error(`local package source changed while copying '${file.path}'`);
         }
-        const clone = file.body === undefined && platform !== "linux";
+        const clone = file.body === undefined && platform === "darwin";
         if (clone) {
           const parent = await fs.open(path.dirname(target), fsSync.constants.O_RDONLY | fsSync.constants.O_DIRECTORY | fsSync.constants.O_NOFOLLOW);
           try { require("./nativeFiles.cjs").cloneFile(source.fd, parent.fd, path.basename(target)); }
@@ -3827,7 +3831,7 @@ async function sourceSnapshotMetadataUnchanged(source) {
         for (const entry of dirEntries) {
           if (SOURCE_EXCLUDES.has(entry.name) || entry.name === ".octopus-publication") continue;
           const absolute = path.join(directory, entry.name);
-          const relative = path.join(relativeDirectory, entry.name);
+          const relative = path.posix.join(relativeDirectory, entry.name);
           const stat = await lstatExact(absolute);
           if (stat.isSymbolicLink()) return false;
           if (stat.isDirectory()) {
@@ -4357,14 +4361,15 @@ function validatePackagePublications(roots, journal) {
     if (publication.moves.length !== coordinates.length) throw new Error("Package publication has a different owner movement set");
     for (const [index, movement] of publication.moves.entries()) {
       const [source, destination, digest] = coordinates[index];
-      if (movement.source !== source || movement.destination !== destination || movement.expected.digest_algorithm !== "sha256"
+      if (!isIdentityValue(movement.expected.identity.device) || !isIdentityValue(movement.expected.identity.inode)
+        || movement.source !== source || movement.destination !== destination || movement.expected.digest_algorithm !== "sha256"
         || packageDirectoryDigest(movement.expected) !== digest) throw new Error("Package publication differs from its exact owner paths or content");
       const names = new Set();
       for (const entry of movement.expected.entries) {
         const parts = entry.relative_path.split("/");
-        if (parts.some(part => !part || part === "." || part === ".." || part.includes("\\") || part.includes("\0") || part === ".octopus-publication" || SOURCE_EXCLUDES.has(part))
+        if (parts.some(part => !part || part === "." || part === ".." || part.includes("\\") || part.includes("\0") || (process.platform === "win32" && !windowsSegment(part)) || part === ".octopus-publication" || SOURCE_EXCLUDES.has(part))
           || path.isAbsolute(entry.relative_path) || names.has(entry.relative_path)
-          || !Number.isSafeInteger(entry.identity.device) || !Number.isSafeInteger(entry.identity.inode)
+          || !isIdentityValue(entry.identity.device) || !isIdentityValue(entry.identity.inode)
           || !Number.isSafeInteger(entry.bytes)) throw new Error("Package publication has an invalid exact directory manifest");
         names.add(entry.relative_path);
       }
@@ -4435,8 +4440,8 @@ async function verifyMaterializedMoveMetadata(target, expectedPreimage, fileStat
   try {
     const rootStat = await lstatExact(target);
     if (!rootStat.isDirectory() || rootStat.isSymbolicLink()
-      || Number(rootStat.dev) !== expectedPreimage.identity.device
-      || Number(rootStat.ino) !== expectedPreimage.identity.inode
+      || fileIdentityValue(rootStat.dev) !== expectedPreimage.identity.device
+      || fileIdentityValue(rootStat.ino) !== expectedPreimage.identity.inode
       || (Number(rootStat.mode) & 0o7777) !== expectedPreimage.mode) {
       return false;
     }
@@ -4448,7 +4453,7 @@ async function verifyMaterializedMoveMetadata(target, expectedPreimage, fileStat
         const absolute = path.join(directory, entry.name);
         const stat = await lstatExact(absolute);
         if (entry.name === ".octopus-publication") {
-          if (!stat.isDirectory() || stat.isSymbolicLink() || (Number(stat.mode) & 0o077) !== 0) return false;
+          if (!stat.isDirectory() || stat.isSymbolicLink() || !privateEntry(absolute, stat.mode)) return false;
           continue;
         }
         if (stat.isSymbolicLink()) return false;
@@ -4472,16 +4477,16 @@ async function verifyMaterializedMoveMetadata(target, expectedPreimage, fileStat
       const expected = expectedPreimage.entries[i];
       if (actual.relative_path !== expected.relative_path
         || actual.kind !== expected.kind
-        || Number(actual.stat.dev) !== expected.identity.device
-        || Number(actual.stat.ino) !== expected.identity.inode
+        || fileIdentityValue(actual.stat.dev) !== expected.identity.device
+        || fileIdentityValue(actual.stat.ino) !== expected.identity.inode
         || (Number(actual.stat.mode) & 0o7777) !== expected.mode) {
         return false;
       }
       if (expected.kind === "file") {
         const saved = fileStats.get(expected.relative_path);
         if (!saved
-          || Number(actual.stat.dev) !== saved.dev
-          || Number(actual.stat.ino) !== saved.ino
+          || fileIdentityValue(actual.stat.dev) !== saved.dev
+          || fileIdentityValue(actual.stat.ino) !== saved.ino
           || Number(actual.stat.mode) !== saved.mode
           || Number(actual.stat.size) !== saved.size
           || Number(actual.stat.size) !== expected.bytes
@@ -4574,7 +4579,7 @@ async function createTransactionRoot(roots, operationId, journal) {
   if (!isPathInside(roots.transactionsRoot, transactionRoot) || journal.operation_id !== operationId) throw new Error("Invalid package operation root");
   if (await pathExists(transactionRoot)) throw new Error(`package transaction '${operationId}' already exists`);
   const preparationRoot = path.join(roots.transactionsRoot, `.prepare.${operationId}.${crypto.randomBytes(6).toString("hex")}`);
-  await fs.mkdir(preparationRoot, { recursive: false, mode: 0o700 });
+  await createPrivateDirectory(preparationRoot, { exclusive: true });
   const journalWrite = await writeJournal(path.join(preparationRoot, "journal.json"), journal);
   return publishPreparedTransaction(roots, preparationRoot, { journal, journalWrite });
 }
@@ -4582,31 +4587,31 @@ async function createTransactionRoot(roots, operationId, journal) {
 async function buildSingleJournalPreimage(directory, journalWrite) {
   if (!journalWrite || typeof journalWrite.sha256 !== "string" || !Number.isSafeInteger(journalWrite.bytes)) return null;
   try {
-    const rootStat = await fs.lstat(directory);
+    const rootStat = await lstatExact(directory);
     if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return null;
     const entries = await fs.readdir(directory, { withFileTypes: true });
     const visible = [];
     for (const entry of entries) {
       if (entry.name === ".octopus-publication") {
         const metaStat = await fs.lstat(path.join(directory, entry.name));
-        if (!metaStat.isDirectory() || metaStat.isSymbolicLink() || (metaStat.mode & 0o077) !== 0) return null;
+        if (!metaStat.isDirectory() || metaStat.isSymbolicLink() || !privateEntry(path.join(directory, entry.name), metaStat.mode)) return null;
         continue;
       }
       visible.push(entry);
     }
     if (visible.length !== 1 || visible[0].name !== "journal.json") return null;
-    const journalStat = await fs.lstat(path.join(directory, "journal.json"));
-    if (!journalStat.isFile() || journalStat.isSymbolicLink() || journalStat.size !== journalWrite.bytes) return null;
+    const journalStat = await lstatExact(path.join(directory, "journal.json"));
+    if (!journalStat.isFile() || journalStat.isSymbolicLink() || journalStat.size !== BigInt(journalWrite.bytes)) return null;
     return {
-      identity: { device: rootStat.dev, inode: rootStat.ino },
-      mode: rootStat.mode & 0o7777,
+      identity: { device: fileIdentityValue(rootStat.dev), inode: fileIdentityValue(rootStat.ino) },
+      mode: Number(rootStat.mode) & 0o7777,
       digest_algorithm: "sha256",
       entries: [{
         relative_path: "journal.json",
         kind: "file",
-        identity: { device: journalStat.dev, inode: journalStat.ino },
-        mode: journalStat.mode & 0o7777,
-        bytes: journalStat.size,
+        identity: { device: fileIdentityValue(journalStat.dev), inode: fileIdentityValue(journalStat.ino) },
+        mode: Number(journalStat.mode) & 0o7777,
+        bytes: Number(journalStat.size),
         digest: journalWrite.sha256,
       }],
     };
@@ -4696,8 +4701,8 @@ async function discardUnpublishedPreparation(roots, source) {
     throw new Error("Unpublished package preparation has conflicting ownership");
   }
   const publisher = packagePublisher(roots), expected = await publisher.snapshotDirectory(source);
-  if ((expected.mode & 0o077) !== 0 || expected.entries.length > 1 || expected.entries.some(entry =>
-    entry.kind !== "file" || !/^\.journal\.json\.[0-9]+\.[a-f0-9]{12}\.tmp$/.test(entry.relative_path) || (entry.mode & 0o077) !== 0)) {
+  if (!privateEntry(source, expected.mode) || expected.entries.length > 1 || expected.entries.some(entry =>
+    entry.kind !== "file" || !/^\.journal\.json\.[0-9]+\.[a-f0-9]{12}\.tmp$/.test(entry.relative_path) || !privateEntry(path.join(source, entry.relative_path), entry.mode))) {
     throw new Error("Unpublished package preparation contains foreign entries");
   }
   const operationId = match[1], file = path.join(roots.transactionsRoot, `.cleanup.${operationId}.json`);
@@ -4745,18 +4750,9 @@ async function writeJsonAtomic(file, value, mode, compact = false) {
   } finally {
     await handle.close();
   }
-  await fs.rename(temporary, file);
+  await moveFile(temporary, file);
   await syncDirectory(path.dirname(file));
   return { bytes: body.byteLength, sha256: sha256Bytes(body) };
-}
-
-async function syncDirectory(directory) {
-  const handle = await fs.open(directory, fsSync.constants.O_RDONLY);
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
 }
 
 
@@ -4895,7 +4891,7 @@ function optionalId(value, label) {
 }
 
 function requiredAbsolutePath(value, label) {
-  if (typeof value !== "string" || !path.isAbsolute(value)) throw new Error(`${label} must be absolute`);
+  if (!absoluteHostPath(value)) throw new Error(`${label} must be absolute`);
   return value;
 }
 

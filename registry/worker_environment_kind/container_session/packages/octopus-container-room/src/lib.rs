@@ -1163,12 +1163,7 @@ impl ContainerRoom {
             )
         })?;
         let remote = rooted_file_system::remote_path(&asset);
-        let source = local.to_str().ok_or_else(|| {
-            format!(
-                "container rooted helper '{}' cannot be represented as UTF-8",
-                local.display()
-            )
-        })?;
+        let source = bind_source(&local)?;
         let mount = container
             .mounts
             .iter()
@@ -1179,7 +1174,7 @@ impl ContainerRoom {
                     container.id, remote
                 )
             })?;
-        if mount.mount_type != "bind" || mount.read_write || mount.source != source {
+        if mount.mount_type != "bind" || mount.read_write || bind_source(Path::new(&mount.source))? != source {
             return Err(format!(
                 "container '{}' rooted helper mount '{}' is not the expected read-only host asset",
                 container.id, remote
@@ -1365,16 +1360,7 @@ impl ContainerRoom {
                 .map_err(|error| {
                     format!("container rooted helper cannot be canonicalized: {error}")
                 })?;
-            let source = source.to_str().ok_or_else(|| {
-                "container rooted helper path cannot be represented as UTF-8".to_string()
-            })?;
-            if !source.starts_with('/')
-                || source.contains(',')
-                || source.contains('\n')
-                || source.contains('\0')
-            {
-                return Err("container rooted helper path cannot be encoded safely".to_string());
-            }
+            let source = bind_source(&source)?;
             let target = rooted_file_system::remote_path(&asset);
             helper_targets.insert(target.clone());
             args.push("--mount".to_string());
@@ -1489,17 +1475,8 @@ impl ContainerRoom {
                     mount.root_slot, mount.source_type
                 ));
             }
-            let source = source.to_string_lossy();
-            if !source.starts_with('/')
-                || source.contains(',')
-                || source.contains('\n')
-                || source.contains('\0')
-            {
-                return Err(format!(
-                    "container mount source for root slot '{}' cannot be encoded safely",
-                    mount.root_slot
-                ));
-            }
+            let source = bind_source(&source)
+                .map_err(|error| format!("mount root slot '{}': {error}", mount.root_slot))?;
             let target = normalize_container_path(&mount.target)?;
             if helper_targets.iter().any(|helper| {
                 container_path_within(helper, &target) || container_path_within(&target, helper)
@@ -1918,6 +1895,18 @@ fn viewer_address(config: &ContainerConfig, name: &str) -> String {
     format!("container://{engine}/{name}")
 }
 
+fn bind_source(source: &Path) -> Result<String, String> {
+    if !source.is_absolute() {
+        return Err(format!("mount source '{}' is not absolute", source.display()));
+    }
+    let canonical = AbsPath::new(source).map_err(|error| error.to_string())?;
+    let encoded = canonical.as_str();
+    if encoded.contains([',', '"', '\r', '\n', '\0']) {
+        return Err(format!("mount source '{}' cannot be encoded safely", source.display()));
+    }
+    Ok(encoded.to_owned())
+}
+
 fn resolved_environment(config: &ContainerConfig) -> Result<BTreeMap<String, String>, String> {
     let mut values = config.env.clone();
     for name in &config.forward_env {
@@ -2286,6 +2275,8 @@ async fn run_command(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     let mut child = command.spawn().map_err(|error| {
         format!(
             "container engine '{}' failed to spawn for {:?}: {error}",

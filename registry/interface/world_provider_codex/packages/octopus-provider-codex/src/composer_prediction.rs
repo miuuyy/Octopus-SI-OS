@@ -434,8 +434,7 @@ fn persist_result(
         .map_err(|e| e.to_string())?;
     file.sync_all().map_err(|e| e.to_string())?;
     std::fs::rename(&temporary, receipt).map_err(|e| e.to_string())?;
-    std::fs::File::open(root)
-        .and_then(|dir| dir.sync_all())
+    octopus_file_storage::sync_directory_ordered(root)
         .map_err(|e| e.to_string())?;
     Ok(())
 }

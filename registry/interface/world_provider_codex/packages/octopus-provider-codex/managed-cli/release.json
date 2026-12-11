@@ -60,6 +60,34 @@
           "url": "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz"
         }
       }
+    },
+    "win32-x64": {
+      "archive_entry": "codex-x86_64-pc-windows-msvc.exe",
+      "archive_bytes": 131825664,
+      "archive_sha256": "be62d4c098c05634c74abaf9acfee16f053d97814fab4b212b01aa348a7de359",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-x86_64-pc-windows-msvc.exe.tar.gz",
+      "companions": {
+        "codex-code-mode-host": {
+          "archive_entry": "codex-code-mode-host-x86_64-pc-windows-msvc.exe",
+          "archive_bytes": 26402083,
+          "archive_sha256": "fae0c79d5deefc04d4962949e66faea972f6b68fcc2f5b30d2ace056d41004b4",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-code-mode-host-x86_64-pc-windows-msvc.exe.tar.gz"
+        }
+      }
+    },
+    "win32-arm64": {
+      "archive_entry": "codex-aarch64-pc-windows-msvc.exe",
+      "archive_bytes": 121237235,
+      "archive_sha256": "d71c05e51e408e6af7ccc22bc7bfa6635205068e05c097ff9acbc7d2afb4b5b1",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-aarch64-pc-windows-msvc.exe.tar.gz",
+      "companions": {
+        "codex-code-mode-host": {
+          "archive_entry": "codex-code-mode-host-aarch64-pc-windows-msvc.exe",
+          "archive_bytes": 25144327,
+          "archive_sha256": "7c99754f184983dbe5105ed26ff4c005f911ab3ccc4e262c5a6af59d2023474a",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-code-mode-host-aarch64-pc-windows-msvc.exe.tar.gz"
+        }
+      }
     }
   },
   "schemas": {

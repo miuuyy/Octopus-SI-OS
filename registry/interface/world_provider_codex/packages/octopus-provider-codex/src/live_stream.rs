@@ -1107,8 +1107,7 @@ fn write_manifest_atomic(path: &Path, manifest: &InterfaceArtifactManifest) -> R
             path.display()
         )
     })?;
-    File::open(parent)
-        .and_then(|directory| directory.sync_all())
+    octopus_file_storage::sync_directory_ordered(parent)
         .map_err(|error| {
             format!(
                 "Codex live stream directory '{}' could not be synced: {error}",

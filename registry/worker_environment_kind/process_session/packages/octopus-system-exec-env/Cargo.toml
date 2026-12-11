@@ -26,3 +26,8 @@ octopus-util-pathuri = { path = "../octopus-util-pathuri" }
 octopus-ledger = { path = "../../../../../crates/octopus-ledger" }
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[target.'cfg(windows)'.dependencies]
+getrandom = "0.4"
+octopus-interface-transport = { path = "../../../../../crates/octopus-interface-transport" }
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }

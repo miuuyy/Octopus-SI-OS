@@ -1,3 +1,4 @@
+const { prepareAccountDirectory } = require("./windowsStorage.cjs");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -67,10 +68,12 @@ function createChatgptSignIn(options) {
       dispose();
     }
     fs.accessSync(binary, fs.constants.X_OK);
-    fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+    if (process.platform === "win32") prepareAccountDirectory(codexHome);
+    else fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 });
     const env = { ...process.env, CODEX_HOME: codexHome, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "octopus_desktop" };
     const child = spawn(binary, ["app-server"], {
       cwd: codexHome,
+      windowsHide: true,
       env,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -78,6 +81,7 @@ function createChatgptSignIn(options) {
       accountSnapshot: null, accountReadSequence: 0, accountUpdateRead: null };
     appServer = server;
     const fail = (error) => {
+      if (server.closed) return;
       server.closed = true;
       for (const waiter of server.pending.values()) {
         clearTimeout(waiter.timer);
@@ -85,11 +89,18 @@ function createChatgptSignIn(options) {
       }
       server.pending.clear();
       for (const login of logins.values()) {
-        if (login.state === "pending") Object.assign(login, { state: "failed", error: error.message });
+        if (login.server !== server || login.state !== "pending") continue;
+        clearTimeout(login.timer);
+        Object.assign(login, { state: "failed", error: error.message });
       }
     };
     child.on("error", (error) => fail(new Error(`ChatGPT sign-in could not start: ${error.message}`)));
-    child.on("exit", () => {
+    child.stdin.on("error", (error) => {
+      if (server.closed) return;
+      fail(new Error(`ChatGPT sign-in connection failed: ${error.message}`));
+      child.kill();
+    });
+    child.on("close", () => {
       if (!server.closed) fail(new Error("ChatGPT sign-in stopped before it finished"));
     });
     child.stderr.setEncoding("utf8");

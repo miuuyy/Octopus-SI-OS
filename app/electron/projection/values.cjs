@@ -1,3 +1,5 @@
+const hostPlatform = require("../hostPlatform.cjs");
+const { moveFile, syncDirectory } = require("../windowsStorage.cjs");
 module.exports = { arrayValue, atomicWriteJson, capSetStrings, contentHashHex, createJsonFile, dedupeRows, descriptorIdentity, endpointId, exactObjectKeys, filterByString, groupRowsBy, interfaceActivationRefs, interfaceArtifactTransferProjection, interfaceBindingArtifactNames, interfaceBindingId, isAdmittedInterfaceArtifactMovement, isEeInstanceJsonPath, isPathInside, isPlainRecord, isRunRecordJsonPath, isSortedUniqueStrings, isStringPathMap, ledgerArtifactId, ledgerArtifactLabel, limitRows, mapConcurrentOrdered, numberValue, objectOrEmpty, requiredAbsolutePath, requiredApplicationOperationId, requiredArtifactBindingId, requiredBoolean, requiredContentHash, requiredContractToken, requiredDigest, requiredLocalPackageId, requiredSafeRegistryId, requiredSafeToolId, requiredString, rowTimeMs, safeInterfacePathSegment, streamFragmentValue, stringValue, syncDirectory, timestampOf, topologyArtifactRow, unixSocketReadiness, validJsonPointer, validWorkerEnvironmentFormation, validateAuthoredInterfaceBinding };
 
 const fsSync = require("node:fs");
@@ -112,7 +114,7 @@ async function atomicWriteJson(file, value) {
     await handle.sync();
     await handle.close();
     handle = null;
-    await fs.rename(temporary, file);
+    await moveFile(temporary, file);
     await syncDirectory(directory);
   } finally {
     await handle?.close().catch(() => {});
@@ -130,15 +132,6 @@ async function createJsonFile(file, value) {
     await handle.close();
   }
   await syncDirectory(path.dirname(file));
-}
-
-async function syncDirectory(directory) {
-  const handle = await fs.open(directory, "r");
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
 }
 
 function endpointId(endpoint, key) {
@@ -490,17 +483,19 @@ function interfaceActivationRefs(sidecars) {
 
 async function unixSocketReadiness(socketPath) {
   try {
-    const stat = await fs.stat(socketPath);
-    if (!stat.isSocket()) {
-      return {
-        status: "unavailable",
-        path: socketPath,
-        reason: "artifact hand-in path exists but is not a Unix socket",
-      };
+    if (process.platform !== "win32") {
+      const stat = await fs.stat(socketPath);
+      if (!stat.isSocket()) {
+        return {
+          status: "unavailable",
+          path: socketPath,
+          reason: "artifact hand-in path exists but is not a Unix socket",
+        };
+      }
+      await fs.access(socketPath, fsSync.constants.R_OK | fsSync.constants.W_OK);
     }
-    await fs.access(socketPath, fsSync.constants.R_OK | fsSync.constants.W_OK);
     await new Promise((resolve, reject) => {
-      const socket = net.createConnection(socketPath);
+      const socket = net.createConnection(hostPlatform.localEndpoint(socketPath));
       const finish = (error) => {
         socket.destroy();
         if (error) reject(error);
@@ -514,7 +509,7 @@ async function unixSocketReadiness(socketPath) {
     return {
       status: "ready",
       path: socketPath,
-      reason: "artifact hand-in socket is ready",
+      reason: process.platform === "win32" ? "artifact hand-in pipe is ready" : "artifact hand-in socket is ready",
     };
   } catch (error) {
     const code = stringValue(error?.code);

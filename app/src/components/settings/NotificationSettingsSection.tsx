@@ -22,7 +22,9 @@ export function MarkActivitySettingsRow() {
           value={preferences.markNotifications}
         />
       )}
-      description="Notify about new messages, requests, and marks selected in Inbox."
+      description={window.octopusTransport?.platform === "win32"
+        ? "Show new Inbox activity in Windows. Manage delivery in Settings > System > Notifications."
+        : "Notify about new messages, requests, and marks selected in Inbox."}
       label="Inbox notifications"
     />
   );
@@ -53,7 +55,7 @@ export function NotificationSoundSettingsRow() {
 export function NotificationsSection() {
   const preferences = useClientPreferences();
   const setClientPreferences = useSetClientPreferences();
-  const [permission, setPermission] = useState<NotificationPermission | "unsupported">(readNotificationPermission);
+  const [permission, setPermission] = useState<NotificationPermission | "unsupported" | "native">(readNotificationPermission);
   const [notificationError, setNotificationError] = useState("");
   useAppErrorToast(notificationError);
 
@@ -157,24 +159,27 @@ export function NotificationsSection() {
   );
 }
 
-function readNotificationPermission(): NotificationPermission | "unsupported" {
+function readNotificationPermission(): NotificationPermission | "unsupported" | "native" {
+  if (window.octopusTransport?.platform === "win32") return window.octopusTransport.canShowWindowsNotifications ? "native" : "unsupported";
   return "Notification" in window ? Notification.permission : "unsupported";
 }
 
-function notificationPermissionLabel(permission: NotificationPermission | "unsupported"): string {
+function notificationPermissionLabel(permission: NotificationPermission | "unsupported" | "native"): string {
+  if (permission === "native") return "Managed by Windows";
   if (permission === "granted") return "Allowed";
   if (permission === "denied") return "Denied by system";
   if (permission === "default") return "Not requested";
   return "Unavailable";
 }
 
-function notificationPermissionTone(permission: NotificationPermission | "unsupported"): OcTone {
+function notificationPermissionTone(permission: NotificationPermission | "unsupported" | "native"): OcTone {
   if (permission === "granted") return "success";
   if (permission === "denied") return "danger";
   return "muted";
 }
 
-function notificationPermissionDescription(permission: NotificationPermission | "unsupported"): string {
+function notificationPermissionDescription(permission: NotificationPermission | "unsupported" | "native"): string {
+  if (permission === "native") return "To change delivery or silence alerts, open Windows Settings > System > Notifications.";
   if (permission === "granted") return "The desktop is allowed to display notifications.";
   if (permission === "denied") return "macOS or the browser has denied notification permission.";
   if (permission === "default") return "Permission has not been requested from this environment yet.";

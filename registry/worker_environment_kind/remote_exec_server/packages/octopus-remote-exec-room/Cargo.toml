@@ -22,6 +22,9 @@ octopus-tool-handlers = { path = "../../../../../crates/octopus-tool-handlers" }
 octopus-util-pathuri = { path = "../../../process_session/packages/octopus-util-pathuri" }
 octopus-worker-env = { path = "../../../../../crates/octopus-worker-env" }
 
+[target.'cfg(windows)'.dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.182"
 

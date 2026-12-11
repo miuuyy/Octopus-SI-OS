@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('node:fs/promises');
-const { constants } = require('node:fs');
+const { createBrowserStorage } = require('./browser-storage.cjs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
@@ -20,22 +20,21 @@ function needsNativeBrowserHost(plannedWrites) {
   });
 }
 
-async function plainDirectory(directory, privateMode) {
-  const stat = await fs.lstat(directory);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid()
-      || (privateMode && (stat.mode & 0o777) !== 0o700)
+async function plainDirectory(storage, directory, privateMode) {
+  const stat = await fs.lstat(directory, { bigint: true });
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !storage.access(directory, stat, privateMode ? 0o700 : undefined)
       || await fs.realpath(directory) !== directory) {
     throw new Error('Browser host setup requires an owned canonical directory');
   }
   return stat;
 }
 
-async function planBrowserNativeHost({ octopusHomeRoot, plannedWrites }) {
+async function planBrowserNativeHost({ octopusHomeRoot, plannedWrites, windowsStorage, nativePath }) {
   const created = [];
   async function rollback() {
     for (const entry of [...created].reverse()) {
       try {
-        const stat = await fs.lstat(entry.path);
+        const stat = await fs.lstat(entry.path, { bigint: true });
         if (!stat.isDirectory() || stat.isSymbolicLink() || stat.dev !== entry.dev || stat.ino !== entry.ino) continue;
         await fs.rmdir(entry.path);
       } catch (error) {
@@ -44,15 +43,16 @@ async function planBrowserNativeHost({ octopusHomeRoot, plannedWrites }) {
     }
   }
   if (!needsNativeBrowserHost(plannedWrites)) return { writes: [], rollback };
+  const storage = createBrowserStorage(windowsStorage, nativePath);
   try {
-    if (!path.isAbsolute(octopusHomeRoot)) throw new Error('Browser host setup requires an absolute Home');
-    await plainDirectory(octopusHomeRoot, false);
+    if (!storage.absolute(octopusHomeRoot)) throw new Error('Browser host setup requires an absolute Home');
+    await plainDirectory(storage, octopusHomeRoot, false);
     const hostPath = path.join(octopusHomeRoot, 'host.json');
-    const handle = await fs.open(hostPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const handle = await storage.open(hostPath);
     let before;
     try {
       const stat = await handle.stat();
-      if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.size > MAX_HOST_BYTES) {
+      if (!stat.isFile() || stat.nlink !== 1 || !storage.access(hostPath, stat) || stat.size > MAX_HOST_BYTES) {
         throw new Error('Browser host setup requires an owned bounded host manifest');
       }
       before = await handle.readFile();
@@ -67,13 +67,13 @@ async function planBrowserNativeHost({ octopusHomeRoot, plannedWrites }) {
       if (typeof value !== 'string' || !path.isAbsolute(value)) throw new Error('Host manifest root must be an absolute path');
     }
     const root = Object.hasOwn(host.root_refs, SLOT)
-      ? host.root_refs[SLOT]
+      ? storage.nativePath(host.root_refs[SLOT])
       : path.join(octopusHomeRoot, 'client', 'browser-native-host');
-    if (path.normalize(root) !== root) throw new Error('Browser native host root must be canonical');
+    if (!storage.absolute(root) || path.resolve(root) !== root || path.parse(root).root === root) throw new Error('Browser native host root must be canonical');
     const missing = [];
     let cursor = root;
     while (true) {
-      try { await plainDirectory(cursor, cursor === root); break; }
+      try { await plainDirectory(storage, cursor, cursor === root); break; }
       catch (error) {
         if (error.code !== 'ENOENT') throw error;
         missing.push(cursor);
@@ -83,11 +83,11 @@ async function planBrowserNativeHost({ octopusHomeRoot, plannedWrites }) {
       }
     }
     for (const directory of missing.reverse()) {
-      await fs.mkdir(directory, { mode: 0o700 });
-      const stat = await plainDirectory(directory, true);
+      await storage.mkdir(directory, true);
+      const stat = await plainDirectory(storage, directory, true);
       created.push({ path: directory, dev: stat.dev, ino: stat.ino });
     }
-    await plainDirectory(root, true);
+    await plainDirectory(storage, root, true);
     host.root_refs[SLOT] = root;
     const content = `${JSON.stringify(host, null, 2)}\n`;
     return {

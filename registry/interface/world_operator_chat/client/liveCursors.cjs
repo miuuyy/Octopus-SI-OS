@@ -125,8 +125,11 @@ function persistLiveCursor(octopusHome, interfaceId, cursor) {
       await handle.sync();
       await handle.close();
       handle = null;
-      await fs.rename(temporary, cursorPath);
-      await fs.chmod(cursorPath, 0o600);
+      if (process.platform === "win32") require("./windowsHost.cjs").storage().moveWriteThrough(temporary, cursorPath, true);
+      else {
+        await fs.rename(temporary, cursorPath);
+        await fs.chmod(cursorPath, 0o600);
+      }
       await syncDirectory(path.dirname(cursorPath));
     } finally {
       await handle?.close().catch(() => {});

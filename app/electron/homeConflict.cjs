@@ -1,4 +1,6 @@
 "use strict";
+const hostPlatform = require("./hostPlatform.cjs");
+
 
 const fs = require("node:fs");
 const net = require("node:net");
@@ -162,7 +164,7 @@ function sendControlStop(currentHome, timeoutMs = CONTROL_TIMEOUT_MS) {
   const socketPath = path.join(currentHome, "state", "runtime-instance", "control.sock");
   return new Promise((resolve) => {
     let settled = false;
-    const socket = net.createConnection(socketPath);
+    const socket = net.createConnection(hostPlatform.localEndpoint(socketPath));
     const finish = (accepted) => {
       if (settled) return;
       settled = true;

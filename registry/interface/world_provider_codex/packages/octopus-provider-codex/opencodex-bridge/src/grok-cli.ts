@@ -124,6 +124,11 @@ export function createGrokCliAdapter(provider: OcxProviderConfig, deps: GrokCliA
           GROK_SUBAGENTS: "0", GROK_MEMORY: "0", GROK_WEB_FETCH: "0",
           ...Object.fromEntries(["PATH", "USER", "LANG"].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : [])),
         };
+        if (process.platform === "win32") {
+          if (!process.env.SystemRoot) throw new Error("The Windows system directory was not declared for Grok");
+          Object.assign(env, { SystemRoot: process.env.SystemRoot, TEMP: directory, TMP: directory,
+            USERPROFILE: turnHome, APPDATA: turnHome, LOCALAPPDATA: turnHome });
+        }
         await runGrok(args, env, wireByGrok, bridge.requireToolCall, incoming, emit, deps);
       } finally {
         await rm(directory, { recursive: true, force: true });
@@ -144,7 +149,8 @@ async function runGrok(
   incoming.onPhysicalSend?.({ ordinal: 1 });
   let child: ChildProcess;
   try {
-    child = (deps.spawn ?? nodeSpawn)("grok", args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    const executable = process.platform === "win32" ? "grok.exe" : "grok";
+    child = (deps.spawn ?? nodeSpawn)(executable, args, { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   } catch (error) {
     emit(failure(`Grok CLI could not start: ${error instanceof Error ? error.message : String(error)}`, "cli_spawn_failed"));
     return;

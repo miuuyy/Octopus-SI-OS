@@ -3,7 +3,7 @@ import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 
 import { useClientPreferences } from "../../clientPreferences";
 import { createPortal } from "react-dom";
 import { useFloatingMenu } from "../../design-system/useFloatingMenu";
-import { clientDialogOwnsCommands } from "../../keyboardShortcuts";
+import { clientDialogOwnsCommands, isPrimaryModifier } from "../../keyboardShortcuts";
 import { ClientSurfaceRenderer } from "../../client-surfaces/ClientSurfaceRenderer";
 import type { AdmittedClientSurfaceDocument } from "../../client-surfaces/types";
 import type { RunProjection, WorkerEnvironmentProjection, WorkerEnvironmentSurfaceProjection } from "../../data/topology";
@@ -198,7 +198,7 @@ export function RunEnvironmentView({ accessProfile, assistantCodeComments = [], 
 
   useEffect(() => {
     const handleWorkspaceShortcut = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || clientDialogOwnsCommands() || !viewRef.current?.contains(event.target as Node)) return;
+      if (event.defaultPrevented || event.isComposing || clientDialogOwnsCommands() || !viewRef.current?.contains(event.target as Node)) return;
       const target = event.target as HTMLElement;
       const editing = target.matches("input, textarea, [contenteditable=true]");
       if (event.ctrlKey && !event.altKey && !event.metaKey && event.key === "Tab" && openPanels.length) {
@@ -208,7 +208,8 @@ export function RunEnvironmentView({ accessProfile, assistantCodeComments = [], 
         panelTabs.selectTab(next.id);
         return;
       }
-      if (!event.metaKey || event.altKey || event.ctrlKey || editing) return;
+      if (!isPrimaryModifier(event) || event.altKey || editing) return;
+      const windows = window.octopusTransport?.platform === "win32";
       if (event.shiftKey && (event.key === "[" || event.key === "]") && openPanels.length) {
         event.preventDefault();
         const current = Math.max(0, openPanels.findIndex((panel) => panel.id === activePanelId));
@@ -216,12 +217,12 @@ export function RunEnvironmentView({ accessProfile, assistantCodeComments = [], 
         panelTabs.selectTab(next.id);
         return;
       }
-      if (!event.shiftKey && event.key.toLowerCase() === "w" && !newTabOpen && activePanel) {
+      if (!event.shiftKey && (windows ? event.code === "KeyW" : event.key.toLowerCase() === "w") && !newTabOpen && activePanel) {
         event.preventDefault();
         closePanel(activePanel.id);
         return;
       }
-      if (!event.shiftKey && event.key.toLowerCase() === "t") {
+      if (!event.shiftKey && (windows ? event.code === "KeyT" : event.key.toLowerCase() === "t")) {
         event.preventDefault();
         panelTabs.selectTab("");
       }

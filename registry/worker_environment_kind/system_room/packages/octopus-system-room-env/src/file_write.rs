@@ -1,5 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(unix)]
 use std::fs::OpenOptions;
+#[cfg(windows)]
+pub(crate) use octopus_file_storage::windows::open_regular;
+
+#[cfg(unix)]
+pub(crate) fn open_regular(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -96,14 +104,16 @@ struct WriteRequest {
 
 pub(crate) fn lock_invocation(directory: &Path) -> Result<std::fs::File, String> {
     std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
-    let mut options = OpenOptions::new();
-    options.create(true).truncate(false).read(true).write(true);
+    let path = directory.join("lock");
+    #[cfg(windows)]
+    let opened = octopus_file_storage::windows::open_or_create(&path);
     #[cfg(unix)]
-    {
+    let opened = {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let lock = options.open(directory.join("lock")).map_err(|error| error.to_string())?;
+        OpenOptions::new().create(true).truncate(false).read(true).write(true)
+            .mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path)
+    };
+    let lock = opened.map_err(|error| error.to_string())?;
     if !lock.metadata().map_err(|error| error.to_string())?.is_file() {
         return Err("file.write invocation lock is not a regular file".into());
     }
@@ -238,7 +248,7 @@ fn parse_write_requests(
             }
             pinned.before_hash.as_deref().map(|hash| read_preimage(effect_root, hash, max_payload_bytes)).transpose()?
         } else {
-            match std::fs::File::open(&target) {
+            match open_regular(&target) {
                 Ok(file) => {
                     let mut bytes = Vec::new();
                     file.take(max_payload_bytes.checked_add(1).ok_or("file.write read limit overflow")?)
@@ -467,7 +477,7 @@ fn read_preimage(effect_root: &Path, hash: &str, max_bytes: u64) -> Result<Vec<u
     parse_content_hash(hash, "recorded before_hash")?;
     let path = effect_root.join("blobs").join(hash);
     let mut bytes = Vec::new();
-    std::fs::File::open(&path).map_err(|error| format!("file.write preimage '{}' is unavailable: {error}", path.display()))?
+    open_regular(&path).map_err(|error| format!("file.write preimage '{}' is unavailable: {error}", path.display()))?
         .take(max_bytes.checked_add(1).ok_or("file.write read limit overflow")?)
         .read_to_end(&mut bytes).map_err(|error| error.to_string())?;
     if bytes.len() as u64 > max_bytes || ContentHash::of_bytes(&bytes).to_hex() != hash {
@@ -520,7 +530,7 @@ pub(crate) fn install_effect_record(path: &Path, bytes: &[u8]) -> Result<(), Str
                     path.display()
                 ));
             }
-            std::fs::File::open(path).and_then(|file| octopus_file_storage::sync_ordered(&file))
+            open_regular(path).and_then(|file| octopus_file_storage::sync_ordered(&file))
                 .map_err(|error| format!("file.write existing effect record '{}' cannot be synchronized: {error}", path.display()))?;
             sync_parent(path)
         }
@@ -568,6 +578,11 @@ pub(crate) fn configured_write_roots(values: &[PathBuf]) -> Result<Vec<AbsPath>,
     let mut roots = Vec::with_capacity(values.len());
     let mut unresolved = Vec::new();
     for path in values {
+        #[cfg(windows)]
+        if path.as_os_str() == "/" {
+            roots.push(AbsPath::new(path).map_err(|error| error.to_string())?);
+            continue;
+        }
         if !path.is_absolute() {
             return Err(format!(
                 "file.write configured root must be absolute: {}",
@@ -657,7 +672,11 @@ pub(crate) fn canonicalize_declared_path(path: &Path) -> Result<AbsPath, String>
                 for component in suffix.iter().rev() {
                     canonical.push(component);
                 }
-                if canonical.components().any(|component| component.as_os_str() == publication::COORDINATION_DIRECTORY) {
+                if canonical.components().any(|component| {
+                    let name = component.as_os_str();
+                    name == publication::COORDINATION_DIRECTORY || (cfg!(windows)
+                        && name.eq_ignore_ascii_case(std::ffi::OsStr::new(publication::COORDINATION_DIRECTORY)))
+                }) {
                     return Err("file.write publication metadata is not an ordinary file target".into());
                 }
                 return AbsPath::new(&canonical).map_err(|error| {
@@ -710,11 +729,11 @@ pub(crate) fn stage_write(
             ".{name}.octopus-file-write-{}-{nonce}.tmp",
             std::process::id()
         ));
-        let mut file = match OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&staged)
-        {
+        #[cfg(windows)]
+        let opened = octopus_file_storage::windows::create_new(&staged);
+        #[cfg(unix)]
+        let opened = OpenOptions::new().create_new(true).write(true).open(&staged);
+        let mut file = match opened {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
@@ -746,8 +765,7 @@ pub(crate) fn sync_parent(target: &std::path::Path) -> Result<(), String> {
             target.display()
         )
     })?;
-    std::fs::File::open(parent)
-        .and_then(|directory| octopus_file_storage::sync_ordered(&directory))
+    octopus_file_storage::sync_directory_ordered(parent)
         .map_err(|error| {
             format!(
                 "file.write could not synchronize parent directory '{}': {error}",

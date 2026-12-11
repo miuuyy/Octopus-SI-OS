@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use octopus_context_collections::{
     BoundCollection, CollectionSelection, ScopeContext, normalized_selection, parse_entry,
@@ -932,25 +932,7 @@ fn read_descriptor_value(root: &Path, kind: &str, id: &str) -> Result<Value, Str
 }
 
 fn regular_path(path: &Path) -> Result<(), String> {
-    let mut current = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::RootDir | Component::Normal(_) => current.push(component.as_os_str()),
-            _ => return Err(format!("unsafe publication path '{}'", path.display())),
-        }
-        match std::fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(format!(
-                    "publication path '{}' contains a symlink",
-                    current.display()
-                ));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    Ok(())
+    crate::check_registry_path(path, "publication")
 }
 
 fn plan_snapshot(

@@ -51,6 +51,9 @@ impl RuntimeInstance {
         if root.exists() {
             std::fs::remove_dir_all(&root)?;
         }
+        #[cfg(windows)]
+        octopus_file_storage::windows::create_private_directory(&root)?;
+        #[cfg(unix)]
         std::fs::create_dir(&root)?;
         let now = unix_ms()?;
         let record = RuntimeInstanceRecord {
@@ -99,8 +102,14 @@ impl RuntimeInstance {
             .open(&staged)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
-        std::fs::rename(&staged, &self.state_path)?;
-        std::fs::File::open(&self.root)?.sync_all()?;
+        drop(file);
+        #[cfg(unix)]
+        {
+            std::fs::rename(&staged, &self.state_path)?;
+            std::fs::File::open(&self.root)?.sync_all()?;
+        }
+        #[cfg(windows)]
+        octopus_file_storage::windows::rename(&staged, &self.state_path, true)?;
         self._lock.verify()?;
         Ok(())
     }
@@ -113,7 +122,10 @@ impl Drop for RuntimeInstance {
         if owned {
             let _ = std::fs::remove_dir_all(&self.root);
             if let Some(parent) = self.root.parent() {
+                #[cfg(unix)]
                 let _ = std::fs::File::open(parent).and_then(|directory| directory.sync_all());
+                #[cfg(windows)]
+                let _ = octopus_file_storage::sync_directory_ordered(parent);
             }
         }
     }
@@ -236,7 +248,6 @@ mod tests {
         assert!(serde_json::from_value::<RuntimeInstanceRecord>(encoded).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn shared_runtime_lock_excludes_startup_without_touching_state_records() {
         let temporary = tempfile::tempdir().unwrap();

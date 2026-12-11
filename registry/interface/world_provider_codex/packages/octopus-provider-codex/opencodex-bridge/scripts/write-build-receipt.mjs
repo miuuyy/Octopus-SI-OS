@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const self = fileURLToPath(import.meta.url);
 const root = resolve(dirname(self), "..");
-const binary = resolve(root, "bin/octopus-opencodex-bridge");
+const executable = process.platform === "win32" ? "bin/octopus-opencodex-bridge.exe" : "bin/octopus-opencodex-bridge";
+const binary = resolve(root, executable);
 const metafile = resolve(root, "node_modules/.cache/octopus-opencodex-bridge/metafile.json");
 const entryPoint = "src/main.ts";
 const readJson = (name) => JSON.parse(readFileSync(resolve(root, name), "utf8"));
@@ -30,12 +31,19 @@ if (
 
 const meta = JSON.parse(readFileSync(metafile, "utf8"));
 rmSync(metafile);
-if (!Object.values(meta.outputs ?? {}).some((output) => output?.entryPoint === entryPoint)) {
+const portablePath = name => name.split(sep).join("/");
+if (!Object.values(meta.outputs ?? {}).some(output => typeof output?.entryPoint === "string" && portablePath(output.entryPoint) === entryPoint)) {
   throw new Error(`bridge build metafile does not describe the ${entryPoint} executable`);
 }
 const inside = (base, file) => file.startsWith(base + sep);
 const packagePrefix = `node_modules/${packageName}/`;
-const bridgeInputs = Object.keys(meta.inputs ?? {}).filter((name) => !name.startsWith("node_modules/")).sort();
+const sourceInputs = new Map();
+for (const [key, details] of Object.entries(meta.inputs ?? {})) {
+  const name = portablePath(key);
+  if (sourceInputs.has(name)) throw new Error(`Duplicate bridge build input '${name}'`);
+  sourceInputs.set(name, details);
+}
+const bridgeInputs = [...sourceInputs.keys()].filter(name => !name.startsWith("node_modules/")).sort();
 for (const name of bridgeInputs) {
   if (!inside(root, resolve(root, name)) || !existsSync(resolve(root, name))) {
     throw new Error(`bridge build input '${name}' is not a file of the bridge owner folder`);
@@ -116,9 +124,11 @@ for (const file of scanned) {
   for (const match of source.matchAll(new RegExp(scope, "g"))) {
     if (!isCovered(match.index)) throw new Error(`${file}: references ${packageName} in a form the used_surfaces check does not read`);
   }
-  for (const record of meta.inputs?.[file]?.imports ?? []) {
-    if (record.external || typeof record.path !== "string" || !record.path.startsWith(packagePrefix)) continue;
-    if (!statements.has(record.original) || surfaceOf(record.original) !== record.path.slice(packagePrefix.length)) {
+  for (const record of sourceInputs.get(file)?.imports ?? []) {
+    if (record.external || typeof record.path !== "string") continue;
+    const imported = portablePath(record.path);
+    if (!imported.startsWith(packagePrefix)) continue;
+    if (!statements.has(record.original) || surfaceOf(record.original) !== imported.slice(packagePrefix.length)) {
       throw new Error(`${file}: bundled import '${record.original}' is not a named import the used_surfaces check reads`);
     }
   }
@@ -149,7 +159,7 @@ const files = Object.fromEntries(inputs.map((name) => [name, digest(readFileSync
 const binaryBytes = readFileSync(binary);
 const receipt = {
   schema_version: 1,
-  executable: "bin/octopus-opencodex-bridge",
+  executable,
   executable_sha256: digest(binaryBytes),
   executable_bytes: statSync(binary).size,
   inputs: files,

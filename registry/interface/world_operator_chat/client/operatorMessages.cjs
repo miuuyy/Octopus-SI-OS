@@ -7,6 +7,7 @@ const path = require("node:path");
 const { homeStateClientContext } = require("../home-state.cjs");
 const { MAX_OPERATOR_ATTACHMENT_BYTES, MAX_OPERATOR_ATTACHMENT_COUNT, MAX_OPERATOR_ATTACHMENT_TOTAL_BYTES, MAX_OPERATOR_CLIENT_CONTEXT_BYTES, MAX_OPERATOR_CLIENT_CONTEXT_ENTRIES } = require("./constants.cjs");
 const { syncDirectory } = require("./publication.cjs");
+const { storage } = require("./windowsHost.cjs");
 const { canonicalJson, pathIsWithin, safeContractToken } = require("./topologyPlan.cjs");
 const { absolutePath, contentHashHex, nonNegativeInteger, randomToken, readJsonIfPresent, requiredArray, requiredObject, requiredString, safeFilename, sha256Hex, stringValue } = require("./values.cjs");
 
@@ -254,7 +255,8 @@ async function writeExactOperatorMessageFile(filePath, bytes, description) {
       await handle.close();
     }
     try {
-      await fs.link(temporary, filePath);
+      if (process.platform === "win32") storage().moveWriteThrough(temporary, filePath, false);
+      else await fs.link(temporary, filePath);
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
       const existing = await fs.readFile(filePath);
@@ -352,14 +354,15 @@ async function materializeAttachments(plans) {
       if (copied.isSymbolicLink() || !copied.isFile() || copied.size !== expectedSize || await sha256File(temporary) !== expectedHash) {
         throw new Error("Attachment stage changed while it was being made durable.");
       }
-      const handle = await fs.open(temporary, "r");
+      const handle = await fs.open(temporary, process.platform === "win32" ? "r+" : "r");
       try {
         await handle.sync();
       } finally {
         await handle.close();
       }
       try {
-        await fs.link(temporary, payloadPath);
+        if (process.platform === "win32") storage().moveWriteThrough(temporary, payloadPath, false);
+        else await fs.link(temporary, payloadPath);
       } catch (error) {
         if (error?.code !== "EEXIST") throw error;
         const existing = await fs.lstat(payloadPath);

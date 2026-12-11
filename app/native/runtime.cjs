@@ -13,7 +13,9 @@ function clientRuntime() {
   const pin = JSON.parse(fs.readFileSync(path.join(__dirname, "runtime.json"), "utf8"));
   const archives = pin?.electron_archive_sha256;
   if (pin?.schema_version !== 1 || !exactVersion.test(pin.electron) || !exactVersion.test(pin.node) || !digest.test(pin.node_headers_sha256 ?? "")
-    || !archives || Object.keys(archives).sort().join(",") !== "darwin-arm64,darwin-x64" || !Object.values(archives).every((value) => digest.test(value))) {
+    || !archives || Object.keys(archives).sort().join(",") !== "darwin-arm64,darwin-x64,win32-x64" || !Object.values(archives).every((value) => digest.test(value))
+    || !digest.test(pin.windows_x64?.node_archive_sha256 ?? "") || !exactVersion.test(pin.windows_x64?.python ?? "")
+    || !digest.test(pin.windows_x64?.python_archive_sha256 ?? "")) {
     throw new Error("app/native/runtime.json is not a valid client runtime pin");
   }
   const declared = JSON.parse(fs.readFileSync(path.join(appRoot, "package.json"), "utf8")).devDependencies?.electron;
@@ -64,22 +66,27 @@ async function fetchNodeHeaders(buildRoot = path.join(appRoot, "build")) {
 }
 
 function fetchElectron(architecture = process.arch) {
-  if (process.platform !== "darwin") throw new Error("The client Electron runtime is pinned for macOS");
+  const platform = process.platform;
+  const target = `${platform}-${architecture}`;
   const { electron, node, electron_archive_sha256: archives } = clientRuntime();
-  if (!Object.hasOwn(archives, `darwin-${architecture}`)) throw new Error(`The client runtime pins no Electron archive for darwin-${architecture}`);
+  if (!Object.hasOwn(archives, target)) throw new Error(`The client runtime pins no Electron archive for ${target}`);
   const installed = JSON.parse(fs.readFileSync(path.join(electronRoot, "package.json"), "utf8")).version;
   if (installed !== electron) throw new Error(`app/node_modules/electron is ${installed}, but the client runtime pins Electron ${electron}; run npm ci in app`);
-  const archive = `electron-v${electron}-darwin-${architecture}.zip`;
+  const archive = `electron-v${electron}-${target}.zip`;
   const checksums = JSON.parse(fs.readFileSync(path.join(electronRoot, "checksums.json"), "utf8"));
-  if (checksums[archive] !== archives[`darwin-${architecture}`]) throw new Error(`Electron's checksums.json disagrees with the sha256 of ${archive} pinned in app/native/runtime.json`);
-  const environment = { ...process.env, ELECTRON_INSTALL_PLATFORM: "darwin", ELECTRON_INSTALL_ARCH: architecture, npm_config_arch: architecture };
+  if (checksums[archive] !== archives[target]) throw new Error(`Electron's checksums.json disagrees with the sha256 of ${archive} pinned in app/native/runtime.json`);
+  const environment = { ...process.env, ELECTRON_INSTALL_PLATFORM: platform, ELECTRON_INSTALL_ARCH: architecture, npm_config_arch: architecture };
   for (const key of ["electron_use_remote_checksums", "npm_config_electron_use_remote_checksums", "ELECTRON_OVERRIDE_DIST_PATH"]) delete environment[key];
   const install = spawnSync(process.execPath, [path.join(electronRoot, "install.js")], { cwd: electronRoot, env: environment, stdio: ["ignore", 2, 2] });
   if (install.error) throw install.error;
   if (install.status !== 0) throw new Error(`Electron ${electron} download failed (${install.status ?? install.signal})`);
-  const bundlePath = path.join(electronRoot, "dist", "Electron.app");
-  const probe = spawnSync(path.join(bundlePath, "Contents", "MacOS", "Electron"), ["-e", "process.stdout.write(JSON.stringify({ electron: process.versions.electron, node: process.versions.node, arch: process.arch }))"], {
-    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ELECTRON_RUN_AS_NODE: "1" }, encoding: "utf8", timeout: 60000,
+  const dist = path.join(electronRoot, "dist");
+  const bundlePath = platform === "win32" ? dist : path.join(dist, "Electron.app");
+  const binary = platform === "win32" ? path.join(dist, "electron.exe") : path.join(bundlePath, "Contents", "MacOS", "Electron");
+  const probe = spawnSync(binary, ["-e", "process.stdout.write(JSON.stringify({ electron: process.versions.electron, node: process.versions.node, arch: process.arch }))"], {
+    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ELECTRON_RUN_AS_NODE: "1",
+      ...(platform === "win32" ? { SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP } : {}) },
+    encoding: "utf8", timeout: 60000, windowsHide: true,
   });
   if (probe.error) throw probe.error;
   let versions = null;

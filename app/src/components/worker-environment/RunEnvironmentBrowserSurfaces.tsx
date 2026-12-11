@@ -482,8 +482,8 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
     <div
       className="we-browser-shell"
       onKeyDownCapture={(event) => {
-        if (!(event.metaKey || event.ctrlKey) || event.altKey || !active) return;
-        const key = event.key.toLowerCase();
+        if (!(event.metaKey || event.ctrlKey) || event.altKey || !active || event.nativeEvent.isComposing) return;
+        const key = window.octopusTransport?.platform === "win32" ? event.code.replace(/^Key/, "").toLowerCase() : event.key.toLowerCase();
         if (key === "l") {
           event.preventDefault();
           event.stopPropagation();
@@ -565,7 +565,7 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
                 label="Find in page"
                 onClick={openBrowserFind}
                 role="menuitem"
-                trailing={<span>⌘F</span>}
+                trailing={<span>{window.octopusTransport?.platform === "win32" ? "Ctrl+F" : "⌘F"}</span>}
               />
               <div aria-hidden="true" className="mx-1 my-1 h-px bg-token-border" />
               <div aria-label="Zoom" className="flex items-center gap-1 rounded-lg px-[var(--padding-row-x)] py-0.5 text-sm" role="group">
@@ -1126,7 +1126,7 @@ function NativeBrowserSurface({ active, environment, surface }: { active: boolea
   }
   return <div className="we-browser-shell is-native" onKeyDownCapture={(event) => {
     if (!active || !(event.metaKey || event.ctrlKey) || event.altKey || event.nativeEvent.isComposing) return;
-    const key = event.key.toLowerCase();
+    const key = window.octopusTransport?.platform === "win32" ? event.code.replace(/^Key/, "").toLowerCase() : event.key.toLowerCase();
     if (key !== "l" && (key !== "f" || !ready)) return;
     event.preventDefault(); event.stopPropagation();
     if (key === "l") { address.current?.focus(); address.current?.select(); } else openFind();

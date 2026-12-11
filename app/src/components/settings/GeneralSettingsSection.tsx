@@ -185,8 +185,8 @@ export function GeneralSection({ accessProfile, surfaces }: { accessProfile: Oct
                 onChange={(sendShortcut) => setClientPreferences({ sendShortcut })}
                 options={[
                   { value: "enter", label: "Enter" },
-                  { value: "cmd-if-multiline", label: "⌘ Enter for multiline prompts" },
-                  { value: "cmd-always", label: "⌘ Enter always" },
+                  { value: "cmd-if-multiline", label: window.octopusTransport?.platform === "win32" ? "Ctrl+Enter for multiline prompts" : "⌘ Enter for multiline prompts" },
+                  { value: "cmd-always", label: window.octopusTransport?.platform === "win32" ? "Ctrl+Enter always" : "⌘ Enter always" },
                 ]}
                 value={preferences.sendShortcut}
               />

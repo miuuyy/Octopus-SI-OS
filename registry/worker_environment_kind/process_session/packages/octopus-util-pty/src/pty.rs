@@ -56,6 +56,8 @@ pub fn conpty_supported() -> bool {
 #[cfg(not(target_os = "macos"))]
 struct PtyChildTerminator {
     killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
+    #[cfg(windows)]
+    job: Arc<crate::win::JobObject>,
     #[cfg(unix)]
     process_group_id: Option<u32>,
 }
@@ -97,6 +99,9 @@ impl ChildTerminator for PtyChildTerminator {
             return crate::process_group::process_group_has_exited(process_group_id);
         }
 
+        #[cfg(windows)]
+        return self.job.is_empty();
+        #[cfg(not(windows))]
         Ok(true)
     }
 }
@@ -161,8 +166,8 @@ pub async fn spawn_process_with_inherited_fds(
         anyhow::bail!("missing program for PTY spawn");
     }
 
-    #[cfg(not(unix))]
-    let _ = inherited_fds;
+    #[cfg(windows)]
+    crate::win::validate_launch(program, arg0.as_deref(), inherited_fds)?;
 
     #[cfg(unix)]
     if !inherited_fds.is_empty() {
@@ -201,6 +206,11 @@ async fn spawn_process_portable(
     }
 
     let child = pair.slave.spawn_command(command_builder)?;
+    #[cfg(windows)]
+    let job = (child.as_ref() as &dyn portable_pty::Child)
+        .downcast_ref::<crate::win::WinChild>()
+        .ok_or_else(|| anyhow::anyhow!("ConPTY process is missing its Windows job"))?
+        .job();
     #[cfg(not(target_os = "macos"))]
     let mut child = child;
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -241,20 +251,16 @@ async fn spawn_process_portable(
         });
 
         let mut writer_rx = writer_rx;
-        let writer = pair.master.take_writer()?;
-        let writer = Arc::new(tokio::sync::Mutex::new(writer));
-        let writer_handle: JoinHandle<()> = tokio::spawn({
-            let writer = Arc::clone(&writer);
-            async move {
+        let mut writer = pair.master.take_writer()?;
+        let writer_handle = tokio::task::spawn_blocking(move || {
+            use std::io::Write;
+            #[cfg(windows)]
+            let mut windows_input = crate::WindowsTtyInputNormalizer::default();
+            while let Some(bytes) = writer_rx.blocking_recv() {
                 #[cfg(windows)]
-                let mut windows_input = crate::WindowsTtyInputNormalizer::default();
-                while let Some(bytes) = writer_rx.recv().await {
-                    #[cfg(windows)]
-                    let bytes = windows_input.normalize(&bytes);
-                    let mut guard = writer.lock().await;
-                    use std::io::Write;
-                    let _ = guard.write_all(&bytes);
-                    let _ = guard.flush();
+                let bytes = windows_input.normalize(&bytes);
+                if writer.write_all(&bytes).and_then(|_| writer.flush()).is_err() {
+                    break;
                 }
             }
         });
@@ -301,6 +307,8 @@ async fn spawn_process_portable(
         #[cfg(not(target_os = "macos"))]
         Box::new(PtyChildTerminator {
             killer,
+            #[cfg(windows)]
+            job,
             #[cfg(unix)]
             process_group_id,
         }),

@@ -259,8 +259,8 @@ pub fn collect_declared_host_slots(
             let metadata = std::fs::symlink_metadata(entry.path()).map_err(|source| HostManifestError::WekRegistryRead { path: entry.path(), source })?;
             #[cfg(unix)]
             let private = { use std::os::unix::fs::PermissionsExt; metadata.permissions().mode() & 0o077 == 0 };
-            #[cfg(not(unix))]
-            let private = false;
+            #[cfg(windows)]
+            let private = octopus_file_storage::windows::verify_private_directory(&entry.path()).is_ok();
             if !metadata.is_dir() || metadata.file_type().is_symlink() || !private {
                 return Err(HostManifestError::WekRegistryRead { path: entry.path(), source: std::io::Error::other("reserved publication metadata is not an exact private directory") });
             }
@@ -327,7 +327,7 @@ pub fn resolve_host_roots(
     declared: &[DeclaredHostSlot],
 ) -> Result<ResolvedHostRoots, HostManifestError> {
     for (slot, value) in &manifest.root_refs {
-        if !value.is_absolute() {
+        if !octopus_interface_transport::is_host_root(value) {
             return Err(HostManifestError::NonAbsoluteSlot {
                 path: path.to_path_buf(),
                 slot: slot.clone(),
@@ -407,6 +407,9 @@ fn normalize_generated_root(
     slot: &str,
     value: PathBuf,
 ) -> Result<PathBuf, HostManifestError> {
+    if cfg!(windows) && value.as_os_str() == "/" {
+        return Ok(value);
+    }
     if !value.is_absolute() {
         return Err(HostManifestError::NonAbsoluteSlot {
             path: manifest_path.to_path_buf(),

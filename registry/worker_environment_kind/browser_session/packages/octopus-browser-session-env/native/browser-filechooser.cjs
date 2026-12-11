@@ -4,6 +4,7 @@ const { validatePermissionOffer } = require('./browser-permissions.cjs');
 
 const fs = require('node:fs/promises');
 const { constants } = require('node:fs');
+const { createBrowserStorage } = require('./browser-storage.cjs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const QUOTA = 268435456;
@@ -21,18 +22,18 @@ function id(value) { if (typeof value !== 'string' || !/^[a-f0-9]{32}$/.test(val
 function canonical(value) { return Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object' ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value); }
 function sha(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
 function digest(value) { if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) fail('File payload requires an exact SHA256'); return value; }
-function filename(value) { if (typeof value !== 'string' || !value || ['.', '..'].includes(value) || /[\x00/\\]/.test(value) || Buffer.byteLength(value) > 255) fail('Upload filename must be one bounded basename'); return value; }
+function filename(storage, value) { if (typeof value !== 'string' || !value || !storage.validName(value) || ['.', '..'].includes(value) || /[\x00/\\]/.test(value) || Buffer.byteLength(value) > 255) fail('Upload filename must be one bounded basename'); return value; }
 function ref(value) { exact(value, ['id', 'content']); if (typeof value.id !== 'string' || !value.id || value.id.includes('\0') || !Array.isArray(value.content) || value.content.length !== 32 || value.content.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)) fail('Upload artifact reference is malformed'); }
-async function directory(root, parts) {
+async function directory(storage, root, parts) {
   let current = root;
   for (const part of ['', ...parts]) {
-    if (part) { current = path.join(current, part); try { await fs.mkdir(current, { mode: 0o700 }); } catch (error) { if (error.code !== 'EEXIST') throw error; } }
+    if (part) { current = path.join(current, part); await storage.mkdir(current); }
     const stat = await fs.lstat(current);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700 || await fs.realpath(current) !== current) fail('Upload storage must be canonical owned mode0700 directories');
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !storage.access(current, stat, 0o700) || await fs.realpath(current) !== current) fail('Upload storage must be canonical private owner directories');
   }
   return current;
 }
-function createBrowserFileChoosers({ hostRoot, hostGeneration, requireTarget, ensureDebugger, permissions }) {
+function createBrowserFileChoosers({ hostRoot, storage = createBrowserStorage(), hostGeneration, requireTarget, ensureDebugger, permissions }) {
   const records = new Map();
   const retained = new Map();
   function current(room, reservation) { const record = records.get(id(reservation)); if (!record || record.room !== room) fail('File chooser reservation is not owned by this room'); return record; }
@@ -99,9 +100,9 @@ function createBrowserFileChoosers({ hostRoot, hostGeneration, requireTarget, en
   async function verifyFiles(record) {
     for (const file of record.files) {
       if (file.offset !== file.metadata.size_bytes) fail('Upload file is incomplete');
-      const handle = await fs.open(file.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const handle = await storage.open(file.path);
       try {
-        const stat = await handle.stat(); if (!stat.isFile() || stat.uid !== process.getuid() || stat.nlink !== 1 || (stat.mode & 0o777) !== 0o600 || stat.size !== file.metadata.size_bytes) fail('Upload file ownership or byte count changed');
+        const stat = await handle.stat(); if (!stat.isFile() || stat.nlink !== 1 || !storage.access(file.path, stat, 0o600) || stat.size !== file.metadata.size_bytes) fail('Upload file ownership or byte count changed');
         const hash = crypto.createHash('sha256'), buffer = Buffer.alloc(CHUNK); let offset = 0;
         while (offset < stat.size) { const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, stat.size - offset), offset); if (!bytesRead) fail('Upload file ended before its declared length'); hash.update(buffer.subarray(0, bytesRead)); offset += bytesRead; }
         if (hash.digest('hex') !== file.metadata.payload_sha256) fail('Upload file content changed');
@@ -147,12 +148,12 @@ function createBrowserFileChoosers({ hostRoot, hostGeneration, requireTarget, en
       const files = request.upload.files;
       if (!Array.isArray(files) || !files.length || !Array.isArray(body.arguments.files) || files.length !== body.arguments.files.length || !record.multiple && files.length > 1) fail('File chooser selection violates native multiplicity');
       let total = 0;
-      files.forEach((file, index) => { exact(file, ['artifact_ref', 'filename', 'payload_sha256', 'size_bytes']); ref(file.artifact_ref); filename(file.filename); digest(file.payload_sha256); exact(body.arguments.files[index], ['artifact_ref', 'filename']); if (canonical(file.artifact_ref) !== canonical(body.arguments.files[index].artifact_ref) || file.filename !== body.arguments.files[index].filename || !Number.isSafeInteger(file.size_bytes) || file.size_bytes < 0) fail('Staged file differs from selected artifact'); total += file.size_bytes; });
+      files.forEach((file, index) => { exact(file, ['artifact_ref', 'filename', 'payload_sha256', 'size_bytes']); ref(file.artifact_ref); filename(storage, file.filename); digest(file.payload_sha256); exact(body.arguments.files[index], ['artifact_ref', 'filename']); if (canonical(file.artifact_ref) !== canonical(body.arguments.files[index].artifact_ref) || file.filename !== body.arguments.files[index].filename || !Number.isSafeInteger(file.size_bytes) || file.size_bytes < 0) fail('Staged file differs from selected artifact'); total += file.size_bytes; });
       if (!Number.isSafeInteger(total) || (retained.get(room) ?? 0) + total > QUOTA) fail('Room upload staging quota is exhausted; applied and uncertain files remain counted');
       record.status = 'staging'; record.reservedBytes = total; retained.set(room, (retained.get(room) ?? 0) + total); record.request = request; record.invocationNonce = body.invocation_nonce; record.files = [];
       try {
-        record.directory = await directory(hostRoot, ['uploads', hostGeneration(), room.contextId, record.id]);
-        for (const [index, metadata] of files.entries()) { live(record); const owner = await directory(record.directory, [String(index)]), file = path.join(owner, metadata.filename); const handle = await fs.open(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); await handle.close(); record.files.push({ metadata, path: file, offset: 0 }); }
+        record.directory = await directory(storage, hostRoot, ['uploads', hostGeneration(), room.contextId, record.id]);
+        for (const [index, metadata] of files.entries()) { live(record); const owner = await directory(storage, record.directory, [String(index)]), file = path.join(owner, metadata.filename); const handle = await storage.create(file); await handle.close(); record.files.push({ metadata, path: file, offset: 0 }); }
       } catch (error) { await discard(record, String(error.message)); throw error; }
       return receipt(record);
     }
@@ -163,8 +164,8 @@ function createBrowserFileChoosers({ hostRoot, hostGeneration, requireTarget, en
       if (!file || params.offset !== file.offset || typeof params.payload_base64 !== 'string' || params.payload_base64.length > Math.ceil(CHUNK / 3) * 4) fail('Upload chunk ordering or byte bound changed');
       const bytes = Buffer.from(params.payload_base64, 'base64');
       if (!bytes.length || bytes.length > CHUNK || bytes.toString('base64') !== params.payload_base64 || file.offset + bytes.length > file.metadata.size_bytes) fail('Upload chunk differs from declared bytes');
-      live(record); const handle = await fs.open(file.path, constants.O_WRONLY | constants.O_NOFOLLOW);
-      try { const stat = await handle.stat(); if (!stat.isFile() || stat.uid !== process.getuid() || stat.nlink !== 1 || (stat.mode & 0o777) !== 0o600 || stat.size !== file.offset) fail('Upload staging file changed'); let written = 0; while (written < bytes.length) { const result = await handle.write(bytes, written, bytes.length - written, file.offset + written); if (!result.bytesWritten) fail('Upload staging write stopped'); written += result.bytesWritten; } await handle.sync(); }
+      live(record); const handle = await storage.open(file.path, constants.O_WRONLY);
+      try { const stat = await handle.stat(); if (!stat.isFile() || stat.nlink !== 1 || !storage.access(file.path, stat, 0o600) || stat.size !== file.offset) fail('Upload staging file changed'); let written = 0; while (written < bytes.length) { const result = await handle.write(bytes, written, bytes.length - written, file.offset + written); if (!result.bytesWritten) fail('Upload staging write stopped'); written += result.bytesWritten; } await handle.sync(); }
       finally { await handle.close(); }
       validate(); live(record); file.offset += bytes.length;
       return { ...receipt(record), index: params.index, offset: file.offset };

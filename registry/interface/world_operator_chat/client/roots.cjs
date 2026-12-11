@@ -74,6 +74,9 @@ function resolvePackageExecutable(config, installationRoot, registryRoot, name) 
   const declared = requiredString(config.executables?.[name], `client.executables.${name}`);
   const ownerRelative = declared.startsWith("owner://");
   const relative = ownerRelative ? declared.slice("owner://".length) : declared;
+  if (process.platform === "win32" && (!/\.exe$/i.test(relative) || relative.includes(":"))) {
+    throw new Error(`client.executables.${name} must name a Windows executable`);
+  }
   if (path.isAbsolute(relative)) {
     throw new Error(`client.executables.${name} must be owner- or installation-relative`);
   }

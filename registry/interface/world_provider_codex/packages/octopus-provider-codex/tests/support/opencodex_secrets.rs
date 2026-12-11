@@ -147,10 +147,15 @@ fn opencodex_reads_the_interface_local_store_for_owner_and_task_interfaces() {
 
 #[test]
 fn opencodex_task_copy_reads_setup_values_from_its_credential_owner() {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let owner = root.path().join("world_provider_custom");
+    #[cfg(windows)]
+    octopus_file_storage::windows::create_private_directory(&owner).unwrap();
+    #[cfg(unix)]
     std::fs::create_dir(&owner).unwrap();
+    #[cfg(unix)]
     std::fs::set_permissions(&owner, std::fs::Permissions::from_mode(0o700)).unwrap();
     let document = serde_json::json!({
         "schema_version": 1,
@@ -162,7 +167,10 @@ fn opencodex_task_copy_reads_setup_values_from_its_credential_owner() {
         }
     });
     let environment = owner.join("environment.json");
+    #[cfg(windows)]
+    octopus_file_storage::windows::create_private_file(&environment).unwrap();
     std::fs::write(&environment, serde_json::to_vec(&document).unwrap()).unwrap();
+    #[cfg(unix)]
     std::fs::set_permissions(&environment, std::fs::Permissions::from_mode(0o600)).unwrap();
     let mut descriptor: InterfaceDescriptor = serde_json::from_str(include_str!(
         "../../../../../world_provider_custom/interface.json"
@@ -206,6 +214,9 @@ fn opencodex_task_copy_reads_setup_values_from_its_credential_owner() {
             .as_deref(),
         Some("test-custom-key")
     );
+    #[cfg(windows)]
+    std::fs::hard_link(&environment, root.path().join("other-owner.json")).unwrap();
+    #[cfg(unix)]
     std::fs::set_permissions(&environment, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(PrivateValues::resolve(&ctx, &descriptor, &transport, &config).is_err());
 }

@@ -1,3 +1,5 @@
+#[cfg(windows)]
+pub mod windows_process;
 pub mod process_authority;
 
 #[cfg(target_os = "linux")]
@@ -185,7 +187,7 @@ pub fn pin_verifier_package(
             "source": error.to_string()
         })
     })?;
-    if script_metadata.file_type().is_symlink() || !script_metadata.is_file() {
+    if package_link(&script_metadata) || !script_metadata.is_file() {
         return Err(serde_json::json!({
             "runner": "package_process",
             "verifier": ctx.descriptor.id.as_str(),
@@ -252,7 +254,17 @@ fn native_executable_header(contents: &[u8]) -> bool {
                 | object::FileKind::MachOFat64)
         )
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        if !contents.starts_with(b"MZ") {
+            return false;
+        }
+        let Some(offset) = contents.get(60..64).and_then(|bytes| bytes.try_into().ok()).map(u32::from_le_bytes) else {
+            return false;
+        };
+        contents.get(offset as usize..).is_some_and(|bytes| bytes.starts_with(b"PE\0\0"))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         contents.starts_with(b"\x7fELF")
     }
@@ -308,7 +320,7 @@ fn collect_package_files(
                 "source": error.to_string()
             })
         })?;
-        if metadata.file_type().is_symlink() {
+        if package_link(&metadata) {
             return Err(serde_json::json!({
                 "runner": "package_process",
                 "verifier": descriptor.id.as_str(),
@@ -379,6 +391,19 @@ fn collect_package_files(
         }
     }
     Ok(())
+}
+
+fn package_link(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
 }
 
 #[cfg(unix)]
@@ -502,11 +527,15 @@ fn run_package_process(
                 "source": error
             })
         })?;
+    #[cfg(windows)]
+    let (program, arguments) = windows_verifier_command(ctx, &script_path)?;
+    #[cfg(not(windows))]
+    let (program, arguments) = (script_path, Vec::new());
     let prepared = resolved
         .authority
         .prepare(
-            &script_path.to_string_lossy(),
-            &[],
+            &program.to_string_lossy(),
+            &arguments,
             scratch_dir.path(),
             environment.get("PATH").map(OsString::as_os_str),
             &ctx.scratch_root,
@@ -542,6 +571,32 @@ fn run_package_process(
             Err(details)
         }
     }
+}
+
+#[cfg(windows)]
+fn windows_verifier_command(
+    ctx: &PinnedVerifierPackage,
+    script: &Path,
+) -> Result<(PathBuf, Vec<OsString>), serde_json::Value> {
+    let refused = |error: &str| serde_json::json!({
+        "runner": "package_process",
+        "verifier": ctx.descriptor.id.as_str(),
+        "error": error,
+    });
+    let file = ctx.files.get(&ctx.descriptor.script).ok_or_else(|| refused("missing pinned entrypoint"))?;
+    if native_executable_header(&file.contents) {
+        return Ok((script.to_path_buf(), Vec::new()));
+    }
+    let line = file.contents.split(|byte| *byte == b'\n').next().unwrap_or_default();
+    let command = std::str::from_utf8(line).ok()
+        .and_then(|line| line.strip_prefix("#!"))
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.contains(char::is_whitespace))
+        .ok_or_else(|| refused("Windows verifier requires one explicit executable in its shebang"))?;
+    if !ctx.descriptor.authority.executable_commands.contains(command) {
+        return Err(refused("verifier interpreter is not declared in executable_commands"));
+    }
+    Ok((PathBuf::from(command), vec![script.as_os_str().to_owned()]))
 }
 
 fn script_verifier_request(
@@ -675,7 +730,7 @@ fn pinned_package_matches(ctx: &PinnedVerifierPackage, package_dir: &Path) -> bo
         && ctx.files.iter().all(|(relative, file)| {
             found.get(relative).is_some_and(|(contents, executable)| {
                 *contents == file.contents
-                    && *executable == (file.executable || *relative == ctx.descriptor.script)
+                    && *executable == (file.executable || (cfg!(unix) && *relative == ctx.descriptor.script))
             })
         })
 }
@@ -688,6 +743,9 @@ fn collect_materialized_files(
     for entry in std::fs::read_dir(directory).map_err(|_| ())? {
         let path = entry.map_err(|_| ())?.path();
         let metadata = std::fs::symlink_metadata(&path).map_err(|_| ())?;
+        if package_link(&metadata) {
+            return Err(());
+        }
         if metadata.is_dir() {
             collect_materialized_files(root, &path, found)?;
             continue;
@@ -941,6 +999,15 @@ fn run_process_with_timeout(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    #[cfg(windows)]
+    let job = {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+        windows_process::ProcessJob::new().map_err(|err| serde_json::json!({
+            "error": "failed to create verifier process job", "source": err.to_string()
+        }))?
+    };
     let mut child = command
         .env_clear()
         .envs(&prepared.environment)
@@ -962,6 +1029,10 @@ fn run_process_with_timeout(
                 "source": e.to_string()
             })
         })?;
+    #[cfg(windows)]
+    job.assign_and_resume(&child).map_err(|err| serde_json::json!({
+        "error": "failed to start verifier in its process job", "source": err.to_string()
+    }))?;
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut text = String::new();
@@ -997,6 +1068,8 @@ fn run_process_with_timeout(
             }
         };
         if let Some(status) = status {
+            #[cfg(windows)]
+            drop(job);
             let (stdout, stderr) = collect(stdout, stderr);
             let stdin_error = stdin.and_then(|writer| writer.join().ok().flatten());
             if let Some(error) = stdin_error {
@@ -1189,6 +1262,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn pinned_package_is_materialized_once_and_restored_before_it_runs() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};

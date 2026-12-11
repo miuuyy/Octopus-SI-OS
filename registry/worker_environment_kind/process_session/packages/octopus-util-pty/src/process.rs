@@ -231,26 +231,40 @@ impl ProcessHandle {
     }
 
     pub fn signal(&self, signal: ProcessSignal) -> io::Result<()> {
-        let Ok(mut killer_opt) = self.killer.lock() else {
-            return Ok(());
-        };
+        #[cfg(windows)]
+        if self._pty_handles.lock().map_err(|_| io::Error::other("terminal state lock poisoned"))?.is_some()
+            && matches!(signal, ProcessSignal::Interrupt)
+        {
+            return self.writer_sender().try_send(vec![3]).map_err(|error| {
+                io::Error::other(format!("ConPTY interrupt could not be queued: {error}"))
+            });
+        }
+        let mut killer_opt = self.killer.lock().map_err(|_| io::Error::other("failed to lock process terminator"))?;
         let Some(killer) = killer_opt.as_mut() else {
             return Ok(());
         };
+        killer.signal(signal)
+    }
 
-        let result = killer.signal(signal);
-        #[cfg(windows)]
-        if result.is_ok() {
-            killer_opt.take();
+    #[cfg(windows)]
+    pub async fn finish_terminal(&self) -> io::Result<()> {
+        if !self.has_exited() || !self.termination_scope_has_exited()? {
+            return Err(io::Error::other("the terminal still has live processes"));
         }
-        result
+        self.close_stdin();
+        let handles = self._pty_handles.lock()
+            .map_err(|_| io::Error::other("terminal state lock poisoned"))?.take();
+        if let Some(handles) = handles {
+            tokio::task::spawn_blocking(move || drop(handles)).await.map_err(io::Error::other)?;
+        }
+        Ok(())
     }
 
     pub fn terminate(&self) -> io::Result<()> {
         self.request_terminate()?;
         // macOS keeps root wait ownership and any later cleanup failure until
         // terminate_and_wait confirms closure or the handle itself is dropped.
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         if let Ok(mut killer) = self.killer.lock() {
             killer.take();
         }
@@ -333,6 +347,9 @@ impl ProcessHandle {
             }
             tokio::time::sleep(remaining.min(Duration::from_millis(10))).await;
         }
+        #[cfg(windows)]
+        tokio::time::timeout_at(deadline, self.finish_terminal()).await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ConPTY closure exceeded the cleanup deadline"))??;
         if let Ok(mut killer) = self.killer.lock() {
             killer.take();
         }

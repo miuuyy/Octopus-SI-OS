@@ -44,3 +44,23 @@ test('standard receipt pins the selected engine bytes and rejects mode or binary
   fs.writeFileSync(receiptPath, JSON.stringify(receipt)); fs.writeFileSync(framework, 'changed bytes');
   assert.throws(() => verifyBrowserEngine(options), /differs from the packaged inventory/);
 });
+
+test('Windows standard engine pins the installed client, Chromium DLLs and locale assets independently of its installer', t => {
+  const bundleRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'Browser résumé ')));
+  t.after(() => fs.rmSync(bundleRoot, { recursive: true, force: true }));
+  const resourcesRoot = path.join(bundleRoot, 'resources'), executablePath = path.join(bundleRoot, 'Octopus.exe');
+  fs.mkdirSync(resourcesRoot); fs.mkdirSync(path.join(bundleRoot, 'locales'));
+  const options = { bundleRoot, resourcesRoot, executablePath, isPackaged: true, platform: 'win32', architecture: 'x64', electronVersion: '45.5.0' };
+  const files = ['Octopus.exe', 'resources.pak', 'icudtl.dat', 'libEGL.dll', 'locales/en-US.pak'];
+  for (const file of files) fs.writeFileSync(path.join(bundleRoot, file), file);
+  assert.throws(() => sealBrowserEngine({ ...options, mode: 'owned' }), /requires the standard/);
+  sealBrowserEngine({ ...options, mode: 'standard' });
+  fs.writeFileSync(path.join(bundleRoot, 'unins000.exe'), 'installer-owned');
+  fs.writeFileSync(path.join(bundleRoot, 'unins000.dat'), 'installer log');
+  assert.equal(verifyBrowserEngine(options).mode, 'standard');
+  for (const file of files) {
+    fs.writeFileSync(path.join(bundleRoot, file), 'changed');
+    assert.throws(() => verifyBrowserEngine(options), /differs from the packaged inventory/);
+    fs.writeFileSync(path.join(bundleRoot, file), file);
+  }
+});

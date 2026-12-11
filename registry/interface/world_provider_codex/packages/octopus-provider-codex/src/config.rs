@@ -316,7 +316,6 @@ sandbox_mode = \"read-only\"
 web_search = \"disabled\"
 include_apps_instructions = false
 include_permissions_instructions = false
-cli_auth_credentials_store = \"file\"
 suppress_unstable_features_warning = true
 
 [agents]
@@ -684,6 +683,25 @@ async fn connect_from_descriptor_with_auth_store(
     auth_store_home: &std::path::Path,
 ) -> Result<AppServerClient, ConfigError> {
     let source = AppServerSource::from_descriptor(descriptor)?;
+    #[cfg(windows)]
+    {
+        let AppServerSource::Spawn { instance, .. } = &source else {
+            return Err(ConfigError::UnisolatedRemoteTransport(source.transport_kind()));
+        };
+        if instance.managed_cli.is_none()
+            || non_empty_env(ENV_APP_SERVER_SPAWN).is_some_and(|value| !is_truthy(&value))
+            || non_empty_env(ENV_APP_SERVER_SPAWN_ARGS).is_some()
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Windows Home account access requires the declared managed Codex CLI",
+            ).into());
+        }
+        let config = source.spawn_config(provider_home, auth_store_home)?;
+        let client = SpawnAppServerClient::connect_with_account(config, _auth_manager.clone()).await?;
+        Ok(AppServerClient::Spawn(client))
+    }
+    #[cfg(not(windows))]
     connect_with_auth_from_provider_homes(source, provider_home, auth_store_home).await
 }
 
@@ -744,6 +762,7 @@ async fn connect_with_auth(
     source.connect().await
 }
 
+#[cfg(not(windows))]
 async fn connect_with_auth_from_provider_homes(
     source: AppServerSource,
     provider_home: &std::path::Path,
@@ -1148,7 +1167,7 @@ pub(crate) fn build_curated_opencodex_home(
         })?;
         root.push_str(&format!("model_catalog_json = {path:?}\n"));
     }
-    let config = format!("{root}{CURATED_CONFIG_TOML}\n{provider}");
+    let config = format!("{root}cli_auth_credentials_store = \"file\"\n{CURATED_CONFIG_TOML}\n{provider}");
     std::fs::write(curated.join(CODEX_CONFIG_FILE_NAME), config).map_err(CuratedHomeError::Io)?;
     Ok(curated)
 }
@@ -1164,6 +1183,17 @@ fn build_curated_codex_home_with_auth_store(
     std::fs::create_dir_all(&curated).map_err(CuratedHomeError::Io)?;
     std::fs::create_dir_all(curated.join(CURATED_CODEX_TMP_DIR)).map_err(CuratedHomeError::Io)?;
 
+    #[cfg(windows)]
+    for name in CODEX_AUTH_BOUNDARY_FILES {
+        match std::fs::symlink_metadata(curated.join(name)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(CuratedHomeError::Io(error)),
+            Ok(_) => return Err(CuratedHomeError::Io(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists, "Windows app-server credentials must stay in memory",
+            ))),
+        }
+    }
+    #[cfg(not(windows))]
     for name in CODEX_AUTH_BOUNDARY_FILES {
         let real_auth = auth_store_home.join(name);
         let curated_auth = curated.join(name);
@@ -1191,7 +1221,8 @@ fn build_curated_codex_home_with_auth_store(
         }
     }
 
-    let config = format!("model_context_window = 400000\nmodel_auto_compact_token_limit = 350000\n{CURATED_CONFIG_TOML}");
+    let storage = if cfg!(windows) { "ephemeral" } else { "file" };
+    let config = format!("model_context_window = 400000\nmodel_auto_compact_token_limit = 350000\ncli_auth_credentials_store = \"{storage}\"\n{CURATED_CONFIG_TOML}");
     std::fs::write(curated.join(CODEX_CONFIG_FILE_NAME), config)
         .map_err(CuratedHomeError::Io)?;
 
@@ -1206,14 +1237,6 @@ pub(crate) fn link_auth_boundary(
     std::os::unix::fs::symlink(real_auth, curated_auth)
 }
 
-#[cfg(windows)]
-pub(crate) fn link_auth_boundary(
-    real_auth: &std::path::Path,
-    curated_auth: &std::path::Path,
-) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_file(real_auth, curated_auth)
-}
-
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn link_auth_boundary(
     _real_auth: &std::path::Path,
@@ -1225,6 +1248,7 @@ pub(crate) fn link_auth_boundary(
     ))
 }
 
+#[cfg(not(windows))]
 fn replace_auth_boundary(
     real_auth: &std::path::Path,
     curated_auth: &std::path::Path,
@@ -1266,8 +1290,6 @@ fn replace_auth_boundary(
         Err(error) => return Err(error),
     }
     link_auth_boundary(real_auth, &pending)?;
-    #[cfg(windows)]
-    std::fs::remove_file(curated_auth)?;
     if let Err(error) = std::fs::rename(&pending, curated_auth) {
         let _ = std::fs::remove_file(&pending);
         return Err(error);
@@ -1308,6 +1330,7 @@ mod tests {
         assert_eq!(config.initialize_params.client_info.name, "octopus");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn build_curated_codex_home_keeps_only_auth_and_drops_the_owner_ambient() {
         let inherited = std::env::temp_dir().join(format!(
@@ -1446,6 +1469,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&curated);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn build_curated_codex_home_keeps_an_empty_auth_store_login_capable() {
         let inherited = std::env::temp_dir().join(format!(
@@ -1475,6 +1499,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&curated);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn shared_home_login_keeps_windows_provider_state_separate() {
+        let root = tempfile::tempdir().unwrap();
+        let account = root.path().join("login");
+        std::fs::create_dir(&account).unwrap();
+        std::fs::write(account.join(CODEX_AUTH_FILE_NAME), b"fixture").unwrap();
+        let prepare = |id: &str| build_curated_codex_home_with_auth_store(&root.path().join(id), &account);
+        let a = prepare("a").unwrap();
+        let b = prepare("b").unwrap();
+        assert_ne!(a, b);
+        for home in [&a, &b] {
+            for name in CODEX_AUTH_BOUNDARY_FILES {
+                assert!(!home.join(name).try_exists().unwrap());
+            }
+            let config = std::fs::read_to_string(home.join(CODEX_CONFIG_FILE_NAME)).unwrap();
+            let values: toml::Table = toml::from_str(&config).unwrap();
+            assert_eq!(values["cli_auth_credentials_store"].as_str(), Some("ephemeral"));
+        }
+        std::fs::write(a.join(CODEX_AUTH_FILE_NAME), b"unrelated").unwrap();
+        assert!(prepare("a").is_err());
+        assert_eq!(std::fs::read(account.join(CODEX_AUTH_FILE_NAME)).unwrap(), b"fixture");
+    }
+
+    #[cfg(not(windows))]
     #[test]
     fn curated_homes_share_only_machine_auth_and_keep_provider_state_isolated() {
         let root = std::env::temp_dir().join(format!(
@@ -1736,6 +1785,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(not(windows))]
     #[tokio::test]
     async fn exact_private_home_spawn_uses_the_declared_auth_store_without_copying_it() {
         let root = std::env::temp_dir().join(format!(

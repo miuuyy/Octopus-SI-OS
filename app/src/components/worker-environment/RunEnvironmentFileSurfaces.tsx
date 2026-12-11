@@ -9,7 +9,7 @@ import type {
   OctopusWorkerEnvironmentFilePreview,
 } from "../../electron";
 import { formatProjectionError } from "../../projectionClient";
-import { clientDialogOwnsCommands } from "../../keyboardShortcuts";
+import { clientDialogOwnsCommands, isPrimaryModifier } from "../../keyboardShortcuts";
 import { copyText } from "../../runtimeFormat";
 import { appToast } from "../../toasts";
 import { OcButton, OcDialog, OcDialogFooter, OcDialogHeader, OcIconButton } from "../../design-system/components";
@@ -146,7 +146,8 @@ function LiveFilesSurface({ active, environment, onOpenFile, surface }: {
   useEffect(() => {
     const handleQuickOpen = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || !active || clientDialogOwnsCommands()) return;
-      if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.key.toLowerCase() !== "p") return;
+      const quickOpen = window.octopusTransport?.platform === "win32" ? event.code === "KeyP" : event.key.toLowerCase() === "p";
+      if (!isPrimaryModifier(event) || event.altKey || event.shiftKey || event.isComposing || !quickOpen) return;
       const root = rootRef.current;
       const owner = root?.closest('.run-environment-view');
       if (!owner || !(event.target instanceof Element) || event.target.closest('.run-environment-view') !== owner) return;

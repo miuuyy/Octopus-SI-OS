@@ -1,3 +1,8 @@
+#[cfg(unix)]
+use tokio::net::UnixListener as ProviderTestListener;
+#[cfg(windows)]
+use octopus_interface_transport::local_pipe::LocalListener as ProviderTestListener;
+
 #[path = "../../../../../world_operator_chat/packages/octopus-operator-chat-client/tests/support/composition_fixture.rs"]
 mod terminal_composition;
 
@@ -142,7 +147,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
         Some(append(ctx,scope))
     }
     async fn pump(gate_ctx: &InterfaceLiftContext, root: &Path, path: &Path, authoring_id: &InterfaceId,
-        listener: &tokio::net::UnixListener, receiver: &mut tokio::sync::mpsc::Receiver<octopus_interface_transport::InterfaceActivationArrival>,
+        listener: &ProviderTestListener, receiver: &mut tokio::sync::mpsc::Receiver<octopus_interface_transport::InterfaceActivationArrival>,
         expected_source: &ArtifactRef, delivered_before: usize, count: usize, with_answer: bool, phase: usize, ack_bootstrap: bool,
     ) -> Vec<(String,ArtifactRef,u64)> {
             let mut delivered=Vec::new(); let mut writes=0;
@@ -380,7 +385,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
     #[allow(clippy::too_many_arguments)]
     async fn late_call_case(
         ctx:&InterfaceLiftContext,root:&Path,run_path:&Path,descriptor:&InterfaceDescriptor,run:&RunId,
-        record:&RunRecord,initial:&[u8],worker:&str,authoring_id:&InterfaceId,listener:&tokio::net::UnixListener,
+        record:&RunRecord,initial:&[u8],worker:&str,authoring_id:&InterfaceId,listener:&ProviderTestListener,
         receiver:&mut tokio::sync::mpsc::Receiver<octopus_interface_transport::InterfaceActivationArrival>,
     ) {
     let cp=record.checkpoints.iter().find(|cp|record.active_checkpoints.contains(&cp.id)
@@ -493,7 +498,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
     #[allow(clippy::too_many_arguments)]
     async fn earlier_parallel_result_case(
         ctx:&InterfaceLiftContext,root:&Path,run_path:&Path,descriptor:&InterfaceDescriptor,run:&RunId,
-        record:&RunRecord,initial:&[u8],authoring_id:&InterfaceId,listener:&tokio::net::UnixListener,
+        record:&RunRecord,initial:&[u8],authoring_id:&InterfaceId,listener:&ProviderTestListener,
         receiver:&mut tokio::sync::mpsc::Receiver<octopus_interface_transport::InterfaceActivationArrival>,
         phase:usize,
     ) {
@@ -631,7 +636,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
     async fn source_with_snapshot(
         ctx:&InterfaceLiftContext,root:&Path,run_path:&Path,descriptor:&InterfaceDescriptor,run:&RunId,
         first:octopus_run_authoring::ProviderOutputHandoff,input:InterfaceInvocationEnvelope,
-        authoring_id:&InterfaceId,listener:&tokio::net::UnixListener,
+        authoring_id:&InterfaceId,listener:&ProviderTestListener,
         receiver:&mut tokio::sync::mpsc::Receiver<octopus_interface_transport::InterfaceActivationArrival>,
     ) -> (octopus_run_authoring::ProviderOutputHandoff,InterfaceInvocationEnvelope,u64) {
     let prior=artifact(&ctx.interface_var_dir().join("prior-answer"),"interface.artifact.output",json!({"label":"interface.artifact.output","text":"prior completed reply"}));
@@ -656,7 +661,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
         descriptor:&'a InterfaceDescriptor,run:&'a RunId,record:&'a RunRecord,pinned:&'a [u8],
         input:&'a InterfaceInvocationEnvelope,state:&'a serde_json::Value,before_context:u64,
         operation:crate::run_affordances::NativePending,phase:usize,authoring_id:&'a InterfaceId,
-        listener:&'a tokio::net::UnixListener,
+        listener:&'a ProviderTestListener,
         receiver:&'a mut tokio::sync::mpsc::Receiver<octopus_interface_transport::InterfaceActivationArrival>,
         selected_file:Option<&'a InterfaceArtifactFile>,
     ) -> std::pin::Pin<Box<impl std::future::Future<Output=()> + Send + 'a>> {
@@ -836,7 +841,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
         ctx:&'a InterfaceLiftContext,root:&'a Path,run_path:&'a Path,worker_interface_id:&'a str,
         descriptor:&'a InterfaceDescriptor,run:&'a RunId,record:&'a RunRecord,initial:&'a [u8],
         mut state:serde_json::Value,mut before_context:u64,native:serde_json::Value,phase:usize,
-        authoring_id:&'a InterfaceId,listener:&'a tokio::net::UnixListener,
+        authoring_id:&'a InterfaceId,listener:&'a ProviderTestListener,
         receiver:&'a mut tokio::sync::mpsc::Receiver<octopus_interface_transport::InterfaceActivationArrival>,
         selected_file:Option<&'a InterfaceArtifactFile>,
     ) -> std::pin::Pin<Box<impl std::future::Future<Output=()> + Send + 'a>> {
@@ -1285,7 +1290,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
         let authoring=record.interface_state[&descriptor.id]["run_authoring_binding"]["authoring_source_interface"].as_str().unwrap();
         let authoring_id=InterfaceId::new(authoring);
         let socket=octopus_app_server_interface::interface_control_socket_path_from_root(&root.join("control"),&authoring_id);
-        std::fs::create_dir_all(socket.parent().unwrap()).unwrap(); let listener=tokio::net::UnixListener::bind(socket).unwrap();
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap(); let listener=ProviderTestListener::bind(socket).unwrap();
         let recorded_late_result = matches!(settlement_phase, Some(33 | 34));
         let parallel_late_result = settlement_phase == Some(32) || recorded_late_result;
         let terminal_has_answer = with_answer || parallel_late_result;

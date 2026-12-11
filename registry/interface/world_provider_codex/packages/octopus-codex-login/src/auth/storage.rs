@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::fs::File;
+#[cfg(not(windows))]
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::io::Write;
@@ -113,6 +114,31 @@ fn auth_storage_commit_guard() -> std::io::Result<MutexGuard<'static, ()>> {
         .map_err(|_| std::io::Error::other("Auth storage commit lock is unavailable."))
 }
 
+#[cfg(windows)]
+fn open_account_file(path: &Path, write: bool) -> std::io::Result<File> {
+    use octopus_file_storage::windows;
+    let file = if write {
+        match windows::open_regular_rw(path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                windows::create_private_file(path)?
+            }
+            result => result?,
+        }
+    } else {
+        windows::open_regular(path)?
+    };
+    if windows::links(&file)? != 1 {
+        return Err(std::io::Error::other("Codex account files cannot have other links"));
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn open_lock_file(home: &Path) -> std::io::Result<File> {
+    open_account_file(&home.join(AUTH_LOCK_FILE_NAME), true)
+}
+
+#[cfg(not(windows))]
 fn open_lock_file(home: &Path) -> std::io::Result<File> {
     OpenOptions::new()
         .read(true)
@@ -180,7 +206,11 @@ impl AuthStorageBackend for FileAuthStorage {
 
     fn load(&self) -> std::io::Result<Option<AuthDotJson>> {
         let path = self.codex_home.join(AUTH_FILE_NAME);
-        let mut file = match File::open(&path) {
+        #[cfg(windows)]
+        let opened = open_account_file(&path, false);
+        #[cfg(not(windows))]
+        let opened = File::open(&path);
+        let mut file = match opened {
             Ok(file) => file,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(store_error(&path, "read", err)),
@@ -205,15 +235,26 @@ impl AuthStorageBackend for FileAuthStorage {
     fn save(&self, auth_dot_json: &AuthDotJson) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.codex_home)?;
         let json_data = serde_json::to_string_pretty(auth_dot_json)?;
-        let mut options = OpenOptions::new();
-        options.truncate(true).write(true).create(true);
-        #[cfg(unix)]
-        {
+        let path = self.codex_home.join(AUTH_FILE_NAME);
+        #[cfg(windows)]
+        let mut file = {
+            // Keep the existing file's narrow access grants when rotating credentials.
+            let file = open_account_file(&path, true)?;
+            file.set_len(0)?;
+            file
+        };
+        #[cfg(not(windows))]
+        let mut file = {
+            let mut options = OpenOptions::new();
+            options.truncate(true).write(true).create(true);
+            #[cfg(unix)]
             options.mode(0o600);
-        }
-        let mut file = options.open(self.codex_home.join(AUTH_FILE_NAME))?;
+            options.open(path)?
+        };
         file.write_all(json_data.as_bytes())?;
         file.flush()?;
+        #[cfg(windows)]
+        file.sync_all()?;
         Ok(())
     }
 

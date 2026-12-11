@@ -1,5 +1,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { clientProcessEnvironment } = require("./paths.cjs");
+const { privateDirectorySync, preparePublicationLock } = require("../electron/windowsStorage.cjs");
 const { createHash, randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createClientSetupStore } = require("../electron/clientSetup.cjs");
@@ -36,6 +38,10 @@ async function setupEnvironment(environment, options = {}) {
   };
   checkCancelled(options.signal);
   requireDistribution(environment);
+  if (process.platform === "win32") {
+    privateDirectorySync(environment.home);
+    await preparePublicationLock(environment.home);
+  }
   const registryRoot = environment.packageRoots.activeRegistryRoot;
   const roots = { octopusHomeRoot: environment.home, registryRoot,
     publication: environment.packageRoots.publication, retirementBarrier: taskRetirementBarrier(environment) };
@@ -146,7 +152,7 @@ function createSetupOwners(environment, options = {}) {
     resolveTargets: createRegistryConnectionTargets({
       registryRoot: () => registryRoot,
       octopusHome: () => environment.home,
-      launchEnvironment: () => ({ ...process.env, ...(environment.launchEnv ?? {}) }),
+      launchEnvironment: () => clientProcessEnvironment(environment),
       openExternal: (url) => {
         if (typeof options.ui?.openExternal !== "function") {
           throw new Error("Sign-in requires ui.openExternal(url) to display the native sign-in address.");

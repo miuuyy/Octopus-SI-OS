@@ -1,6 +1,7 @@
 module.exports = { assertNoExternalTaskTopologyReferences, assertNoRunRecordReferencesEe, assertRunPrivateStateIsOwned, assertRunUsesOnlyOwnedInterfaces, assertTaskWorkerEnvironmentsReleased, assertTaskWorkerPinRemainsTaskLocal, assertTopologyIsPrivateToRun, deleteOctopusOsReadOnlyTask, deleteOctopusOsTask, directJsonDigests, exactStringReferencePaths, filterDescriptorStringList, octopusOsOwnedArtifactTopology, octopusOsOwnedInterfaceIds, octopusOsOwnedToolTopology, octopusOsOwnedWriterRuns, octopusOsOwnedWriterRunsAtRoot, octopusOsTaskGroupArtifactTopology, octopusOsTaskLifecycleGroup, registryControlJsonFiles, removalSnapshot, requirePrivatePublicationDirectory, requireUnchangedRemoval, requiredGoal, runInterfaceReferences, scopeEnvironmentChain, scopedRecordPath, snapshotOwnedInterfaceDirectories, snapshotOwnedInterfaceStateDirectories, snapshotOwnedRegistryDirectories, snapshotReleasedRunWorkerEnvironmentStateDirectories, snapshotRemovalDirectory, snapshotRemovalFile, taskOwnedInterfaceIds, taskLifecycleHelpers, taskLifecycleRetirementRequest, taskTopologyPolicyWrites };
 
 const fs = require("node:fs/promises");
+const { fileIdentityValue, privateEntry } = require("../windowsStorage.cjs");
 const crypto = require("node:crypto");
 const path = require("node:path");
 const { blake3 } = require("@noble/hashes/blake3.js");
@@ -1025,7 +1026,7 @@ async function snapshotOwnedInterfaceDirectories(
     const directory = path.join(root, interfaceId);
     let stat;
     try {
-      stat = await fs.lstat(directory);
+      stat = await fs.lstat(directory, { bigint: true });
     } catch (error) {
       if (error?.code === "ENOENT") continue;
       throw error;
@@ -1039,7 +1040,7 @@ async function snapshotOwnedInterfaceDirectories(
 }
 
 async function snapshotRemovalDirectory(directory, label, captureDirectJson) {
-  const stat = await fs.lstat(directory);
+  const stat = await fs.lstat(directory, { bigint: true });
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
     throw new Error(`${label} must be a directory and not a symbolic link`);
   }
@@ -1049,7 +1050,7 @@ async function snapshotRemovalDirectory(directory, label, captureDirectJson) {
 }
 
 async function snapshotRemovalFile(file, expectedDigest, label) {
-  const stat = await fs.lstat(file);
+  const stat = await fs.lstat(file, { bigint: true });
   if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`${label} must be a regular file`);
   const document = await readRegularJsonDocument(file, label);
   if (document.digest !== expectedDigest) throw new Error(`${label} changed before deletion`);
@@ -1060,8 +1061,8 @@ function removalSnapshot(targetPath, type, stat, label) {
   return {
     path: targetPath,
     type,
-    dev: stat.dev,
-    ino: stat.ino,
+    dev: fileIdentityValue(stat.dev),
+    ino: fileIdentityValue(stat.ino),
     label,
   };
 }
@@ -1078,9 +1079,9 @@ async function directJsonDigests(directory, label) {
 }
 
 async function requireUnchangedRemoval(removal) {
-  const stat = await fs.lstat(removal.path);
+  const stat = await fs.lstat(removal.path, { bigint: true });
   const typeMatches = removal.type === "directory" ? stat.isDirectory() : stat.isFile();
-  if (stat.isSymbolicLink() || !typeMatches || stat.dev !== removal.dev || stat.ino !== removal.ino) {
+  if (stat.isSymbolicLink() || !typeMatches || fileIdentityValue(stat.dev) !== removal.dev || fileIdentityValue(stat.ino) !== removal.ino) {
     throw new Error(`${removal.label} changed before deletion`);
   }
   if (removal.expectedDigest) {
@@ -1116,7 +1117,7 @@ async function requireUnchangedRemoval(removal) {
 
 async function requirePrivatePublicationDirectory(directory) {
   const stat = await fs.lstat(directory);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0 || await fs.realpath(directory) !== directory) {
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !privateEntry(directory, stat.mode) || await fs.realpath(directory) !== directory) {
     throw new Error("Publication metadata must be a plain private directory");
   }
 }

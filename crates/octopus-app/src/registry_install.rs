@@ -386,10 +386,11 @@ pub fn install_registry_with_progress(
             &source_registry.join(&relative_path),
             &active_registry.join(&relative_path),
             &source_files[relative],
-            !batch_mode,
+            cfg!(windows) || !batch_mode,
         )?;
         prepared.push((relative, copy));
     }
+    #[cfg(unix)]
     if batch_mode {
         let active_dir = File::open(&active_registry).map_err(|source| RegistryInstallError::ActiveRoot {
             path: active_registry.clone(),
@@ -502,7 +503,11 @@ fn is_publication_metadata(path: &Path) -> Result<bool, RegistryInstallError> {
             path: path.to_path_buf(),
             source,
         })?;
-    if !metadata.is_dir() || file_mode(&metadata).is_some_and(|mode| mode & 0o077 != 0) {
+    #[cfg(windows)]
+    let private = octopus_file_storage::windows::verify_private_directory(path).is_ok();
+    #[cfg(unix)]
+    let private = file_mode(&metadata).is_some_and(|mode| mode & 0o077 == 0);
+    if !metadata.is_dir() || !private {
         return Err(RegistryInstallError::PublicationMetadata {
             path: path.to_path_buf(),
         });
@@ -1348,6 +1353,7 @@ mod tests {
             .unwrap()
             .is_none());
 
+        #[cfg(unix)]
         let previous = digest_file(&target).unwrap();
         let copy = prepare_copy(&source, &target, &expected).unwrap();
         #[cfg(unix)]

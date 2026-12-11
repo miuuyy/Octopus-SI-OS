@@ -1,3 +1,4 @@
+const hostPlatform = require("./hostPlatform.cjs");
 const { EventEmitter } = require("node:events");
 const fs = require("node:fs/promises");
 const net = require("node:net");
@@ -247,7 +248,7 @@ class RuntimeHost extends EventEmitter {
 function readRuntimeControlStatus(home) {
   const socketPath = path.join(home, "state", "runtime-instance", "control.sock");
   return new Promise((resolve, reject) => {
-    const socket = net.createConnection(socketPath);
+    const socket = net.createConnection(hostPlatform.localEndpoint(socketPath));
     let bytes = Buffer.alloc(0), settled = false;
     const finish = (error, status) => {
       if (settled) return;
@@ -367,7 +368,7 @@ function normalizeRuntimePhase(phase) {
 function socketAccepts(socketPath, timeoutMs) {
   return new Promise((resolve) => {
     let settled = false;
-    const socket = net.createConnection(socketPath);
+    const socket = net.createConnection(hostPlatform.localEndpoint(socketPath));
     const finish = (value) => {
       if (settled) return;
       settled = true;

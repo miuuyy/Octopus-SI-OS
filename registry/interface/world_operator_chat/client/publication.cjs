@@ -2,6 +2,7 @@ module.exports = { commitClientWrites, fileExists, loadStoragePublisher, publish
 
 const fs = require("node:fs/promises");
 const net = require("node:net");
+const { pipeName, storage } = require("./windowsHost.cjs");
 const path = require("node:path");
 const { runAuthoringLocks, workspaceTopologyAuthoringLocks } = require("./constants.cjs");
 const { watchLedgerChange } = require("./liveCursors.cjs");
@@ -78,7 +79,9 @@ async function loadStoragePublisher(options) {
   const planner = resolvePackageExecutable(
     config, resolveInstallationRoot(options), resolveRegistryRoot(options), "topology_planner",
   );
-  return require("../publication.cjs").createStoragePublisher(planner, runOperatorRevisionCommand);
+  const home = options.octopusHome?.();
+  return require("../publication.cjs").createStoragePublisher(planner,
+    (binary, flag, request, maximum) => runOperatorRevisionCommand(binary, flag, request, maximum, home));
 }
 
 async function readFileHashIfPresent(filePath) {
@@ -92,6 +95,7 @@ async function readFileHashIfPresent(filePath) {
 }
 
 async function syncDirectory(directory) {
+  if (process.platform === "win32") return storage().syncDirectory(directory);
   const handle = await fs.open(directory, "r");
   try {
     await handle.sync();
@@ -106,11 +110,17 @@ async function waitForInterfaceSocket(octopusHome, interfaceId, timeoutMs, previ
   const ready = async () => {
     if (previousSocket === null) return socketAcceptsConnections(socketPath);
     const current = await interfaceSocketIdentity(octopusHome, interfaceId);
+    if (process.platform === "win32") return current !== null && current !== previousSocket;
     return current !== null && current !== previousSocket && await socketAcceptsConnections(socketPath)
       && await interfaceSocketIdentity(octopusHome, interfaceId) === current;
   };
   if (Date.now() < deadline && await ready()) return;
   while (Date.now() < deadline) {
+    if (process.platform === "win32") {
+      await require("node:timers/promises").setTimeout(Math.min(100, deadline - Date.now()));
+      if (await ready()) return;
+      continue;
+    }
     const change = watchLedgerChange(path.dirname(socketPath), Math.min(200, deadline - Date.now()));
     try {
       if (await ready()) return;
@@ -126,7 +136,7 @@ async function waitForInterfaceSocket(octopusHome, interfaceId, timeoutMs, previ
 
 function socketAcceptsConnections(socketPath) {
   return new Promise((resolve) => {
-    const socket = net.createConnection(socketPath);
+    const socket = net.createConnection(process.platform === "win32" ? pipeName(socketPath) : socketPath);
     let settled = false;
     const finish = (ready) => {
       if (settled) return;

@@ -1,16 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, Read, Seek};
+use std::collections::BTreeMap;
+use std::io::{BufRead, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-#[cfg(unix)]
-use std::ffi::CString;
-#[cfg(unix)]
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
-
+pub use octopus_interface_transport::capture_spawned_artifact;
 use octopus_interfaces::ledger_wake::{HostedLedgerWake, LedgerWakeSource};
 #[cfg(not(target_os = "macos"))]
 use octopus_interfaces::ledger_wake::LedgerChangeWatch;
@@ -296,413 +290,6 @@ pub fn interface_descriptor_from_process_env(
     Ok(Some(descriptor))
 }
 
-fn validate_private_var_directory(value: &str) -> Result<(), String> {
-    let path = Path::new(value);
-    if value.is_empty()
-        || path.is_absolute()
-        || path
-            .components()
-            .any(|component| !matches!(component, std::path::Component::Normal(_)))
-    {
-        return Err(format!(
-            "private VAR directory must be a non-empty normal relative path, got {value:?}"
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn materialize_private_var_directories(
-    root: &Path,
-    directories: &BTreeSet<String>,
-) -> Result<(), String> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-
-    let root_metadata = std::fs::symlink_metadata(root).map_err(|error| {
-        format!(
-            "life private VAR root '{}' cannot be inspected: {error}",
-            root.display()
-        )
-    })?;
-    if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
-        return Err(format!(
-            "life private VAR root '{}' is not a real directory",
-            root.display()
-        ));
-    }
-    if root_metadata.uid() != unsafe { libc::geteuid() } {
-        return Err(format!(
-            "life private VAR root '{}' is not owned by the current user",
-            root.display()
-        ));
-    }
-    std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).map_err(|error| {
-        format!(
-            "life private VAR root '{}' cannot be made owner-only: {error}",
-            root.display()
-        )
-    })?;
-    let root_name = CString::new(root.as_os_str().as_bytes())
-        .map_err(|_| format!("life private VAR root '{}' contains NUL", root.display()))?;
-    let root_fd = unsafe {
-        libc::open(
-            root_name.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-        )
-    };
-    if root_fd < 0 {
-        return Err(format!(
-            "life private VAR root '{}' cannot be opened: {}",
-            root.display(),
-            std::io::Error::last_os_error()
-        ));
-    }
-    let root_directory = unsafe { OwnedFd::from_raw_fd(root_fd) };
-    for relative in directories {
-        validate_private_var_directory(relative)?;
-        let mut directory = root_directory.try_clone().map_err(|error| {
-            format!(
-                "life private VAR root '{}' descriptor cannot be cloned: {error}",
-                root.display()
-            )
-        })?;
-        for component in Path::new(relative).components() {
-            let std::path::Component::Normal(component) = component else {
-                return Err(format!(
-                    "life private VAR directory {relative:?} contains a non-normal component"
-                ));
-            };
-            let component = CString::new(component.as_bytes())
-                .map_err(|_| format!("life private VAR directory {relative:?} contains NUL"))?;
-            let created =
-                unsafe { libc::mkdirat(directory.as_raw_fd(), component.as_ptr(), 0o700) };
-            if created < 0 {
-                let error = std::io::Error::last_os_error();
-                if error.kind() != std::io::ErrorKind::AlreadyExists {
-                    return Err(format!(
-                        "life private VAR directory {relative:?} cannot be created: {error}"
-                    ));
-                }
-            }
-            let opened = unsafe {
-                libc::openat(
-                    directory.as_raw_fd(),
-                    component.as_ptr(),
-                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-                )
-            };
-            if opened < 0 {
-                return Err(format!(
-                    "life private VAR directory {relative:?} cannot be opened without following links: {}",
-                    std::io::Error::last_os_error()
-                ));
-            }
-            let opened = unsafe { OwnedFd::from_raw_fd(opened) };
-            let metadata = std::fs::File::from(opened.try_clone().map_err(|error| {
-                format!(
-                    "life private VAR directory {relative:?} descriptor cannot be cloned: {error}"
-                )
-            })?)
-            .metadata()
-            .map_err(|error| {
-                format!("life private VAR directory {relative:?} cannot be inspected: {error}")
-            })?;
-            if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
-                return Err(format!(
-                    "life private VAR directory {relative:?} is not an owner-controlled directory"
-                ));
-            }
-            if unsafe { libc::fchmod(opened.as_raw_fd(), 0o700) } < 0 {
-                return Err(format!(
-                    "life private VAR directory {relative:?} cannot be made owner-only: {}",
-                    std::io::Error::last_os_error()
-                ));
-            }
-            directory = opened;
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn materialize_private_var_directories(
-    root: &Path,
-    directories: &BTreeSet<String>,
-) -> Result<(), String> {
-    let canonical_root = std::fs::canonicalize(root).map_err(|error| {
-        format!(
-            "life private VAR root '{}' cannot be canonicalized: {error}",
-            root.display()
-        )
-    })?;
-    for relative in directories {
-        validate_private_var_directory(relative)?;
-        let mut current = canonical_root.clone();
-        for component in Path::new(relative).components() {
-            let std::path::Component::Normal(component) = component else {
-                return Err(format!(
-                    "life private VAR directory {relative:?} contains a non-normal component"
-                ));
-            };
-            current.push(component);
-            match std::fs::symlink_metadata(&current) {
-                Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-                Ok(_) => {
-                    return Err(format!(
-                        "life private VAR directory '{}' is not a real directory",
-                        current.display()
-                    ));
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    std::fs::create_dir(&current).map_err(|error| {
-                        format!(
-                            "life private VAR directory '{}' cannot be created: {error}",
-                            current.display()
-                        )
-                    })?;
-                }
-                Err(error) => {
-                    return Err(format!(
-                        "life private VAR directory '{}' cannot be inspected: {error}",
-                        current.display()
-                    ));
-                }
-            }
-            let canonical = std::fs::canonicalize(&current).map_err(|error| {
-                format!(
-                    "life private VAR directory '{}' cannot be canonicalized: {error}",
-                    current.display()
-                )
-            })?;
-            if !canonical.starts_with(&canonical_root) || canonical == canonical_root {
-                return Err(format!(
-                    "life private VAR directory '{}' escaped its root",
-                    current.display()
-                ));
-            }
-            current = canonical;
-        }
-    }
-    Ok(())
-}
-
-pub fn capture_spawned_artifact(
-    path: &Path,
-    output_roots: &[PathBuf],
-    limits: InterfaceHostIoLimits,
-) -> Result<InterfaceArtifactFile, String> {
-    validate_host_io_limits(limits)?;
-    capture_spawned_artifact_with(path, output_roots, limits, read_regular_file_beneath)
-}
-
-fn capture_spawned_artifact_with<F>(
-    path: &Path,
-    output_roots: &[PathBuf],
-    limits: InterfaceHostIoLimits,
-    mut read: F,
-) -> Result<InterfaceArtifactFile, String>
-where
-    F: FnMut(&Path, &[PathBuf], u64) -> Result<Vec<u8>, String>,
-{
-    let manifest_bytes = read(path, output_roots, limits.max_manifest_bytes)?;
-    let manifest: InterfaceArtifactManifest =
-        serde_json::from_slice(&manifest_bytes).map_err(|error| {
-            format!(
-                "spawned interface output manifest '{}' is malformed: {error}",
-                path.display()
-            )
-        })?;
-    if manifest.label.trim().is_empty() || manifest.payload_path.as_os_str().is_empty() {
-        return Err(format!(
-            "spawned interface output manifest '{}' has an empty label or payload path",
-            path.display()
-        ));
-    }
-    if !manifest.payload_path.is_absolute() {
-        return Err(format!(
-            "spawned interface output manifest '{}' has a relative payload path '{}'",
-            path.display(),
-            manifest.payload_path.display()
-        ));
-    }
-    let payload_bytes = read(
-        &manifest.payload_path,
-        output_roots,
-        limits.max_payload_bytes,
-    )?;
-    InterfaceArtifactFile::from_captured_snapshot(path.to_path_buf(), manifest_bytes, payload_bytes)
-        .map_err(|error| {
-            format!(
-                "spawned interface output manifest '{}' is invalid: {error}",
-                path.display()
-            )
-        })
-}
-
-#[cfg(unix)]
-fn read_regular_file_beneath(
-    path: &Path,
-    output_roots: &[PathBuf],
-    maximum_bytes: u64,
-) -> Result<Vec<u8>, String> {
-    if !path.is_absolute() {
-        return Err(format!(
-            "spawned interface output '{}' is not absolute",
-            path.display()
-        ));
-    }
-    let leaf = path.file_name().ok_or_else(|| {
-        format!(
-            "spawned interface output '{}' has no regular-file leaf",
-            path.display()
-        )
-    })?;
-    let parent = path.parent().ok_or_else(|| {
-        format!(
-            "spawned interface output '{}' has no parent directory",
-            path.display()
-        )
-    })?;
-    let canonical_parent = std::fs::canonicalize(parent).map_err(|error| {
-        format!(
-            "spawned interface output parent '{}' cannot be canonicalized: {error}",
-            parent.display()
-        )
-    })?;
-    let normalized_path = canonical_parent.join(leaf);
-    let mut roots = output_roots
-        .iter()
-        .filter_map(|root| {
-            let root = std::fs::canonicalize(root).ok()?;
-            let relative = normalized_path.strip_prefix(&root).ok()?.to_path_buf();
-            Some((root, relative))
-        })
-        .collect::<Vec<_>>();
-    roots.sort_by_key(|(root, _)| std::cmp::Reverse(root.components().count()));
-    let Some((root, relative)) = roots.into_iter().next() else {
-        return Err(format!(
-            "spawned interface output '{}' is outside private output roots {:?}",
-            path.display(),
-            output_roots
-        ));
-    };
-    let components = relative
-        .components()
-        .map(|component| match component {
-            std::path::Component::Normal(name) => Ok(name),
-            _ => Err(format!(
-                "spawned interface output '{}' has a non-normal relative component",
-                path.display()
-            )),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if components.is_empty() {
-        return Err(format!(
-            "spawned interface output '{}' names its output root, not a regular file",
-            path.display()
-        ));
-    }
-    let root_bytes = CString::new(root.as_os_str().as_bytes()).map_err(|_| {
-        format!(
-            "spawned interface output root '{}' contains NUL",
-            root.display()
-        )
-    })?;
-    let root_fd = unsafe {
-        libc::open(
-            root_bytes.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-        )
-    };
-    if root_fd < 0 {
-        return Err(format!(
-            "spawned interface output root '{}' cannot be opened without following links: {}",
-            root.display(),
-            std::io::Error::last_os_error()
-        ));
-    }
-    let mut directory = unsafe { OwnedFd::from_raw_fd(root_fd) };
-    for (index, component) in components.iter().enumerate() {
-        let component = CString::new(component.as_bytes())
-            .map_err(|_| format!("spawned interface output '{}' contains NUL", path.display()))?;
-        let is_leaf = index + 1 == components.len();
-        let flags = if is_leaf {
-            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK
-        } else {
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW
-        };
-        let fd = unsafe { libc::openat(directory.as_raw_fd(), component.as_ptr(), flags) };
-        if fd < 0 {
-            return Err(format!(
-                "spawned interface output '{}' cannot be opened beneath '{}': {}",
-                path.display(),
-                root.display(),
-                std::io::Error::last_os_error()
-            ));
-        }
-        let opened = unsafe { OwnedFd::from_raw_fd(fd) };
-        if !is_leaf {
-            directory = opened;
-            continue;
-        }
-        let mut file = std::fs::File::from(opened);
-        let metadata = file.metadata().map_err(|error| {
-            format!(
-                "spawned interface output '{}' descriptor cannot be inspected: {error}",
-                path.display()
-            )
-        })?;
-        if !metadata.is_file() {
-            return Err(format!(
-                "spawned interface output '{}' is not a regular file",
-                path.display()
-            ));
-        }
-        if metadata.len() > maximum_bytes {
-            return Err(format!(
-                "spawned interface output '{}' is {} bytes, above its declared ceiling {}",
-                path.display(),
-                metadata.len(),
-                maximum_bytes
-            ));
-        }
-        let mut bytes = Vec::new();
-        file.by_ref()
-            .take(maximum_bytes + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| {
-                format!(
-                    "spawned interface output '{}' descriptor cannot be read: {error}",
-                    path.display()
-                )
-            })?;
-        if bytes.len() as u64 > maximum_bytes {
-            return Err(format!(
-                "spawned interface output '{}' grew above its declared ceiling {} while being read",
-                path.display(),
-                maximum_bytes
-            ));
-        }
-        return Ok(bytes);
-    }
-    Err(format!(
-        "spawned interface output '{}' could not be opened",
-        path.display()
-    ))
-}
-
-#[cfg(not(unix))]
-fn read_regular_file_beneath(
-    path: &Path,
-    _output_roots: &[PathBuf],
-    _maximum_bytes: u64,
-) -> Result<Vec<u8>, String> {
-    Err(format!(
-        "spawned interface output '{}' cannot be captured safely on this platform",
-        path.display()
-    ))
-}
-
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SpawnedEvidenceLine {
@@ -766,7 +353,7 @@ pub async fn run_spawned_interface_life(life: InterfaceLiftFn) -> Result<(), Str
     let (emissions, emission_rx) = tokio::sync::mpsc::channel(64);
     let pending = PendingRequests::default();
     let mut ctx = spawned_context_from_env(arrivals, emissions)?;
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", windows)) {
         ctx.ledger_wake = LedgerWakeSource::Host(pending.ledger.clone());
     }
     let host_io_limits = ctx.required_host_io_limits()?;
@@ -1095,6 +682,12 @@ fn validate_private_cursor_path(path: &Path) -> Result<(), String> {
             path.display()
         ));
     }
+    #[cfg(windows)]
+    {
+        use octopus_file_storage::windows;
+        windows::open_regular(path).and_then(|file| windows::verify_private_file(&file))
+            .map_err(|error| format!("ledger cursor '{}' is not private: {error}", path.display()))?;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -1319,6 +912,7 @@ impl LedgerTailReader {
         }
         validate_host_io_limits(host_io_limits)?;
         let var_dir = ctx.interface_var_dir();
+        #[cfg(unix)]
         std::fs::create_dir_all(&var_dir).map_err(|e| {
             format!(
                 "interface '{}' var dir '{}' cannot be created: {e}",
@@ -1326,7 +920,7 @@ impl LedgerTailReader {
                 var_dir.display()
             )
         })?;
-        materialize_private_var_directories(&var_dir, &BTreeSet::new())?;
+        octopus_interface_transport::ensure_owner_only_directory(&var_dir, "interface ledger reader directory")?;
         let cursor_name = reader
             .chars()
             .map(|character| {
@@ -1719,14 +1313,15 @@ impl LedgerTailReader {
                 )
             })?;
         let tmp = parent.join(format!(".{name}.{}.{}.tmp", std::process::id(), sequence));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
         #[cfg(unix)]
-        {
+        let opened = {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-        }
-        let mut file = options.open(&tmp).map_err(|error| {
+            std::fs::OpenOptions::new().write(true).create_new(true)
+                .mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tmp)
+        };
+        #[cfg(windows)]
+        let opened = octopus_file_storage::windows::create_private_file(&tmp);
+        let mut file = opened.map_err(|error| {
             format!("cursor temp '{}' cannot be created: {error}", tmp.display())
         })?;
         let result = (|| -> Result<(), String> {
@@ -1737,19 +1332,18 @@ impl LedgerTailReader {
             file.sync_all().map_err(|error| {
                 format!("cursor temp '{}' cannot be synced: {error}", tmp.display())
             })?;
-            std::fs::rename(&tmp, &self.cursor_path).map_err(|error| {
+            drop(file);
+            #[cfg(unix)]
+            let renamed = std::fs::rename(&tmp, &self.cursor_path);
+            #[cfg(windows)]
+            let renamed = octopus_file_storage::windows::rename(&tmp, &self.cursor_path, true);
+            renamed.map_err(|error| {
                 format!(
                     "cursor rename '{}' failed: {error}",
                     self.cursor_path.display()
                 )
             })?;
-            let directory = std::fs::File::open(parent).map_err(|error| {
-                format!(
-                    "cursor directory '{}' cannot be opened: {error}",
-                    parent.display()
-                )
-            })?;
-            directory.sync_all().map_err(|error| {
+            octopus_file_storage::sync_directory_all(parent).map_err(|error| {
                 format!(
                     "cursor directory '{}' cannot be synced: {error}",
                     parent.display()

@@ -1,6 +1,8 @@
 mod inlined;
 mod jsonrpc_lite;
 use octopus_util_pty as pty;
+#[cfg(windows)]
+pub use octopus_util_pty::resolve_windows_program;
 
 mod client;
 mod client_api;

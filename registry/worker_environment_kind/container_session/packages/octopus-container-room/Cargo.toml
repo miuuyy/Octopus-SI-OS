@@ -18,6 +18,9 @@ octopus-interfaces = { path = "../../../../../crates/octopus-interfaces" }
 octopus-tool-handlers = { path = "../../../../../crates/octopus-tool-handlers" }
 octopus-worker-env = { path = "../../../../../crates/octopus-worker-env" }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
+
 [dev-dependencies]
 octopus-ledger = { path = "../../../../../crates/octopus-ledger" }
 tempfile = "3"

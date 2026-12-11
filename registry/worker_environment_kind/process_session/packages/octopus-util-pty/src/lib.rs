@@ -33,6 +33,8 @@ pub use win::conpty::RawConPty;
 #[cfg(windows)]
 pub use win::JobObject;
 #[cfg(windows)]
+pub use win::resolve_windows_program;
+#[cfg(windows)]
 pub use win::PsuedoCon;
 #[cfg(windows)]
 pub use windows_input::WindowsTtyInputNormalizer;

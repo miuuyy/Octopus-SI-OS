@@ -73,13 +73,27 @@ impl WorkerEnvDriver for DirectWorkspaceDriver {
     }
 }
 
+fn redirected(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        metadata.file_type().is_symlink()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes()
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+            != 0
+    }
+}
+
 fn ensure_real_directory(path: &AbsPath, name: &str) -> Result<(), WorkerEnvError> {
     let metadata =
         std::fs::symlink_metadata(path.as_path()).map_err(|error| WorkerEnvError::OpenFailed {
             substrate_family: FAMILY_PROCESS_EXEC.to_string(),
             reason: format!("cannot inspect {name} '{}': {error}", path.as_str()),
         })?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+    if redirected(&metadata) || !metadata.is_dir() {
         return Err(WorkerEnvError::OpenFailed {
             substrate_family: FAMILY_PROCESS_EXEC.to_string(),
             reason: format!("{name} '{}' is not a real directory", path.as_str()),
@@ -90,7 +104,7 @@ fn ensure_real_directory(path: &AbsPath, name: &str) -> Result<(), WorkerEnvErro
             substrate_family: FAMILY_PROCESS_EXEC.to_string(),
             reason: format!("cannot canonicalize {name} '{}': {error}", path.as_str()),
         })?;
-    if canonical != path.as_path() {
+    if AbsPath::new(&canonical)? != *path {
         return Err(WorkerEnvError::OpenFailed {
             substrate_family: FAMILY_PROCESS_EXEC.to_string(),
             reason: format!(
@@ -103,20 +117,97 @@ fn ensure_real_directory(path: &AbsPath, name: &str) -> Result<(), WorkerEnvErro
     Ok(())
 }
 
+#[cfg(unix)]
+fn open_workspace_file(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+#[cfg(windows)]
+use octopus_file_storage::windows::open_regular as open_workspace_file;
+
+#[cfg(unix)]
+fn write_workspace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, bytes)
+}
+
+#[cfg(windows)]
+fn write_workspace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use octopus_file_storage::windows::{links, open_or_create};
+    use std::io::Write;
+    let mut file = open_or_create(path)?;
+    if links(&file)? != 1 {
+        return Err(std::io::Error::other(
+            "workspace writes require a single-link file",
+        ));
+    }
+    file.set_len(0)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+#[cfg(unix)]
+use std::fs::create_dir_all as create_workspace_parents;
+
+#[cfg(windows)]
+fn create_workspace_parents(path: &Path) -> std::io::Result<()> {
+    use octopus_file_storage::windows::{create_directory, open_directory};
+    use std::io::ErrorKind;
+    let mut missing = Vec::new();
+    let mut existing = path;
+    loop {
+        match open_directory(existing) {
+            Ok(_) => break,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                missing.push(existing);
+                existing = existing.parent().ok_or(error)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    for directory in missing.into_iter().rev() {
+        match create_directory(directory) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                open_directory(directory)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn list_workspace_names(path: &Path) -> std::io::Result<Vec<std::ffi::OsString>> {
+    use octopus_file_storage::windows::{names, open_directory};
+    names(&open_directory(path)?, usize::MAX)
+}
+
+#[cfg(unix)]
+fn list_workspace_names(path: &Path) -> std::io::Result<Vec<std::ffi::OsString>> {
+    std::fs::read_dir(path)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect()
+}
+
 struct GatedFs {
     sandbox: Arc<ProjectedSandbox>,
     patch_root: AbsPath,
 }
 
 impl GatedFs {
-    fn previous_content(&self, path: &AbsPath) -> Result<Option<Vec<u8>>, String> {
+    fn previous_content(
+        &self,
+        path: &AbsPath,
+        resolved: &AbsPath,
+    ) -> Result<Option<Vec<u8>>, String> {
         const MAX_BYTES: u64 = 1024 * 1024;
         self.sandbox
             .authorize_read(path)
             .map_err(|e| e.to_string())?;
-        authorize_resolved_sandbox_path(&self.sandbox, path, false, true)
+        self.sandbox
+            .authorize_read(resolved)
             .map_err(|e| e.to_string())?;
-        let file = match std::fs::File::open(path.as_path()) {
+        let file = match open_workspace_file(resolved.as_path()) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.to_string()),
@@ -142,14 +233,24 @@ impl FileSurface for GatedFs {
         path: &AbsPath,
     ) -> Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, WorkerEnvError>> + Send + '_>>
     {
-        let res = self.sandbox.authorize_read(path);
-        let resolved_target = authorize_resolved_sandbox_path(&self.sandbox, path, false, false);
+        let resolved_target = self
+            .sandbox
+            .authorize_read(path)
+            .and_then(|()| authorize_resolved_sandbox_path(&self.sandbox, path, false));
         let path = path.clone();
         Box::pin(async move {
-            res?;
-            resolved_target?;
-            std::fs::read(path.as_path())
-                .map_err(|e| WorkerEnvError::PathIo { operation: "read", path: path.as_str().to_string(), reason: e.to_string() })
+            let resolved = resolved_target?;
+            open_workspace_file(resolved.as_path())
+                .and_then(|mut file| {
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes)?;
+                    Ok(bytes)
+                })
+                .map_err(|e| WorkerEnvError::PathIo {
+                    operation: "read",
+                    path: path.as_str().to_string(),
+                    reason: e.to_string(),
+                })
         })
     }
 
@@ -166,30 +267,53 @@ impl FileSurface for GatedFs {
                 + '_,
         >,
     > {
-        let res = self.sandbox.authorize_read(path);
-        let resolved_target = authorize_resolved_sandbox_path(&self.sandbox, path, false, false);
+        let resolved_target = self
+            .sandbox
+            .authorize_read(path)
+            .and_then(|()| authorize_resolved_sandbox_path(&self.sandbox, path, false));
         let path = path.clone();
         Box::pin(async move {
-            res?;
-            resolved_target?;
-            let mut file = std::fs::File::open(path.as_path())
-                .map_err(|e| WorkerEnvError::PathIo { operation: "open", path: path.as_str().to_string(), reason: e.to_string() })?;
+            let resolved = resolved_target?;
+            let mut file =
+                open_workspace_file(resolved.as_path()).map_err(|e| WorkerEnvError::PathIo {
+                    operation: "open",
+                    path: path.as_str().to_string(),
+                    reason: e.to_string(),
+                })?;
             let file_size = file
                 .metadata()
-                .map_err(|e| WorkerEnvError::PathIo { operation: "stat", path: path.as_str().to_string(), reason: e.to_string() })?
+                .map_err(|e| WorkerEnvError::PathIo {
+                    operation: "stat",
+                    path: path.as_str().to_string(),
+                    reason: e.to_string(),
+                })?
                 .len();
             if offset > file_size {
-                return Err(WorkerEnvError::PathIo { operation: "read", path: path.as_str().to_string(),
-                    reason: format!("offset {offset} exceeds file size {file_size}") });
+                return Err(WorkerEnvError::PathIo {
+                    operation: "read",
+                    path: path.as_str().to_string(),
+                    reason: format!("offset {offset} exceeds file size {file_size}"),
+                });
             }
             file.seek(std::io::SeekFrom::Start(offset))
-                .map_err(|e| WorkerEnvError::PathIo { operation: "seek", path: path.as_str().to_string(), reason: e.to_string() })?;
-            let limit = u64::try_from(max_bytes).map_err(|_| WorkerEnvError::PathIo { operation: "read",
-                path: path.as_str().to_string(), reason: format!("bounded read of {max_bytes} bytes exceeds u64") })?;
+                .map_err(|e| WorkerEnvError::PathIo {
+                    operation: "seek",
+                    path: path.as_str().to_string(),
+                    reason: e.to_string(),
+                })?;
+            let limit = u64::try_from(max_bytes).map_err(|_| WorkerEnvError::PathIo {
+                operation: "read",
+                path: path.as_str().to_string(),
+                reason: format!("bounded read of {max_bytes} bytes exceeds u64"),
+            })?;
             let mut bytes = Vec::with_capacity(max_bytes.min(64 * 1024));
             file.take(limit)
                 .read_to_end(&mut bytes)
-                .map_err(|e| WorkerEnvError::PathIo { operation: "read", path: path.as_str().to_string(), reason: e.to_string() })?;
+                .map_err(|e| WorkerEnvError::PathIo {
+                    operation: "read",
+                    path: path.as_str().to_string(),
+                    reason: e.to_string(),
+                })?;
             Ok(octopus_worker_env::FileReadOutput {
                 file_size,
                 offset,
@@ -205,23 +329,32 @@ impl FileSurface for GatedFs {
     ) -> Pin<
         Box<dyn std::future::Future<Output = Result<FileWriteOutput, WorkerEnvError>> + Send + '_>,
     > {
-        let res = self.sandbox.authorize_write(path);
-        let resolved_target = authorize_resolved_sandbox_path(&self.sandbox, path, true, true);
+        let resolved_target = self
+            .sandbox
+            .authorize_write(path)
+            .and_then(|()| authorize_resolved_sandbox_path(&self.sandbox, path, true));
         let sandbox = self.sandbox.clone();
         let path = path.clone();
         let bytes = bytes.to_vec();
         Box::pin(async move {
-            res?;
-            resolved_target?;
-            let previous_content = self.previous_content(&path);
-            if let Some(parent) = path.as_path().parent() {
+            let resolved = resolved_target?;
+            let previous_content = self.previous_content(&path, &resolved);
+            if let Some(parent) = resolved.as_path().parent() {
                 let parent = AbsPath::new(parent)?;
                 sandbox.authorize_write(&parent)?;
-                std::fs::create_dir_all(parent.as_path())
-                    .map_err(|e| WorkerEnvError::PathIo { operation: "create directory", path: parent.as_str().to_string(), reason: e.to_string() })?;
+                create_workspace_parents(parent.as_path()).map_err(|e| WorkerEnvError::PathIo {
+                    operation: "create directory",
+                    path: parent.as_str().to_string(),
+                    reason: e.to_string(),
+                })?;
             }
-            std::fs::write(path.as_path(), &bytes)
-                .map_err(|e| WorkerEnvError::PathIo { operation: "write", path: path.as_str().to_string(), reason: e.to_string() })?;
+            write_workspace_file(resolved.as_path(), &bytes).map_err(|e| {
+                WorkerEnvError::PathIo {
+                    operation: "write",
+                    path: path.as_str().to_string(),
+                    reason: e.to_string(),
+                }
+            })?;
             Ok(FileWriteOutput { previous_content })
         })
     }
@@ -231,22 +364,24 @@ impl FileSurface for GatedFs {
         dir: &AbsPath,
     ) -> Pin<Box<dyn std::future::Future<Output = Result<Vec<AbsPath>, WorkerEnvError>> + Send + '_>>
     {
-        let res = self.sandbox.authorize_read(dir);
-        let resolved_target = authorize_resolved_sandbox_path(&self.sandbox, dir, false, false);
+        let resolved_target = self
+            .sandbox
+            .authorize_read(dir)
+            .and_then(|()| authorize_resolved_sandbox_path(&self.sandbox, dir, false));
         let dir = dir.clone();
         Box::pin(async move {
-            res?;
-            resolved_target?;
-            let mut out = Vec::new();
-            let rd = std::fs::read_dir(dir.as_path())
-                .map_err(|e| WorkerEnvError::PathIo { operation: "list", path: dir.as_str().to_string(), reason: e.to_string() })?;
-            for entry in rd.flatten() {
-                if let Ok(p) = AbsPath::new(&entry.path()) {
-                    out.push(p);
-                }
-            }
-            out.sort();
-            Ok(out)
+            let resolved = resolved_target?;
+            let mut names =
+                list_workspace_names(resolved.as_path()).map_err(|e| WorkerEnvError::PathIo {
+                    operation: "list",
+                    path: dir.as_str().to_string(),
+                    reason: e.to_string(),
+                })?;
+            names.sort();
+            names
+                .into_iter()
+                .map(|name| AbsPath::new(&dir.as_path().join(name)))
+                .collect()
         })
     }
 
@@ -354,14 +489,14 @@ fn authorize_resolved_sandbox_path(
     sandbox: &ProjectedSandbox,
     target: &AbsPath,
     write: bool,
-    allow_missing: bool,
-) -> Result<(), WorkerEnvError> {
-    let resolved = resolve_existing_ancestor(target, allow_missing)?;
+) -> Result<AbsPath, WorkerEnvError> {
+    let resolved = resolve_existing_ancestor(target, write)?;
     if write {
-        sandbox.authorize_write(&resolved)
+        sandbox.authorize_write(&resolved)?;
     } else {
-        sandbox.authorize_read(&resolved)
+        sandbox.authorize_read(&resolved)?;
     }
+    Ok(resolved)
 }
 
 fn resolve_existing_ancestor(
@@ -436,7 +571,7 @@ fn reject_symlinks_below(
             continue;
         }
         match std::fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
+            Ok(metadata) if redirected(&metadata) => {
                 return Err(WorkerEnvError::WriteOutsideRoots(format!(
                     "path '{}' traverses symbolic link '{}'",
                     target.as_str(),
@@ -462,6 +597,14 @@ fn anchor_rel(anchor: &AbsPath, rel: &Path) -> Result<AbsPath, WorkerEnvError> {
     if rel.as_os_str().is_empty() {
         return Err(WorkerEnvError::PatchFailed(
             "patch path must be a non-empty relative path".into(),
+        ));
+    }
+    #[cfg(windows)]
+    if !rel.is_absolute()
+        && (rel.has_root() || matches!(rel.components().next(), Some(Component::Prefix(_))))
+    {
+        return Err(WorkerEnvError::PatchFailed(
+            "patch path must not be drive-relative or root-relative".into(),
         ));
     }
     if rel.is_absolute() {

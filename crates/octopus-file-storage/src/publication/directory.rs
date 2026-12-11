@@ -16,6 +16,7 @@ pub enum DirectoryEntryKind { Directory, File, Symlink }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DirectoryEntry {
+    #[cfg_attr(windows, serde(with = "win32::relative"))]
     pub relative_path: PathBuf,
     pub kind: DirectoryEntryKind,
     pub identity: FileIdentity,
@@ -89,7 +90,7 @@ struct PreparedMove {
 
 fn mode(metadata: &Metadata) -> u32 {
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; metadata.permissions().mode() & 0o7777 }
-    #[cfg(not(unix))] { let _ = metadata; 0 }
+    #[cfg(windows)] { win32::mode(metadata) }
 }
 
 fn ordinary_path(path: &Path) -> io::Result<()> {
@@ -206,7 +207,7 @@ fn parents_match(plan: &Plan) -> io::Result<bool> {
             Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(false),
             Err(error) => return Err(error),
         };
-        if FileIdentity::of(&parent.metadata()?)? != *identity { return Ok(false); }
+        if FileIdentity::from_file(&parent)? != *identity { return Ok(false); }
     }
     Ok(true)
 }
@@ -236,14 +237,16 @@ fn collect_with_states(
     small_buffer: &mut [u8],
     entries: &mut Vec<(DirectoryEntry, native::NodeState)>,
 ) -> io::Result<()> {
-    let before = root.metadata()?;
+    let before = handle_metadata(&root)?;
     for name in native::names(root, MAX_ENTRIES)? {
         let relative_path = relative.join(&name);
         if name == COORDINATION_DIRECTORY && !metadata {
             let state = native::state(root, &name)?;
             let child = native::child(root, &name, true)?;
-            if state.kind != DirectoryEntryKind::Directory || state.mode & 0o077 != 0
-                || FileIdentity::of(&child.metadata()?)? != state.identity
+            #[cfg(windows)]
+            crate::windows::verify_private_directory_handle(&child)?;
+            if state.kind != DirectoryEntryKind::Directory || cfg!(unix) && state.mode & 0o077 != 0
+                || FileIdentity::from_file(&child)? != state.identity
             { return Err(invalid("reserved publication metadata is not an exact private directory")); }
             continue;
         }
@@ -257,7 +260,7 @@ fn collect_with_states(
         )?;
         let child = if item.kind == DirectoryEntryKind::Directory {
             let child = native::child(root, &name, true)?;
-            if FileIdentity::of(&child.metadata()?)? != item.identity { return Err(invalid("manifest directory changed identity")); }
+            if FileIdentity::from_file(&child)? != item.identity { return Err(invalid("manifest directory changed identity")); }
             Some(child)
         } else { None };
         entries.push((item, node_state));
@@ -266,7 +269,7 @@ fn collect_with_states(
             collect_with_states(&child, &relative_path, algorithm, metadata, defer_large_files, small_buffer, entries)?;
         }
     }
-    let after = root.metadata()?;
+    let after = handle_metadata(&root)?;
     if FileVersion::of(&before)? != FileVersion::of(&after)? || mode(&before) != mode(&after) {
         return Err(invalid("directory membership changed while its manifest was captured"));
     }
@@ -289,7 +292,7 @@ fn capture_entry_at_with_state(
                 (before.bytes, None)
             } else {
                 let file = native::child(parent, name, false)?;
-                if FileIdentity::of(&file.metadata()?)? != before.identity { return Err(invalid("manifest file changed identity")); }
+                if FileIdentity::from_file(&file)? != before.identity { return Err(invalid("manifest file changed identity")); }
                 (before.bytes, Some(digest_file_with_buffer(&file, algorithm, buffer)?))
             }
         },
@@ -335,7 +338,7 @@ fn digest_deferred_file(
     }
     let parent = owned_parent.as_ref().unwrap_or(root);
     let file = native::child(parent, file_name, false)?;
-    if FileIdentity::of(&file.metadata()?)? != expected_state.identity {
+    if FileIdentity::from_file(&file)? != expected_state.identity {
         return Err(invalid("manifest file changed identity"));
     }
     let digest = digest_file_with_buffer(&file, algorithm, buffer)?;
@@ -457,14 +460,14 @@ fn capture_with_states(
     identity: &FileIdentity,
 ) -> io::Result<(DirectoryPreimage, CapturedTreeStates)> {
     let root = native::directory(path)?;
-    let before = root.metadata()?;
+    let before = handle_metadata(&root)?;
     if FileIdentity::of(&before)? != *identity { return Err(invalid("directory publication source changed its held identity")); }
     let mut captured = Vec::new();
     let mut small_buffer = [0u8; 65536];
     collect_with_states(&root, Path::new(""), algorithm, metadata, true, &mut small_buffer, &mut captured)?;
     populate_deferred_digests(&root, algorithm, &mut captured)?;
     captured.sort_by(|left, right| left.0.relative_path.cmp(&right.0.relative_path));
-    let after = root.metadata()?;
+    let after = handle_metadata(&root)?;
     if FileVersion::of(&before)? != FileVersion::of(&after)? || mode(&before) != mode(&after) {
         return Err(invalid("directory root changed during manifest capture"));
     }
@@ -499,14 +502,16 @@ fn collect_moved_states(
     algorithm: DigestAlgorithm,
     observed: &mut Vec<(PathBuf, native::NodeState, Option<String>)>,
 ) -> io::Result<()> {
-    let before = root.metadata()?;
+    let before = handle_metadata(&root)?;
     for name in native::names(root, MAX_ENTRIES)? {
         let relative_path = relative.join(&name);
         if name == COORDINATION_DIRECTORY {
             let state = native::state(root, &name)?;
             let child = native::child(root, &name, true)?;
-            if state.kind != DirectoryEntryKind::Directory || state.mode & 0o077 != 0
-                || FileIdentity::of(&child.metadata()?)? != state.identity
+            #[cfg(windows)]
+            crate::windows::verify_private_directory_handle(&child)?;
+            if state.kind != DirectoryEntryKind::Directory || cfg!(unix) && state.mode & 0o077 != 0
+                || FileIdentity::from_file(&child)? != state.identity
             { return Err(invalid("reserved publication metadata is not an exact private directory")); }
             continue;
         }
@@ -514,7 +519,7 @@ fn collect_moved_states(
         let (child, link_digest) = match state.kind {
             DirectoryEntryKind::Directory => {
                 let child = native::child(root, &name, true)?;
-                if FileIdentity::of(&child.metadata()?)? != state.identity { return Err(invalid("manifest directory changed identity")); }
+                if FileIdentity::from_file(&child)? != state.identity { return Err(invalid("manifest directory changed identity")); }
                 (Some(child), None)
             }
             DirectoryEntryKind::File => (None, None),
@@ -528,7 +533,7 @@ fn collect_moved_states(
         if observed.len() > MAX_ENTRIES { return Err(invalid("directory manifest exceeds its entry limit")); }
         if let Some(child) = child { collect_moved_states(&child, &relative_path, algorithm, observed)?; }
     }
-    let after = root.metadata()?;
+    let after = handle_metadata(&root)?;
     if FileVersion::of(&before)? != FileVersion::of(&after)? || mode(&before) != mode(&after) {
         return Err(invalid("directory membership changed during post-move verification"));
     }
@@ -536,7 +541,7 @@ fn collect_moved_states(
 }
 
 fn matches_with_states(path: &Path, expected: &DirectoryPreimage) -> io::Result<Option<CapturedTreeStates>> {
-    let metadata = match std::fs::symlink_metadata(path) {
+    let metadata = match entry_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -551,7 +556,7 @@ fn matches_with_states(path: &Path, expected: &DirectoryPreimage) -> io::Result<
 }
 
 fn verify_moved_tree(path: &Path, expected: &DirectoryPreimage, states: &CapturedTreeStates) -> io::Result<bool> {
-    let metadata = match std::fs::symlink_metadata(path) {
+    let metadata = match entry_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
@@ -560,14 +565,14 @@ fn verify_moved_tree(path: &Path, expected: &DirectoryPreimage, states: &Capture
         return Ok(false);
     }
     let root = native::directory(path)?;
-    let before = root.metadata()?;
+    let before = handle_metadata(&root)?;
     if FileIdentity::of(&before)? != expected.identity || mode(&before) != expected.mode {
         return Ok(false);
     }
     let mut observed = Vec::with_capacity(states.entries.len());
     collect_moved_states(&root, Path::new(""), expected.digest_algorithm, &mut observed)?;
     observed.sort_by(|left, right| left.0.cmp(&right.0));
-    let after = root.metadata()?;
+    let after = handle_metadata(&root)?;
     if FileVersion::of(&before)? != FileVersion::of(&after)? || mode(&before) != mode(&after) {
         return matches(path, expected);
     }
@@ -596,15 +601,17 @@ fn collect_identities(
     files: &mut Vec<(PathBuf, FileIdentity)>,
     total_entries: &mut usize,
 ) -> io::Result<()> {
-    let before = root.metadata()?;
+    let before = handle_metadata(&root)?;
     for name in native::names(root, MAX_ENTRIES)? {
         let relative_path = relative.join(&name);
         if name == COORDINATION_DIRECTORY {
             let state = native::state(root, &name)?;
             let child = native::child(root, &name, true)?;
+            #[cfg(windows)]
+            crate::windows::verify_private_directory_handle(&child)?;
             if state.kind != DirectoryEntryKind::Directory
-                || state.mode & 0o077 != 0
-                || FileIdentity::of(&child.metadata()?)? != state.identity
+                || cfg!(unix) && state.mode & 0o077 != 0
+                || FileIdentity::from_file(&child)? != state.identity
             {
                 return Err(invalid(
                     "reserved publication metadata is not an exact private directory",
@@ -620,7 +627,7 @@ fn collect_identities(
         match state.kind {
             DirectoryEntryKind::Directory => {
                 let child = native::child(root, &name, true)?;
-                if FileIdentity::of(&child.metadata()?)? != state.identity {
+                if FileIdentity::from_file(&child)? != state.identity {
                     return Err(invalid("manifest directory changed identity"));
                 }
                 directories.push(relative_path.clone());
@@ -632,7 +639,7 @@ fn collect_identities(
             DirectoryEntryKind::Symlink => {}
         }
     }
-    let after = root.metadata()?;
+    let after = handle_metadata(&root)?;
     if FileVersion::of(&before)? != FileVersion::of(&after)? || mode(&before) != mode(&after) {
         return Err(invalid(
             "directory membership changed while its manifest was captured",
@@ -642,14 +649,17 @@ fn collect_identities(
 }
 
 pub fn snapshot_directory(path: &Path, algorithm: DigestAlgorithm) -> io::Result<DirectoryPreimage> {
-    exact_path(path)?;
+    #[cfg(windows)]
+    let path = crate::windows::normalize(path)?;
+    #[cfg(unix)]
     let path = path.to_path_buf();
+    exact_path(&path)?;
     let guard = NamespaceGuard::acquire(&[(path.clone(), true)], true)?;
     exact_path(&path)?;
     check_fences(std::slice::from_ref(&path), None, true)?;
     let root_identity = guard.identity(&path)?.clone();
     let root_dir = native::directory(&path)?;
-    let root_before = root_dir.metadata()?;
+    let root_before = handle_metadata(&root_dir)?;
     if FileIdentity::of(&root_before)? != root_identity {
         return Err(invalid("directory publication source changed its held identity"));
     }
@@ -663,7 +673,7 @@ pub fn snapshot_directory(path: &Path, algorithm: DigestAlgorithm) -> io::Result
         &mut discovered_files,
         &mut total_entries,
     )?;
-    let root_after = root_dir.metadata()?;
+    let root_after = handle_metadata(&root_dir)?;
     if FileVersion::of(&root_before)? != FileVersion::of(&root_after)?
         || mode(&root_before) != mode(&root_after)
     {
@@ -714,7 +724,7 @@ pub fn snapshot_directory(path: &Path, algorithm: DigestAlgorithm) -> io::Result
 }
 
 pub(super) fn absent(path: &Path) -> io::Result<bool> {
-    match std::fs::symlink_metadata(path) {
+    match entry_metadata(path) {
         Ok(_) => Ok(false),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
         Err(error) => Err(error),
@@ -722,7 +732,7 @@ pub(super) fn absent(path: &Path) -> io::Result<bool> {
 }
 
 fn matches(path: &Path, expected: &DirectoryPreimage) -> io::Result<bool> {
-    let metadata = match std::fs::symlink_metadata(path) {
+    let metadata = match entry_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
@@ -779,7 +789,7 @@ fn retire(plan: &Plan, plan_path: &Path) -> io::Result<()> {
         let path = marker(endpoint);
         if let Some(found) = read_record::<Reference>(&path)? {
             if found != expected { return Err(invalid("directory fence was replaced by a different operation")); }
-            std::fs::remove_file(&path)?;
+            remove_file(&path)?;
             sync_dirs.insert(path.parent().unwrap().to_path_buf());
         }
     }
@@ -787,14 +797,14 @@ fn retire(plan: &Plan, plan_path: &Path) -> io::Result<()> {
         let path = prepared_path(plan_path, index);
         if let Some(prepared) = read_record::<PreparedMove>(&path)? {
             verify_prepared(plan, index, &prepared)?;
-            std::fs::remove_file(path)?;
+            remove_file(path)?;
             sync_dirs.insert(plan_path.parent().unwrap().to_path_buf());
         }
     }
     if !sync_dirs.is_empty() {
         sync_batch_barrier(&[], &sync_dirs)?;
     }
-    std::fs::remove_file(plan_path)?;
+    remove_file(plan_path)?;
     sync_directory(plan_path.parent().unwrap())
 }
 
@@ -926,7 +936,22 @@ fn rename_no_replace_inner(movement: &DirectoryMove, parents: &BTreeMap<PathBuf,
             Err(io::Error::last_os_error())
         };
     }
-    #[cfg(not(unix))] { let _ = (source, destination, parents, sync); Err(io::Error::new(io::ErrorKind::Unsupported, "directory publication requires native no-replace moves")) }
+    #[cfg(windows)]
+    {
+        let parent = |path: &Path| native::pinned_directory(path, parents.get(path).ok_or_else(|| invalid("move lost its original parent identity"))?);
+        let from = parent(source.parent().ok_or_else(|| invalid("move source has no parent"))?)?;
+        let to = parent(destination.parent().ok_or_else(|| invalid("move destination has no parent"))?)?;
+        let entry = crate::windows::mutable_child(&from, source.file_name().unwrap(), true)?;
+        if FileIdentity::from_file(&entry)? != movement.expected.identity {
+            return Err(invalid("native move source differs from its original file identity"));
+        }
+        crate::windows::rename_at(&entry,&to,destination.file_name().unwrap(),false)?;
+        if sync {
+            crate::sync_ordered(&from)?;
+            crate::sync_ordered(&to)?;
+        }
+        Ok(())
+    }
 }
 
 fn sync_preimage(path: &Path, expected: &DirectoryPreimage) -> io::Result<()> {
@@ -938,7 +963,7 @@ fn sync_preimage(path: &Path, expected: &DirectoryPreimage) -> io::Result<()> {
                 let entry_path = path.join(&entry.relative_path);
                 let parent = native::directory(entry_path.parent().unwrap())?;
                 let file = native::child(&parent, entry_path.file_name().unwrap(), false)?;
-                let identity = FileIdentity::of(&file.metadata()?)?;
+                let identity = FileIdentity::from_file(&file)?;
                 if identity != entry.identity {
                     return Err(invalid("directory member changed before durable preparation"));
                 }
@@ -950,7 +975,7 @@ fn sync_preimage(path: &Path, expected: &DirectoryPreimage) -> io::Result<()> {
         for entry in expected.entries.iter().rev() {
             if entry.kind == DirectoryEntryKind::Directory {
                 let dir = native::pinned_directory(&path.join(&entry.relative_path), &entry.identity)?;
-                if FileIdentity::of(&dir.metadata()?)?.device != expected.identity.device {
+                if FileIdentity::from_file(&dir)?.device != expected.identity.device {
                     all_same_device = false;
                 }
             }
@@ -965,7 +990,7 @@ fn sync_preimage(path: &Path, expected: &DirectoryPreimage) -> io::Result<()> {
             let entry_path = path.join(&entry.relative_path);
             let parent = native::directory(entry_path.parent().unwrap())?;
             let file = native::child(&parent, entry_path.file_name().unwrap(), false)?;
-            if FileIdentity::of(&file.metadata()?)? != entry.identity { return Err(invalid("directory member changed before durable preparation")); }
+            if FileIdentity::from_file(&file)? != entry.identity { return Err(invalid("directory member changed before durable preparation")); }
             crate::sync_ordered(&file)?;
         }
     }
@@ -1199,7 +1224,15 @@ pub fn publish_directory_moves(operation_id: &str, moves: &[DirectoryMove]) -> i
         validate_request(&plan, &path)?;
         Ok((plan, path))
     };
-    let (mut plan, plan_path) = make_plan(moves.to_vec())?;
+    #[cfg(windows)]
+    let moves = moves.iter().map(|movement| Ok(DirectoryMove {
+        source: crate::windows::normalize(&movement.source)?,
+        destination: crate::windows::normalize(&movement.destination)?,
+        expected: movement.expected.clone(),
+    })).collect::<io::Result<Vec<_>>>()?;
+    #[cfg(unix)]
+    let moves = moves.to_vec();
+    let (mut plan, plan_path) = make_plan(moves)?;
     if let Some(result) = original_result(&plan)? { return Ok(result); }
     for movement in &plan.moves {
         exact_path(&movement.source)?;
@@ -1247,7 +1280,7 @@ pub fn publish_directory_moves(operation_id: &str, moves: &[DirectoryMove]) -> i
     } else {
         for movement in &plan.moves {
             for parent in [movement.source.parent().unwrap(), movement.destination.parent().unwrap()] {
-                plan.parents.insert(parent.to_path_buf(), FileIdentity::of(&std::fs::symlink_metadata(parent)?)?);
+                plan.parents.insert(parent.to_path_buf(), FileIdentity::of(&entry_metadata(parent)?)?);
             }
         }
     }

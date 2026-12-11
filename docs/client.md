@@ -8,8 +8,9 @@
 The [terminal client](cli.md) provides chat, tasks, results, and operator
 responses against the same Home without opening this app.
 
-The Octopus desktop client currently supports **macOS 14 and later**. Its
-interaction design is inspired by the ChatGPT desktop app: a conversation,
+The desktop client is available for **macOS 14 and later**. The
+[Windows x64 validation build](windows.md) includes the desktop and terminal
+clients. The interaction design draws on the ChatGPT desktop app, with a conversation,
 voice controls, a sidebar, and work opened beside the conversation. It is an
 Octopus client over Octopus runs, interfaces, and policy. Signing in with
 ChatGPT connects a model provider; it does not make ChatGPT the runtime.
@@ -39,19 +40,30 @@ the account, plan and workspace, lists the workspaces with **Switch**, and offer
 **Add account** and **Log out**. Adding an account signs in another ChatGPT
 account in the browser and replaces the current sign-in; a workspace that
 requires SSO opens browser sign-in, and cancelling it keeps the current one.
-Switching requires an unlocked session; if the workspace list cannot be loaded,
-the menu says so and tries again the next time it opens. The
-sign-in is shared with Codex on this computer (see
-[Codex CLI](getting-started.md#codex-cli)).
+Switching requires an unlocked session. If the workspace list cannot be loaded,
+the menu says so and tries again the next time it opens. On macOS the sign-in
+is shared with [Codex CLI](getting-started.md#codex-cli) on this computer.
+Windows keeps a separate Codex sign-in for each Octopus Home.
+
 **Lock Octopus** locks local access and returns to the
 [password screen](getting-started.md#first-setup). The model provider stays signed
-in. Unlock with your password, or
-Touch ID if you enabled it. **Surfaces** controls additional views;
+in. Unlock with your password or, on macOS, Touch ID if enabled.
+**Surfaces** controls additional views and
 the primary navigation destinations stay available. Workspace views support
 split panes, so a conversation and its evidence can remain visible together.
 Each conversation retains its right-pane tabs, selected tab, open state and
 pane layout when you leave it and return. This presentation state is local to
 the selected Home, access profile and client window.
+
+On Windows, press **Alt** or **F10** to open the application menu. Use
+**Ctrl+Shift+N** to open another window and **F11** to enter or leave full
+screen. The tray menu can bring Octopus to the front or start a task in the
+unlocked window. **Help → Check for Updates** checks for a new installer.
+
+**Settings → Access & Privacy** shows the camera and microphone permissions
+reported by Windows. If access is off, use the button beside the device to
+open its Windows settings. Return to Octopus to refresh the status. The same
+section links to notification settings.
 
 ### Home: conversation, Activity, and voice
 

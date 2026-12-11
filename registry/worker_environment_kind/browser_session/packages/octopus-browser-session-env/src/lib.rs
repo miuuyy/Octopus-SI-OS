@@ -10,6 +10,7 @@ mod browser_consent;
 pub(crate) use browser_session::history as browser_history;
 mod browser_wait_completion;
 pub use browser_wait_completion::run_browser_wait_completion_tool_process;
+mod browser_fs;
 mod native_transport;
 pub use native_transport::prepare_private_native_host;
 pub use browser_session::{decode_filechooser_door_artifact, prepare_browser_door_roots};

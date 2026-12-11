@@ -352,7 +352,7 @@ export function AppearanceSection() {
             description="Show changes using colors or +/− markers"
             label="Diff markers"
           />
-          <PreferenceRow
+          {window.octopusTransport?.platform !== "win32" ? <PreferenceRow
             control={(
               <OcSwitch
                 checked={appearance.fontSmoothing}
@@ -362,7 +362,7 @@ export function AppearanceSection() {
             )}
             description="Use native macOS font anti-aliasing"
             label="Font smoothing"
-          />
+          /> : null}
         </div>
       </OcGroup>
 

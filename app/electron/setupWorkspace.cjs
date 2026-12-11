@@ -1,5 +1,5 @@
 const fs = require("node:fs/promises");
-const { constants } = require("node:fs");
+const { moveFile, openPlainFile, windowsSegment } = require("./windowsStorage.cjs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -40,7 +40,8 @@ async function readSetupFile(filePath) {
 
 async function readSetupSource(root, relative, limit) {
   const segments = typeof relative === "string" ? relative.split("/") : [];
-  if (!segments.length || segments.some((segment) => segment === "." || segment === ".." || !SOURCE_SEGMENT.test(segment))) {
+  if (!segments.length || segments.some((segment) => segment === "." || segment === ".." || !SOURCE_SEGMENT.test(segment)
+    || (process.platform === "win32" && !windowsSegment(segment)))) {
     throw new Error(`'${String(relative)}' is not a file beside the setup file.`);
   }
   const file = path.join(root, ...segments);
@@ -49,7 +50,7 @@ async function readSetupSource(root, relative, limit) {
 }
 
 async function readPlainText(file, label, limit) {
-  const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const handle = await openPlainFile(file);
   try {
     const stat = await handle.stat();
     if (!stat.isFile()) throw new Error(`${label} is not a file.`);
@@ -70,7 +71,9 @@ async function createSetupFolders(folders, files, homeDirectory = os.homedir()) 
     const pending = `${target}.${crypto.randomUUID()}.setup`;
     try {
       await fs.writeFile(pending, file.text, { flag: "wx", mode: 0o644 });
-      await fs.link(pending, target).catch((error) => { if (error?.code !== "EEXIST") throw error; });
+      await moveFile(pending, target, false).catch(async (error) => {
+        if (error?.code !== "EEXIST" || await existingKind(target) !== "file") throw error;
+      });
     } finally {
       await fs.rm(pending, { force: true });
     }

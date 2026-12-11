@@ -100,7 +100,7 @@ export function DesktopSurface({ active = true, environment, surface }: {
           : <span>{application?.display_name ?? state}</span>}
       </span>
       <div className="we-browser-history">
-        <DesktopToolbarButton glyph="settings" label="Computer use settings" onClick={openSettings} />
+        {window.octopusTransport?.platform !== "win32" ? <DesktopToolbarButton glyph="settings" label="Computer use settings" onClick={openSettings} /> : null}
         {mode === "human" || mode === "stopped"
           ? <DesktopToolbarButton disabled={busy || surface.readOnly} glyph="resume" label="Release control" onClick={() => void control("release_control")} selected />
           : <DesktopToolbarButton disabled={busy || surface.readOnly || !evidence} glyph="hand" label="Take control" onClick={() => setWarning(true)} />}

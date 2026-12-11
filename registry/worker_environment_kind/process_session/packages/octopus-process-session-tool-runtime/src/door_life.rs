@@ -65,7 +65,6 @@ struct DurableMovementDecoder {
 struct MetadataFileFingerprint {
     len: u64,
     modified: std::time::SystemTime,
-    #[cfg(unix)]
     identity_and_change: (u64, u64, i64, i64),
 }
 
@@ -93,6 +92,17 @@ impl MetadataFileFingerprint {
                 path: path.display().to_string(),
                 message: error.to_string(),
             })?,
+            #[cfg(windows)]
+            identity_and_change: {
+                use octopus_file_storage::windows as storage;
+                let problem = |error: std::io::Error| LedgerError::Io {
+                    path: path.display().to_string(),
+                    message: error.to_string(),
+                };
+                let file = storage::open_regular(path).map_err(problem)?;
+                let (volume, index) = storage::identity(&file).map_err(problem)?;
+                (volume, index, storage::change_time(&file).map_err(problem)?, 0)
+            },
             #[cfg(unix)]
             identity_and_change: {
                 use std::os::unix::fs::MetadataExt;
@@ -984,7 +994,7 @@ fn materialize_private_var_directories(
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn materialize_private_var_directories(
     root: &Path,
     directories: &BTreeSet<String>,
@@ -1005,29 +1015,7 @@ fn materialize_private_var_directories(
                 ));
             };
             current.push(component);
-            match std::fs::symlink_metadata(&current) {
-                Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-                Ok(_) => {
-                    return Err(format!(
-                        "life private VAR directory '{}' is not a real directory",
-                        current.display()
-                    ));
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    std::fs::create_dir(&current).map_err(|error| {
-                        format!(
-                            "life private VAR directory '{}' cannot be created: {error}",
-                            current.display()
-                        )
-                    })?;
-                }
-                Err(error) => {
-                    return Err(format!(
-                        "life private VAR directory '{}' cannot be inspected: {error}",
-                        current.display()
-                    ));
-                }
-            }
+            crate::windows::ensure_private_directory(&current)?;
             let canonical = std::fs::canonicalize(&current).map_err(|error| {
                 format!(
                     "life private VAR directory '{}' cannot be canonicalized: {error}",
@@ -1215,7 +1203,6 @@ where
         })
 }
 
-#[cfg(unix)]
 fn read_regular_file_beneath(
     path: &Path,
     output_roots: &[PathBuf],
@@ -1278,6 +1265,71 @@ fn read_regular_file_beneath(
             path.display()
         ));
     }
+    let mut file = open_output_file(&root, &components, path)?;
+    #[cfg(windows)]
+    let change = octopus_file_storage::windows::change_time(&file).map_err(|e| e.to_string())?;
+    let metadata = file.metadata().map_err(|error| {
+        format!(
+            "spawned interface output '{}' descriptor cannot be inspected: {error}",
+            path.display()
+        )
+    })?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "spawned interface output '{}' is not a regular file",
+            path.display()
+        ));
+    }
+    if metadata.len() > maximum_bytes {
+        return Err(format!(
+            "spawned interface output '{}' is {} bytes, above its declared ceiling {}",
+            path.display(),
+            metadata.len(),
+            maximum_bytes
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(maximum_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| {
+            format!(
+                "spawned interface output '{}' descriptor cannot be read: {error}",
+                path.display()
+            )
+        })?;
+    if bytes.len() as u64 > maximum_bytes {
+        return Err(format!(
+            "spawned interface output '{}' grew above its declared ceiling {} while being read",
+            path.display(),
+            maximum_bytes
+        ));
+    }
+    #[cfg(windows)]
+    if bytes.len() as u64 != metadata.len()
+        || change != octopus_file_storage::windows::change_time(&file).map_err(|e| e.to_string())?
+    {
+        return Err(format!("spawned output '{}' changed while reading", path.display()));
+    }
+    Ok(bytes)
+}
+
+#[cfg(windows)]
+fn open_output_file(root: &Path, components: &[&std::ffi::OsStr], path: &Path) -> Result<std::fs::File, String> {
+    use octopus_file_storage::windows as storage;
+    let mut file = storage::open_directory(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    for (index, name) in components.iter().enumerate() {
+        file = storage::open_child(&file, name, index + 1 < components.len())
+            .map_err(|e| format!("spawned output '{}': {e}", path.display()))?;
+    }
+    if storage::links(&file).map_err(|e| e.to_string())? != 1 {
+        return Err(format!("spawned output '{}' has external hard links", path.display()));
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn open_output_file(root: &Path, components: &[&std::ffi::OsStr], path: &Path) -> Result<std::fs::File, String> {
     let root_bytes = CString::new(root.as_os_str().as_bytes()).map_err(|_| {
         format!(
             "spawned interface output root '{}' contains NUL",
@@ -1321,62 +1373,9 @@ fn read_regular_file_beneath(
             directory = opened;
             continue;
         }
-        let mut file = std::fs::File::from(opened);
-        let metadata = file.metadata().map_err(|error| {
-            format!(
-                "spawned interface output '{}' descriptor cannot be inspected: {error}",
-                path.display()
-            )
-        })?;
-        if !metadata.is_file() {
-            return Err(format!(
-                "spawned interface output '{}' is not a regular file",
-                path.display()
-            ));
-        }
-        if metadata.len() > maximum_bytes {
-            return Err(format!(
-                "spawned interface output '{}' is {} bytes, above its declared ceiling {}",
-                path.display(),
-                metadata.len(),
-                maximum_bytes
-            ));
-        }
-        let mut bytes = Vec::new();
-        file.by_ref()
-            .take(maximum_bytes + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| {
-                format!(
-                    "spawned interface output '{}' descriptor cannot be read: {error}",
-                    path.display()
-                )
-            })?;
-        if bytes.len() as u64 > maximum_bytes {
-            return Err(format!(
-                "spawned interface output '{}' grew above its declared ceiling {} while being read",
-                path.display(),
-                maximum_bytes
-            ));
-        }
-        return Ok(bytes);
+        return Ok(std::fs::File::from(opened));
     }
-    Err(format!(
-        "spawned interface output '{}' could not be opened",
-        path.display()
-    ))
-}
-
-#[cfg(not(unix))]
-fn read_regular_file_beneath(
-    path: &Path,
-    _output_roots: &[PathBuf],
-    _maximum_bytes: u64,
-) -> Result<Vec<u8>, String> {
-    Err(format!(
-        "spawned interface output '{}' cannot be captured safely on this platform",
-        path.display()
-    ))
+    Err("spawned interface output has no file component".into())
 }
 
 fn validate_host_io_limits(limits: InterfaceHostIoLimits) -> Result<(), String> {
@@ -1388,7 +1387,7 @@ pub async fn run_spawned_interface_life(life: InterfaceLiftFn) -> Result<(), Str
     let (emissions, emission_rx) = tokio::sync::mpsc::channel(1);
     let pending = PendingRequests::default();
     let mut ctx = spawned_context_from_env(arrivals, emissions)?;
-    if cfg!(target_os = "linux") {
+    if cfg!(any(windows, target_os = "linux")) {
         ctx.ledger_wake = LedgerWakeSource::Host(pending.ledger.clone());
     }
     let host_io_limits = ctx.required_host_io_limits()?;
@@ -2366,13 +2365,7 @@ impl LedgerTailReader {
                     self.cursor_path.display()
                 )
             })?;
-            let directory = std::fs::File::open(parent).map_err(|error| {
-                format!(
-                    "cursor directory '{}' cannot be opened: {error}",
-                    parent.display()
-                )
-            })?;
-            directory.sync_all().map_err(|error| {
+            octopus_file_storage::sync_directory_all(parent).map_err(|error| {
                 format!(
                     "cursor directory '{}' cannot be synced: {error}",
                     parent.display()

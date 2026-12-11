@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { argumentPath } = require("./paths.cjs");
 const { parseArgs } = require("node:util");
 
 const HELP = `Octopus — your agentic operating system, in the terminal
@@ -50,7 +51,7 @@ Options:
   --attach <path>                 Attach a file or folder; repeatable
   --access <mode>                 New task access: project_access or full_access
   --json                          JSON results; NDJSON for streamed work
-  --foreground                    Keep 'up' attached in the foreground (for systemd)
+  --foreground                    Keep 'up' attached to this terminal
   --no-start                      Provision packages and Home without starting the runtime daemon
   --no-wait                       Return the input admission receipt
   --timeout <seconds>             Stop waiting at a deadline, leave task running
@@ -307,7 +308,7 @@ async function main(argv = process.argv.slice(2), io = process) {
       if (action === "folders") {
         const projectId = required(words.shift(), "Project");
         if (!words.length) throw new Error("Use 'project folders <project-id> <folder>...'; the first folder is Primary.");
-        report(await client.setProjectFolders(projectId, words.map((folder) => path.resolve(folder)))); return 0;
+        report(await client.setProjectFolders(projectId, words.map((folder) => argumentPath(folder)))); return 0;
       }
       if (action !== "create") throw new Error("Use 'project create <name>', 'project folders <project-id> <folder>...' or 'project policies'.");
       report(await client.createProject({ name: required(words.join(" "), "Project name"), parentId: flags.project, policy: flags.policy })); return 0;
@@ -324,7 +325,7 @@ async function main(argv = process.argv.slice(2), io = process) {
     }
     if (command === "export") {
       const entries = await client.history(required(words.shift(), "task"));
-      const destination = path.resolve(required(words.shift(), "destination"));
+      const destination = argumentPath(required(words.shift(), "destination"));
       await fs.writeFile(destination, presentResult(entries), { flag: "wx", mode: 0o600 });
       report({ path: destination, messages: entries.length }); return 0;
     }
@@ -400,7 +401,7 @@ async function main(argv = process.argv.slice(2), io = process) {
     if (controller.signal.aborted) { report({ type: "timeout", runId, status: "still_running" }); return 124; }
     if (pending) { if (!json) progress(io, false, `An answer is required. Resume ${runId} or use 'octopus answer'.`); return 3; }
     if (!completed) throw new Error("Following ended without a recorded completion. Use 'watch' or 'history' to inspect the task.");
-    if (flags["output-last-message"]) await fs.writeFile(path.resolve(flags["output-last-message"]), lastMessage, { flag: "wx", mode: 0o600 });
+    if (flags["output-last-message"]) await fs.writeFile(argumentPath(flags["output-last-message"]), lastMessage, { flag: "wx", mode: 0o600 });
     if (json) report({ type: "result", runId, status: failed ? "failed" : stopped ? "stopped" : "completed", text: lastMessage });
     else io.stdout.write("\n");
     return failed ? 1 : stopped ? 130 : 0;
@@ -548,7 +549,18 @@ async function stdinText(input) {
     if (length > 4 * 1024 * 1024) throw new Error("The stdin prompt exceeds 4 MiB; attach the file instead.");
     parts.push(Buffer.from(chunk));
   }
-  return Buffer.concat(parts).toString("utf8");
+  return decodePipedPrompt(Buffer.concat(parts));
+}
+
+function decodePipedPrompt(bytes, platform = process.platform) {
+  if (platform !== "win32") return bytes.toString("utf8");
+  const bom = bytes.length >= 2 ? bytes.readUInt16BE(0) : 0;
+  const encoding = bom === 0xfffe ? "utf-16le" : bom === 0xfeff ? "utf-16be" : "utf-8";
+  try {
+    return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error("Use UTF-8 or UTF-16 with a byte order mark for prompts on stdin.");
+  }
 }
 
 if (require.main === module) main().then((code) => { process.exitCode = code; }).catch((error) => {
@@ -560,4 +572,4 @@ function taskAccess(value) {
   throw new Error("--access must be project_access or full_access.");
 }
 
-module.exports = { main, argumentsFor, HELP, createEventRenderer, formatSetupProgress };
+module.exports = { main, argumentsFor, HELP, createEventRenderer, formatSetupProgress, decodePipedPrompt };

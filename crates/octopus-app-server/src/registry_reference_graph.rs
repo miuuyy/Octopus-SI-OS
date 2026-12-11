@@ -847,7 +847,11 @@ impl CandidateView {
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            match std::fs::create_dir(&candidate) {
+            #[cfg(windows)]
+            let created = octopus_file_storage::windows::create_private_directory(&candidate);
+            #[cfg(unix)]
+            let created = std::fs::create_dir(&candidate);
+            match created {
                 Ok(()) => break candidate,
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error.to_string()),
@@ -916,15 +920,25 @@ impl CandidateView {
             let path = entry.path();
             let target = target.join(entry.file_name());
             let kind = entry.file_type().map_err(|error| error.to_string())?;
-            if kind.is_dir() && depth > 0 {
-                self.copy_directory(&path, &target, depth - 1, copy_all_files)?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?.file_attributes() & 0x400 != 0 {
+                    return Err(format!("candidate input '{}' is a reparse point", path.display()));
+                }
+            }
+            if kind.is_dir() && (depth > 0 || cfg!(windows)) {
+                self.copy_directory(&path, &target, depth.saturating_sub(1), copy_all_files)?;
             } else if kind.is_file()
-                && (copy_all_files
+                && (cfg!(windows) || copy_all_files
                     || path.extension().and_then(|value| value.to_str()) == Some("json"))
             {
                 self.copy_observed_file(&path, &target)?;
             } else {
+                #[cfg(unix)]
                 retained_link(&path, &target)?;
+                #[cfg(windows)]
+                return Err(format!("candidate input '{}' is not a regular file or directory", path.display()));
             }
         }
         Ok(())
@@ -936,7 +950,10 @@ impl CandidateView {
         if !observed.is_file() {
             return Err(format!("candidate input '{}' is not a regular file", source.display()));
         }
+        #[cfg(unix)]
         let mut input = std::fs::File::open(source).map_err(|error| error.to_string())?;
+        #[cfg(windows)]
+        let mut input = octopus_file_storage::windows::open_regular(source).map_err(|error| error.to_string())?;
         let opened = input.metadata().map_err(|error| error.to_string())?;
         if !opened.is_file() || opened.len() != observed.len()
             || opened.modified().map_err(|error| error.to_string())?
@@ -1145,16 +1162,6 @@ impl CandidateView {
 #[cfg(unix)]
 fn retained_link(source: &Path, target: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink(source, target).map_err(|error| error.to_string())
-}
-
-#[cfg(windows)]
-fn retained_link(source: &Path, target: &Path) -> Result<(), String> {
-    if source.is_dir() {
-        std::os::windows::fs::symlink_dir(source, target)
-    } else {
-        std::os::windows::fs::symlink_file(source, target)
-    }
-    .map_err(|error| error.to_string())
 }
 
 fn load_kind<T: Descriptor>(

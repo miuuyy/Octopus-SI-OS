@@ -1,0 +1,246 @@
+mod broker;
+pub mod pipe;
+pub use broker::open_local_pipe;
+pub use pipe::LocalPipeMode;
+mod access;
+mod container;
+mod job;
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
+use std::os::windows::ffi::OsStringExt;
+use std::path::{Component, Path, PathBuf, Prefix};
+use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+
+pub use job::ProcessJob;
+pub(crate) const LAUNCHER_ENV: &str = "OCTOPUS_WINDOWS_PROCESS_AUTHORITY";
+const AUTHORITY_BINARY: &str = "octopus-windows-process-authority.exe";
+
+pub(crate) fn launcher() -> Result<PathBuf, String> {
+    let location = match std::env::var_os(LAUNCHER_ENV) {
+        Some(location) => PathBuf::from(location),
+        None => std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name(AUTHORITY_BINARY),
+    };
+    validate_path(&location)?;
+    if location.file_name() != Some(OsStr::new(AUTHORITY_BINARY)) {
+        return Err(format!(
+            "invalid Windows authority launcher '{}'",
+            location.display()
+        ));
+    }
+    octopus_file_storage::windows::open_regular(&location).map_err(|err| {
+        format!(
+            "Windows process authority '{}' is unavailable: {err}",
+            location.display()
+        )
+    })?;
+    Ok(location)
+}
+
+pub fn system_environment() -> Result<BTreeMap<OsString, OsString>, String> {
+    let mut buffer = [0u16; 32768];
+    let n =
+        unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if n == 0 || n >= buffer.len() {
+        return Err(format!(
+            "cannot locate Windows directory: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let root = OsString::from_wide(&buffer[..n]);
+    Ok(BTreeMap::from([
+        ("SystemRoot".into(), root.clone()),
+        ("WINDIR".into(), root),
+    ]))
+}
+
+pub(crate) fn launch_environment(
+    mut policy: Option<&mut LaunchPolicy>,
+) -> Result<BTreeMap<OsString, OsString>, String> {
+    use octopus_file_storage::windows::{bind_publication_lock, bound_publication_lock_path};
+    let mut environment = system_environment()?;
+    let lock_name = "OCTOPUS_PUBLICATION_LOCK_FILE";
+    let handle_error = |err| format!("Windows publication lock is unavailable: {err}");
+    if bound_publication_lock_path()
+        .map_err(handle_error)?
+        .is_none()
+    {
+        if let Some(lock) = std::env::var_os(lock_name) {
+            bind_publication_lock(Path::new(&lock)).map_err(handle_error)?;
+        }
+    }
+    if let Some(lock) = bound_publication_lock_path().map_err(handle_error)? {
+        if let Some(policy) = policy.as_mut() {
+            policy.read_exact.insert(lock.clone());
+        }
+        environment.insert(lock_name.into(), lock.into_os_string());
+    }
+    Ok(environment)
+}
+
+pub(crate) fn validate_path(path: &Path) -> Result<(), String> {
+    let invalid = || {
+        format!(
+            "expected a normalized local drive path, got '{}'",
+            path.display()
+        )
+    };
+    let mut components = path.components();
+    match components.next() {
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)) =>
+        {
+            ()
+        }
+        _ => return Err(invalid()),
+    }
+    if components.next() != Some(Component::RootDir) {
+        return Err(invalid());
+    }
+    for component in components {
+        let Component::Normal(name) = component else {
+            return Err(invalid());
+        };
+        let value = name.to_str().ok_or_else(invalid)?;
+        if value.ends_with(['.', ' '])
+            || value.contains([':', '<', '>', '"', '|', '/', '?', '*'])
+            || value.chars().any(char::is_control)
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LaunchPolicy {
+    pub(crate) directories: BTreeSet<PathBuf>,
+    pub(crate) read: BTreeSet<PathBuf>,
+    pub(crate) write: BTreeSet<PathBuf>,
+    pub(crate) execute: BTreeSet<PathBuf>,
+    pub(crate) read_exact: BTreeSet<PathBuf>,
+    pub(crate) write_exact: BTreeSet<PathBuf>,
+    pub(crate) execute_exact: BTreeSet<PathBuf>,
+    pub(crate) metadata_parents: BTreeSet<PathBuf>,
+    pub(crate) deny_write: BTreeSet<PathBuf>,
+    pub(crate) network: bool,
+    pub(crate) local_ipc: bool,
+    pub(crate) application_launch: bool,
+    pub(crate) delegate: bool,
+    pub(crate) process_signals: bool,
+}
+
+impl LaunchPolicy {
+    pub(crate) fn command_arguments(
+        &self,
+        program: &Path,
+        arguments: &[OsString],
+    ) -> Result<Vec<OsString>, String> {
+        validate_path(program)?;
+        let mut args = vec![
+            serde_json::to_string(self)
+                .map_err(|e| e.to_string())?
+                .into(),
+            program.as_os_str().to_owned(),
+        ];
+        args.extend_from_slice(arguments);
+        Ok(args)
+    }
+}
+
+pub fn room_argv(
+    readable: Vec<PathBuf>,
+    writable: Vec<PathBuf>,
+    protected: Vec<PathBuf>,
+    allow_network: bool,
+    cwd: &Path,
+    argv: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let mut command = argv.into_iter();
+    let executable = command.next().ok_or("empty Windows command")?;
+    let executable = crate::process_authority::resolve_executable(
+        &executable,
+        cwd,
+        std::env::var_os("PATH").as_deref(),
+    )?;
+    let policy = LaunchPolicy {
+        read: readable.iter().cloned().collect(),
+        write: writable.iter().cloned().collect(),
+        execute: readable.into_iter().chain(writable).collect(),
+        deny_write: protected.into_iter().collect(),
+        network: allow_network,
+        ..LaunchPolicy::default()
+    };
+    let mut result = vec![
+        launcher()?.into_os_string(),
+        serde_json::to_string(&policy)
+            .map_err(|e| e.to_string())?
+            .into(),
+        executable.into_os_string(),
+    ];
+    result.extend(command.map(OsString::from));
+    result
+        .into_iter()
+        .map(|s| {
+            s.into_string()
+                .map_err(|_| "non-Unicode Windows command".to_string())
+        })
+        .collect()
+}
+
+pub fn run() -> Result<u32, String> {
+    let mut args = std::env::args_os().skip(1);
+    let manifest = args.next().ok_or("missing Windows process authority")?;
+    let policy: LaunchPolicy = serde_json::from_str(
+        manifest
+            .to_str()
+            .ok_or("non-Unicode Windows process authority")?,
+    )
+    .map_err(|err| format!("invalid Windows process authority: {err}"))?;
+    let program = PathBuf::from(args.next().ok_or("missing Windows executable")?);
+    validate_path(&program)?;
+    if !program
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return Err("Windows process authority requires a native executable".into());
+    }
+    let _program_handle =
+        octopus_file_storage::windows::open_regular(&program).map_err(|err| err.to_string())?;
+    let profile = container::Profile::new(policy.network)?;
+    let access = access::acquire(&policy, &program, profile.sid())?;
+    let outcome = profile.launch(&program, args, &policy);
+    access.release()?;
+    profile.remove()?;
+    outcome
+}
+
+pub fn restricted_parent() -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenIsAppContainer, TOKEN_QUERY};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut raw = std::ptr::null_mut();
+    job::checked(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) })?;
+    let token = job::owned(raw)?;
+    let mut app_container = 0u32;
+    let mut size = 0;
+    job::checked(unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenIsAppContainer,
+            std::ptr::from_mut(&mut app_container).cast(),
+            std::mem::size_of::<u32>() as u32,
+            &mut size,
+        )
+    })?;
+    if size != std::mem::size_of::<u32>() as u32 {
+        return Err(std::io::Error::other(
+            "invalid AppContainer token information",
+        ));
+    }
+    Ok(app_container != 0)
+}

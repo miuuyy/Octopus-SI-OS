@@ -342,6 +342,12 @@ export function applyAppearance(settings: AppearanceSettings = current): void {
         uiFont: settings.lightUiFont,
         codeFont: settings.lightCodeFont,
       };
+  const platform = window.octopusTransport?.platform;
+  const windows = platform === "win32";
+  if (windows && (window.matchMedia("(forced-colors: active)").matches
+    || window.matchMedia("(prefers-reduced-transparency: reduce)").matches)) {
+    palette.translucentSidebar = false;
+  }
   const reduced = shouldReduceMotion(settings);
   const uiScale = settings.uiFontSize / defaultAppearance.uiFontSize;
   const foregroundRgb = hexRgb(palette.foreground);
@@ -359,16 +365,16 @@ export function applyAppearance(settings: AppearanceSettings = current): void {
   root.dataset.appearancePreset = selectedCodeTheme.id;
   root.dataset.diffMarkerStyle = settings.diffMarkerStyle;
   root.dataset.density = settings.density;
-  root.dataset.octopusOs = "darwin";
+  root.dataset.octopusOs = platform ?? "browser";
   root.dataset.octopusWindowType = "electron";
   root.dataset.windowType = "electron";
-  root.dataset.octopusWindowChrome = "native";
+  root.dataset.octopusWindowChrome = window.octopusTransport?.windowsTitlebarOverlay ? "overlay" : "native";
   root.classList.toggle("electron-dark", theme === "dark");
   root.classList.toggle("electron-light", theme === "light");
   root.classList.toggle("reduce-motion", reduced);
   root.classList.toggle("full-motion", settings.motionMode === "full");
   root.classList.toggle("pointer-cursors", settings.pointerCursors);
-  root.classList.toggle("font-smoothing", settings.fontSmoothing);
+  root.classList.toggle("font-smoothing", !windows && settings.fontSmoothing);
   root.classList.toggle("translucent-sidebar", palette.translucentSidebar);
   window.octopusTransport?.setWindowAppearance({ theme, preference: settings.themeMode, translucent: palette.translucentSidebar });
   root.style.setProperty("--ui-font-scale", String(uiScale));
@@ -412,14 +418,14 @@ export function applyAppearance(settings: AppearanceSettings = current): void {
   setScaledTokens(root, spacingTokens, densityScale[settings.density]);
   setScaledTokens(root, controlHeightTokens, Math.max(densityScale[settings.density], uiScale * 0.82));
   setScaledTokens(root, radiusTokens, cornerScale[settings.cornerSoftness]);
-  const uiFont = [palette.uiFont, '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'].filter(Boolean).join(", ");
-  const codeFont = [palette.codeFont, 'ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'].filter(Boolean).join(", ");
+  const uiFont = [palette.uiFont, windows ? '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif' : '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'].filter(Boolean).join(", ");
+  const codeFont = [palette.codeFont, windows ? '"Cascadia Mono", Consolas, monospace' : 'ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'].filter(Boolean).join(", ");
   for (const element of [root, document.body]) {
     element.style.setProperty("--font-ui", uiFont);
     element.style.setProperty("--font-mono", codeFont);
-    if (palette.uiFont) element.style.setProperty("--vscode-font-family", uiFont);
+    if (palette.uiFont || windows) element.style.setProperty("--vscode-font-family", uiFont);
     else element.style.removeProperty("--vscode-font-family");
-    if (palette.codeFont) element.style.setProperty("--vscode-editor-font-family", codeFont);
+    if (palette.codeFont || windows) element.style.setProperty("--vscode-editor-font-family", codeFont);
     else element.style.removeProperty("--vscode-editor-font-family");
   }
   clearDerivedOctopusVariables(root);
@@ -1251,7 +1257,7 @@ function normalize(value: AppearanceSettings): AppearanceSettings {
 function installObservers() {
   if (observersInstalled || typeof window === "undefined") return;
   observersInstalled = true;
-  for (const query of ["(prefers-color-scheme: dark)", "(prefers-reduced-motion: reduce)"]) {
+  for (const query of ["(prefers-color-scheme: dark)", "(prefers-reduced-motion: reduce)", "(prefers-reduced-transparency: reduce)", "(forced-colors: active)"]) {
     window.matchMedia(query).addEventListener("change", () => applyAppearance(current));
   }
 }

@@ -13,6 +13,8 @@ import "katex/dist/katex.min.css";
 import "./styles.css";
 import "./theme.css";
 import "./shell.css";
+import "./windows.css";
+import type { OctopusWindowState } from "./electron";
 import "@xterm/xterm/css/xterm.css";
 
 applyAppearance();
@@ -30,12 +32,28 @@ const pierreWorkerPoolOptions = {
 
 const windowTransport = window.octopusTransport;
 if (windowTransport) {
-  const applyWindowState = (state: { opaqueSurface: boolean; resizing: boolean }) => {
-    document.documentElement.classList.toggle("electron-opaque", state.opaqueSurface);
-    document.documentElement.classList.toggle("electron-window-resizing", state.resizing);
+  const root = document.documentElement;
+  const windows = windowTransport.platform === "win32";
+  if (windows) {
+    const reflectFocus = () => root.toggleAttribute("data-window-inactive", !document.hasFocus());
+    reflectFocus();
+    window.addEventListener("focus", reflectFocus);
+    window.addEventListener("blur", reflectFocus);
+  }
+  let receivedState = false;
+  const applyWindowState = (state: OctopusWindowState) => {
+    receivedState = true;
+    root.classList.toggle("electron-opaque", state.opaqueSurface);
+    root.classList.toggle("electron-window-resizing", state.resizing);
+    if (windows) {
+      root.toggleAttribute("data-window-fullscreen", state.fullScreen);
+      root.toggleAttribute("data-window-maximized", state.maximized);
+    }
   };
-  void windowTransport.windowState().then(applyWindowState);
   windowTransport.onWindowStateChanged(applyWindowState);
+  void windowTransport.windowState().then((state) => {
+    if (!receivedState) applyWindowState(state);
+  });
 } else {
   document.documentElement.classList.add("electron-opaque");
 }

@@ -98,8 +98,11 @@ export function DesktopTitleBar({
   const shortcuts = useKeyboardShortcuts(accessProfile);
   const reduceMotion = useShouldReduceMotion();
   const isElectron = Boolean(window.octopusTransport);
+  const windows = window.octopusTransport?.platform === "win32";
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuError, setMenuError] = useState("");
   const [uncontrolledFullScreen, setUncontrolledFullScreen] = useState(false);
-  const [uncontrolledNativeInset, setUncontrolledNativeInset] = useState(isElectron ? NATIVE_CONTROL_INSET_DEFAULT_PX : 0);
+  const [uncontrolledNativeInset, setUncontrolledNativeInset] = useState(isElectron && !windows ? NATIVE_CONTROL_INSET_DEFAULT_PX : 0);
   const fullScreen = controlledFullScreen ?? uncontrolledFullScreen;
   const nativeInset = controlledNativeInset ?? uncontrolledNativeInset;
   const hasControlledWindowState = controlledFullScreen !== undefined && controlledNativeInset !== undefined;
@@ -152,21 +155,35 @@ export function DesktopTitleBar({
     if (!controls || !paneActions) return;
 
     const measure = () => {
-      const headerLeft = headerRef.current?.getBoundingClientRect().left ?? 0;
+      const header = headerRef.current;
+      if (!header) return;
+      const headerRect = header.getBoundingClientRect();
       const controlsRect = controls.getBoundingClientRect();
       const paneActionsRect = paneActions.getBoundingClientRect();
       const nextTrayWidth = systemTrayRef.current
         ? Math.ceil(systemTrayRef.current.getBoundingClientRect().width) + TITLEBAR_TRAY_RIGHT_OFFSET_PX
         : 0;
       setTrayWidth((previous) => (previous === nextTrayWidth ? previous : nextTrayWidth));
-      onSlotWidthsChange({
-        left: Math.ceil(controlsRect.right - headerLeft) + TITLEBAR_CLUSTER_GAP_PX,
-        right: Math.ceil(paneActionsRect.width + nextTrayWidth + TITLEBAR_END_INSET_PX),
-      });
+      const left = Math.ceil(controlsRect.right - headerRect.left) + TITLEBAR_CLUSTER_GAP_PX;
+      const right = Math.ceil(paneActionsRect.width + nextTrayWidth + TITLEBAR_END_INSET_PX);
+      if (windows) {
+        const dockWidth = header.querySelector<HTMLElement>("[data-app-navigation-rail]")?.scrollWidth ?? 0;
+        const minimumDragSpace = 42;
+        const stacked = !fullScreen && left + right + dockWidth + minimumDragSpace > headerRect.width;
+        header.toggleAttribute("data-stacked-tools", stacked);
+        if (stacked) header.style.setProperty("--windows-action-width", Math.ceil(paneActionsRect.width) + "px");
+        else header.style.removeProperty("--windows-action-width");
+      }
+      onSlotWidthsChange({ left, right });
     };
 
     measure();
     const observer = new ResizeObserver(measure);
+    if (headerRef.current) {
+      observer.observe(headerRef.current);
+      const navigation = headerRef.current.querySelector<HTMLElement>("[data-app-navigation-rail]");
+      if (navigation) observer.observe(navigation);
+    }
     observer.observe(controls);
     observer.observe(paneActions);
     if (systemTrayRef.current) observer.observe(systemTrayRef.current);
@@ -185,6 +202,7 @@ export function DesktopTitleBar({
     secondaryPaneOpen,
     sidebarAvailable,
     systemOverlayOpen,
+    windows,
   ]);
 
   return (
@@ -199,6 +217,36 @@ export function DesktopTitleBar({
     >
       {!fullScreen ? <div aria-hidden="true" className="app-titlebar-drag-region" /> : null}
       <div className="app-titlebar-controls no-drag" ref={controlsRef}>
+        {windows ? (
+          <ShellTooltip asChild label="Octopus menu" shortcut="Alt">
+            <button
+              aria-label="Octopus menu"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              className="app-titlebar-action windows-menu-button"
+              type="button"
+              onClick={(event) => {
+                const transport = window.octopusTransport;
+                if (menuOpen) return;
+                if (!transport?.showWindowsMenu) {
+                  setMenuError("The application menu is unavailable.");
+                  return;
+                }
+                const anchor = event.currentTarget.getBoundingClientRect();
+                setMenuOpen(true);
+                setMenuError("");
+                void transport.showWindowsMenu({ x: Math.round(anchor.left), y: Math.ceil(anchor.bottom) })
+                  .catch((error) => setMenuError(error instanceof Error ? error.message : String(error)))
+                  .finally(() => setMenuOpen(false));
+              }}
+            >
+              <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeLinecap="round">
+                <path d="M2 3.5h12M2 8h12M2 12.5h12" />
+              </svg>
+            </button>
+          </ShellTooltip>
+        ) : null}
+        {menuError ? <button type="button" aria-live="assertive" className="windows-menu-error" onClick={() => setMenuError("")}>{menuError}</button> : null}
         {!systemOverlayOpen && !homeIsDesktop ? (
           <span className="app-titlebar-history">
             <TitlebarButton
@@ -271,7 +319,7 @@ export function DesktopTitleBar({
         hidden={systemOverlayOpen || primaryPaneBlocked}
         inert={contentDisabled || systemOverlayOpen || primaryPaneBlocked}
         ref={paneActionsRef}
-        style={{ right: trayWidth + TITLEBAR_END_INSET_PX }}
+        style={{ right: windows ? "var(--windows-actions-right)" : trayWidth + TITLEBAR_END_INSET_PX }}
       >
         <div className="workspace-pane-header-actions no-drag" ref={onPrimaryActionsHostChange} />
         {(systemOverlayOpen ? [] : surfaceActions).map((surfaceAction) => (

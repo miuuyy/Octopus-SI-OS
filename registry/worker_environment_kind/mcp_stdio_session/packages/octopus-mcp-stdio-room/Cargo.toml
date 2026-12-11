@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 futures-util = "0.3"
 libc = "0.2.182"
 serde = { workspace = true, features = ["derive"] }
@@ -18,6 +19,9 @@ octopus-tool-door-runtime = { package = "octopus-process-session-tool-runtime", 
 octopus-interfaces = { path = "../../../../../crates/octopus-interfaces" }
 octopus-tool-handlers = { path = "../../../../../crates/octopus-tool-handlers" }
 octopus-worker-env = { path = "../../../../../crates/octopus-worker-env" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
 blake3.workspace = true

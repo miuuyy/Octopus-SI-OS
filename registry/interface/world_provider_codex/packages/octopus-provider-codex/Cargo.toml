@@ -50,6 +50,7 @@ octopus-world-pyecho-life-runtime = { path = "../../../world_pyecho/packages/oct
 octopus-interface-activation-app-server-transport = { path = "../../../world_operator_chat/packages/octopus-interface-activation-app-server-transport" }
 octopus-ledger = { path = "../../../../../crates/octopus-ledger" }
 octopus-ledger-index = { path = "../../../../../crates/octopus-ledger-index" }
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 octopus-ledger-store = { path = "../../../../../crates/octopus-ledger-store" }
 octopus-model-context-render = { path = "../octopus-model-context-render" }
 octopus-run-authoring = { path = "../../../system_interface_authoring/packages/octopus-run-authoring" }
@@ -69,6 +70,11 @@ url = "2"
 zeroize = "1.8.2"
 
 octopus-app-server-interface = { path = "../../../world_operator_chat/packages/octopus-app-server-interface" }
+
+[target.'cfg(windows)'.dependencies]
+async-io = "2.6"
+uds_windows = "1.2.1"
+tokio-util = { version = "0.7", features = ["compat"] }
 
 [dev-dependencies]
 json-patch.workspace = true

@@ -256,10 +256,14 @@ mod platform {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(windows)]
+#[path = "safe_io_windows.rs"]
+mod platform;
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) use platform::*;
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod platform {
     use super::*;
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -300,5 +304,5 @@ mod platform {
         }
     }
 }
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub(crate) use platform::*;

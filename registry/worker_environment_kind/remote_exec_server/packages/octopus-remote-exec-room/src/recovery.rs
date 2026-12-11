@@ -150,6 +150,11 @@ impl Drop for RecoveryStateGuard<'_> {
     }
 }
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::*;
+
 impl RecoveryStore {
     pub(crate) fn open(root: &Path, identity: RemoteRoomIdentity) -> Result<Self, String> {
         ensure_private_directory(root)?;
@@ -873,6 +878,7 @@ fn serialized_fragment<T: Serialize>(value: &T) -> Result<String, String> {
     Ok(blake3::hash(&bytes).to_hex().to_string())
 }
 
+#[cfg(unix)]
 fn ensure_private_directory(path: &Path) -> Result<(), String> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => {
@@ -975,15 +981,7 @@ fn ensure_private_subdirectory_at(
     Ok(directory)
 }
 
-#[cfg(not(unix))]
-fn ensure_private_subdirectory_at(
-    _parent: &std::fs::File,
-    _display_parent: &Path,
-    _leaf: &str,
-) -> Result<std::fs::File, String> {
-    Err("remote exec durable records require Unix owner-only filesystem semantics".to_string())
-}
-
+#[cfg(unix)]
 fn ensure_owner_only_directory(path: &Path, metadata: &std::fs::Metadata) -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -1000,13 +998,6 @@ fn ensure_owner_only_directory(path: &Path, metadata: &std::fs::Metadata) -> Res
                 path.display()
             ));
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (path, metadata);
-        return Err(
-            "remote exec durable records require Unix owner-only filesystem semantics".to_string(),
-        );
     }
     Ok(())
 }
@@ -1115,16 +1106,6 @@ fn write_json_at<T: Serialize>(
     result
 }
 
-#[cfg(not(unix))]
-fn write_json_at<T: Serialize>(
-    _directory: &std::fs::File,
-    _display_directory: &Path,
-    _leaf_text: &str,
-    _value: &T,
-) -> Result<(), String> {
-    Err("remote exec durable records require Unix owner-only filesystem semantics".to_string())
-}
-
 #[cfg(unix)]
 fn read_json_at<T: for<'de> Deserialize<'de>>(
     directory: &std::fs::File,
@@ -1191,15 +1172,6 @@ fn read_json_at<T: for<'de> Deserialize<'de>>(
     })
 }
 
-#[cfg(not(unix))]
-fn read_json_at<T: for<'de> Deserialize<'de>>(
-    _directory: &std::fs::File,
-    _display_directory: &Path,
-    _leaf_text: &str,
-) -> Result<Option<T>, String> {
-    Err("remote exec durable records require Unix owner-only filesystem semantics".to_string())
-}
-
 #[cfg(unix)]
 fn validate_private_record_metadata(
     path: &Path,
@@ -1233,14 +1205,6 @@ fn validate_private_record_metadata(
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn validate_private_record_metadata(
-    _path: &Path,
-    _metadata: &std::fs::Metadata,
-) -> Result<(), String> {
-    Err("remote exec durable records require Unix owner-only filesystem semantics".to_string())
-}
-
 #[cfg(unix)]
 fn record_object_identity(metadata: &std::fs::Metadata) -> (u64, u64, u32, u64, u32, u32) {
     use std::os::unix::fs::MetadataExt;
@@ -1253,9 +1217,6 @@ fn record_object_identity(metadata: &std::fs::Metadata) -> (u64, u64, u32, u64, 
         metadata.gid(),
     )
 }
-
-#[cfg(not(unix))]
-fn record_object_identity(_metadata: &std::fs::Metadata) -> () {}
 
 #[cfg(unix)]
 fn stable_record_identity(
@@ -1276,9 +1237,6 @@ fn stable_record_identity(
         metadata.ctime_nsec(),
     )
 }
-
-#[cfg(not(unix))]
-fn stable_record_identity(_metadata: &std::fs::Metadata) -> () {}
 
 #[cfg(unix)]
 fn remove_record_at(
@@ -1331,15 +1289,6 @@ fn remove_record_at(
     validate_held_directory(directory, display_directory)
 }
 
-#[cfg(not(unix))]
-fn remove_record_at(
-    _directory: &std::fs::File,
-    _display_directory: &Path,
-    _leaf_text: &str,
-) -> Result<(), String> {
-    Err("remote exec durable records require Unix owner-only filesystem semantics".to_string())
-}
-
 #[cfg(unix)]
 fn sync_directory_entry_parent(path: &Path) -> Result<(), String> {
     open_directory_fd(path)
@@ -1356,11 +1305,6 @@ fn sync_directory_entry_parent(path: &Path) -> Result<(), String> {
                 path.display()
             )
         })
-}
-
-#[cfg(not(unix))]
-fn sync_directory_entry_parent(_path: &Path) -> Result<(), String> {
-    Err("remote exec durable records require Unix owner-only filesystem semantics".to_string())
 }
 
 #[cfg(unix)]
@@ -1384,11 +1328,6 @@ fn validate_held_directory(directory: &std::fs::File, display: &Path) -> Result<
     )
 }
 
-#[cfg(not(unix))]
-fn validate_held_directory(_directory: &std::fs::File, _display: &Path) -> Result<(), String> {
-    Err("remote exec durable records require Unix owner-only filesystem semantics".to_string())
-}
-
 #[cfg(unix)]
 fn open_state_lock(
     directory: &std::fs::File,
@@ -1407,14 +1346,6 @@ fn open_state_lock(
     Ok(file)
 }
 
-#[cfg(not(unix))]
-fn open_state_lock(
-    _directory: &std::fs::File,
-    _display_root: &Path,
-) -> Result<std::fs::File, String> {
-    Err("remote exec durable records require Unix owner-only filesystem semantics".to_string())
-}
-
 #[cfg(unix)]
 fn lock_state_file(file: &std::fs::File) -> Result<(), String> {
     use std::os::fd::AsRawFd;
@@ -1426,11 +1357,6 @@ fn lock_state_file(file: &std::fs::File) -> Result<(), String> {
             std::io::Error::last_os_error()
         ))
     }
-}
-
-#[cfg(not(unix))]
-fn lock_state_file(_file: &std::fs::File) -> Result<(), String> {
-    Err("remote exec durable records require Unix owner-only filesystem semantics".to_string())
 }
 
 #[cfg(unix)]
@@ -1524,14 +1450,6 @@ fn read_directory_names(
     }
     validate_held_directory(directory, display_directory)?;
     result
-}
-
-#[cfg(not(unix))]
-fn read_directory_names(
-    _directory: &std::fs::File,
-    _display_directory: &Path,
-) -> Result<Vec<String>, String> {
-    Err("remote exec durable records require Unix owner-only filesystem semantics".to_string())
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]

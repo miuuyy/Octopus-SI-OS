@@ -7,6 +7,7 @@ const { clipboardItems } = require('./browser-rich-text.cjs');
 const { waitForPageLoad, waitForLoadState, waitForUrl } = require('./browser-load-wait.cjs');
 const { LocatorRuntime, evaluateReadonly, Clipboard, keypress, character, clipboardChord, pastePage, commitCutPage, credentialFieldPolicy, visibleDom, domPoint } = require('./browser-primitives.cjs');
 
+const platform = process.platform === 'win32' ? 'win32' : 'darwin';
 const FAMILY = new Set(['wait', 'locator_query', 'locator_fill', 'locator_press', 'locator_select', 'locator_check', 'locator_wait', 'pointer_move', 'paste', 'clipboard_read', 'clipboard_write', 'evaluate_readonly', 'media_download', 'dom_snapshot', 'playwright_dom_snapshot', 'dom_click', 'dom_scroll']);
 const PAGE_EDIT_COMMANDS = new Set(['selectAll', 'deleteBackward', 'deleteForward', 'undo', 'redo']);
 function fail(message) { throw Object.assign(new Error(message), { code: 'browser_operation_invalid' }); }
@@ -52,7 +53,7 @@ function createBrowserFamily({ target, limits, pageEditingProfile, pageUrl, call
   const cleanupHandlers = [];
   const timing = { startLocatorRetry() { const evidence = { attempts: 0, outcome: null }; return { attemptFailed() { evidence.attempts++; }, finish(outcome) { evidence.outcome = outcome; } }; } };
   const cdp = Object.assign(emitter, {
-    platform: 'darwin',
+    platform,
     addTabCleanupHandler(listener) { const remove = registerClipboardCleanup(listener); cleanupHandlers.push(remove); return remove; },
     async call(id, method, params, options) { if (id !== tabId) fail('Browser operation attempted another page'); return this.callTarget({ tabId }, method, params, options); },
     async callTarget(route, method, params = {}, options = {}) {
@@ -142,7 +143,7 @@ function createBrowserFamily({ target, limits, pageEditingProfile, pageUrl, call
   }
   async function chord(keys, route = { tabId }, token, contextId, deadlineMs) {
     if (typeof keys !== 'string' && (!Array.isArray(keys) || keys.length < 1 || keys.length > 16 || keys.some(key => typeof key !== 'string' || key.length > 64))) fail('keys must be a chord string or bounded key list');
-    const action = clipboardChord(keys, 'darwin');
+    const action = clipboardChord(keys, platform);
     if (action === 'blocked') fail('This chord is not a supported page clipboard operation');
     if (action === null) { await keypress(cdp, route, keys, { iabInputTargetToken: token, deadlineMs }); return; }
     await clipboard.runExclusive(async () => {
@@ -355,7 +356,7 @@ function createBrowserFamily({ target, limits, pageEditingProfile, pageUrl, call
         } else {
           object(args, ['target_id', 'x', 'y', 'button', 'click_count', 'modifiers', 'snapshot', 'timeout_ms'], ['x', 'y', 'snapshot']);
           if (args.snapshot !== false) fail('Typed viewport click requires explicit snapshot:false');
-          const mask = modifiers(args.modifiers).reduce((value, mod) => value | ({ Alt: 1, Control: 2, Meta: 4, ControlOrMeta: 4, Shift: 8 })[mod], 0);
+          const mask = modifiers(args.modifiers).reduce((value, mod) => value | ({ Alt: 1, Control: 2, Meta: 4, ControlOrMeta: platform === 'win32' ? 2 : 4, Shift: 8 })[mod], 0);
           await clickPoint({ point: { x: args.x, y: args.y }, button: args.button ?? 'left', clickCount: args.click_count ?? 1, modifiers: mask, timeoutMs });
         }
         value = { clicked: true }; break;
@@ -363,7 +364,7 @@ function createBrowserFamily({ target, limits, pageEditingProfile, pageUrl, call
       case 'scroll':
         object(args, ['target_id', 'mode', 'x', 'y', 'scroll_x', 'scroll_y'], ['mode', 'x', 'y', 'scroll_x', 'scroll_y']); if (args.mode !== 'gesture') fail('Expected gesture scroll'); point({ x: args.x, y: args.y }); finite(args.scroll_x, 'scroll_x'); finite(args.scroll_y, 'scroll_y'); await cursor(args.x, args.y, true); await cdp.call(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: args.x, y: args.y, button: 'none', buttons: 0, modifiers: 0 }); await cdp.call(tabId, 'Input.synthesizeScrollGesture', { x: args.x, y: args.y, xDistance: -args.scroll_x, yDistance: -args.scroll_y, gestureSourceType: 'mouse', preventFling: true, speed: 8000 }); value = { scrolled: true }; break;
       case 'drag': {
-        object(args, ['target_id', 'path', 'modifiers'], ['path']); if (!Array.isArray(args.path) || args.path.length < 1 || args.path.length > 10000) fail('Drag requires a bounded point path'); const points = args.path.map(point), mods = modifiers(args.modifiers); const mask = mods.reduce((value, mod) => value | ({ Alt: 1, Control: 2, Meta: 4, ControlOrMeta: 4, Shift: 8 })[mod], 0); let last = points[0], pressed = false;
+        object(args, ['target_id', 'path', 'modifiers'], ['path']); if (!Array.isArray(args.path) || args.path.length < 1 || args.path.length > 10000) fail('Drag requires a bounded point path'); const points = args.path.map(point), mods = modifiers(args.modifiers); const mask = mods.reduce((value, mod) => value | ({ Alt: 1, Control: 2, Meta: 4, ControlOrMeta: platform === 'win32' ? 2 : 4, Shift: 8 })[mod], 0); let last = points[0], pressed = false;
         await cursor(last.x, last.y, true); await cdp.call(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...last, button: 'none', buttons: 0, modifiers: mask });
         try { await cdp.call(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...last, button: 'left', buttons: 1, clickCount: 1, modifiers: mask }); pressed = true; for (const next of points.slice(1)) { last = next; await cursor(next.x, next.y, false); await cdp.call(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...next, button: 'left', buttons: 1, modifiers: mask }); } }
         finally { if (pressed) await cdp.call(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...last, button: 'left', buttons: 0, clickCount: 1, modifiers: mask }); }

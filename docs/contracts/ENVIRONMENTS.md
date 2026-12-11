@@ -181,6 +181,23 @@ grants no authority. Other inspection failures remain errors. Required and
 optional sets are disjoint, and narrowing a declaration can only remove optional
 entries.
 
+## Windows process authority
+
+The host expresses local paths with a drive letter. The whole-host grant uses
+the logical root `/` and requires the full read, write, execute and network
+ceiling and no protected subtree. A drive root alone cannot grant the whole
+host. An enforced launch uses an AppContainer profile. Job Objects contain
+the child processes and ConPTY provides interactive terminals. If the host
+cannot enforce the declared scope it refuses the operation. In particular, a
+persistent command may not outlive the isolation on which its grant depends.
+
+A Home coordinates file publications by taking byte-range locks on
+`state/publication.lock`. The file stores no state. Volume and file IDs in
+Windows directory preimages travel as unsigned decimal strings so readers
+can compare the complete 64-bit values. Relative member paths use forward
+slashes on the wire. A path component that redirects the operation through
+a reparse point cannot grant access to the redirected location.
+
 ## Linux process authority
 
 The Linux backend enforces process authority through an AppArmor profile before exec.

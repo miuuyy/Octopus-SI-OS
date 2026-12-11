@@ -2,17 +2,19 @@
 
 const fs = require("node:fs/promises");
 const nativeFs = require("node:fs");
+const { createBrowserStorage } = require("./browser-storage.cjs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const FINISHED = new Set(["complete", "failed", "canceled", "unavailable"]);
 const HISTORY_LIMIT = 200;
 const HISTORY_BYTES = 16 * 1024 * 1024;
 
-function createHumanDownloads({ hostRoot, electron, emit, historyBackend = null }) {
+function createHumanDownloads({ hostRoot, storage = createBrowserStorage(), electron, emit, historyBackend = null }) {
   const records = new Map(), live = new Map(), modelItems = new WeakSet(), stores = new Map(), configured = new WeakSet();
   let sequence = 0;
   let preferences = { directory: null, promptForLocation: false }, preferencesError = null, preferenceWrites = Promise.resolve();
   const preferencesFile = path.join(hostRoot, "download-preferences.json"), activeSavePaths = new Set();
+  const pathKey = value => process.platform === "win32" && value ? value.toLowerCase() : value;
   const roomOwner = room => ({ workerEnvironmentId: room.formation.worker_environment_id, formationPin: room.formation.formation_pin });
   const scope = owner => JSON.stringify([owner.workerEnvironmentId, owner.formationPin]);
   const belongs = (owner, record) => record.scope === scope(owner);
@@ -29,9 +31,9 @@ function createHumanDownloads({ hostRoot, electron, emit, historyBackend = null 
     return [...active, ...sorted.filter(record => !live.has(record.id)).slice(0, Math.max(0, HISTORY_LIMIT - active.length))];
   }
   function privateDirectory(directory) {
-    try { nativeFs.mkdirSync(directory, { mode: 0o700 }); } catch (error) { if (error.code !== "EEXIST") throw error; }
+    storage.mkdirSync(directory);
     const stat = nativeFs.lstatSync(directory);
-    check(stat.isDirectory() && !stat.isSymbolicLink() && stat.uid === process.getuid() && (stat.mode & 0o777) === 0o700
+    check(stat.isDirectory() && !stat.isSymbolicLink() && storage.access(directory, stat, 0o700)
       && nativeFs.realpathSync(directory) === directory, "Native download history directory must be a canonical private owner directory");
   }
   function nativeRecord(owner, row) {
@@ -147,10 +149,11 @@ function createHumanDownloads({ hostRoot, electron, emit, historyBackend = null 
   }
   function reserveSavePath(filename) {
     const name = path.basename(filename.trim()), safe = !name || name === "." || name === ".." ? "download" : name;
+    check(storage.validName(safe), "The download filename is not valid on this system");
     const parsed = path.parse(safe), root = directory();
     for (let index = 0; Number.isSafeInteger(index); ++index) {
       const candidate = path.join(root, index ? `${parsed.name} (${index})${parsed.ext}` : safe);
-      if (!nativeFs.existsSync(candidate) && !activeSavePaths.has(candidate)) { activeSavePaths.add(candidate); return candidate; }
+      if (!nativeFs.existsSync(candidate) && !activeSavePaths.has(pathKey(candidate))) { activeSavePaths.add(pathKey(candidate)); return candidate; }
     }
     throw new Error("Native download destination sequence exhausted");
   }
@@ -167,12 +170,11 @@ function createHumanDownloads({ hostRoot, electron, emit, historyBackend = null 
     const next = { ...preferences, ...changes }, temporary = path.join(hostRoot, `.download-preferences-${crypto.randomBytes(12).toString("hex")}`);
     let handle;
     try {
-      handle = await fs.open(temporary, nativeFs.constants.O_CREAT | nativeFs.constants.O_EXCL | nativeFs.constants.O_WRONLY | nativeFs.constants.O_NOFOLLOW, 0o600);
+      handle = await storage.create(temporary);
       await handle.writeFile(JSON.stringify({ schema_version: 1, ...next }) + "\n"); await handle.sync(); await handle.close(); handle = null;
-      await validateCurrent(); await fs.rename(temporary, preferencesFile);
+      await validateCurrent(); await storage.replace(temporary, preferencesFile);
       preferences = next; preferencesError = null;
-      const parent = await fs.open(hostRoot, nativeFs.constants.O_RDONLY | nativeFs.constants.O_DIRECTORY | nativeFs.constants.O_NOFOLLOW);
-      try { await parent.sync(); } finally { await parent.close(); }
+      await storage.syncDirectory(hostRoot);
       await validateCurrent(); publish(owner, null, null); return snapshot(owner);
     } finally { await handle?.close(); await fs.unlink(temporary).catch(error => { if (error.code !== "ENOENT") throw error; }); }
   }
@@ -196,18 +198,18 @@ function createHumanDownloads({ hostRoot, electron, emit, historyBackend = null 
       }
       record = { id, [historyBackend ? "standardId" : "nativeGuid"]: downloadId, scope: scope(owner), targetId: target.id, filename: item.getFilename(), path: reservedPath ?? "", url: item.getURL(), status: "started", receivedBytes: item.getReceivedBytes(), totalBytes: item.getTotalBytes(), startedAtMs: item.getStartTime() * 1000, updatedAtMs: Date.now(), userInitiated: modelReceipt === null, ...(modelReceipt ? { modelReceipt: structuredClone(modelReceipt) } : {}), unacknowledged: false, sequence: 0 };
       record.filename = path.basename(record.filename); refresh(record, item);
-    } catch (error) { activeSavePaths.delete(reservedPath); throw error; }
+    } catch (error) { activeSavePaths.delete(pathKey(reservedPath)); throw error; }
     records.set(record.id, record); live.set(record.id, { item, room, reservedPath }); publish(owner, record, null);
     const update = status => {
       if (!live.has(record.id)) return;
       const previous = record.status;
       try { const oldPath = record.path; refresh(record, item);
-        if (record.userInitiated && record.path !== oldPath) { activeSavePaths.delete(oldPath); activeSavePaths.add(record.path); } record.status = status; publish(owner, record, previous); }
+        if (record.userInitiated && record.path !== oldPath) { activeSavePaths.delete(pathKey(oldPath)); activeSavePaths.add(pathKey(record.path)); } record.status = status; publish(owner, record, previous); }
       catch (error) { historyFailure(owner, storeFor(owner), error); }
     };
     const finish = status => {
       if (!live.has(record.id)) return;
-      update(!record.userInitiated && status === "complete" ? "in_progress" : status); live.delete(record.id); activeSavePaths.delete(reservedPath); activeSavePaths.delete(record.path);
+      update(!record.userInitiated && status === "complete" ? "in_progress" : status); live.delete(record.id); activeSavePaths.delete(pathKey(reservedPath)); activeSavePaths.delete(pathKey(record.path));
     };
     item.on("updated", (_event, state) => {
       if (state === "interrupted") {
@@ -217,7 +219,7 @@ function createHumanDownloads({ hostRoot, electron, emit, historyBackend = null 
     item.once("done", (_event, state) => finish(state === "completed" ? "complete" : state === "cancelled" ? "canceled" : "failed"));
     item.once("destroyed", () => {
       if (!live.has(record.id)) return;
-      const previous = record.status; live.delete(record.id); activeSavePaths.delete(reservedPath); activeSavePaths.delete(record.path); record.status = "unavailable"; record.updatedAtMs = Date.now();
+      const previous = record.status; live.delete(record.id); activeSavePaths.delete(pathKey(reservedPath)); activeSavePaths.delete(pathKey(record.path)); record.status = "unavailable"; record.updatedAtMs = Date.now();
       publish(owner, record, previous);
     });
   }
@@ -242,15 +244,16 @@ function createHumanDownloads({ hostRoot, electron, emit, historyBackend = null 
     publish(owner, record, previous);
   }
   async function verifiedModelFile(record, filename) {
+    filename = storage.nativePath(filename);
     const proof = record.modelReceipt;
     check(proof && ["completed", "imported"].includes(proof.status) && proof.native_event?.state === "completed"
       && /^[a-f0-9]{64}$/.test(proof.sha256 || "") && Number.isSafeInteger(proof.bytes) && proof.bytes >= 0
       && proof.bytes <= proof.max_bytes, "Native download has no verified completed bytes");
     check(typeof filename === "string" && path.isAbsolute(filename) && filename.length <= 4096 && await fs.realpath(filename) === filename, "Imported download path is not canonical");
-    const file = await fs.open(filename, nativeFs.constants.O_RDONLY | nativeFs.constants.O_NOFOLLOW);
+    const file = await storage.open(filename);
     try {
       const before = await file.stat();
-      check(before.isFile() && before.uid === process.getuid() && before.size === proof.bytes, "Imported download size or owner differs");
+      check(before.isFile() && storage.ownedFile(filename, before) && before.size === proof.bytes, "Imported download size or owner differs");
       const hash = crypto.createHash("sha256");
       for await (const bytes of file.createReadStream({ autoClose: false })) hash.update(bytes);
       const after = await file.stat();
@@ -282,7 +285,7 @@ function createHumanDownloads({ hostRoot, electron, emit, historyBackend = null 
     catch (error) { await validateCurrent(); if (record.artifactError !== error.message) { record.artifactError = error.message; publish(owner, record, record.status); } throw error; }
     await validateCurrent();
     check(records.get(record.id) === record, "Download history changed during artifact verification");
-    record.artifact = { ...artifact }; record.path = artifact.payload_path; record.status = "complete"; record.artifactError = null;
+    record.artifact = { ...artifact }; record.path = storage.nativePath(artifact.payload_path); record.status = "complete"; record.artifactError = null;
     publish(owner, record, "complete");
     await flushHistory(owner); return { status: "recorded" };
   }
@@ -371,9 +374,9 @@ function createHumanDownloads({ hostRoot, electron, emit, historyBackend = null 
   async function initialize() {
     let preferenceHandle;
     try {
-      preferenceHandle = await fs.open(preferencesFile, nativeFs.constants.O_RDONLY | nativeFs.constants.O_NOFOLLOW);
+      preferenceHandle = await storage.open(preferencesFile);
       const stat = await preferenceHandle.stat();
-      check(stat.isFile() && stat.uid === process.getuid() && (stat.mode & 0o777) === 0o600 && stat.size <= 16384, "Download preferences must be a bounded private regular file");
+      check(stat.isFile() && stat.nlink === 1 && storage.access(preferencesFile, stat, 0o600) && stat.size <= 16384, "Download preferences must be a bounded private regular file");
       const value = JSON.parse(await preferenceHandle.readFile("utf8"));
       check(Object.keys(value).sort().join(",") === "directory,promptForLocation,schema_version" && value.schema_version === 1 && typeof value.promptForLocation === "boolean"
         && (value.directory === null || typeof value.directory === "string" && path.isAbsolute(value.directory) && value.directory.length <= 4096), "Download preferences are invalid");

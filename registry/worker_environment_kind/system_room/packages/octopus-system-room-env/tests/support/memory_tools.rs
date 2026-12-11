@@ -403,3 +403,23 @@ fn search_ranks_whole_words_by_bm25_above_words_that_only_contain_them() {
     assert!(usage["last_used"].as_str().is_some_and(is_day), "{usage}");
     assert_eq!(row(&used, older)["usage"]["days_used"], 0);
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_room_memory_replaces_only_the_planned_revision() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("запись.json");
+    let staging = root.path().join("plan");
+    std::fs::create_dir(&staging).unwrap();
+    let before = ContentHash::of_bytes(b"active").to_hex();
+    let after = ContentHash::of_bytes(b"withdrawn").to_hex();
+    install_new(&staging, &path, b"active", &before).unwrap();
+    for _ in 0..2 {
+        replace_exact(&staging, &path, b"withdrawn", &before, &after).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"withdrawn");
+    }
+    std::fs::write(&path, b"edited").unwrap();
+    assert!(replace_exact(&staging, &path, b"withdrawn", &before, &after).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"edited");
+    assert_eq!(std::fs::read_dir(&staging).unwrap().count(), 0);
+}

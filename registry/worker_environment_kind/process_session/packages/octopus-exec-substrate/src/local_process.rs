@@ -545,10 +545,10 @@ impl LocalProcess {
             match process_map.get(&params.process_id) {
                 Some(ProcessEntry::Running(process)) => {
                     if process.exit_code.is_some() {
-                        #[cfg(target_os = "macos")]
+                        #[cfg(any(target_os = "macos", windows))]
                         let closed = process.session.termination_scope_has_exited()
                             .map_err(|error| internal_error(format!("process scope inspection failed: {error}")))?;
-                        #[cfg(not(target_os = "macos"))]
+                        #[cfg(not(any(target_os = "macos", windows)))]
                         let closed = true;
                         if closed { return Ok(SignalResponse { delivered: false }); }
                     }
@@ -576,14 +576,18 @@ impl LocalProcess {
             match process_map.get(&params.process_id) {
                 Some(ProcessEntry::Running(process)) => {
                     if process.exit_code.is_some() {
-                        #[cfg(target_os = "macos")]
+                        #[cfg(any(target_os = "macos", windows))]
                         let closed = process.session.termination_scope_has_exited()
                             .map_err(|error| internal_error(format!("process scope inspection failed: {error}")))?;
-                        #[cfg(not(target_os = "macos"))]
+                        #[cfg(not(any(target_os = "macos", windows)))]
                         let closed = true;
                         if closed { return Ok(TerminateResponse { running: false }); }
                     }
-                    process.session.terminate().map_err(|error| {
+                    #[cfg(windows)]
+                    let result = process.session.request_terminate();
+                    #[cfg(not(windows))]
+                    let result = process.session.terminate();
+                    result.map_err(|error| {
                         internal_error(format!(
                             "process {} termination failed: {error}", params.process_id
                         ))
@@ -923,7 +927,7 @@ async fn watch_exit(
             .await;
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         let session = {
             let processes = inner.processes.lock().await;
@@ -945,6 +949,17 @@ async fn watch_exit(
                     return;
                 }
             }
+        }
+        #[cfg(windows)]
+        if let Err(error) = session.finish_terminal().await {
+            let processes = inner.processes.lock().await;
+            if let Some(ProcessEntry::Running(process)) = processes.get(&process_id) {
+                process.events.publish(ExecProcessEvent::Failed(format!(
+                    "process {process_id} terminal closure failed: {error}"
+                )));
+            }
+            output_notify.notify_waiters();
+            return;
         }
     }
     maybe_emit_closed(process_id, Arc::clone(&inner)).await;
@@ -976,7 +991,7 @@ async fn maybe_emit_closed(process_id: ProcessId, inner: Arc<Inner>) {
             return;
         }
 
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if !matches!(process.session.termination_scope_has_exited(), Ok(true)) {
             return;
         }

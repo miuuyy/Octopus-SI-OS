@@ -1,15 +1,15 @@
 const fs = require("node:fs/promises");
-const constants = require("node:fs").constants;
+const { openPlainFile } = require("../electron/windowsStorage.cjs");
 const os = require("node:os");
 const path = require("node:path");
+const { argumentPath } = require("./paths.cjs");
 
 const empty = () => ({ logical_bytes: 0n, allocated_bytes: 0n, files: 0, directories: 0, symlinks: 0, special: 0 });
 function add(a, b) { for (const key of Object.keys(a)) a[key] += b[key]; }
 function encoded(value) { return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, typeof v === "bigint" ? v.toString() : v])); }
 function resolveStorageHome(value, env = process.env, cwd = process.cwd(), userHome = os.homedir()) {
   const input = value ?? env.OCTOPUS_HOME ?? path.join(userHome, ".octopus");
-  if (typeof input !== "string" || !input.trim() || input.includes("\0")) throw new Error("--home requires a path.");
-  return path.resolve(cwd, input === "~" ? userHome : input.startsWith("~/") ? path.join(userHome, input.slice(2)) : input);
+  return argumentPath(input, cwd, userHome, "--home");
 }
 
 // Offline read-only Home inventory using lstat; symlink targets within the selected Home are not followed.
@@ -38,7 +38,7 @@ async function inspectStorage(home) {
     try { stat = await fs.lstat(file, { bigint: true }); }
     catch (error) { fail(file, "lstat", error); return total; }
     total.logical_bytes = stat.size;
-    if (typeof stat.blocks !== "bigint") { const error = new Error("POSIX st_blocks is unavailable."); error.code = "ENOTSUP"; fail(file, "lstat", error); }
+    if (typeof stat.blocks !== "bigint") { const error = new Error("Allocated file size is unavailable."); error.code = "ENOTSUP"; fail(file, "lstat", error); }
     else total.allocated_bytes = stat.blocks * 512n;
     if (stat.isSymbolicLink()) total.symlinks++;
     else if (stat.isDirectory()) {
@@ -76,7 +76,7 @@ async function inspectStorage(home) {
     let handle;
     const entry = { run_id: path.basename(file.path, ".json"), ...measure(file.path), inline_amendment_bytes: null, inline_amendment_payload_bytes: null };
     try {
-      handle = await fs.open(path.join(home, file.path), constants.O_RDONLY | constants.O_NOFOLLOW);
+      handle = await openPlainFile(path.join(home, file.path));
       const current = await handle.stat({ bigint: true });
       if (!current.isFile() || current.ino !== file.stat.ino || current.dev !== file.stat.dev || current.size !== file.stat.size || current.mtimeNs !== file.stat.mtimeNs) throw Object.assign(new Error("Run changed during scan; retry for a current measurement."), { code: "ESTALE" });
       if (current.size > 256n * 1024n * 1024n) throw Object.assign(new Error("Run exceeds 256 MiB JSON inspection limit."), { code: "EFBIG" });
@@ -107,7 +107,7 @@ async function inspectStorage(home) {
   }
   return {
     schema_version: 1, home, exists, ok: errors.length === 0,
-    measurement: { byte_encoding: "decimal_string", allocated: "POSIX st_blocks * 512", counting: "per_path_including_directories_and_symlinks", symlink_targets: "not_followed_within_selected_home",
+    measurement: { byte_encoding: "decimal_string", allocated: process.platform === "win32" ? "Windows allocation size in 512-byte blocks" : "POSIX st_blocks * 512", counting: "per_path_including_directories_and_symlinks", symlink_targets: "not_followed_within_selected_home",
       consistency: "best_effort_non_atomic_live_scan", inline_amendment: "compact_JSON_UTF8_bytes_of_interface_state_owner_capability_amendment_and_effect_payload; top_5_runs_only" },
     total: encoded(total), top_directories: top(""),
     ledger: { total: measure("ledger"), movements: measure("ledger/movements.jsonl"), index: measure("ledger/ledger-index.sqlite"),
@@ -120,7 +120,7 @@ async function inspectStorage(home) {
 
 function formatStorage(report) {
   const lines = ["Storage: " + report.home + (report.exists ? "" : " (not present)"),
-    "Read-only, non-atomic scan; bytes are logical / POSIX allocated; path counts include hard-link aliases."];
+    "Read-only, non-atomic scan; bytes are logical / allocated; path counts include hard-link aliases."];
   const row = (label, value) => lines.push(label + ": " + value.logical_bytes + " / " + value.allocated_bytes + " bytes; " + value.files + " files, " + value.directories + " directories, " + value.symlinks + " symlinks");
   row("Total", report.total);
   for (const [label, value] of Object.entries(report.ledger)) row("Ledger " + label, value);

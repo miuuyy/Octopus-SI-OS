@@ -274,7 +274,14 @@ fn registry_descriptor_fingerprint(
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         path.hash(&mut hasher);
+        #[cfg(unix)]
         let stamp = octopus_file_storage::metadata::FileStamp::of(&metadata);
+        #[cfg(windows)]
+        let mut file = octopus_file_storage::windows::open_regular(&path)?;
+        #[cfg(windows)]
+        let stamp = octopus_file_storage::metadata::FileStamp::from_file(&file)?;
+        #[cfg(windows)]
+        stamp.hash(&mut hasher);
         let settled = stamp.is_settled(observed_before_read);
         let content = if let Some(cached) = files.0.get_mut(&path)
             .filter(|cached| cached.stamp == stamp && cached.settled && settled)
@@ -282,7 +289,15 @@ fn registry_descriptor_fingerprint(
             cached.observed = true;
             cached.content_hash
         } else {
+            #[cfg(unix)]
             let content_hash = ContentHash::of_bytes(&std::fs::read(&path)?);
+            #[cfg(windows)]
+            let content_hash = {
+                use std::io::Read;
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)?;
+                ContentHash::of_bytes(&bytes)
+            };
             files.0.insert(path.clone(), RegistryFileObservation {
                 stamp, settled, content_hash, observed: true,
             });

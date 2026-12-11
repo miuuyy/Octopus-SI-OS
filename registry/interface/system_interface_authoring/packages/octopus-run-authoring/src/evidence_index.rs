@@ -187,17 +187,17 @@ impl ProviderLedgerEvidenceIndex {
 
     fn reusable(&self) -> bool {
         if self.poison.is_some() || self.through_seq.is_some() { return false; }
-        let Ok(metadata) = std::fs::metadata(&self.movements_path) else { return false; };
-        if metadata.len() < self.byte_offset.max(self.observed_len)
-            || self.ledger_file.is_some_and(|file| file != ledger_rows::LedgerFile::from_metadata(&metadata)) {
+        let Ok((mut file, identity, length)) = ledger_rows::LedgerFile::open(&self.movements_path) else { return false; };
+        if length < self.byte_offset.max(self.observed_len)
+            || self.ledger_file.is_some_and(|known| known != identity) {
             return false;
         }
         if self.byte_offset == 0 { return true; }
         let Some((start, digest)) = self.tail else { return false; };
         let Ok(length) = usize::try_from(self.byte_offset - start) else { return false; };
         let mut row = vec![0; length];
-        std::fs::File::open(&self.movements_path)
-            .and_then(|mut file| file.seek(std::io::SeekFrom::Start(start)).and_then(|_| file.read_exact(&mut row)))
+        file.seek(std::io::SeekFrom::Start(start))
+            .and_then(|_| file.read_exact(&mut row))
             .is_ok_and(|_| ContentHash::of_bytes(&row) == digest)
     }
 
@@ -229,15 +229,10 @@ impl ProviderLedgerEvidenceIndex {
     }
 
     pub(crate) fn catch_up_unpoisoned(&mut self) -> Result<(), String> {
-        let metadata = std::fs::metadata(&self.movements_path)
-            .map_err(|error| {
-                format!(
-                    "provider ledger index cannot stat '{}': {error}",
-                    self.movements_path.display()
-                )
-            })?;
-        let length = metadata.len();
-        self.ledger_file.get_or_insert(ledger_rows::LedgerFile::from_metadata(&metadata));
+        let (mut file, identity, length) = ledger_rows::LedgerFile::open(&self.movements_path)?;
+        if *self.ledger_file.get_or_insert(identity) != identity {
+            return Err(format!("provider ledger '{}' changed file identity", self.movements_path.display()));
+        }
         let watermark = self.byte_offset.max(self.observed_len);
         if length < watermark {
             return Err(format!(
@@ -251,13 +246,13 @@ impl ProviderLedgerEvidenceIndex {
         if length == self.byte_offset {
             return Ok(());
         }
-        if self.through_seq.is_none() && self.catch_up_spotlight_prefix(length)? && length == self.byte_offset {
+        if self.through_seq.is_none() && self.catch_up_spotlight_prefix(&mut file, length)? && length == self.byte_offset {
             return Ok(());
         }
-        self.catch_up_full_tail()
+        self.catch_up_full_tail(file, identity)
     }
 
-    pub(crate) fn catch_up_spotlight_prefix(&mut self, length: u64) -> Result<bool, String> {
+    fn catch_up_spotlight_prefix(&mut self, file: &mut std::fs::File, length: u64) -> Result<bool, String> {
         let Some(spotlight) = &self.spotlight else {
             return Ok(false);
         };
@@ -288,7 +283,6 @@ impl ProviderLedgerEvidenceIndex {
             }
         };
         let bounds = SpotlightBounds {
-            movements_path: self.movements_path.clone(),
             ledger: self.ledger.clone(),
             max_row_bytes: self.max_row_bytes,
             byte_offset: self.byte_offset,
@@ -296,10 +290,10 @@ impl ProviderLedgerEvidenceIndex {
             watermark: progress.watermark,
             durable_end_offset: progress.durable_end_offset,
         };
-        if bounds.read(&indexed_rows, false, |_| Ok(()))?.is_none() {
+        if bounds.read(file, &indexed_rows, false, |_| Ok(()))?.is_none() {
             return Ok(false);
         }
-        if bounds.read(&indexed_rows, true, |movement| self.note(&movement))?.is_none() {
+        if bounds.read(file, &indexed_rows, true, |movement| self.note(&movement))?.is_none() {
             return Err("provider ledger spotlight rows changed while they were indexed".into());
         }
         self.byte_offset = progress.durable_end_offset;
@@ -309,16 +303,9 @@ impl ProviderLedgerEvidenceIndex {
         Ok(true)
     }
 
-    pub(crate) fn catch_up_full_tail(&mut self) -> Result<(), String> {
-        let mut file = std::fs::File::open(&self.movements_path).map_err(|error| {
-            format!(
-                "provider ledger index cannot open '{}': {error}",
-                self.movements_path.display()
-            )
-        })?;
+    fn catch_up_full_tail(&mut self, mut file: std::fs::File, ledger_file: ledger_rows::LedgerFile) -> Result<(), String> {
         file.seek(std::io::SeekFrom::Start(self.byte_offset))
             .map_err(|error| format!("provider ledger index seek failed: {error}"))?;
-        let ledger_file = ledger_rows::LedgerFile::of(&file)?;
         let mut reader = std::io::BufReader::new(file);
         loop {
             if self.through_seq.is_some_and(|last| self.next_seq > last) { return Ok(()); }
@@ -1155,7 +1142,6 @@ pub(crate) fn read_bounded_ledger_row(
 }
 
 struct SpotlightBounds {
-    movements_path: std::path::PathBuf,
     ledger: std::sync::Arc<ledger_rows::LedgerRows>,
     max_row_bytes: u64,
     byte_offset: u64,
@@ -1167,6 +1153,7 @@ struct SpotlightBounds {
 impl SpotlightBounds {
     fn read(
         &self,
+        file: &mut std::fs::File,
         rows: &[octopus_ledger_index::IndexedMovementRowRange],
         materialize_grants: bool,
         mut visit: impl FnMut(Movement) -> Result<(), String>,
@@ -1174,7 +1161,6 @@ impl SpotlightBounds {
         if rows.is_empty() {
             return Ok(Some(()));
         }
-        let Ok(mut file) = std::fs::File::open(&self.movements_path) else { return Ok(None); };
         let mut previous_seq = None;
         let mut previous_end = self.byte_offset;
         let mut row = Vec::new();

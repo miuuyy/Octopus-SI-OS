@@ -25,16 +25,16 @@ function validVisit(row) {
     && visit.title.length <= 4096 && ['did-navigate', 'did-navigate-in-page'].includes(visit.event), 'Invalid standard navigation history record');
   return visit;
 }
-async function openStandardNavigationHistorySource({ hostRoot, sourceRef, payloadBytes, payloadDigest, purpose,
+async function openStandardNavigationHistorySource({ hostRoot, hostStorage, sourceRef, payloadBytes, payloadDigest, purpose,
   revalidate, revalidateNow, validatePage, onError, maxEntries = 5000, maxBytes = 16 * 1024 * 1024 }) {
   check(purpose === 'collection' || purpose === 'read', 'Standard history requires an explicit opening purpose');
   const definition = validateSource(sourceRef, payloadBytes, payloadDigest), reference = structuredClone(sourceRef);
   check(typeof revalidate === 'function', 'Standard history requires its current-source gate');
   if (purpose === 'collection') check([revalidateNow, validatePage, onError].every(value => typeof value === 'function'), 'Collection requires live source/page gates and an error reporter');
   await revalidate();
-  const parent = childDirectory(hostRoot, 'standard-navigation-history', purpose === 'collection');
-  const directory = childDirectory(parent, definition.source_id, purpose === 'collection');
-  const storage = openStandardHistoryStorage({ directory, create: purpose === 'collection', maxEntries, maxBytes,
+  const parent = childDirectory(hostRoot, 'standard-navigation-history', purpose === 'collection', hostStorage);
+  const directory = childDirectory(parent, definition.source_id, purpose === 'collection', hostStorage);
+  const storage = openStandardHistoryStorage({ directory, hostStorage, create: purpose === 'collection', maxEntries, maxBytes,
     identity: { api: API, sourceRef: reference, payloadDigest } });
   const pages = new Map(), epoch = crypto.randomUUID();
   let closed = false, failure = null;

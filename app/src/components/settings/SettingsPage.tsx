@@ -170,7 +170,8 @@ export function SettingsPage({
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || clientDialogOwnsCommands() || event.target instanceof Element && event.target.closest('[data-settings-layer="true"]')) return;
       if (document.querySelector('[data-shortcut-capture="true"]')) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+      const findKey = window.octopusTransport?.platform === "win32" ? event.code === "KeyF" : event.key.toLowerCase() === "f";
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.isComposing && findKey) {
         event.preventDefault();
         event.stopPropagation();
         document.getElementById("settings-search")?.focus();

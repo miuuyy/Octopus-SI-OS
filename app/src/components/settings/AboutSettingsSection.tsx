@@ -21,6 +21,7 @@ export function AboutSection() {
   const [doctorReport, setDoctorReport] = useState<OctopusClientDoctorReport | null>(null);
   const [doctorState, setDoctorState] = useState<"idle" | "running" | "complete" | "error">("idle");
   const [welcomeState, setWelcomeState] = useState<"idle" | "ready" | "error">("idle");
+  const windows = window.octopusTransport?.platform === "win32";
   const updateState = useAppUpdateState();
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateNow, setUpdateNow] = useState(() => Date.now());
@@ -136,14 +137,18 @@ export function AboutSection() {
     || updateState?.status === "installing";
   const updateRateLimited = Boolean(updateRetryAt && updateRetryAt > updateNow);
   const updateDescription = updateState?.status === "available"
-    ? `Octopus ${updateState.version} is available on GitHub Releases.`
+    ? windows
+      ? `Octopus ${updateState.version} is available. Download the Windows installer and quit Octopus before running it.`
+      : `Octopus ${updateState.version} is available on GitHub Releases.`
     : updateState?.status === "up-to-date"
       ? `Octopus ${updateState.currentVersion} is up to date.`
       : updateState?.status === "error"
         ? `${updateState.message}${updateRateLimited && updateRetryAt ? ` Retry after ${new Date(updateRetryAt).toLocaleTimeString()}.` : ""}`
-        : info?.isPackaged
-          ? "Checks GitHub Releases for newer verified macOS builds."
-          : "Development build. Automatic updates run only in packaged macOS builds.";
+        : !info?.isPackaged
+          ? "Development build. Update checks are available in the installed app."
+          : windows
+            ? "Check GitHub Releases for a newer Windows installer."
+            : "Checks GitHub Releases for newer verified macOS builds.";
 
   return (
     <section className="settings-section">
@@ -156,17 +161,17 @@ export function AboutSection() {
         <OcCard>
           <FactRow label="Application" value={info?.name ?? "Not reported in this environment"} />
           <FactRow label="Version" value={info ? `${info.version}${info.isPackaged ? "" : " · development"}` : "Not reported"} />
-          <FactRow label="Platform" value={info?.platform ?? "Not reported"} />
+          <FactRow label="Platform" value={windows ? "Windows" : info?.platform ?? "Not reported"} />
           <OcSettingsRow {...settingsTargetProps("about.update-channel")}
             control={(
               <div className="settings-inline-actions">
                 {updateState?.status === "available" ? (
                   <>
-                    <OcButton onClick={() => void startAppUpdate()} size="sm" variant="primary">
+                    {!windows ? <OcButton onClick={() => void startAppUpdate()} size="sm" variant="primary">
                       Update to v{updateState.version}
-                    </OcButton>
-                    <OcButton onClick={() => void openReleases(updateState.releaseUrl)} size="sm" variant="secondary">
-                      Release notes
+                    </OcButton> : null}
+                    <OcButton onClick={() => void openReleases(updateState.releaseUrl)} size="sm" variant={windows ? "primary" : "secondary"}>
+                      {windows ? "Open release page" : "Release notes"}
                     </OcButton>
                   </>
                 ) : (

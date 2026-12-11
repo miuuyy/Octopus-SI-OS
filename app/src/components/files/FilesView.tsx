@@ -327,7 +327,8 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
       if (!owner || !(target instanceof Element) || target.closest('[inert], [hidden], [aria-hidden="true"]')) return;
       const pane = owner.closest('.workspace-surface-pane');
       if (!owner.contains(target) && (!pane || target.closest('.workspace-surface-pane') !== pane)) return;
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s" || !dirty) return;
+      const saveKey = window.octopusTransport?.platform === "win32" ? event.code === "KeyS" : event.key.toLowerCase() === "s";
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || !saveKey || !dirty) return;
       event.preventDefault();
       void saveFile();
     };
@@ -544,7 +545,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
         />
         <div className="os-files-path-actions">
           <OcIconButton disabled={artifactTarget ? !activeArtifactPreview : !file} glyph="openExternal" label="Open in default application" onClick={() => void currentFileSystemAction("open")} size="xs" variant="ghost" />
-          <OcIconButton disabled={artifactTarget ? !activeArtifactPreview : !file} glyph="folderOpen" label="Reveal in Finder" onClick={() => void currentFileSystemAction("reveal")} size="xs" variant="ghost" />
+          <OcIconButton disabled={artifactTarget ? !activeArtifactPreview : !file} glyph="folderOpen" label={window.octopusTransport?.platform === "win32" ? "Show in File Explorer" : "Reveal in Finder"} onClick={() => void currentFileSystemAction("reveal")} size="xs" variant="ghost" />
         </div>
         <div className="os-files-header-actions">
           {dirty ? <em className="os-files-edited">Edited</em> : null}

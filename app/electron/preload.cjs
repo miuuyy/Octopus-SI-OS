@@ -118,6 +118,26 @@ function acknowledgeClientPaneTransferSync(request) {
 }
 
 contextBridge.exposeInMainWorld("octopusTransport", {
+  platform: process.platform,
+  windowsTitlebarOverlay: process.platform === "win32" && process.argv.includes("--octopus-windows-overlay"),
+  ...(process.platform === "win32" ? {
+    canShowWindowsNotifications: process.argv.includes("--octopus-windows-notifications"),
+    showWindowsNotification(request) {
+      return invokeAccess("octopus:windows-notification", request);
+    },
+    openWindowsPrivacySettings(device) {
+      return invokeAccess("octopus:windows-privacy-settings", device);
+    },
+    microphoneAccessStatus() {
+      return invokeAccess("octopus:microphone-access-status");
+    },
+    showWindowsMenu(point) {
+      return ipcRenderer.invoke("octopus:windows-menu", point);
+    },
+    setWindowsUnreadCount(count) {
+      return invokeAccess("octopus:windows-unread-count", count);
+    },
+  } : {}),
   showClientContextMenu(request) {
     return ipcRenderer.invoke("octopus:client-context-menu", request);
   },

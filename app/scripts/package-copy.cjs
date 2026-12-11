@@ -46,7 +46,7 @@ function copyEntries(entries) {
     if (entry.type === "symlink") { fs.symlinkSync(entry.target, destination); continue; }
     const stat = fs.lstatSync(entry.source);
     if (!stat.isFile()) throw new Error(`Package source is not a regular file: ${entry.source}`);
-    fs.copyFileSync(entry.source, destination, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE);
+    fs.copyFileSync(entry.source, destination, fs.constants.COPYFILE_EXCL | (process.platform === "win32" ? 0 : fs.constants.COPYFILE_FICLONE));
     fs.chmodSync(destination, stat.mode & 0o7777);
     fs.utimesSync(destination, stat.atime, stat.mtime);
   }

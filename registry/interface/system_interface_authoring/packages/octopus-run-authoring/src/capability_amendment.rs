@@ -159,8 +159,7 @@ fn proof_directory(var_dir: &Path, create: bool) -> Result<PathBuf, String> {
         if create {
             match std::fs::create_dir(&directory) {
                 Ok(()) => {
-                    std::fs::File::open(directory.parent().unwrap())
-                        .and_then(|f| f.sync_all())
+                    octopus_file_storage::sync_directory_all(directory.parent().unwrap())
                         .map_err(|e| e.to_string())?;
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
@@ -200,19 +199,20 @@ fn store_payload_proof(var_dir: &Path, bytes: &[u8]) -> Result<EffectPayloadRef,
             file.write_all(bytes)
                 .and_then(|_| file.sync_all())
                 .map_err(|e| e.to_string())?;
-            std::fs::File::open(&directory)
-                .and_then(|f| f.sync_all())
+            octopus_file_storage::sync_directory_all(&directory)
                 .map_err(|e| e.to_string())?;
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
         Err(e) => return Err(e.to_string()),
     }
     read_payload_proof(var_dir, &reference, reference.byte_count)?;
-    std::fs::File::open(&path)
-        .and_then(|file| file.sync_all())
+    #[cfg(windows)]
+    let opened = octopus_file_storage::windows::open_regular_rw(&path);
+    #[cfg(unix)]
+    let opened = std::fs::File::open(&path);
+    opened.and_then(|file| file.sync_all())
         .map_err(|e| e.to_string())?;
-    std::fs::File::open(&directory)
-        .and_then(|file| file.sync_all())
+    octopus_file_storage::sync_directory_all(&directory)
         .map_err(|e| e.to_string())?;
     Ok(reference)
 }

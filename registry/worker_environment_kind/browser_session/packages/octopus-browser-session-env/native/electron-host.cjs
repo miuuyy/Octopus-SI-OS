@@ -5,7 +5,7 @@ const { createBrowserDownloads } = require('./browser-downloads.cjs');
 const { createBrowserFileChoosers } = require('./browser-filechooser.cjs');
 const { createHumanDownloads } = require('./browser-human-downloads.cjs');
 const fs = require('node:fs/promises');
-const { constants } = require('node:fs');
+const { createBrowserStorage } = require('./browser-storage.cjs');
 const path = require('node:path');
 const net = require('node:net');
 const crypto = require('node:crypto');
@@ -105,30 +105,33 @@ function form(value) {
   for (const slot of [...value.readable_root_slots, ...value.writable_root_slots]) assert(Object.hasOwn(value.door_root_bindings, slot), 'Missing formed root binding');
   return value;
 }
-async function privateRoot(root) {
-  assert(typeof root === 'string' && path.isAbsolute(root) && path.normalize(root) === root, 'Host root must be an absolute canonical path');
-  const parts = root.split(path.sep).filter(Boolean);
+async function privateRoot(storage, root) {
+  assert(storage.absolute(root) && path.resolve(root) === root, 'Host root must be an absolute canonical path');
   let current = path.parse(root).root;
+  assert(root !== current, 'Host storage must be below the filesystem root', 'host_path_denied');
+  const parts = root.slice(current.length).split(path.sep);
   for (let index = 0; index < parts.length; index++) {
     current = path.join(current, parts[index]);
     let stat;
     try { stat = await fs.lstat(current); } catch (error) {
       if (error.code !== 'ENOENT' || index !== parts.length - 1) throw error;
-      await fs.mkdir(current, { mode: 0o700 }); stat = await fs.lstat(current);
+      await storage.mkdir(current, true); stat = await fs.lstat(current);
     }
     assert(stat.isDirectory() && !stat.isSymbolicLink(), 'Host root traverses a non-directory or symlink', 'host_path_denied');
-    if (index === parts.length - 1) assert(stat.uid === process.getuid() && (stat.mode & 0o777) === 0o700, 'Host root must be owner-only mode 0700', 'host_path_denied');
+    if (index === parts.length - 1) assert(storage.access(root, stat, 0o700) && await fs.realpath(root) === root, 'Host root must be canonical and owner-only', 'host_path_denied');
   }
 }
-async function privateWrite(filename, bytes) {
+async function privateWrite(storage, filename, bytes) {
   try {
     const stat = await fs.lstat(filename);
-    assert(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && stat.uid === process.getuid() && (stat.mode & 0o777) === 0o600, 'Existing host file is not a private regular file', 'host_path_denied');
+    assert(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && storage.access(filename, stat, 0o600), 'Existing host file is not a private regular file', 'host_path_denied');
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   const temporary = `${filename}.${randomId()}`;
-  const handle = await fs.open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
-  try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
-  await fs.rename(temporary, filename);
+  const handle = await storage.create(temporary);
+  try {
+    try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+    await storage.replace(temporary, filename);
+  } finally { await unlinkOwned(temporary); }
 }
 async function unlinkOwned(filename) {
   try { await fs.unlink(filename); } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -161,7 +164,10 @@ function safePreferences(session) {
   return { session, sandbox: true, nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, contextIsolation: true, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, plugins: false, navigateOnDragDrop: false, focusOnNavigation: false, backgroundThrottling: false };
 }
 
-function createBrowserEngineHost({ electron, hostRoot, engineProof, engineMode = 'owned', descriptorHash, onEvent = () => {} }) {
+function createBrowserEngineHost({ electron, hostRoot, engineProof, engineMode = 'owned', descriptorHash, windowsStorage, localEndpoint, nativePath, onEvent = () => {} }) {
+  const windows = process.platform === 'win32';
+  assert(!windows || engineMode === 'standard' && typeof localEndpoint === 'function', 'Windows requires the standard browser engine and a native pipe endpoint');
+  const storage = createBrowserStorage(windowsStorage, nativePath);
   const engine = engineInfo(engineMode);
   const standard = engineMode === 'standard' ? createStandardEngine(electron) : null;
   const unavailable = capability => failure('engine_capability_unavailable', `${capability} is unavailable in ${engineMode} browser mode`);
@@ -170,7 +176,7 @@ function createBrowserEngineHost({ electron, hostRoot, engineProof, engineMode =
   function paintLease(contents, enabled) { if (!standard && engine.capabilities.hiddenPageCapture) contents.setOwnedGuestPaintLease(enabled); }
   function destroyContents(contents) { return standard ? standard.destroy(contents) : contents.destroy(); }
   function presentationAttached(attachment) { return standard ? standard.attached(attachment) : attachment.target.contents.hostWebContents === attachment.sender; }
-  const permissions = createBrowserPermissions({ hostRoot, maxBytes: LINE_LIMIT, maxRecords: INVENTORY_LIMIT });
+  const permissions = createBrowserPermissions({ hostRoot, storage, maxBytes: LINE_LIMIT, maxRecords: INVENTORY_LIMIT });
   const rooms = new Map();
   const contexts = new Map();
   const targets = new Map();
@@ -194,17 +200,17 @@ function createBrowserEngineHost({ electron, hostRoot, engineProof, engineMode =
   });
   function createRoom(formation, formationDigest) {
     const room = { formation, formationDigest, active: true, handle: randomId(), contextId: null, session: null, targets: new Map(), presentationIntentId: 0, openIntent: null, pendingViewport: null, viewportIntent: null, seq: 0, queued: 0, chain: Promise.resolve() };
-    room.history = engine.capabilities.navigationHistory ? createRoomHistory({ electron, hostRoot, engineProof, engineMode, room, generation: () => generation, ensureLive, pendingLimit: QUEUE_LIMIT, permissions,
+    room.history = engine.capabilities.navigationHistory ? createRoomHistory({ electron, hostRoot, storage, engineProof, engineMode, room, generation: () => generation, ensureLive, pendingLimit: QUEUE_LIMIT, permissions,
       onError: error => emit({ type: 'history-collection-error', workerEnvironmentId: room.formation.worker_environment_id, formationPin: room.formation.formation_pin,
         error: { code: error.code || 'history_collection_failed', message: error.message } }) }) : null;
     rooms.set(formation.worker_environment_id, room);
     return room;
   }
   function emit(event) { onEvent({ ...event, hostGeneration: generation }); }
-  const humanDownloads = engine.capabilities.persistentDownloadHistory ? createHumanDownloads({ hostRoot, electron, emit,
-    historyBackend: engineMode === 'standard' ? require('./standard-download-history.cjs').createStandardDownloadHistory() : undefined }) : null;
-  const downloads = createBrowserDownloads({ hostRoot, hostGeneration: () => generation, requireTarget, emit, humanDownloads, isModelActive: modelActive });
-  const fileChoosers = createBrowserFileChoosers({ hostRoot, hostGeneration: () => generation, requireTarget, ensureDebugger, permissions });
+  const humanDownloads = engine.capabilities.persistentDownloadHistory ? createHumanDownloads({ hostRoot, storage, electron, emit,
+    historyBackend: engineMode === 'standard' ? require('./standard-download-history.cjs').createStandardDownloadHistory({ hostStorage: storage }) : undefined }) : null;
+  const downloads = createBrowserDownloads({ hostRoot, storage, hostGeneration: () => generation, requireTarget, emit, humanDownloads, isModelActive: modelActive });
+  const fileChoosers = createBrowserFileChoosers({ hostRoot, storage, hostGeneration: () => generation, requireTarget, ensureDebugger, permissions });
   async function ensureDownloads(target) { ensureDebugger(target); await downloads.ready(target); }
   function ensureLive(room) { assert(!stopped && room.active && rooms.get(room.formation.worker_environment_id) === room, 'Browser formation has been withdrawn', 'formation_withdrawn'); }
   function requireTarget(room, id) {
@@ -1264,22 +1270,42 @@ function createBrowserEngineHost({ electron, hostRoot, engineProof, engineMode =
   return {
     getEngineInfo() { return engine; },
     async start() {
-      assert(!started && !stopped, 'Native browser host already started or stopped');
-      await privateRoot(hostRoot);
+      assert(!server && !stopped, 'Native browser host already started or stopped');
+      await privateRoot(storage, hostRoot);
       if (humanDownloads) await humanDownloads.initialize();
-      generation = randomId(); key = crypto.randomBytes(32);
       socketPath = path.join(hostRoot, 'engine.sock');
-      assert(Buffer.byteLength(socketPath) < 104, 'Native browser socket path exceeds macOS UDS length');
-      await removeStaleSocket(socketPath);
-      server = net.createServer(accept);
-      await new Promise((resolve, reject) => { server.once('error', reject); server.listen(socketPath, () => { server.removeListener('error', reject); resolve(); }); });
-      await fs.chmod(socketPath, 0o600);
+      const endpoint = windows ? localEndpoint(socketPath) : socketPath;
+      if (!windows) {
+        assert(Buffer.byteLength(socketPath) < 104, 'Native browser socket path exceeds macOS UDS length');
+        await removeStaleSocket(socketPath);
+      }
+      generation = randomId(); key = crypto.randomBytes(32);
+      server = net.createServer(socket => {
+        if (!started || stopped) socket.destroy();
+        else accept(socket);
+      });
+      let publishedKey = false;
       try {
-        await privateWrite(path.join(hostRoot, 'auth.key'), key);
+        await new Promise((resolve, reject) => {
+          server.once('error', reject);
+          server.listen({ path: endpoint, exclusive: true, readableAll: false, writableAll: false }, () => {
+            server.removeListener('error', reject);
+            resolve();
+          });
+        });
+        if (windows) windowsStorage.nativeWindowsStorage().secureOwnerPipe(endpoint);
+        else await fs.chmod(socketPath, 0o600);
+        await privateWrite(storage, path.join(hostRoot, 'auth.key'), key);
+        publishedKey = true;
         const descriptor = { schema_version: 1, host_generation: generation, socket_path: socketPath };
-        await privateWrite(path.join(hostRoot, 'host.json'), JSON.stringify(descriptor));
+        await privateWrite(storage, path.join(hostRoot, 'host.json'), JSON.stringify(descriptor));
         started = true; return descriptor;
-      } catch (error) { for (const connection of connections) connection.socket.destroy(); await new Promise(resolve => server.close(resolve)); await unlinkOwned(socketPath); throw error; }
+      } catch (error) {
+        key.fill(0);
+        try { if (publishedKey) await unlinkOwned(path.join(hostRoot, 'auth.key')); }
+        finally { if (server.listening) await new Promise(resolve => server.close(resolve)); }
+        throw error;
+      }
     },
     async savedPermissions(request, revalidate) {
       assert(typeof revalidate === 'function', 'Browser settings require their current client owner');
@@ -1477,10 +1503,13 @@ function createBrowserEngineHost({ electron, hostRoot, engineProof, engineMode =
       const results = await Promise.allSettled([...rooms.values()].map(room => revoke(room, 'Native browser host stopped')));
       if (standard) standard.stop();
       for (const connection of connections) connection.socket.destroy();
-      if (humanDownloads) await humanDownloads.stop();
-      if (server?.listening) await new Promise(resolve => server.close(resolve));
-      if (started) { await unlinkOwned(socketPath); await unlinkOwned(path.join(hostRoot, 'host.json')); await unlinkOwned(path.join(hostRoot, 'auth.key')); }
-      if (key) key.fill(0);
+      try {
+        if (started) results.push(...await Promise.allSettled(['host.json', 'auth.key'].map(name => unlinkOwned(path.join(hostRoot, name)))));
+        if (humanDownloads) await humanDownloads.stop();
+      } finally {
+        if (key) key.fill(0);
+        if (server?.listening) await new Promise(resolve => server.close(resolve));
+      }
       const rejected = results.find(result => result.status === 'rejected');
       if (rejected) throw rejected.reason;
     },

@@ -2,6 +2,11 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 if (process.platform === "linux") process.exit(0);
+if (process.platform === "win32") {
+  require("../native/build.cjs").buildClientFilesystem();
+  require("node-pty/lib/utils").loadNativeModule("conpty");
+  process.exit(0);
+}
 
 const electron = require("electron");
 const rebuild = path.join(path.dirname(require.resolve("@electron/rebuild")), "cli.js");

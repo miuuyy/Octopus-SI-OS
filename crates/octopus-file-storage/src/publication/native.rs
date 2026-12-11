@@ -11,7 +11,7 @@ pub(super) struct NodeState {
     changed: (i64, i64),
 }
 
-#[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+#[cfg(not(any(windows,target_vendor = "apple", target_os = "linux")))]
 fn unsupported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, "directory publication requires native descriptor-relative traversal")
 }
@@ -36,7 +36,11 @@ pub(super) fn child(parent: &File, value: &OsStr, directory: bool) -> io::Result
         }
         Ok(file)
     }
-    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))] {
+    #[cfg(windows)]
+    {
+        crate::windows::open_child(parent,value,directory)
+    }
+    #[cfg(not(any(windows,target_vendor = "apple", target_os = "linux")))] {
         let _ = (parent, value, directory); Err(unsupported())
     }
 }
@@ -54,12 +58,16 @@ pub(super) fn directory(path: &Path) -> io::Result<File> {
         }
         Ok(held)
     }
-    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))] { let _ = path; Err(unsupported()) }
+    #[cfg(windows)]
+    {
+        crate::windows::open_directory(path)
+    }
+    #[cfg(not(any(windows,target_vendor = "apple", target_os = "linux")))] { let _ = path; Err(unsupported()) }
 }
 
 pub(super) fn pinned_directory(path: &Path, identity: &FileIdentity) -> io::Result<File> {
     let directory = directory(path)?;
-    if FileIdentity::of(&directory.metadata()?)? != *identity {
+    if FileIdentity::from_file(&directory)? != *identity {
         return Err(invalid("descriptor-relative directory differs from its held identity"));
     }
     Ok(directory)
@@ -84,7 +92,28 @@ pub(super) fn state(parent: &File, value: &OsStr) -> io::Result<NodeState> {
             mode: state.st_mode as u32 & 0o7777, bytes: u64::try_from(state.st_size).map_err(|_| invalid("filesystem entry has negative size"))?,
             modified: (state.st_mtime as i64, state.st_mtime_nsec as i64), changed: (state.st_ctime as i64, state.st_ctime_nsec as i64) })
     }
-    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))] { let _ = (parent, value); Err(unsupported()) }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        let file = crate::windows::inspect_child(parent, value)?;
+        let metadata=handle_metadata(&file)?;
+        let kind = if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            if !metadata.file_type().is_symlink() {
+                return Err(invalid("directory publication rejects non-symlink reparse points"));
+            }
+            DirectoryEntryKind::Symlink
+        } else if metadata.is_dir() {
+            DirectoryEntryKind::Directory
+        } else if metadata.is_file() {
+            DirectoryEntryKind::File
+        } else {
+            return Err(invalid("directory publication rejects special filesystem entries"));
+        };
+        Ok(NodeState { identity: metadata.identity.clone(), kind, mode:win32::mode(&metadata),bytes:metadata.len(),
+            modified:(metadata.last_write_time() as i64,0), changed:(metadata.changed,0) })
+    }
+    #[cfg(not(any(windows,target_vendor = "apple", target_os = "linux")))] { let _ = (parent, value); Err(unsupported()) }
 }
 
 pub(super) fn link_target(parent: &File, value: &OsStr) -> io::Result<Vec<u8>> {
@@ -100,7 +129,11 @@ pub(super) fn link_target(parent: &File, value: &OsStr) -> io::Result<Vec<u8>> {
             bytes.resize(bytes.len() * 2, 0);
         }
     }
-    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))] { let _ = (parent, value); Err(unsupported()) }
+    #[cfg(windows)]
+    {
+        crate::windows::link_target(parent,value)
+    }
+    #[cfg(not(any(windows,target_vendor = "apple", target_os = "linux")))] { let _ = (parent, value); Err(unsupported()) }
 }
 
 pub(super) fn names(directory: &File, limit: usize) -> io::Result<Vec<OsString>> {
@@ -137,5 +170,9 @@ pub(super) fn names(directory: &File, limit: usize) -> io::Result<Vec<OsString>>
         names.sort();
         Ok(names)
     }
-    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))] { let _ = (directory, limit); Err(unsupported()) }
+    #[cfg(windows)]
+    {
+        crate::windows::names(directory,limit)
+    }
+    #[cfg(not(any(windows,target_vendor = "apple", target_os = "linux")))] { let _ = (directory, limit); Err(unsupported()) }
 }

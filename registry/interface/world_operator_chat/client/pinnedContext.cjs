@@ -128,7 +128,7 @@ async function materializePinnedExcerpt(octopusHome, materializer, runId, source
       source_message_id: excerpt.sourceMessageId,
       source_range: { start: excerpt.start, end: excerpt.end },
     },
-  });
+  }, octopusHome);
   const artifactId = requiredString(output?.artifact_id, "artifact materializer artifact_id");
   return {
     artifactId,
@@ -144,9 +144,9 @@ async function materializePinnedExcerpt(octopusHome, materializer, runId, source
   };
 }
 
-async function runJsonProcess(binary, request) {
+async function runJsonProcess(binary, request, octopusHome) {
   const stdout = await new Promise((resolve, reject) => {
-    const child = spawn(binary, [], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(binary, [], { stdio: ["pipe", "pipe", "pipe"], ...require("./windowsHost.cjs").launchOptions(octopusHome) });
     const output = [];
     const errors = [];
     child.stdout.on("data", (chunk) => output.push(chunk));

@@ -1,3 +1,4 @@
+const { absoluteHostPath, createPrivateDirectory, privateEntry, verifyOpenedFile, windowsSegment } = require("./windowsStorage.cjs");
 const fs = require("node:fs/promises");
 const { constants } = require("node:fs");
 const path = require("node:path");
@@ -7,11 +8,12 @@ const tails = new Map();
 
 async function withClientFileLock(options, operation) {
   const { directory, filename, shared = false, waitMs = 0, busyCode, busyMessage } = options;
-  if (!path.isAbsolute(directory) || path.basename(filename) !== filename || !filename
+  if (!absoluteHostPath(directory) || path.basename(filename) !== filename
+    || (process.platform === "win32" && !windowsSegment(filename)) || !filename
     || !Number.isFinite(waitMs) || waitMs < 0 || typeof operation !== "function") throw new Error("Invalid client file lock");
   const deadline = waitMs > 0 ? performance.now() + waitMs : null;
   const busy = cause => Object.assign(new Error(busyMessage, { cause }), { code: busyCode });
-  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  await createPrivateDirectory(directory);
   const root = await fs.lstat(directory);
   if (!root.isDirectory() || root.isSymbolicLink()) throw new Error("Client lock root must be a plain directory");
   const lockPath = path.join(await fs.realpath(directory), filename);
@@ -34,8 +36,12 @@ async function withClientFileLock(options, operation) {
     const handle = await fs.open(lockPath, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
     let database, readOnly = shared;
     try {
-      const identity = await handle.stat();
-      if (!identity.isFile() || identity.nlink !== 1) throw new Error("Client lock must be a private regular file");
+      const identity = await handle.stat({ bigint: true });
+      if (process.platform === "win32") {
+        await verifyOpenedFile(lockPath, handle);
+        privateEntry(lockPath, identity.mode);
+      }
+      if (!identity.isFile() || identity.nlink !== 1n) throw new Error("Client lock must be a private regular file");
       const { DatabaseSync } = require("node:sqlite");
       database = new DatabaseSync(lockPath);
       const acquire = async (read) => {
@@ -52,8 +58,8 @@ async function withClientFileLock(options, operation) {
           }
         }
         if (database.prepare("PRAGMA journal_mode").get().journal_mode !== "delete") throw new Error("Client lock requires rollback-journal locking");
-        const current = await fs.lstat(lockPath);
-        if (!current.isFile() || current.nlink !== 1 || current.dev !== identity.dev || current.ino !== identity.ino) throw new Error("Client lock changed while acquiring ownership");
+        const current = await fs.lstat(lockPath, { bigint: true });
+        if (!current.isFile() || current.nlink !== 1n || current.dev !== identity.dev || current.ino !== identity.ino) throw new Error("Client lock changed while acquiring ownership");
       };
       await acquire(readOnly);
       return await operation(async () => {

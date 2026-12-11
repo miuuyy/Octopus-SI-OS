@@ -16,7 +16,7 @@ function sourceBytes(params) {
   const definition = validateSource(params.source_ref, bytes, params.source_payload_digest);
   return { bytes, definition };
 }
-function createRoomHistory({ electron, hostRoot, engineProof, engineMode, room, generation, ensureLive, pendingLimit, permissions, onError }) {
+function createRoomHistory({ electron, hostRoot, storage, engineProof, engineMode, room, generation, ensureLive, pendingLimit, permissions, onError }) {
   requireValue(engineMode === 'standard' || engineMode === 'owned', 'History control requires an explicit engineMode');
   requireValue(engineMode !== 'standard' || typeof onError === 'function', 'Standard history requires a collection error reporter');
   const openSource = engineMode === 'standard' ? require('./standard-navigation-history.cjs').openStandardNavigationHistorySource : openNavigationHistorySource;
@@ -32,7 +32,7 @@ function createRoomHistory({ electron, hostRoot, engineProof, engineMode, room, 
       return existing;
     }
     requireValue(readers.size < pendingLimit, 'History source reader retention bound is exhausted');
-    const reader = await openSource({ electron, hostRoot, engineProof, sourceRef: params.source_ref,
+    const reader = await openSource({ electron, hostRoot, hostStorage: storage, engineProof, sourceRef: params.source_ref,
       payloadBytes: bytes, payloadDigest: params.source_payload_digest, purpose, revalidate: current, revalidateNow: current,
       validatePage: guest => requireValue(room.session && guest.session === room.session && !guest.isDestroyed(), 'History page is outside its selected room Session'), onError });
     try {

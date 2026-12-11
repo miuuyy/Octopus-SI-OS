@@ -118,16 +118,32 @@ fn admitted_path(path: &Path, roots: &BTreeMap<String, PathBuf>) -> Result<PathB
     if !path.is_absolute() || roots.is_empty() {
         return Err("file read requires an absolute path and explicit room roots".into());
     }
+    #[cfg(windows)]
+    let declared = octopus_worker_env::AbsPath::new(path).map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    let path = declared.as_path();
     let canonical = path
         .canonicalize()
         .map_err(|error| format!("cannot resolve '{}': {error}", path.display()))?;
-    if roots.values().any(|root| !root.is_absolute()) {
+    #[cfg(windows)]
+    let canonical = octopus_worker_env::AbsPath::new(&canonical)
+        .map_err(|error| error.to_string())?.as_path().to_owned();
+    if roots.values().any(|root| !root.is_absolute() && !(cfg!(windows) && root.as_os_str() == "/")) {
         return Err("file read room root is not absolute".into());
     }
     let mut unresolved = Vec::new();
     for (slot, root) in roots {
+        #[cfg(windows)]
+        if root.as_os_str() == "/" {
+            return Ok(canonical);
+        }
         match root.canonicalize() {
-            Ok(resolved) if canonical.starts_with(&resolved) => return Ok(canonical),
+            Ok(resolved) if {
+                #[cfg(windows)]
+                let resolved = octopus_worker_env::AbsPath::new(&resolved)
+                    .map_err(|error| error.to_string())?.as_path().to_owned();
+                canonical.starts_with(&resolved)
+            } => return Ok(canonical),
             Ok(_) => {}
             Err(error) => unresolved.push(format!("{slot}: {error}")),
         }
@@ -158,7 +174,7 @@ fn execute(
             let args: ReadArgs =
                 serde_json::from_value(arguments.clone()).map_err(|error| error.to_string())?;
             let path = admitted_path(&args.path, roots)?;
-            let mut file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
+            let mut file = crate::file_write::open_regular(&path).map_err(|error| error.to_string())?;
             let before = file.metadata().map_err(|error| error.to_string())?;
             if !before.is_file() {
                 return Err(

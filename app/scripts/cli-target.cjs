@@ -1,6 +1,7 @@
 const TARGETS = Object.freeze({
   "aarch64-apple-darwin": Object.freeze({ platform: "darwin", architecture: "arm64" }),
   "x86_64-apple-darwin": Object.freeze({ platform: "darwin", architecture: "x64" }),
+  "x86_64-pc-windows-msvc": Object.freeze({ platform: "win32", architecture: "x64" }),
   "aarch64-unknown-linux-gnu": Object.freeze({ platform: "linux", architecture: "arm64" }),
   "x86_64-unknown-linux-gnu": Object.freeze({ platform: "linux", architecture: "x64" }),
 });
@@ -9,6 +10,7 @@ const SUPPORTED_TARGETS = Object.freeze(Object.keys(TARGETS).sort());
 const COMPONENTS = Object.freeze({
   darwin: Object.freeze({ client_filesystem: true, desktop_native: true, managed_codex: true, code_signing: true }),
   linux: Object.freeze({ client_filesystem: false, desktop_native: false, managed_codex: true, code_signing: false }),
+  win32: Object.freeze({ client_filesystem: true, desktop_native: false, managed_codex: true, code_signing: false }),
 });
 
 function hostTarget(platform = process.platform, architecture = process.arch) {

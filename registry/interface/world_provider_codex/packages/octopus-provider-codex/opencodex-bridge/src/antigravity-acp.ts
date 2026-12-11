@@ -41,7 +41,7 @@ const STARTUP_TIMEOUT_MS = 180_000;
 const DOWNLOAD_TIMEOUT_MS = 900_000;
 
 type ErrorEvent = Extract<AdapterEvent, { type: "error" }>;
-type Asset = { args: string[]; url: string; sha256: string; archive_bytes: number; executable_bytes: number; harness_bytes: number };
+type Asset = { executable?: string; harness?: string; args: string[]; url: string; sha256: string; archive_bytes: number; executable_bytes: number; harness_bytes: number };
 type JsonRecord = Record<string, unknown>;
 
 export class AntigravityAccountError extends Error {
@@ -83,12 +83,12 @@ function assetPlatformForDigest(sha256: string): string | undefined {
   return undefined;
 }
 
-function layout(directory: string) {
+function layout(directory: string, asset: Asset = antigravityReleaseAsset()) {
   const install = join(directory, "acp", release.version);
   return {
     install,
-    executable: join(install, release.executable),
-    harness: join(install, release.harness),
+    executable: join(install, asset.executable ?? release.executable),
+    harness: join(install, asset.harness ?? release.harness),
     receipt: join(install, "receipt.json"),
     home: join(directory, "home"),
   };
@@ -121,7 +121,7 @@ export async function inspectAntigravityInstallation(
   hostKey = antigravityPlatformKey(),
 ): Promise<InstallationInspection> {
   const source = antigravityReleaseAsset(hostKey);
-  const paths = layout(directory);
+  const paths = layout(directory, source);
   let text: string;
   try {
     text = await readFile(paths.receipt, "utf8");
@@ -169,9 +169,9 @@ export async function inspectAntigravityInstallation(
       message: `Installed Antigravity ACP server ${release.version} does not match the pinned ${hostKey} digest. ${RECONNECT_HINT}`,
     };
   }
-  for (const [name, file] of [[release.executable, paths.executable], [release.harness, paths.harness]] as const) {
+  for (const [name, file] of [[source.executable ?? release.executable, paths.executable], [source.harness ?? release.harness, paths.harness]] as const) {
     const stat = await lstat(file).catch(() => undefined);
-    if (!stat?.isFile() || stat.isSymbolicLink() || (stat.mode & 0o100) === 0) {
+    if (!stat?.isFile() || stat.isSymbolicLink() || (hostKey.startsWith("win32-") ? stat.size !== (file === paths.executable ? source.executable_bytes : source.harness_bytes) : (stat.mode & 0o100) === 0)) {
       return {
         ok: false, key: hostKey, code: "antigravity_invalid_installation", status: 401,
         message: `Installed Antigravity ACP executable '${name}' is missing or not executable. ${RECONNECT_HINT}`,
@@ -377,7 +377,7 @@ export async function installAntigravityAcp(
     if (present.ok) return present.paths;
   }
   const progress = options.onProgress ?? (() => undefined);
-  const paths = layout(directory);
+  const paths = layout(directory, source);
   await ownedDirectory(directory, true);
   await ownedDirectory(join(directory, "acp"), true);
   const staging = await mkdtemp(join(directory, "acp", ".install-"));
@@ -391,8 +391,8 @@ export async function installAntigravityAcp(
     });
     progress("Verifying the Antigravity ACP server");
     await extractZipEntriesToFiles(archivePath, {
-      [release.executable]: { destination: join(staging, release.executable), expectedBytes: source.executable_bytes, mode: 0o700 },
-      [release.harness]: { destination: join(staging, release.harness), expectedBytes: source.harness_bytes, mode: 0o700 },
+      [source.executable ?? release.executable]: { destination: join(staging, source.executable ?? release.executable), expectedBytes: source.executable_bytes, mode: 0o700 },
+      [source.harness ?? release.harness]: { destination: join(staging, source.harness ?? release.harness), expectedBytes: source.harness_bytes, mode: 0o700 },
     });
     await rm(archivePath, { force: true });
     const receiptPath = join(staging, "receipt.json");
@@ -417,6 +417,17 @@ export async function installAntigravityAcp(
   return paths;
 }
 
+function hostEnvironment(turn: string): Record<string, string> {
+  if (process.platform !== "win32") return { BROWSER: browserNoop(), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+  const system = process.env.SYSTEMROOT;
+  if (!system || !isAbsolute(system)) throw new AntigravityAccountError("invalid_config", "Windows SystemRoot is unavailable.");
+  return {
+    SystemRoot: system, PATH: join(system, "System32"), USERPROFILE: join(turn, "home"),
+    APPDATA: join(turn, "home", "AppData", "Roaming"), LOCALAPPDATA: join(turn, "home", "AppData", "Local"),
+    TEMP: join(turn, "tmp"), TMP: join(turn, "tmp"),
+  };
+}
+
 function browserNoop(): string {
   return existsSync("/usr/bin/true") ? "/usr/bin/true" : "/bin/true";
 }
@@ -428,8 +439,7 @@ function environment(paths: ReturnType<typeof layout>, turn: string): Record<str
     TMPDIR: join(turn, "tmp"),
     ANTIGRAVITY_HARNESS_PATH: paths.harness,
     AGY_ACP_FORCE_FILE_STORAGE: "1",
-    BROWSER: browserNoop(),
-    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    ...hostEnvironment(turn),
     LANG: process.env.LANG ?? "en_US.UTF-8",
     ...Object.fromEntries(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : [])),
   };
@@ -484,7 +494,7 @@ class AcpProcess {
 
   constructor(paths: ReturnType<typeof layout>, turn: string, spawn: typeof nodeSpawn, private readonly maxFrameBytes = 8 * 1024 * 1024) {
     this.child = spawn(paths.executable, antigravityReleaseAsset().args, {
-      cwd: join(turn, "workspace"), env: environment(paths, turn), stdio: ["pipe", "pipe", "pipe"], detached: true,
+      cwd: join(turn, "workspace"), env: environment(paths, turn), stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true,
     });
     this.closed = new Promise(resolve => {
       this.child.once("close", code => resolve(code));
@@ -577,6 +587,7 @@ class AcpProcess {
   kill(): void {
     if (this.killed || this.child.exitCode !== null || this.child.signalCode !== null || this.child.pid === undefined) return;
     this.killed = true;
+    if (process.platform === "win32") { this.child.kill(); return; }
     try { process.kill(-this.child.pid, "SIGTERM"); } catch {}
     setTimeout(() => {
       if (this.child.exitCode === null && this.child.signalCode === null && this.child.pid !== undefined) {

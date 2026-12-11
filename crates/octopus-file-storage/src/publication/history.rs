@@ -79,12 +79,14 @@ fn private_directory(parent: &File, name: &std::ffi::OsStr) -> io::Result<Option
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    if state.kind != DirectoryEntryKind::Directory || state.mode & 0o077 != 0 {
+    if state.kind != DirectoryEntryKind::Directory || cfg!(unix) && state.mode & 0o077 != 0 {
         return Err(invalid("publication history requires a real private coordination directory"));
     }
     let directory = native::child(parent, name, true)?;
+    #[cfg(windows)]
+    crate::windows::verify_private_directory_handle(&directory)?;
     let reopened = native::state(parent, name)?;
-    if FileIdentity::of(&directory.metadata()?)? != state.identity
+    if FileIdentity::from_file(&directory)? != state.identity
         || reopened.identity != state.identity
         || reopened.kind != state.kind
         || reopened.mode != state.mode
@@ -101,7 +103,10 @@ fn roots(path: &Path) -> io::Result<Vec<HistoryRoot>> {
 fn roots_with_ancestry(path: &Path, ancestors: &mut Vec<PathBuf>) -> io::Result<(Vec<HistoryRoot>, bool)> {
     namespace::validate_absolute(path)?;
     let parent = path.parent().ok_or_else(|| invalid("history path has no parent"))?;
-    let mut current_path = PathBuf::from("/");
+    let mut current_path = parent.ancestors().last().ok_or_else(|| invalid("path lacks root"))?.to_path_buf();
+    #[cfg(windows)]
+    let mut current = crate::windows::ancestor(&current_path)?;
+    #[cfg(unix)]
     let mut current = native::directory(&current_path)?;
     let mut roots = Vec::new();
     let mut parts = parent.components().filter_map(|part| match part {
@@ -113,7 +118,11 @@ fn roots_with_ancestry(path: &Path, ancestors: &mut Vec<PathBuf>) -> io::Result<
             roots.push(HistoryRoot { path: current_path.join(COORDINATION_DIRECTORY), directory });
         }
         let Some(name) = parts.next() else { break true; };
-        let directory = match native::child(&current, name, true) {
+        #[cfg(windows)]
+        let next = crate::windows::child_ancestor(&current, name);
+        #[cfg(unix)]
+        let next = native::child(&current, name, true);
+        let directory = match next {
             Ok(directory) => directory,
             Err(error) if error.kind() == io::ErrorKind::NotFound => break true,
             Err(error) if error.kind() == io::ErrorKind::NotADirectory => break false,
@@ -122,7 +131,7 @@ fn roots_with_ancestry(path: &Path, ancestors: &mut Vec<PathBuf>) -> io::Result<
             Err(error) => return Err(error),
         };
         let state = native::state(&current, name)?;
-        if state.kind != DirectoryEntryKind::Directory || FileIdentity::of(&directory.metadata()?)? != state.identity {
+        if state.kind != DirectoryEntryKind::Directory || FileIdentity::from_file(&directory)? != state.identity {
             return Err(invalid("original history ancestor changed identity"));
         }
         current = directory;
@@ -262,9 +271,7 @@ pub(super) fn find_reclaim(path: &Path, publication: &DirectoryMoveReceipt) -> i
 fn ensure_history_directory(root: &Path) -> io::Result<PathBuf> {
     validate_coordination_root(root)?;
     let directory = root.join("history");
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)] { use std::os::unix::fs::DirBuilderExt; builder.mode(0o700); }
-    match builder.create(&directory) {
+    match super::private_directory(&directory) {
         Ok(()) => sync_directory(root)?,
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
         Err(error) => return Err(error),
@@ -314,10 +321,12 @@ pub(super) fn export_tree(source: &Path, identity: &FileIdentity, destination_ro
         let state = native::state(&directory, &name)?;
         let path = source.join(&name);
         if name == COORDINATION_DIRECTORY {
-            if state.kind != DirectoryEntryKind::Directory || state.mode & 0o077 != 0 {
+            if state.kind != DirectoryEntryKind::Directory || cfg!(unix) && state.mode & 0o077 != 0 {
                 return Err(invalid("history export rejects aliased or nonprivate publication metadata"));
             }
             let _metadata = native::pinned_directory(&path, &state.identity)?;
+            #[cfg(windows)]
+            crate::windows::verify_private_directory_handle(&_metadata)?;
             export_metadata(&path, destination_root)?;
             exported = true;
         } else if state.kind == DirectoryEntryKind::Directory {

@@ -4,26 +4,28 @@ import type { OctopusClientAccessProfile } from "./electron";
 
 export type KeyboardShortcutMap = Readonly<Partial<Record<ClientCommandId, readonly string[]>>>;
 
+const windowsShortcuts = typeof window !== "undefined" && window.octopusTransport?.platform === "win32";
+
 const STORAGE_KEY = "octopus.keyboard-shortcuts.v1";
 
 export const defaultKeyboardShortcuts: KeyboardShortcutMap = Object.freeze({
   new_chat: Object.freeze(["Mod+KeyN"]),
-  open_voice: Object.freeze(["Mod+Shift+KeyV"]),
+  open_voice: Object.freeze([windowsShortcuts ? "Mod+Shift+KeyO" : "Mod+Shift+KeyV"]),
   open_settings: Object.freeze(["Mod+Comma"]),
   open_command_menu: Object.freeze(["Mod+KeyK", "Mod+Shift+KeyP"]),
   focus_search: Object.freeze(["Mod+KeyF"]),
-  navigate_back: Object.freeze(["Mod+BracketLeft"]),
-  navigate_forward: Object.freeze(["Mod+BracketRight"]),
-  previous_surface: Object.freeze(["Mod+Alt+ArrowLeft"]),
-  next_surface: Object.freeze(["Mod+Alt+ArrowRight"]),
+  navigate_back: Object.freeze([windowsShortcuts ? "Alt+ArrowLeft" : "Mod+BracketLeft"]),
+  navigate_forward: Object.freeze([windowsShortcuts ? "Alt+ArrowRight" : "Mod+BracketRight"]),
+  previous_surface: Object.freeze([windowsShortcuts ? "Mod+PageUp" : "Mod+Alt+ArrowLeft"]),
+  next_surface: Object.freeze([windowsShortcuts ? "Mod+PageDown" : "Mod+Alt+ArrowRight"]),
   toggle_sidebar: Object.freeze(["Mod+Shift+KeyB"]),
-  toggle_split: Object.freeze(["Mod+Alt+KeyB"]),
+  toggle_split: Object.freeze([windowsShortcuts ? "Mod+Backslash" : "Mod+Alt+KeyB"]),
   toggle_task_summary: Object.freeze(["Mod+Shift+KeyI"]),
   open_terminal: Object.freeze(["Control+Backquote"]),
   new_workspace_tab: Object.freeze(["Mod+KeyT"]),
   focus_browser_address: Object.freeze(["Mod+KeyL"]),
   open_changes: Object.freeze(["Control+Shift+KeyG"]),
-  open_side_task: Object.freeze(["Mod+Alt+KeyS"]),
+  open_side_task: Object.freeze([windowsShortcuts ? "Mod+Shift+KeyY" : "Mod+Alt+KeyS"]),
   start_dictation: Object.freeze(["Control+Shift+KeyD"]),
   previous_operator_message: Object.freeze(["Control+Shift+ArrowUp"]),
   next_operator_message: Object.freeze(["Control+Shift+ArrowDown"]),
@@ -67,7 +69,7 @@ export function useReplaceKeyboardShortcuts(profile: OctopusClientAccessProfile)
 }
 
 export function keyboardCommandForEvent(event: KeyboardEvent, shortcuts: KeyboardShortcutMap): ClientCommandId | null {
-  if (event.defaultPrevented || event.isComposing || event.repeat) return null;
+  if (event.defaultPrevented || event.isComposing || event.repeat || event.getModifierState?.("AltGraph")) return null;
   for (const command of clientCommands) {
     if ((shortcuts[command.id] ?? []).some((shortcut) => keyboardEventMatchesShortcut(event, shortcut))) return command.id;
   }
@@ -75,7 +77,7 @@ export function keyboardCommandForEvent(event: KeyboardEvent, shortcuts: Keyboar
 }
 
 export function keyboardShortcutFromEvent(event: KeyboardEvent | ReactKeyboardEvent): string | null {
-  if (["Meta", "Control", "Alt", "Shift"].includes(event.key)) return null;
+  if (["Meta", "Control", "Alt", "AltGraph", "Shift"].includes(event.key) || event.getModifierState?.("AltGraph")) return null;
   const code = event.code || keyCodeFallback(event.key);
   if (!code) return null;
   const modifiers: string[] = [];
@@ -94,9 +96,9 @@ export function formatKeyboardShortcut(shortcut: string): string {
   const modifiers = parts.map((part) => {
     if (part === "Mod") return isMac() ? "⌘" : "Ctrl";
     if (part === "Control") return isMac() ? "⌃" : "Ctrl";
-    if (part === "Meta") return isMac() ? "⌘" : "Meta";
+    if (part === "Meta") return isMac() ? "⌘" : windowsShortcuts ? "Win" : "Meta";
     if (part === "Alt") return isMac() ? "⌥" : "Alt";
-    if (part === "Shift") return "⇧";
+    if (part === "Shift") return isMac() ? "⇧" : "Shift";
     return part;
   });
   const key = codeLabel(code);
@@ -118,12 +120,61 @@ export function keyboardShortcutOwner(shortcut: string, shortcuts: KeyboardShort
 
 export function keyboardShortcutReservedReason(shortcut: string): string {
   const normalized = normalizeKeyboardShortcut(shortcut);
+  if (windowsShortcuts) {
+    if (normalized.split("+").includes("Meta") || ["Alt+F4", "Alt+Tab", "Alt+Space", "Mod+Alt+Delete"].includes(normalized)) {
+      return "Reserved by Windows.";
+    }
+    if (["Mod+KeyW", "Mod+Tab", "Mod+Shift+Tab", "Mod+Shift+KeyN", "Mod+Equal", "Mod+Minus", "Mod+Digit0"].includes(normalized)) {
+      return "Reserved for window and tab controls.";
+    }
+    if (["Mod+KeyC", "Mod+KeyX", "Mod+KeyV", "Mod+Shift+KeyV", "Mod+KeyZ", "Mod+KeyY", "Mod+KeyA"].includes(normalized)) {
+      return "Reserved for text editing.";
+    }
+  }
   if (/^Mod\+Digit[1-9]$/.test(normalized)) return "Reserved for direct surface navigation.";
   if (["Mod+KeyB", "Mod+KeyI"].includes(normalized)) {
     return "Reserved for text editing while a composer is focused.";
   }
   if (/(?:^|\+)(?:Enter|Escape)$/.test(normalized)) return "Reserved for composer and dialog behavior.";
   return "";
+}
+
+const lastPaneFocus = new WeakMap<HTMLElement, HTMLElement>();
+
+export function cycleWindowsPaneFocus(backwards: boolean): boolean {
+  const root = document.querySelector<HTMLElement>(".app-shell");
+  if (!root) return false;
+  const page = root.classList.contains("is-overlay-open")
+    ? ".app-shell-page-overlay .shell-overlay-rail, .app-shell-page-overlay .shell-overlay-main"
+    : ".app-shell-sidebar-slot, .workspace-pane";
+  const visible = (element: HTMLElement) => !element.closest("[inert], [hidden], [aria-hidden='true']")
+    && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+  const regions = Array.from(root.querySelectorAll<HTMLElement>(".app-titlebar, " + page)).filter(visible);
+  const active = document.activeElement;
+  const index = regions.findIndex((region) => region.contains(active));
+  if (index >= 0 && active instanceof HTMLElement) lastPaneFocus.set(regions[index], active);
+  const start = index < 0 && backwards ? 0 : index;
+  for (let offset = 1; offset <= regions.length; offset++) {
+    const region = regions[(start + (backwards ? -offset : offset) + regions.length) % regions.length];
+    const remembered = lastPaneFocus.get(region);
+    if (remembered && region.contains(remembered) && visible(remembered) && !remembered.matches(":disabled")) {
+      remembered.focus({ preventScroll: true });
+      if (document.activeElement === remembered) return true;
+    }
+    const targets = region.querySelectorAll<HTMLElement>(
+      'button, a[href], input, textarea, select, [tabindex], [contenteditable="true"]',
+    );
+    for (const target of targets) {
+      if (target.tabIndex < 0 || target.matches(':disabled, [aria-disabled="true"]') || !visible(target)) continue;
+      target.focus();
+      if (document.activeElement === target) return true;
+    }
+    if (region.hasAttribute("tabindex")) {
+      region.focus({ preventScroll: true });
+      if (document.activeElement === region) return true;
+    }
+  }
+  return false;
 }
 
 export function keyboardEventHasEditableOwner(event: KeyboardEvent): boolean {
@@ -164,6 +215,7 @@ export function keyboardCommandConflictsWithEditing(command: ClientCommandId, sh
     "Mod+KeyI",
     "Mod+BracketLeft",
     "Mod+BracketRight",
+    ...(windowsShortcuts ? ["Mod+Shift+ArrowUp", "Mod+Shift+ArrowDown"] : []),
   ].includes(normalizeKeyboardShortcut(shortcut)));
 }
 
@@ -248,21 +300,23 @@ function normalizeShortcutMap(shortcuts: KeyboardShortcutMap): KeyboardShortcutM
 }
 
 function normalizeKeyboardShortcut(value: string): string {
-  const source = value.split("+").map((part) => part.trim()).filter(Boolean);
+  const source = value.split("+").map((part) => part.trim()).filter(Boolean)
+    .map((part) => windowsShortcuts && part === "Control" ? "Mod" : part);
   if (source.length === 0) return "";
   const code = source.at(-1) ?? "";
-  if (!/^(Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Comma|Period|Slash|Semicolon|Quote|BracketLeft|BracketRight|Backslash|Minus|Equal|Backquote|Enter|Escape|Space|Arrow(?:Up|Down|Left|Right)|Tab|Backspace|Delete)$/.test(code)) return "";
+  if (!/^(Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Comma|Period|Slash|Semicolon|Quote|BracketLeft|BracketRight|Backslash|Minus|Equal|Backquote|Enter|Escape|Space|Arrow(?:Up|Down|Left|Right)|PageUp|PageDown|Tab|Backspace|Delete)$/.test(code)) return "";
   const order = ["Mod", "Control", "Meta", "Alt", "Shift"];
   const modifiers = order.filter((modifier) => source.slice(0, -1).includes(modifier));
   if (modifiers.length === 0 && code !== "Escape") return "";
   return [...modifiers, code].join("+");
 }
 
-function isPrimaryModifier(event: Pick<KeyboardEvent, "metaKey" | "ctrlKey"> | Pick<ReactKeyboardEvent, "metaKey" | "ctrlKey">): boolean {
+export function isPrimaryModifier(event: Pick<KeyboardEvent, "metaKey" | "ctrlKey"> | Pick<ReactKeyboardEvent, "metaKey" | "ctrlKey">): boolean {
   return isMac() ? event.metaKey : event.ctrlKey;
 }
 
 function isMac(): boolean {
+  if (typeof window !== "undefined" && typeof window.octopusTransport?.platform === "string") return window.octopusTransport.platform === "darwin";
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 }
 
@@ -281,15 +335,24 @@ function codeLabel(code: string): string {
     BracketLeft: "[",
     BracketRight: "]",
     Comma: ",",
-    Enter: "↵",
+    Enter: isMac() ? "↵" : "Enter",
+    Backslash: "\\",
+    Period: ".",
+    Slash: "/",
+    Minus: "-",
+    Equal: "=",
+    Quote: "'",
+    Semicolon: ";",
+    PageUp: "Page Up",
+    PageDown: "Page Down",
     Escape: "Esc",
     Space: "Space",
     ArrowUp: "↑",
     ArrowDown: "↓",
     ArrowLeft: "←",
     ArrowRight: "→",
-    Backspace: "⌫",
-    Delete: "⌦",
+    Backspace: isMac() ? "⌫" : "Backspace",
+    Delete: isMac() ? "⌦" : "Delete",
   };
   return labels[code] ?? code;
 }

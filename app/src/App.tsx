@@ -273,6 +273,7 @@ function LockScreen({
   const [touchIdBusy, setTouchIdBusy] = useState(false);
 
   useEffect(() => {
+    if (window.octopusTransport?.platform === "win32") return;
     let active = true;
     void readTouchIdStatus().then((status) => {
       if (active) setTouchId(status);
@@ -286,6 +287,10 @@ function LockScreen({
   }, []);
 
   async function handlePasswordAccess(status: OctopusClientAccessStatus) {
+    if (window.octopusTransport?.platform === "win32") {
+      onUnlock(status);
+      return;
+    }
     let current = touchId;
     try {
       current = await readTouchIdStatus();

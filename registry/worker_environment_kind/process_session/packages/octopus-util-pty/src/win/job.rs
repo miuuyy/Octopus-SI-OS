@@ -1,28 +1,27 @@
 use filedescriptor::OwnedHandle;
 use std::io;
 use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::BorrowedHandle;
 use std::os::windows::io::FromRawHandle;
 use std::os::windows::io::RawHandle;
-use std::sync::Mutex;
 use tokio::process::Child;
 use tokio::process::Command;
-use winapi::shared::ntdef::NTSTATUS;
 use winapi::shared::ntdef::NT_SUCCESS;
+use winapi::shared::ntdef::NTSTATUS;
 use winapi::um::jobapi2::AssignProcessToJobObject;
 use winapi::um::jobapi2::CreateJobObjectW;
+use winapi::um::jobapi2::QueryInformationJobObject;
 use winapi::um::jobapi2::SetInformationJobObject;
 use winapi::um::jobapi2::TerminateJobObject;
-use winapi::um::processthreadsapi::OpenProcess;
 use winapi::um::processthreadsapi::TerminateProcess;
-use winapi::um::winbase::CREATE_SUSPENDED;
-use winapi::um::winnt::JobObjectExtendedLimitInformation;
+use winapi::um::winbase::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
 use winapi::um::winnt::HANDLE;
-use winapi::um::winnt::JOBOBJECT_EXTENDED_LIMIT_INFORMATION;
-use winapi::um::winnt::JOB_OBJECT_LIMIT_BREAKAWAY_OK;
 use winapi::um::winnt::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-use winapi::um::winnt::PROCESS_SET_QUOTA;
-use winapi::um::winnt::PROCESS_SUSPEND_RESUME;
-use winapi::um::winnt::PROCESS_TERMINATE;
+use winapi::um::winnt::JOBOBJECT_EXTENDED_LIMIT_INFORMATION;
+use winapi::um::winnt::JobObjectExtendedLimitInformation;
+use winapi::um::winnt::{
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+};
 
 #[link(name = "ntdll")]
 unsafe extern "system" {
@@ -32,7 +31,6 @@ unsafe extern "system" {
 #[derive(Debug)]
 pub struct JobObject {
     handle: OwnedHandle,
-    preserve_descendants: Mutex<bool>,
 }
 
 impl JobObject {
@@ -43,39 +41,25 @@ impl JobObject {
         }
         let handle = unsafe { OwnedHandle::from_raw_handle(handle.cast()) };
 
-        Self::set_limit_flags(
-            &handle,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK,
-        )?;
-
-        Ok(Self {
-            handle,
-            preserve_descendants: Mutex::new(false),
-        })
+        Self::set_limit_flags(&handle, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
+        Ok(Self { handle })
     }
 
-    pub fn create_without_breakaway() -> io::Result<Self> {
-        let job = Self::create()?;
-        Self::set_limit_flags(&job.handle, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
-        Ok(job)
-    }
-
-    pub fn open_process_handle(process_id: u32) -> io::Result<std::os::windows::io::OwnedHandle> {
-        let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, process_id) };
-        if handle.is_null() {
+    pub fn is_empty(&self) -> io::Result<bool> {
+        let mut stats: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        let queried = unsafe {
+            QueryInformationJobObject(
+                self.as_raw_handle().cast(),
+                JobObjectBasicAccountingInformation,
+                std::ptr::addr_of_mut!(stats).cast(),
+                std::mem::size_of_val(&stats) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if queried == 0 {
             return Err(io::Error::last_os_error());
         }
-
-        Ok(unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(handle.cast()) })
-    }
-
-    pub fn terminate_process_handle(handle: &std::os::windows::io::OwnedHandle) -> io::Result<()> {
-        let terminated = unsafe { TerminateProcess(handle.as_raw_handle().cast(), 1) };
-        if terminated == 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(())
-        }
+        Ok(stats.ActiveProcesses == 0)
     }
 
     fn set_limit_flags(handle: &OwnedHandle, flags: u32) -> io::Result<()> {
@@ -106,84 +90,37 @@ impl JobObject {
         }
     }
 
-    pub fn prepare_suspended_spawn(&self, command: &mut Command) {
-        command.creation_flags(CREATE_SUSPENDED).kill_on_drop(true);
-    }
-
-    pub fn assign_and_resume_process(&self, process_id: u32) -> io::Result<bool> {
-        let process = unsafe {
-            OpenProcess(
-                PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_SUSPEND_RESUME,
-                0,
-                process_id,
-            )
-        };
-        if process.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let process = unsafe { OwnedHandle::from_raw_handle(process.cast()) };
-        let assignment = self.assign_process(process.as_raw_handle());
-
-        let status = unsafe { NtResumeProcess(process.as_raw_handle().cast()) };
-        if !NT_SUCCESS(status) {
-            unsafe { TerminateProcess(process.as_raw_handle().cast(), 1) };
-            return Err(io::Error::other(format!(
-                "failed to resume suspended process: NTSTATUS {status:#x}"
-            )));
-        }
-
-        match assignment {
-            Ok(()) => Ok(true),
-            Err(error) => {
-                log::warn!(
-                    "Windows process job assignment unavailable for pid {process_id}: {error}"
-                );
-                Ok(false)
+    pub fn attach(process: BorrowedHandle<'_>) -> io::Result<Self> {
+        let handle = process.as_raw_handle();
+        let outcome = Self::create().and_then(|job| {
+            job.assign_process(handle)?;
+            let status = unsafe { NtResumeProcess(handle.cast()) };
+            if !NT_SUCCESS(status) {
+                return Err(io::Error::other(format!(
+                    "failed to resume contained process: NTSTATUS {status:#x}"
+                )));
             }
+            Ok(job)
+        });
+        if outcome.is_err() {
+            unsafe { TerminateProcess(handle.cast(), 1) };
         }
+        outcome
     }
 
-    pub fn spawn_contained(&self, command: &mut Command) -> io::Result<Child> {
-        self.prepare_suspended_spawn(command);
+    pub fn spawn_contained(command: &mut Command) -> io::Result<(Child, Self)> {
+        command
+            .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
+            .kill_on_drop(true);
         let child = command.spawn()?;
-        let process_handle = child
+        let process = child
             .raw_handle()
             .ok_or_else(|| io::Error::other("missing child process handle"))?;
-        self.assign_process(process_handle)?;
-
-        let status = unsafe { NtResumeProcess(process_handle.cast()) };
-        if !NT_SUCCESS(status) {
-            return Err(io::Error::other(format!(
-                "failed to resume contained process: NTSTATUS {status:#x}"
-            )));
-        }
-
-        Ok(child)
-    }
-
-    pub fn preserve_descendants(&self) -> io::Result<()> {
-        let mut preserve_descendants = self
-            .preserve_descendants
-            .lock()
-            .map_err(|_| io::Error::other("job state lock poisoned"))?;
-        if *preserve_descendants {
-            return Ok(());
-        }
-
-        Self::set_limit_flags(&self.handle, JOB_OBJECT_LIMIT_BREAKAWAY_OK)?;
-        *preserve_descendants = true;
-        Ok(())
+        let job = Self::attach(unsafe { BorrowedHandle::borrow_raw(process) })?;
+        Ok((child, job))
     }
 
     pub fn terminate(&self) -> io::Result<()> {
-        let preserve_descendants = self
-            .preserve_descendants
-            .lock()
-            .map_err(|_| io::Error::other("job state lock poisoned"))?;
-        if *preserve_descendants {
-            return Ok(());
-        }
-
         let terminated = unsafe { TerminateJobObject(self.handle.as_raw_handle().cast(), 1) };
         if terminated == 0 {
             Err(io::Error::last_os_error())

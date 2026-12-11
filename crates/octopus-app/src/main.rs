@@ -95,19 +95,13 @@ fn octopus_home_dir() -> PathBuf {
     if let Some(home) = std::env::var_os("OCTOPUS_HOME") {
         return PathBuf::from(home);
     }
-    std::env::var_os("HOME")
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(|h| PathBuf::from(h).join(".octopus"))
         .unwrap_or_else(|| PathBuf::from(".octopus"))
 }
 
 fn spine_durable_root() -> PathBuf {
-    if let Some(home) = std::env::var_os("OCTOPUS_HOME") {
-        return PathBuf::from(home).join("ledger");
-    }
-    std::env::var_os("HOME")
-        .map(|h| PathBuf::from(h).join(".octopus"))
-        .unwrap_or_else(|| PathBuf::from(".octopus"))
-        .join("ledger")
+    octopus_home_dir().join("ledger")
 }
 
 async fn forward_interface_activation_arrivals(
@@ -157,7 +151,6 @@ fn block_on<F: std::future::Future>(future: F) -> Result<F::Output, Box<dyn std:
 
 fn run_up() -> Result<(), Box<dyn std::error::Error>> {
     raise_open_file_limit()?;
-    #[cfg(unix)]
     let restart_executable = restart_executable_path()?;
     let restart = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -167,14 +160,12 @@ fn run_up() -> Result<(), Box<dyn std::error::Error>> {
     drop(runtime);
     outcome?;
     if restart.load(std::sync::atomic::Ordering::SeqCst) {
-        #[cfg(unix)]
         return start_again(&restart_executable);
-        #[cfg(not(unix))]
-        return start_again();
     }
     Ok(())
 }
 
+#[cfg(unix)]
 const OPEN_FILE_LIMIT: u64 = 10240;
 
 #[cfg(unix)]
@@ -206,7 +197,6 @@ fn raise_open_file_limit() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(unix)]
 fn resolve_restart_executable(
     configured_bin: Option<std::ffi::OsString>,
     current_exe: impl FnOnce() -> std::io::Result<PathBuf>,
@@ -227,7 +217,6 @@ fn resolve_restart_executable(
     Ok(current_exe()?)
 }
 
-#[cfg(unix)]
 fn restart_executable_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
     resolve_restart_executable(std::env::var_os("OCTOPUS_RUNTIME_BIN"), std::env::current_exe)
 }
@@ -247,9 +236,22 @@ fn start_again(executable: &Path) -> Result<(), Box<dyn std::error::Error>> {
     .into())
 }
 
-#[cfg(not(unix))]
-fn start_again() -> Result<(), Box<dyn std::error::Error>> {
-    Err("restarting the runtime in place requires Unix process replacement".into())
+#[cfg(windows)]
+fn start_again(executable: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let log = octopus_home_dir().join("state").join("runtime.log");
+    let output = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
+    let child = Command::new(executable)
+        .arg("up")
+        .creation_flags(0x08000000)
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(output)
+        .spawn()
+        .map_err(|error| format!("cannot restart '{}' after clean shutdown: {error}", executable.display()))?;
+    eprintln!("octopus: restarting from '{}' as pid {}", executable.display(), child.id());
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -307,9 +309,27 @@ fn survive_terminal_hangup(_log: &Path) -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+    use tokio::signal::windows;
+    let registered = || -> std::io::Result<_> {
+        Ok((windows::ctrl_c()?, windows::ctrl_break()?, windows::ctrl_close()?,
+            windows::ctrl_logoff()?, windows::ctrl_shutdown()?))
+    };
+    let (mut interrupt, mut stop, mut close, mut logoff, mut shutdown) = match registered() {
+        Ok(signals) => signals,
+        Err(error) => {
+            eprintln!("octopus: Windows console events unavailable: {error}. Use octopus down to stop.");
+            return std::future::pending().await;
+        }
+    };
+    tokio::select! {
+        _ = interrupt.recv() => {}
+        _ = stop.recv() => {}
+        _ = close.recv() => {}
+        _ = logoff.recv() => {}
+        _ = shutdown.recv() => {}
+    }
 }
 
 fn usage() -> Result<(), Box<dyn std::error::Error>> {
@@ -531,6 +551,8 @@ fn bootstrap() -> Result<(), Box<dyn std::error::Error>> {
     boot.banner("octopus");
     boot.stage("home", octopus_home.display());
     let mut runtime_instance = runtime_instance::RuntimeInstance::acquire(&octopus_home)?;
+    #[cfg(windows)]
+    octopus_file_storage::windows::prepare_publication_lock(&octopus_home)?;
     runtime_instance.set_phase("installing_registry")?;
     let runtime_installation_root = runtime_installation_root()?;
     let source_registry_root = installed_source_registry_root(&runtime_installation_root)?;
@@ -572,6 +594,8 @@ async fn up(restart: Arc<std::sync::atomic::AtomicBool>) -> Result<(), Box<dyn s
         cancel_for_signal.cancel();
     });
     let mut runtime_instance = runtime_instance::RuntimeInstance::acquire(&octopus_home)?;
+    #[cfg(windows)]
+    octopus_file_storage::windows::prepare_publication_lock(&octopus_home)?;
     survive_terminal_hangup(&octopus_home.join("state").join("runtime-instance").join("output.log"))?;
     let runtime_control = runtime_control::RuntimeControl::bind(&octopus_home)?;
     let interface_failure_status = runtime_control.interface_failures();

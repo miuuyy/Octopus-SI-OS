@@ -42,7 +42,9 @@ pub fn interface_control_socket_path(
 
 struct ClientBundleLaunch {
     path: PathBuf,
+    #[cfg(unix)]
     launcher: &'static str,
+    #[cfg(unix)]
     flags: &'static [&'static str],
 }
 
@@ -59,6 +61,21 @@ impl ClientBundleLaunch {
             return Err("open_client_bundle must be a normalized relative path".to_string());
         }
         let path = repo_root.join(relative);
+        Self::for_platform(path)
+    }
+
+    #[cfg(windows)]
+    fn for_platform(path: PathBuf) -> Result<Self, String> {
+        octopus_file_storage::windows::open_regular(&path)
+            .map_err(|e| format!("client bundle '{}' cannot be inspected: {e}", path.display()))?;
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")) {
+            return Err("open_client_bundle must name the application's .exe file".into());
+        }
+        Ok(Self { path })
+    }
+
+    #[cfg(unix)]
+    fn for_platform(path: PathBuf) -> Result<Self, String> {
         let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
             format!(
                 "client bundle '{}' cannot be inspected: {error}",
@@ -90,6 +107,18 @@ impl ClientBundleLaunch {
         })
     }
 
+    #[cfg(windows)]
+    async fn launch(&self) -> Result<(), String> {
+        std::process::Command::new(&self.path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("client bundle '{}' could not be launched: {e}", self.path.display()))
+    }
+
+    #[cfg(unix)]
     async fn launch(&self) -> Result<(), String> {
         let status = tokio::process::Command::new(self.launcher)
             .args(self.flags)
@@ -127,6 +156,12 @@ async fn stop_failed_transport(
     drain.abort();
     let _ = accept.await;
     let _ = drain.await;
+    #[cfg(windows)]
+    {
+        let _ = socket_path;
+        Ok(())
+    }
+    #[cfg(unix)]
     match tokio::fs::remove_file(socket_path).await {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -235,7 +270,7 @@ pub fn activation_start(start: ActivationStart) -> ActivationStartFuture {
             })?;
         let client_bundle =
             prepare_client_bundle_launch(&start, config.open_client_bundle.as_deref())?;
-        let sleep = if client_bundle.is_some() {
+        let sleep = if cfg!(windows) || client_bundle.is_some() {
             ActivationSleep::default()
         } else {
             start.sleep.clone()
@@ -411,14 +446,16 @@ async fn hand_in_captured_artifact(
     }
 }
 
-#[cfg(unix)]
 mod socket {
     use super::*;
     use futures::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::{Message as WsMessage, protocol::WebSocketConfig};
 
+    #[cfg(unix)]
     const CONTROL_SOCKET_MODE: u32 = 0o600;
+    #[cfg(unix)]
     const SOCKET_DIR_MODE: u32 = 0o700;
+    #[cfg(unix)]
     const SOCKET_DIR_PERMISSION_BITS: u32 = 0o777;
 
     pub async fn spawn_transport_arrivals(
@@ -470,6 +507,12 @@ mod socket {
                 "app-server transport frame ceiling exceeds host address space",
             )
         })?;
+        #[cfg(windows)]
+        let (listener, carried) = (
+            octopus_interface_transport::local_pipe::LocalListener::bind(socket_path.as_path())?,
+            Vec::new(),
+        );
+        #[cfg(unix)]
         let (listener, carried) = match octopus_interface_transport::take_inherited_socket(socket_path.as_path()) {
             Some(inherited) => (
                 tokio::net::UnixListener::from_std(inherited.listener)?,
@@ -490,6 +533,7 @@ mod socket {
             socket_path = %socket_path.as_path().display(),
             "interface control socket listening"
         );
+        #[cfg(unix)]
         let guard_path = socket_path.clone();
         let accept_cancel = cancel.clone();
         let in_flight = Arc::new(InFlightHandIns::default());
@@ -548,6 +592,7 @@ mod socket {
         });
         let guard_handle = tokio::spawn(async move {
             cancel.cancelled().await;
+            #[cfg(unix)]
             if let Err(err) = std::fs::remove_file(guard_path.as_path())
                 && err.kind() != std::io::ErrorKind::NotFound
             {
@@ -562,7 +607,7 @@ mod socket {
     }
 
     async fn run_connection(
-        stream: tokio::net::UnixStream,
+        stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
         tx: tokio::sync::mpsc::Sender<InterfaceActivationArrival>,
         interface_id: InterfaceId,
         artifact_root: PathBuf,
@@ -575,15 +620,16 @@ mod socket {
         let websocket_config = WebSocketConfig::default()
             .max_frame_size(Some(maximum_frame_bytes))
             .max_message_size(Some(maximum_frame_bytes));
-        let mut ws =
-            match tokio_tungstenite::accept_async_with_config(stream, Some(websocket_config)).await
-            {
+        let mut ws = tokio::select! {
+            _ = cancel.cancelled() => return,
+            result = tokio_tungstenite::accept_async_with_config(stream, Some(websocket_config)) => match result {
                 Ok(ws) => ws,
                 Err(err) => {
                     tracing::warn!(error = %err, "control socket websocket upgrade failed");
                     return;
                 }
-            };
+            },
+        };
         loop {
             let message = tokio::select! {
                 _ = cancel.cancelled() => break,
@@ -634,6 +680,7 @@ mod socket {
         }
     }
 
+    #[cfg(unix)]
     async fn prepare_control_socket_path(socket_path: &std::path::Path) -> std::io::Result<()> {
         use std::io::ErrorKind;
         use std::os::unix::fs::FileTypeExt;
@@ -707,6 +754,7 @@ mod socket {
         tokio::fs::remove_file(socket_path).await
     }
 
+    #[cfg(unix)]
     async fn set_control_socket_permissions(socket_path: &std::path::Path) -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         tokio::fs::set_permissions(
@@ -717,40 +765,35 @@ mod socket {
     }
 }
 
-#[cfg(unix)]
 pub use socket::spawn_transport_arrivals;
-#[cfg(unix)]
 use socket::spawn_sleeping_transport_arrivals;
-
-#[cfg(not(unix))]
-async fn spawn_sleeping_transport_arrivals(
-    socket_path: octopus_util_abspath::AbsolutePathBuf,
-    tx: tokio::sync::mpsc::Sender<InterfaceActivationArrival>,
-    interface_id: InterfaceId,
-    artifact_root: PathBuf,
-    host_io_limits: InterfaceHostIoLimits,
-    cancel: CancellationToken,
-    _sleep: ActivationSleep,
-) -> Result<(tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>), Box<dyn std::error::Error>> {
-    spawn_transport_arrivals(socket_path, tx, interface_id, artifact_root, host_io_limits, cancel).await
-}
-
-#[cfg(not(unix))]
-pub async fn spawn_transport_arrivals(
-    _socket_path: octopus_util_abspath::AbsolutePathBuf,
-    _tx: tokio::sync::mpsc::Sender<InterfaceActivationArrival>,
-    _interface_id: InterfaceId,
-    _artifact_root: PathBuf,
-    _host_io_limits: InterfaceHostIoLimits,
-    _cancel: CancellationToken,
-) -> Result<(tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>), Box<dyn std::error::Error>>
-{
-    Err("the app_server_transport activation source requires unix domain sockets".into())
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn short_home() -> tempfile::TempDir {
+        tempfile::tempdir_in("/tmp").expect("temp octopus home")
+    }
+
+    #[cfg(windows)]
+    fn short_home() -> tempfile::TempDir {
+        tempfile::tempdir().expect("temp octopus home")
+    }
+
+    async fn verify_listener(path: &std::path::Path) {
+        use futures::{SinkExt, StreamExt};
+        #[cfg(unix)]
+        let stream = tokio::net::UnixStream::connect(path).await.unwrap();
+        #[cfg(windows)]
+        let stream = octopus_interface_transport::local_pipe::connect(path).await.unwrap();
+        let (mut client, _) = tokio_tungstenite::client_async("ws://localhost/rpc", stream).await.unwrap();
+        client.send(tokio_tungstenite::tungstenite::Message::Text("{}".into())).await.unwrap();
+        let reply = client.next().await.unwrap().unwrap().into_text().unwrap();
+        assert!(matches!(serde_json::from_str::<DeliveryVerdict>(&reply).unwrap(),
+            DeliveryVerdict::Refused { reason: RefusedReason::Malformed, .. }));
+    }
 
     fn test_limits() -> InterfaceHostIoLimits {
         InterfaceHostIoLimits {
@@ -808,15 +851,14 @@ mod tests {
             "the conventional default must START the transport, not stay dormant"
         );
         let socket = conventional_control_socket_path(home.path());
+        #[cfg(unix)]
         assert!(
             socket.exists(),
             "the CONVENTIONAL control socket must be bound at {} (the terminal \
              client's daemon_control_socket_path)",
             socket.display()
         );
-        tokio::net::UnixStream::connect(&socket)
-            .await
-            .expect("the conventional socket accepts a client connection");
+        verify_listener(&socket).await;
         cancel.cancel();
         for task in tasks {
             task.abort();
@@ -840,7 +882,7 @@ mod tests {
 
     #[tokio::test]
     async fn interface_bind_uses_the_short_control_root_coordinate() {
-        let home = tempfile::tempdir_in("/tmp").expect("temp octopus home");
+        let home = short_home();
         let cancel = CancellationToken::new();
         let config = serde_json::json!({
             "listen_env": unset_env_name("INTERFACE"),
@@ -852,14 +894,13 @@ mod tests {
         let socket =
             interface_control_socket_path(home.path(), &InterfaceId::new("world_operator_chat"));
 
+        #[cfg(unix)]
         assert!(socket.exists());
         assert_eq!(
             socket.parent(),
             Some(home.path().join(CONTROL_SOCKET_DIR_NAME).as_path())
         );
-        tokio::net::UnixStream::connect(&socket)
-            .await
-            .expect("the interface socket accepts a client connection");
+        verify_listener(&socket).await;
         cancel.cancel();
         for task in tasks {
             task.abort();
@@ -868,7 +909,7 @@ mod tests {
 
     #[tokio::test]
     async fn declared_missing_client_bundle_refuses_before_socket_activation() {
-        let home = tempfile::tempdir_in("/tmp").expect("temp octopus home");
+        let home = short_home();
         let cancel = CancellationToken::new();
         let config = serde_json::json!({
             "listen_env": unset_env_name("MISSING_BUNDLE"),

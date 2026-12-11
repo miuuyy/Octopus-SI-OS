@@ -45,7 +45,13 @@ impl ResultWindow {
                 .and_then(|f| f.metadata().ok())
                 .is_some_and(|m| m.dev() == metadata.dev() && m.ino() == metadata.ino())
         };
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        let same_file = {
+            use octopus_file_storage::windows::identity;
+            let previous = self.file.as_ref().map(identity).transpose().map_err(|e| e.to_string())?;
+            previous == Some(identity(file).map_err(|e| e.to_string())?)
+        };
+        #[cfg(not(any(unix, windows)))]
         let same_file = false;
         if !same_file
             || self.owner.as_ref() != Some(&(run.clone(), ctx.interface.clone()))

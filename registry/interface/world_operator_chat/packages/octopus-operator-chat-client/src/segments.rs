@@ -36,3 +36,65 @@ pub(crate) fn require_absolute<'a>(field: &str, path: &'a Path) -> Result<&'a Pa
     }
     Ok(path)
 }
+
+pub(crate) fn check_registry_path(path: &Path, source: &str) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err(format!("{source} registry path must be absolute"));
+    }
+    #[cfg(windows)]
+    {
+        use octopus_file_storage::windows;
+        let normalized = windows::normalize(path).map_err(|e| format!("unsafe {source} path '{}': {e}", path.display()))?;
+        match windows::open_regular(&normalized) {
+            Ok(_) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("unsafe {source} path '{}': {e}", path.display())),
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::path::Component;
+        let mut current = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::RootDir | Component::Normal(_) => current.push(component.as_os_str()),
+                _ => return Err(format!("unsafe {source} path '{}'", path.display())),
+            }
+            match std::fs::symlink_metadata(&current) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err(format!("{source} path '{}' contains a symlink", current.display()));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+pub fn verify_publication_home(home: &Path) -> Result<(), String> {
+    use octopus_file_storage::windows;
+    let home = windows::normalize(home).map_err(|error| error.to_string())?;
+    let lock = windows::publication_lock_path().map_err(|error| error.to_string())?;
+    if lock != home.join("state").join("publication.lock") {
+        return Err("request uses a different Home than the publication lock".into());
+    }
+    Ok(())
+}
+
+pub fn canonical_directory_matches(path: &Path) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        Ok(std::fs::canonicalize(path)?.as_os_str() == path.as_os_str())
+    }
+    #[cfg(windows)]
+    {
+        use octopus_file_storage::windows;
+        let dir = windows::open_directory(path)?;
+        let canonical = std::fs::canonicalize(path)?;
+        Ok(windows::normalize(&canonical)? == windows::normalize(path)?
+            && windows::identity(&dir)? == windows::identity(&windows::open_directory(&canonical)?)?)
+    }
+}

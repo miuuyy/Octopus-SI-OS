@@ -1,7 +1,6 @@
 use super::*;
 use octopus_tool_handlers::ToolResultArtifact;
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -17,7 +16,7 @@ struct DownloadImport {
 
 impl DownloadImport {
     fn read(path: &Path, maximum: u64) -> Result<Option<Self>, String> {
-        let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path) {
+        let file = match crate::browser_fs::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("download import record cannot be opened: {error}")),
@@ -35,11 +34,9 @@ impl DownloadImport {
     fn persist(&self, path: &Path, maximum: u64) -> Result<(), String> {
         let bytes = serde_json::to_vec(self).map_err(|error| error.to_string())?;
         if bytes.len() as u64 > maximum { return Err("download import record exceeds the declared manifest bound".into()); }
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW).open(path).map_err(|error| format!("download import record cannot be created: {error}"))?;
+        let mut file = crate::browser_fs::create(path).map_err(|error| format!("download import record cannot be created: {error}"))?;
         file.write_all(&bytes).and_then(|()| file.sync_all()).map_err(|error| format!("download import record cannot be synced: {error}"))?;
-        std::fs::File::open(path.parent().ok_or("download import record has no owner directory")?)
-            .and_then(|file| file.sync_all()).map_err(|error| format!("download import directory cannot be synced: {error}"))
+        octopus_file_storage::sync_directory_all(path.parent().ok_or("download import record has no owner directory")?).map_err(|error| format!("download import directory cannot be synced: {error}"))
     }
 
     fn restore(&self, root: &Path, decoded: &DecodedRoomInvocation, current: &Value, maximum: u64) -> Result<Value, String> {
@@ -66,7 +63,7 @@ impl DownloadImport {
             || manifest.manifest.label != "browser.download" || manifest.manifest.payload_path != expected_path {
             return Err("download import changed its original manifest".into());
         }
-        let mut file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&expected_path)
+        let mut file = crate::browser_fs::open(&expected_path)
             .map_err(|error| format!("download imported payload is unavailable: {error}"))?;
         let metadata = file.metadata().map_err(|error| error.to_string())?;
         let total = current["bytes"].as_u64().ok_or("download import has no byte count")?;
@@ -136,7 +133,7 @@ impl BrowserRoom {
         if artifact.read_payload_bytes().map_err(|error| error.to_string())? != payload {
             return Err("download payload changed while its output manifest was published".into());
         }
-        std::fs::File::open(&root).and_then(|directory| directory.sync_all())
+        octopus_file_storage::sync_directory_all(&root)
             .map_err(|error| format!("download output directory cannot be synced: {error}"))?;
         let pinned = artifact.read_manifest_bounded(self.environment.host_io_limits.max_manifest_bytes).map_err(|error| error.to_string())?;
         let content = octopus_descriptors::DescriptorHash::of_bytes(&pinned.manifest_bytes);
@@ -242,7 +239,7 @@ impl BrowserRoom {
             std::fs::create_dir_all(&root).map_err(|error| format!("download import directory: {error}"))?;
             let root = root.canonicalize().map_err(|error| format!("download import path: {error}"))?;
             let filename = root.join(format!("{}-{}", download_id, decoded.source_movement_seq));
-            let mut output = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&filename).map_err(|error| format!("download import cannot create its file: {error}"))?;
+            let mut output = crate::browser_fs::create(&filename).map_err(|error| format!("download import cannot create its file: {error}"))?;
             let mut sha256 = Sha256::new(); let mut content = blake3::Hasher::new(); let mut offset = 0u64;
             while offset < total {
                 let length = (total - offset).min(8 * 1024 * 1024);
@@ -266,8 +263,7 @@ impl BrowserRoom {
             let artifact_root = root.join("artifacts");
             std::fs::create_dir_all(&artifact_root).map_err(|error| format!("download artifact directory: {error}"))?;
             let manifest_path = artifact_root.join(format!("{}.artifact.json", blake3::hash(&manifest).to_hex()));
-            let mut manifest_file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW)
-                .open(&manifest_path).map_err(|error| format!("download artifact cannot create its manifest: {error}"))?;
+            let mut manifest_file = crate::browser_fs::create(&manifest_path).map_err(|error| format!("download artifact cannot create its manifest: {error}"))?;
             manifest_file.write_all(&manifest).and_then(|()| manifest_file.sync_all())
                 .map_err(|error| format!("download artifact manifest cannot be persisted: {error}"))?;
             drop(manifest_file);
@@ -282,7 +278,7 @@ impl BrowserRoom {
             let artifact = InterfaceArtifactFile::new(manifest_path).map_err(|error| error.to_string())?
                 .read_manifest_bounded(16_384).map_err(|error| format!("download artifact import failed: {error}"))?.manifest;
             for directory in [artifact_root.as_path(), root.as_path(), root.parent().ok_or("download import directory has no owner")?] {
-                std::fs::File::open(directory).and_then(|file| file.sync_all())
+                octopus_file_storage::sync_directory_all(directory)
                     .map_err(|error| format!("download artifact directory cannot be synced: {error}"))?;
             }
             imported.persist(import_record.as_deref().ok_or("completed download lost its import record location")?, self.environment.host_io_limits.max_manifest_bytes)?;

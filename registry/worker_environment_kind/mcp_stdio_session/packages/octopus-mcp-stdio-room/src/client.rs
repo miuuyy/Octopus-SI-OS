@@ -104,7 +104,15 @@ impl StdioMcpClient {
                 config.command
             )
         })?;
-        if executable != Path::new(&config.command) {
+        #[cfg(unix)]
+        let unchanged = executable == Path::new(&config.command);
+        #[cfg(windows)]
+        let unchanged = {
+            use octopus_worker_env::AbsPath;
+            AbsPath::new(&executable).map_err(|e| e.to_string())?
+                == AbsPath::new(Path::new(&config.command)).map_err(|e| e.to_string())?
+        };
+        if !unchanged {
             return Err("MCP stdio executable changed after command resolution".to_string());
         }
         std::fs::create_dir_all(room_root).map_err(|error| {
@@ -135,6 +143,8 @@ impl StdioMcpClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         let mut child = command.spawn().map_err(|error| {
             format!(
                 "MCP stdio command '{}' failed to spawn: {error}",
@@ -804,8 +814,7 @@ fn sync_stderr_parent(path: &Path) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| format!("MCP stdio stderr log '{}' has no parent", path.display()))?;
-    std::fs::File::open(parent)
-        .and_then(|file| file.sync_all())
+    octopus_file_storage::sync_directory_all(parent)
         .map_err(|error| error.to_string())
 }
 
@@ -840,6 +849,14 @@ fn child_environment(
     environment.insert("PATH".to_string(), path);
     environment.insert("HOME".to_string(), room_root.as_os_str().to_os_string());
     environment.insert("TMPDIR".to_string(), room_root.as_os_str().to_os_string());
+    #[cfg(windows)]
+    {
+        for name in ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"] {
+            environment.insert(name.to_owned(), room_root.as_os_str().to_owned());
+        }
+        let root = std::env::var_os("SystemRoot").ok_or("MCP stdio tool process has no SystemRoot")?;
+        environment.insert("SystemRoot".into(), root);
+    }
     for name in &config.forward_env {
         let value = std::env::var_os(name).ok_or_else(|| {
             format!("MCP stdio forwarded environment variable '{name}' disappeared")

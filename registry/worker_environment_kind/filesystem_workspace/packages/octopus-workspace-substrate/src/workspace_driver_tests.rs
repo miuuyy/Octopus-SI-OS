@@ -163,3 +163,54 @@ async fn direct_workspace_room_admits_an_explicit_additional_filesystem_root() {
     let linked_file = AbsPath::new(&workspace_root.join("linked-outside/secret.txt")).unwrap();
     assert_eq!(fs.read(&linked_file).await.unwrap(), b"granted\n");
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_room_drive_paths_keep_granted_roots_and_refuse_alias_writes() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path().canonicalize().unwrap();
+    let granted = root.join("Проект C");
+    std::fs::create_dir(&granted).unwrap();
+    let mut registry = WorkerEnvKindRegistry::default();
+    registry.upsert(&workspace_wek_json()).unwrap();
+    let kind = WorkerEnvironmentKindId::from("filesystem_workspace");
+    let (spec, hash) = registry.get(&kind).unwrap();
+    let context = EnvContext {
+        additional_root_slots: Default::default(),
+        root_slots: BTreeMap::from([("workspace_root".into(), AbsPath::new(&granted).unwrap())]),
+        env: BTreeMap::new(),
+    };
+    let caps = WorkerEnvCaps::form(&spec, &context.provided_root_bindings(), None);
+    let environment = super::direct_workspace_driver()
+        .open(
+            &spec,
+            hash,
+            caps,
+            context,
+            octopus_worker_env::WorkerEnvironmentId::derive(b"windows-room-files"),
+        )
+        .await
+        .unwrap();
+    let fs = environment.fs();
+    let file = AbsPath::new(&granted.join("dir").join("данные.txt")).unwrap();
+    fs.write(&file, b"inside").await.unwrap();
+    assert_eq!(fs.read(&file).await.unwrap(), b"inside");
+    assert_eq!(
+        fs.list(&AbsPath::new(&granted.join("dir")).unwrap())
+            .await
+            .unwrap(),
+        [file]
+    );
+    let outside = root.join("outside.txt");
+    std::fs::write(&outside, b"protected").unwrap();
+    let alias = granted.join("aliased.txt");
+    std::fs::hard_link(&outside, &alias).unwrap();
+    assert!(
+        fs.write(&AbsPath::new(&alias).unwrap(), b"changed")
+            .await
+            .is_err()
+    );
+    assert!(fs.read(&AbsPath::new(&outside).unwrap()).await.is_err());
+    assert_eq!(std::fs::read(&outside).unwrap(), b"protected");
+    assert!(AbsPath::new(&granted.join("file:stream")).is_err());
+}

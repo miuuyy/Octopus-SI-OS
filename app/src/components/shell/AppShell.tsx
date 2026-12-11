@@ -248,8 +248,9 @@ export function AppShell({
   const viewportWidth = useViewportWidth();
   const reduceMotion = useShouldReduceMotion();
   const isElectron = Boolean(window.octopusTransport);
+  const windows = window.octopusTransport?.platform === "win32";
   const [fullScreen, setFullScreen] = useState(false);
-  const [nativeInset, setNativeInset] = useState(isElectron ? NATIVE_CONTROL_INSET_DEFAULT_PX : 0);
+  const [nativeInset, setNativeInset] = useState(isElectron && !windows ? NATIVE_CONTROL_INSET_DEFAULT_PX : 0);
   const [customWindowControls, setCustomWindowControls] = useState(false);
   const [compactSidebarState, setCompactSidebarState] = useState({ scope: paneStateKey, open: false });
   const [sidebarResizing, setSidebarResizing] = useState(false);
@@ -279,7 +280,7 @@ export function AppShell({
   const overlayActive = interactionDisabled || inboxOpen;
   const sidebarAvailable = !overlayActive && clientNavigationDestinations.some((destination) => destination.id === navigationSection && destination.sidebar && !(tasksInMenu && destination.id === "tasks"));
   const compactSidebar = viewportWidth <= SIDEBAR_AUTO_COLLAPSE_WIDTH;
-  const chromeVisible = (!overlayActive && sidebarResizing) || chromeHovered || (compactSidebar && compactSidebarState.scope === paneStateKey && compactSidebarState.open);
+  const chromeVisible = (windows && !fullScreen) || (!overlayActive && sidebarResizing) || chromeHovered || (compactSidebar && compactSidebarState.scope === paneStateKey && compactSidebarState.open);
   const sidebarOpen = sidebarAvailable && (compactSidebar
     ? compactSidebarState.scope === paneStateKey && compactSidebarState.open
     : chromeVisible && (preferredSidebarOpen || leftEdgePeek));
@@ -336,16 +337,16 @@ export function AppShell({
     const transport = window.octopusTransport;
     if (!transport) return;
     let cancelled = false;
+    let receivedState = false;
+    const apply = (state: Awaited<ReturnType<typeof transport.windowState>>) => {
+      receivedState = true;
+      setFullScreen(state.fullScreen);
+      setNativeInset(state.nativeControlInset);
+      setCustomWindowControls(state.customWindowControls);
+    };
+    const unsubscribe = transport.onWindowStateChanged(apply);
     void transport.windowState().then((state) => {
-      if (cancelled) return;
-      setFullScreen(state.fullScreen);
-      setNativeInset(state.nativeControlInset);
-      setCustomWindowControls(state.customWindowControls);
-    });
-    const unsubscribe = transport.onWindowStateChanged((state) => {
-      setFullScreen(state.fullScreen);
-      setNativeInset(state.nativeControlInset);
-      setCustomWindowControls(state.customWindowControls);
+      if (!cancelled && !receivedState) apply(state);
     });
     return () => {
       cancelled = true;
@@ -404,6 +405,12 @@ export function AppShell({
   useEffect(() => {
     let active = true;
 
+    if (windows && !fullScreen) {
+      clearHideTimer();
+      setLeftEdgePeek(false);
+      setChromeHovered(false);
+      return;
+    }
     const isInsideKeepZone = (x: number, y: number) => {
       const state = chromeStateRef.current;
       if (y <= CHROME_TOP_KEEP_PX) return true;
@@ -732,7 +739,7 @@ export function AppShell({
       document.removeEventListener("focusin", onFocusIn);
       document.removeEventListener("focusout", onFocusOut);
     };
-  }, [clearHideTimer]);
+  }, [clearHideTimer, windows, fullScreen]);
 
   useLayoutEffect(() => {
     viewportWidthMotion.set(viewportWidth);
@@ -872,7 +879,7 @@ export function AppShell({
         sidebarOpen ? "is-sidebar-open" : "is-sidebar-closed",
         sidebarResizing && "is-sidebar-resizing",
       ].filter(Boolean).join(" ")}
-      data-platform={customWindowControls ? "desktop" : "darwin"}
+      data-platform={customWindowControls ? "desktop" : document.documentElement.dataset.octopusOs}
       data-app-shell-page-surface="true"
       data-navigation-section={navigationSection}
       onDragOver={onClientPaneDragOver}

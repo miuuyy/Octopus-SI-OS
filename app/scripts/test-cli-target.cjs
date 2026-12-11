@@ -5,12 +5,52 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { SUPPORTED_TARGETS, hostTarget, resolveCliTarget, takeTargetArgument } = require("./cli-target.cjs");
 const { planTree, copyEntries, copyTree, copyFile } = require("./package-copy.cjs");
+const { absolute, argumentPath, bundleRoot, environmentKeys } = require("../cli/paths.cjs");
+const { splitPaths, Draft, InputDecoder } = require("../cli/terminal.cjs");
+
+test("Windows console paths preserve backslashes, Unicode, quotes and drive identity", () => {
+  const cwd = "D:\\Build", user = "C:\\Users\\Аня";
+  const expand = (value) => argumentPath(value, cwd, user, "Attachment", "win32");
+  assert.deepEqual(splitPaths('"C:\\files and notes\\a.txt" \'~\\work\\O\'\'Brien.md\' .\\новый.txt', "win32").map(expand),
+    ["C:\\files and notes\\a.txt", "C:\\Users\\Аня\\work\\O'Brien.md", "D:\\Build\\новый.txt"]);
+  assert.deepEqual(splitPaths("\\\\server\\share\\notes\\ D:\\", "win32"), ["\\\\server\\share\\notes\\", "D:\\"]);
+  assert.deepEqual(splitPaths("./a\\ b 'c d'", "darwin"), ["./a b", "c d"]);
+  assert.equal(expand("C:/files/notes"), "C:\\files\\notes");
+  assert.throws(() => expand("C:notes"), /drive path/);
+  assert.throws(() => absolute("\\notes", "Home", "win32"), /drive or UNC/);
+  assert.equal(absolute("\\\\?\\D:\\Octopus\\Home", "Home", "win32"), "D:\\Octopus\\Home");
+  assert.equal(bundleRoot("D:\\Apps\\Octopus\\Octopus.exe", "win32"), "D:\\Apps\\Octopus\\resources\\app");
+  assert.deepEqual(environmentKeys({ Path: "A;B", OCTOPUS_home: user }, "win32"), { PATH: "A;B", OCTOPUS_HOME: user });
+});
+
+test("terminal word deletion via Ctrl+Delete remains undoable", () => {
+  const draft = new Draft("first second");
+  draft.edit("home");
+  const decoder = new InputDecoder(({ key }) => draft.edit(key), assert.fail);
+  decoder.feed("\x1b[3;5~");
+  decoder.close();
+  assert.equal(draft.text.trim(), "second");
+  draft.edit("undo");
+  assert.equal(draft.text, "first second");
+});
+
+test("Windows stdin respects Unicode byte order marks and rejects damaged input", () => {
+  const { decodePipedPrompt } = require("../cli/index.cjs");
+  const prompt = "Анализ 🤿\r\n正文";
+  const le = Buffer.from("\ufeff" + prompt, "utf16le");
+  for (const bytes of [Buffer.from(prompt), Buffer.from("\ufeff" + prompt), le, Buffer.from(le).swap16()]) {
+    assert.equal(decodePipedPrompt(bytes, "win32"), prompt);
+  }
+  assert.throws(() => decodePipedPrompt(le.subarray(0, le.length - 1), "win32"), /UTF-16/);
+  assert.throws(() => decodePipedPrompt(Buffer.from([0xc1, 0x80]), "win32"), /UTF-8/);
+});
 
 test("a CLI distribution resolves the target of the machine that builds it", () => {
-  assert.deepEqual(SUPPORTED_TARGETS, ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu"]);
+  assert.deepEqual(SUPPORTED_TARGETS, ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]);
   for (const [platform, architecture, triple] of [
     ["darwin", "arm64", "aarch64-apple-darwin"], ["darwin", "x64", "x86_64-apple-darwin"],
     ["linux", "arm64", "aarch64-unknown-linux-gnu"], ["linux", "x64", "x86_64-unknown-linux-gnu"],
+    ["win32", "x64", "x86_64-pc-windows-msvc"],
   ]) {
     assert.equal(hostTarget(platform, architecture), triple);
     const implied = resolveCliTarget({ platform, architecture });
@@ -23,13 +63,15 @@ test("a Linux distribution is headless and a macOS one keeps every macOS part", 
   const all = (value) => ({ client_filesystem: value, desktop_native: value, managed_codex: value, code_signing: value });
   assert.deepEqual(resolveCliTarget({ platform: "darwin", architecture: "arm64" }).components, all(true));
   assert.deepEqual(resolveCliTarget({ platform: "darwin", architecture: "x64" }).components, all(true));
+  assert.deepEqual(resolveCliTarget({ platform: "win32", architecture: "x64" }).components,
+    { ...all(false), client_filesystem: true, managed_codex: true });
   for (const architecture of ["x64", "arm64"]) {
     assert.deepEqual(resolveCliTarget({ platform: "linux", architecture }).components, { ...all(false), managed_codex: true });
   }
 });
 
 test("an unsupported host, an unknown target and a cross build are refused by name", () => {
-  assert.throws(() => hostTarget("win32", "x64"), /not built on win32-x64; supported targets: aarch64-apple-darwin/);
+  assert.throws(() => hostTarget("win32", "arm64"), /not built on win32-arm64; supported targets: aarch64-apple-darwin/);
   assert.throws(() => hostTarget("linux", "riscv64"), /not built on linux-riscv64/);
   assert.throws(() => resolveCliTarget({ platform: "freebsd", architecture: "x64" }), /not built on freebsd-x64/);
   assert.throws(() => resolveCliTarget({ platform: "linux", architecture: "x64", target: "x86_64-unknown-linux-musl" }), /Unknown CLI target 'x86_64-unknown-linux-musl'/);

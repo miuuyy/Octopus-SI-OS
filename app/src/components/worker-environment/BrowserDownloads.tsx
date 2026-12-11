@@ -160,7 +160,7 @@ export function BrowserDownloads({ active, environment, surface, standalone = fa
     event.preventDefault(); event.stopPropagation();
     const actions: OctopusClientContextMenuItem[] = [];
     if (record.status === "complete") actions.push({ id: "open", label: "Open", enabled: record.fileExists });
-    actions.push({ id: "show-in-folder", label: "Show in Finder", enabled: record.fileExists });
+    actions.push({ id: "show-in-folder", label: window.octopusTransport?.platform === "win32" ? "Show in File Explorer" : "Show in Finder", enabled: record.fileExists });
     if (activeStatuses.has(record.status)) actions.push({ id: "cancel", label: "Stop", enabled: record.canCancel });
     actions.push({ id: "copy-address", label: "Copy address" }, { id: "copy-path", label: "Copy path" });
     if (!activeStatuses.has(record.status)) actions.push({ type: "separator" }, { id: "remove", label: "Remove from list" });

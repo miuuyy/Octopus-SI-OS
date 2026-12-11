@@ -30,10 +30,10 @@ function fixture() {
     } },
   };
   const source = ts.createSourceFile("main.cjs", readFileSync(path.join(app, "electron/main.cjs"), "utf8"), ts.ScriptTarget.Latest, true);
-  const statements = source.statements.filter((node) => ts.isVariableStatement(node)
+  const statements = source.statements.filter((node) => ts.isFunctionDeclaration(node) ? node.name?.text === "clientMenuOwner" : ts.isVariableStatement(node)
     ? node.declarationList.declarations.some((d) => d.name.getText(source) === "clientContextMenu")
     : ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) && node.expression.expression.getText(source) === "ipcMain.handle" && node.expression.arguments[0]?.text?.startsWith("octopus:client-context-menu"));
-  assert.equal(statements.length, 3);
+  assert.equal(statements.length, 4);
   Function(...Object.keys(dependencies), statements.map((n) => n.getText(source)).join("\n"))(...Object.values(dependencies));
   function add(id) {
     const win = Object.assign(new EventEmitter(), { id, dead: false, isDestroyed() { return this.dead; }, getContentBounds: () => ({ width: 800, height: 600 }) });

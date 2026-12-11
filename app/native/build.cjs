@@ -6,12 +6,22 @@ const { verifyNodeHeaders } = require("./runtime.cjs");
 function run(command, args) {
   const result = spawnSync(command, args, { encoding: "utf8" });
   if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`${command} failed: ${result.stderr.trim() || result.signal || result.status}`);
+  if (result.status !== 0) throw new Error(`${command} failed: ${[result.stdout.trim(), result.stderr.trim()].filter(Boolean).join("\n") || result.signal || result.status}`);
   return result.stdout.trim();
 }
 
 function buildClientFilesystem({ headers = process.env.OCTOPUS_NATIVE_NODE_HEADERS } = {}) {
-  if (process.platform !== "darwin") throw new Error("Client package cloning requires macOS");
+  if (process.platform === "win32" && process.arch === "x64") {
+    const gyp = require.resolve("node-gyp/bin/node-gyp.js");
+    const { node } = require("./runtime.cjs").clientRuntime();
+    run(process.execPath, [gyp, "rebuild", "--directory", __dirname, "--release", "--arch=x64", `--target=${node}`]);
+    const name = "octopus-filesystem.node";
+    const destination = path.join(__dirname, "build", name);
+    fs.copyFileSync(path.join(__dirname, "build", "Release", name), destination);
+    run(process.execPath, ["-e", "require(process.argv[1])", destination]);
+    return destination;
+  }
+  if (process.platform !== "darwin") throw new Error(`No client filesystem build for ${process.platform}-${process.arch}`);
   headers = verifyNodeHeaders(headers);
   if (!["arm64", "x64"].includes(process.arch)) throw new Error(`Unsupported client filesystem architecture: ${process.arch}`);
   const compiler = run("/usr/bin/xcrun", ["--find", "clang"]);

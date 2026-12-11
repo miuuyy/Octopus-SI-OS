@@ -36,16 +36,10 @@ use crate::process::SpawnedProcess;
 #[cfg(target_os = "linux")]
 use libc;
 
-#[cfg(windows)]
-enum WindowsChildTerminator {
-    Job(Arc<crate::win::JobObject>),
-    Process(u32),
-}
-
 #[cfg(not(target_os = "macos"))]
 struct PipeChildTerminator {
     #[cfg(windows)]
-    windows: WindowsChildTerminator,
+    windows: crate::win::JobObject,
     #[cfg(unix)]
     process_group_id: u32,
 }
@@ -62,7 +56,7 @@ impl ChildTerminator for PipeChildTerminator {
 
                 #[cfg(windows)]
                 {
-                    self.kill()
+                    Err(crate::process::unsupported_signal(signal))
                 }
 
                 #[cfg(not(any(unix, windows)))]
@@ -86,10 +80,7 @@ impl ChildTerminator for PipeChildTerminator {
 
         #[cfg(windows)]
         {
-            match &self.windows {
-                WindowsChildTerminator::Job(job) => job.terminate(),
-                WindowsChildTerminator::Process(pid) => kill_process(*pid),
-            }
+            self.windows.terminate()
         }
 
         #[cfg(not(any(unix, windows)))]
@@ -104,31 +95,13 @@ impl ChildTerminator for PipeChildTerminator {
             crate::process_group::process_group_has_exited(self.process_group_id)
         }
 
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            self.windows.is_empty()
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             Ok(true)
-        }
-    }
-}
-
-#[cfg(windows)]
-fn kill_process(pid: u32) -> io::Result<()> {
-    unsafe {
-        let handle = winapi::um::processthreadsapi::OpenProcess(
-            winapi::um::winnt::PROCESS_TERMINATE,
-            0,
-            pid,
-        );
-        if handle.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let success = winapi::um::processthreadsapi::TerminateProcess(handle, 1);
-        let err = io::Error::last_os_error();
-        winapi::um::handleapi::CloseHandle(handle);
-        if success == 0 {
-            Err(err)
-        } else {
-            Ok(())
         }
     }
 }
@@ -169,8 +142,14 @@ async fn spawn_process_with_stdin_mode(
         anyhow::bail!("missing program for pipe spawn");
     }
 
-    #[cfg(not(unix))]
-    let _ = inherited_fds;
+    #[cfg(windows)]
+    let program = {
+        crate::win::validate_launch(program, arg0.as_deref(), inherited_fds)?;
+        let mut paths = env.iter().filter(|(key, _)| key.eq_ignore_ascii_case("PATH"));
+        let path = paths.next().map(|(_, value)| std::ffi::OsStr::new(value));
+        anyhow::ensure!(paths.next().is_none(), "multiple Windows PATH variables");
+        crate::win::resolve_windows_program(program.as_ref(), cwd, path)?
+    };
 
     let mut command = Command::new(program);
     #[cfg(unix)]
@@ -191,8 +170,6 @@ async fn spawn_process_with_stdin_mode(
             Ok(())
         });
     }
-    #[cfg(not(unix))]
-    let _ = arg0;
     command.current_dir(cwd);
     command.env_clear();
     for (key, value) in env {
@@ -213,30 +190,9 @@ async fn spawn_process_with_stdin_mode(
     command.stderr(Stdio::piped());
 
     #[cfg(windows)]
-    let job = crate::win::JobObject::create().map(Arc::new);
+    let (mut child, windows_terminator) = crate::win::JobObject::spawn_contained(&mut command)?;
+    #[cfg(not(windows))]
     let mut child = command.spawn()?;
-    #[cfg(windows)]
-    let windows_terminator = {
-        let pid = child
-            .id()
-            .ok_or_else(|| io::Error::other("missing child pid"))?;
-        let assigned_job = job.and_then(|job| {
-            let process_handle = child
-                .raw_handle()
-                .ok_or_else(|| io::Error::other("missing child process handle"))?;
-            job.assign_process(process_handle)?;
-            Ok(job)
-        });
-        match assigned_job {
-            Ok(job) => WindowsChildTerminator::Job(job),
-            Err(err) => {
-                log::warn!(
-                    "Windows pipe process tree containment unavailable for pid {pid}: {err}"
-                );
-                WindowsChildTerminator::Process(pid)
-            }
-        }
-    };
     #[cfg(all(unix, not(target_os = "macos")))]
     let process_group_id = child
         .id()
@@ -332,25 +288,10 @@ async fn spawn_process_with_stdin_mode(
     let exit_code = Arc::new(StdMutex::new(None));
     #[cfg(not(target_os = "macos"))]
     let wait_exit_code = Arc::clone(&exit_code);
-    #[cfg(windows)]
-    let wait_job = match &windows_terminator {
-        WindowsChildTerminator::Job(job) => Some(Arc::clone(job)),
-        WindowsChildTerminator::Process(_) => None,
-    };
     #[cfg(not(target_os = "macos"))]
     let wait_handle: JoinHandle<()> = tokio::spawn(async move {
         let code = match child.wait().await {
-            Ok(status) => {
-                #[cfg(windows)]
-                if let Some(job) = wait_job {
-                    if let Err(err) = job.preserve_descendants() {
-                        log::warn!(
-                            "Windows pipe failed to preserve descendants after root exit: {err}"
-                        );
-                    }
-                }
-                exit_code_from_status(status)
-            }
+            Ok(status) => exit_code_from_status(status),
             Err(_) => -1,
         };
         wait_exit_status.store(true, std::sync::atomic::Ordering::SeqCst);

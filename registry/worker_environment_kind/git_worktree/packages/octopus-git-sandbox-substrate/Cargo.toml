@@ -11,6 +11,7 @@ path = "src/lib.rs"
 doctest = false
 
 [dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 octopus-worker-env = { path = "../../../../../crates/octopus-worker-env" }
 octopus-workspace-substrate = { path = "../../../filesystem_workspace/packages/octopus-workspace-substrate" }
 blake3.workspace = true
@@ -20,6 +21,9 @@ tracing = { version = "0.1.44", features = ["log"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.182"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_System_Threading"] }
 
 [dev-dependencies]
 octopus-descriptors = { path = "../../../../../crates/octopus-descriptors" }

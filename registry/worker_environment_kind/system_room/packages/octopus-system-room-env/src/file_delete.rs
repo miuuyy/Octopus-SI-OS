@@ -56,6 +56,8 @@ pub fn execute_file_delete(
     if !effect_root.is_absolute() { return Err("file.delete effect root must be absolute".into()); }
     let retained = effect_root.join("delete").join(&identity);
     let _invocation_lock = lock_invocation(&retained)?;
+    #[cfg(windows)]
+    let retained = canonicalize_declared_path(&retained)?.as_path().to_owned();
     let mut seen = BTreeSet::new();
     let mut targets = Vec::with_capacity(args.deletes.len());
     for entry in &args.deletes {

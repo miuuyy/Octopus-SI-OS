@@ -233,7 +233,8 @@ class TerminalHost extends EventEmitter {
       rows,
       cwd,
       env: {
-        ...process.env,
+        ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+          process.platform !== "win32" || !Object.keys(env).some(name => name.toUpperCase() === key.toUpperCase()))),
         TERM: "xterm-256color",
         COLORTERM: "truecolor",
         ...env,
@@ -357,7 +358,8 @@ function terminalSessionKey(owner, terminalId) {
 
 function resolveShell() {
   if (process.platform === "win32") {
-    return { file: process.env.COMSPEC || "powershell.exe", args: [] };
+    const shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    return { file: absoluteExistingFile(shell, "Windows PowerShell"), args: ["-NoLogo", "-NoProfile"] };
   }
   const file = process.env.SHELL || "/bin/zsh";
   return { file: absoluteExistingFile(file, "user shell"), args: [] };

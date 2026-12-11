@@ -98,12 +98,12 @@ function ProviderCredentialRepairDialog({
         ? "Checking Codex sign-in"
         : "Check Codex sign-in?";
   const description = succeeded
-    ? "Octopus now uses the current Codex sign-in on this Mac. You can send the draft again or resume the stopped task."
+    ? "Octopus now uses the current Codex sign-in on this device. You can send the draft again or resume the stopped task."
     : failed
       ? operation.message
       : running
         ? "Checking the machine-wide Codex sign-in. Your draft and the running Octopus runtime stay unchanged."
-        : "Octopus uses the same Codex sign-in as the Codex app and CLI on this Mac. Sign in there first, then check it here. Your draft stays unchanged.";
+        : "Octopus uses the same Codex sign-in as the Codex app and CLI on this device. Sign in there first, then check it here. Your draft stays unchanged.";
 
   return (
     <OcDialog

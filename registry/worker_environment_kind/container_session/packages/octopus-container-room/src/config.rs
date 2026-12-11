@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
+use std::path::Path;
 
 use octopus_tool_door_runtime::ToolProcessEnvironment;
 use octopus_worker_env::{WorkerEnvKindSpec, WorkerEnvironmentFormation};
@@ -392,12 +392,12 @@ impl ContainerConfig {
 
 fn validate_program(field: &str, value: &str) -> Result<(), String> {
     validate_atom(field, value, 4096)?;
-    if value.chars().any(char::is_whitespace) {
+    if value.chars().any(char::is_whitespace) && !(cfg!(windows) && Path::new(value).is_absolute()) {
         return Err(format!(
             "container {field} must name one executable without arguments"
         ));
     }
-    if value.contains('/') && !Path::new(value).is_absolute() {
+    if (value.contains('/') || (cfg!(windows) && value.contains(['\\', ':']))) && !Path::new(value).is_absolute() {
         return Err(format!("container {field} path must be absolute"));
     }
     Ok(())
@@ -540,24 +540,15 @@ fn normalize_roots(field: &str, values: &[String]) -> Result<Vec<String>, String
 
 pub fn normalize_container_path(value: &str) -> Result<String, String> {
     validate_atom("path", value, 4096)?;
-    let path = Path::new(value);
-    if !path.is_absolute() {
+    if !value.starts_with('/') {
         return Err("container path must be absolute".to_string());
     }
     let mut parts = Vec::new();
-    for component in path.components() {
+    for component in value.split('/') {
         match component {
-            Component::RootDir => {}
-            Component::Normal(part) => {
-                let part = part
-                    .to_str()
-                    .ok_or_else(|| "container path must be UTF-8".to_string())?;
-                if part.is_empty() || part == "." || part == ".." {
-                    return Err("container path contains an invalid component".to_string());
-                }
-                parts.push(part);
-            }
-            _ => return Err("container path contains a non-normal component".to_string()),
+            "" | "." => {}
+            ".." => return Err("container path contains a non-normal component".to_string()),
+            part => parts.push(part),
         }
     }
     if parts.is_empty() {

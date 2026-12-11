@@ -1,3 +1,6 @@
+#[cfg(windows)]
+mod windows_account;
+
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::io::Error as IoError;
@@ -125,19 +128,29 @@ pub struct SpawnAppServerRequestHandle {
 
 impl SpawnAppServerClient {
     pub async fn connect(config: SpawnConfig) -> IoResult<Self> {
-        Self::connect_with_optional_auxiliary(config, None).await
+        Self::connect_with_optional_auxiliary(config, None, #[cfg(windows)] None).await
+    }
+
+    #[cfg(windows)]
+    pub(crate) async fn connect_with_account(
+        config: SpawnConfig,
+        manager: std::sync::Arc<octopus_login::AuthManager>,
+    ) -> IoResult<Self> {
+        let account = windows_account::Account::open(manager).await?;
+        Self::connect_with_optional_auxiliary(config, None, Some(account)).await
     }
 
     pub(crate) async fn connect_with_auxiliary(
         config: SpawnConfig,
         auxiliary: Child,
     ) -> IoResult<Self> {
-        Self::connect_with_optional_auxiliary(config, Some(auxiliary)).await
+        Self::connect_with_optional_auxiliary(config, Some(auxiliary), #[cfg(windows)] None).await
     }
 
     async fn connect_with_optional_auxiliary(
         config: SpawnConfig,
         mut auxiliary: Option<Child>,
+        #[cfg(windows)] mut account: Option<windows_account::Account>,
     ) -> IoResult<Self> {
         if config.compatibility.is_some()
             && !config.initialize_params.capabilities.as_ref().is_some_and(|capabilities| capabilities.experimental_api)
@@ -192,6 +205,8 @@ impl SpawnAppServerClient {
                 recorder.observe(event)?;
             }
         }
+        #[cfg(windows)]
+        let login = account.as_ref().map(windows_account::Account::login).transpose()?;
         let (command_tx, mut command_rx) = mpsc::channel::<SpawnClientCommand>(channel_capacity);
         let (event_tx, event_rx) = crate::app_server_event_channel();
         let worker_handle = tokio::spawn(async move {
@@ -318,6 +333,17 @@ impl SpawnAppServerClient {
                                         let request_id = request.id.clone();
                                         let method = request.method.clone();
                                         match ServerRequest::try_from(request) {
+                                            #[cfg(windows)]
+                                            Ok(ServerRequest::ChatgptAuthTokensRefresh { request_id, params }) if account.is_some() => {
+                                                let response = account.as_mut().expect("checked bound account")
+                                                    .response(request_id, params.previous_account_id.as_deref()).await;
+                                                if let Err(err) = write_jsonrpc_line(&mut stdin, response, &label).await {
+                                                    let message = err.to_string();
+                                                    let _ = deliver_event(&event_tx, AppServerEvent::Disconnected { message: message.clone() });
+                                                    worker_exit_error = Some((err.kind(), message));
+                                                    break;
+                                                }
+                                            }
                                             Ok(request) => {
                                                 if let Err(err) = deliver_event(
                                                     &event_tx,
@@ -433,6 +459,13 @@ impl SpawnAppServerClient {
                     return Err(IoError::new(ErrorKind::InvalidData, error));
                 }
             }
+        }
+        #[cfg(windows)]
+        if let Some(request) = login
+            && let Err(error) = windows_account::login(&client, request).await
+        {
+            let _ = client.shutdown().await;
+            return Err(error);
         }
         Ok(client)
     }
@@ -670,6 +703,16 @@ fn spawn_label(bin: &str, args: &[String]) -> String {
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn windows_child(command: &mut Command, temp: &std::path::Path) {
+    command.creation_flags(0x0800_0000).env("TEMP", temp).env("TMP", temp);
+    for name in ["SystemRoot", "WINDIR"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+}
+
 fn build_child_command(config: &SpawnConfig) -> Command {
     let mut command = Command::new(&config.bin);
     command
@@ -688,10 +731,13 @@ fn build_child_command(config: &SpawnConfig) -> Command {
     }
 
     if let Some(codex_home) = config.codex_home.as_ref() {
-        command.env("CODEX_HOME", codex_home).env(
-            "TMPDIR",
-            codex_home.join(crate::config::CURATED_CODEX_TMP_DIR),
-        );
+        let temp = codex_home.join(crate::config::CURATED_CODEX_TMP_DIR);
+        command.env("CODEX_HOME", codex_home).env("TMPDIR", &temp);
+        #[cfg(windows)]
+        {
+            windows_child(&mut command, &temp);
+            command.env("USERPROFILE", codex_home).env("APPDATA", codex_home).env("LOCALAPPDATA", codex_home);
+        }
     }
 
     command

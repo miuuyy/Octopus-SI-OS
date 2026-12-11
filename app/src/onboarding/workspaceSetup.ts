@@ -683,7 +683,9 @@ function homeDoorHostSlots(value: unknown): Record<string, Record<string, string
     if (!slots || typeof slots !== "object" || Array.isArray(slots)) throw new Error(`Workspace Home folder access '${door}' must be an object`);
     return [door, Object.fromEntries(Object.entries(slots).map(([slot, root]) => {
       requiredId(slot, "Workspace Home folder-access slot");
-      if (typeof root !== "string" || !root.startsWith("/") || root.includes("\0") || root.trim() !== root) {
+      const windows = typeof window !== "undefined" && window.octopusTransport?.platform === "win32";
+      if (typeof root !== "string" || root.includes("\0") || root.trim() !== root
+        || (windows ? root !== "/" && !/^[A-Za-z]:[\\/]/.test(root) : !root.startsWith("/"))) {
         throw new Error(`Workspace Home folder access '${door}.${slot}' requires an absolute path`);
       }
       return [slot, root];

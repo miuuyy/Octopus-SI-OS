@@ -26,6 +26,9 @@ rustix = { version = "1.1.4", features = ["fs"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = [
     "Win32_Foundation",
+    "Win32_System_IO",
+    "Win32_System_Kernel",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
 ] }
 

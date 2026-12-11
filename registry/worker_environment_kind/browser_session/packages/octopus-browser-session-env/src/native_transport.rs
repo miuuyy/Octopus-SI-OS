@@ -9,8 +9,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Sha256;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::net::UnixStream;
+#[cfg(unix)]
+use tokio::net::UnixStream as Channel;
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::NamedPipeClient as Channel;
+type OwnedReadHalf = tokio::io::ReadHalf<Channel>;
+type OwnedWriteHalf = tokio::io::WriteHalf<Channel>;
 use tokio::time::Instant;
 
 use crate::DecodedRoomInvocation;
@@ -191,10 +195,14 @@ impl NativeTransport {
             .map_err(|_| "native browser private key is malformed")?.try_into().map_err(|_| "native browser key length is invalid")?;
         let manifest = HostManifest { schema_version: 1, host_generation: credential.host_generation, socket_path: credential.socket_path };
         validate_socket_path(&manifest.socket_path)?;
-        let stream = tokio::time::timeout_at(deadline, UnixStream::connect(&manifest.socket_path)).await
+        #[cfg(unix)]
+        let connecting = Channel::connect(&manifest.socket_path);
+        #[cfg(windows)]
+        let connecting = octopus_interface_transport::local_pipe::connect(&manifest.socket_path);
+        let stream = tokio::time::timeout_at(deadline, connecting).await
             .map_err(|_| "native browser host connection timed out")?
             .map_err(|_| "native browser host connection failed")?;
-        let (reader, writer) = stream.into_split();
+        let (reader, writer) = tokio::io::split(stream);
         let mut reader = BufReader::new(reader);
         let bytes = tokio::time::timeout_at(deadline, read_line(&mut reader, &mut Vec::new())).await
             .map_err(|_| "native browser host challenge timed out")??;
@@ -358,6 +366,13 @@ async fn read_line(reader: &mut BufReader<OwnedReadHalf>, bytes: &mut Vec<u8>) -
     }
 }
 
+#[cfg(windows)]
+fn validate_private_path(path: &Path, directory: bool) -> Result<(), String> {
+    if directory { octopus_file_storage::windows::verify_private_directory(path) }
+    else { crate::browser_fs::open_private(path).map(drop) }.map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
 fn validate_private_path(path: &Path, directory: bool) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     if !path.is_absolute() { return Err("native browser private path must be absolute".into()); }
@@ -373,6 +388,12 @@ fn validate_private_path(path: &Path, directory: bool) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn validate_socket_path(path: &Path) -> Result<(), String> {
+    validate_private_path(path.parent().ok_or("browser endpoint has no parent")?, true)
+}
+
+#[cfg(unix)]
 fn validate_socket_path(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     validate_private_path(path.parent().ok_or("native browser socket has no parent")?, true)?;
@@ -401,9 +422,8 @@ fn hex(bytes: &[u8]) -> String { bytes.iter().map(|byte| format!("{byte:02x}")).
 
 fn read_private_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
     validate_private_path(path, false)?;
-    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path).map_err(|_| "native browser private file cannot be opened")?;
+    let file = crate::browser_fs::open_private(path).map_err(|_| "native browser private file cannot be opened")?;
     let mut bytes = Vec::new();
     file.take(max + 1).read_to_end(&mut bytes).map_err(|_| "native browser private file cannot be read")?;
     if bytes.len() as u64 > max { return Err("native browser private file exceeds its byte limit".into()); }
@@ -412,7 +432,6 @@ fn read_private_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
 
 pub fn prepare_private_native_host(roots: &std::collections::BTreeMap<String, PathBuf>) -> Result<std::collections::BTreeMap<String, PathBuf>, String> {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let root = roots.get(HOST_ROOT_SLOT).ok_or("browser door has no native host slot")?;
     validate_private_path(root, true)?;
     let interface = roots.get("activation_secrets_home").ok_or("browser door has no host-formed private interface root")?;
@@ -437,7 +456,7 @@ pub fn prepare_private_native_host(roots: &std::collections::BTreeMap<String, Pa
     if bundle.len() > 4096 { return Err("native browser private bundle exceeds owning door limit".into()); }
     let secrets = interface.join("secrets");
     if !secrets.try_exists().map_err(|_| "browser door secret directory cannot be inspected")? {
-        match std::fs::DirBuilder::new().mode(0o700).create(&secrets) {
+        match crate::browser_fs::mkdir(&secrets) {
             Ok(()) => {}, Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}, Err(_) => return Err("browser door secret directory cannot be created".into()),
         }
     }
@@ -447,12 +466,12 @@ pub fn prepare_private_native_host(roots: &std::collections::BTreeMap<String, Pa
     let mut nonce = [0u8;16];
     getrandom::fill(&mut nonce).map_err(|_| "browser private publication nonce is unavailable")?;
     let temporary = secrets.join(format!(".browser-native-host-{}", hex(&nonce)));
-    let mut file = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&temporary).map_err(|_| "browser private publication cannot open")?;
+    let mut file = crate::browser_fs::create(&temporary).map_err(|_| "browser private publication cannot open")?;
     let result = (|| {
         file.write_all(&bundle).map_err(|_| "browser private publication cannot write")?;
         file.sync_all().map_err(|_| "browser private publication cannot sync")?;
-        std::fs::rename(&temporary, &target).map_err(|_| "browser private publication cannot commit")?;
-        std::fs::File::open(&secrets).and_then(|file| file.sync_all()).map_err(|_| "browser private directory cannot sync")?;
+        crate::browser_fs::publish(&temporary, &target).map_err(|_| "browser private publication cannot commit")?;
+        octopus_file_storage::sync_directory_all(&secrets).map_err(|_| "browser private directory cannot sync")?;
         Ok(roots.clone())
     })();
     if result.is_err() { let _ = std::fs::remove_file(&temporary); }

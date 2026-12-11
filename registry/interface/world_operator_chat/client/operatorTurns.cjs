@@ -581,7 +581,7 @@ async function planExistingProviderSelection(options, input) {
       config, resolveInstallationRoot(options), registryRoot, "topology_planner",
     ), "--inspect-input-payloads", {
       run_record_content: input.currentRunDocument.text, provider: providerInterfaceId,
-    });
+    }, undefined, octopusHome);
     const selected = operatorPayloadArtifactBindings(requiredArray(inspected.selected_payloads, "selected_payloads"));
     if (canonicalJson(selected) !== canonicalJson(previousPayloadBindings)) {
       throw new Error("operator payload profile awaits publication of its installed input selection");
@@ -756,7 +756,7 @@ async function applyOperatorInputRevision(options, input) {
     const prepared = retained ? { status: "prepared" }
       : await runOperatorRevisionCommand(planner, "--prepare-input-revision", {
         ...request, operation, expected_before_content: await fs.readFile(runPath, "utf8"),
-      });
+      }, undefined, octopusHome);
     request.selected_payloads = phase === "rearm" ? input.payloadArtifactBindings : null;
     if (prepared.status === "unchanged") continue;
     if (prepared.status === "deferred") throw operatorRevisionDeferred(prepared);
@@ -767,7 +767,7 @@ async function applyOperatorInputRevision(options, input) {
       const remaining = deadline - Date.now();
       const change = watchLedgerChange(path.join(scope.ledger_root, "movements.jsonl"), Math.max(1, remaining));
       try {
-        const checked = await runOperatorRevisionCommand(planner, "--verify-input-revision", request);
+        const checked = await runOperatorRevisionCommand(planner, "--verify-input-revision", request, undefined, octopusHome);
         if (checked.status === "installed") {
           if (checked.path !== runPath) throw new Error("checked revision changed its exact Run path");
           requiredObject(checked.install, "checked revision installation");
@@ -808,9 +808,9 @@ function operatorRevisionDeferred(proof) {
   return error;
 }
 
-async function runOperatorRevisionCommand(planner, flag, request, maximumResponseBytes = 4 * 1024 * 1024) {
+async function runOperatorRevisionCommand(planner, flag, request, maximumResponseBytes = 4 * 1024 * 1024, octopusHome) {
   const output = await new Promise((resolve, reject) => {
-    const child = spawn(planner, [flag], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(planner, [flag], { stdio: ["pipe", "pipe", "pipe"], ...require("./windowsHost.cjs").launchOptions(octopusHome) });
     const stdout = [], stderr = [];
     let size = 0;
     child.stdout.on("data", (chunk) => {
@@ -834,7 +834,7 @@ async function loadOperatorTaskLifecycle(options) {
   const planner = resolvePackageExecutable(config, resolveInstallationRoot(options), registryRoot, "topology_planner");
   return {
     taskLifecycle: require("../maintenance-lifecycle.cjs"),
-    retirementBarrier: require("../task-retirement.cjs").createTaskRetirementBarrier(planner, runOperatorRevisionCommand),
+    retirementBarrier: require("../task-retirement.cjs").createTaskRetirementBarrier(planner, runOperatorRevisionCommand, options.octopusHome?.()),
   };
 }
 

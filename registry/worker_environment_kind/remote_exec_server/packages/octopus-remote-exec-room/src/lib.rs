@@ -2654,10 +2654,13 @@ mod tests {
         }))
         .unwrap();
         let durable = root.path().join("durable");
-        std::fs::create_dir(&durable).unwrap();
-        let mut durable_permissions = std::fs::metadata(&durable).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut durable_permissions, 0o700);
-        std::fs::set_permissions(&durable, durable_permissions).unwrap();
+        #[cfg(windows)]
+        octopus_file_storage::windows::create_private_directory(&durable).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&durable).unwrap();
+        }
         let room = RemoteExecRoom::new(ToolProcessEnvironment {
             interface: InterfaceId::new("system_remote_test"),
             interface_dir: root.path().join("interface"),

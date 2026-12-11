@@ -48,7 +48,15 @@ impl ProjectedSandbox {
         if !inside_writable {
             return Err(WorkerEnvError::WriteOutsideRoots(path.as_str().to_string()));
         }
-        let inside_protected = self.read_only_subpaths.iter().any(|r| path.is_within(r));
+        let inside_protected = self.read_only_subpaths.iter().any(|r| {
+            #[cfg(windows)]
+            if std::path::Path::new(&path.as_str().to_uppercase())
+                .starts_with(r.as_str().to_uppercase())
+            {
+                return true;
+            }
+            path.is_within(r)
+        });
         if inside_protected {
             return Err(WorkerEnvError::WriteOutsideRoots(format!(
                 "{} is under a protected read-only subpath",

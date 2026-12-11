@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
+const { createBrowserStorage } = require('./browser-storage.cjs');
 
 function check(value, message) {
   if (!value) throw Object.assign(new Error(message), { code: 'standard_history_storage_failed' });
@@ -11,33 +12,32 @@ function canonical(value) {
   return Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object'
     ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value);
 }
-function privateDirectory(directory, create = false) {
-  check(path.isAbsolute(directory) && path.normalize(directory) === directory, 'History directory must be canonical');
-  if (create) try { fs.mkdirSync(directory, { mode: 0o700 }); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+function privateDirectory(hostStorage, directory, create = false) {
+  check(hostStorage.absolute(directory) && path.normalize(directory) === directory, 'History directory must be canonical');
+  if (create) hostStorage.mkdirSync(directory);
   const stat = fs.lstatSync(directory);
-  check(stat.isDirectory() && !stat.isSymbolicLink() && stat.uid === process.getuid()
-    && (stat.mode & 0o777) === 0o700 && fs.realpathSync(directory) === directory, 'History directory must be private and owned');
+  check(stat.isDirectory() && !stat.isSymbolicLink() && hostStorage.access(directory, stat, 0o700)
+    && fs.realpathSync(directory) === directory, 'History directory must be private and owned');
   return directory;
 }
-function childDirectory(parent, name, create) {
-  privateDirectory(parent);
-  check(typeof name === 'string' && /^[a-zA-Z0-9-]+$/.test(name), 'Invalid history directory name');
-  return privateDirectory(path.join(parent, name), create);
+function childDirectory(parent, name, create, hostStorage = createBrowserStorage()) {
+  privateDirectory(hostStorage, parent);
+  check(typeof name === 'string' && /^[a-zA-Z0-9-]+$/.test(name) && hostStorage.validName(name), 'Invalid history directory name');
+  return privateDirectory(hostStorage, path.join(parent, name), create);
 }
-function openStandardHistoryStorage({ directory, identity, create, maxEntries, maxBytes }) {
-  privateDirectory(directory);
+function openStandardHistoryStorage({ directory, hostStorage = createBrowserStorage(), identity, create, maxEntries, maxBytes }) {
+  privateDirectory(hostStorage, directory);
   check(typeof create === 'boolean' && identity && typeof identity.api === 'string', 'Explicit history storage identity and purpose required');
   check(Number.isSafeInteger(maxEntries) && maxEntries > 0 && maxEntries <= 100000
     && Number.isSafeInteger(maxBytes) && maxBytes >= 1024 && maxBytes <= 96 * 1024 * 1024, 'Invalid history retention bounds');
   const filename = path.join(directory, 'standard-history.sqlite'), expected = canonical({ identity, maxEntries, maxBytes });
   let created = false;
   if (create) try {
-    const fd = fs.openSync(filename, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
-    fs.closeSync(fd); created = true;
+    hostStorage.createEmptySync(filename); created = true;
   } catch (error) { if (error.code !== 'EEXIST') throw error; }
   const stat = fs.lstatSync(filename);
-  check(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && stat.uid === process.getuid()
-    && (stat.mode & 0o777) === 0o600, 'History database must be a private owned regular file');
+  check(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && hostStorage.access(filename, stat, 0o600),
+    'History database must be a private owned regular file');
   const db = new DatabaseSync(filename, { readOnly: !create });
   try {
     db.exec('PRAGMA busy_timeout=2000; PRAGMA trusted_schema=OFF;');

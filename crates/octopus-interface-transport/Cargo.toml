@@ -41,3 +41,6 @@ octopus-util-pty = { path = "../../registry/worker_environment_kind/process_sess
 [dev-dependencies]
 octopus-policy = { path = "../octopus-policy" }
 tempfile = "3.23.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }

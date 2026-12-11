@@ -7,7 +7,7 @@ fn managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes() {
     let owner = root.join("world_provider_codex/packages/bin");
     std::fs::create_dir_all(&owner).unwrap();
     std::fs::create_dir_all(root.join("world_provider_chatgpt/packages/bin")).unwrap();
-    let binary = owner.join("codex");
+    let binary = owner.join(BINARY);
     let bytes = b"managed provider executable";
     std::fs::write(&binary, bytes).unwrap();
     for name in RELEASE.legal.keys() {
@@ -19,7 +19,8 @@ fn managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let helper = owner.join("codex-code-mode-host");
+    let helper_name = format!("codex-code-mode-host{}", std::env::consts::EXE_SUFFIX);
+    let helper = owner.join(&helper_name);
     std::fs::copy(&binary, &helper).unwrap();
     let platform = platform_release().unwrap();
     let receipt = ManagedCliReceipt {
@@ -30,7 +31,7 @@ fn managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes() {
             RELEASE.tag
         ),
         archive_sha256: platform.archive_sha256.clone(),
-        executable: "codex".into(),
+        executable: BINARY.into(),
         executable_sha256: hex::encode(Sha256::digest(bytes)),
         executable_bytes: bytes.len() as u64,
         schema_baseline: RELEASE.tag.clone(),
@@ -46,7 +47,7 @@ fn managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes() {
                 archive_sha256: platform.companions["codex-code-mode-host"]
                     .archive_sha256
                     .clone(),
-                executable: "codex-code-mode-host".into(),
+                executable: helper_name,
                 executable_sha256: hex::encode(Sha256::digest(bytes)),
                 executable_bytes: bytes.len() as u64,
                 signing: None,
@@ -63,7 +64,7 @@ fn managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes() {
     };
     publish(&receipt);
     let import = ManagedCliImport {
-        executable: "interface://world_provider_codex/packages/bin/codex".into(),
+        executable: format!("interface://world_provider_codex/packages/bin/{BINARY}"),
     };
     assert_eq!(
         import.resolve_in(&root).unwrap(),

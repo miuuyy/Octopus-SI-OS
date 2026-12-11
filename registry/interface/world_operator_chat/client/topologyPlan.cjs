@@ -80,7 +80,7 @@ async function planOperatorChatTopology({
     conversation,
   });
   const stdout = await new Promise((resolve, reject) => {
-    const child = spawn(topologyPlanner, [], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(topologyPlanner, [], { stdio: ["pipe", "pipe", "pipe"], ...require("./windowsHost.cjs").launchOptions(octopusHome) });
     const out = [];
     const err = [];
     child.stdout.on("data", (chunk) => out.push(chunk));
@@ -711,6 +711,10 @@ function interfaceSocketPath(octopusHome, interfaceId) {
 }
 
 async function interfaceSocketIdentity(octopusHome, interfaceId) {
+  if (process.platform === "win32") {
+    const { storage, pipeName } = require("./windowsHost.cjs");
+    return storage().pipeIdentity(pipeName(interfaceSocketPath(octopusHome, interfaceId)));
+  }
   let stat;
   try { stat = await fs.lstat(interfaceSocketPath(octopusHome, interfaceId), { bigint: true }); }
   catch (error) {
