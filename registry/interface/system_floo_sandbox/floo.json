@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "api_url": "https://api.getfloo.com",
+  "app_name": "octopus",
+  "dockerfile": "FROM python:3.12-slim-trixie\n",
+  "sandbox_timeout_seconds": 600,
+  "request_timeout_ms": 120000,
+  "max_output_bytes": 8388608,
+  "max_file_bytes": 8388608,
+  "env_override_allowlist": [
+    "CI",
+    "LANG",
+    "LC_ALL",
+    "TERM"
+  ]
+}

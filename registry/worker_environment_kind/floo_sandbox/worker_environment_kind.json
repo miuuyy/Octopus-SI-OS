@@ -1,0 +1,34 @@
+{
+  "worker_environment_kind_id": "floo_sandbox",
+  "substrate_family": "floo_sandbox",
+  "door_driver_refs": [
+    "system_floo_sandbox"
+  ],
+  "tool_process_bins": [
+    "target/debug/octopus-floo-sandbox-room-tool"
+  ],
+  "worker_consent": "explicit_ceiling",
+  "instance_config_files": [
+    "floo.json"
+  ],
+  "supported_executor_kinds": [
+    "exec"
+  ],
+  "capabilities": [
+    "sandbox",
+    "process_exec",
+    "filesystem",
+    "network_client",
+    "artifact_capture",
+    "recoverable_instance"
+  ],
+  "boundary_defaults": {
+    "read_root_refs": [],
+    "write_root_refs": [],
+    "protected_read_only_subpaths": [],
+    "network_ceiling": "restricted"
+  },
+  "lifecycle": {
+    "requires_release": true
+  }
+}
