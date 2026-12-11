@@ -1521,15 +1521,21 @@ pub fn validate_checked_owner_transition(transition: &CheckedRunTransition) -> R
         return Err("checked owner role grant differs from its original admitted bindings".into());
     }
     let mut context_inputs = Vec::new();
+    let mut payload = BTreeSet::new();
     for (provider, state) in &before.interface_state {
         let Some(value) = state.get(RUN_AUTHORING_BINDING) else { continue; };
         let topology: BoundRunAuthoringTopology = serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
         topology.validate_identity(&before, provider)?;
+        if topology.checkpoints.iter().any(|template| template.owner_authoring.as_ref() == Some(&transition.writer)) {
+            payload.extend(topology.payload_artifact_bindings.iter().map(|reference| reference.id.clone()));
+        }
         for template in topology.checkpoints.iter().filter(|template| template.role == RunAuthoringCheckpointRole::OwnerInput
             && template.include_context && template.owner_authoring.as_ref() == Some(&transition.writer)) {
             context_inputs.push((template.clone(), provider_context_bindings(&before, provider)?));
         }
     }
+    let declared = |bindings: &[ArtifactBinding]| without_outputs(bindings).into_iter().filter(|binding| !payload.contains(&binding.id)).collect::<Vec<_>>();
+    let original = declared(&original);
     for (record, ids, publishing) in [(&before,&before_owned,false),(&after,&after_owned,true)] {
         let raw = raw_ids(record)?;
         if !raw.is_subset(ids) { return Err("checked owner does not own its raw output checkpoints".into()); }
@@ -1545,7 +1551,7 @@ pub fn validate_checked_owner_transition(transition: &CheckedRunTransition) -> R
                 }
                 continue;
             }
-            if bindings.iter().any(|binding|!binding.access.read || (output_ids.contains(&binding.id) && binding.access != octopus_policy::ArtifactAccess::read_only())) || without_outputs(bindings) != original {
+            if bindings.iter().any(|binding|!binding.access.read || (output_ids.contains(&binding.id) && binding.access != octopus_policy::ArtifactAccess::read_only())) || declared(bindings) != original {
                 return Err("checked owner changed its exact role, prelude or topology bindings".into());
             }
         }
