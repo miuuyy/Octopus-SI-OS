@@ -362,6 +362,8 @@ hash. A change to the selected value invalidates the continuation.
 A completed `create_run` reports the run identity, checkpoint counts and
 the hash of the authored record. The write summary identifies the tool,
 correlation and file count. The exact write result stays in the ledger.
+Before accepting a delivery result after a restart, the provider checks the
+retained write receipt against the original call and its planned files.
 `revise_run` also reports the path and resulting hash for each proposed file.
 Check `installed` separately from `seed_admitted`. A run can be installed
 even when the assignment is refused. Admission alone never establishes

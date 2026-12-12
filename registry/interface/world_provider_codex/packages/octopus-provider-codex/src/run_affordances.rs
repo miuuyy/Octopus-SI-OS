@@ -596,7 +596,7 @@ impl NativePending {
         }
     }
 
-    pub fn receipt_completes(&self, result: &Value) -> Result<bool, String> {
+    fn checked_result(&self, result: &Value) -> Result<ToolResultArtifact, String> {
         let receipt: ToolResultArtifact = serde_json::from_value(result.clone())
             .map_err(|error| format!("native operation result is malformed: {error}"))?;
         if receipt.tool != self.effect.tool
@@ -604,6 +604,34 @@ impl NativePending {
         {
             return Err("native operation result belongs to another tool or correlation".into());
         }
+        match &self.state {
+            NativePhase::AppliedSeeding { files, write_receipt, .. }
+            | NativePhase::PinnedAppliedSeeding { files, write_receipt, .. }
+            | NativePhase::Seeding { files, write_receipt, .. } => {
+                let write: ToolResultArtifact = serde_json::from_value(write_receipt.clone())
+                    .map_err(|e| format!("invalid retained authoring receipt: {e}"))?;
+                if !write.ok || write.correlation_id.is_none() || files.is_empty() {
+                    return Err("retained authoring receipt lacks a correlated successful write".into());
+                }
+                let body = write.body.ok_or("retained authoring receipt has no body")?;
+                let ordered = if matches!(self.state, NativePhase::Seeding { .. }) {
+                    body["result"] == "ordered_file_writes"
+                } else {
+                    let expected = format!("{}:write", call_identity(&self.source_run, &self.call_id)?);
+                    if write.correlation_id.as_deref() != Some(expected.as_str()) {
+                        return Err("retained authoring receipt belongs to another native call".into());
+                    }
+                    true
+                };
+                validate_written_files(ordered, &body, files)?;
+            }
+            _ => {}
+        }
+        Ok(receipt)
+    }
+
+    pub fn receipt_completes(&self, result: &Value) -> Result<bool, String> {
+        let receipt = self.checked_result(result)?;
         if !receipt.ok {
             return Ok(true);
         }
@@ -665,13 +693,7 @@ impl NativePending {
     }
 
     pub fn advance(&self, result: &Value) -> Result<NativeStep, String> {
-        let receipt: ToolResultArtifact = serde_json::from_value(result.clone())
-            .map_err(|error| format!("native operation result is malformed: {error}"))?;
-        if receipt.tool != self.effect.tool
-            || receipt.correlation_id.as_deref() != Some(self.effect.correlation_id.as_str())
-        {
-            return Err("native operation result belongs to another tool or correlation".into());
-        }
+        let receipt = self.checked_result(result)?;
         if !receipt.ok {
             return Ok(NativeStep::Complete {
                 result: self.failure_result(result),
@@ -1793,6 +1815,15 @@ fn validate_file_receipt(
     body: &Value,
     files: &[FileProof],
 ) -> Result<(), String> {
+    let ordered = match effect.arguments.get("ordered") {
+        Some(Value::Bool(true)) => true,
+        None => false,
+        Some(_) => return Err("native authoring call has an invalid ordered declaration".into()),
+    };
+    validate_written_files(ordered, body, files)
+}
+
+fn validate_written_files(ordered: bool, body: &Value, files: &[FileProof]) -> Result<(), String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Written {
@@ -1812,11 +1843,6 @@ fn validate_file_receipt(
     }
     let written: Written = serde_json::from_value(body.clone())
         .map_err(|error| format!("native authoring file evidence is malformed: {error}"))?;
-    let ordered = match effect.arguments.get("ordered") {
-        Some(Value::Bool(true)) => true,
-        None => false,
-        Some(_) => return Err("native authoring call has an invalid ordered declaration".into()),
-    };
     if written.result
         != if ordered {
             "ordered_file_writes"
@@ -2417,6 +2443,11 @@ mod tests {
         assert_eq!(result["seed_admitted"], true);
         assert_eq!(result["work_completed"], false);
         assert_eq!(result["operation"], "create_work");
+        let mut damaged = next.clone();
+        let NativePhase::Seeding { write_receipt, .. } = &mut damaged.state else { unreachable!() };
+        write_receipt["body"]["writes"][0]["bytes"] = json!(9999);
+        assert!(damaged.receipt_completes(&admitted).is_err());
+        assert!(damaged.advance(&admitted).is_err());
         let mut corrupt = admitted;
         corrupt["body"]["admitted"]["other"] = json!(true);
         assert!(next.advance(&corrupt).is_err());

@@ -85,7 +85,7 @@ done
     let operation = native.then(|| serde_json::json!({
         "call_id":"create-1","operation_name":"create_run","source_run":"run-a",
         "effect":{"tool":tool,"correlation_id":"call-1","arguments":{}},
-        "state":{"phase":"applied_seeding","created":{"run_id":"created-run"},"files":[],"write_receipt":{"ok":true},"validation":{}},
+        "state":completed_creation("created-run", "create-1"),
     }));
     let mut pending = continuity("world_provider_codex", "run-a", "thr-exact", 7, Some(CodexPendingContinuity::DynamicTool {
         native_operation: operation, turn_id: "turn-1".into(), call_id: "call-1".into(), tool: tool.into(),

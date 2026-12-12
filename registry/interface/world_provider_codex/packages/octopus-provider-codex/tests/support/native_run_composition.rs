@@ -848,12 +848,11 @@ fn full_authored_run_preserves_wait_return_and_verification_then_checks_real_ord
         std::fs::read_to_string(&plan.run_write.path).unwrap(),
         authored.writes.last().unwrap().content
     );
-    let NativeStep::Complete { result } = seed_pending
-        .advance(&json!(ToolResultArtifact::success(
-            &seed.tool,
-            Some(seed.correlation_id),
-            json!({"admitted":{"seq":17}})
-        )))
+    let mut foreign = seed_pending.clone();
+    foreign.call_id = "different-creation".into();
+    let admission = json!(ToolResultArtifact::success(&seed.tool, Some(seed.correlation_id.clone()), json!({"admitted":{"seq":17}})));
+    assert!(foreign.advance(&admission).unwrap_err().contains("another native call"));
+    let NativeStep::Complete { result } = seed_pending.advance(&admission)
         .unwrap()
     else {
         panic!("seed result absent")
