@@ -4,7 +4,9 @@ mod peers;
 pub use peers::bind_private_acl_peers;
 pub mod pipe;
 pub use broker::open_local_pipe;
-pub use delegation::{delegate, DelegateRequest, DelegatedLaunch, Delegation};
+pub use delegation::{
+    delegate, DelegateRequest, DelegatedChild, DelegatedLaunch, DelegatedProcess, Delegation,
+};
 pub use pipe::LocalPipeMode;
 mod access;
 mod container;
@@ -232,10 +234,7 @@ pub fn run(verify: fn(&DelegateRequest) -> Result<DelegatedLaunch, String>) -> R
     let mut args = std::env::args_os().skip(1);
     let manifest = args.next().ok_or("missing Windows process authority")?;
     if restricted_parent().map_err(|e| e.to_string())? {
-        if manifest != delegation::HELPER || args.next().is_some() {
-            return Err("an AppContainer may only relay a verified launch".into());
-        }
-        return delegation::relay().map_err(|e| e.to_string());
+        return Err("the Windows process authority requires a trusted host".into());
     }
     if !std::env::var_os("LOCALAPPDATA").is_some_and(|path| Path::new(&path).is_absolute()) {
         return Err("the Windows authority launcher requires the account's absolute LOCALAPPDATA to create an AppContainer".into());

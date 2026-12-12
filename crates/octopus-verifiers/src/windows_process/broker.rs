@@ -17,7 +17,8 @@ use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 const INHERITED: &str = "OCTOPUS_PRIVATE_PIPE_TRANSPORT";
-const MAX_REQUEST: usize = 1 << 17;
+const MAX_FRAME: usize = 1 << 17;
+type DelegationReply = Result<delegation::Attached, String>;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,13 +99,21 @@ impl Endpoint {
         std::thread::Builder::new()
             .name("octopus-local-pipes".into())
             .spawn(move || {
-                while let Ok(request) = channel.receive() {
+                while let Ok(request) = channel.receive::<Request>() {
                     let answer = match request {
                         Request::Open { path, mode } => serve(path, mode, &roots, &exact, &target),
-                        Request::Delegate(attach) => match &delegation {
-                            Some(host) => host.accept(&target, attach).map(|()| 0),
-                            None => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
-                        },
+                        Request::Delegate(attach) => {
+                            let reply: DelegationReply = match &delegation {
+                                Some(host) => {
+                                    host.accept(&target, attach).map_err(|e| e.to_string())
+                                }
+                                None => Err("Windows tool delegation is not authorized".into()),
+                            };
+                            if channel.send(&reply).is_err() {
+                                break;
+                            }
+                            continue;
+                        }
                         Request::Peer { sid, file } => match &owner {
                             Some(owner) => {
                                 super::peers::allowed(owner, &sid, &target, file).map(usize::from)
@@ -195,11 +204,11 @@ impl Channel {
         })))
     }
 
-    fn receive(&mut self) -> io::Result<Request> {
+    fn receive<T: serde::de::DeserializeOwned>(&mut self) -> io::Result<T> {
         let mut length = [0u8; 4];
         self.input.read_exact(&mut length)?;
         let size = u32::from_le_bytes(length) as usize;
-        if size > MAX_REQUEST {
+        if size > MAX_FRAME {
             return Err(io::Error::from(io::ErrorKind::InvalidData));
         }
         let mut request = vec![0; size];
@@ -207,14 +216,17 @@ impl Channel {
         serde_json::from_slice(&request).map_err(io::Error::other)
     }
 
-    fn submit(&mut self, request: Request) -> io::Result<usize> {
-        let request = serde_json::to_vec(&request).map_err(io::Error::other)?;
-        if request.len() > MAX_REQUEST {
+    fn send(&mut self, message: &impl Serialize) -> io::Result<()> {
+        let bytes = serde_json::to_vec(message).map_err(io::Error::other)?;
+        if bytes.len() > MAX_FRAME {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
         }
-        self.output
-            .write_all(&(request.len() as u32).to_le_bytes())?;
-        self.output.write_all(&request)?;
+        self.output.write_all(&(bytes.len() as u32).to_le_bytes())?;
+        self.output.write_all(&bytes)
+    }
+
+    fn submit(&mut self, request: Request) -> io::Result<usize> {
+        self.send(&request)?;
         let mut response = [0; 8];
         self.input.read_exact(&mut response)?;
         let value = i64::from_le_bytes(response);
@@ -233,10 +245,13 @@ fn client() -> io::Result<Option<&'static Mutex<Channel>>> {
     }
 }
 
-pub(super) fn require_client() -> io::Result<()> {
+fn required_client() -> io::Result<&'static Mutex<Channel>> {
     client()?
-        .map(|_| ())
         .ok_or_else(|| io::Error::other("delegation requires a private Windows authority channel"))
+}
+
+pub(super) fn require_client() -> io::Result<()> {
+    required_client().map(|_| ())
 }
 
 fn submit(request: Request) -> io::Result<Option<usize>> {
@@ -250,11 +265,14 @@ fn submit(request: Request) -> io::Result<Option<usize>> {
         .map(Some)
 }
 
-pub(super) fn attach(request: delegation::Attach) -> io::Result<()> {
-    if submit(Request::Delegate(request))? != Some(0) {
-        return Err(io::Error::other("Windows tool delegation was refused"));
-    }
-    Ok(())
+pub(super) fn attach(request: delegation::Attach) -> io::Result<delegation::Attached> {
+    let mut channel = required_client()?
+        .lock()
+        .map_err(|_| io::Error::other("local transport unavailable"))?;
+    channel.send(&Request::Delegate(request))?;
+    channel
+        .receive::<DelegationReply>()?
+        .map_err(io::Error::other)
 }
 
 pub(super) fn check_peer(sid: &str, file: &File) -> bool {
@@ -302,5 +320,26 @@ mod tests {
         assert_eq!(&byte, b"Q");
         child.input.read_exact(&mut byte).unwrap();
         assert_eq!(&byte, b"A");
+    }
+
+    #[test]
+    fn delegation_frames_preserve_refusals_and_reject_excess_lengths() {
+        let Endpoint {
+            mut parent,
+            mut child,
+        } = Endpoint::create().unwrap();
+        let message = "tool request rejected for Рабочая среда";
+        let denied: DelegationReply = Err(message.into());
+        parent.send(&denied).unwrap();
+        assert_eq!(
+            child.receive::<DelegationReply>().unwrap().err().as_deref(),
+            Some(message)
+        );
+        parent
+            .output
+            .write_all(&((MAX_FRAME + 1) as u32).to_le_bytes())
+            .unwrap();
+        let failure = child.receive::<DelegationReply>().err().unwrap();
+        assert_eq!(failure.kind(), io::ErrorKind::InvalidData);
     }
 }

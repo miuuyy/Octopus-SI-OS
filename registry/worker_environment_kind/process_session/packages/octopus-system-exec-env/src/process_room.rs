@@ -536,115 +536,71 @@ impl ProcessRoom {
             .await?;
         let process = self.process(formation).await?;
         let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
-        let mut after_seq = Some(0u64);
+        // Exit and pipe EOF can arrive in either order. Subscribe to the complete
+        // event sequence so output published after Exited is read through Closed.
+        let mut events = process.subscribe_events();
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let mut truncated = false;
-        loop {
-            let remaining_time = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining_time.is_zero() {
-                let _ = process.terminate().await;
-                return Ok(exec_run_result(
-                    process.process_id(),
-                    false,
-                    None,
-                    Some("timeout"),
-                    &stdout,
-                    &stderr,
-                    truncated,
-                ));
+        let mut exit_code = None;
+        let mut expected_seq = 1u64;
+        let reason = loop {
+            if events.replay_truncated() {
+                break "output_history_gap";
             }
-            let captured = stdout.len().saturating_add(stderr.len());
-            if captured >= max_output_bytes {
-                let _ = process.terminate().await;
-                return Ok(exec_run_result(
-                    process.process_id(),
-                    false,
-                    None,
-                    Some("output_limit"),
-                    &stdout,
-                    &stderr,
-                    true,
-                ));
+            if tokio::time::Instant::now() >= deadline {
+                break "timeout";
             }
-            let wait_ms = remaining_time
-                .min(Duration::from_millis(1_000))
-                .as_millis()
-                .try_into()
-                .unwrap_or(1_000);
-            let response = process
-                .read(after_seq, Some(max_output_bytes - captured), Some(wait_ms))
-                .await
-                .map_err(|error| format!("exec.run output read failed: {error}"))?;
-            if let Some(failure) = response.failure.as_deref() {
-                let _ = process.terminate().await;
-                return Err(format!("exec.run process failed: {failure}"));
+            let event = match tokio::time::timeout_at(deadline, events.recv()).await {
+                Ok(Ok(event)) => event,
+                Ok(Err(_)) => break "output_history_gap",
+                Err(_) => break "timeout",
+            };
+            if event.seq().is_some_and(|seq| seq != expected_seq) {
+                break "output_history_gap";
             }
-            let mut expected_seq = after_seq.unwrap_or(0).saturating_add(1);
-            for chunk in response.chunks {
-                if chunk.seq != expected_seq {
+            expected_seq = expected_seq.saturating_add(1);
+            match event {
+                ExecProcessEvent::Output(chunk) => {
+                    let remaining = max_output_bytes
+                        .saturating_sub(stdout.len().saturating_add(stderr.len()));
+                    let take = remaining.min(chunk.chunk.0.len());
+                    let target = match chunk.stream {
+                        ExecOutputStream::Stdout | ExecOutputStream::Pty => &mut stdout,
+                        ExecOutputStream::Stderr => &mut stderr,
+                    };
+                    target.extend_from_slice(&chunk.chunk.0[..take]);
+                    if take < chunk.chunk.0.len() {
+                        break "output_limit";
+                    }
+                }
+                ExecProcessEvent::Exited { exit_code: status, .. } => exit_code = Some(status),
+                ExecProcessEvent::Closed { .. } => {
+                    return Ok(exec_run_result(
+                        process.process_id(),
+                        exit_code.is_some(),
+                        exit_code,
+                        exit_code.is_none().then_some("closed_without_exit_status"),
+                        &stdout,
+                        &stderr,
+                        false,
+                    ));
+                }
+                ExecProcessEvent::Failed(error) => {
                     let _ = process.terminate().await;
-                    return Ok(exec_run_result(
-                        process.process_id(),
-                        false,
-                        response.exit_code,
-                        Some("output_history_gap"),
-                        &stdout,
-                        &stderr,
-                        true,
-                    ));
-                }
-                expected_seq = expected_seq.saturating_add(1);
-                after_seq = Some(chunk.seq);
-                let remaining =
-                    max_output_bytes.saturating_sub(stdout.len().saturating_add(stderr.len()));
-                let take = remaining.min(chunk.chunk.0.len());
-                let target = match chunk.stream {
-                    ExecOutputStream::Stdout | ExecOutputStream::Pty => &mut stdout,
-                    ExecOutputStream::Stderr => &mut stderr,
-                };
-                target.extend_from_slice(&chunk.chunk.0[..take]);
-                if take < chunk.chunk.0.len() {
-                    truncated = true;
-                    break;
+                    return Err(format!("exec.run process failed: {error}"));
                 }
             }
-            if truncated {
-                let _ = process.terminate().await;
-                return Ok(exec_run_result(
-                    process.process_id(),
-                    false,
-                    response.exit_code,
-                    Some("output_limit"),
-                    &stdout,
-                    &stderr,
-                    true,
-                ));
-            }
-            if response.closed {
-                let Some(exit_code) = response.exit_code else {
-                    return Ok(exec_run_result(
-                        process.process_id(),
-                        false,
-                        None,
-                        Some("closed_without_exit_status"),
-                        &stdout,
-                        &stderr,
-                        false,
-                    ));
-                };
-                return Ok(exec_run_result(
-                    process.process_id(),
-                    true,
-                    Some(exit_code),
-                    None,
-                    &stdout,
-                    &stderr,
-                    false,
-                ));
-            }
-            after_seq = response.next_seq.checked_sub(1).or(after_seq);
-        }
+        };
+        let _ = process.terminate().await;
+        Ok(exec_run_result(
+            process.process_id(),
+            false,
+            exit_code,
+            Some(reason),
+            &stdout,
+            &stderr,
+            reason != "timeout",
+        ))
     }
 
     async fn file_read(
@@ -2652,7 +2608,7 @@ mod tests {
         assert_eq!(one_shot["ok"], true, "{one_shot}");
         assert_eq!(one_shot["body"]["completed"], true, "{one_shot}");
         assert_eq!(one_shot["body"]["output"]["exit_code"], 0, "{one_shot}");
-        assert_eq!(one_shot["body"]["output"]["stdout"], "OCTOPUS-ONESHOT");
+        assert_eq!(one_shot["body"]["output"]["stdout"], "OCTOPUS-ONESHOT", "{one_shot}");
 
         let started = invoke(
             &room,

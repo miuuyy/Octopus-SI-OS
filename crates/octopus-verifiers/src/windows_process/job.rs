@@ -140,7 +140,7 @@ impl ProcessJob {
     }
 }
 
-fn resume_primary(child: &impl AsRawHandle) -> io::Result<()> {
+pub(super) fn resume_primary(child: &impl AsRawHandle) -> io::Result<()> {
     let pid = unsafe { GetProcessId(child.as_raw_handle()) };
     if pid == 0 {
         return Err(io::Error::last_os_error());

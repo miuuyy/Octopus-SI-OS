@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
+const { setTimeout: delay } = require("node:timers/promises");
 const { createRuntimePackager, isPackagedExecutable } = require("./runtime-package.cjs");
 const { copyTree, copyFile } = require("./package-copy.cjs");
 const { clientRuntime, fetchElectron } = require("../native/runtime.cjs");
@@ -230,17 +231,36 @@ function validateClient(executable, application) {
   run(cli, ["--help"], application, { stdio: "pipe" });
 }
 
-function promote(stage, destination) {
+async function moveBuild(source, destination) {
+  const original = fs.lstatSync(source, { bigint: true });
+  if (!original.isDirectory()) throw new Error(`Invalid Windows build directory: ${source}`);
+  const waits = [80, 160, 320, 640, 1000, 1500, 2000, 2500];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.promises.rename(source, destination);
+      return;
+    } catch (error) {
+      if (!["EPERM", "EBUSY", "EACCES"].includes(error.code) || attempt >= waits.length) throw error;
+      if (!attempt) console.warn(`Windows refused to move ${source} (${error.code}). Retrying the same rename for up to 9 seconds.`);
+      await delay(waits[attempt]);
+      const current = fs.lstatSync(source, { bigint: true });
+      if (current.dev !== original.dev || current.ino !== original.ino || !current.isDirectory()
+        || fs.lstatSync(destination, { throwIfNoEntry: false })) throw error;
+    }
+  }
+}
+
+async function promote(stage, destination) {
   const old = fs.lstatSync(destination, { throwIfNoEntry: false });
   if (old && !old.isDirectory()) throw new Error(`Build destination is not a regular directory: ${destination}`);
   const previous = destination + "." + crypto.randomUUID();
-  if (old) fs.renameSync(destination, previous);
-  try { fs.renameSync(stage, destination); }
+  if (old) await moveBuild(destination, previous);
+  try { await moveBuild(stage, destination); }
   catch (error) {
-    if (old) fs.renameSync(previous, destination);
+    if (old) await moveBuild(previous, destination);
     throw error;
   }
-  if (old) fs.rmSync(previous, { recursive: true });
+  if (old) await fs.promises.rm(previous, { recursive: true, maxRetries: 5 });
 }
 
 function createInstaller(directory) {
@@ -296,8 +316,8 @@ async function packageWindows({ installer = true } = {}) {
     }, null, 2) + "\n");
     engine.sealBrowserEngine({ mode: "standard", platform: "win32", bundleRoot: stage, architecture: "x64", electronVersion: clientRuntime().electron });
     validateClient(executable, application);
-    promote(stage, output);
-  } finally { fs.rmSync(stage, { recursive: true, force: true }); }
+    await promote(stage, output);
+  } finally { await fs.promises.rm(stage, { recursive: true, force: true, maxRetries: 5 }); }
   const setup = installer ? createInstaller(output) : null;
   return { directory: output, executable: path.join(output, "Octopus.exe"), installer: setup };
 }
@@ -313,4 +333,4 @@ if (require.main === module) Promise.resolve().then(async () => {
   process.exitCode = 1;
 }).finally(() => require("./build-space-notice.cjs").printBuildSpaceNotice());
 
-module.exports = { packageWindows, buildWindowsRuntime, validateRuntimeImports };
+module.exports = { packageWindows, buildWindowsRuntime, validateRuntimeImports, promote };

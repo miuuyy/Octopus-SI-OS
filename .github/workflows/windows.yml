@@ -72,7 +72,7 @@ jobs:
             '-p octopus-ledger-store --lib durable_log_replays_bit_identical'
             '-p octopus-app --bin octopus control_socket_path_is_the_right_to_stop_and_restart_the_instance'
             '-p octopus-app --bin octopus offline_home_bootstrap_initializes_empty_home_idempotently_without_daemon'
-            '-p octopus-verifiers --lib broker_endpoints_read_only_the_other_side'
+            '-p octopus-verifiers --lib windows_process::broker::tests'
             '-p octopus-process-session-tool-runtime --test windows_authority'
             '-p octopus-process-session-tool-runtime --lib windows_delegation_'
             '-p octopus-verifiers --test windows_delegation'

@@ -215,10 +215,9 @@ async fn file_write_process_case(ordered: bool) {
     let kind_id = WorkerEnvironmentKindId::new("system_room");
     let (kind, _) = registry.get(&kind_id).unwrap();
     let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
     #[cfg(windows)]
-    let root = octopus_file_storage::windows::normalize(&temp.path().canonicalize().unwrap()).unwrap();
-    #[cfg(unix)]
-    let root = temp.path();
+    let root = octopus_file_storage::windows::normalize(&root).unwrap();
     let run_records_root = root.join("runs");
     let ee_instances_root = root.join("ees");
     let process_var_dir = root.join("process-var");
@@ -438,6 +437,12 @@ async fn file_write_process_case(ordered: bool) {
         let mut refused: Value = serde_json::from_slice(&std::fs::read(effects.join("1.receipt.json")).unwrap()).unwrap();
         assert_eq!(applied.as_object_mut().unwrap().remove("publication").unwrap()["digest_algorithm"], "blake3");
         assert_eq!(refused.as_object_mut().unwrap().remove("publication").unwrap()["outcome"], "not_applied");
+        let intent: Value = serde_json::from_slice(&std::fs::read(effects.join("intent.json")).unwrap()).unwrap();
+        assert_eq!(intent["batch_content_hash"], canonical_hash(&arguments));
+        for (index, receipt) in [&applied, &refused].into_iter().enumerate() {
+            assert_eq!(intent["writes"][index]["path"], arguments["writes"][index]["path"]);
+            assert_eq!(receipt["path"], arguments["writes"][index]["path"]);
+        }
         assert_eq!(applied["outcome"], "applied");
         assert_eq!(refused["outcome"], "refused");
         assert_eq!(refused["observed_hash"], ContentHash::of_bytes(b"peer generation 2").to_hex());

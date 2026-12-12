@@ -7,30 +7,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::{AsRawHandle, OwnedHandle};
-use std::os::windows::process::CommandExt;
+use std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle};
+use std::os::windows::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::ptr::{null, null_mut};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitStatus, Stdio};
+use std::ptr::null_mut;
 use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{
-    DuplicateHandle, LocalFree, DUPLICATE_SAME_ACCESS, ERROR_IO_PENDING, HANDLE, WAIT_OBJECT_0,
-    WAIT_TIMEOUT,
+    DuplicateHandle, LocalFree, DUPLICATE_CLOSE_SOURCE, DUPLICATE_SAME_ACCESS, HANDLE,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::{Authorization::ConvertSidToStringSidW, PSID};
 use windows_sys::Win32::Storage::FileSystem::{
-    GetFileType, WriteFile, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_TYPE_PIPE,
-};
-use windows_sys::Win32::System::Console::{
-    GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    GetFileType, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_TYPE_PIPE,
 };
 use windows_sys::Win32::System::JobObjects::IsProcessInJob;
 use windows_sys::Win32::System::Threading::*;
-use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 
-pub(super) const HELPER: &str = "--relay-verified-tool";
 pub(super) const OWNER_SID: &str = "OCTOPUS_WINDOWS_AUTHORITY_OWNER_SID";
 const MAX_ERROR: usize = 8192;
 
@@ -138,7 +132,6 @@ pub fn delegate(
     }
     prepared.windows_policy()?;
     super::bind_private_acl_peers().map_err(|e| e.to_string())?;
-    prepared.args = vec![HELPER.into()];
     Ok(Delegation(request))
 }
 
@@ -146,10 +139,19 @@ pub fn delegate(
 #[serde(deny_unknown_fields)]
 pub(super) struct Attach {
     request: DelegateRequest,
-    process: usize,
     generation_job: usize,
-    input: usize,
-    output: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Attached {
+    pid: u32,
+    process: usize,
+    stdin: usize,
+    stdout: usize,
+    stderr: usize,
+    start: usize,
+    ack: usize,
 }
 
 fn duplicate(source: HANDLE, handle: usize, target: HANDLE) -> io::Result<HANDLE> {
@@ -175,107 +177,170 @@ pub(super) fn local(source: HANDLE, handle: usize) -> io::Result<OwnedHandle> {
     owned(duplicate(source, handle, unsafe { GetCurrentProcess() })?)
 }
 
-fn pipe(source: HANDLE, handle: usize) -> io::Result<File> {
-    let handle = local(source, handle)?;
-    if unsafe { GetFileType(handle.as_raw_handle()) } != FILE_TYPE_PIPE {
-        return Err(io::Error::other(
-            "delegated process transport requires pipes",
-        ));
+pub struct DelegatedChild {
+    pub process: DelegatedProcess,
+    pub stdin: ChildStdin,
+    pub stdout: ChildStdout,
+    pub stderr: ChildStderr,
+}
+
+pub struct DelegatedProcess {
+    handle: OwnedHandle,
+    pid: u32,
+    start: Mutex<Option<(File, File)>>,
+}
+
+impl DelegatedProcess {
+    pub fn id(&self) -> u32 {
+        self.pid
     }
-    Ok(handle.into())
+
+    pub fn resume(&self) -> Result<(), String> {
+        let (mut start, ack) = self
+            .start
+            .lock()
+            .map_err(|_| "delegated tool start channel failed")?
+            .take()
+            .ok_or("delegated tool start was already requested")?;
+        start
+            .write_all(&[1])
+            .map_err(|e| format!("cannot signal tool startup: {e}"))?;
+        drop(start);
+        let mut reply = Vec::new();
+        ack.take(MAX_ERROR as u64 + 1)
+            .read_to_end(&mut reply)
+            .map_err(|e| format!("cannot confirm tool startup: {e}"))?;
+        match reply.as_slice() {
+            [1] => Ok(()),
+            [0, reason @ ..] => Err(format!(
+                "cannot resume delegated tool: {}",
+                String::from_utf8_lossy(reason)
+            )),
+            _ => Err("delegated tool startup was not confirmed".into()),
+        }
+    }
+
+    fn status(&self, timeout: u32) -> io::Result<Option<ExitStatus>> {
+        let handle = self.handle.as_raw_handle();
+        match unsafe { WaitForSingleObject(handle, timeout) } {
+            WAIT_OBJECT_0 => {
+                let mut code = 0;
+                checked(unsafe { GetExitCodeProcess(handle, &mut code) })?;
+                Ok(Some(ExitStatus::from_raw(code)))
+            }
+            WAIT_TIMEOUT => Ok(None),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+
+    pub fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
+        self.status(0)
+    }
+
+    pub fn wait(&self) -> io::Result<ExitStatus> {
+        self.status(INFINITE)?
+            .ok_or_else(|| io::Error::other("unexpected tool wait timeout"))
+    }
 }
 
 impl Delegation {
-    pub fn attach(
-        self,
-        child: &impl AsRawHandle,
-        job: &ProcessJob,
-        stdin: &impl AsRawHandle,
-    ) -> Result<(), String> {
-        self.bind(child.as_raw_handle(), job, stdin.as_raw_handle())
-            .map_err(|e| format!("cannot bind delegated Windows tool process: {e}"))
+    pub fn spawn(self, job: &ProcessJob) -> Result<DelegatedChild, String> {
+        self.bind(job)
+            .map_err(|e| format!("cannot start delegated Windows tool process: {e}"))
     }
 
-    fn bind(self, child: HANDLE, job: &ProcessJob, stdin: HANDLE) -> io::Result<()> {
-        let (input, relay_writer) = broker::channel()?;
-        let (relay_reader, output) = broker::channel()?;
-        let current = unsafe { GetCurrentProcess() };
-        let control = pipe(current, stdin as usize)?;
-        let mut header = [0u8; 16];
-        for (bytes, file) in header.chunks_exact_mut(8).zip([relay_reader, relay_writer]) {
-            let handle = duplicate(current, file.as_raw_handle() as usize, child)?;
-            bytes.copy_from_slice(&(handle as u64).to_le_bytes());
-        }
-        write_control(&control, &header)?;
-        broker::attach(Attach {
+    fn bind(self, job: &ProcessJob) -> io::Result<DelegatedChild> {
+        let grant = broker::attach(Attach {
             request: self.0,
-            process: child as usize,
             generation_job: job.0.as_raw_handle() as usize,
-            input: input.as_raw_handle() as usize,
-            output: output.as_raw_handle() as usize,
+        })?;
+        let values = [
+            grant.process,
+            grant.stdin,
+            grant.stdout,
+            grant.stderr,
+            grant.start,
+            grant.ack,
+        ];
+        if grant.pid == 0
+            || values
+                .iter()
+                .enumerate()
+                .any(|(i, n)| *n as isize <= 0 || values[..i].contains(n))
+        {
+            return Err(io::Error::other("invalid Windows delegation handles"));
+        }
+        // Each handle was duplicated into this process by the authenticated host.
+        let handle = owned(grant.process as HANDLE)?;
+        let stdin = owned(grant.stdin as HANDLE)?;
+        let stdout = owned(grant.stdout as HANDLE)?;
+        let stderr = owned(grant.stderr as HANDLE)?;
+        let start = owned(grant.start as HANDLE)?;
+        let ack = owned(grant.ack as HANDLE)?;
+        if unsafe { GetProcessId(handle.as_raw_handle()) } != grant.pid
+            || [&stdin, &stdout, &stderr, &start, &ack]
+                .iter()
+                .any(|f| unsafe { GetFileType(f.as_raw_handle()) } != FILE_TYPE_PIPE)
+        {
+            return Err(io::Error::other("invalid Windows tool endpoint"));
+        }
+        Ok(DelegatedChild {
+            process: DelegatedProcess {
+                handle,
+                pid: grant.pid,
+                start: Mutex::new(Some((start.into(), ack.into()))),
+            },
+            stdin: stdin.into(),
+            stdout: stdout.into(),
+            stderr: stderr.into(),
         })
     }
 }
 
-fn write_control(control: &File, header: &[u8; 16]) -> io::Result<()> {
-    let event = owned(unsafe { CreateEventW(null(), 1, 0, null()) })?;
-    let mut operation = OVERLAPPED {
-        hEvent: (event.as_raw_handle() as usize | 1) as HANDLE,
-        ..Default::default()
-    };
-    let mut completed = 0;
-    let stream = control.as_raw_handle();
-    let started = unsafe {
-        WriteFile(
-            stream,
-            header.as_ptr(),
-            header.len() as u32,
-            &mut completed,
-            &mut operation,
-        )
-    };
-    if started == 0 {
-        let error = io::Error::last_os_error();
-        if error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
-            return Err(error);
+struct Delivery {
+    door: HANDLE,
+    pending: Vec<HANDLE>,
+}
+
+impl Delivery {
+    fn grant(&mut self, handle: HANDLE, rights: Option<u32>) -> io::Result<usize> {
+        let mut result = null_mut();
+        checked(unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                handle,
+                self.door,
+                &mut result,
+                rights.unwrap_or_default(),
+                0,
+                if rights.is_some() {
+                    0
+                } else {
+                    DUPLICATE_SAME_ACCESS
+                },
+            )
+        })?;
+        self.pending.push(result);
+        Ok(result as usize)
+    }
+}
+
+impl Drop for Delivery {
+    fn drop(&mut self) {
+        for remote in self.pending.drain(..) {
+            unsafe {
+                DuplicateHandle(
+                    self.door,
+                    remote,
+                    null_mut(),
+                    null_mut(),
+                    0,
+                    0,
+                    DUPLICATE_CLOSE_SOURCE,
+                )
+            };
         }
-        checked(unsafe { GetOverlappedResult(stream, &operation, &mut completed, 1) })?;
     }
-    if completed as usize != header.len() {
-        return Err(io::Error::other(
-            "delegated Windows control header was incomplete",
-        ));
-    }
-    Ok(())
-}
-
-fn u64_from(file: &mut File) -> io::Result<u64> {
-    let mut bytes = [0; 8];
-    file.read_exact(&mut bytes)?;
-    Ok(u64::from_le_bytes(bytes))
-}
-
-pub(super) fn relay() -> io::Result<u32> {
-    let current = unsafe { GetCurrentProcess() };
-    let mut stdin = pipe(current, unsafe { GetStdHandle(STD_INPUT_HANDLE) } as usize)?;
-    let mut reply = pipe(current, u64_from(&mut stdin)? as usize)?;
-    let mut signal = pipe(current, u64_from(&mut stdin)? as usize)?;
-    for stream in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-        signal.write_all(&(unsafe { GetStdHandle(stream) } as u64).to_le_bytes())?;
-    }
-    let status = u64_from(&mut reply)?;
-    if let Ok(status) = u32::try_from(status) {
-        return Ok(status);
-    }
-    let length = (status & u64::from(u32::MAX)) as usize;
-    if status >> 32 != 1 || length > MAX_ERROR {
-        return Err(io::Error::other("invalid Windows launch error frame"));
-    }
-    let mut reason = vec![0; length];
-    reply.read_exact(&mut reason)?;
-    Err(io::Error::other(
-        String::from_utf8_lossy(&reason).into_owned(),
-    ))
 }
 
 pub(super) fn sid_string(sid: PSID) -> io::Result<String> {
@@ -361,15 +426,13 @@ impl Host {
         })))
     }
 
-    pub(super) fn accept(&self, door: &OwnedHandle, attach: Attach) -> io::Result<()> {
+    pub(super) fn accept(&self, door: &OwnedHandle, attach: Attach) -> io::Result<Attached> {
         let source = door.as_raw_handle();
-        let relay = local(source, attach.process)?;
-        if unsafe { GetProcessId(relay.as_raw_handle()) } == unsafe { GetProcessId(source) } {
-            return Err(io::Error::other("cannot use the door as its own relay"));
-        }
+        require_job(source, &self.0.job)?;
         let generation = ProcessJob(local(source, attach.generation_job)?);
-        let input = pipe(source, attach.input)?;
-        let mut output = pipe(source, attach.output)?;
+        if generation.active_processes()? != 0 {
+            return Err(io::Error::other("Windows tool generation job is occupied"));
+        }
         let key = attach.request.generation.clone();
         if key.len() != 64
             || !key
@@ -391,23 +454,7 @@ impl Host {
             owner: Arc::clone(&self.0),
             key,
         };
-        std::thread::Builder::new()
-            .name("octopus-delegated-tool".into())
-            .spawn(move || {
-                let result = active.owner.serve(attach.request, relay, generation, input);
-                drop(active);
-                let _ = match result {
-                    Ok(status) => output.write_all(&u64::from(status).to_le_bytes()),
-                    Err(error) => {
-                        let reason = error.to_string();
-                        let bytes = &reason.as_bytes()[..reason.len().min(MAX_ERROR)];
-                        output
-                            .write_all(&((1u64 << 32) | bytes.len() as u64).to_le_bytes())
-                            .and_then(|()| output.write_all(bytes))
-                    }
-                };
-            })?;
-        Ok(())
+        self.0.serve(attach.request, source, generation, active)
     }
 }
 
@@ -415,7 +462,9 @@ fn require_job(process: HANDLE, job: &ProcessJob) -> io::Result<()> {
     let mut member = 0;
     checked(unsafe { IsProcessInJob(process, job.0.as_raw_handle(), &mut member) })?;
     if member == 0 {
-        return Err(io::Error::other("Windows relay is outside its owning job"));
+        return Err(io::Error::other(
+            "Windows process is outside its owning job",
+        ));
     }
     Ok(())
 }
@@ -424,27 +473,11 @@ impl Authority {
     fn serve(
         &self,
         request: DelegateRequest,
-        relay: OwnedHandle,
+        door: HANDLE,
         generation: ProcessJob,
-        mut input: File,
-    ) -> io::Result<u32> {
-        let process = relay.as_raw_handle();
-        let streams = [
-            u64_from(&mut input)?,
-            u64_from(&mut input)?,
-            u64_from(&mut input)?,
-        ];
-        require_job(process, &self.job)?;
-        require_job(process, &generation)?;
-        let mut name = vec![0u16; 32768];
-        let mut length = name.len() as u32;
-        checked(unsafe { QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut length) })?;
-        let image = OsString::from_wide(&name[..length as usize]);
+        active: Generation,
+    ) -> io::Result<Attached> {
         let launcher = storage::identity(&self.launcher)?;
-        if storage::identity(&storage::open_regular(Path::new(&image))?)? != launcher {
-            return Err(io::Error::other("unexpected Windows tool relay executable"));
-        }
-
         let mut launch = (self.verify)(&request).map_err(io::Error::other)?;
         let prepared = &mut launch.prepared;
         if storage::identity(&storage::open_regular(&prepared.program)?)? != launcher {
@@ -501,39 +534,102 @@ impl Authority {
             .env_remove(OWNER_SID)
             .env_remove(super::LOCAL_VOLUMES)
             .current_dir(&launch.cwd)
-            .stdin(Stdio::from(pipe(process, streams[0] as usize)?))
-            .stdout(Stdio::from(pipe(process, streams[1] as usize)?))
-            .stderr(Stdio::from(pipe(process, streams[2] as usize)?))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
-        if unsafe { WaitForSingleObject(process, 0) } != WAIT_TIMEOUT {
-            return Err(io::Error::other(
-                "Windows launch relay exited before tool startup",
-            ));
+        if unsafe { WaitForSingleObject(door, 0) } != WAIT_TIMEOUT {
+            return Err(io::Error::other("Windows door exited before tool startup"));
         }
-        let mut child = command.spawn()?;
+        let (mut signal, start) = broker::channel()?;
+        let (ack, mut confirm) = broker::channel()?;
+        let mut child = command
+            .spawn()
+            .map_err(|e| io::Error::other(format!("cannot spawn verified launcher: {e}")))?;
         drop(command);
-        if let Err(error) = self
-            .job
-            .assign(&child)
-            .and_then(|()| generation.assign_and_resume(&child))
-        {
+        let result = (|| {
+            self.job
+                .assign(&child)
+                .map_err(|e| io::Error::other(format!("cannot join door job: {e}")))?;
+            generation
+                .assign(&child)
+                .map_err(|e| io::Error::other(format!("cannot join generation job: {e}")))?;
+            // Perform job checks here. The door only receives query-limited and wait access.
+            require_job(child.as_raw_handle(), &self.job)?;
+            require_job(child.as_raw_handle(), &generation)?;
+            drop(generation);
+            let mut transfer = Delivery {
+                door,
+                pending: Vec::new(),
+            };
+            let grant = Attached {
+                pid: child.id(),
+                process: transfer.grant(
+                    child.as_raw_handle(),
+                    Some(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION),
+                )?,
+                stdin: transfer.grant(
+                    child
+                        .stdin
+                        .as_ref()
+                        .ok_or_else(|| io::Error::other("missing tool stdin"))?
+                        .as_raw_handle(),
+                    None,
+                )?,
+                stdout: transfer.grant(
+                    child
+                        .stdout
+                        .as_ref()
+                        .ok_or_else(|| io::Error::other("missing tool stdout"))?
+                        .as_raw_handle(),
+                    None,
+                )?,
+                stderr: transfer.grant(
+                    child
+                        .stderr
+                        .as_ref()
+                        .ok_or_else(|| io::Error::other("missing tool stderr"))?
+                        .as_raw_handle(),
+                    None,
+                )?,
+                start: transfer.grant(start.as_raw_handle(), None)?,
+                ack: transfer.grant(ack.as_raw_handle(), None)?,
+            };
+            let observed = child.as_handle().try_clone_to_owned()?;
+            std::thread::Builder::new()
+                .name("octopus-delegated-tool".into())
+                .spawn(move || {
+                    let mut byte = [0u8; 1];
+                    let result = signal.read_exact(&mut byte).and_then(|()| {
+                        if byte != [1] {
+                            return Err(io::Error::other("invalid delegated start request"));
+                        }
+                        super::job::resume_primary(&observed)
+                    });
+                    let started = match result {
+                        Ok(()) => confirm.write_all(&[1]).is_ok(),
+                        Err(err) => {
+                            let reason = err.to_string();
+                            let _ = confirm.write_all(&[0]).and_then(|()| {
+                                confirm.write_all(&reason.as_bytes()[..reason.len().min(MAX_ERROR)])
+                            });
+                            false
+                        }
+                    };
+                    drop((signal, confirm));
+                    if !started {
+                        unsafe { TerminateProcess(observed.as_raw_handle(), 1) };
+                    }
+                    unsafe { WaitForSingleObject(observed.as_raw_handle(), INFINITE) };
+                    drop(active);
+                })?;
+            transfer.pending.clear();
+            Ok(grant)
+        })();
+        if result.is_err() {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(error);
         }
-        drop(generation);
-        let wait = [child.as_raw_handle(), process];
-        if unsafe { WaitForMultipleObjects(2, wait.as_ptr(), 0, INFINITE) } != WAIT_OBJECT_0 {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::other(
-                "Windows relay exited before its delegated tool",
-            ));
-        }
-        child
-            .wait()?
-            .code()
-            .map(|code| code as u32)
-            .ok_or_else(|| io::Error::other("no Windows tool exit code"))
+        result
     }
 }

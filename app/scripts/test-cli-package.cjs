@@ -6,6 +6,35 @@ const { test } = require("node:test");
 const { createRuntimePackager, stripArgsForPlatform, isOpenCodexBridgeCurrent, isPackagedExecutable } = require("./runtime-package.cjs");
 const { createPublicStageDir } = require("./package-cli.cjs");
 
+test("Windows build promotion retries a transient lock and restores the prior build on a permanent failure", async t => {
+  const { promote } = require("./package-windows.cjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "Octopus build "));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const output = path.join(root, "windows-x64"), stage = path.join(root, "stage");
+  const image = folder => path.join(folder, "Octopus.exe");
+  const rename = fs.promises.rename;
+  let failure = "EPERM";
+  t.mock.method(fs.promises, "rename", async (source, target) => {
+    if (source === stage && failure) {
+      const code = failure;
+      if (code === "EPERM") failure = null;
+      throw Object.assign(new Error(code), { code });
+    }
+    return rename(source, target);
+  });
+  fs.mkdirSync(stage);
+  fs.writeFileSync(image(stage), "first");
+  await promote(stage, output);
+  assert.equal(fs.readFileSync(image(output), "utf8"), "first");
+  failure = "ENOSPC";
+  fs.mkdirSync(stage);
+  fs.writeFileSync(image(stage), "second");
+  await assert.rejects(promote(stage, output), { code: "ENOSPC" });
+  assert.equal(fs.readFileSync(image(output), "utf8"), "first");
+  assert.equal(fs.readFileSync(image(stage), "utf8"), "second");
+  assert.deepEqual(fs.readdirSync(root).sort(), ["stage", "windows-x64"]);
+});
+
 test("Windows packaging refuses direct MSVC redistributable imports and unreadable dependency reports", () => {
   const { validateRuntimeImports } = require("./package-windows.cjs");
   const system = "Dump of file octopus.exe\r\n    KERNEL32.dll\r\n    ucrtbase.dll\r\n    api-ms-win-crt-string-l1-1-0.dll\r\n";

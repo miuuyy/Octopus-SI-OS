@@ -1345,6 +1345,8 @@ mod tests {
         let (_exit_tx, exit_rx) = oneshot::channel();
 
         crate::pty::spawn_from_driver(ProcessDriver {
+            #[cfg(windows)]
+            tty: false,
             writer_tx,
             stdout_rx,
             stderr_rx: Some(stderr_rx),
@@ -1366,6 +1368,8 @@ mod tests {
         let requested = Arc::new(Notify::new());
         let signal = Arc::clone(&requested);
         let session = crate::pty::spawn_from_driver(ProcessDriver {
+            #[cfg(windows)]
+            tty: false,
             writer_tx, stdout_rx, stderr_rx: None, exit_rx,
             terminator: Some(Box::new(move || signal.notify_one())),
             writer_handle: None, resizer: None,

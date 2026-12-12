@@ -2076,7 +2076,10 @@ async fn write_tool_process_outputs(
 struct ToolProcessClient {
     #[cfg(windows)]
     owner: Option<windows::ToolJob>,
+    #[cfg(unix)]
     child: tokio::process::Child,
+    #[cfg(windows)]
+    child: windows::ToolChild,
     stdin: Option<tokio::process::ChildStdin>,
     stdout: BoundedJsonLineReader<tokio::process::ChildStdout>,
     stderr_failure: tokio::sync::oneshot::Receiver<String>,
@@ -2593,11 +2596,8 @@ impl ToolProcessClient {
         configure_tool_process_owner_lease(&mut command, &owner_lease);
         #[cfg(windows)]
         let owner = {
-            use windows_sys::Win32::System::Threading::{
-                CREATE_NO_WINDOW, CREATE_SUSPENDED, DETACHED_PROCESS,
-            };
-            let console = if delegation.is_some() { DETACHED_PROCESS } else { CREATE_NO_WINDOW };
-            command.creation_flags(CREATE_SUSPENDED | console);
+            use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+            command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
             windows::ToolJob::new(owner_lease, prepared.allows_process_signals() && prepared.allows_sandbox_delegation())?
         };
         command.env_clear();
@@ -2611,7 +2611,11 @@ impl ToolProcessClient {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
-        let mut child = command.spawn().map_err(|error| {
+        #[cfg(unix)]
+        let launch = command.spawn();
+        #[cfg(windows)]
+        let launch = owner.spawn(&mut command, delegation);
+        let mut child = launch.map_err(|error| {
             ToolProcessInvokeError::Unavailable(format!(
                 "tool process '{}' failed to spawn: {error}",
                 executable.display()
@@ -2638,7 +2642,7 @@ impl ToolProcessClient {
         #[cfg(unix)]
         drop(owner_lease);
         #[cfg(windows)]
-        owner.start(&child, delegation)?;
+        owner.start(&child)?;
         let stderr = child.stderr.take().ok_or_else(|| {
             ToolProcessInvokeError::Unavailable("tool process stderr unavailable".to_string())
         })?;
@@ -10128,6 +10132,9 @@ mod tool_process_private_boundary_tests {
         ToolProcessClient {
             #[cfg(windows)]
             owner: None,
+            #[cfg(windows)]
+            child: super::windows::ToolChild::direct(child),
+            #[cfg(unix)]
             child,
             stdin: Some(stdin),
             stdout: BoundedJsonLineReader::new(stdout, 64 * 1024).unwrap(),

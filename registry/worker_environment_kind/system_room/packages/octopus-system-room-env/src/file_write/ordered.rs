@@ -31,6 +31,7 @@ enum Entry {
 
 struct PreparedEntry {
     path: PathBuf,
+    target: PathBuf,
     content: String,
     expected_before_hash: Option<String>,
 }
@@ -42,9 +43,15 @@ impl Entry {
         }
     }
 
-    fn prepare(&self, budget: &mut DecodeBudget) -> Result<PreparedEntry, String> {
+    fn prepare(&mut self, budget: &mut DecodeBudget, scope: &PublicationScope) -> Result<PreparedEntry, String> {
+        let requested = self.path_mut();
+        if !requested.is_absolute() {
+            return Err("file.write ordered path must be absolute".into());
+        }
+        let target = scope.resolve(requested)?.as_path().to_path_buf();
+        *requested = evidence_path(requested, &target)?;
         let decoded;
-        let (path, content, before, expected) = match self {
+        let (path, content, before, expected) = match &*self {
             Self::Content { path, content, expected_before_content, expected_before_hash } => {
                 let before = match expected_before_content {
                     serde_json::Value::Null => None,
@@ -72,7 +79,7 @@ impl Entry {
             budget.charge(before.map_or(0, |text| text.len() as u64))?;
         }
         budget.charge(content.len() as u64)?;
-        Ok(PreparedEntry { path: path.clone(), content, expected_before_hash: before_hash })
+        Ok(PreparedEntry { path: path.clone(), target, content, expected_before_hash: before_hash })
     }
 }
 
@@ -159,21 +166,14 @@ fn execute_batch(
     let mut budget = DecodeBudget::new(max_payload_bytes)?;
     let mut paths = BTreeSet::new();
     let mut entries = Vec::with_capacity(batch.writes.len());
-    let mut evidence_paths = Vec::with_capacity(batch.writes.len());
     for entry in &mut batch.writes {
-        let requested = entry.path_mut();
-        if !requested.is_absolute() {
-            return Err("file.write ordered path must be absolute".into());
-        }
-        let path = scope.resolve(requested)?;
-        if !paths.insert(path.as_path().to_path_buf()) {
+        let prepared = entry.prepare(&mut budget, &scope)?;
+        if !paths.insert(prepared.target.clone()) {
             return Err(
                 "file.write ordered paths must be distinct and within the granted roots".into(),
             );
         }
-        evidence_paths.push(evidence_path(requested, path.as_path())?);
-        *requested = path.as_path().to_path_buf();
-        entries.push(entry.prepare(&mut budget)?);
+        entries.push(prepared);
     }
     let directory = effect_root
         .join("ordered")
@@ -240,7 +240,7 @@ fn execute_batch(
             Ok(bytes) => {
                 let receipt: Receipt =
                     serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-                if receipt.path != expected.path
+                if receipt.path.as_os_str() != expected.path.as_os_str()
                     || receipt.before_hash != expected.before_hash
                     || receipt.after_hash != expected.after_hash
                     || receipt.bytes != expected.bytes
@@ -281,9 +281,6 @@ fn execute_batch(
         .filter(|(_, receipt)| schema == 2 && receipt.outcome == Outcome::Applied)
         .try_for_each(|(index, receipt)| retire_stage(&directory, index, receipt));
     let unlocked = FileExt::unlock(&lock).map_err(|error| error.to_string());
-    for (receipt, path) in receipts.iter_mut().zip(evidence_paths) {
-        receipt.path = path;
-    }
     Ok((receipts, retirement.and(unlocked).err()))
 }
 
@@ -399,7 +396,7 @@ fn commit_entry(
     scope: &PublicationScope,
 ) -> Result<Receipt, String> {
     let operation = publication_operation_id(input, true, index)?;
-    let guard = scope.acquire(&entry.path, receipt.before_hash.as_deref(), &operation)?;
+    let guard = scope.acquire(&entry.target, receipt.before_hash.as_deref(), &operation)?;
     let prepared = directory.join(format!("{index}.prepared.json"));
     let publication = if schema == 2 {
         match open_receipt(&prepared) {
@@ -430,7 +427,7 @@ fn commit_entry(
     receipt.observed_hash = if receipt.outcome == Outcome::Applied {
         Some(receipt.after_hash.clone())
     } else {
-        scope.preimage(&entry.path)?.map(|bytes| ContentHash::of_bytes(&bytes).to_hex())
+        scope.preimage(&entry.target)?.map(|bytes| ContentHash::of_bytes(&bytes).to_hex())
     };
     receipt.error = publication.error.clone();
     if schema == 3 { receipt.publication = Some(publication); }

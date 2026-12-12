@@ -181,8 +181,7 @@ impl Profile {
                 .map_err(stage("inherit publication pipes"))?;
             Some(endpoint)
         };
-        let deny_children = !policy.delegate
-            && !policy.application_launch
+        let deny_children = !policy.application_launch
             && policy
                 .execute
                 .iter()

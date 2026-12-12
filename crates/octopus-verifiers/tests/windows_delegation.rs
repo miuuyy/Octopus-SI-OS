@@ -15,10 +15,7 @@ mod probe {
     use std::env;
     use std::fs;
     use std::io::{Read, Write};
-    use std::os::windows::process::CommandExt;
     use std::path::Path;
-    use std::process::Stdio;
-    use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, DETACHED_PROCESS};
 
     const LAUNCHER: &str = "octopus-windows-process-authority.exe";
 
@@ -95,6 +92,9 @@ mod probe {
         assert!(fs::write("output/denied", []).is_err());
         verify_volumes(cwd);
         let mut process = prepare(cwd, "tool.exe", "unverified", false);
+        process
+            .environment
+            .insert("UNVERIFIED_INPUT".into(), "denied".into());
         let delegation = windows_process::delegate(
             DelegateRequest {
                 tool: "probe".into(),
@@ -105,41 +105,36 @@ mod probe {
         )
         .unwrap();
         let job = ProcessJob::new().unwrap();
-        let mut child = process
-            .command()
-            .env_clear()
-            .envs(&process.environment)
-            .env("UNVERIFIED_INPUT", "denied")
-            .creation_flags(DETACHED_PROCESS | CREATE_SUSPENDED)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        delegation
-            .attach(&child, &job, child.stdin.as_ref().unwrap())
-            .unwrap();
-        job.assign_and_resume(&child).unwrap();
+        let mut child = delegation.spawn(&job).unwrap();
+        assert_eq!(job.active_processes().unwrap(), 1);
+        assert!(child.process.try_wait().unwrap().is_none());
+        child.process.resume().unwrap();
+        assert!(child.process.resume().is_err());
         let mut ready = [0; 5];
-        if let Err(error) = child.stdout.as_mut().unwrap().read_exact(&mut ready) {
-            let result = child.wait_with_output().unwrap();
+        if let Err(error) = child.stdout.read_exact(&mut ready) {
+            let mut diagnostic = String::new();
+            child.stderr.read_to_string(&mut diagnostic).unwrap();
             panic!(
-                "delegated tool could not report readiness ({error}), {}: {}",
-                result.status,
-                String::from_utf8_lossy(&result.stderr)
+                "delegated tool could not report readiness ({error}), {}: {diagnostic}",
+                child.process.wait().unwrap()
             );
         }
         assert_eq!(&ready, b"ready");
         storage::verify_private_directory(&cwd.join("output")).unwrap();
-        child.stdin.take().unwrap().write_all(b"payload").unwrap();
-        let output = child.wait_with_output().unwrap();
+        child.stdin.write_all(b"payload").unwrap();
+        drop(child.stdin);
+        let status = child.process.wait().unwrap();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        child.stdout.read_to_end(&mut stdout).unwrap();
+        child.stderr.read_to_end(&mut stderr).unwrap();
         assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+            status.success(),
+            "{status}: {}",
+            String::from_utf8_lossy(&stderr)
         );
-        assert_eq!(output.stdout, b"reply");
-        assert_eq!(output.stderr, b"diagnostic");
+        assert_eq!(stdout, b"reply");
+        assert_eq!(stderr, b"diagnostic");
     }
 
     fn tool() {

@@ -24,9 +24,10 @@ fn applied_stages_retire_only_after_durable_receipts() {
         ]});
         let envelope = invocation(&root, &kinds, &arguments);
         let directory = effects.join("ordered").join(envelope.artifact.content.to_hex());
-        let batch: Batch = serde_json::from_value(arguments.clone()).unwrap();
+        let mut batch: Batch = serde_json::from_value(arguments.clone()).unwrap();
         let mut budget = DecodeBudget::new(1 << 20).unwrap();
-        let entries = batch.writes.iter().map(|entry| entry.prepare(&mut budget).unwrap()).collect::<Vec<_>>();
+        let scope = PublicationScope::new(std::slice::from_ref(&root), 1 << 20).unwrap();
+        let entries = batch.writes.iter_mut().map(|entry| entry.prepare(&mut budget, &scope).unwrap()).collect::<Vec<_>>();
         std::fs::create_dir_all(&directory).unwrap();
         install_effect_record(&directory.join("intent.json"), &serde_json::to_vec(&json!({
             "schema_version":2,"artifact":envelope.artifact,
@@ -88,9 +89,10 @@ fn applied_stages_retire_only_after_durable_receipts() {
 
     let (input, args, directory, target, peer) = fixture("retirement-error");
     let expected: Receipt = serde_json::from_slice(&std::fs::read(directory.join("0.prepared.json")).unwrap()).unwrap();
-    let batch: Batch = serde_json::from_value(args.clone()).unwrap();
-    let entry = batch.writes[0].prepare(&mut DecodeBudget::new(1 << 20).unwrap()).unwrap();
-    commit_entry(&entry, expected, &directory, 0, &input, 2, &PublicationScope::new(std::slice::from_ref(&root), 1 << 20).unwrap()).unwrap();
+    let mut batch: Batch = serde_json::from_value(args.clone()).unwrap();
+    let scope = PublicationScope::new(std::slice::from_ref(&root), 1 << 20).unwrap();
+    let entry = batch.writes[0].prepare(&mut DecodeBudget::new(1 << 20).unwrap(), &scope).unwrap();
+    commit_entry(&entry, expected, &directory, 0, &input, 2, &scope).unwrap();
     let receipt_path = directory.join("0.receipt.json");
     let saved = std::fs::read(&receipt_path).unwrap();
     let stage = directory.join("0.bytes");

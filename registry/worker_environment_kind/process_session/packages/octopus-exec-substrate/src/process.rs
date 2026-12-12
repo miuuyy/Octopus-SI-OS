@@ -47,7 +47,8 @@ struct ExecProcessEventHistory {
 }
 
 impl ExecProcessEvent {
-    pub(crate) fn seq(&self) -> Option<u64> {
+    /// Monotone sequence shared by output, exit and close events. Failures are unsequenced.
+    pub fn seq(&self) -> Option<u64> {
         match self {
             ExecProcessEvent::Output(chunk) => Some(chunk.seq),
             ExecProcessEvent::Exited { seq, .. } | ExecProcessEvent::Closed { seq } => Some(*seq),

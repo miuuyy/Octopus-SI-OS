@@ -333,8 +333,7 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
             FILE_GENERIC_EXECUTE | FILE_GENERIC_READ;
     }
     if policy.delegate {
-        rules.entry(super::launcher()?).or_default().object |=
-            FILE_GENERIC_EXECUTE | FILE_GENERIC_READ;
+        rules.entry(super::launcher()?).or_default().object |= FILE_GENERIC_READ;
     }
     for path in &policy.deny_write {
         rules.entry(path.clone()).or_default().protected = true;

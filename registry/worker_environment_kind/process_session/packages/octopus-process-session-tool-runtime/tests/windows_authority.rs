@@ -58,10 +58,8 @@ fn windows_git_pointer_requires_authority_over_the_common_root() {
 
 fn check_unproven_delegation(work: &Path, enabled: bool) {
     use octopus_verifiers::windows_process::{DelegateRequest, ProcessJob, delegate};
-    use std::os::windows::process::CommandExt;
-    use std::process::Stdio;
 
-    eprintln!("AppContainer probe: preparing relay (delegation={enabled})");
+    eprintln!("AppContainer probe: checking unproven delegation (granted={enabled})");
     let probe = std::env::current_exe().unwrap();
     let mut prepared = ProcessAuthority::resolve(
         [],
@@ -85,39 +83,18 @@ fn check_unproven_delegation(work: &Path, enabled: bool) {
         movement_seq: 1,
         generation: "0".repeat(64),
     };
-    let relay = delegate(request, &mut prepared).unwrap();
-    eprintln!("AppContainer probe: creating relay job");
+    let delegation = delegate(request, &mut prepared).unwrap();
     let job = ProcessJob::new().unwrap();
-    eprintln!("AppContainer probe: starting suspended relay");
-    let mut child = prepared
-        .command()
-        .env_clear()
-        .envs(&prepared.environment)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(0x0000000c) // DETACHED_PROCESS | CREATE_SUSPENDED
-        .spawn()
-        .unwrap();
-    eprintln!("AppContainer probe: attaching suspended relay");
-    let attachment = relay.attach(&child, &job, child.stdin.as_ref().unwrap());
-    if !enabled {
-        eprintln!("AppContainer probe: stopping refused relay");
-        child.kill().unwrap();
-        child.wait().unwrap();
-        assert!(
-            attachment.is_err(),
-            "the owner did not grant sandbox delegation"
-        );
-        return;
-    }
-    attachment.unwrap();
-    eprintln!("AppContainer probe: resuming relay");
-    job.assign_and_resume(&child).unwrap();
-    let result = child.wait_with_output().unwrap();
-    assert!(!result.status.success());
-    let error = String::from_utf8_lossy(&result.stderr);
-    assert!(error.contains("OCTOPUS_INTERFACE_ID"), "{error}");
+    let error = delegation
+        .spawn(&job)
+        .err()
+        .expect("an unproven tool request must not launch a process");
+    let expected = if enabled {
+        "OCTOPUS_INTERFACE_ID"
+    } else {
+        "Windows tool delegation is not authorized"
+    };
+    assert!(error.contains(expected), "{error}");
 }
 
 #[test]
@@ -140,6 +117,11 @@ fn windows_process_enforces_exact_roots() {
         eprintln!("AppContainer probe: checking denied pipe");
         let denied = open_local_pipe(&outside.join("test.sock"), LocalPipeMode::Bind).unwrap_err();
         assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);
+        check_unproven_delegation(
+            &writable,
+            std::env::var("PROBE_DELEGATION").unwrap() == "yes",
+        );
+        eprintln!("AppContainer probe: unproven delegation refused");
         eprintln!("AppContainer probe: binding local pipe");
         let endpoint = writable.join("test.sock");
         let listener = open_local_pipe(&endpoint, LocalPipeMode::Bind)
@@ -153,11 +135,6 @@ fn windows_process_enforces_exact_roots() {
         drop(client);
         eprintln!("AppContainer probe: closing local pipe listener");
         drop(listener);
-        check_unproven_delegation(
-            &writable,
-            std::env::var("PROBE_DELEGATION").unwrap() == "yes",
-        );
-        eprintln!("AppContainer probe: relay check completed");
         return;
     }
     let executable = Path::new(env!("CARGO_BIN_EXE_octopus-windows-process-authority"));
@@ -199,9 +176,9 @@ fn run_exact_roots_probe(executable: &Path, enabled: bool) {
         [],
         [work.clone()],
         [],
-        [],
-        [],
         [executable.to_path_buf()],
+        [],
+        [],
         false,
         true,
         false,

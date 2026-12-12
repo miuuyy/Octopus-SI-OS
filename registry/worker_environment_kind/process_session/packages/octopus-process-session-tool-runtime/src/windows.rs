@@ -77,8 +77,75 @@ pub(super) struct ToolProcessOwnerLease {
     name: String,
 }
 
+enum Process {
+    Direct(tokio::process::Child),
+    Delegated(
+        Arc<windows_process::DelegatedProcess>,
+        std::sync::Weak<ProcessJob>,
+    ),
+}
+
+pub(super) struct ToolChild {
+    process: Process,
+    pub(super) stdin: Option<tokio::process::ChildStdin>,
+    pub(super) stdout: Option<tokio::process::ChildStdout>,
+    pub(super) stderr: Option<tokio::process::ChildStderr>,
+}
+
+impl ToolChild {
+    pub(super) fn direct(mut child: tokio::process::Child) -> Self {
+        Self {
+            stdin: child.stdin.take(),
+            stdout: child.stdout.take(),
+            stderr: child.stderr.take(),
+            process: Process::Direct(child),
+        }
+    }
+
+    pub(super) fn id(&self) -> Option<u32> {
+        match &self.process {
+            Process::Direct(child) => child.id(),
+            Process::Delegated(child, _) => Some(child.id()),
+        }
+    }
+
+    pub(super) fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+        match &mut self.process {
+            Process::Direct(child) => child.try_wait(),
+            Process::Delegated(child, _) => child.try_wait(),
+        }
+    }
+
+    pub(super) async fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
+        match &mut self.process {
+            Process::Direct(child) => child.wait().await,
+            Process::Delegated(child, _) => {
+                let child = Arc::clone(child);
+                tokio::task::spawn_blocking(move || child.wait())
+                    .await
+                    .map_err(io::Error::other)?
+            }
+        }
+    }
+
+    pub(super) fn start_kill(&mut self) -> io::Result<()> {
+        match &mut self.process {
+            Process::Direct(child) => child.start_kill(),
+            Process::Delegated(_, job) => job
+                .upgrade()
+                .ok_or_else(|| io::Error::other("tool generation job was released"))?
+                .terminate(1),
+        }
+    }
+
+    pub(super) async fn kill(&mut self) -> io::Result<()> {
+        self.start_kill()?;
+        self.wait().await.map(drop)
+    }
+}
+
 pub(super) struct ToolJob {
-    job: ProcessJob,
+    job: Arc<ProcessJob>,
     _lease: ToolProcessOwnerLease,
 }
 
@@ -90,30 +157,47 @@ impl ToolJob {
         let job = ProcessJob::new_named(&lease.name, allow_breakaway).map_err(|e| {
             ToolProcessInvokeError::Unavailable(format!("tool process job creation failed: {e}"))
         })?;
-        Ok(Self { job, _lease: lease })
+        Ok(Self {
+            job: Arc::new(job),
+            _lease: lease,
+        })
     }
 
-    pub(super) fn start(
+    pub(super) fn spawn(
         &self,
-        child: &tokio::process::Child,
+        command: &mut tokio::process::Command,
         delegation: Option<Delegation>,
-    ) -> Result<(), ToolProcessInvokeError> {
-        use std::os::windows::io::BorrowedHandle;
-        let handle = child.raw_handle().ok_or_else(|| {
-            ToolProcessInvokeError::Unavailable("tool launch lost its child handle".into())
-        })?;
-        let process = unsafe { BorrowedHandle::borrow_raw(handle) };
-        if let Some(delegation) = delegation {
-            let input = child.stdin.as_ref().ok_or_else(|| {
-                ToolProcessInvokeError::Unavailable("delegated tool has no standard input".into())
-            })?;
-            delegation
-                .attach(&process, &self.job, input)
-                .map_err(ToolProcessInvokeError::Unavailable)?;
-        }
-        self.job.assign_and_resume(&process).map_err(|e| {
-            ToolProcessInvokeError::Unavailable(format!("tool process job attachment failed: {e}"))
+    ) -> io::Result<ToolChild> {
+        let Some(delegation) = delegation else {
+            return command.spawn().map(ToolChild::direct);
+        };
+        let child = delegation.spawn(&self.job).map_err(io::Error::other)?;
+        Ok(ToolChild {
+            stdin: Some(tokio::process::ChildStdin::from_std(child.stdin)?),
+            stdout: Some(tokio::process::ChildStdout::from_std(child.stdout)?),
+            stderr: Some(tokio::process::ChildStderr::from_std(child.stderr)?),
+            process: Process::Delegated(Arc::new(child.process), Arc::downgrade(&self.job)),
         })
+    }
+
+    pub(super) fn start(&self, child: &ToolChild) -> Result<(), ToolProcessInvokeError> {
+        use std::os::windows::io::BorrowedHandle;
+        match &child.process {
+            Process::Delegated(process, _) => process
+                .resume()
+                .map_err(ToolProcessInvokeError::Unavailable),
+            Process::Direct(child) => {
+                let handle = child.raw_handle().ok_or_else(|| {
+                    ToolProcessInvokeError::Unavailable("tool launch lost its child handle".into())
+                })?;
+                let process = unsafe { BorrowedHandle::borrow_raw(handle) };
+                self.job.assign_and_resume(&process).map_err(|e| {
+                    ToolProcessInvokeError::Unavailable(format!(
+                        "tool process job attachment failed: {e}"
+                    ))
+                })
+            }
+        }
     }
 
     pub(super) async fn stop(&self) -> Result<(), String> {
