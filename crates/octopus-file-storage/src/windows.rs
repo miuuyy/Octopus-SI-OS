@@ -64,7 +64,11 @@ fn checked(status: i32) -> io::Result<()> {
 fn info(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     let mut value = BY_HANDLE_FILE_INFORMATION::default();
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut value) } == 0 {
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        return Err(io::Error::new(
+            error.kind(),
+            format!("GetFileInformationByHandle failed: {error}"),
+        ));
     }
     Ok(value)
 }
@@ -84,7 +88,8 @@ pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
     } else {
         normalize(&std::env::current_dir()?.join(path))?
     };
-    let file = open_path(&absolute, 0, None)?;
+    let file = open_path(&absolute, 0, None)
+        .map_err(|e| operation(&absolute, "open canonical object", e))?;
     let mut data = vec![0u32; 16385];
     let mut status = IO_STATUS_BLOCK::default();
     checked(unsafe {
@@ -116,7 +121,11 @@ pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
     }
     let letter = absolute.as_os_str().encode_wide().next().unwrap() as u8 as char;
     let result = PathBuf::from(format!(r"\\?\{letter}:{relative}"));
-    if identity(&open_path(&result, 0, None)?)? != identity(&file)? {
+    let reopened =
+        open_path(&result, 0, None).map_err(|e| operation(&result, "open canonical name", e))?;
+    if identity(&reopened).map_err(|e| operation(&result, "identify canonical name", e))?
+        != identity(&file).map_err(|e| operation(&absolute, "identify original name", e))?
+    {
         return Err(invalid(
             "canonical name no longer matches the opened object",
         ));
@@ -129,6 +138,12 @@ pub fn final_path(file: &File) -> io::Result<PathBuf> {
 }
 
 fn handle_path(file: &File, flags: GETFINALPATHNAMEBYHANDLE_FLAGS) -> io::Result<PathBuf> {
+    let container = restricted()?;
+    let flags = if container {
+        flags | VOLUME_NAME_NT
+    } else {
+        flags
+    };
     let mut buffer = vec![0u16; 32768];
     let size = unsafe {
         GetFinalPathNameByHandleW(
@@ -146,6 +161,20 @@ fn handle_path(file: &File, flags: GETFINALPATHNAMEBYHANDLE_FLAGS) -> io::Result
     }
     let actual = String::from_utf16(&buffer[..size as usize])
         .map_err(|_| invalid("storage name is not Unicode"))?;
+    if container {
+        for (drive, volume) in container_volumes()? {
+            if let Some(relative) = actual.strip_prefix(volume).filter(|s| s.starts_with('\\')) {
+                let path = normalize(Path::new(&format!("{drive}:{relative}")))?;
+                if identity(&open_path(&path, 0, None)?)? != identity(file)? {
+                    return Err(invalid("volume mapping changed for the opened file"));
+                }
+                return Ok(path);
+            }
+        }
+        return Err(invalid(
+            "opened file is outside this launch's local volumes",
+        ));
+    }
     normalize(Path::new(&actual))
 }
 
@@ -209,7 +238,9 @@ fn valid_name(name: &OsStr) -> io::Result<Vec<u16>> {
 }
 
 fn validate(file: File, directory: Option<bool>) -> io::Result<File> {
-    let metadata = file.metadata()?;
+    let metadata = file
+        .metadata()
+        .map_err(|e| io::Error::new(e.kind(), format!("read storage handle attributes: {e}")))?;
     if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(invalid(
             "a reparse point is not an ordinary filesystem object",
@@ -354,25 +385,10 @@ pub fn normalize(path: &Path) -> io::Result<PathBuf> {
     Ok(result)
 }
 
-fn open_path(path: &Path, access: u32, directory: Option<bool>) -> io::Result<File> {
-    let (root, names) = root_and_names(path)?;
-    let drive = [
-        root.as_os_str().encode_wide().next().unwrap(),
-        b':' as u16,
-        0,
-    ];
-    let mut device = [0u16; 512];
-    let count =
-        unsafe { QueryDosDeviceW(drive.as_ptr(), device.as_mut_ptr(), device.len() as u32) };
-    if count == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let end = device[..count as usize]
-        .iter()
-        .position(|c| *c == 0)
-        .ok_or_else(|| invalid("invalid drive mapping"))?;
-    let volume =
-        String::from_utf16(&device[..end]).map_err(|_| invalid("invalid native volume path"))?;
+pub const LOCAL_VOLUMES: &str = "OCTOPUS_WINDOWS_LOCAL_VOLUMES";
+type Volumes = std::collections::BTreeMap<char, String>;
+
+fn validate_volume(volume: &str) -> io::Result<()> {
     if !volume
         .strip_prefix(r"\Device\HarddiskVolume")
         .is_some_and(|index| !index.is_empty() && index.bytes().all(|n| n.is_ascii_digit()))
@@ -381,7 +397,87 @@ fn open_path(path: &Path, access: u32, directory: Option<bool>) -> io::Result<Fi
             "storage requires a local volume, without a redirected drive",
         ));
     }
-    let mut native = device[..end].to_vec();
+    Ok(())
+}
+
+fn drive_letter(root: &Path) -> char {
+    root.as_os_str().encode_wide().next().unwrap() as u8 as char
+}
+
+fn host_volume(letter: char) -> io::Result<String> {
+    let drive = [letter as u16, b':' as u16, 0];
+    let mut device = [0u16; 512];
+    let count =
+        unsafe { QueryDosDeviceW(drive.as_ptr(), device.as_mut_ptr(), device.len() as u32) };
+    if count == 0 {
+        return Err(operation(
+            Path::new(&format!("{letter}:")),
+            "QueryDosDeviceW",
+            io::Error::last_os_error(),
+        ));
+    }
+    let end = device[..count as usize]
+        .iter()
+        .position(|c| *c == 0)
+        .ok_or_else(|| invalid("invalid drive mapping"))?;
+    let volume =
+        String::from_utf16(&device[..end]).map_err(|_| invalid("invalid native volume path"))?;
+    validate_volume(&volume)?;
+    Ok(volume)
+}
+
+pub fn authorized_volumes<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> io::Result<String> {
+    if restricted()? {
+        return Err(invalid("only the Windows host can provide a drive mapping"));
+    }
+    let mut volumes = Volumes::new();
+    for path in paths {
+        let (root, _) = root_and_names(path)?;
+        let letter = drive_letter(&root);
+        if let std::collections::btree_map::Entry::Vacant(slot) = volumes.entry(letter) {
+            slot.insert(host_volume(letter)?);
+        }
+    }
+    serde_json::to_string(&volumes).map_err(io::Error::other)
+}
+
+fn container_volumes() -> io::Result<&'static Volumes> {
+    static VOLUMES: std::sync::OnceLock<io::Result<Volumes>> = std::sync::OnceLock::new();
+    VOLUMES
+        .get_or_init(|| {
+            let json = std::env::var(LOCAL_VOLUMES)
+                .map_err(|e| invalid(&format!("AppContainer needs the host drive mapping: {e}")))?;
+            let map: Volumes = serde_json::from_str(&json).map_err(io::Error::other)?;
+            for (drive, volume) in &map {
+                if !drive.is_ascii_uppercase() {
+                    return Err(invalid("invalid local drive letter"));
+                }
+                validate_volume(volume)?;
+            }
+            Ok(map)
+        })
+        .as_ref()
+        .map_err(|e| io::Error::new(e.kind(), e.to_string()))
+}
+
+fn resolve_volume(letter: char) -> io::Result<String> {
+    if !restricted()? {
+        return host_volume(letter);
+    }
+    container_volumes()?.get(&letter).cloned().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("drive {letter}: is outside this launch's local volumes"),
+        )
+    })
+}
+
+fn open_path(path: &Path, access: u32, directory: Option<bool>) -> io::Result<File> {
+    let (root, names) = root_and_names(path)?;
+    let mut native: Vec<_> = resolve_volume(drive_letter(&root))?
+        .encode_utf16()
+        .collect();
+
     if names.is_empty() {
         native.push(b'\\' as u16);
     }
@@ -403,6 +499,7 @@ fn open_path(path: &Path, access: u32, directory: Option<bool>) -> io::Result<Fi
         open_native(None, &mut native, access, nt::FILE_OPEN, options, None)?,
         directory,
     )
+    .map_err(|e| operation(path, "validate opened storage", e))
 }
 
 fn walk(path: &Path, last_access: u32) -> io::Result<File> {

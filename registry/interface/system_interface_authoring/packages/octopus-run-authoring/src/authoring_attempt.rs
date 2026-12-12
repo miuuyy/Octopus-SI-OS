@@ -23,7 +23,7 @@ pub(crate) fn revision_attempt_generations(
         .ok_or("input revision recovery source has no exact snapshot")?;
     let (before, original) = pinned_run_record(ctx, &hash, "input revision recovery source")?;
     let original_config = attempt_config(&original, config)?;
-    let path = ctx.root_slot("run_records_root")?.canonicalize().map_err(|error| error.to_string())?
+    let path = octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?).map_err(|error| error.to_string())?
         .join(format!("{}.json", record.id));
     let chain = checked_selected_run_advance(ctx, &path, &before, current, pending.source_movement_seq, &original_config)?;
     for transition in chain.iter().rev().filter(|transition| !transition.foreign && transition.writer.owner == config.provider_interface) {
@@ -45,7 +45,7 @@ pub(crate) fn validate_revision_attempt_predecessor(
     if original.id != record.id {
         return Err("revision predecessor changed its original run identity".into());
     }
-    let path = ctx.root_slot("run_records_root")?.canonicalize().map_err(|error| error.to_string())?
+    let path = octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?).map_err(|error| error.to_string())?
         .join(format!("{}.json", record.id));
     let chain = checked_selected_run_advance(ctx, &path, before, current, source, config)?;
     let provider = chain.iter().filter(|transition| !transition.foreign && transition.writer.owner == config.provider_interface).collect::<Vec<_>>();
@@ -151,9 +151,7 @@ pub(crate) fn persisted_authoring_attempt(
         if rejection.is_none() {
             return Err("provider authoring retry precedes its actual rejection".into());
         }
-        let path = ctx
-            .root_slot("run_records_root")?
-            .canonicalize()
+        let path = octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?)
             .map_err(|error| error.to_string())?
             .join(format!("{}.json", record.id));
         let chain = checked_selected_run_advance(
@@ -353,9 +351,7 @@ pub(crate) fn authoring_success_evidence(
             config.run.as_str()
         ));
     }
-    let run_path = ctx
-        .root_slot("run_records_root")?
-        .canonicalize()
+    let run_path = octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?)
         .map_err(|error| format!("provider run-record root cannot be canonicalized: {error}"))?
         .join(format!("{}.json", config.run.as_str()));
     validate_write_result_evidence(config, &run_path, result, authored)?;
@@ -376,9 +372,7 @@ pub(crate) fn completed_authoring_failure_duplicate(
     let hand_in_root = ctx
         .root_slot("interface_hand_in_root")?
         .join(config.authoring_source_interface.as_str());
-    let expected_path = ctx
-        .root_slot("run_records_root")?
-        .canonicalize()
+    let expected_path = octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?)
         .map_err(|error| format!("provider run-record root cannot be canonicalized: {error}"))?
         .join(format!("{}.json", record.id.as_str()));
     let current_generation = optional_u64(
@@ -395,7 +389,7 @@ pub(crate) fn completed_authoring_failure_duplicate(
         if !call.correlation_id.starts_with(&prefix)
             || correlation_generation(&record.id, &call.correlation_id)? != current_generation
             || call.tool != config.file_write_tool
-            || call.arguments.path != expected_path
+            || !same_write_path(&call.arguments.path, &expected_path)
             || call.arguments.expected_after_hash != current_hash
         {
             continue;

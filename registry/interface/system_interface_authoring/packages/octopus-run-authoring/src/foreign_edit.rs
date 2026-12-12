@@ -76,7 +76,7 @@ pub(super) fn proven_writes(
         }
         let Some(receipts) = applied_file_write_receipts(&result)? else { continue; };
         let indexed = receipts.iter().enumerate().filter_map(|(index, evidence)| evidence.as_ref()
-            .filter(|evidence| evidence.path == path).map(|evidence| (index, evidence))).collect::<Vec<_>>();
+            .filter(|evidence| same_write_path(&evidence.path, path)).map(|evidence| (index, evidence))).collect::<Vec<_>>();
         let [(index, evidence)] = indexed.as_slice() else { continue; };
         let write = match admitted.call.arguments.get("writes") {
             Some(serde_json::Value::Array(entries)) if entries.len() == receipts.len() => entries[*index].clone(),

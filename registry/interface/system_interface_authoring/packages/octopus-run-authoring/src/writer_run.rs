@@ -1016,7 +1016,7 @@ fn preserves_writer_execution(before: &[u8], after: &[u8], provider: &InterfaceI
 
 impl OrderedArguments {
     pub fn targets(&self, path: &Path) -> bool {
-        self.writes.get(1).is_some_and(|entry| entry.path() == path)
+        self.writes.get(1).is_some_and(|entry| same_write_path(entry.path(), path))
     }
 
     pub fn checked_call(
@@ -1035,9 +1035,9 @@ impl OrderedArguments {
         let (advance_before, advance_content) = advance.resolved(&mut budget)?;
         let (edit_before, edit_content) = edit.resolved(&mut budget)?;
         if !self.ordered
-            || edit.path() != path
+            || !same_write_path(edit.path(), path)
             || !path.is_absolute()
-            || advance.path().parent() != path.parent()
+            || !advance.path().parent().zip(path.parent()).is_some_and(|(a, b)| same_write_path(a, b))
             || advance_before.as_bytes() != snapshot
         {
             return Err(
@@ -1200,7 +1200,7 @@ impl OrderedArguments {
             return Err("ordered result has a different operation or entry count".into());
         }
         for ((entry, receipt), (before, content)) in [advance, edit].into_iter().zip(&body.writes).zip(&decoded) {
-            if receipt.path != entry.path()
+            if !same_write_path(&receipt.path, entry.path())
                 || receipt.before_hash.as_deref()
                     != Some(
                         &ContentHash::of_bytes(before.as_bytes()).to_hex(),
@@ -1395,9 +1395,7 @@ fn with_history<T>(
     let mut indexed = reader.indexed_outbound_edges(&[
         (&declared.source, &declared.door), (&declared.door, &declared.owner),
     ])?;
-    let target_path = ctx
-        .root_slot("run_records_root")?
-        .canonicalize()
+    let target_path = octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?)
         .map_err(|e| e.to_string())?
         .join(format!("{}.json", config.run));
     loop {

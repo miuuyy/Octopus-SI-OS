@@ -274,6 +274,16 @@ async fn file_write_process_case(ordered: bool) {
             ee_root_slot_allowance: Some(&allowance),
         })
         .unwrap();
+    #[cfg(windows)]
+    {
+        let slot = "registry_interface_root";
+        let plain = octopus_worker_env::AbsPath::new(&root_slots[slot]).unwrap();
+        assert_eq!(formation.door_root_bindings[slot], plain.as_path());
+        formation.attest_door_root_bindings(&root_slots).unwrap();
+        let mut changed = root_slots.clone();
+        changed.insert(slot.to_owned(), plain.as_path().join("other"));
+        assert!(formation.attest_door_root_bindings(&changed).is_err());
+    }
     let target = run_records_root.join("created.json");
     let peer = run_records_root.join("peer.json");
     std::fs::write(&peer, "peer generation 2").unwrap();

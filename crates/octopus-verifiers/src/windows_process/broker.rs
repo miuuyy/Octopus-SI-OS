@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::Foundation::{
-    CompareObjectHandles, DuplicateHandle, SetHandleInformation, DUPLICATE_SAME_ACCESS,
-    ERROR_ACCESS_DENIED, HANDLE, HANDLE_FLAG_INHERIT,
+    DuplicateHandle, SetHandleInformation, DUPLICATE_SAME_ACCESS, ERROR_ACCESS_DENIED, HANDLE,
+    HANDLE_FLAG_INHERIT,
 };
 use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_PIPE};
 use windows_sys::Win32::System::Pipes::CreatePipe;
@@ -46,15 +46,15 @@ pub(super) fn channel() -> io::Result<(File, File)> {
 
 impl Endpoint {
     pub fn create() -> io::Result<Self> {
-        let (input, reply) = channel()?;
-        let (request, output) = channel()?;
+        let (request_reader, request_writer) = channel()?;
+        let (reply_reader, reply_writer) = channel()?;
         let parent = Channel {
-            input,
-            output: reply,
+            input: request_reader,
+            output: reply_writer,
         };
         let child = Channel {
-            input: request,
-            output,
+            input: reply_reader,
+            output: request_writer,
         };
         for handle in [child.input.as_raw_handle(), child.output.as_raw_handle()] {
             checked(unsafe {
@@ -78,16 +78,6 @@ impl Endpoint {
         delegation: Option<delegation::Host>,
     ) -> io::Result<()> {
         std::env::remove_var(INHERITED);
-        // The child is still suspended. Prove that each value in its launch
-        // environment names the original endpoint in *its* handle table.
-        for (name, file) in [
-            ("reply", &self.child.input),
-            ("request", &self.child.output),
-        ] {
-            let raw = file.as_raw_handle();
-            verify_transfer(child, raw, raw)
-                .map_err(|err| io::Error::other(format!("inherited broker {name} pipe: {err}")))?;
-        }
         let owner = policy
             .owner_sid
             .clone()
@@ -161,18 +151,7 @@ fn serve(
             DUPLICATE_SAME_ACCESS,
         )
     })?;
-    verify_transfer(target, remote, handle.as_raw_handle())?;
     Ok(remote as usize)
-}
-
-fn verify_transfer(target: &OwnedHandle, remote: HANDLE, source: HANDLE) -> io::Result<()> {
-    let check = delegation::local(target.as_raw_handle(), remote as usize)?;
-    if unsafe { CompareObjectHandles(check.as_raw_handle(), source) } == 0 {
-        return Err(io::Error::other(
-            "child received a different Windows kernel object",
-        ));
-    }
-    Ok(())
 }
 
 fn inherited_pipe(raw: HANDLE) -> io::Result<File> {
@@ -303,4 +282,25 @@ pub fn open_local_pipe(path: &Path, mode: LocalPipeMode) -> io::Result<Option<Ow
         ));
     }
     owned(raw).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broker_endpoints_read_only_the_other_side() {
+        let Endpoint {
+            mut parent,
+            mut child,
+        } = Endpoint::create().unwrap();
+        // Write both directions first so accidentally looped pipes fail without hanging.
+        child.output.write_all(b"Q").unwrap();
+        parent.output.write_all(b"A").unwrap();
+        let mut byte = [0];
+        parent.input.read_exact(&mut byte).unwrap();
+        assert_eq!(&byte, b"Q");
+        child.input.read_exact(&mut byte).unwrap();
+        assert_eq!(&byte, b"A");
+    }
 }

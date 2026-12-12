@@ -152,7 +152,7 @@ fn proof_directory(var_dir: &Path, create: bool) -> Result<PathBuf, String> {
     if !var_dir.is_absolute() {
         return Err("capability proof root must be an explicit absolute owner directory".into());
     }
-    let root = var_dir.canonicalize().map_err(|e| e.to_string())?;
+    let root = octopus_file_storage::canonicalize(var_dir).map_err(|e| e.to_string())?;
     let mut directory = root;
     for name in ["capability-proofs", "v1"] {
         directory.push(name);

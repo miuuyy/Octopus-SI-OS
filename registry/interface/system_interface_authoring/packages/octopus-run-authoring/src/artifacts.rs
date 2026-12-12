@@ -147,13 +147,13 @@ pub(crate) fn artifact_identity(
     artifact: &InterfaceArtifactFile,
     var_dir: &Path,
 ) -> Result<HandoffArtifactIdentity, String> {
-    let canonical_var_dir = var_dir.canonicalize().map_err(|error| {
+    let canonical_var_dir = octopus_file_storage::canonicalize(var_dir).map_err(|error| {
         format!(
             "provider interface var dir '{}' cannot be canonicalized: {error}",
             var_dir.display()
         )
     })?;
-    let canonical_manifest = artifact.manifest_path().canonicalize().map_err(|error| {
+    let canonical_manifest = octopus_file_storage::canonicalize(artifact.manifest_path()).map_err(|error| {
         format!(
             "provider output manifest '{}' cannot be canonicalized: {error}",
             artifact.manifest_path().display()

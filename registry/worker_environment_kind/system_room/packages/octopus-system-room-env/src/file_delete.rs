@@ -72,7 +72,7 @@ pub fn execute_file_delete(
         let receipt = WriteGuard::acquire_operation(target, true, &operation)
             .and_then(|guard| guard.remove(&operation, &entry.expected_before_hash, DigestAlgorithm::Blake3))
             .map_err(|error| format!("file.delete of '{}' failed: {error}", target.display()))?;
-        if receipt.outcome != PublicationOutcome::Applied || receipt.operation_id != operation || receipt.path != *target
+        if receipt.outcome != PublicationOutcome::Applied || receipt.operation_id != operation || !receipt.matches_target(target)
             || receipt.digest_algorithm != DigestAlgorithm::Blake3 || receipt.before_hash.as_deref() != Some(&entry.expected_before_hash)
             || receipt.after_hash.is_some() || receipt.bytes != 0 || receipt.error.is_some() {
             return Err(format!(
@@ -81,7 +81,7 @@ pub fn execute_file_delete(
                 receipt.error.unwrap_or_else(|| "its removal receipt differs from this operation".into())
             ));
         }
-        deleted.push(serde_json::json!({"path": target, "before_hash": entry.expected_before_hash}));
+        deleted.push(serde_json::json!({"path": entry.path, "before_hash": entry.expected_before_hash}));
     }
     let mut removed = Vec::with_capacity(directories.len());
     for (index, directory) in directories.into_iter().enumerate() {
@@ -93,7 +93,7 @@ pub fn execute_file_delete(
         if scope.delegated {
             octopus_file_storage::windows::delegated_remove_empty(&directory, &operation, &destination)
                 .map_err(|error| format!("file.delete directory publication failed: {error}"))?;
-            removed.push(directory);
+            removed.push(args.empty_directories[index].clone());
             continue;
         }
         let plan_path = destination.with_extension("json");
@@ -127,7 +127,7 @@ pub fn execute_file_delete(
         }
         publication::reclaim_directory(&destination, receipt, &movement.expected)
             .map_err(|error| format!("file.delete directory reclamation failed: {error}"))?;
-        removed.push(directory);
+        removed.push(args.empty_directories[index].clone());
     }
     Ok(serde_json::json!({"result": "files_deleted", "deletes": deleted, "removed_directories": removed}))
 }

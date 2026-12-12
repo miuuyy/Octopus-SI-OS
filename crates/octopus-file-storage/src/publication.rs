@@ -80,6 +80,19 @@ pub struct PublicationReceipt {
     pub error: Option<String>,
 }
 
+impl PublicationReceipt {
+    pub fn matches_target(&self, target: &Path) -> bool {
+        #[cfg(windows)]
+        {
+            crate::windows::normalize(target).is_ok_and(|path| self.path == path)
+        }
+        #[cfg(not(windows))]
+        {
+            self.path == target
+        }
+    }
+}
+
 pub fn read_receipt(path: &Path, operation_id: &str) -> io::Result<Option<PublicationReceipt>> {
     #[cfg(windows)]
     let path = crate::windows::normalize(path)?;

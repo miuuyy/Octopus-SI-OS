@@ -99,7 +99,7 @@ impl ProviderOutputHandoff {
                 run_records_root.display()
             ).into());
         }
-        let run_records_root = run_records_root.canonicalize().map_err(|error| {
+        let run_records_root = octopus_file_storage::canonicalize(run_records_root).map_err(|error| {
             format!(
                 "provider interface '{}' run_records_root '{}' cannot be canonicalized: {error}",
                 descriptor.id.as_str(),
@@ -201,7 +201,7 @@ impl ProviderOutputHandoff {
             ).into());
         }
         let requested_run_path = run_records_root.join(format!("{}.json", run.as_str()));
-        let run_path = requested_run_path.canonicalize().map_err(|error| {
+        let run_path = octopus_file_storage::canonicalize(&requested_run_path).map_err(|error| {
             format!(
                 "provider run '{}' current record '{}' cannot be canonicalized: {error}",
                 run.as_str(),

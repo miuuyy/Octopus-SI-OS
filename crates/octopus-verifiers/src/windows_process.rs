@@ -11,6 +11,7 @@ mod container;
 mod desktop;
 mod job;
 
+use octopus_file_storage::windows::LOCAL_VOLUMES;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -240,6 +241,7 @@ pub fn run(verify: fn(&DelegateRequest) -> Result<DelegatedLaunch, String>) -> R
         return Err("the Windows authority launcher requires the account's absolute LOCALAPPDATA to create an AppContainer".into());
     }
     std::env::remove_var("OCTOPUS_PRIVATE_PUBLICATION_TRANSPORT");
+    std::env::remove_var(LOCAL_VOLUMES);
     std::env::remove_var(delegation::OWNER_SID);
     let policy: LaunchPolicy = serde_json::from_str(
         manifest

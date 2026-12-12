@@ -90,7 +90,7 @@ pub(super) fn validate_initial_history(
         } else {
             let arguments: FileWriteCallArguments =
                 serde_json::from_value(call.arguments).map_err(|error| error.to_string())?;
-            if runtime.run != record.id || arguments.path != path {
+            if runtime.run != record.id || !same_write_path(&arguments.path, path) {
                 continue;
             }
             snapshot

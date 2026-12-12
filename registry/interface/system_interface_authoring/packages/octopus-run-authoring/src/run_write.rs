@@ -1,5 +1,17 @@
 use super::*;
 
+pub(crate) fn same_write_path(left: &Path, right: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use octopus_file_storage::windows::normalize;
+        matches!((normalize(left), normalize(right)), (Ok(a), Ok(b)) if a == b)
+    }
+    #[cfg(unix)]
+    {
+        left == right
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AuthoredRun {
     pub(crate) json_format: Option<JsonFormat>,

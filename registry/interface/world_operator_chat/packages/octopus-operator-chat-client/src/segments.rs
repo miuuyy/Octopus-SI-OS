@@ -93,7 +93,7 @@ pub fn canonical_directory(path: &Path) -> std::io::Result<PathBuf> {
     {
         use octopus_file_storage::windows;
         let dir = windows::open_directory(path)?;
-        let canonical = windows::normalize(&std::fs::canonicalize(path)?)?;
+        let canonical = windows::normalize(&octopus_file_storage::canonicalize(path)?)?;
         if windows::identity(&dir)? != windows::identity(&windows::open_directory(&canonical)?)? {
             return Err(std::io::Error::other("directory changed while resolving its owner"));
         }

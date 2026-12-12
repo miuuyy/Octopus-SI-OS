@@ -178,9 +178,7 @@ impl ProviderHandoffSession {
             .iter()
             .cloned()
             .collect::<BTreeSet<_>>();
-        let run_records_root = ctx
-            .root_slot("run_records_root")?
-            .canonicalize()
+        let run_records_root = octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?)
             .map_err(|error| {
                 format!("failed provider source run_records_root cannot be canonicalized: {error}")
             })?;
@@ -191,9 +189,7 @@ impl ProviderHandoffSession {
                 hand_in_root.display()
             ));
         }
-        let run_path = run_records_root
-            .join(format!("{}.json", run.as_str()))
-            .canonicalize()
+        let run_path = octopus_file_storage::canonicalize(run_records_root.join(format!("{}.json", run.as_str())))
             .map_err(|error| {
                 format!(
                     "failed provider source run '{}' record cannot be canonicalized: {error}",

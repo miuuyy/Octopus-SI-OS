@@ -8,7 +8,7 @@ fn main() {
 
 #[cfg(windows)]
 mod probe {
-    use octopus_descriptors::ProcessSandboxMode;
+    use octopus_descriptors::{ProcessAuthoritySpec, ProcessSandboxMode};
     use octopus_file_storage::windows as storage;
     use octopus_verifiers::process_authority::{PreparedProcess, ProcessAuthority};
     use octopus_verifiers::windows_process::{self, DelegateRequest, DelegatedLaunch, ProcessJob};
@@ -61,6 +61,7 @@ mod probe {
     }
 
     fn verify(request: &DelegateRequest) -> Result<DelegatedLaunch, String> {
+        assert!(env::var_os(storage::LOCAL_VOLUMES).is_none());
         if request.tool != "probe"
             || request.movement_seq != 42
             || request.generation != "a".repeat(64)
@@ -76,15 +77,23 @@ mod probe {
         })
     }
 
+    fn verify_volumes(cwd: &Path) {
+        let volumes: std::collections::BTreeMap<char, String> =
+            serde_json::from_str(&env::var(storage::LOCAL_VOLUMES).unwrap()).unwrap();
+        let root = storage::normalize(cwd).unwrap();
+        let drive = root.to_str().unwrap().chars().next().unwrap();
+        assert_eq!(volumes.keys().copied().collect::<Vec<_>>(), [drive]);
+        let actual = octopus_file_storage::canonicalize(cwd).unwrap();
+        assert_eq!(storage::normalize(&actual).unwrap(), root);
+        env::set_var(storage::LOCAL_VOLUMES, "{}");
+        assert_eq!(octopus_file_storage::canonicalize(cwd).unwrap(), actual);
+    }
+
     fn door(cwd: &Path) {
         assert!(windows_process::restricted_parent().unwrap());
         assert!(env::var_os("LOCALAPPDATA").is_some_and(|path| Path::new(&path).is_absolute()));
         assert!(fs::write("output/denied", []).is_err());
-        let actual = octopus_file_storage::canonicalize(cwd).unwrap();
-        assert_eq!(
-            storage::normalize(&actual).unwrap(),
-            storage::normalize(cwd).unwrap()
-        );
+        verify_volumes(cwd);
         let mut process = prepare(cwd, "tool.exe", "unverified", false);
         let delegation = windows_process::delegate(
             DelegateRequest {
@@ -135,6 +144,7 @@ mod probe {
 
     fn tool() {
         assert!(windows_process::restricted_parent().unwrap());
+        verify_volumes(&env::current_dir().unwrap());
         assert!(env::var_os("LOCALAPPDATA").is_some_and(|path| Path::new(&path).is_absolute()));
         assert_eq!(env::args().nth(1).unwrap(), "verified");
         assert!(env::var_os("UNVERIFIED_INPUT").is_none());
@@ -160,6 +170,10 @@ mod probe {
             _ => {}
         }
         let fixture = tempfile::tempdir().unwrap();
+        assert!(ProcessAuthoritySpec::is_reserved_environment(
+            "Octopus_Windows_Local_Volumes",
+            &[]
+        ));
         let cwd = fixture.path().join("Windows room Ω");
         storage::create_private_directory(&cwd).unwrap();
         fs::create_dir(cwd.join("output")).unwrap();
@@ -172,6 +186,7 @@ mod probe {
             .command()
             .env_clear()
             .envs(&process.environment)
+            .env("Octopus_Windows_Local_Volumes", "invalid")
             .current_dir(&cwd)
             .output()
             .unwrap();

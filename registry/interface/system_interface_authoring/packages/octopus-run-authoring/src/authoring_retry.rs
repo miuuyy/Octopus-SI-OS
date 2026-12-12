@@ -28,7 +28,7 @@ fn failed_run_write_evidence(
         || call.to != Endpoint::Interface(writer.door.clone()) || runtime.interface != writer.door
         || runtime.run != intended.id
         || manifest.label != writer.call_label || envelope.tool != writer.tool || envelope.correlation_id != edit.correlation_id
-        || envelope.arguments.path != edit.path || envelope.arguments.patch != edit.patch
+        || !same_write_path(&envelope.arguments.path, &edit.path) || envelope.arguments.patch != edit.patch
         || envelope.arguments.json_format != edit.json_format
         || envelope.arguments.expected_before_hash != edit.before_hash || envelope.arguments.expected_after_hash != edit.after_hash
         || !metadata.grant.tools.contains(&writer.tool) || metadata.grant.hard_blocked_tools.contains(&writer.tool)
@@ -140,9 +140,7 @@ pub(super) fn rejected_write(
     };
     let edit = CheckedRunEdit {
         json_format: authored.json_format,
-        path: ctx
-            .root_slot("run_records_root")?
-            .canonicalize()
+        path: octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?)
             .map_err(|error| error.to_string())?
             .join(format!("{}.json", config.run)),
         before_hash: authored.before_hash.clone(),
@@ -220,7 +218,7 @@ fn rejected_write_through(
             };
             let edit = CheckedRunEdit {
         json_format: authored.json_format,
-                path: ctx.root_slot("run_records_root")?.canonicalize().map_err(|error| error.to_string())?
+                path: octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?).map_err(|error| error.to_string())?
                     .join(format!("{}.json", config.run)),
                 before_hash: authored.before_hash.clone(), after_hash: authored.after_hash.clone(),
                 correlation_id: authored.correlation_id.clone(), content: authored.content.clone(), patch: authored.patch.clone(),
@@ -230,7 +228,7 @@ fn rejected_write_through(
                 Ok(None) | Err(CheckedRunError::AwaitingResults { .. }) => return Ok(None),
                 Err(error) => return Err(error.into()),
             };
-            if path != edit.path || failed != movement {
+            if !same_write_path(&path, &edit.path) || failed != movement {
                 return Err("refused authoring result does not prove its exact failed write".into());
             }
             let before = reader.snapshot(&before_hash)?;
@@ -348,12 +346,10 @@ fn rejected_write_through(
                 config,
                 RunAuthoringCheckpointRole::AuthoringResult,
             )?;
-            let path = ctx
-                .root_slot("run_records_root")?
-                .canonicalize()
+            let path = octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?)
                 .map_err(|error| error.to_string())?
                 .join(format!("{}.json", config.run));
-            if call_path != path {
+            if !same_write_path(&call_path, &path) {
                 return Err("authoring rejection changed its original path".into());
             }
             if result.body.is_some()
@@ -479,7 +475,7 @@ fn checked_edit_verification_failure_with_reader(
             serde_json::from_slice(&payload).map_err(|error| error.to_string())?;
         if call.tool != writer.tool
             || call.correlation_id != edit.correlation_id
-            || call.arguments.path != edit.path
+            || !same_write_path(&call.arguments.path, &edit.path)
             || call.arguments.patch != edit.patch
             || call.arguments.json_format != edit.json_format
             || call.arguments.expected_before_hash != edit.before_hash

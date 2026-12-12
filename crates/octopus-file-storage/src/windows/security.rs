@@ -28,15 +28,17 @@ impl User {
     fn current() -> io::Result<Self> {
         let mut handle = null_mut();
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut handle) } == 0 {
-            return Err(io::Error::last_os_error());
+            return Err(token_error("OpenProcessToken"));
         }
         let token = unsafe { OwnedHandle::from_raw_handle(handle) };
-        let token_user = Self::query(&token, TokenUser, size_of::<TOKEN_USER>())?;
+        let token_user = Self::query(&token, TokenUser, size_of::<TOKEN_USER>())
+            .map_err(|e| io::Error::new(e.kind(), format!("TokenUser: {e}")))?;
         let app_container = Self::query(
             &token,
             TokenAppContainerSid,
             size_of::<TOKEN_APPCONTAINER_INFORMATION>(),
-        )?;
+        )
+        .map_err(|e| io::Error::new(e.kind(), format!("TokenAppContainerSid: {e}")))?;
         Ok(Self {
             token_user,
             app_container,
@@ -104,7 +106,37 @@ impl User {
 }
 
 pub(crate) fn restricted() -> io::Result<bool> {
-    Ok(User::current()?.package().is_some())
+    let mut handle = null_mut();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut handle) } == 0 {
+        return Err(token_error("OpenProcessToken"));
+    }
+    let token = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let mut value = 0u32;
+    let mut size = 0;
+    if unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenIsAppContainer,
+            (&raw mut value).cast(),
+            size_of::<u32>() as u32,
+            &mut size,
+        )
+    } == 0
+    {
+        return Err(token_error("TokenIsAppContainer"));
+    }
+    if size as usize != size_of::<u32>() {
+        return Err(super::invalid("invalid AppContainer token length"));
+    }
+    Ok(value != 0)
+}
+
+fn token_error(action: &str) -> io::Error {
+    let error = io::Error::last_os_error();
+    io::Error::new(
+        error.kind(),
+        format!("{action} failed while resolving storage identity: {error}"),
+    )
 }
 
 pub struct PrivateSecurity {

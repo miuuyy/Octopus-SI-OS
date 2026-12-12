@@ -194,7 +194,7 @@ pub(crate) fn validate_file_write_evidence(
         return Err("checked file.write did not report one file".into());
     }
     let evidence = &body.writes[0];
-    if evidence.path != path
+    if !same_write_path(&evidence.path, path)
         || evidence.before_hash.as_deref() != Some(before)
         || evidence.after_hash != after
         || evidence.bytes != bytes as u64

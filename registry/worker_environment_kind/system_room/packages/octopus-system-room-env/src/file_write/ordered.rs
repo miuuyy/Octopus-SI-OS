@@ -171,7 +171,7 @@ fn execute_batch(
                 "file.write ordered paths must be distinct and within the granted roots".into(),
             );
         }
-        evidence_paths.push(scope.evidence_path(requested, path.as_path()));
+        evidence_paths.push(evidence_path(requested, path.as_path())?);
         *requested = path.as_path().to_path_buf();
         entries.push(entry.prepare(&mut budget)?);
     }

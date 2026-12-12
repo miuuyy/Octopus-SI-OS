@@ -659,14 +659,12 @@ pub(crate) fn validate_authoring_attempt_source(
         .checked_add(1)
         .ok_or_else(|| "provider authoring generation overflowed".to_string())?;
     let call_generation = correlation_generation(&record.id, &call.correlation_id)?;
-    let expected_path = ctx
-        .root_slot("run_records_root")?
-        .canonicalize()
+    let expected_path = octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?)
         .map_err(|error| format!("provider run-record root cannot be canonicalized: {error}"))?
         .join(format!("{}.json", record.id.as_str()));
     if call.tool != config.file_write_tool
         || call_generation != expected_generation
-        || call.arguments.path != expected_path
+        || !same_write_path(&call.arguments.path, &expected_path)
         || call.arguments.expected_before_hash != record_hash
     {
         return Err(

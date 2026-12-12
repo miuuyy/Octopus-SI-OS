@@ -135,9 +135,21 @@ fn publication_operation_id(input: &InterfaceInvocationEnvelope, ordered: bool, 
     Ok(PublicationIdentity::from_artifact(&input.artifact)?.write(ordered, index))
 }
 
+fn evidence_path(_declared: &Path, resolved: &Path) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        let key = |path: &Path| octopus_file_storage::windows::normalize(path)
+            .map_err(|error| format!("invalid publication path '{}': {error}", path.display()));
+        if key(_declared)? == key(resolved)? {
+            return Ok(_declared.to_owned());
+        }
+    }
+    Ok(resolved.to_owned())
+}
+
 fn check_publication(receipt: &PublicationReceipt, operation: &str, path: &Path, before: Option<&str>, after: &str, bytes: u64) -> Result<(), String> {
     if receipt.digest_algorithm != DigestAlgorithm::Blake3
-        || receipt.operation_id != operation || receipt.path != path
+        || receipt.operation_id != operation || !receipt.matches_target(path)
         || receipt.before_hash.as_deref() != before || receipt.after_hash.as_deref() != Some(after)
         || receipt.bytes != bytes || (receipt.outcome == PublicationOutcome::Applied && receipt.error.is_some())
     {
@@ -344,7 +356,7 @@ fn parse_write_requests(
         };
         budget.charge(content.len() as u64)?;
         requests.push(WriteRequest {
-            evidence_path: scope.evidence_path(Path::new(path), &target),
+            evidence_path: evidence_path(Path::new(path), &target)?,
             target,
             content,
             before_hash: evidence_before_hash,

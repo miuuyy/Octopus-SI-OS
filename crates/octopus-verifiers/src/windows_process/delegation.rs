@@ -499,6 +499,7 @@ impl Authority {
             .env_remove("OCTOPUS_PRIVATE_PIPE_TRANSPORT")
             .env_remove("OCTOPUS_PRIVATE_PUBLICATION_TRANSPORT")
             .env_remove(OWNER_SID)
+            .env_remove(super::LOCAL_VOLUMES)
             .current_dir(&launch.cwd)
             .stdin(Stdio::from(pipe(process, streams[0] as usize)?))
             .stdout(Stdio::from(pipe(process, streams[1] as usize)?))

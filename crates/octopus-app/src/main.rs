@@ -21,13 +21,20 @@ mod runtime_control;
 mod runtime_instance;
 pub use daemon::run_daemon;
 
+fn canonical_local_path(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let path = std::fs::canonicalize(path)?;
+    #[cfg(windows)]
+    let path = octopus_file_storage::windows::normalize(&path)?;
+    Ok(path)
+}
+
 fn installed_source_registry_root(
     installation_root: &Path,
 ) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let path = std::env::var_os("OCTOPUS_SOURCE_REGISTRY")
         .map(PathBuf::from)
         .unwrap_or_else(|| installation_root.join("registry"));
-    std::fs::canonicalize(&path)
+    canonical_local_path(&path)
         .map_err(|error| {
             format!(
                 "source registry root '{}' cannot be canonicalized: {error}",
@@ -75,7 +82,7 @@ fn runtime_installation_root() -> Result<PathBuf, Box<dyn std::error::Error>> {
         )
         .into());
     }
-    let root = std::fs::canonicalize(&root).map_err(|error| {
+    let root = canonical_local_path(&root).map_err(|error| {
         format!(
             "runtime installation root '{}' cannot be canonicalized: {error}",
             root.display()
@@ -498,7 +505,7 @@ fn bootstrap_home_storage(
         ),
     );
     octopus_file_storage::publication::create_dir_all(durable_root)?;
-    let durable_root = std::fs::canonicalize(durable_root)?;
+    let durable_root = canonical_local_path(durable_root)?;
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -525,16 +532,16 @@ fn bootstrap_home_storage(
         .ok_or("host.json resolved no run_records_root")?
         .to_path_buf();
     octopus_file_storage::publication::create_dir_all(&runs_dir)?;
-    let runs_dir = std::fs::canonicalize(runs_dir)?;
+    let runs_dir = canonical_local_path(runs_dir)?;
     let ee_instances_dir = host_roots
         .get("ee_instances_root")
         .ok_or("host.json resolved no ee_instances_root")?
         .to_path_buf();
     bootstrap_ees::ensure_bootstrap_ee_instances(&registry_root_path, &ee_instances_dir)
         .map_err(std::io::Error::other)?;
-    let ee_instances_dir = std::fs::canonicalize(ee_instances_dir)?;
+    let ee_instances_dir = canonical_local_path(ee_instances_dir)?;
     octopus_file_storage::publication::create_dir_all(&interface_artifact_root)?;
-    let interface_artifact_root = std::fs::canonicalize(interface_artifact_root)?;
+    let interface_artifact_root = canonical_local_path(interface_artifact_root)?;
     Ok(Some(BootstrappedHome {
         registry_root_path,
         durable_root,
@@ -946,13 +953,21 @@ mod tests {
         .expect("missing OCTOPUS_RUNTIME_BIN should use initial current_exe");
         assert_eq!(resolved, PathBuf::from("/srv/octopus/runtime/bin/octopus"));
     }
+}
 
+#[cfg(test)]
+mod bootstrap_tests {
     #[test]
     fn offline_home_bootstrap_initializes_empty_home_idempotently_without_daemon() {
         let temp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(temp.path()).unwrap();
         let source_registry = root.join("dist/registry");
-        let home = root.join("empty-home");
+        let home = root.join("Рабочая среда");
+        #[cfg(windows)]
+        {
+            std::fs::create_dir(&home).unwrap();
+            octopus_file_storage::windows::prepare_publication_lock(&home).unwrap();
+        }
         std::fs::create_dir_all(source_registry.join("ee_template/existence")).unwrap();
         std::fs::create_dir_all(source_registry.join("ee_template/project")).unwrap();
         std::fs::create_dir_all(source_registry.join("interface")).unwrap();
@@ -985,6 +1000,25 @@ mod tests {
         .unwrap()
         .expect("bootstrap should complete");
         assert_eq!(first.copied, 2);
+        #[cfg(windows)]
+        {
+            let local = octopus_file_storage::windows::normalize(&home).unwrap();
+            assert_eq!(first.registry_root_path, local.join("registry"));
+            assert_eq!(first.runs_dir, local.join("state/runs"));
+            assert_eq!(first.ee_instances_dir, local.join("state/ee_instances"));
+            let target = home.join("state/проверка");
+            let receipt = octopus_file_storage::publication::publish(
+                &target, "bootstrap-target", None, b"test",
+            ).unwrap();
+            assert!(receipt.matches_target(&target));
+            assert!(receipt.matches_target(&local.join("state/проверка")));
+            assert!(!receipt.matches_target(&home.join("state/другой")));
+            assert!(!receipt.matches_target(std::path::Path::new(r"\\server\share\проверка")));
+            assert_eq!(
+                octopus_file_storage::publication::read_receipt(&target, "bootstrap-target").unwrap(),
+                Some(receipt),
+            );
+        }
         assert!(home.join("registry/.octopus-source-manifest.json").is_file());
         assert!(home.join("registry/ee_template/existence/ee_template.json").is_file());
         assert!(home.join("registry/ee_template/project/ee_template.json").is_file());

@@ -246,7 +246,11 @@ impl Profile {
         }
         .map_err(stage("create AppContainer job"))?;
         let mut info = PROCESS_INFORMATION::default();
-        checked(unsafe {
+        let volumes = access
+            .authorized_volumes()
+            .map_err(stage("resolve granted AppContainer volumes"))?;
+        std::env::set_var(super::LOCAL_VOLUMES, volumes);
+        let created = checked(unsafe {
             CreateProcessW(
                 program_wide.as_ptr(),
                 command.as_mut_ptr(),
@@ -259,7 +263,9 @@ impl Profile {
                 &startup.StartupInfo,
                 &mut info,
             )
-        }).map_err(|error| {
+        });
+        std::env::remove_var(super::LOCAL_VOLUMES);
+        created.map_err(|error| {
             let present = |name| std::env::var_os(name).is_some_and(|s| !s.is_empty());
             io::Error::new(error.kind(), format!(
                 "CreateProcessW failed (SystemRoot present={}, LOCALAPPDATA present={}, inherited handles={}): {error}",

@@ -306,7 +306,7 @@ pub fn install_registry_with_progress(
     active_registry: &Path,
     progress: &mut dyn FnMut(RegistrySyncProgress<'_>),
 ) -> Result<InstalledRegistry, RegistryInstallError> {
-    let source_registry = std::fs::canonicalize(source_registry).map_err(|source| {
+    let source_registry = crate::canonical_local_path(source_registry).map_err(|source| {
         RegistryInstallError::SourceRoot {
             path: source_registry.to_path_buf(),
             source,
@@ -329,7 +329,7 @@ pub fn install_registry_with_progress(
             source,
         }
     })?;
-    let active_registry = std::fs::canonicalize(&active_registry).map_err(|source| {
+    let active_registry = crate::canonical_local_path(&active_registry).map_err(|source| {
         RegistryInstallError::ActiveRoot {
             path: active_registry.to_path_buf(),
             source,
@@ -1173,7 +1173,7 @@ fn check_publication(
     installed: Option<&InstalledFile>,
     bytes: u64,
 ) -> Result<PublicationReceipt, RegistryInstallError> {
-    if receipt.path != target
+    if !receipt.matches_target(target)
         || receipt.operation_id != operation_id
         || receipt.digest_algorithm != DigestAlgorithm::Sha256
         || receipt.before_hash.as_deref() != previous.map(|file| file.sha256.as_str())

@@ -79,6 +79,17 @@ pub struct WorkerEnvironmentFormation {
     pub requires_release: bool,
 }
 
+#[cfg(windows)]
+pub(crate) fn canonical_root_binding(path: &Path) -> Result<PathBuf, WorkerEnvError> {
+    use std::path::Component;
+    if path.components().any(|part| matches!(part, Component::CurDir | Component::ParentDir)) {
+        return Err(WorkerEnvError::MalformedFormation(format!(
+            "door root binding is not lexically canonical: {}", path.display()
+        )));
+    }
+    Ok(AbsPath::new(path)?.as_path().to_owned())
+}
+
 impl WorkerEnvironmentFormation {
     pub fn descriptor_hash(&self) -> Result<WekDescriptorHash, WorkerEnvError> {
         let bytes =
@@ -309,6 +320,8 @@ impl WorkerEnvironmentFormation {
                     "formed door root slot '{slot}' is no longer provided"
                 ))
             })?;
+            #[cfg(windows)]
+            let observed = &canonical_root_binding(observed)?;
             if observed != expected {
                 return Err(WorkerEnvError::MalformedFormation(format!(
                     "formed door root slot '{slot}' changed from '{}' to '{}'",

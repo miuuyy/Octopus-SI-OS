@@ -110,6 +110,7 @@ impl ProcessAuthoritySpec {
             name,
             "OCTOPUS_WINDOWS_PROCESS_AUTHORITY"
                 | "OCTOPUS_WINDOWS_AUTHORITY_OWNER_SID"
+                | "OCTOPUS_WINDOWS_LOCAL_VOLUMES"
                 | "OCTOPUS_PRIVATE_PIPE_TRANSPORT"
                 | "OCTOPUS_PRIVATE_PUBLICATION_TRANSPORT"
                 | "OCTOPUS_PUBLICATION_LOCK_FILE"

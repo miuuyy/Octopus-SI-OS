@@ -92,8 +92,13 @@ async function boot(installation, home) {
   console.log("Installed " + packageIds.length + " packages in a fresh Windows Home");
   console.log(run(binary, ["doctor"], options).slice(-2000));
   verifyClock(root, home, options);
+  await exerciseRuntime(load, binary, home, options, "First launch");
+  await exerciseRuntime(load, binary, home, options, "Restart");
+}
+
+async function exerciseRuntime(load, binary, home, options, phase) {
   const monitor = load("runtimeHost").createRuntimeHost({
-    home: () => home, sourceRegistry: () => env.OCTOPUS_SOURCE_REGISTRY, runtimeBinary: () => binary,
+    home: () => home, sourceRegistry: () => options.env.OCTOPUS_SOURCE_REGISTRY, runtimeBinary: () => binary,
     launchCwd: () => home, endpoint: () => load("interfaceTransport").normalizedEndpoint("", home, "world_operator_chat").slice(7),
   });
   const child = spawn(binary, ["up"], { ...options, stdio: ["ignore", "inherit", "inherit"], windowsHide: true });
@@ -105,13 +110,13 @@ async function boot(installation, home) {
     ]);
     assert.equal(state.pid, child.pid);
     assert.deepEqual(state.interfaceFailures, []);
-    console.log("The desktop runtime monitor reached ready through its named pipe");
+    console.log(phase + " reached ready through the desktop runtime monitor's named pipe");
   } finally {
     monitor.close();
     if (child.exitCode === null && !child.signalCode) run(binary, ["down"], options);
-    const [code] = await exit;
-    assert.equal(code, 0);
   }
+  const [code, signal] = await exit;
+  assert.equal(code, 0, phase + " stopped with " + (signal ?? code));
 }
 
 function userPath() {

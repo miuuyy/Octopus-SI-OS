@@ -267,3 +267,38 @@ fn windows_room_publication_order_and_deletion_are_bound_to_the_artifact() {
     let metadata = payload(&effect_root(durable).join("blobs").join("record"));
     assert!(windows_publications(None, &metadata, &artifact, durable, LIMIT).is_err());
 }
+
+#[test]
+fn windows_room_receipts_match_the_exact_drive_path_and_preserve_its_spelling() {
+    let declared = Path::new(r"\\?\D:\Octopus\runs\текущий.json");
+    let resolved = Path::new("D:/Octopus/runs/текущий.json");
+    let receipt = PublicationReceipt {
+        digest_algorithm: DigestAlgorithm::Blake3,
+        operation_id: "exact".into(),
+        path: PathBuf::from(r"D:\Octopus\runs\текущий.json"),
+        before_hash: None,
+        after_hash: Some(ContentHash::of_bytes(AFTER).to_hex()),
+        bytes: AFTER.len() as u64,
+        outcome: PublicationOutcome::Applied,
+        error: None,
+    };
+    let verify = |path: &Path| {
+        check_publication(
+            &receipt,
+            "exact",
+            path,
+            None,
+            &ContentHash::of_bytes(AFTER).to_hex(),
+            AFTER.len() as u64,
+        )
+    };
+    verify(declared).unwrap();
+    verify(resolved).unwrap();
+    assert_eq!(
+        evidence_path(declared, resolved).unwrap().as_os_str(),
+        declared.as_os_str()
+    );
+    assert!(verify(Path::new("D:/Octopus/runs/other.json")).is_err());
+    assert!(verify(Path::new("C:/Octopus/runs/текущий.json")).is_err());
+    assert!(verify(Path::new("D:/Octopus/runs/текущий.json:stream")).is_err());
+}

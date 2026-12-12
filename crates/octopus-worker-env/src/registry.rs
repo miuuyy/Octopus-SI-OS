@@ -224,7 +224,9 @@ impl WorkerEnvKindRegistry {
             ));
         }
         for (name, path) in request.door_root_bindings {
-            if name.trim().is_empty() || !path.is_absolute() {
+            if name.trim().is_empty()
+                || (!path.is_absolute() && !(cfg!(windows) && path.as_os_str() == "/"))
+            {
                 return Err(WorkerEnvError::MalformedFormation(format!(
                     "door root binding '{name}' is not a named absolute path: {}",
                     path.display()
@@ -371,21 +373,30 @@ impl WorkerEnvKindRegistry {
         let door_root_bindings = formed_root_names
             .into_iter()
             .map(|name| {
-                request
-                    .door_root_bindings
-                    .get(&name)
-                    .cloned()
-                    .map(|path| (name.clone(), path))
-                    .ok_or_else(|| {
-                        WorkerEnvError::MalformedFormation(format!(
-                            "formed root slot '{name}' has no concrete door binding"
-                        ))
-                    })
+                let path = request.door_root_bindings.get(&name).ok_or_else(|| {
+                    WorkerEnvError::MalformedFormation(format!(
+                        "formed root slot '{name}' has no concrete door binding"
+                    ))
+                })?;
+                #[cfg(windows)]
+                let path = crate::formation::canonical_root_binding(path)?;
+                #[cfg(not(windows))]
+                let path = path.clone();
+                Ok((name, path))
             })
-            .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
+            .collect::<Result<BTreeMap<_, _>, WorkerEnvError>>()?;
         let door_additional_root_bindings = request.door_additional_root_bindings.iter()
             .filter(|(slot, paths)| door_root_bindings.contains_key(*slot) && !paths.is_empty())
-            .map(|(slot, paths)| (slot.clone(), paths.clone())).collect();
+            .map(|(slot, paths)| {
+                #[cfg(windows)]
+                let paths = paths.iter()
+                    .map(|path| crate::formation::canonical_root_binding(path))
+                    .collect::<Result<Vec<_>, _>>()?;
+                #[cfg(not(windows))]
+                let paths = paths.clone();
+                Ok((slot.clone(), paths))
+            })
+            .collect::<Result<BTreeMap<_, _>, WorkerEnvError>>()?;
         let (formation_pin, worker_environment_id) = formation_pin(
             request,
             &spec.worker_environment_kind_id,

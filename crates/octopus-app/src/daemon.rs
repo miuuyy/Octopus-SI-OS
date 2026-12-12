@@ -196,7 +196,7 @@ pub(crate) fn ensure_host_manifest(
     run_records_root: &Path,
     ee_instances_root: &Path,
 ) -> Result<ResolvedHostRoots, Box<dyn std::error::Error>> {
-    let repo_root = std::fs::canonicalize(source_root)?;
+    let repo_root = crate::canonical_local_path(source_root)?;
     let worktree_root = octopus_home.join("state").join("worker-worktrees");
     let roots = load_or_initialize_host_roots(octopus_home, registry_root, || {
         Ok(HostFactSeed {
@@ -287,8 +287,8 @@ pub(crate) async fn run_daemon_on_dirs(
     movement_wakes: Option<octopus_interface_transport::InterfaceMovementWakes>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     octopus_file_storage::publication::create_dir_all(durable_root)?;
-    let durable_root = std::fs::canonicalize(durable_root)?;
-    let root = std::fs::canonicalize(registry_root)?;
+    let durable_root = crate::canonical_local_path(durable_root)?;
+    let root = crate::canonical_local_path(registry_root)?;
 
     let trace_id = TraceId("trace-daemon".into());
     let movements_path = durable_root.join("movements.jsonl");
@@ -309,12 +309,12 @@ pub(crate) async fn run_daemon_on_dirs(
         },
     );
     octopus_file_storage::publication::create_dir_all(&run_records_dir)?;
-    let run_records_dir = std::fs::canonicalize(run_records_dir)?;
+    let run_records_dir = crate::canonical_local_path(run_records_dir)?;
     crate::bootstrap_ees::ensure_bootstrap_ee_instances(&root, &ee_instances_dir)
         .map_err(std::io::Error::other)?;
-    let ee_instances_dir = std::fs::canonicalize(ee_instances_dir)?;
+    let ee_instances_dir = crate::canonical_local_path(ee_instances_dir)?;
     octopus_file_storage::publication::create_dir_all(&interface_artifact_root)?;
-    let interface_artifact_root = std::fs::canonicalize(interface_artifact_root)?;
+    let interface_artifact_root = crate::canonical_local_path(interface_artifact_root)?;
     publish_boot_event(&boot_events, DaemonBootEvent::SpineOpening);
     tokio::task::yield_now().await;
     let embedded = std::sync::Arc::new(
@@ -329,7 +329,7 @@ pub(crate) async fn run_daemon_on_dirs(
         .await?,
     );
     publish_boot_event(&boot_events, DaemonBootEvent::SpineReady);
-    let embedded_run_records_dir = std::fs::canonicalize(embedded.run_records_dir())?;
+    let embedded_run_records_dir = crate::canonical_local_path(embedded.run_records_dir())?;
     if embedded_run_records_dir != run_records_dir {
         return Err(format!(
             "embedded runtime run directory '{}' differs from the host-resolved run records directory '{}'",
@@ -338,7 +338,7 @@ pub(crate) async fn run_daemon_on_dirs(
         )
         .into());
     }
-    let embedded_ee_instances_dir = std::fs::canonicalize(embedded.ee_instances_dir())?;
+    let embedded_ee_instances_dir = crate::canonical_local_path(embedded.ee_instances_dir())?;
     if embedded_ee_instances_dir != ee_instances_dir {
         return Err(format!(
             "embedded runtime EE directory '{}' differs from the host-resolved EE instances directory '{}'",

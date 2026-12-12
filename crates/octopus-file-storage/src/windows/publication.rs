@@ -185,16 +185,16 @@ impl Endpoint {
             return Err(denied("publication must be hosted by the authority owner"));
         }
         let session = Session::new(authorized)?;
-        let (input, reply) = pipe()?;
-        let (request, output) = pipe()?;
+        let (request_reader, request_writer) = pipe()?;
+        let (reply_reader, reply_writer) = pipe()?;
         Ok(Self {
             parent: Channel {
-                input,
-                output: reply,
+                input: request_reader,
+                output: reply_writer,
             },
             child: Channel {
-                input: request,
-                output,
+                input: reply_reader,
+                output: request_writer,
             },
             session,
         })

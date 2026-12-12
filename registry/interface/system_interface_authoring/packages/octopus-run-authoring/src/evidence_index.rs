@@ -3,7 +3,7 @@ use super::*;
 impl ProviderHandoffSession {
     pub fn new(ctx: &InterfaceLiftContext) -> Result<Self, String> {
         let limits = ctx.required_host_io_limits()?;
-        let movements_path = ctx.movements_path.canonicalize().map_err(|error| {
+        let movements_path = octopus_file_storage::canonicalize(&ctx.movements_path).map_err(|error| {
             format!(
                 "provider ledger '{}' cannot be canonicalized: {error}",
                 ctx.movements_path.display()
@@ -70,7 +70,7 @@ impl ProviderHandoffSession {
     }
 
     pub(crate) fn validate_context(&self, ctx: &InterfaceLiftContext) -> Result<(), String> {
-        let movements_path = ctx.movements_path.canonicalize().map_err(|error| {
+        let movements_path = octopus_file_storage::canonicalize(&ctx.movements_path).map_err(|error| {
             format!(
                 "provider ledger '{}' cannot be canonicalized: {error}",
                 ctx.movements_path.display()

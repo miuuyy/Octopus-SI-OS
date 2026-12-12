@@ -460,7 +460,7 @@ pub(crate) fn checked_run_file_chain_with_reader(
                     continue;
                 }
                 let arguments: FileWriteCallArguments = serde_json::from_value(call.arguments).map_err(|e|e.to_string())?;
-                if arguments.path != path { continue; }
+                if !same_write_path(&arguments.path, path) { continue; }
                 (arguments,None,snapshot)
             };
             if runtime.interface != writer.door
@@ -515,7 +515,7 @@ pub(crate) fn checked_run_file_chain_with_reader(
             validate_unchanged_admitted_checkpoint(&prospective, &snapshot, &runtime.checkpoint)?;
             let checkpoint = snapshot_record.checkpoint(&runtime.checkpoint).ok_or("checked run result lost its admitted checkpoint")?;
             let binding = CheckpointBindingPolicySnapshot { inbound: checkpoint.interface_binding.clone().ok_or("checked run result has no inbound binding")?, outbound: checkpoint.outbound_interface_bindings.clone() };
-            if body.result != "files_written" || evidence.path != path || evidence.before_hash.as_deref() != Some(candidate.arguments.expected_before_hash.as_str())
+            if body.result != "files_written" || !same_write_path(&evidence.path, path) || evidence.before_hash.as_deref() != Some(candidate.arguments.expected_before_hash.as_str())
                 || evidence.after_hash != candidate.arguments.expected_after_hash || evidence.bytes != prospective.len() as u64
                 || runtime.interface != writer.owner || runtime.epoch != checkpoint.epoch.0
                 || binding.inbound.interface != writer.door || binding.outbound.len() != 1 || binding.outbound[0].interface != writer.owner
@@ -723,7 +723,7 @@ pub fn checked_run_install(
         (before, after)
     } else {
         let arguments: FileWriteCallArguments = serde_json::from_value(artifact.arguments).map_err(|e| e.to_string())?;
-        if arguments.path != path { return Err("checked installation targets another path".into()); }
+        if !same_write_path(&arguments.path, path) { return Err("checked installation targets another path".into()); }
         let after = apply_run_json_patch(&admitted, &arguments.patch, &arguments.expected_after_hash, arguments.json_format)?.into_bytes();
         (admitted, after)
     };

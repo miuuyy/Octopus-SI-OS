@@ -386,14 +386,14 @@ fn write_default_host_manifest(
             path: path.to_path_buf(),
             source,
         })?;
-    let target = std::fs::canonicalize(path.parent().ok_or_else(|| HostManifestError::Write { path: path.to_path_buf(), source: std::io::Error::other("host manifest has no parent") })?)
+    let target = crate::canonical_local_path(path.parent().ok_or_else(|| HostManifestError::Write { path: path.to_path_buf(), source: std::io::Error::other("host manifest has no parent") })?)
         .map_err(|source| HostManifestError::Write { path: path.to_path_buf(), source })?.join(path.file_name().unwrap());
     let operation = format!("host-manifest-initialize:{}", uuid::Uuid::new_v4().simple());
     let receipt = publication::publish(&target, &operation, None, &bytes).map_err(|source| HostManifestError::Write {
         path: path.to_path_buf(),
         source,
     })?;
-    if receipt.outcome != PublicationOutcome::Applied {
+    if !receipt.matches_target(&target) || receipt.outcome != PublicationOutcome::Applied {
         return Err(HostManifestError::Write {
             path: target,
             source: std::io::Error::other(receipt.error.unwrap_or_else(|| "host manifest publication was not applied".into())),
@@ -418,11 +418,14 @@ fn normalize_generated_root(
         });
     }
     if value.exists() {
-        std::fs::canonicalize(&value).map_err(|source| HostManifestError::Canonicalize {
+        crate::canonical_local_path(&value).map_err(|source| HostManifestError::Canonicalize {
             path: value,
             source,
         })
     } else {
+        #[cfg(windows)]
+        let value = octopus_file_storage::windows::normalize(&value)
+            .map_err(|source| HostManifestError::Canonicalize { path: value, source })?;
         Ok(value)
     }
 }
@@ -508,7 +511,7 @@ mod tests {
     fn fresh_manifest_retains_machine_facts_for_packages_installed_after_boot() {
         let home = tempfile::tempdir().unwrap();
         let registry = tempfile::tempdir().unwrap();
-        let source = std::fs::canonicalize(registry.path()).unwrap();
+        let source = crate::canonical_local_path(registry.path()).unwrap();
         let worktrees = home.path().join("state/worker-worktrees");
         let initial = load_or_initialize_host_roots(home.path(), registry.path(), || {
             Ok(HostFactSeed {
@@ -570,7 +573,7 @@ mod tests {
         let slots = resolved.slots();
         assert_eq!(
             slots.get("source_tree").map(PathBuf::as_path),
-            Some(std::fs::canonicalize(&source).unwrap().as_path())
+            Some(crate::canonical_local_path(&source).unwrap().as_path())
         );
         assert_eq!(
             slots.get("room_root").map(PathBuf::as_path),
@@ -578,7 +581,7 @@ mod tests {
         );
         assert_eq!(
             slots.get("pointer_root").map(PathBuf::as_path),
-            Some(std::fs::canonicalize(common_root).unwrap().as_path())
+            Some(crate::canonical_local_path(common_root).unwrap().as_path())
         );
         assert_eq!(
             slots.get(RUN_RECORDS_ROOT_SLOT).map(PathBuf::as_path),
@@ -621,7 +624,7 @@ mod tests {
 
         assert_eq!(
             resolved.get(REPO_ROOT_SLOT),
-            Some(std::fs::canonicalize(source_dir.path()).unwrap().as_path())
+            Some(crate::canonical_local_path(source_dir.path()).unwrap().as_path())
         );
         assert_eq!(resolved.get(WORKTREE_ROOT_SLOT), Some(worktrees.as_path()));
         assert_eq!(resolved.get(RUN_RECORDS_ROOT_SLOT), Some(runs.as_path()));

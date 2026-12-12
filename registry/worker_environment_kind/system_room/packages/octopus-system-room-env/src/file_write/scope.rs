@@ -93,14 +93,6 @@ impl PublicationScope {
         Ok(())
     }
 
-    pub(super) fn evidence_path(&self, _declared: &Path, resolved: &Path) -> PathBuf {
-        #[cfg(windows)]
-        if self.delegated {
-            return _declared.to_owned();
-        }
-        resolved.to_owned()
-    }
-
     pub(crate) fn is_root(&self, path: &AbsPath) -> bool {
         self.roots.contains(path)
     }

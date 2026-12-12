@@ -138,11 +138,21 @@ fn change(
 
 pub struct Access {
     sid: PSID,
-    applied: Vec<(PathBuf, File)>,
+    applied: Vec<(PathBuf, File, u32)>,
     external: Vec<(PathBuf, File, u32)>,
 }
 
 impl Access {
+    pub(super) fn authorized_volumes(&self) -> io::Result<String> {
+        let granted = self
+            .applied
+            .iter()
+            .chain(&self.external)
+            .filter(|(_, _, mask)| *mask != 0)
+            .map(|(path, _, _)| path);
+        storage::authorized_volumes(granted)
+    }
+
     pub fn verify_existing_access(&self, process: &OwnedHandle) -> io::Result<()> {
         if self.external.is_empty() {
             return Ok(());
@@ -225,7 +235,7 @@ impl Access {
 
     fn clear(&mut self) -> Result<(), String> {
         let mut errors = Vec::new();
-        while let Some((path, file)) = self.applied.pop() {
+        while let Some((path, file, _)) = self.applied.pop() {
             if let Err(error) = change(&file, self.sid, REVOKE_ACCESS, 0, 0) {
                 errors.push(format!(
                     "cannot release '{}' from AppContainer: {error}",
@@ -387,7 +397,9 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
                 path.display()
             )
         };
-        granted.applied.push((path.clone(), file));
+        granted
+            .applied
+            .push((path.clone(), file, rule.tree | rule.object));
         let file = &granted.applied.last().unwrap().1;
         let inheritance = if directory {
             SUB_CONTAINERS_AND_OBJECTS_INHERIT
