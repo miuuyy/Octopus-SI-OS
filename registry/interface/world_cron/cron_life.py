@@ -93,7 +93,6 @@ if os.name == "nt":
 
     _kernel = ct.WinDLL("kernel32", use_last_error=True)
     _security = ct.WinDLL("advapi32", use_last_error=True)
-    _nt = ct.WinDLL("ntdll", use_last_error=True)
 
     def _api(library, name, result, *arguments):
         function = getattr(library, name)
@@ -112,11 +111,11 @@ if os.name == "nt":
     _same_sid = _api(_security, "EqualSid", BOOL, LPVOID, LPVOID)
     _known_sid = _api(_security, "IsWellKnownSid", BOOL, LPVOID, DWORD)
     _create_file = _api(_kernel, "CreateFileW", HANDLE, LPCWSTR, DWORD, DWORD, LPVOID, DWORD, DWORD, HANDLE)
+    _reopen_file = _api(_kernel, "ReOpenFile", HANDLE, HANDLE, DWORD, DWORD, DWORD)
     _get_info = _api(_kernel, "GetFileInformationByHandleEx", BOOL, HANDLE, DWORD, LPVOID, DWORD)
     _set_info = _api(_kernel, "SetFileInformationByHandle", BOOL, HANDLE, DWORD, LPVOID, DWORD)
     _move_file = _api(_kernel, "MoveFileExW", BOOL, LPCWSTR, LPCWSTR, DWORD)
-    _flush = _api(_nt, "NtFlushBuffersFileEx", ct.c_long, HANDLE, DWORD, LPVOID, DWORD, LPVOID)
-    _nt_error = _api(_nt, "RtlNtStatusToDosError", DWORD, ct.c_long)
+    _flush = _api(_kernel, "FlushFileBuffers", BOOL, HANDLE)
     _TOKEN_QUERY = 8
     _TOKEN_USER = 1
     _TOKEN_APP_CONTAINER_SID = 31
@@ -138,7 +137,6 @@ if os.name == "nt":
     _DELETE = 0x10000
     _READ_CONTROL = 0x20000
     _READ_ATTRIBUTES = 0x80
-    _ADD_FILE = 2
     _SHARE_READ_WRITE = 3
     _SHARE_DELETE = 4
     _OPEN_REPARSE_POINT = 0x00200000
@@ -249,9 +247,8 @@ if os.name == "nt":
                 owned = private and parent.is_relative_to(VAR_DIR)
                 if parent == directory and private and not owned:
                     raise PermissionError("cron private directory escapes its owner")
-                access = _ADD_FILE if writable and parent == directory else 0
                 try:
-                    handle = _native_open(parent, access, directory=True, private=owned)
+                    handle = _native_open(parent, 0, directory=True, private=owned)
                 except FileNotFoundError:
                     if not (owned and create):
                         raise
@@ -262,7 +259,15 @@ if os.name == "nt":
                             os.mkdir(parent, 0o700)
                     except FileExistsError:
                         pass
-                    handle = _native_open(parent, access, directory=True, private=True)
+                    handle = _native_open(parent, 0, directory=True, private=True)
+                stack.callback(_close, handle)
+            if writable:
+                if not private:
+                    raise PermissionError("cron can only sync its private directories")
+                handle = _reopen_file(handle, _WRITE | _READ_ATTRIBUTES, _SHARE_READ_WRITE | _SHARE_DELETE,
+                                      _BACKUP_SEMANTICS | _OPEN_REPARSE_POINT)
+                if handle == HANDLE(-1).value:
+                    raise ct.WinError(ct.get_last_error())
                 stack.callback(_close, handle)
             yield handle
 
@@ -276,10 +281,8 @@ if os.name == "nt":
             raise
 
     def _flush_directory(handle):
-        status_block = (ct.c_size_t * 2)()
-        status = _flush(handle, 0, None, 0, status_block)
-        if status < 0:
-            raise ct.WinError(_nt_error(status))
+        if not _flush(handle):
+            raise ct.WinError(ct.get_last_error())
 
     def _windows_replace(parent, temporary, path, body):
         with _directory_chain(parent, private=True, writable=True) as directory:

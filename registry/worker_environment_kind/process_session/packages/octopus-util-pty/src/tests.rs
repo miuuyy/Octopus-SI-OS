@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
+#[cfg(unix)]
 use std::time::Duration;
 
 use pretty_assertions::assert_eq;
@@ -588,6 +589,8 @@ async fn driver_backed_process_can_expose_split_stdout_and_stderr() -> anyhow::R
         exit_rx,
         terminator: None,
         writer_handle: None,
+        #[cfg(windows)]
+        tty: false,
         resizer: None,
     });
 
@@ -640,6 +643,8 @@ async fn driver_backed_process_can_resize_via_resizer_hook() -> anyhow::Result<(
         exit_rx,
         terminator: None,
         writer_handle: None,
+        #[cfg(windows)]
+        tty: true,
         resizer: Some(Box::new(move |size| {
             if let Ok(mut guard) = size_tx.lock() {
                 if let Some(size_tx) = guard.take() {
@@ -685,6 +690,8 @@ async fn driver_backed_process_drains_output_that_arrives_after_exit_signal() ->
         exit_rx,
         terminator: None,
         writer_handle: None,
+        #[cfg(windows)]
+        tty: false,
         resizer: None,
     });
 

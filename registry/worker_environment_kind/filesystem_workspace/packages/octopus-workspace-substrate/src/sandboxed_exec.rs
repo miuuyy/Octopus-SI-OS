@@ -1030,7 +1030,9 @@ fn windows_room_job_captures_both_pipes_and_enforces_the_deadline() {
         command("[Console]::Out.Write('abcdef'); [Console]::Error.Write('err'); exit 17"),
         Duration::from_secs(30), 4, "capture", &cancelled,
     ).unwrap();
-    assert_eq!(output.exit_code, 17);
+    assert_eq!(output.exit_code, 17,
+        "PowerShell exited unexpectedly, timed_out={}, stdout={:?}, stderr={:?}",
+        output.timed_out, String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, b"abef");
     assert_eq!(output.stdout_total_bytes, 6);
     assert!(output.stdout_truncated);
@@ -1039,5 +1041,6 @@ fn windows_room_job_captures_both_pipes_and_enforces_the_deadline() {
     let expired = run_bounded_command(
         command("Start-Sleep -Seconds 60"), Duration::from_millis(300), 128, "timeout", &cancelled,
     ).unwrap();
-    assert!(expired.timed_out);
+    assert!(expired.timed_out, "PowerShell exited with {} before the deadline: {}",
+        expired.exit_code, String::from_utf8_lossy(&expired.stderr));
 }

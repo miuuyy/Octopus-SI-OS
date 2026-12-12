@@ -273,7 +273,7 @@ struct Authority {
     verify: Verify,
     owner: String,
     job: ProcessJob,
-    launcher: PathBuf,
+    launcher: File,
     allowed: BTreeMap<PathBuf, File>,
     generations: Mutex<BTreeSet<String>>,
 }
@@ -304,7 +304,7 @@ impl Host {
         sid: PSID,
         verify: Verify,
     ) -> io::Result<Self> {
-        let launcher = storage::normalize(&std::env::current_exe()?)?;
+        let launcher = pin_program(&std::env::current_exe()?)?;
         let mut allowed = BTreeMap::new();
         for path in policy.execute.iter().chain(&policy.execute_exact) {
             if path
@@ -403,15 +403,15 @@ impl Authority {
         let mut name = vec![0u16; 32768];
         let mut length = name.len() as u32;
         checked(unsafe { QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut length) })?;
-        if storage::normalize(Path::new(&OsString::from_wide(&name[..length as usize])))?
-            != self.launcher
-        {
+        let image = OsString::from_wide(&name[..length as usize]);
+        let launcher = storage::identity(&self.launcher)?;
+        if storage::identity(&storage::open_regular(Path::new(&image))?)? != launcher {
             return Err(io::Error::other("unexpected Windows tool relay executable"));
         }
 
         let mut launch = (self.verify)(&request).map_err(io::Error::other)?;
         let prepared = &mut launch.prepared;
-        if storage::normalize(&prepared.program)? != self.launcher {
+        if storage::identity(&storage::open_regular(&prepared.program)?)? != launcher {
             return Err(io::Error::other("unverified delegated launcher"));
         }
         let program = storage::normalize(&prepared.executable)?;

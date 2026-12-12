@@ -81,6 +81,10 @@ to keep a schedule in the same place when you travel.
 - The restricted project environment refuses persistent shell commands when
   the command would outlive its isolation. A nested launch is refused if its
   authority cannot be reconstructed from the original request.
+- If a browser process stops while a file upload awaits approval, repeat the
+  file selection in the new session. A pending approval cannot start a new
+  browser process. Code Mode also needs a new invocation after its process
+  loses the running JavaScript context.
 - Windows checks use an isolated runner. Installer and runtime checks do not
   assess window placement, accessibility, notification delivery or the visual
   experience on physical displays.

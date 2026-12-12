@@ -23,6 +23,10 @@ use windows_sys::Win32::System::WindowsProgramming::{
     PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT, PROCESS_CREATION_CHILD_PROCESS_RESTRICTED,
 };
 
+fn stage(name: &'static str) -> impl FnOnce(io::Error) -> io::Error {
+    move |error| io::Error::new(error.kind(), format!("{name}: {error}"))
+}
+
 pub struct Profile {
     name: Vec<u16>,
     sid: PSID,
@@ -154,23 +158,27 @@ impl Profile {
             Reserved: 0,
         };
         let program_wide: Vec<_> = program.as_os_str().encode_wide().chain([0]).collect();
-        let stdin = inherit_stdio(STD_INPUT_HANDLE)?;
-        let stdout = inherit_stdio(STD_OUTPUT_HANDLE)?;
-        let stderr = inherit_stdio(STD_ERROR_HANDLE)?;
+        let stdin = inherit_stdio(STD_INPUT_HANDLE).map_err(stage("DuplicateHandle(stdin)"))?;
+        let stdout = inherit_stdio(STD_OUTPUT_HANDLE).map_err(stage("DuplicateHandle(stdout)"))?;
+        let stderr = inherit_stdio(STD_ERROR_HANDLE).map_err(stage("DuplicateHandle(stderr)"))?;
         let mut handles = vec![
             stdin.as_raw_handle(),
             stdout.as_raw_handle(),
             stderr.as_raw_handle(),
         ];
-        let broker = super::broker::Endpoint::create()?;
+        let broker =
+            super::broker::Endpoint::create().map_err(stage("create local broker pipes"))?;
         broker.inherit(&mut handles);
         let publications = if policy.publications.is_empty() {
             None
         } else {
             let endpoint = octopus_file_storage::windows::publication::Endpoint::new(
                 policy.publications.clone(),
-            )?;
-            endpoint.inherit(&mut handles)?;
+            )
+            .map_err(stage("bind publication grant"))?;
+            endpoint
+                .inherit(&mut handles)
+                .map_err(stage("inherit publication pipes"))?;
             Some(endpoint)
         };
         let deny_children = !policy.delegate
@@ -188,12 +196,17 @@ impl Profile {
                 });
         let child = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
         let opt_out = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
-        let mut attributes = Attributes::new(if deny_children { 4 } else { 3 })?;
-        attributes.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security)?;
-        attributes.set(
-            PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
-            &opt_out,
-        )?;
+        let mut attributes = Attributes::new(if deny_children { 4 } else { 3 })
+            .map_err(stage("InitializeProcThreadAttributeList"))?;
+        attributes
+            .set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security)
+            .map_err(stage("set AppContainer security capabilities"))?;
+        attributes
+            .set(
+                PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+                &opt_out,
+            )
+            .map_err(stage("set restricted application packages policy"))?;
         checked(unsafe {
             UpdateProcThreadAttribute(
                 attributes.ptr(),
@@ -204,9 +217,12 @@ impl Profile {
                 null_mut(),
                 null(),
             )
-        })?;
+        })
+        .map_err(stage("set inherited AppContainer handle list"))?;
         if deny_children {
-            attributes.set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &child)?;
+            attributes
+                .set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &child)
+                .map_err(stage("set child process policy"))?;
         }
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
@@ -216,10 +232,11 @@ impl Profile {
         startup.StartupInfo.hStdError = handles[2];
         startup.lpAttributeList = attributes.ptr();
         let job = if policy.delegate {
-            ProcessJob::new_allow_breakaway()?
+            ProcessJob::new_allow_breakaway()
         } else {
-            ProcessJob::new()?
-        };
+            ProcessJob::new()
+        }
+        .map_err(stage("create AppContainer job"))?;
         let mut info = PROCESS_INFORMATION::default();
         checked(unsafe {
             CreateProcessW(
@@ -234,40 +251,55 @@ impl Profile {
                 &startup.StartupInfo,
                 &mut info,
             )
+        }).map_err(|error| {
+            let present = |name| std::env::var_os(name).is_some_and(|s| !s.is_empty());
+            io::Error::new(error.kind(), format!(
+                "CreateProcessW failed (SystemRoot present={}, LOCALAPPDATA present={}, inherited handles={}): {error}",
+                present("SystemRoot"), present("LOCALAPPDATA"), handles.len()
+            ))
         })?;
         drop((stdin, stdout, stderr));
         let process = owned(info.hProcess)?;
         let thread = owned(info.hThread)?;
         if let Err(error) = job.assign(&process) {
             unsafe { TerminateProcess(process.as_raw_handle(), 1) };
-            return Err(error);
+            return Err(stage("AssignProcessToJobObject")(error));
         }
-        access.verify_existing_access(&process)?;
+        access
+            .verify_existing_access(&process)
+            .map_err(stage("verify AppContainer file access"))?;
         let delegation = if policy.delegate && policy.owner_sid.is_none() {
-            Some(super::delegation::Host::new(
-                policy,
-                &job,
-                self.sid(),
-                verify,
-            )?)
+            Some(
+                super::delegation::Host::new(policy, &job, self.sid(), verify)
+                    .map_err(stage("bind delegated executables"))?,
+            )
         } else {
             None
         };
         if let Some(endpoint) = publications {
-            endpoint.start()?;
+            endpoint
+                .start()
+                .map_err(stage("start publication broker"))?;
         }
-        broker.start(&process, policy, delegation)?;
-        if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
+        broker
+            .start(&process, policy, delegation)
+            .map_err(stage("start local pipe broker"))?;
+        let previous = unsafe { ResumeThread(thread.as_raw_handle()) };
+        if previous == u32::MAX {
+            return Err(stage("ResumeThread")(io::Error::last_os_error()));
+        }
+        if previous != 1 {
             return Err(io::Error::other(
                 "Windows process refused to resume within its job",
             ));
         }
         drop(thread);
         if unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) } != WAIT_OBJECT_0 {
-            return Err(io::Error::last_os_error());
+            return Err(stage("WaitForSingleObject")(io::Error::last_os_error()));
         }
         let mut status = 0;
-        checked(unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut status) })?;
+        checked(unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut status) })
+            .map_err(stage("GetExitCodeProcess"))?;
         if job.active_processes()? != 0 {
             job.terminate(1)?;
             while job.active_processes()? != 0 {

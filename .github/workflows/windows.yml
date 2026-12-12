@@ -34,7 +34,9 @@ jobs:
       - name: Build the native filesystem module
         run: node app/native/build.cjs
       - name: Check private storage, named pipes and desktop interactions
-        run: node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs
+        run: |
+          ./.github/windows-test-owner.ps1
+          node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs
   contracts:
     name: Windows storage and process contracts
     runs-on: windows-2025
@@ -55,24 +57,28 @@ jobs:
         with:
           cache-targets: false
       - name: Check NTFS publication, recovery, process and terminal contracts
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          export OCTOPUS_WINDOWS_PROCESS_AUTHORITY=$(cygpath -w "$PWD/target/debug/octopus-windows-process-authority.exe")
-          result=0
-          check() {
-            cargo test --locked "$@" || result=1
+          ./.github/windows-test-owner.ps1
+          $env:OCTOPUS_WINDOWS_PROCESS_AUTHORITY = Join-Path $PWD 'target/debug/octopus-windows-process-authority.exe'
+          $checks = @(
+            '-p octopus-file-storage --lib windows_publication_retains_evidence_through_reclamation'
+            '-p octopus-ledger-store --lib durable_log_replays_bit_identical'
+            '-p octopus-app --bin octopus control_socket_path_is_the_right_to_stop_and_restart_the_instance'
+            '-p octopus-process-session-tool-runtime --test windows_authority'
+            '-p octopus-process-session-tool-runtime --lib windows_delegation_'
+            '-p octopus-verifiers --test windows_delegation'
+            '-p octopus-workspace-substrate -p octopus-system-workspace-env -p octopus-system-room-env --lib -- windows_room_'
+            '-p octopus-util-pty --test windows_job'
+            '-p octopus-system-exec-env --lib private_process_room_supports_files_one_shot_exec_and_persistent_process'
+          )
+          $failed = $false
+          foreach ($check in $checks) {
+            $arguments = $check.Split(' ')
+            cargo test --locked --no-fail-fast @arguments
+            if ($LASTEXITCODE) { $failed = $true }
           }
-          check -p octopus-file-storage --lib windows_publication_retains_evidence_through_reclamation
-          check -p octopus-ledger-store --lib durable_log_replays_bit_identical
-          check -p octopus-app --bin octopus control_socket_path_is_the_right_to_stop_and_restart_the_instance
-          check -p octopus-process-session-tool-runtime --test windows_authority
-          check -p octopus-process-session-tool-runtime --lib windows_delegation_
-          check -p octopus-verifiers --test windows_delegation
-          check -p octopus-workspace-substrate -p octopus-system-workspace-env -p octopus-system-room-env --lib -- windows_room_
-          check -p octopus-util-pty --test windows_job
-          check -p octopus-system-exec-env --lib private_process_room_supports_files_one_shot_exec_and_persistent_process
-          exit "$result"
+          if ($failed) { throw 'Windows contract checks failed' }
   desktop:
     name: Windows x64 desktop and CLI
     runs-on: windows-2025
@@ -128,7 +134,9 @@ jobs:
         run: npm --prefix app run package:windows
       - name: Install, boot a temporary Home and uninstall
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        run: node app/scripts/test-windows-installation.cjs
+        run: |
+          ./.github/windows-test-owner.ps1
+          node app/scripts/test-windows-installation.cjs
       - name: Record the verified installer for release assembly
         shell: bash
         working-directory: app/build

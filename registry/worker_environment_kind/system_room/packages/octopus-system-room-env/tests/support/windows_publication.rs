@@ -30,7 +30,14 @@ fn invocation(arguments: &Value) -> (ArtifactRef, Vec<u8>) {
 }
 
 fn restricted_call() {
-    let durable = windows::normalize(&std::env::current_dir().unwrap()).unwrap();
+    let cwd = std::env::current_dir()
+        .expect("AppContainer must expose the durable directory as its current directory");
+    let durable = windows::normalize(&cwd).unwrap_or_else(|error| {
+        panic!(
+            "invalid AppContainer working directory '{}': {error}",
+            cwd.display()
+        )
+    });
     let runs = durable.parent().unwrap().join("runs");
     let target = runs.join("текущий.json");
     let sibling = runs.join("other.json");
@@ -41,7 +48,9 @@ fn restricted_call() {
     let input = InterfaceInvocationEnvelope {
         artifact,
         artifact_file: InterfaceArtifactFile::write(durable.join("calls"), "tool.call", &bytes)
-            .unwrap(),
+            .expect(
+                "AppContainer could not publish the tool.call artifact under its durable directory",
+            ),
         artifact_binding_payloads: vec![],
         metadata: Some(InvocationMetadata::new(GrantProjection {
             worker_environment_kinds: kinds.clone(),
@@ -50,7 +59,16 @@ fn restricted_call() {
     };
     let effects = effect_root(&durable);
     let apply = |args: &Value| execute_file_write(&input, args, &kinds, &roots, &effects, LIMIT);
-    assert!(windows::has_publication_broker());
+    assert!(
+        windows::has_publication_broker(),
+        "AppContainer has no inherited publication channel"
+    );
+    assert!(
+        windows::is_delegated_publication_target(&target).unwrap_or_else(|error| panic!(
+            "broker rejected the admitted target '{}': {error}",
+            target.display()
+        ))
+    );
     assert!(fs::OpenOptions::new().write(true).open(&target).is_err());
     assert!(fs::OpenOptions::new().write(true).open(&sibling).is_err());
     assert!(fs::read(&sibling).is_err());
@@ -70,12 +88,13 @@ fn restricted_call() {
     );
     let mut stale = arguments.clone();
     stale["expected_before_hash"] = json!(ContentHash::of_bytes(b"stale").to_hex());
+    let refusal = apply(&stale).expect_err("file.write accepted a stale preimage");
     assert!(
-        apply(&stale)
-            .unwrap_err()
-            .contains("optimistic hash mismatch")
+        refusal.contains("optimistic hash mismatch"),
+        "expected an optimistic preimage rejection for '{}', got {refusal}",
+        target.display()
     );
-    let result = apply(&arguments).unwrap();
+    let result = apply(&arguments).expect("file.write failed for the approved run record");
     assert_eq!(result["writes"][0]["path"], arguments["path"]);
     assert_eq!(
         result["writes"][0]["before_hash"],
@@ -85,7 +104,10 @@ fn restricted_call() {
         result["writes"][0]["after_hash"],
         ContentHash::of_bytes(AFTER).to_hex()
     );
-    assert_eq!(apply(&arguments).unwrap(), result);
+    assert_eq!(
+        apply(&arguments).expect("replaying the same file.write failed"),
+        result
+    );
 }
 
 #[test]
@@ -113,7 +135,7 @@ fn windows_room_exact_run_update_checks_preimage_and_preserves_replay() {
     fs::copy(std::env::current_exe().unwrap(), &probe).unwrap();
     let arguments = payload(&target);
     let (artifact, _) = invocation(&arguments);
-    let run = || {
+    let run = |phase: &str| {
         let authority = ProcessAuthority::resolve(
             [],
             [durable.clone()],
@@ -149,20 +171,28 @@ fn windows_room_exact_run_update_checks_preimage_and_preserves_replay() {
             .env_clear()
             .envs(&prepared.environment)
             .output()
-            .unwrap();
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{phase}: cannot start launcher '{}': {error}",
+                    launcher.display()
+                )
+            });
         assert!(
             result.status.success(),
-            "Windows publication returned {}\n{}\n{}",
+            "{phase}: launcher '{}' returned {} for '{}' in '{}'\nstdout: {}\nstderr: {}",
+            launcher.display(),
             result.status,
+            target.display(),
+            durable.display(),
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr)
         );
         assert_eq!(fs::read(&sibling).unwrap(), SIBLING);
     };
-    run();
+    run("initial exact publication");
     assert_eq!(fs::read(&target).unwrap(), AFTER);
     fs::write(&target, b"later version").unwrap();
-    run();
+    run("publication replay after an independent edit");
     assert_eq!(fs::read(&target).unwrap(), b"later version");
 }
 

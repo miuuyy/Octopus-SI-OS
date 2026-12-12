@@ -20,11 +20,14 @@ struct LocalMemory {
 };
 
 napi_value failure(napi_env env, const char *operation, DWORD error) {
-    char text[192];
-    std::snprintf(text, sizeof(text), "Windows %s failed (system error %lu)", operation, error);
+    char text[320];
+    std::snprintf(text, sizeof(text), "Windows %s failed (system error %lu)%s", operation, error,
+        error == ERROR_INVALID_OWNER
+        ? ". Your account must own this file or folder. Start Octopus without administrator privileges and use a Home owned by your account."
+        : "");
     const char *code = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? "ENOENT"
         : error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS ? "EEXIST"
-        : error == ERROR_ACCESS_DENIED ? "EACCES" : error == ERROR_DISK_FULL ? "ENOSPC"
+        : error == ERROR_ACCESS_DENIED || error == ERROR_INVALID_OWNER ? "EACCES" : error == ERROR_DISK_FULL ? "ENOSPC"
         : error == ERROR_SHARING_VIOLATION ? "EBUSY" : "ERR_WINDOWS_STORAGE";
     napi_throw_error(env, code, text);
     return nullptr;
@@ -96,7 +99,8 @@ DWORD check_private(const std::wstring &path, PSID caller, bool directory_only, 
     DWORD err = GetSecurityInfo(handle.value, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         &owner, nullptr, &acl, nullptr, &security.value);
     if (err != ERROR_SUCCESS) return err;
-    if (!owner || !EqualSid(owner, caller) || !acl || !IsValidAcl(acl)) return ERROR_ACCESS_DENIED;
+    if (!owner || !EqualSid(owner, caller)) return ERROR_INVALID_OWNER;
+    if (!acl || !IsValidAcl(acl)) return ERROR_ACCESS_DENIED;
     if (file_owner_only) return ERROR_SUCCESS;
     const SID_IDENTIFIER_AUTHORITY packages = SECURITY_APP_PACKAGE_AUTHORITY;
     bool own_access = false;

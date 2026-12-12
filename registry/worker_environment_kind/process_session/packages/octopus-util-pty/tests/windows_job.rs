@@ -66,12 +66,49 @@ async fn a_descendant_remains_owned_after_its_parent_exits() {
     assert!(process.session.termination_scope_has_exited().unwrap());
 }
 
+async fn expect_terminal_output(
+    process: &mut octopus_util_pty::SpawnedProcess,
+    expected: &str,
+    limit: Duration,
+) {
+    let mut bytes = Vec::new();
+    let result = timeout(limit, async {
+        while let Some(chunk) = process.stdout_rx.recv().await {
+            bytes.extend(chunk);
+            if bytes
+                .windows(expected.len())
+                .any(|window| window == expected.as_bytes())
+            {
+                return true;
+            }
+            if bytes.len() > 65536 {
+                break;
+            }
+        }
+        false
+    })
+    .await;
+    assert!(
+        matches!(result, Ok(true)),
+        "ConPTY did not return {expected:?}, captured {:?}, exit code {:?}",
+        String::from_utf8_lossy(&bytes),
+        process.session.exit_code()
+    );
+}
+
 #[tokio::test]
 async fn conpty_surfaces_terminal_output_and_the_exact_exit_code() {
-    let (program, cwd, env) = shell();
+    let (program, cwd, mut env) = shell();
+    env.insert("OCTOPUS_TERMINAL_PROBE".into(), "octopus-console".into());
     let mut process = spawn_pty_process(
         &program,
-        &["/d".into(), "/q".into()],
+        &[
+            "/d".into(),
+            "/q".into(),
+            "/k".into(),
+            "echo".into(),
+            "octopus-ready".into(),
+        ],
         &cwd,
         &env,
         &None,
@@ -79,6 +116,8 @@ async fn conpty_surfaces_terminal_output_and_the_exact_exit_code() {
     )
     .await
     .unwrap();
+    let limit = Duration::from_secs(15);
+    expect_terminal_output(&mut process, "octopus-ready", limit).await;
     process
         .session
         .resize(TerminalSize {
@@ -86,28 +125,19 @@ async fn conpty_surfaces_terminal_output_and_the_exact_exit_code() {
             cols: 101,
         })
         .unwrap();
-    let limit = Duration::from_secs(15);
     process
         .session
         .writer_sender()
-        .send(b"echo octopus-console\rexit 37\r".to_vec())
+        .send(b"echo %OCTOPUS_TERMINAL_PROBE%\r".to_vec())
         .await
         .unwrap();
-    let mut output = Vec::new();
-    timeout(limit, async {
-        while let Some(chunk) = process.stdout_rx.recv().await {
-            output.extend(chunk);
-            if output
-                .windows(b"octopus-console".len())
-                .any(|w| w == b"octopus-console")
-            {
-                return;
-            }
-        }
-        panic!("ConPTY closed before the command produced output");
-    })
-    .await
-    .unwrap();
+    expect_terminal_output(&mut process, "octopus-console", limit).await;
+    process
+        .session
+        .writer_sender()
+        .send(b"exit 37\r".to_vec())
+        .await
+        .unwrap();
     assert_eq!(
         timeout(limit, &mut process.exit_rx).await.unwrap().unwrap(),
         37

@@ -1244,6 +1244,7 @@ fn windows_room_environment(env: &mut HashMap<String, String>, workspace: &Path)
         normalized.insert(key.to_string(), workspace.to_string());
     }
     normalized.insert("COMSPEC".into(), format!(r"{root}\System32\cmd.exe"));
+    normalized.insert("WINDIR".into(), root.clone());
     normalized.insert("SYSTEMROOT".into(), root);
     *env = normalized;
     Ok(())
@@ -2599,7 +2600,7 @@ mod tests {
             &kind,
         )
         .await;
-        assert_eq!(file_written["ok"], true);
+        assert_eq!(file_written["ok"], true, "{file_written}");
         assert_eq!(file_written["body"]["bytes_written"], 17);
 
         let file_read = invoke(
@@ -2613,7 +2614,7 @@ mod tests {
             &kind,
         )
         .await;
-        assert_eq!(file_read["ok"], true);
+        assert_eq!(file_read["ok"], true, "{file_read}");
         assert_eq!(file_read["body"]["content"], "PRIVATE-WORKSPACE");
 
         #[cfg(unix)]
@@ -2648,9 +2649,9 @@ mod tests {
             &kind,
         )
         .await;
-        assert_eq!(one_shot["ok"], true);
+        assert_eq!(one_shot["ok"], true, "{one_shot}");
         assert_eq!(one_shot["body"]["completed"], true, "{one_shot}");
-        assert_eq!(one_shot["body"]["output"]["exit_code"], 0);
+        assert_eq!(one_shot["body"]["output"]["exit_code"], 0, "{one_shot}");
         assert_eq!(one_shot["body"]["output"]["stdout"], "OCTOPUS-ONESHOT");
 
         let started = invoke(
@@ -2664,7 +2665,7 @@ mod tests {
             &kind,
         )
         .await;
-        assert_eq!(started["ok"], true);
+        assert_eq!(started["ok"], true, "{started}");
         assert_eq!(
             started["body"]["worker_environment_id"],
             formation.worker_environment_id.as_str()
@@ -2681,7 +2682,7 @@ mod tests {
             &kind,
         )
         .await;
-        assert_eq!(written["ok"], true);
+        assert_eq!(written["ok"], true, "{written}");
 
         let read = invoke(
             &room,
@@ -2694,7 +2695,7 @@ mod tests {
             &kind,
         )
         .await;
-        assert_eq!(read["ok"], true);
+        assert_eq!(read["ok"], true, "{read}");
         let output = read["body"]["chunks"]
             .as_array()
             .unwrap()
@@ -2721,7 +2722,7 @@ mod tests {
             &kind,
         )
         .await;
-        assert_eq!(terminated["ok"], true);
+        assert_eq!(terminated["ok"], true, "{terminated}");
     }
 
     #[tokio::test]

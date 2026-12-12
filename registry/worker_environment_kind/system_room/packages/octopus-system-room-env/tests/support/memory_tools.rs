@@ -413,13 +413,17 @@ fn windows_room_memory_replaces_only_the_planned_revision() {
     std::fs::create_dir(&staging).unwrap();
     let before = ContentHash::of_bytes(b"active").to_hex();
     let after = ContentHash::of_bytes(b"withdrawn").to_hex();
-    install_new(&staging, &path, b"active", &before).unwrap();
-    for _ in 0..2 {
-        replace_exact(&staging, &path, b"withdrawn", &before, &after).unwrap();
+    install_new(&staging, &path, b"active", &before)
+        .unwrap_or_else(|error| panic!("installing the initial memory entry '{}': {error}", path.display()));
+    for phase in ["replace", "replay"] {
+        replace_exact(&staging, &path, b"withdrawn", &before, &after)
+            .unwrap_or_else(|error| panic!("memory {phase} failed for '{}': {error}", path.display()));
         assert_eq!(std::fs::read(&path).unwrap(), b"withdrawn");
     }
     std::fs::write(&path, b"edited").unwrap();
-    assert!(replace_exact(&staging, &path, b"withdrawn", &before, &after).is_err());
+    let refusal = replace_exact(&staging, &path, b"withdrawn", &before, &after)
+        .expect_err("memory replacement accepted an independently edited entry");
+    assert!(refusal.contains("changed since this save was planned"), "unexpected replacement error: {refusal}");
     assert_eq!(std::fs::read(&path).unwrap(), b"edited");
     assert_eq!(std::fs::read_dir(&staging).unwrap().count(), 0);
 }

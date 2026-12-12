@@ -11,8 +11,8 @@ use std::ptr::{null, null_mut};
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem as nt;
 use windows_sys::Win32::Foundation::{
-    INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
-    STATUS_NO_MORE_FILES, UNICODE_STRING,
+    GENERIC_WRITE, INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE,
+    RtlNtStatusToDosError, STATUS_NO_MORE_FILES, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
@@ -758,23 +758,31 @@ pub fn remove_file(path: &Path) -> io::Result<()> {
 }
 
 pub(crate) fn sync(file: &File) -> io::Result<()> {
-    let access = if file.metadata()?.is_dir() {
-        FILE_ADD_FILE
-    } else {
-        FILE_APPEND_DATA
-    };
     let handle = unsafe {
         ReOpenFile(
             file.as_raw_handle(),
-            access | SYNCHRONIZE,
+            GENERIC_WRITE | FILE_READ_ATTRIBUTES,
             SHARING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
         )
     };
     if handle == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        return Err(io::Error::new(
+            error.kind(),
+            format!("cannot reopen pinned storage for write-through flush: {error}"),
+        ));
     }
     let flush = unsafe { File::from_raw_handle(handle) };
-    let mut status = IO_STATUS_BLOCK::default();
-    checked(unsafe { nt::NtFlushBuffersFileEx(flush.as_raw_handle(), 0, null(), 0, &mut status) })
+    if identity(&flush)? != identity(file)? {
+        return Err(invalid("storage identity changed before flush"));
+    }
+    if unsafe { FlushFileBuffers(flush.as_raw_handle()) } == 0 {
+        let error = io::Error::last_os_error();
+        return Err(io::Error::new(
+            error.kind(),
+            format!("FlushFileBuffers failed on pinned storage: {error}"),
+        ));
+    }
+    Ok(())
 }

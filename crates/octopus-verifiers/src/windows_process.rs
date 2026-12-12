@@ -44,6 +44,30 @@ pub(crate) fn launcher() -> Result<PathBuf, String> {
     Ok(location)
 }
 
+fn local_app_data() -> Result<OsString, String> {
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
+    let mut path = std::ptr::null_mut();
+    let result =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut path) };
+    if result < 0 || path.is_null() {
+        unsafe { CoTaskMemFree(path.cast()) };
+        return Err(format!(
+            "SHGetKnownFolderPath(LocalAppData) failed for the Windows account ({result:#x})"
+        ));
+    }
+    let mut length = 0;
+    while unsafe { *path.add(length) } != 0 {
+        length += 1;
+    }
+    let value = OsString::from_wide(unsafe { std::slice::from_raw_parts(path, length) });
+    unsafe { CoTaskMemFree(path.cast()) };
+    if !Path::new(&value).is_absolute() {
+        return Err("the Windows account has no absolute LOCALAPPDATA directory".into());
+    }
+    Ok(value)
+}
+
 pub fn system_environment() -> Result<BTreeMap<OsString, OsString>, String> {
     let mut buffer = [0u16; 32768];
     let n =
@@ -55,10 +79,12 @@ pub fn system_environment() -> Result<BTreeMap<OsString, OsString>, String> {
         ));
     }
     let root = OsString::from_wide(&buffer[..n]);
-    Ok(BTreeMap::from([
-        ("SystemRoot".into(), root.clone()),
-        ("WINDIR".into(), root),
-    ]))
+    let mut environment =
+        BTreeMap::from([("SystemRoot".into(), root.clone()), ("WINDIR".into(), root)]);
+    if !restricted_parent().map_err(|e| format!("cannot query Windows process token: {e}"))? {
+        environment.insert("LOCALAPPDATA".into(), local_app_data()?);
+    }
+    Ok(environment)
 }
 
 pub(crate) fn launch_environment(
@@ -208,6 +234,9 @@ pub fn run(verify: fn(&DelegateRequest) -> Result<DelegatedLaunch, String>) -> R
             return Err("an AppContainer may only relay a verified launch".into());
         }
         return delegation::relay().map_err(|e| e.to_string());
+    }
+    if !std::env::var_os("LOCALAPPDATA").is_some_and(|path| Path::new(&path).is_absolute()) {
+        return Err("the Windows authority launcher requires the account's absolute LOCALAPPDATA to create an AppContainer".into());
     }
     std::env::remove_var("OCTOPUS_PRIVATE_PUBLICATION_TRANSPORT");
     std::env::remove_var(delegation::OWNER_SID);

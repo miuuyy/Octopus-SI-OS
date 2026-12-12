@@ -114,6 +114,15 @@ async function boot(installation, home) {
   }
 }
 
+function userPath() {
+  const shell = path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
+  return run(shell, ["-NoProfile", "-NonInteractive", "-Command",
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " +
+    "$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment'); " +
+    "[Console]::Write($key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'))",
+  ]).replace(/^\uFEFF/, "");
+}
+
 async function main() {
   if (process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true" || process.env.RUNNER_ENVIRONMENT !== "github-hosted") {
     throw new Error("This installation test requires an isolated GitHub-hosted Windows runner");
@@ -125,11 +134,14 @@ async function main() {
   }
   const root = fs.mkdtempSync(path.join(fs.realpathSync.native(process.env.RUNNER_TEMP), "Octopus проверка "));
   const destination = path.join(root, "Octopus");
-  run(setup, [...silent, "/TASKS=!clipath,!desktopicon", "/DIR=" + destination, "/LOG=" + path.join(root, "setup.log")]);
+  const priorPath = userPath();
+  run(setup, [...silent, "/TASKS=clipath,!desktopicon", "/DIR=" + destination, "/LOG=" + path.join(root, "setup.log")]);
   const uninstaller = path.join(destination, "unins000.exe");
   const home = path.join(root, homeName);
   try {
     assert.ok(fs.existsSync(path.join(destination, "Octopus.exe")));
+    const expected = [priorPath, path.join(destination, "cli-bin")].filter(Boolean).join(";");
+    assert.ok(userPath() === expected, "Setup must append the CLI directory without rewriting existing PATH entries");
     run(path.join(destination, "resources/app/bin/node.exe"), [__filename, "--boot"], {
       stdio: ["ignore", "inherit", "inherit"], timeout: 360000,
     });
@@ -138,6 +150,7 @@ async function main() {
   }
   for (let i = 0; i < 50 && fs.existsSync(path.join(destination, "Octopus.exe")); i++) await delay(100);
   assert.ok(!fs.existsSync(path.join(destination, "Octopus.exe")));
+  assert.ok(userPath() === priorPath, "Uninstall must restore the previous user PATH");
   assert.ok(fs.existsSync(path.join(home, "registry", "interface", "world_operator_chat", "interface.json")));
   console.log("Uninstall removed the application and preserved Home");
 }

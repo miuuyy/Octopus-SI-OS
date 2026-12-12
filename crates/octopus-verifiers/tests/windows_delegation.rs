@@ -77,6 +77,7 @@ mod probe {
 
     fn door(cwd: &Path) {
         assert!(windows_process::restricted_parent().unwrap());
+        assert!(env::var_os("LOCALAPPDATA").is_some_and(|path| Path::new(&path).is_absolute()));
         assert!(fs::write("output/denied", []).is_err());
         let mut process = prepare(cwd, "tool.exe", "unverified", false);
         let delegation = windows_process::delegate(
@@ -126,6 +127,7 @@ mod probe {
 
     fn tool() {
         assert!(windows_process::restricted_parent().unwrap());
+        assert!(env::var_os("LOCALAPPDATA").is_some_and(|path| Path::new(&path).is_absolute()));
         assert_eq!(env::args().nth(1).unwrap(), "verified");
         assert!(env::var_os("UNVERIFIED_INPUT").is_none());
         windows_process::bind_private_acl_peers().unwrap();
