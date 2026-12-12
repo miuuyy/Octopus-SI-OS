@@ -59,16 +59,33 @@ begin
 end;
 
 function EntryPosition(Value, Directory: String): Integer;
+var
+  First, Last: Integer;
 begin
-  Result := Pos(';' + Uppercase(Directory) + ';', ';' + Uppercase(Value) + ';');
+  Result := 0;
+  First := 1;
+  Value := Value + ';';
+  for Last := 1 to Length(Value) do begin
+    if Value[Last] = ';' then begin
+      if CompareText(Copy(Value, First, Last - First), Directory) = 0 then begin
+        Result := First;
+        exit;
+      end;
+      First := Last + 1;
+    end;
+  end;
 end;
 
 function WritePath(Value: String): Boolean;
+var
+  Written: String;
 begin
   if Value = '' then
     Result := RegDeleteValue(HKCU, 'Environment', 'Path')
   else
     Result := RegWriteExpandStringValue(HKCU, 'Environment', 'Path', Value);
+  if Result then
+    Result := ReadPath(Written) and (Written = Value);
 end;
 
 procedure RemoveCliDirectory;
@@ -76,19 +93,29 @@ var
   Directory, Value: String;
   Index: Integer;
 begin
-  if not RegQueryStringValue(HKCU, PathOwner, 'AddedPath', Directory) then exit;
-  if CompareText(Directory, CliDirectory) <> 0 then exit;
+  if not RegValueExists(HKCU, PathOwner, 'AddedPath') then begin
+    Log('Octopus CLI has no installer-owned PATH entry.');
+    exit;
+  end;
+  if not RegQueryStringValue(HKCU, PathOwner, 'AddedPath', Directory) then
+    RaiseException('Cannot read the installed Octopus CLI directory.');
+  if CompareText(Directory, CliDirectory) <> 0 then begin
+    Log('Octopus CLI PATH entry belongs to another installation.');
+    exit;
+  end;
   if not ReadPath(Value) then
     RaiseException('Cannot read your PATH to remove the Octopus CLI directory.');
   Index := EntryPosition(Value, Directory);
   if Index > 0 then begin
     if Index = 1 then
-      Delete(Value, 1, Length(Directory) + 1)
+      Value := Copy(Value, Length(Directory) + 2, Length(Value))
     else
-      Delete(Value, Index - 1, Length(Directory) + 1);
+      Value := Copy(Value, 1, Index - 2) + Copy(Value, Index + Length(Directory), Length(Value));
     if not WritePath(Value) then
       RaiseException('Cannot remove the Octopus CLI directory from your PATH.');
-  end;
+    Log('Octopus CLI verified removal of the installer-owned PATH entry.');
+  end else
+    Log('Octopus CLI PATH entry was already absent.');
   RegDeleteValue(HKCU, PathOwner, 'AddedPath');
   RegDeleteKeyIfEmpty(HKCU, PathOwner);
 end;
@@ -118,5 +145,5 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if CurUninstallStep = usPostUninstall then RemoveCliDirectory;
+  if CurUninstallStep = usUninstall then RemoveCliDirectory;
 end;

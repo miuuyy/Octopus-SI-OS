@@ -6,7 +6,6 @@ const path = require("node:path");
 const { spawn, execFileSync } = require("node:child_process");
 const { once } = require("node:events");
 const { randomUUID } = require("node:crypto");
-const { setTimeout: delay } = require("node:timers/promises");
 
 const version = require("../package.json").version;
 const setup = path.resolve(__dirname, "../build", "Octopus-" + version + "-windows-x64-setup.exe");
@@ -153,11 +152,16 @@ async function main() {
       stdio: ["ignore", "inherit", "inherit"], timeout: 360000,
     });
   } finally {
-    run(uninstaller, silent);
+    run("pwsh.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "$ErrorActionPreference = 'Stop'; " +
+      "$p = Start-Process -FilePath $env:OCTOPUS_TEST_UNINSTALLER -ArgumentList " +
+      "'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait; exit $p.ExitCode",
+    ], { env: { ...process.env, OCTOPUS_TEST_UNINSTALLER: uninstaller } });
   }
-  for (let i = 0; i < 50 && fs.existsSync(path.join(destination, "Octopus.exe")); i++) await delay(100);
   assert.ok(!fs.existsSync(path.join(destination, "Octopus.exe")));
-  assert.ok(userPath() === priorPath, "Uninstall must restore the previous user PATH");
+  const after = userPath();
+  assert.ok(after === priorPath, `Uninstall must restore the previous user PATH (before ${priorPath.length}, after ${after.length}, CLI present ${after.includes(destination)})`);
+  console.log("Uninstall restored the previous user PATH");
   assert.ok(fs.existsSync(path.join(home, "registry", "interface", "world_operator_chat", "interface.json")));
   console.log("Uninstall removed the application and preserved Home");
 }
