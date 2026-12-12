@@ -1264,7 +1264,7 @@ pub fn validate_directory(path: &Path) -> Result<(), String> {
     if !path.is_absolute()
         || !metadata.is_dir()
         || metadata.file_type().is_symlink()
-        || std::fs::canonicalize(path).map_err(|e| e.to_string())? != path
+        || octopus_file_storage::canonicalize(path).map_err(|e| e.to_string())? != path
     {
         return Err("code mode private directory is not a canonical real directory".into());
     }
@@ -2431,8 +2431,8 @@ pub fn first_output_is_unsubmitted(
         }
     }
     if !source_seen { return Err("unsubmitted output has no exact admitted source".into()); }
-    let run_root = ctx.owner_root_slot("run_records_root")?.canonicalize().map_err(|e| e.to_string())?;
-    let path = run_root.join(format!("{}.json", topology.run)).canonicalize().map_err(|e| e.to_string())?;
+    let run_root = octopus_file_storage::canonicalize(ctx.owner_root_slot("run_records_root")?).map_err(|e| e.to_string())?;
+    let path = octopus_file_storage::canonicalize(run_root.join(format!("{}.json", topology.run))).map_err(|e| e.to_string())?;
     if path.parent() != Some(run_root.as_path()) { return Err("unsubmitted output run escapes its granted root".into()); }
     let before = octopus_interfaces::read_artifact_carrier_file_bounded(
         &ctx.owner_blobs_dir().join(&original.run_record_hash), limits.max_payload_bytes).map_err(|e| e.to_string())?;
@@ -2481,8 +2481,8 @@ pub fn output_authority(
     let before = octopus_interfaces::read_artifact_carrier_file_bounded(&ctx.owner_blobs_dir().join(&original.run_record_hash), limits.max_payload_bytes).map_err(|e| e.to_string())?;
     if ContentHash::of_bytes(&before).to_hex() != original.run_record_hash { return Err("output authority original snapshot differs".into()); }
     let initial = RunRecord::from_bytes(&before).map_err(|e| e.to_string())?;
-    let run_root = ctx.owner_root_slot("run_records_root")?.canonicalize().map_err(|e| e.to_string())?;
-    let path = run_root.join(format!("{}.json", topology.run)).canonicalize().map_err(|e| e.to_string())?;
+    let run_root = octopus_file_storage::canonicalize(ctx.owner_root_slot("run_records_root")?).map_err(|e| e.to_string())?;
+    let path = octopus_file_storage::canonicalize(run_root.join(format!("{}.json", topology.run))).map_err(|e| e.to_string())?;
     if path.parent() != Some(run_root.as_path()) { return Err("output authority run escapes its granted root".into()); }
     let evidence = octopus_run_authoring::CheckedRunEvidence {
         movements_path: ctx.owner_movements_path(), ledger_index_path: ctx.owner_ledger_index_path(), blobs_dir: ctx.owner_blobs_dir(),
@@ -2661,8 +2661,8 @@ pub fn reconcile_checked_provider_advance(
             if latest.as_ref().is_none_or(|old| old.result_seq < record.result_seq) { latest = Some(record); }
         }
     }
-    let run_root = ctx.owner_root_slot("run_records_root")?.canonicalize().map_err(|e| e.to_string())?;
-    let path = run_root.join(format!("{}.json",topology.run)).canonicalize().map_err(|e| e.to_string())?;
+    let run_root = octopus_file_storage::canonicalize(ctx.owner_root_slot("run_records_root")?).map_err(|e| e.to_string())?;
+    let path = octopus_file_storage::canonicalize(run_root.join(format!("{}.json",topology.run))).map_err(|e| e.to_string())?;
     if path.parent() != Some(run_root.as_path()) { return Err("shared run file escapes its granted root".into()); }
     let evidence = octopus_run_authoring::CheckedRunEvidence { movements_path:ctx.owner_movements_path(),ledger_index_path:ctx.owner_ledger_index_path(),blobs_dir:ctx.owner_blobs_dir(),max_control_frame_bytes:limits.max_control_frame_bytes,max_manifest_bytes:limits.max_manifest_bytes,max_payload_bytes:limits.max_payload_bytes };
     let original = load(&context.identity.first_run.run_record_hash)?;

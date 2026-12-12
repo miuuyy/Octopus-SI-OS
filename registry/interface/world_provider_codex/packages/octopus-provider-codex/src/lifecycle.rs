@@ -1396,11 +1396,9 @@ pub(crate) fn validate_held_file(
         } => (artifact, manifest_path, route),
         _ => return Err("lifecycle continuation is not a held emission".to_string()),
     };
-    let canonical_root = output_root
-        .canonicalize()
+    let canonical_root = octopus_file_storage::canonicalize(output_root)
         .map_err(|error| format!("lifecycle output root is unreadable: {error}"))?;
-    let canonical_manifest = manifest_path
-        .canonicalize()
+    let canonical_manifest = octopus_file_storage::canonicalize(manifest_path)
         .map_err(|error| format!("lifecycle held manifest is unreadable: {error}"))?;
     if !canonical_manifest.starts_with(&canonical_root) {
         return Err("lifecycle held manifest escapes the provider output root".to_string());

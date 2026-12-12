@@ -628,7 +628,7 @@ pub(crate) fn canonicalize_declared_path(path: &Path) -> Result<AbsPath, String>
     let mut existing = normalized.as_path().to_path_buf();
     let mut suffix = Vec::new();
     loop {
-        match std::fs::canonicalize(&existing) {
+        match octopus_file_storage::canonicalize(&existing) {
             Ok(mut canonical) => {
                 for component in suffix.iter().rev() {
                     canonical.push(component);

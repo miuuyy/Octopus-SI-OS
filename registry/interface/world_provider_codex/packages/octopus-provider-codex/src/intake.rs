@@ -282,9 +282,7 @@ async fn run(ctx: InterfaceLiftContext) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     config.validate(&ctx.interface)?;
-    let path = ctx
-        .root_slot("run_records_root")?
-        .canonicalize()
+    let path = octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?)
         .map_err(|error| format!("intake run-record root is unavailable: {error}"))?
         .join(format!("{}.json", config.run));
     let limits = ctx.required_host_io_limits()?;

@@ -30,7 +30,7 @@ fn find_codex_home_from_env(codex_home_env: Option<&str>) -> std::io::Result<Abs
                     format!("CODEX_HOME points to {val:?}, but that path is not a directory"),
                 ))
             } else {
-                let canonical = path.canonicalize().map_err(|err| {
+                let canonical = octopus_util_abspath::canonicalize_path(&path).map_err(|err| {
                     std::io::Error::new(
                         err.kind(),
                         format!("failed to canonicalize CODEX_HOME {val:?}: {err}"),

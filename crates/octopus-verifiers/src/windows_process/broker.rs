@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::Foundation::{
-    DuplicateHandle, SetHandleInformation, DUPLICATE_SAME_ACCESS, ERROR_ACCESS_DENIED, HANDLE,
-    HANDLE_FLAG_INHERIT,
+    CompareObjectHandles, DuplicateHandle, SetHandleInformation, DUPLICATE_SAME_ACCESS,
+    ERROR_ACCESS_DENIED, HANDLE, HANDLE_FLAG_INHERIT,
 };
 use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_PIPE};
 use windows_sys::Win32::System::Pipes::CreatePipe;
@@ -78,6 +78,16 @@ impl Endpoint {
         delegation: Option<delegation::Host>,
     ) -> io::Result<()> {
         std::env::remove_var(INHERITED);
+        // The child is still suspended. Prove that each value in its launch
+        // environment names the original endpoint in *its* handle table.
+        for (name, file) in [
+            ("reply", &self.child.input),
+            ("request", &self.child.output),
+        ] {
+            let raw = file.as_raw_handle();
+            verify_transfer(child, raw, raw)
+                .map_err(|err| io::Error::other(format!("inherited broker {name} pipe: {err}")))?;
+        }
         let owner = policy
             .owner_sid
             .clone()
@@ -151,29 +161,27 @@ fn serve(
             DUPLICATE_SAME_ACCESS,
         )
     })?;
+    verify_transfer(target, remote, handle.as_raw_handle())?;
     Ok(remote as usize)
 }
 
-fn local_copy(value: &str) -> io::Result<File> {
-    let raw = value.parse::<usize>().map_err(io::Error::other)? as HANDLE;
+fn verify_transfer(target: &OwnedHandle, remote: HANDLE, source: HANDLE) -> io::Result<()> {
+    let check = delegation::local(target.as_raw_handle(), remote as usize)?;
+    if unsafe { CompareObjectHandles(check.as_raw_handle(), source) } == 0 {
+        return Err(io::Error::other(
+            "child received a different Windows kernel object",
+        ));
+    }
+    Ok(())
+}
+
+fn inherited_pipe(raw: HANDLE) -> io::Result<File> {
     if unsafe { GetFileType(raw) } != FILE_TYPE_PIPE {
         return Err(io::Error::other("invalid private pipe endpoint"));
     }
     checked(unsafe { SetHandleInformation(raw, HANDLE_FLAG_INHERIT, 0) })?;
-    let process = unsafe { GetCurrentProcess() };
-    let mut copy = null_mut();
-    checked(unsafe {
-        DuplicateHandle(
-            process,
-            raw,
-            process,
-            &mut copy,
-            0,
-            0,
-            DUPLICATE_SAME_ACCESS,
-        )
-    })?;
-    Ok(owned(copy)?.into())
+    // The process singleton takes ownership of each inherited handle exactly once.
+    Ok(owned(raw)?.into())
 }
 
 impl Channel {
@@ -196,9 +204,15 @@ impl Channel {
             .to_str()
             .and_then(|s| s.split_once(':'))
             .ok_or_else(|| io::Error::other("corrupt private pipe endpoints"))?;
+        let input = input.parse::<usize>().map_err(io::Error::other)?;
+        let output = output.parse::<usize>().map_err(io::Error::other)?;
+        if input == output || input as isize <= 0 || output as isize <= 0 {
+            return Err(io::Error::other("invalid broker pipe pair"));
+        }
+        std::env::remove_var(INHERITED);
         Ok(Some(Mutex::new(Self {
-            input: local_copy(input)?,
-            output: local_copy(output)?,
+            input: inherited_pipe(input as HANDLE)?,
+            output: inherited_pipe(output as HANDLE)?,
         })))
     }
 

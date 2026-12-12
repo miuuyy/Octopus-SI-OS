@@ -5037,6 +5037,7 @@ dependencies = [
  "libc",
  "octopus-code-mode-room",
  "octopus-descriptors",
+ "octopus-file-storage",
  "octopus-interfaces",
  "octopus-ledger",
  "octopus-process-session-tool-runtime",
@@ -5243,6 +5244,7 @@ dependencies = [
  "bytes",
  "futures",
  "libc",
+ "octopus-file-storage",
  "octopus-substrate-contract",
  "octopus-util-abspath",
  "octopus-util-pathuri",
@@ -5704,6 +5706,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5991,6 +5994,7 @@ dependencies = [
  "base64 0.23.1",
  "hex",
  "keyring",
+ "octopus-file-storage",
  "pretty_assertions",
  "rand 0.10.4",
  "regex",
@@ -6211,6 +6215,7 @@ version = "0.1.1"
 dependencies = [
  "dirs",
  "dunce",
+ "octopus-file-storage",
  "pretty_assertions",
  "schemars 0.8.22",
  "serde",
@@ -6331,6 +6336,7 @@ version = "0.1.1"
 dependencies = [
  "blake3",
  "octopus-descriptors",
+ "octopus-file-storage",
  "octopus-interfaces",
  "octopus-ledger",
  "serde",

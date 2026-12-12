@@ -253,7 +253,7 @@ impl Profile {
                 null(),
                 null(),
                 1,
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                EXTENDED_STARTUPINFO_PRESENT | DETACHED_PROCESS | CREATE_SUSPENDED,
                 null(),
                 cwd.as_ptr(),
                 &startup.StartupInfo,

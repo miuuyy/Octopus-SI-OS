@@ -602,7 +602,7 @@ impl InterfaceArtifactFile {
             source,
         })?;
         let root =
-            root.canonicalize()
+            octopus_file_storage::canonicalize(root)
                 .map_err(|source| InterfaceArtifactFileError::CanonicalizeDir {
                     path: root.display().to_string(),
                     source,
@@ -642,7 +642,7 @@ impl InterfaceArtifactFile {
             source,
         })?;
         let root =
-            root.canonicalize()
+            octopus_file_storage::canonicalize(root)
                 .map_err(|source| InterfaceArtifactFileError::CanonicalizeDir {
                     path: root.display().to_string(),
                     source,
@@ -706,7 +706,7 @@ impl InterfaceArtifactFile {
             source,
         })?;
         let root =
-            root.canonicalize()
+            octopus_file_storage::canonicalize(root)
                 .map_err(|source| InterfaceArtifactFileError::CanonicalizeDir {
                     path: root.display().to_string(),
                     source,
@@ -1363,7 +1363,7 @@ fn open_binding_carrier_no_follow(path: &Path) -> Result<std::fs::File, Interfac
 }
 
 fn validate_binding_carrier_path(path: &Path) -> Result<(), InterfaceArtifactFileError> {
-    let canonical = path.canonicalize().map_err(|error| CarrierSurface::Payload.read_error(path, error))?;
+    let canonical = octopus_file_storage::canonicalize(path).map_err(|error| CarrierSurface::Payload.read_error(path, error))?;
     #[cfg(windows)]
     let exact = {
         let normalize = |value: &Path| octopus_file_storage::windows::normalize(value)

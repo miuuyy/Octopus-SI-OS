@@ -111,16 +111,21 @@ function copyNativeModule(sourceModule, destination) {
   copyFile(sourceModule, path.join(destination, "octopus-filesystem.node"));
 }
 
-function reportRuntimeImports(files) {
-  const groups = new Map();
+function validateRuntimeImports(file, output) {
+  const imports = output.split(/\r?\n/).map(line => line.trim()).filter(line => /^[\w.-]+\.dll$/i.test(line));
+  if (!imports.length) throw new Error(`dumpbin reported no DLL imports for ${file}`);
+  const external = imports.filter(name => /^(?:vcruntime|msvcp|concrt|vcomp)/i.test(name));
+  if (external.length) {
+    throw new Error(`${file} imports the external MSVC runtime (${external.join(", ")}). Check for flags overriding +crt-static or /MT.`);
+  }
+}
+
+function verifyStaticRuntime(files) {
   for (const file of files) {
     const output = run("dumpbin.exe", ["/nologo", "/dependents", file], app, { stdio: "pipe", encoding: "utf8" });
-    const names = output.match(/\b(?:vcruntime|msvcp|concrt|vcomp|ucrtbase)\w*\.dll\b/gi) ?? [];
-    const imports = [...new Set(names.map(name => name.toLowerCase()))].sort().join(", ") || "none";
-    if (!groups.has(imports)) groups.set(imports, []);
-    groups.get(imports).push(path.basename(file));
+    validateRuntimeImports(file, output);
   }
-  for (const [imports, members] of groups) console.log(`Direct MSVC runtime imports [${imports}]: ${members.join(", ")}`);
+  console.log(`Verified ${files.length} Windows binaries without direct MSVC redistributable imports`);
 }
 
 async function buildWindowsRuntime({ outputRoot, mode }) {
@@ -152,11 +157,12 @@ async function buildWindowsRuntime({ outputRoot, mode }) {
     ["intake", "octopus-input-intake-life"],
   ];
   const targets = new Set([...registries.flatMap(pack.collectBundledBinaries), ...lives.map(([, name]) => name)]);
-  run("cargo", ["build", "--locked", "--release", ...[...targets].flatMap(name => ["--bin", name])], repoRoot);
+  run("cargo", ["build", "--locked", "--release", "--target", pack.cargoTarget, "--target-dir", path.join(repoRoot, "target"),
+    "--config", `target.${pack.cargoTarget}.rustflags=["-C","target-feature=+crt-static"]`,
+    ...[...targets].flatMap(name => ["--bin", name])], repoRoot);
   const native = mode === "cli" ? require("../native/build.cjs").buildClientFilesystem()
     : path.join(app, "native/build/octopus-filesystem.node");
-  reportRuntimeImports([native, path.join(bridge, "bin/octopus-opencodex-bridge.exe"),
-    ...[...targets].map(name => path.join(repoRoot, "target/release", name + ".exe"))]);
+  verifyStaticRuntime([native, path.join(bridge, "bin/octopus-opencodex-bridge.exe"), ...[...targets].map(pack.releaseBinary)]);
   copyNativeModule(native, path.join(outputRoot, "native/build"));
   const ownership = pack.registryExecutableOwnership(registry);
   const ownerExecutables = new Set();
@@ -281,7 +287,8 @@ async function packageWindows({ installer = true } = {}) {
     copyFile(path.join(app, catalog), path.join(application, catalog));
     const { buildCli, buildWindowsLauncher } = require("./build-cli.cjs");
     await buildCli({ outputDir: path.join(application, "build/cli") });
-    buildWindowsLauncher(path.join(stage, "cli-bin"));
+    const launcher = buildWindowsLauncher(path.join(stage, "cli-bin"));
+    verifyStaticRuntime([launcher]);
     copyDependencies(application);
     await buildWindowsRuntime({ outputRoot: application, mode: "desktop" });
     fs.writeFileSync(path.join(application, "build-info.json"), JSON.stringify({
@@ -306,4 +313,4 @@ if (require.main === module) Promise.resolve().then(async () => {
   process.exitCode = 1;
 }).finally(() => require("./build-space-notice.cjs").printBuildSpaceNotice());
 
-module.exports = { packageWindows, buildWindowsRuntime };
+module.exports = { packageWindows, buildWindowsRuntime, validateRuntimeImports };

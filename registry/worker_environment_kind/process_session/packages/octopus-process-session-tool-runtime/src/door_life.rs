@@ -999,7 +999,7 @@ fn materialize_private_var_directories(
     root: &Path,
     directories: &BTreeSet<String>,
 ) -> Result<(), String> {
-    let canonical_root = std::fs::canonicalize(root).map_err(|error| {
+    let canonical_root = octopus_file_storage::canonicalize(root).map_err(|error| {
         format!(
             "life private VAR root '{}' cannot be canonicalized: {error}",
             root.display()
@@ -1016,7 +1016,7 @@ fn materialize_private_var_directories(
             };
             current.push(component);
             crate::windows::ensure_private_directory(&current)?;
-            let canonical = std::fs::canonicalize(&current).map_err(|error| {
+            let canonical = octopus_file_storage::canonicalize(&current).map_err(|error| {
                 format!(
                     "life private VAR directory '{}' cannot be canonicalized: {error}",
                     current.display()
@@ -1226,7 +1226,7 @@ fn read_regular_file_beneath(
             path.display()
         )
     })?;
-    let canonical_parent = std::fs::canonicalize(parent).map_err(|error| {
+    let canonical_parent = octopus_file_storage::canonicalize(parent).map_err(|error| {
         format!(
             "spawned interface output parent '{}' cannot be canonicalized: {error}",
             parent.display()
@@ -1236,7 +1236,7 @@ fn read_regular_file_beneath(
     let mut roots = output_roots
         .iter()
         .filter_map(|root| {
-            let root = std::fs::canonicalize(root).ok()?;
+            let root = octopus_file_storage::canonicalize(root).ok()?;
             let relative = normalized_path.strip_prefix(&root).ok()?.to_path_buf();
             Some((root, relative))
         })
@@ -2718,8 +2718,9 @@ pub(crate) fn resolve_artifact_binding_payload(
     if ContentHash::of_bytes(&bytes) != reference.content {
         return Err("artifact-binding carrier differs from its exact admitted reference".into());
     }
-    let cache_root = blob_path.parent().ok_or("artifact-binding blob has no cache root")?
-        .canonicalize().map_err(|error| error.to_string())?;
+    let cache_root = octopus_file_storage::canonicalize(
+        blob_path.parent().ok_or("artifact-binding blob has no cache root")?,
+    ).map_err(|error| error.to_string())?;
     match serde_json::from_slice::<InterfaceArtifactManifest>(&bytes) {
         Ok(manifest) if !manifest.payload_path.as_os_str().is_empty() => {
             if bytes.len() as u64 > limits.max_manifest_bytes {

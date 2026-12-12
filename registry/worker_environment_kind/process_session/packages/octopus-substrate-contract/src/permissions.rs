@@ -1309,7 +1309,7 @@ fn normalized_and_canonical_candidates(path: &Path) -> Vec<PathBuf> {
         push_unique(&mut candidates, path.to_path_buf());
     }
 
-    if let Ok(canonical) = path.canonicalize()
+    if let Ok(canonical) = octopus_util_abspath::canonicalize_path(path)
         && let Ok(canonical_absolute) = AbsolutePathBuf::from_absolute_path(canonical)
     {
         push_unique(&mut candidates, canonical_absolute.to_path_buf());

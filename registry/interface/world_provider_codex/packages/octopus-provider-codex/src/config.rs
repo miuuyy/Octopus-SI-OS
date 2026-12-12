@@ -1177,7 +1177,14 @@ fn build_curated_codex_home_with_auth_store(
     auth_store_home: &std::path::Path,
 ) -> Result<std::path::PathBuf, CuratedHomeError> {
     std::fs::create_dir_all(inherited_home).map_err(CuratedHomeError::Io)?;
+    #[cfg(not(windows))]
     std::fs::create_dir_all(auth_store_home).map_err(CuratedHomeError::Io)?;
+    #[cfg(windows)]
+    if !auth_store_home.is_absolute() {
+        return Err(CuratedHomeError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput, "Windows account store must be absolute",
+        )));
+    }
 
     let curated = inherited_home.join(CURATED_CODEX_HOME_DIR);
     std::fs::create_dir_all(&curated).map_err(CuratedHomeError::Io)?;

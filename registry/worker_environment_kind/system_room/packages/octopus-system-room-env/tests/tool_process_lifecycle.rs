@@ -40,9 +40,9 @@ async fn read_message(
 ) -> Value {
     let line = tokio::time::timeout(std::time::Duration::from_secs(10), stdout.next_line())
         .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
+        .expect("tool process did not respond in ten seconds")
+        .expect("cannot read the tool process response")
+        .expect("tool process closed stdout before responding");
     serde_json::from_str(&line).unwrap()
 }
 
@@ -215,16 +215,25 @@ async fn file_write_process_case(ordered: bool) {
     let kind_id = WorkerEnvironmentKindId::new("system_room");
     let (kind, _) = registry.get(&kind_id).unwrap();
     let temp = tempfile::tempdir().unwrap();
-    let run_records_root = temp.path().join("runs");
-    let ee_instances_root = temp.path().join("ees");
-    let process_var_dir = temp.path().join("process-var");
-    let durable_var_dir = temp.path().join("durable-var");
+    #[cfg(windows)]
+    let root = octopus_file_storage::windows::normalize(&temp.path().canonicalize().unwrap()).unwrap();
+    #[cfg(unix)]
+    let root = temp.path();
+    let run_records_root = root.join("runs");
+    let ee_instances_root = root.join("ees");
+    let process_var_dir = root.join("process-var");
+    let durable_var_dir = root.join("durable-var");
     std::fs::create_dir_all(&run_records_root).unwrap();
     std::fs::create_dir_all(&ee_instances_root).unwrap();
-    std::fs::create_dir_all(&process_var_dir).unwrap();
-    std::fs::create_dir_all(&durable_var_dir).unwrap();
+    #[cfg(windows)]
+    {
+        octopus_file_storage::windows::create_private_directory(&process_var_dir).unwrap();
+        octopus_file_storage::windows::create_private_directory(&durable_var_dir).unwrap();
+    }
     #[cfg(unix)]
     {
+        std::fs::create_dir_all(&process_var_dir).unwrap();
+        std::fs::create_dir_all(&durable_var_dir).unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&durable_var_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
@@ -308,16 +317,51 @@ async fn file_write_process_case(ordered: bool) {
         run_record_hash: None,
     });
     let descriptor_json = serde_json::to_string(&interface).unwrap();
-    let mut exposed_root_slots = root_slots.clone();
+    #[cfg(unix)]
     let coordinate = tempfile::tempdir().unwrap();
     #[cfg(unix)]
-    {
+    let exposed_root_slots = {
+        let mut exposed_root_slots = root_slots.clone();
         let inaccessible = coordinate.path().join("loop");
         std::os::unix::fs::symlink(&inaccessible, &inaccessible).unwrap();
         exposed_root_slots.insert("interface_life_install_root".into(), inaccessible);
-    }
+        exposed_root_slots
+    };
+    #[cfg(windows)]
+    let exposed_root_slots = &root_slots;
     let root_slots_json = serde_json::to_string(&exposed_root_slots).unwrap();
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_octopus-file-write-tool"))
+    let executable = env!("CARGO_BIN_EXE_octopus-file-write-tool");
+    #[cfg(unix)]
+    let mut command = tokio::process::Command::new(executable);
+    #[cfg(windows)]
+    let mut command = {
+        use octopus_descriptors::ProcessSandboxMode;
+        use octopus_file_storage::windows;
+        use octopus_file_write_contract::windows_publications;
+        use octopus_verifiers::process_authority::ProcessAuthority;
+        let state = root.join("state");
+        windows::create_private_directory(&state).unwrap();
+        let coordinator = state.join("publication.lock");
+        windows::create_private_file(&coordinator).unwrap().sync_all().unwrap();
+        let limit = life["processes"][0]["io_limits"]["max_payload_bytes"].as_u64().unwrap();
+        let publications = windows_publications(None, &arguments, &artifact, &durable_var_dir, limit).unwrap();
+        let authority = ProcessAuthority::resolve(
+            [], [process_var_dir.clone(), durable_var_dir.clone()], [], [coordinator.clone()],
+            publications.iter().map(|file| file.path.clone()), [],
+            false, false, false, false, false, ProcessSandboxMode::Enforced,
+        ).unwrap();
+        let mut prepared = authority.prepare(executable, &[], &process_var_dir, None, &root).unwrap();
+        prepared.authorize_publications(publications).unwrap();
+        let mut command = tokio::process::Command::from(prepared.command());
+        command.current_dir(&process_var_dir)
+            .env_clear()
+            .envs(&prepared.environment)
+            .env("OCTOPUS_PUBLICATION_LOCK_FILE", &coordinator)
+            .env("TEMP", &process_var_dir)
+            .env("TMP", &process_var_dir);
+        command
+    };
+    let mut child = command
         .env("OCTOPUS_INTERFACE_ID", door.as_str())
         .env("OCTOPUS_INTERFACE_DIR", &interface_dir)
         .env("OCTOPUS_INTERFACE_DESCRIPTOR_JSON", descriptor_json)
@@ -329,7 +373,7 @@ async fn file_write_process_case(ordered: bool) {
         .env("TMPDIR", &process_var_dir)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
         .kill_on_drop(true)
         .spawn()
         .unwrap();

@@ -157,8 +157,11 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  windows:
+    uses: ./.github/workflows/windows.yml
+
   publish:
-    needs: [macos, linux-headless]
+    needs: [macos, linux-headless, windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -176,13 +179,20 @@ jobs:
           name: octopus-linux-x64
           path: release-assets/linux
 
+      - name: Download the tested Windows installer
+        uses: actions/download-artifact@v8
+        with:
+          name: Octopus-windows-x64
+          path: release-assets/windows
+
       - name: Assemble and verify per-platform checksums
         run: |
           set -eu
           (cd release-assets/macos/release && sha256sum -c checksums.txt)
           (cd release-assets/linux && sha256sum -c checksums.txt && sha256sum -c Octopus-*-linux-*.tar.gz.sha256)
+          (cd release-assets/windows && sha256sum -c checksums.txt)
           mkdir -p release-assets/release
-          for file in release-assets/macos/release/* release-assets/linux/*; do
+          for file in release-assets/macos/release/* release-assets/linux/* release-assets/windows/*; do
             base="$(basename "$file")"
             [ "$base" = checksums.txt ] && continue
             if [ -e "release-assets/release/$base" ]; then
@@ -191,7 +201,7 @@ jobs:
             fi
             cp -p "$file" "release-assets/release/$base"
           done
-          cat release-assets/macos/release/checksums.txt release-assets/linux/checksums.txt \
+          cat release-assets/macos/release/checksums.txt release-assets/linux/checksums.txt release-assets/windows/checksums.txt \
             | LC_ALL=C sort -k2,2 > release-assets/release/checksums.txt
           cp -p release-assets/macos/release-notes.md release-assets/release-notes.md
 
@@ -201,6 +211,7 @@ jobs:
           test -s checksums.txt
           test -s install.sh
           test -s install-linux.sh
+          test -s "Octopus-${GITHUB_REF_NAME#v}-windows-x64-setup.exe"
           sh -n install.sh
           sh -n install-linux.sh
           sha256sum -c checksums.txt

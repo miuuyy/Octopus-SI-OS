@@ -255,8 +255,8 @@ pub(crate) async fn withdraw_pending_source_control(
         if intent.is_some() || saved.is_some() {
             let (closure, intent) = if let Some(saved) = saved {
                 let file = octopus_interfaces::InterfaceArtifactFile::new(std::path::PathBuf::from(saved["manifest_path"].as_str().ok_or("saved withdrawal lost its private artifact")?)).map_err(|error| error.to_string())?;
-                let path = file.manifest_path().canonicalize().map_err(|error| error.to_string())?;
-                if !path.starts_with(ctx.interface_var_dir().canonicalize().map_err(|error| error.to_string())?)
+                let path = octopus_file_storage::canonicalize(file.manifest_path()).map_err(|error| error.to_string())?;
+                if !path.starts_with(octopus_file_storage::canonicalize(ctx.interface_var_dir()).map_err(|error| error.to_string())?)
                     || serde_json::to_value(materialized_artifact_ref(&file)?).map_err(|error| error.to_string())? != saved["artifact"]
                     || saved["source_movement_seq"] != source
                 { return Err("saved withdrawal changed its exact private closure".into()); }

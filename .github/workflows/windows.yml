@@ -45,6 +45,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-Ctarget-feature=+crt-static"
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
     steps:
@@ -63,7 +64,9 @@ jobs:
         shell: pwsh
         run: |
           ./.github/windows-test-owner.ps1
-          $env:OCTOPUS_WINDOWS_PROCESS_AUTHORITY = Join-Path $PWD 'target/debug/octopus-windows-process-authority.exe'
+          $target = 'x86_64-pc-windows-msvc'
+          $output = Join-Path $PWD "target/$target/debug"
+          $env:OCTOPUS_WINDOWS_PROCESS_AUTHORITY = Join-Path $output 'octopus-windows-process-authority.exe'
           $checks = @(
             '-p octopus-file-storage --lib windows_publication_retains_evidence_through_reclamation'
             '-p octopus-ledger-store --lib durable_log_replays_bit_identical'
@@ -72,20 +75,22 @@ jobs:
             '-p octopus-process-session-tool-runtime --lib windows_delegation_'
             '-p octopus-verifiers --test windows_delegation'
             '-p octopus-workspace-substrate -p octopus-system-workspace-env -p octopus-system-room-env --lib -- windows_room_'
+            '-p octopus-system-room-env --test tool_process_lifecycle -- --exact file_write_process_reports_active_before_completion_and_accepts_release'
+            '-p octopus-system-room-env --test tool_process_lifecycle -- --exact ordered_file_write_process_reports_durable_partial_effects'
             '-p octopus-util-pty --test windows_job'
             '-p octopus-system-exec-env --lib private_process_room_supports_files_one_shot_exec_and_persistent_process'
           )
           $failed = $false
           foreach ($check in $checks) {
             $arguments = $check.Split(' ')
-            cargo test --locked --no-fail-fast @arguments
+            cargo test --locked --target $target --no-fail-fast @arguments
             if ($LASTEXITCODE) { $failed = $true }
           }
           if ($failed) {
             $tools = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
             $dumpbin = & $tools -latest -products * -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
             if ($dumpbin) {
-              Get-ChildItem target/debug/build -Recurse -File -Include 'windows_authority-*.exe','octopus_system_room_env-*.exe','windows_delegation-*.exe' |
+              Get-ChildItem $output -Recurse -File -Include 'windows_authority-*.exe','octopus_system_room_env-*.exe','windows_delegation-*.exe','octopus-file-write-tool.exe' |
                 ForEach-Object { & $dumpbin /nologo /dependents $_.FullName }
             }
             throw 'Windows contract checks failed'

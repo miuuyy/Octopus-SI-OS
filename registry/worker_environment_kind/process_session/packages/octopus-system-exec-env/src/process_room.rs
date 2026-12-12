@@ -1080,7 +1080,7 @@ fn normalized_relative_path(tool: &str, raw: &str) -> Result<PathBuf, String> {
 }
 
 fn canonical_workspace(workspace: &Path) -> Result<PathBuf, String> {
-    let canonical = std::fs::canonicalize(workspace).map_err(|error| {
+    let canonical = octopus_file_storage::canonicalize(workspace).map_err(|error| {
         format!(
             "private process workspace '{}' cannot be canonicalized: {error}",
             workspace.display()
@@ -1127,7 +1127,7 @@ fn reject_symlink_components(workspace: &Path, relative: &Path) -> Result<(), St
 fn resolve_existing_workspace_file(workspace: &Path, relative: &Path) -> Result<PathBuf, String> {
     reject_symlink_components(workspace, relative)?;
     let root = canonical_workspace(workspace)?;
-    let candidate = std::fs::canonicalize(workspace.join(relative)).map_err(|error| {
+    let candidate = octopus_file_storage::canonicalize(workspace.join(relative)).map_err(|error| {
         format!(
             "private process file '{}' cannot be resolved: {error}",
             relative.display()
@@ -1191,7 +1191,7 @@ fn resolve_workspace_write_path(
                 ));
             }
         }
-        let canonical_parent = std::fs::canonicalize(&parent).map_err(|error| {
+        let canonical_parent = octopus_file_storage::canonicalize(&parent).map_err(|error| {
             format!(
                 "private process write parent '{}' cannot be resolved: {error}",
                 parent.display()

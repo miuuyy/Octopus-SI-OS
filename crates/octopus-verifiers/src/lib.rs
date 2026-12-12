@@ -169,7 +169,7 @@ pub fn pin_verifier_package(
             "error": "verifier package path is not a regular directory"
         }));
     }
-    let package_dir = std::fs::canonicalize(package_dir).map_err(|error| {
+    let package_dir = octopus_file_storage::canonicalize(package_dir).map_err(|error| {
         serde_json::json!({
             "runner": "package_process",
             "verifier": ctx.descriptor.id.as_str(),
@@ -195,7 +195,7 @@ pub fn pin_verifier_package(
             "script": script_path.display().to_string()
         }));
     }
-    let script_path = std::fs::canonicalize(&script_path).map_err(|error| {
+    let script_path = octopus_file_storage::canonicalize(&script_path).map_err(|error| {
         serde_json::json!({
             "runner": "package_process",
             "verifier": ctx.descriptor.id.as_str(),
@@ -699,7 +699,7 @@ fn materialize_pinned_package(ctx: &PinnedVerifierPackage) -> Result<PathBuf, se
             ));
         }
     }
-    std::fs::canonicalize(package_dir.join(&ctx.descriptor.script))
+    octopus_file_storage::canonicalize(package_dir.join(&ctx.descriptor.script))
         .map_err(|error| failure("pinned verifier script cannot be canonicalized", error.to_string()))
 }
 
@@ -783,7 +783,7 @@ fn create_scratch_dir(
     });
     std::fs::create_dir_all(scratch_root)
         .map_err(|error| failure("verifier scratch root cannot be created", error))?;
-    let root = std::fs::canonicalize(scratch_root)
+    let root = octopus_file_storage::canonicalize(scratch_root)
         .map_err(|error| failure("verifier scratch root cannot be canonicalized", error))?;
     private_tempdir(&root, "verification-")
         .map_err(|error| failure("verifier scratch directory cannot be created", error))

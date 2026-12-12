@@ -176,8 +176,7 @@ impl SecretsManager {
 }
 
 pub fn compute_keyring_account(octopus_home: &std::path::Path) -> String {
-    let canonical = octopus_home
-        .canonicalize()
+    let canonical = octopus_file_storage::canonicalize(octopus_home)
         .unwrap_or_else(|_| octopus_home.to_path_buf())
         .to_string_lossy()
         .into_owned();

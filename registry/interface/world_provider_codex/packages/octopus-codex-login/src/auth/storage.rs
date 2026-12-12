@@ -120,6 +120,10 @@ fn open_account_file(path: &Path, write: bool) -> std::io::Result<File> {
     let file = if write {
         match windows::open_regular_rw(path) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                // Existing file grants do not imply permission to inspect the account directory.
+                std::fs::create_dir_all(path.parent().ok_or_else(|| {
+                    std::io::Error::other("Codex account file has no parent")
+                })?)?;
                 windows::create_private_file(path)?
             }
             result => result?,
@@ -167,6 +171,7 @@ pub(crate) trait AuthStorageBackend: Debug + Send + Sync {
         let commit = auth_storage_commit_guard()?;
         let file = match self.persistent_home() {
             Some(home) => {
+                #[cfg(not(windows))]
                 std::fs::create_dir_all(home)?;
                 let file = open_lock_file(home)
                     .and_then(|file| file.lock().map(|()| file))
@@ -233,6 +238,7 @@ impl AuthStorageBackend for FileAuthStorage {
     }
 
     fn save(&self, auth_dot_json: &AuthDotJson) -> std::io::Result<()> {
+        #[cfg(not(windows))]
         std::fs::create_dir_all(&self.codex_home)?;
         let json_data = serde_json::to_string_pretty(auth_dot_json)?;
         let path = self.codex_home.join(AUTH_FILE_NAME);
@@ -280,9 +286,7 @@ impl EphemeralAuthStorage {
     where
         F: FnOnce(&mut HashMap<PathBuf, AuthDotJson>, PathBuf) -> T,
     {
-        let key = self
-            .codex_home
-            .canonicalize()
+        let key = octopus_file_storage::canonicalize(&self.codex_home)
             .unwrap_or_else(|_| self.codex_home.clone());
         let mut store = EPHEMERAL_AUTH_STORE
             .lock()

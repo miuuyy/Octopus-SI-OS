@@ -181,6 +181,34 @@ pub(crate) fn resolve_declared_private_auth_store(
     prepare_machine_codex_auth_store_home(&declared_auth_file, maximum_bytes)
 }
 
+// The Windows provider receives the two account files, never their parent directories.
+#[cfg(windows)]
+pub(crate) fn prepare_machine_codex_auth_store_home(
+    declared_auth_file: &Path,
+    maximum_bytes: u64,
+) -> Result<PathBuf, String> {
+    use octopus_file_storage::windows;
+    let path = windows::normalize(declared_auth_file).map_err(|e| e.to_string())?;
+    if path.file_name() != Some(std::ffi::OsStr::new("auth.json")) {
+        return Err("machine Codex account file must end in auth.json".into());
+    }
+    let home = path.parent().filter(|root| root.file_name().is_some())
+        .ok_or("machine Codex account requires an explicit home")?;
+    match windows::open_regular(&path) {
+        Ok(file) => {
+            if windows::links(&file).map_err(|e| e.to_string())? != 1
+                || file.metadata().map_err(|e| e.to_string())?.len() > maximum_bytes
+            {
+                return Err("machine Codex account must be a bounded file with one link".into());
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("machine Codex account cannot be opened: {error}")),
+    }
+    Ok(home.to_path_buf())
+}
+
+#[cfg(not(windows))]
 pub(crate) fn prepare_machine_codex_auth_store_home(
     declared_auth_file: &Path,
     maximum_bytes: u64,
@@ -210,12 +238,6 @@ pub(crate) fn prepare_machine_codex_auth_store_home(
         )
     })?;
     let prepared = prepare_private_auth_store_home(parent, Path::new(name), maximum_bytes)?;
-    #[cfg(windows)]
-    let prepared = octopus_util_abspath::AbsolutePathBuf::from_absolute_path_checked(prepared)
-        .map_err(|e| e.to_string())?.into_path_buf();
-    #[cfg(windows)]
-    let declared_home = octopus_util_abspath::AbsolutePathBuf::from_absolute_path_checked(declared_home)
-        .map_err(|e| e.to_string())?.into_path_buf();
     if prepared != declared_home {
         return Err(format!(
             "machine Codex home resolved to '{}' instead of declared '{}'",
@@ -231,7 +253,7 @@ pub(crate) fn prepare_private_auth_store_home(
     relative_home: &Path,
     maximum_bytes: u64,
 ) -> Result<PathBuf, String> {
-    let root = std::fs::canonicalize(root).map_err(|error| {
+    let root = octopus_file_storage::canonicalize(root).map_err(|error| {
         format!(
             "private auth-store root '{}' cannot be resolved: {error}",
             root.display()
@@ -267,7 +289,7 @@ pub(crate) fn prepare_private_auth_store_home(
             }
         }
     }
-    let auth_store_home = std::fs::canonicalize(&auth_store_home).map_err(|error| {
+    let auth_store_home = octopus_file_storage::canonicalize(&auth_store_home).map_err(|error| {
         format!(
             "private auth-store home '{}' cannot be resolved: {error}",
             auth_store_home.display()

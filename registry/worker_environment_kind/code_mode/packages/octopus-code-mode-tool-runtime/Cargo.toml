@@ -10,6 +10,7 @@ name = "octopus-code-mode-tool-door-life"
 path = "src/bin/tool_door_life.rs"
 
 [dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 octopus-code-mode-room = { path = "../octopus-code-mode-room" }
 tokio = { workspace = true, features = ["rt", "sync", "io-std", "io-util", "time", "process"] }
 octopus-descriptors = { path = "../../../../../crates/octopus-descriptors" }

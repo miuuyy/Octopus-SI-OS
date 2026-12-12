@@ -34,11 +34,11 @@ impl WorkerEnvKindRegistry {
         }
         let file = root.join(id.as_str()).join("worker_environment_kind.json");
         let registry_root =
-            std::fs::canonicalize(root).map_err(|error| WorkerEnvError::MalformedDescriptor {
+            octopus_file_storage::canonicalize(root).map_err(|error| WorkerEnvError::MalformedDescriptor {
                 path: root.display().to_string(),
                 reason: error.to_string(),
             })?;
-        let owner = std::fs::canonicalize(root.join(id.as_str())).map_err(|error| {
+        let owner = octopus_file_storage::canonicalize(root.join(id.as_str())).map_err(|error| {
             WorkerEnvError::MalformedDescriptor {
                 path: file.display().to_string(),
                 reason: error.to_string(),

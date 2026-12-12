@@ -12,6 +12,14 @@ pub mod metadata;
 #[cfg(windows)]
 pub mod windows;
 
+pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<std::path::PathBuf> {
+    #[cfg(windows)]
+    if windows::restricted()? {
+        return windows::canonicalize(path.as_ref());
+    }
+    std::fs::canonicalize(path)
+}
+
 pub fn sync_ordered(file: &File) -> io::Result<()> {
     #[cfg(target_vendor = "apple")]
     {

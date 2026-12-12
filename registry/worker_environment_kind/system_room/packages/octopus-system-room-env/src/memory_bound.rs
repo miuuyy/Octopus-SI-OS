@@ -887,7 +887,7 @@ fn displace(staged: &Path, target: &Path) -> std::io::Result<PathBuf> {
     use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
 
     fn wide(path: &Path) -> std::io::Result<Vec<u16>> {
-        let canonical = std::fs::canonicalize(path.parent().ok_or_else(|| {
+        let canonical = octopus_file_storage::canonicalize(path.parent().ok_or_else(|| {
             Error::new(ErrorKind::InvalidInput, "entry has no parent")
         })?)?.join(path.file_name().ok_or_else(|| {
             Error::new(ErrorKind::InvalidInput, "entry has no name")

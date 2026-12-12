@@ -181,7 +181,7 @@ fn sealed_terminal_artifact(
     label: &str,
     payload_hash: &str,
 ) -> Result<octopus_interfaces::InterfaceArtifactFile, String> {
-    let output_root = ctx.interface_var_dir().join("emitted").canonicalize()
+    let output_root = octopus_file_storage::canonicalize(ctx.interface_var_dir().join("emitted"))
         .map_err(|error| error.to_string())?;
     let slug = label.replace('.', "_");
     let manifest = octopus_interfaces::InterfaceArtifactManifest {
@@ -243,7 +243,7 @@ pub(crate) fn recover_sealed_interrupted_result(
         &ctx.interface_var_dir().join("streams"), &rules, &identity, turn.seq,
         TURN_INTERRUPTED_RESULT_LABEL,
     )? else { return Ok(None); };
-    let output_root = ctx.interface_var_dir().join("emitted").canonicalize()
+    let output_root = octopus_file_storage::canonicalize(ctx.interface_var_dir().join("emitted"))
         .map_err(|error| error.to_string())?;
     let terminal = sealed_terminal_artifact(ctx, TURN_INTERRUPTED_RESULT_LABEL, &payload_hash)?;
     let closure = if crate::handler::codex_continuity_has_interrupted_pending(continuity) {

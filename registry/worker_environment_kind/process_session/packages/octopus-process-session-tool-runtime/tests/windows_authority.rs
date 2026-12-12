@@ -96,7 +96,7 @@ fn check_unproven_delegation(work: &Path, enabled: bool) {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .creation_flags(0x08000004) // CREATE_NO_WINDOW | CREATE_SUSPENDED
+        .creation_flags(0x0000000c) // DETACHED_PROCESS | CREATE_SUSPENDED
         .spawn()
         .unwrap();
     eprintln!("AppContainer probe: attaching suspended relay");
@@ -133,6 +133,13 @@ fn windows_process_enforces_exact_roots() {
         assert!(fs::read(outside.join("private.txt")).is_err());
         eprintln!("AppContainer probe: checking denied write");
         assert!(fs::write(outside.join("ungranted.txt"), "bad").is_err());
+        eprintln!("AppContainer probe: acquiring inherited broker endpoints");
+        octopus_verifiers::windows_process::bind_private_acl_peers().unwrap();
+        // A denied request exercises the broker round trip before a successful
+        // request adds a new handle to this process.
+        eprintln!("AppContainer probe: checking denied pipe");
+        let denied = open_local_pipe(&outside.join("test.sock"), LocalPipeMode::Bind).unwrap_err();
+        assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);
         eprintln!("AppContainer probe: binding local pipe");
         let endpoint = writable.join("test.sock");
         let listener = open_local_pipe(&endpoint, LocalPipeMode::Bind)
@@ -144,8 +151,6 @@ fn windows_process_enforces_exact_roots() {
             .unwrap();
         eprintln!("AppContainer probe: closing local pipe client");
         drop(client);
-        eprintln!("AppContainer probe: checking denied pipe");
-        assert!(open_local_pipe(&outside.join("test.sock"), LocalPipeMode::Bind).is_err());
         eprintln!("AppContainer probe: closing local pipe listener");
         drop(listener);
         check_unproven_delegation(

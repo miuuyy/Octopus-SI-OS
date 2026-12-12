@@ -645,7 +645,7 @@ impl ToolProcessContextCarrier {
         request_id: u64,
         limits: &InterfaceHostIoLimits,
     ) -> Result<Vec<u8>, String> {
-        let expected = root.canonicalize().map_err(|error| format!("tool-process context root '{}' cannot be resolved: {error}", root.display()))?
+        let expected = octopus_file_storage::canonicalize(root).map_err(|error| format!("tool-process context root '{}' cannot be resolved: {error}", root.display()))?
             .join(request_id.to_string()).join("artifact")
             .join(format!("invocation-context-{}.json", self.content_hash.to_hex()));
         if self.path != expected {
@@ -802,8 +802,7 @@ fn tool_process_binding_root(
     artifact: &ArtifactRef,
     payload_hash: &ContentHash,
 ) -> Result<PathBuf, String> {
-    let root = root
-        .canonicalize()
+    let root = octopus_file_storage::canonicalize(root)
         .map_err(|error| format!("tool-process invocation root cannot be resolved: {error}"))?;
     let reference = serde_json::to_vec(artifact)
         .map_err(|error| format!("tool-process bound reference cannot encode: {error}"))?;
@@ -821,7 +820,7 @@ fn read_tool_process_bound_artifact(
 ) -> Result<ArtifactBindingPayload, String> {
     let expected = tool_process_binding_root(root, &binding.artifact, &binding.payload_hash)?;
     if binding.manifest_path != expected.join("artifact.json")
-        || expected.canonicalize().map_err(|error| {
+        || octopus_file_storage::canonicalize(&expected).map_err(|error| {
             format!("tool-process bound artifact directory cannot be resolved: {error}")
         })? != expected
     {
@@ -850,7 +849,7 @@ fn read_tool_process_binding_bytes(
     path: &Path,
     maximum: u64,
 ) -> Result<Vec<u8>, String> {
-    let canonical_root = root.canonicalize().map_err(|error| format!("tool-process binding root '{}' cannot be resolved: {error}", root.display()))?;
+    let canonical_root = octopus_file_storage::canonicalize(root).map_err(|error| format!("tool-process binding root '{}' cannot be resolved: {error}", root.display()))?;
     let relative = path
         .strip_prefix(&canonical_root)
         .map_err(|_| "tool-process bound carrier escaped its generation")?;
@@ -889,7 +888,7 @@ fn materialize_tool_process_binding(
         .ok_or("tool-process bound artifact has no parent")?;
     std::fs::create_dir_all(parent)
         .map_err(|error| format!("tool-process bound artifact root cannot be created: {error}"))?;
-    if parent.canonicalize().map_err(|error| format!("tool-process bound artifact root '{}' cannot be resolved: {error}", parent.display()))? != parent {
+    if octopus_file_storage::canonicalize(parent).map_err(|error| format!("tool-process bound artifact root '{}' cannot be resolved: {error}", parent.display()))? != parent {
         return Err("tool-process bound artifact root is a symbolic link".into());
     }
     let carrier = ToolProcessBoundArtifactCarrier {
@@ -905,8 +904,7 @@ fn materialize_tool_process_binding(
     let manifest_bytes = serde_json::to_vec(&manifest)
         .map_err(|error| format!("tool-process bound artifact manifest cannot encode: {error}"))?;
     let verify = || {
-        if destination
-            .canonicalize()
+        if octopus_file_storage::canonicalize(&destination)
             .map_err(|error| format!("tool-process bound artifact '{}' cannot be resolved: {error}", destination.display()))?
             != destination
         {
@@ -1012,13 +1010,13 @@ fn read_tool_process_input_artifact(
     request_root: &Path,
     host_io_limits: &InterfaceHostIoLimits,
 ) -> Result<InterfaceArtifactFile, String> {
-    let request_root = request_root.canonicalize().map_err(|error| {
+    let request_root = octopus_file_storage::canonicalize(request_root).map_err(|error| {
         format!(
             "tool-process request root '{}' is unavailable: {error}",
             request_root.display()
         )
     })?;
-    let manifest_path = manifest_path.canonicalize().map_err(|error| {
+    let manifest_path = octopus_file_storage::canonicalize(manifest_path).map_err(|error| {
         format!(
             "tool-process input manifest '{}' is unavailable: {error}",
             manifest_path.display()
@@ -1036,10 +1034,7 @@ fn read_tool_process_input_artifact(
     let manifest = artifact_file
         .read_manifest_bounded(host_io_limits.max_manifest_bytes)
         .map_err(|error| error.to_string())?;
-    let payload_path = manifest
-        .manifest
-        .payload_path
-        .canonicalize()
+    let payload_path = octopus_file_storage::canonicalize(&manifest.manifest.payload_path)
         .map_err(|error| {
             format!(
                 "tool-process input payload '{}' is unavailable: {error}",
@@ -2149,7 +2144,7 @@ impl ToolProcessPrimaryInput {
     }
 
     fn capture(root: &Path, request_id: u64, manifest_path: &Path, limits: &InterfaceHostIoLimits) -> Result<Self, String> {
-        let root = root.canonicalize().map_err(|error| error.to_string())?;
+        let root = octopus_file_storage::canonicalize(root).map_err(|error| error.to_string())?;
         let request_root = root.join(request_id.to_string());
         let directory_path = request_root.join("artifact");
         if manifest_path.parent() != Some(directory_path.as_path()) {
@@ -2598,7 +2593,11 @@ impl ToolProcessClient {
         configure_tool_process_owner_lease(&mut command, &owner_lease);
         #[cfg(windows)]
         let owner = {
-            command.creation_flags(0x08000004);
+            use windows_sys::Win32::System::Threading::{
+                CREATE_NO_WINDOW, CREATE_SUSPENDED, DETACHED_PROCESS,
+            };
+            let console = if delegation.is_some() { DETACHED_PROCESS } else { CREATE_NO_WINDOW };
+            command.creation_flags(CREATE_SUSPENDED | console);
             windows::ToolJob::new(owner_lease, prepared.allows_process_signals() && prepared.allows_sandbox_delegation())?
         };
         command.env_clear();
@@ -4734,8 +4733,8 @@ impl ToolProcessBrokerState {
         kind: &WorkerEnvironmentKindId,
     ) -> Result<(), String> {
         let path = registry_entry_file(root, kind.as_str(), "worker_environment_kind.json")?;
-        let canonical_root = std::fs::canonicalize(root).map_err(|error| error.to_string())?;
-        let canonical_path = std::fs::canonicalize(&path).map_err(|error| error.to_string())?;
+        let canonical_root = octopus_file_storage::canonicalize(root).map_err(|error| error.to_string())?;
+        let canonical_path = octopus_file_storage::canonicalize(&path).map_err(|error| error.to_string())?;
         if canonical_path != canonical_root.join(kind.as_str()).join("worker_environment_kind.json") {
             self.worker_environment_registry = None;
             return Err("worker-environment descriptor escapes its exact kind owner".into());
@@ -5674,7 +5673,7 @@ fn materialize_owner_private_descendant(
 ) -> Result<PathBuf, String> {
     use std::os::unix::fs::MetadataExt;
 
-    let canonical_root = std::fs::canonicalize(root).map_err(|error| {
+    let canonical_root = octopus_file_storage::canonicalize(root).map_err(|error| {
         format!(
             "tool process host-private root '{}' cannot be canonicalized: {error}",
             root.display()
@@ -5773,7 +5772,7 @@ fn materialize_owner_private_descendant(
     root: &Path,
     components: &[String],
 ) -> Result<PathBuf, String> {
-    let canonical_root = std::fs::canonicalize(root).map_err(|error| {
+    let canonical_root = octopus_file_storage::canonicalize(root).map_err(|error| {
         format!(
             "tool process host-private root '{}' cannot be canonicalized: {error}",
             root.display()
@@ -5794,7 +5793,7 @@ fn materialize_owner_private_descendant(
         }
         path.push(component);
         ensure_private_directory(&path)?;
-        let canonical = std::fs::canonicalize(&path).map_err(|error| {
+        let canonical = octopus_file_storage::canonicalize(&path).map_err(|error| {
             format!(
                 "tool process host-private directory '{}' cannot be canonicalized: {error}",
                 path.display()
@@ -5853,7 +5852,7 @@ fn tool_process_interface_local_ipc_root(
             ));
         }
     }
-    let canonical = std::fs::canonicalize(root).map_err(|error| {
+    let canonical = octopus_file_storage::canonicalize(root).map_err(|error| {
         format!(
             "host-formed interface-local IPC root '{}' cannot be canonicalized: {error}",
             root.display()
@@ -5881,7 +5880,7 @@ pub fn tool_door_durable_state_dir(
     let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
     if !metadata.is_dir()
         || metadata.file_type().is_symlink()
-        || std::fs::canonicalize(&path).map_err(|error| error.to_string())? != path
+        || octopus_file_storage::canonicalize(&path).map_err(|error| error.to_string())? != path
     {
         return Err("tool-door private state parent is not a canonical real directory".into());
     }
@@ -5936,7 +5935,7 @@ fn validate_tool_process_durable_var_dir(path: PathBuf) -> Result<PathBuf, Strin
     }
     #[cfg(windows)]
     octopus_file_storage::windows::verify_private_directory(&path).map_err(|e| e.to_string())?;
-    let canonical = std::fs::canonicalize(&path).map_err(|error| {
+    let canonical = octopus_file_storage::canonicalize(&path).map_err(|error| {
         format!(
             "{TOOL_PROCESS_DURABLE_VAR_DIR_ENV} '{}' cannot be canonicalized: {error}",
             path.display()
@@ -6133,7 +6132,7 @@ async fn quiesce_worker_environment_owner_generations(
             root.display()
         ));
     }
-    let root = std::fs::canonicalize(root).map_err(|error| {
+    let root = octopus_file_storage::canonicalize(root).map_err(|error| {
         format!(
             "tool process generation root '{}' cannot be canonicalized: {error}",
             root.display()
@@ -6700,7 +6699,7 @@ fn reconcile_tool_process_generations(
             root.display()
         ));
     }
-    let root = std::fs::canonicalize(root).map_err(|error| {
+    let root = octopus_file_storage::canonicalize(root).map_err(|error| {
         format!(
             "tool process generation root '{}' cannot be canonicalized: {error}",
             root.display()
@@ -6766,7 +6765,7 @@ fn materialize_private_read_generation(
     {
         return Err("tool process private generation identity is malformed".to_string());
     }
-    let process_root = std::fs::canonicalize(process_root).map_err(|error| {
+    let process_root = octopus_file_storage::canonicalize(process_root).map_err(|error| {
         format!(
             "tool process generation root '{}' cannot be canonicalized: {error}",
             process_root.display()
@@ -6943,7 +6942,7 @@ fn inspect_private_generation_subdir(root: &Path, name: &str) -> Result<PathBuf,
             path.display()
         ));
     }
-    std::fs::canonicalize(&path).map_err(|error| {
+    octopus_file_storage::canonicalize(&path).map_err(|error| {
         format!(
             "tool process private generation directory '{}' cannot be canonicalized: {error}",
             path.display()
@@ -7158,7 +7157,7 @@ fn private_read_components(declaration: &str) -> Result<Vec<OsString>, String> {
 
 #[cfg(unix)]
 fn open_private_read_root(path: &Path, purpose: &str) -> Result<OwnedFd, String> {
-    let root = std::fs::canonicalize(path).map_err(|error| {
+    let root = octopus_file_storage::canonicalize(path).map_err(|error| {
         format!(
             "tool process {purpose} root '{}' cannot be canonicalized: {error}",
             path.display()
@@ -7255,7 +7254,7 @@ fn materialize_private_read_source(
     source: &mut std::fs::File,
 ) -> Result<(PathBuf, blake3::Hash, u64), String> {
     let components = private_read_components(declaration)?;
-    let root = std::fs::canonicalize(process_var_dir).map_err(|error| {
+    let root = octopus_file_storage::canonicalize(process_var_dir).map_err(|error| {
         format!(
             "tool process private destination root '{}' cannot be canonicalized: {error}",
             process_var_dir.display()

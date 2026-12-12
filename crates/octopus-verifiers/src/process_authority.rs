@@ -269,8 +269,8 @@ impl ProcessAuthority {
             let launcher = windows_process::launcher()?;
             let mut environment = windows_process::launch_environment(Some(&mut policy))?;
             if policy.delegate {
-                let image = octopus_file_storage::windows::open_regular(&launcher)
-                    .and_then(|file| octopus_file_storage::windows::final_path(&file))
+                let image = octopus_file_storage::canonicalize(&launcher)
+                    .and_then(|path| octopus_file_storage::windows::normalize(&path))
                     .map_err(|e| format!("cannot resolve delegated Windows launcher: {e}"))?;
                 environment.insert(windows_process::LAUNCHER_ENV.into(), image.into());
             }
@@ -1214,7 +1214,7 @@ fn normalize_existing_path(path: PathBuf) -> Result<PathBuf, String> {
             path.display()
         ));
     }
-    std::fs::canonicalize(&path).map_err(|error| {
+    octopus_file_storage::canonicalize(&path).map_err(|error| {
         format!(
             "process authority path '{}' cannot be canonicalized: {error}",
             path.display()
@@ -1267,7 +1267,7 @@ fn normalize_declared_exact_path(path: PathBuf) -> Result<PathBuf, String> {
             path.display()
         ));
     }
-    let mut normalized = std::fs::canonicalize(existing).map_err(|error| {
+    let mut normalized = octopus_file_storage::canonicalize(existing).map_err(|error| {
         format!(
             "process authority exact path ancestor '{}' cannot be canonicalized: {error}",
             existing.display()
@@ -1336,7 +1336,7 @@ pub fn resolve_executable(
             .find(|candidate| executable_file(candidate))
             .ok_or_else(|| format!("process executable '{declared}' is absent from PATH"))?
     };
-    let executable = std::fs::canonicalize(&candidate).map_err(|error| {
+    let executable = octopus_file_storage::canonicalize(&candidate).map_err(|error| {
         format!(
             "process executable '{}' cannot be canonicalized: {error}",
             candidate.display()
@@ -1406,7 +1406,7 @@ pub fn resolve_optional_executable(
         };
         found
     };
-    let executable = std::fs::canonicalize(&candidate).map_err(|error| {
+    let executable = octopus_file_storage::canonicalize(&candidate).map_err(|error| {
         format!(
             "process executable '{}' cannot be canonicalized: {error}",
             candidate.display()
@@ -1465,7 +1465,7 @@ pub fn resolve_required_repository_file(
             candidate.display()
         ));
     }
-    let resolved = std::fs::canonicalize(&candidate).map_err(|error| {
+    let resolved = octopus_file_storage::canonicalize(&candidate).map_err(|error| {
         format!(
             "required process file '{}' cannot be canonicalized: {error}",
             candidate.display()
@@ -1515,7 +1515,7 @@ fn search_path_links(
                 current.display()
             ));
         };
-        let parent = std::fs::canonicalize(parent).map_err(|error| {
+        let parent = octopus_file_storage::canonicalize(parent).map_err(|error| {
             format!(
                 "process executable link directory '{}' cannot be canonicalized: {error}",
                 parent.display()

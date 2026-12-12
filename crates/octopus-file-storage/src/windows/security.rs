@@ -103,7 +103,7 @@ impl User {
     }
 }
 
-pub(super) fn restricted() -> io::Result<bool> {
+pub(crate) fn restricted() -> io::Result<bool> {
     Ok(User::current()?.package().is_some())
 }
 
@@ -428,7 +428,8 @@ pub(crate) fn install_publication_access(
 ) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, WRITE_DAC};
     let _lock = lock_acl_changes()?;
-    let mut source = FileAcl::read(previous.unwrap_or(installed))?;
+    let mut source = FileAcl::read(previous.unwrap_or(installed))
+        .map_err(|e| super::operation(path, "read predecessor ACL", e))?;
     let mut buffer = vec![0u32; 16383];
     let acl = buffer.as_mut_ptr().cast::<ACL>();
     if unsafe { InitializeAcl(acl, size_of_val(buffer.as_slice()) as u32, ACL_REVISION_DS) } == 0 {
@@ -441,7 +442,9 @@ pub(crate) fn install_publication_access(
                 .ok_or_else(|| super::invalid("publication has no parent"))?,
             READ_CONTROL,
         )?;
-        changed |= FileAcl::read(&parent)?.copy_to(acl, true)?;
+        changed |= FileAcl::read(&parent)
+            .map_err(|e| super::operation(path, "read parent ACL", e))?
+            .copy_to(acl, true)?;
     }
     if previous.is_none() && !changed {
         return Ok(());
@@ -465,7 +468,7 @@ pub(crate) fn install_publication_access(
         (*acl).AclSize = u16::try_from(size.AclBytesInUse)
             .map_err(|_| super::invalid("publication access list exceeds Windows limit"))?;
     }
-    let handle = super::checked_access(path, installed, WRITE_DAC, super::SHARING)?;
+    let handle = super::checked_access(path, installed, READ_CONTROL | WRITE_DAC, super::SHARING)?;
     let information = DACL_SECURITY_INFORMATION
         | if source.protected {
             PROTECTED_DACL_SECURITY_INFORMATION
@@ -484,7 +487,11 @@ pub(crate) fn install_publication_access(
         )
     };
     if status != ERROR_SUCCESS {
-        return Err(io::Error::from_raw_os_error(status as i32));
+        return Err(super::operation(
+            path,
+            "SetSecurityInfo installing publication ACL",
+            io::Error::from_raw_os_error(status as i32),
+        ));
     }
     if super::identity(installed)? != super::identity(&super::open_regular(path)?)? {
         return Err(super::invalid(

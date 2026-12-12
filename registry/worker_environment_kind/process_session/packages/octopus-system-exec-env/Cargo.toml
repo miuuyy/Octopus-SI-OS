@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["net"] }
@@ -30,4 +31,3 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 [target.'cfg(windows)'.dependencies]
 getrandom = "0.4"
 octopus-interface-transport = { path = "../../../../../crates/octopus-interface-transport" }
-octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }

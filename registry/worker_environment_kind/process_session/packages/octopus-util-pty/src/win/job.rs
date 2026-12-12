@@ -14,7 +14,7 @@ use winapi::um::jobapi2::QueryInformationJobObject;
 use winapi::um::jobapi2::SetInformationJobObject;
 use winapi::um::jobapi2::TerminateJobObject;
 use winapi::um::processthreadsapi::TerminateProcess;
-use winapi::um::winbase::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+use winapi::um::winbase::{CREATE_SUSPENDED, DETACHED_PROCESS};
 use winapi::um::winnt::HANDLE;
 use winapi::um::winnt::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
 use winapi::um::winnt::JOBOBJECT_EXTENDED_LIMIT_INFORMATION;
@@ -110,7 +110,7 @@ impl JobObject {
 
     pub fn spawn_contained(command: &mut Command) -> io::Result<(Child, Self)> {
         command
-            .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
+            .creation_flags(CREATE_SUSPENDED | DETACHED_PROCESS)
             .kill_on_drop(true);
         let child = command.spawn()?;
         let process = child

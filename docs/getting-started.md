@@ -17,9 +17,9 @@ For the terminal client and its independent build command, see
 
 The [release workflow](../.github/workflows/release.yml) builds a disk image
 for Apple Silicon, `Octopus-<version>-macos-arm64.dmg`, with `checksums.txt`
-and `install.sh`, alongside the Linux `x86_64` headless CLI tarball and
-`install-linux.sh`. A version tag creates a **draft** release; it is not an
-available download until a maintainer publishes it on
+and `install.sh`, the [Windows x64 installer](windows.md), the Linux `x86_64`
+headless CLI tarball and `install-linux.sh`. A version tag creates a **draft**
+release. A maintainer can then publish it on
 [GitHub Releases](https://github.com/miuuyy/Octopus-SI-OS/releases).
 Check that a published release and its assets are available before using the
 installer. A draft or a workflow artifact is not a public release; if none is

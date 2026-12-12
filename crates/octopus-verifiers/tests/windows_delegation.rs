@@ -18,6 +18,7 @@ mod probe {
     use std::os::windows::process::CommandExt;
     use std::path::Path;
     use std::process::Stdio;
+    use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, DETACHED_PROCESS};
 
     const LAUNCHER: &str = "octopus-windows-process-authority.exe";
 
@@ -79,6 +80,11 @@ mod probe {
         assert!(windows_process::restricted_parent().unwrap());
         assert!(env::var_os("LOCALAPPDATA").is_some_and(|path| Path::new(&path).is_absolute()));
         assert!(fs::write("output/denied", []).is_err());
+        let actual = octopus_file_storage::canonicalize(cwd).unwrap();
+        assert_eq!(
+            storage::normalize(&actual).unwrap(),
+            storage::normalize(cwd).unwrap()
+        );
         let mut process = prepare(cwd, "tool.exe", "unverified", false);
         let delegation = windows_process::delegate(
             DelegateRequest {
@@ -95,7 +101,7 @@ mod probe {
             .env_clear()
             .envs(&process.environment)
             .env("UNVERIFIED_INPUT", "denied")
-            .creation_flags(0x08000004)
+            .creation_flags(DETACHED_PROCESS | CREATE_SUSPENDED)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

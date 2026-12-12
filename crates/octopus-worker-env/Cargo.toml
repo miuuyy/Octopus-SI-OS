@@ -11,6 +11,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 blake3.workspace = true
 octopus-descriptors = { path = "../octopus-descriptors" }
+octopus-file-storage = { path = "../octopus-file-storage" }
 octopus-ledger = { path = "../octopus-ledger" }
 octopus-interfaces = { path = "../octopus-interfaces" }
 

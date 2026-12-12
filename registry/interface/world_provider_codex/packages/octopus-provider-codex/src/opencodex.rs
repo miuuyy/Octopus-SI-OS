@@ -690,7 +690,7 @@ fn credential_owner_root(
             config.credential_owner_interface
         ));
     }
-    std::fs::canonicalize(owner_root).map_err(|error| {
+    octopus_file_storage::canonicalize(owner_root).map_err(|error| {
         format!(
             "OpenCodex credential owner root '{}' cannot be resolved: {error}",
             owner_root.display()
@@ -715,12 +715,14 @@ fn resolve_account(
             "OpenCodex account context does not name its exact private interface".to_string(),
         );
     }
-    let private_root = std::fs::canonicalize(
-        private
-            .parent()
-            .ok_or("OpenCodex private interface has no parent")?,
-    )
-    .map_err(|error| format!("OpenCodex private interfaces root cannot be resolved: {error}"))?;
+    let parent = private.parent().ok_or("OpenCodex private interface has no parent")?;
+    // Windows grants the account folder itself, without access to sibling interfaces.
+    #[cfg(windows)]
+    let private_root = octopus_file_storage::windows::normalize(parent)
+        .map_err(|error| format!("OpenCodex private interfaces root is invalid: {error}"))?;
+    #[cfg(not(windows))]
+    let private_root = octopus_file_storage::canonicalize(parent)
+        .map_err(|error| format!("OpenCodex private interfaces root cannot be resolved: {error}"))?;
     let expected = private_root
         .join(&config.credential_owner_interface)
         .join("opencodex-account");
@@ -752,7 +754,11 @@ fn resolve_account(
             "OpenCodex account directory does not name its exact credential owner".to_string(),
         );
     }
-    for path in [directory.parent().unwrap(), directory.as_path()] {
+    #[cfg(windows)]
+    let components = [directory.as_path()];
+    #[cfg(not(windows))]
+    let components = [directory.parent().unwrap(), directory.as_path()];
+    for path in components {
         let metadata = std::fs::symlink_metadata(path)
             .map_err(|error| format!("OpenCodex account directory '{}' is unavailable; connect the provider first: {error}", path.display()))?;
         if !metadata.is_dir() || metadata.file_type().is_symlink() {
@@ -761,7 +767,12 @@ fn resolve_account(
             );
         }
     }
-    let directory = std::fs::canonicalize(&directory)
+    #[cfg(windows)]
+    let canonical = octopus_file_storage::windows::canonicalize(&directory)
+        .and_then(|path| octopus_file_storage::windows::normalize(&path));
+    #[cfg(not(windows))]
+    let canonical = octopus_file_storage::canonicalize(&directory);
+    let directory = canonical
         .map_err(|error| format!("OpenCodex account directory cannot be resolved: {error}"))?;
     if directory != expected {
         return Err(
@@ -769,10 +780,6 @@ fn resolve_account(
                 .to_string(),
         );
     }
-    #[cfg(windows)]
-    let directory = octopus_util_abspath::AbsolutePathBuf::from_absolute_path_checked(directory)
-        .map_err(|e| format!("Windows account directory is not absolute: {e}"))?
-        .into_path_buf();
     Ok(Some(BridgeAccount {
         provider: provider.clone(),
         directory,
@@ -1069,14 +1076,14 @@ fn parse_secret_ref(reference: &str) -> Result<(SecretScope, SecretName), String
 
 fn resolve_bridge_executable(ctx: &InterfaceLiftContext) -> Result<PathBuf, String> {
     let interface_root = ctx.root_slot(REGISTRY_INTERFACE_ROOT_SLOT)?;
-    let interface_root = std::fs::canonicalize(interface_root).map_err(|error| {
+    let interface_root = octopus_file_storage::canonicalize(interface_root).map_err(|error| {
         format!(
             "OpenCodex interface registry root '{}' cannot be resolved: {error}",
             interface_root.display()
         )
     })?;
     let owner =
-        std::fs::canonicalize(interface_root.join(OPENCODEX_OWNER_INTERFACE)).map_err(|error| {
+        octopus_file_storage::canonicalize(interface_root.join(OPENCODEX_OWNER_INTERFACE)).map_err(|error| {
             format!(
                 "OpenCodex executable owner '{}' cannot be resolved: {error}",
                 interface_root.join(OPENCODEX_OWNER_INTERFACE).display()
@@ -1085,7 +1092,7 @@ fn resolve_bridge_executable(ctx: &InterfaceLiftContext) -> Result<PathBuf, Stri
     if owner.parent() != Some(interface_root.as_path()) {
         return Err("OpenCodex executable owner escaped the interface registry".to_string());
     }
-    let bridge_root = std::fs::canonicalize(owner.join(BRIDGE_RELATIVE_ROOT)).map_err(|error| {
+    let bridge_root = octopus_file_storage::canonicalize(owner.join(BRIDGE_RELATIVE_ROOT)).map_err(|error| {
         format!(
             "OpenCodex bridge root '{}' cannot be resolved: {error}",
             owner.join(BRIDGE_RELATIVE_ROOT).display()
@@ -1117,7 +1124,7 @@ fn resolve_bridge_executable(ctx: &InterfaceLiftContext) -> Result<PathBuf, Stri
             ));
         }
     }
-    let executable = std::fs::canonicalize(&executable).map_err(|error| {
+    let executable = octopus_file_storage::canonicalize(&executable).map_err(|error| {
         format!(
             "OpenCodex bridge executable '{}' cannot be resolved: {error}",
             executable.display()
@@ -1200,7 +1207,7 @@ fn verify_bridge_receipt(
                 path.display()
             ));
         }
-        let canonical = std::fs::canonicalize(&path).map_err(|error| {
+        let canonical = octopus_file_storage::canonicalize(&path).map_err(|error| {
             format!(
                 "OpenCodex bridge build input '{}' cannot be resolved: {error}",
                 path.display()

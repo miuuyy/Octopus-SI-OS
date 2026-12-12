@@ -130,7 +130,7 @@ impl FailureObservation {
         if ctx.owner_cancel().is_cancelled() {
             return Err(error.into());
         }
-        let path = ctx.owner_root_slot("run_records_root")?.canonicalize().map_err(|e| e.to_string())?
+        let path = octopus_file_storage::canonicalize(ctx.owner_root_slot("run_records_root")?).map_err(|e| e.to_string())?
             .join(format!("{}.json", topology.run));
         let live = octopus_interfaces::read_artifact_carrier_file_bounded(&path, ctx.owner_io_limits()?.max_payload_bytes)
             .map_err(|read| format!("{error}; current run record cannot be read: {read}"))?;
@@ -724,9 +724,7 @@ impl OwnerHandoff {
         if Path::new(run).components().count() != 1 || run == "." || run == ".." {
             return Err("malformed owner run id".into());
         }
-        let run_path = ctx
-            .owner_root_slot("run_records_root")?
-            .canonicalize().map_err(|error| error.to_string())?
+        let run_path = octopus_file_storage::canonicalize(ctx.owner_root_slot("run_records_root")?).map_err(|error| error.to_string())?
             .join(format!("{run}.json"));
         let current = octopus_interfaces::read_artifact_carrier_file_bounded(
             &run_path,
@@ -1419,7 +1417,7 @@ impl OwnerHandoff {
     ) -> Result<OwnerOutputAuthority, CheckedRunError> {
         let topology = config.resolve_owner_topology(&source.envelope)?;
         let limits = ctx.owner_io_limits()?;
-        let path = ctx.owner_root_slot("run_records_root")?.canonicalize().map_err(|e| e.to_string())?
+        let path = octopus_file_storage::canonicalize(ctx.owner_root_slot("run_records_root")?).map_err(|e| e.to_string())?
             .join(format!("{}.json", topology.run));
         continuation::reconcile_checked_provider_advance(ctx, root, config, None)?;
         let (installed, current) = Self::installed_failure_authority(ctx, reader, root, &topology, output_edge, source, emission)?;
@@ -1562,7 +1560,7 @@ impl OwnerHandoff {
         let generation = correlation.strip_prefix(&prefix).filter(|key| ContentHash::from_hex(key).is_some_and(|hash| hash.to_hex() == *key))
             .ok_or("owner succession changed its exact formation or generation")?;
         let edit: CheckedRunEdit = continuation::read_record(&root.join(format!("{generation}.edit.json")))?;
-        let path = ctx.owner_root_slot("run_records_root")?.canonicalize().map_err(|e| e.to_string())?.join(format!("{}.json", topology.run));
+        let path = octopus_file_storage::canonicalize(ctx.owner_root_slot("run_records_root")?).map_err(|e| e.to_string())?.join(format!("{}.json", topology.run));
         let expected = CheckedRunEdit::prepare_with_format(path, &transition.before,
             serde_json::from_slice(&transition.after).map_err(|e| e.to_string())?, correlation.to_owned(), edit.json_format)?;
         if call.arguments != edit.arguments()? || serde_json::to_value(&edit).map_err(|e| e.to_string())? != serde_json::to_value(expected).map_err(|e| e.to_string())? {
@@ -1594,7 +1592,7 @@ impl OwnerHandoff {
         source_seq: u64,
     ) -> Result<(octopus_interfaces::InterfaceArtifactManifest, Vec<u8>), String> {
         let root = ctx.interface_var_dir().join("failure-artifacts");
-        if root.canonicalize().map_err(|e| e.to_string())? != root {
+        if octopus_file_storage::canonicalize(&root).map_err(|e| e.to_string())? != root {
             return Err("prospective failure carrier changed its private root".into());
         }
         let limits = ctx.owner_io_limits()?;
@@ -1605,7 +1603,7 @@ impl OwnerHandoff {
             if !entry.file_name().to_str().is_some_and(|name| name.ends_with(&suffix)) { continue; }
             let path = entry.path();
             if !entry.file_type().map_err(|e| e.to_string())?.is_file()
-                || path.canonicalize().map_err(|e| e.to_string())? != path {
+                || octopus_file_storage::canonicalize(&path).map_err(|e| e.to_string())? != path {
                 return Err("prospective failure manifest is not a private regular file".into());
             }
             let inspected = InterfaceArtifactFile::new(&path).map_err(|e| e.to_string())?
@@ -1616,7 +1614,7 @@ impl OwnerHandoff {
                 || !manifest.payload_content_hash.as_deref().is_some_and(|hash|
                     ContentHash::from_hex(hash).is_some_and(|parsed| parsed.to_hex() == hash))
                 || manifest.payload_path.parent() != Some(root.as_path())
-                || manifest.payload_path.canonicalize().map_err(|e| e.to_string())? != manifest.payload_path {
+                || octopus_file_storage::canonicalize(&manifest.payload_path).map_err(|e| e.to_string())? != manifest.payload_path {
                 return Err("prospective failure changed its exact private carrier or immutable bytes".into());
             }
             let payload_bytes = octopus_interfaces::read_artifact_carrier_file_bounded(
@@ -1822,7 +1820,7 @@ impl OwnerHandoff {
             limits.max_payload_bytes,
         ).map_err(|e| e.to_string())?;
         if ContentHash::of_bytes(&pinned) != pin { return Err("owner failure Run snapshot integrity mismatch".into()); }
-        let path = ctx.owner_root_slot("run_records_root")?.canonicalize().map_err(|e| e.to_string())?
+        let path = octopus_file_storage::canonicalize(ctx.owner_root_slot("run_records_root")?).map_err(|e| e.to_string())?
             .join(format!("{}.json", topology.run));
         let evidence = octopus_run_authoring::CheckedRunEvidence {
             movements_path: ctx.owner_movements_path(), ledger_index_path: ctx.owner_ledger_index_path(), blobs_dir: ctx.owner_blobs_dir(),
@@ -1995,7 +1993,7 @@ impl OwnerHandoff {
             if ContentHash::of_bytes(&original).to_hex() != original_hash {
                 return Err("recorded failure source Run integrity mismatch".into());
             }
-            let path = ctx.owner_root_slot("run_records_root")?.canonicalize().map_err(|error| error.to_string())?
+            let path = octopus_file_storage::canonicalize(ctx.owner_root_slot("run_records_root")?).map_err(|error| error.to_string())?
                 .join(format!("{}.json", topology.run));
             let bytes = observation.settle(ctx, |_| octopus_run_authoring::checked_declared_run_snapshot(&evidence, &path,
                 &original, source_seq, hash, failure.seq.0, topology.coauthor.iter().cloned().collect())).await?;

@@ -276,8 +276,12 @@ impl DirectFileSystem {
     ) -> FileSystemResult<PathUri> {
         reject_sandbox_context(sandbox)?;
         let path = path.to_abs_path()?;
-        let canonicalized =
-            AbsolutePathBuf::from_absolute_path(tokio::fs::canonicalize(path.as_path()).await?)?;
+        let canonical = tokio::task::spawn_blocking(move || {
+            octopus_file_storage::canonicalize(path.as_path())
+        })
+        .await
+        .map_err(io::Error::other)??;
+        let canonicalized = AbsolutePathBuf::from_absolute_path(canonical)?;
         Ok(PathUri::from_abs_path(&canonicalized))
     }
 
@@ -623,7 +627,7 @@ fn destination_is_same_or_descendant_of_source(
     source: &Path,
     destination: &Path,
 ) -> io::Result<bool> {
-    let source = std::fs::canonicalize(source)?;
+    let source = octopus_file_storage::canonicalize(source)?;
     let destination = resolve_existing_path(destination)?;
     Ok(destination.starts_with(&source))
 }
@@ -642,7 +646,7 @@ pub fn resolve_existing_path(path: &Path) -> io::Result<PathBuf> {
         existing_path = parent;
     }
 
-    let mut resolved = std::fs::canonicalize(existing_path)?;
+    let mut resolved = octopus_file_storage::canonicalize(existing_path)?;
     for file_name in unresolved_suffix.iter().rev() {
         resolved.push(file_name);
     }

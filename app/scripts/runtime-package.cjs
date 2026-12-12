@@ -28,6 +28,9 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
   }
   const bundledAppRoot = outputRoot;
   const executable = (name) => executableName(name, platform);
+  const cargoTarget = platform === "win32" ? require("./cli-target.cjs").hostTarget(platform, "x64") : null;
+  const releaseRoot = cargoTarget ? path.join(repoRoot, "target", cargoTarget, "release") : path.join(repoRoot, "target", "release");
+  const releaseBinary = (name) => path.join(releaseRoot, executable(name));
   const generatedOutputs = readGeneratedSourcePaths(repoRoot);
   const openCodexOwnerRoot = path.join(repoRoot, "registry", "interface", "world_provider_codex", "packages", "octopus-provider-codex");
   const managedCodexRoot = path.join(openCodexOwnerRoot, "managed-cli");
@@ -144,7 +147,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
   }
 
   function materializeProviderLife(ownerRoot, binary, { destinationRoot = ownerRoot } = {}) {
-    const source = path.join(repoRoot, "target", "release", executable(binary));
+    const source = releaseBinary(binary);
     const destination = path.join(destinationRoot, "life-bin", executable(binary));
     assertDeclaredGeneratedOutput(path.join(ownerRoot, "life-bin", executable(binary)), repoRoot, generatedOutputs);
     assertDeclaredGeneratedOutput(path.join(ownerRoot, "build-receipt.json"), repoRoot, generatedOutputs);
@@ -245,7 +248,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
     fs.mkdirSync(destination, { recursive: true });
     const installed = [];
     for (const binary of binaries) {
-      const source = path.join(repoRoot, "target", "release", executable(binary));
+      const source = releaseBinary(binary);
       if (!fs.existsSync(source)) throw new Error(`built runtime binary is missing: ${source}`);
       const target = path.join(destination, executable(binary));
       copyFile(source, target);
@@ -411,7 +414,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
 
   function materializeOwnerExecutable(registry, registryKind, owner, binary, ownerExecutables) {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(owner)) throw new Error(`invalid executable owner '${registryKind}/${owner}'`);
-    const source = path.join(repoRoot, "target", "release", executable(binary));
+    const source = releaseBinary(binary);
     if (!fs.statSync(source).isFile()) throw new Error(`built owner executable is missing: ${source}`);
     const ownerRoot = path.join(registry, registryKind, owner);
     if (!fs.statSync(ownerRoot).isDirectory()) throw new Error(`executable owner folder is missing: ${ownerRoot}`);
@@ -559,6 +562,8 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
     if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed with status ${result.status}`);
   }
   return Object.freeze({
+    cargoTarget,
+    releaseBinary,
     captureProviderSigningInputs,
     sealProviderSigningInputs,
     signClientResources,

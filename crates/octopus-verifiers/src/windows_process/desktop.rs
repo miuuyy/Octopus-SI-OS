@@ -10,7 +10,7 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{PSID, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::System::StationsAndDesktops::*;
-use windows_sys::Win32::UI::WindowsAndMessaging::{WINSTA_ALL_ACCESS, WSF_VISIBLE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{CWF_CREATE_ONLY, WINSTA_ALL_ACCESS, WSF_VISIBLE};
 
 struct Security(SECURITY_ATTRIBUTES);
 
@@ -89,7 +89,7 @@ impl PrivateDesktop {
         let station = unsafe {
             CreateWindowStationW(
                 station_name.as_ptr(),
-                0,
+                CWF_CREATE_ONLY,
                 WINSTA_ALL_ACCESS as u32,
                 &station_security.0,
             )

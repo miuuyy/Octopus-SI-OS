@@ -85,7 +85,7 @@ fn collect_existing_glob_matches(
         return Ok(());
     }
 
-    let scan_key = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let scan_key = octopus_util_abspath::canonicalize_path(path).unwrap_or_else(|_| path.to_path_buf());
     if !seen_scan_dirs.insert(scan_key) {
         return Ok(());
     }

@@ -428,7 +428,7 @@ fn existing_private_dir(root: &Path, parts: &[&str]) -> Result<PathBuf, String> 
         path.push(part);
     }
     let before = storage::open_directory(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+    let canonical = octopus_file_storage::canonicalize(&path).map_err(|e| e.to_string())?;
     let after = storage::open_directory(&canonical).map_err(|e| e.to_string())?;
     if storage::normalize(&path).map_err(|e| e.to_string())?
         != storage::normalize(&canonical).map_err(|e| e.to_string())?

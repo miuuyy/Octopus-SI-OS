@@ -257,6 +257,9 @@ fn opencodex_account_roots_stay_in_the_selected_home() {
         .join(&config.credential_owner_interface);
     let directory = owner.join("opencodex-account");
     std::fs::create_dir_all(&directory).unwrap();
+    let expected = directory.canonicalize().unwrap();
+    #[cfg(windows)]
+    let expected = octopus_file_storage::windows::normalize(&expected).unwrap();
     let (arrivals, _) = tokio::sync::mpsc::channel(1);
     let mut ctx = InterfaceLiftContext::unprivileged(
         descriptor.id.clone(),
@@ -275,7 +278,7 @@ fn opencodex_account_roots_stay_in_the_selected_home() {
             .unwrap()
             .unwrap()
             .directory,
-        directory.canonicalize().unwrap()
+        expected
     );
     descriptor.id = octopus_descriptors::InterfaceId::new("account_task");
     ctx.interface = descriptor.id.clone();
@@ -294,7 +297,7 @@ fn opencodex_account_roots_stay_in_the_selected_home() {
             .unwrap()
             .unwrap()
             .directory,
-        directory.canonicalize().unwrap()
+        expected
     );
     let other = root
         .path()

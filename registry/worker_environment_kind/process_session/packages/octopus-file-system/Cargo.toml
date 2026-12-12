@@ -10,6 +10,7 @@ test = false
 doctest = false
 
 [dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 bytes = "1.10.1"
 futures = { version = "0.3", default-features = false }
 octopus-substrate-contract = { path = "../octopus-substrate-contract" }

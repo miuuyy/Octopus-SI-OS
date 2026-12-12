@@ -211,7 +211,7 @@ fn receipt_paths(var: &Path) -> Result<Vec<PathBuf>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.to_string()),
     };
-    if root.canonicalize().map_err(|e| e.to_string())? != root {
+    if octopus_file_storage::canonicalize(&root).map_err(|e| e.to_string())? != root {
         return Err("completed-output receipt directory is aliased".into());
     }
     let mut paths = Vec::new();
@@ -778,7 +778,7 @@ pub fn prepare_tool_output_recovery(
     let generation_name = tool_process_generation_name(generation)?;
     let expected = ctx.interface_var_dir().join(".tool-process-host-state/generations").join(generation_name)
         .join("state/invocations").join(request.to_string()).join("artifact");
-    if artifact_dir != expected || artifact_dir.canonicalize().map_err(|e| e.to_string())? != expected
+    if artifact_dir != expected || octopus_file_storage::canonicalize(&artifact_dir).map_err(|e| e.to_string())? != expected
         || result_manifest.parent() != Some(expected.join("emitted").as_path())
     {
         return Err("selected result left the exact owner process invocation".into());

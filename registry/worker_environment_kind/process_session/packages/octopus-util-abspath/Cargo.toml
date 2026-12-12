@@ -9,6 +9,7 @@ rust-version.workspace = true
 doctest = false
 
 [dependencies]
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 serde = { workspace = true, features = ["derive"] }
 dirs = "7"
 dunce = "1.0.4"

@@ -42,6 +42,7 @@ octopus-tool-registry = { path = "../../../../../crates/octopus-tool-registry" }
 octopus-worker-env = { path = "../../../../../crates/octopus-worker-env" }
 
 [target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
 octopus-file-write-contract = { path = "../../../system_room/packages/octopus-file-write-contract" }
 octopus-git-worktree-roots = { path = "../../../git_worktree/packages/octopus-git-worktree-roots" }
 

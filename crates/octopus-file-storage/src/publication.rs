@@ -308,6 +308,9 @@ impl Target {
             return Err(invalid("publication predecessor has foreign retained identity"));
         }
         if sync {
+            #[cfg(windows)]
+            crate::windows::sync_at(&path, file).map_err(|e|crate::windows::operation(&path,"flush retained predecessor",e))?;
+            #[cfg(unix)]
             crate::sync_ordered(file)?;
             sync_directory(&self.root)?;
         }
@@ -415,8 +418,12 @@ impl Target {
         if applied {
             #[cfg(windows)]
             if !removing {
-                crate::windows::install_publication_access(&self.path, current.as_ref().unwrap(), predecessor.as_ref())?;
+                crate::windows::install_publication_access(&self.path, current.as_ref().unwrap(), predecessor.as_ref())
+                    .map_err(|e|crate::windows::operation(&self.path,"restore publication access", e))?;
             }
+            #[cfg(windows)]
+            crate::windows::sync_at(&stage, staged.as_ref().unwrap()).map_err(|e|crate::windows::operation(&stage,"flush installed bytes",e))?;
+            #[cfg(unix)]
             crate::sync_ordered(staged.as_ref().unwrap())?;
             sync_directory(&self.root)?;
             sync_directory(self.path.parent().unwrap())?;
@@ -709,6 +716,7 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
                 file
             } else {
                 let file = write_new_regular(&stage_path, req.bytes)?;
+                #[cfg(unix)]
                 if let Some(current) = &current {
                     file.set_permissions(current.metadata()?.permissions())?;
                 }
@@ -764,13 +772,17 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
 
     // Phase 1b: stage pending records and replacement install links, sync staged bytes, then commit pending records.
     let mut staged_pendings: Vec<StagedRecord> = Vec::new();
+    #[cfg(unix)]
     let mut has_replacements = false;
+    #[cfg(windows)]
+    let has_replacements = false;
     for item in &active {
         if item.needs_pending_commit {
             if let Some(staged) = stage_record_once_bounded(&item.target.pending(), &item.pending, RECORD_LIMIT)? {
                 staged_pendings.push(staged);
             }
         }
+        #[cfg(unix)]
         if item.req.expected_before.is_some() {
             has_replacements = true;
             let link = item.target.install();
@@ -834,7 +846,16 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
         if item.req.expected_before.is_none() {
             hard_link(&item.stage_path, &item.target.path)?;
         } else {
+            #[cfg(unix)]
             replace(item.target.install(), &item.target.path)?;
+            #[cfg(windows)]
+            {
+                let prior = item.held_current.as_ref().ok_or_else(|| invalid("batch publication lost its predecessor"))?;
+                if Some(digest_file(&prior.file, item.req.algorithm)?.as_str()) != item.req.expected_before {
+                    return Err(invalid("batch predecessor changed during installation"));
+                }
+                crate::windows::publish_link(&item.prepared, &item.target.path)?;
+            }
         }
     }
     {
@@ -1297,6 +1318,7 @@ impl WriteGuard {
             file
         } else {
             let file = write_new_regular(&stage, bytes)?;
+            #[cfg(unix)]
             if let Some(current) = &current {
                 file.set_permissions(current.metadata()?.permissions())?;
             }
@@ -1335,22 +1357,28 @@ impl WriteGuard {
     if expected_before.is_none() {
         hard_link(&stage, &target.path)?;
     } else {
-        let link = target.install();
-        match hard_link(&stage, &link) {
-            Ok(()) => (),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                if FileIdentity::from_file(&open_regular(&link)?)? != FileIdentity::from_file(&prepared)? {
-                    return Err(invalid("publication install link has foreign file identity"));
+        #[cfg(unix)]
+        {
+            let link = target.install();
+            match hard_link(&stage, &link) {
+                Ok(()) => (),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    if FileIdentity::from_file(&open_regular(&link)?)? != FileIdentity::from_file(&prepared)? {
+                        return Err(invalid("publication install link has foreign file identity"));
+                    }
                 }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
+            sync_directory(&target.root)?;
+            #[cfg(test)]
+            interrupt_at(Interruption::Linked);
+            replace(&link, &target.path)?;
         }
-        sync_directory(&target.root)?;
-        #[cfg(test)]
-        interrupt_at(Interruption::Linked);
         #[cfg(windows)]
-        self.verify_before_install(expected_before.unwrap(), algorithm)?;
-        replace(&link, &target.path)?;
+        {
+            self.verify_before_install(expected_before.unwrap(), algorithm)?;
+            crate::windows::publish_link(&prepared, &target.path)?;
+        }
     }
     crate::sync_ordered(&prepared)?;
     sync_directory(target.path.parent().unwrap())?;
@@ -1486,6 +1514,11 @@ fn coordination_root(parent: &Path) -> io::Result<PathBuf> {
 
 fn coordination_root_with_sync(parent: &Path, sync_dir: bool) -> io::Result<PathBuf> {
     let root = parent.join(COORDINATION_DIRECTORY);
+    #[cfg(windows)]
+    if root.try_exists()? {
+        validate_coordination_root(&root)?;
+        return Ok(root);
+    }
     match private_directory(&root) {
         Ok(()) => {
             if sync_dir {
@@ -1713,7 +1746,7 @@ fn ensure_same_request(left: &PublicationReceipt, right: &PublicationReceipt) ->
 
 #[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Interruption { Prepared, Linked, Installed, DirectoryPrepared(usize), DirectoryInstalled(usize), Reclaim(usize) }
+enum Interruption { Prepared, #[cfg(unix)] Linked, Installed, DirectoryPrepared(usize), DirectoryInstalled(usize), Reclaim(usize) }
 #[cfg(test)]
 thread_local! { static INTERRUPTION: std::cell::Cell<Option<Interruption>> = const { std::cell::Cell::new(None) }; }
 #[cfg(test)]

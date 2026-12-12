@@ -43,14 +43,18 @@ pub(super) fn entry_metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
 
 pub(super) fn hard_link(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> io::Result<()> {
     windows::hard_link(source.as_ref(), destination.as_ref())
+        .map_err(|error| windows::operation(destination.as_ref(), "retain hard link", error))
 }
 
 pub(super) fn replace(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> io::Result<()> {
-    windows::rename(source.as_ref(), destination.as_ref(), true)
+    windows::rename(source.as_ref(), destination.as_ref(), true).map_err(|error| {
+        windows::operation(destination.as_ref(), "rename publication entry", error)
+    })
 }
 
 pub(super) fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
     windows::remove_file(path.as_ref())
+        .map_err(|error| windows::operation(path.as_ref(), "remove publication entry", error))
 }
 
 pub(super) fn lock(file: &File, exclusive: bool, wait: bool) -> io::Result<ObjectLock> {
@@ -136,6 +140,17 @@ fn windows_publication_retains_evidence_through_reclamation() {
     let temp = tempfile::tempdir().unwrap();
     let root = windows::normalize(temp.path()).unwrap();
     windows::prepare_publication_lock(&root).unwrap();
+    let existing = root.join("existing.json");
+    assert_eq!(
+        windows::open_regular_rw(&existing).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+    std::fs::write(&existing, b"old").unwrap();
+    let mut output = windows::open_regular_rw(&existing).unwrap();
+    output.write_all(b"new").unwrap();
+    crate::sync_ordered(&output).unwrap();
+    drop(output);
+    assert_eq!(std::fs::read(&existing).unwrap(), b"new");
     let source = root.join("пакет");
     let record = source.join("data").join("record.json");
     let first = publish(&record, "first", None, b"first").unwrap();

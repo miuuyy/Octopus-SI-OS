@@ -122,8 +122,7 @@ fn admitted_path(path: &Path, roots: &BTreeMap<String, PathBuf>) -> Result<PathB
     let declared = octopus_worker_env::AbsPath::new(path).map_err(|error| error.to_string())?;
     #[cfg(windows)]
     let path = declared.as_path();
-    let canonical = path
-        .canonicalize()
+    let canonical = octopus_file_storage::canonicalize(path)
         .map_err(|error| format!("cannot resolve '{}': {error}", path.display()))?;
     #[cfg(windows)]
     let canonical = octopus_worker_env::AbsPath::new(&canonical)
@@ -137,7 +136,7 @@ fn admitted_path(path: &Path, roots: &BTreeMap<String, PathBuf>) -> Result<PathB
         if root.as_os_str() == "/" {
             return Ok(canonical);
         }
-        match root.canonicalize() {
+        match octopus_file_storage::canonicalize(root) {
             Ok(resolved) if {
                 #[cfg(windows)]
                 let resolved = octopus_worker_env::AbsPath::new(&resolved)

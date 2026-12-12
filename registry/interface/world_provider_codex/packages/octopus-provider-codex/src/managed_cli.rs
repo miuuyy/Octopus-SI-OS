@@ -298,10 +298,10 @@ impl ManagedCliImport {
 
     pub(crate) fn resolve_in(&self, root: &Path) -> Result<PathBuf, String> {
         let relative = self.relative_path()?;
-        let canonical_root = std::fs::canonicalize(root)
+        let canonical_root = octopus_file_storage::canonicalize(root)
             .map_err(|error| format!("managed Codex registry root is unavailable: {error}"))?;
         let binary = root.join(relative);
-        let canonical_binary = std::fs::canonicalize(&binary)
+        let canonical_binary = octopus_file_storage::canonicalize(&binary)
             .map_err(|error| format!("managed Codex import is unavailable: {error}"))?;
         if !canonical_binary.starts_with(canonical_root) {
             return Err(

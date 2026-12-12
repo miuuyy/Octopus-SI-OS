@@ -26,6 +26,7 @@ pub use publication::{
 };
 mod security;
 pub(crate) use security::install_publication_access;
+pub(crate) use security::restricted;
 pub use security::{
     PrivateSecurity, lock_acl_changes, register_private_acl_peer_check, verify_private_directory,
     verify_private_directory_handle, verify_private_file,
@@ -42,6 +43,13 @@ const QUERY: u32 = FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+pub(crate) fn operation(path: &Path, action: &str, error: io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        format!("{action} '{}': {error}", path.display()),
+    )
 }
 
 fn checked(status: i32) -> io::Result<()> {
@@ -68,6 +76,52 @@ pub fn identity(file: &File) -> io::Result<(u64, u64)> {
         return Err(invalid("filesystem returned no file index"));
     }
     Ok((value.dwVolumeSerialNumber.into(), index))
+}
+
+pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+    let absolute = if path.is_absolute() {
+        normalize(path)?
+    } else {
+        normalize(&std::env::current_dir()?.join(path))?
+    };
+    let file = open_path(&absolute, 0, None)?;
+    let mut data = vec![0u32; 16385];
+    let mut status = IO_STATUS_BLOCK::default();
+    checked(unsafe {
+        nt::NtQueryInformationFile(
+            file.as_raw_handle(),
+            &mut status,
+            data.as_mut_ptr().cast(),
+            size_of_val(data.as_slice()) as u32,
+            nt::FileNameInformation,
+        )
+    })
+    .map_err(|e| operation(path, "query volume-relative name", e))?;
+    let size = data[0] as usize;
+    if size < 2
+        || size % 2 != 0
+        || size + size_of::<u32>() > status.Information
+        || size > size_of_val(&data[1..])
+    {
+        return Err(invalid("invalid native filename length"));
+    }
+    let relative = OsString::from_wide(unsafe {
+        std::slice::from_raw_parts(data[1..].as_ptr().cast::<u16>(), size / 2)
+    });
+    let relative = relative
+        .to_str()
+        .ok_or_else(|| invalid("native filename is not Unicode"))?;
+    if !relative.starts_with('\\') || relative.starts_with(r"\\") {
+        return Err(invalid("native name is not volume relative"));
+    }
+    let letter = absolute.as_os_str().encode_wide().next().unwrap() as u8 as char;
+    let result = PathBuf::from(format!(r"\\?\{letter}:{relative}"));
+    if identity(&open_path(&result, 0, None)?)? != identity(&file)? {
+        return Err(invalid(
+            "canonical name no longer matches the opened object",
+        ));
+    }
+    Ok(result)
 }
 
 pub fn final_path(file: &File) -> io::Result<PathBuf> {
@@ -238,6 +292,10 @@ fn open_native(
             null(),
             0,
         )
+    }).map_err(|error| {
+        if error.kind()!=io::ErrorKind::PermissionDenied { return error; }
+        let name=String::from_utf16_lossy(wide);
+        io::Error::new(error.kind(),format!("NtCreateFile denied '{name}' (access {:#x}, disposition {disposition:#x}, options {options:#x}): {error}",access|QUERY))
     })?;
     Ok(unsafe { File::from_raw_handle(result) })
 }
@@ -335,6 +393,11 @@ fn open_path(path: &Path, access: u32, directory: Option<bool>) -> io::Result<Fi
         nt::FILE_NON_DIRECTORY_FILE
     } else {
         0
+    };
+    let options = if access & FILE_WRITE_DATA != 0 {
+        options | nt::FILE_WRITE_THROUGH
+    } else {
+        options
     };
     validate(
         open_native(None, &mut native, access, nt::FILE_OPEN, options, None)?,
@@ -464,13 +527,7 @@ pub fn create_new(path: &Path) -> io::Result<File> {
 }
 
 pub fn open_regular_rw(path: &Path) -> io::Result<File> {
-    create(
-        path,
-        nt::FILE_OPEN,
-        FILE_GENERIC_READ | FILE_GENERIC_WRITE,
-        false,
-        None,
-    )
+    open_path(path, FILE_GENERIC_READ | FILE_GENERIC_WRITE, Some(false))
 }
 
 pub fn open_child_for_removal(parent: &File, name: &OsStr) -> io::Result<File> {
@@ -698,6 +755,27 @@ pub fn rename(source: &Path, destination: &Path, replace: bool) -> io::Result<()
     )?;
     let (dst_parent, dst_name) = parent(destination)?;
     rename_at(&src, &dst_parent, dst_name, replace)
+}
+
+pub(crate) fn publish_link(prepared: &File, destination: &Path) -> io::Result<()> {
+    let name = destination
+        .file_name()
+        .ok_or_else(|| invalid("file publication requires a name"))?;
+    let directory = walk(destination.parent().unwrap(), FILE_TRAVERSE)?;
+    set_name(
+        prepared,
+        &directory,
+        name,
+        nt::FileLinkInformationEx,
+        nt::FILE_LINK_REPLACE_IF_EXISTS | nt::FILE_LINK_POSIX_SEMANTICS,
+    )
+    .map_err(|e| {
+        operation(
+            destination,
+            "FileLinkInformationEx replacing publication target",
+            e,
+        )
+    })
 }
 
 pub fn hard_link(source: &Path, destination: &Path) -> io::Result<()> {

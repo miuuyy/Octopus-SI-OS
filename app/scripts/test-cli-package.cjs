@@ -6,6 +6,17 @@ const { test } = require("node:test");
 const { createRuntimePackager, stripArgsForPlatform, isOpenCodexBridgeCurrent, isPackagedExecutable } = require("./runtime-package.cjs");
 const { createPublicStageDir } = require("./package-cli.cjs");
 
+test("Windows packaging refuses direct MSVC redistributable imports and unreadable dependency reports", () => {
+  const { validateRuntimeImports } = require("./package-windows.cjs");
+  const system = "Dump of file octopus.exe\r\n    KERNEL32.dll\r\n    ucrtbase.dll\r\n    api-ms-win-crt-string-l1-1-0.dll\r\n";
+  validateRuntimeImports("octopus.exe", system);
+  assert.throws(() => validateRuntimeImports("octopus.exe", ""), /no DLL imports/);
+  for (const name of ["VCRUNTIME140.dll", "vcruntime140_1.dll", "MSVCP140_ATOMIC_WAIT.dll", "concrt140.dll", "vcomp140.dll"]) {
+    assert.throws(() => validateRuntimeImports("octopus.exe", system + "    " + name + "\r\n"),
+      error => error.message.includes("octopus.exe") && error.message.includes(name));
+  }
+});
+
 test("packaging creates an accessible staging directory", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "octopus-cli-stage-mode-"));
   try {
@@ -47,9 +58,10 @@ for (const platform of new Set([process.platform, "win32"])) test(`CLI and deskt
     if (windows) {
       const pe = path.join(__dirname, "../node_modules/node-pty/prebuilds/win32-x64");
       assert.ok(!isPackagedExecutable(path.join(pe, "winpty.dll"), platform));
-      fs.mkdirSync(path.join(root, "target/release"), { recursive: true });
+      const release = path.join(root, "target/x86_64-pc-windows-msvc/release");
+      fs.mkdirSync(release, { recursive: true });
       for (const name of ["test-tool", "test-life", "test-planner"]) {
-        fs.copyFileSync(path.join(pe, "winpty-agent.exe"), path.join(root, "target/release", name + suffix));
+        fs.copyFileSync(path.join(pe, "winpty-agent.exe"), path.join(release, name + suffix));
       }
     } else {
       put(path.join(root, "target/release/test-tool"), "tool executable");
@@ -60,6 +72,9 @@ for (const platform of new Set([process.platform, "win32"])) test(`CLI and deskt
     const builder = createRuntimePackager({ repoRoot: root, appRoot, outputRoot, platform });
     for (const platform of ["linux", "darwin", "win32"]) {
       const target = createRuntimePackager({ repoRoot: root, appRoot, outputRoot, platform });
+      assert.equal(target.cargoTarget, platform === "win32" ? "x86_64-pc-windows-msvc" : null);
+      assert.equal(target.releaseBinary("octopus"), path.join(root,
+        platform === "win32" ? "target/x86_64-pc-windows-msvc/release/octopus.exe" : "target/release/octopus"));
       const service = "octopus-linux-process-authority";
       assert.equal(target.collectBundledBinaries(source).includes("octopus-windows-process-authority"), platform === "win32");
       assert.equal(target.collectBundledBinaries(source).includes(service), platform === "linux");

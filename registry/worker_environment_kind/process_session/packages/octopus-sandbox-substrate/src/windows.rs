@@ -235,7 +235,7 @@ pub fn resolve_windows_elevated_filesystem_overrides(
 
     let needs_direct_runtime_enforcement = file_system_sandbox_policy
         .needs_direct_runtime_enforcement(network_sandbox_policy, sandbox_policy_cwd);
-    let normalize_path = |path: PathBuf| dunce::canonicalize(&path).unwrap_or(path);
+    let normalize_path = |path: PathBuf| octopus_util_abspath::canonicalize_path(&path).unwrap_or(path);
     let legacy_projection = compatibility_sandbox_policy_for_permission_profile(
         permission_profile,
         sandbox_policy_cwd.as_path(),

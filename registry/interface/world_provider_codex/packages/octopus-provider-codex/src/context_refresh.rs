@@ -1558,9 +1558,7 @@ impl TurnSink<'_> {
         else {
             return Ok(None);
         };
-        let root = self
-            .output_root
-            .canonicalize()
+        let root = octopus_file_storage::canonicalize(&self.output_root)
             .map_err(|error| InterfaceDriverError::FailedClosed(error.to_string()))?;
         let slug = INTERFACE_CONTEXT_UPDATED_LABEL.replace('.', "_");
         let manifest = InterfaceArtifactManifest {

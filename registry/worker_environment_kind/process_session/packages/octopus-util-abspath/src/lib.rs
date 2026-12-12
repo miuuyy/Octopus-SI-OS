@@ -90,7 +90,7 @@ impl AbsolutePathBuf {
     }
 
     pub fn canonicalize(&self) -> std::io::Result<Self> {
-        dunce::canonicalize(&self.0).map(Self)
+        canonicalize_path(&self.0).map(Self)
     }
 
     pub fn parent(&self) -> Option<Self> {
@@ -174,10 +174,15 @@ fn is_windows_drive_absolute_path(path: &str) -> bool {
         && matches!(bytes[2], b'\\' | b'/')
 }
 
+pub fn canonicalize_path(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let canonical = octopus_file_storage::canonicalize(path)?;
+    Ok(dunce::simplified(&canonical).to_owned())
+}
+
 pub fn canonicalize_preserving_symlinks(path: &Path) -> std::io::Result<PathBuf> {
     let logical = AbsolutePathBuf::from_absolute_path(path)?.into_path_buf();
     let preserve_logical_path = should_preserve_logical_path(&logical);
-    match dunce::canonicalize(path) {
+    match canonicalize_path(path) {
         Ok(canonical) if preserve_logical_path && canonical != logical => Ok(logical),
         Ok(canonical) => Ok(canonical),
         Err(_) => Ok(logical),
@@ -186,7 +191,7 @@ pub fn canonicalize_preserving_symlinks(path: &Path) -> std::io::Result<PathBuf>
 
 pub fn canonicalize_existing_preserving_symlinks(path: &Path) -> std::io::Result<PathBuf> {
     let logical = AbsolutePathBuf::from_absolute_path(path)?.into_path_buf();
-    let canonical = dunce::canonicalize(path)?;
+    let canonical = canonicalize_path(path)?;
     if should_preserve_logical_path(&logical) && canonical != logical {
         Ok(logical)
     } else {

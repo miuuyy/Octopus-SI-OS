@@ -36,9 +36,9 @@ pub(super) fn kind_owner_root_from_interface(
         .parent()
         .and_then(Path::parent)
         .ok_or("tool door has no registry root")?;
-    let kinds = std::fs::canonicalize(registry.join("worker_environment_kind"))
+    let kinds = octopus_file_storage::canonicalize(registry.join("worker_environment_kind"))
         .map_err(|error| format!("worker-environment registry is unavailable: {error}"))?;
-    let owner = std::fs::canonicalize(kinds.join(kind.worker_environment_kind_id.as_str()))
+    let owner = octopus_file_storage::canonicalize(kinds.join(kind.worker_environment_kind_id.as_str()))
         .map_err(|error| format!("tool executable owner is unavailable: {error}"))?;
     if owner != kinds.join(kind.worker_environment_kind_id.as_str()) {
         return Err("tool executable owner escapes its exact registry folder".into());
@@ -73,7 +73,7 @@ pub(super) fn owner_file(declared: &str, owner: &Path) -> Result<PathBuf, String
             candidate.display()
         ));
     }
-    let resolved = std::fs::canonicalize(&candidate).map_err(|error| error.to_string())?;
+    let resolved = octopus_file_storage::canonicalize(&candidate).map_err(|error| error.to_string())?;
     if !resolved.starts_with(owner) || resolved != candidate {
         return Err(format!(
             "owner package file '{}' escapes its exact owner",
