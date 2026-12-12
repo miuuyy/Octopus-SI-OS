@@ -11,6 +11,7 @@ import type { RuntimeHostView } from "../../runtimeHost";
 import { AccountRailButton } from "./AccountRailButton";
 import { GestureRailIndicator } from "../gestures/GestureRailIndicator";
 import { ShellTooltip } from "./ShellTooltip";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function TopSystemTray({
   accessProfile,
@@ -43,11 +44,12 @@ export function TopSystemTray({
   onSwitchProfile?: (request: OctopusClientProfileSwitchRequest) => void;
   onToggleInbox?: () => void;
 }) {
-  const shortcuts = useKeyboardShortcuts(accessProfile);
+
+  const t = useTranslate();  const shortcuts = useKeyboardShortcuts(accessProfile);
   const settingsShortcut = formatKeyboardShortcuts(shortcuts.open_settings ?? []);
-  const settingsLabel = settingsOpen ? "Close Settings" : "Settings";
-  const inboxLabel = unreadCount > 0 ? `Inbox, ${unreadCount} unread` : "Inbox";
-  const inboxActionLabel = inboxOpen ? "Close Inbox" : inboxLabel;
+  const settingsLabel = settingsOpen ? t("shell.rail.closeSettings") : t("shell.rail.settings");
+  const inboxLabel = unreadCount > 0 ? t("shell.rail.inboxUnread", { count: unreadCount }) : t("shell.rail.inbox");
+  const inboxActionLabel = inboxOpen ? t("shell.rail.closeInbox") : inboxLabel;
 
   return (
     <div className="top-system-tray no-drag">

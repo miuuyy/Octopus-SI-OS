@@ -322,10 +322,10 @@ function RoomTable({ onOpenRun, onSelect, rows, surfaces }: {
   return (
     <div aria-label={t("workerEnv.view.title")} aria-rowcount={rows.length} className="@container/rooms flex min-h-0 flex-1 flex-col" role="grid">
       <div className="flex h-11 shrink-0 items-center gap-4 border-b border-token-border px-3 text-sm leading-5 text-token-text-secondary" role="row">
-        <span className="min-w-0 flex-1 ps-11" role="columnheader">{t("workerEnv.view.columnRoom")}</span>
-        <span className="hidden w-56 shrink-0 @2xl/rooms:block" role="columnheader">{t("workerEnv.view.columnUsedBy")}</span>
-        <span className="hidden w-36 shrink-0 @lg/rooms:block" role="columnheader">{t("workerEnv.view.columnState")}</span>
-        <span className="hidden w-32 shrink-0 @xl/rooms:block" role="columnheader">{t("workerEnv.view.columnLastActivity")}</span>
+        <span className="min-w-[9rem] flex-1 ps-11" role="columnheader">{t("workerEnv.view.columnRoom")}</span>
+        <span className="hidden w-48 shrink-0 @2xl/rooms:block" role="columnheader">{t("workerEnv.view.columnUsedBy")}</span>
+        <span className="hidden w-24 shrink-0 @lg/rooms:block" role="columnheader">{t("workerEnv.view.columnState")}</span>
+        <span className="hidden w-24 shrink-0 @xl/rooms:block" role="columnheader">{t("workerEnv.view.columnLastActivity")}</span>
         <span aria-hidden="true" className="w-16 shrink-0" />
       </div>
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]" onScroll={virtualRows.onScroll} ref={virtualRows.setScrollRef}>
@@ -399,11 +399,11 @@ function RoomTableRow({ index, onFocus, onKeyDown, onOpenRun, onSelect, row, sur
           tabIndex={tabIndex}
           type="button"
         >
-          <span className="min-w-0 truncate text-base text-token-foreground">{row.title}</span>
+          <span className="min-w-[9rem] max-w-full truncate text-base text-token-foreground">{row.title}</span>
           {row.detail ? <span className="min-w-0 truncate text-sm leading-5 text-token-text-secondary">{row.detail}</span> : null}
         </button>
       </span>
-      <span className="hidden w-56 shrink-0 items-center text-sm leading-5 text-token-text-secondary @2xl/rooms:flex" role="gridcell">
+      <span className="hidden w-48 shrink-0 items-center text-sm leading-5 text-token-text-secondary @2xl/rooms:flex" role="gridcell">
         {openRun ? (
           <button
             className="relative z-10 min-w-0 cursor-interaction truncate text-left hover:text-token-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -416,10 +416,10 @@ function RoomTableRow({ index, onFocus, onKeyDown, onOpenRun, onSelect, row, sur
           <span className="min-w-0 truncate" title={row.usedBy}>{row.usedBy}</span>
         )}
       </span>
-      <span className="hidden w-36 shrink-0 items-center @lg/rooms:flex" role="gridcell">
+      <span className="hidden w-24 shrink-0 items-center @lg/rooms:flex" role="gridcell">
         <OcStatus className="relative z-10" detail={row.state.detail} label={row.state.label} tone={row.state.tone} />
       </span>
-      <span className="hidden w-32 shrink-0 truncate text-sm leading-5 text-token-text-secondary @xl/rooms:block" role="gridcell" title={row.room.lastActivityAtMs ? formatEvidenceTime(row.room.lastActivityAtMs) : undefined}>
+      <span className="hidden w-24 shrink-0 truncate text-sm leading-5 text-token-text-secondary @xl/rooms:block" role="gridcell" title={row.room.lastActivityAtMs ? formatEvidenceTime(row.room.lastActivityAtMs) : undefined}>
         {lastActivity || "—"}
       </span>
       <span className="relative z-10 flex w-16 shrink-0 items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100" role="gridcell">

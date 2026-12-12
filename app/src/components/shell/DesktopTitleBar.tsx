@@ -12,6 +12,7 @@ import {
   TITLEBAR_TRAY_RIGHT_OFFSET_PX,
 } from "../../shell/shellMetrics";
 import { ShellTooltip } from "./ShellTooltip";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 type Props = {
   accessProfile: OctopusClientAccessProfile;
@@ -95,7 +96,8 @@ export function DesktopTitleBar({
   onToggleSecondaryPane,
   onSlotWidthsChange,
 }: Props) {
-  const shortcuts = useKeyboardShortcuts(accessProfile);
+
+  const t = useTranslate();  const shortcuts = useKeyboardShortcuts(accessProfile);
   const reduceMotion = useShouldReduceMotion();
   const isElectron = Boolean(window.octopusTransport);
   const windows = window.octopusTransport?.platform === "win32";
@@ -337,7 +339,7 @@ export function DesktopTitleBar({
         {!systemOverlayOpen ? (
           <TitlebarButton
             glyph="splitPane"
-            label={secondaryPaneOpen ? "Close secondary pane" : "Open secondary pane"}
+            label={secondaryPaneOpen ? t("shell.pane.closeSecondary") : t("shell.pane.openSecondary")}
             onClick={onToggleSecondaryPane}
             open={secondaryPaneOpen}
             shortcut={formatKeyboardShortcuts(shortcuts.toggle_split ?? [])}

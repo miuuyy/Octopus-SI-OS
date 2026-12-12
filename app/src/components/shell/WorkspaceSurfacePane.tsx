@@ -15,6 +15,7 @@ import { secondaryPaneUsesTabStrip } from "./paneChromeOwnership";
 import { useWindowPaneControlsHost } from "./WindowPaneControls";
 import { useWorkspacePanePresentation } from "./WorkspacePaneManager";
 import { WorkspacePaneActionMenu, WorkspacePaneLauncher, type WorkspacePaneAddAction, type WorkspacePaneLauncherAddress } from "./WorkspacePaneLauncher";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export type WorkspacePaneTab = PaneTabPresentation & {
   launcher?: boolean;
@@ -74,7 +75,8 @@ export function WorkspaceSurfacePane({
   onTabSelect,
   children,
 }: Props) {
-  const windowControlsHost = useWindowPaneControlsHost();
+
+  const t = useTranslate();  const windowControlsHost = useWindowPaneControlsHost();
   const { compactOverlay, managerId } = useWorkspacePanePresentation();
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
@@ -132,7 +134,7 @@ export function WorkspaceSurfacePane({
     <div className="workspace-pane-tab-add no-drag">
       <PaneHeaderButton
         glyph="plus"
-        label="New tab"
+        label={t("shell.pane.newTab")}
         shortcut={newTabShortcut}
         buttonRef={addButtonRef}
         onClick={onNewTab}
@@ -145,13 +147,13 @@ export function WorkspaceSurfacePane({
       {!compactOverlay ? <PaneHeaderButton
         className="workspace-surface-focus"
         glyph={focused ? "restore" : "expand"}
-        label={focused ? "Restore split workspace" : "Focus this workspace"}
+        label={focused ? t("shell.pane.restoreSplit") : t("shell.pane.focusWorkspace")}
         onClick={() => onFocusedChange(!focused)}
       /> : null}
       <PaneHeaderButton
         className="workspace-surface-close"
         glyph={controlsInWindowHeader ? "splitPane" : "close"}
-        label="Close secondary pane"
+        label={t("shell.pane.closeSecondary")}
         selected={controlsInWindowHeader}
         onClick={onClose}
       />

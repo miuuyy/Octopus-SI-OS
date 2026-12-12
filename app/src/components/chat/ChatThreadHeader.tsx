@@ -56,7 +56,7 @@ export function ChatThreadHeader({
     () => false,
   );
   const resolvedSecondaryPaneOpen = secondaryPaneOpen ?? shellSecondaryPaneOpen;
-  const splitLabel = resolvedSecondaryPaneOpen ? "Close secondary pane" : "Open secondary pane";
+  const splitLabel = resolvedSecondaryPaneOpen ? t("shell.pane.closeSecondary") : t("shell.pane.openSecondary");
   const activeTitle = activeRun ? clientTaskTitle(activeRun.runId, activeRun.title, taskOrganization) : "";
   return (
     <header

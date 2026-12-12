@@ -100,7 +100,7 @@ export function AccountRailButton({
         <button
           aria-expanded={open}
           aria-haspopup="menu"
-          aria-label={`Account: ${name}`}
+          aria-label={t("shell.account.accountNamed", { name })}
           className="oc-octopus-icon-control top-dock-account-btn no-drag"
           data-appearance="rail"
           data-state={open ? "open" : "closed"}
@@ -141,12 +141,12 @@ export function AccountRailButton({
         {canSwitchProfiles ? (
           <>
             <div className="account-menu-separator" role="separator" />
-            <OcMenuSectionLabel>Profiles</OcMenuSectionLabel>
-            {watchProfilesError ? <OcMenuItem disabled label="Watcher profiles unavailable" description={watchProfilesError} role="menuitem" /> : null}
+            <OcMenuSectionLabel>{t("shell.account.profiles")}</OcMenuSectionLabel>
+            {watchProfilesError ? <OcMenuItem disabled label={t("shell.account.watcherUnavailable")} description={watchProfilesError} role="menuitem" /> : null}
             {accessProfile !== "live" ? (
               <OcMenuItem
-                description="Unlock with password"
-                label="Administrator"
+                description={t("shell.account.unlockWithPassword")}
+                label={t("shell.account.administrator")}
                 leadingIcon="user"
                 onClick={() => { setOpen(false); onLogOut(); }}
                 role="menuitem"
@@ -155,8 +155,8 @@ export function AccountRailButton({
             {onSwitchProfile ? (
               <OcMenuItem
                 aria-checked={accessProfile === "lab"}
-                description="Isolated test lab"
-                label="Test"
+                description={t("shell.account.isolatedTestLab")}
+                label={t("shell.account.test")}
                 leadingIcon="flask"
                 onClick={() => {
                   setOpen(false);
@@ -187,7 +187,7 @@ export function AccountRailButton({
             }) : null}
             {onAddWatcher ? (
               <OcMenuItem
-                label="Add watcher profile…"
+                label={t("shell.account.addWatcher")}
                 leadingIcon="plus"
                 onClick={() => { setOpen(false); onAddWatcher(); }}
                 role="menuitem"
@@ -196,7 +196,7 @@ export function AccountRailButton({
           </>
         ) : null}
         <div className="account-menu-separator" role="separator" />
-        <OcMenuItem label={accessProfile === "watch" ? "Leave watcher" : "Lock Octopus"} leadingIcon="logOut" onClick={onLogOut} role="menuitem" />
+        <OcMenuItem label={accessProfile === "watch" ? t("shell.account.leaveWatcher") : t("shell.account.lock")} leadingIcon="logOut" onClick={onLogOut} role="menuitem" />
       </OcDropdown>
     </div>
   );

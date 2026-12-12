@@ -32,6 +32,7 @@ import { OcMenuItem, OcMenuSeparator, OcMenuSurface } from "../../design-system/
 import { useFloatingMenu } from "../../design-system/useFloatingMenu";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import "./paneTabs.css";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 const TAB_MIN_WIDTH = 90;
 const TAB_MAX_WIDTH = 240;
@@ -66,6 +67,7 @@ export type PaneTabContextAction = {
 };
 
 export function paneTabControlId(panelId: string, tabId: string): string {
+  const t = useTranslate();
   return `${panelId}-${encodeURIComponent(tabId)}`;
 }
 
@@ -489,7 +491,8 @@ function PaneTabChrome({ active, buttonProps, closing = false, dragPreview = fal
   tab: PaneTabPresentation;
   tabRef?: (element: HTMLDivElement | null) => void;
 }) {
-  const titleRef = useRef<HTMLSpanElement>(null);
+
+  const t = useTranslate();  const titleRef = useRef<HTMLSpanElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
   const [titleOverflowing, setTitleOverflowing] = useState(false);
 
@@ -530,7 +533,7 @@ function PaneTabChrome({ active, buttonProps, closing = false, dragPreview = fal
       </span>
     </button>
     {!closing && !dragPreview ? <button
-      aria-label={`Close ${tab.title} tab`}
+      aria-label={t("shell.pane.closeTab", { title: tab.title })}
       className="pane-tab-close"
       data-pane-tab-close-button="true"
       onClick={(event) => { event.stopPropagation(); onClose?.(event.detail === 0 || chromeRef.current?.contains(document.activeElement)); }}
