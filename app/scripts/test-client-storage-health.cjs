@@ -51,7 +51,9 @@ test("native storage failure remains blocked until a fresh writable probe withou
       return immediate ? writable : new Promise((resolve) => { release = resolve; });
     },
   } });
-  const host = createRuntimeHost({ home: () => "/selected", sourceRegistry: () => "/registry", runtimeBinary: () => "/bin/runtime", endpoint: () => "/selected/control.sock" });
+  const options = { home: () => "/selected", sourceRegistry: () => "/registry", runtimeBinary: () => "/bin/runtime", endpoint: () => "/selected/control.sock" };
+  assert.throws(() => createRuntimeHost(options), /runtime launch command/);
+  const host = createRuntimeHost({ ...options, launchCommand: () => "/bin/runtime up" });
   host.transition("ready", { ready: true, pid: 101, ownership: "external" });
   const pending = host.refreshStorageHealth(true);
   host.recordStorageFailure(Object.assign(new Error("failed"), { code: "EDQUOT" }));
@@ -88,6 +90,7 @@ test("runtime control requires interface_failures and reports exact life failure
     assert.deepEqual(ready.interfaceFailures, [{ interfaceId: "provider.bound", message: "life stopped" }]);
     delete frame.interface_failures;
     assert.match((await host.probe()).error, /interface_failures is required/);
+    await assert.rejects(host.waitUntilReady(25), /interface_failures is required/);
     frame.interface_failures = [{ interface: "provider.bound", error: "stopped", extra: true }];
     assert.equal((await host.probe()).ready, false);
     frame.interface_failures = [];

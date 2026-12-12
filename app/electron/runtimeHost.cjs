@@ -40,7 +40,7 @@ class RuntimeHost extends EventEmitter {
       runtimeBinary: options.runtimeBinary(),
       repoRoot: options.repoRoot?.() ?? "",
       launchCwd: options.launchCwd?.() ?? options.repoRoot?.() ?? "",
-      launchCommand: options.launchCommand?.() ?? "",
+      launchCommand: requiredString(options.launchCommand?.(), "runtime launch command"),
       launchEnv: stringMap(options.launchEnv?.() ?? {}, "runtime launch environment"),
       endpoint: options.endpoint(),
       error: null,
@@ -136,7 +136,8 @@ class RuntimeHost extends EventEmitter {
       }
       await delay(100);
     }
-    throw new Error(`Octopus runtime did not become ready within ${Math.round(timeoutMs / 1000)} seconds after terminal submission`);
+    const detail = this.state.error || `Last phase was ${this.state.phase}.`;
+    throw new Error(`Octopus runtime did not become ready within ${Math.round(timeoutMs / 1000)} seconds after terminal submission. ${detail}`);
   }
 
   probe() {

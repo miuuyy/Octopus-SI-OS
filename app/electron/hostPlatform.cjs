@@ -31,6 +31,10 @@ function windowsCodexHome(home) {
   return path.win32.join(home, "interfaces", "world_provider_codex", "app-server-home");
 }
 
+function windowsRuntimeCommand(binary) {
+  return "& '" + binary.replaceAll("'", "''") + "' up";
+}
+
 function runtimeEnvironment(root, home, platform = process.platform) {
   if (platform !== "win32") return {};
   const codex = windowsCodexHome(home);
@@ -43,4 +47,4 @@ function runtimeEnvironment(root, home, platform = process.platform) {
   };
 }
 
-module.exports = { nativePath, localEndpoint, executableName, isExecutable, windowsCodexHome, runtimeEnvironment };
+module.exports = { nativePath, localEndpoint, executableName, isExecutable, windowsCodexHome, windowsRuntimeCommand, runtimeEnvironment };

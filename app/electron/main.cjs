@@ -6052,7 +6052,7 @@ function resolveRuntimeBinary() {
 }
 
 function resolveRuntimeLaunchCommand() {
-  if (process.platform === "win32") return "& '" + resolveRuntimeBinary().replaceAll("'", "''") + "' up";
+  if (process.platform === "win32") return hostPlatform.windowsRuntimeCommand(resolveRuntimeBinary());
   return `${shellDisplay(resolveRuntimeBinary())} up`;
 }
 

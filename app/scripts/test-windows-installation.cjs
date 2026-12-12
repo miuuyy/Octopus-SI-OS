@@ -97,8 +97,10 @@ async function boot(installation, home) {
 }
 
 async function exerciseRuntime(load, binary, home, options, phase) {
+  const host = load("hostPlatform");
   const monitor = load("runtimeHost").createRuntimeHost({
     home: () => home, sourceRegistry: () => options.env.OCTOPUS_SOURCE_REGISTRY, runtimeBinary: () => binary,
+    launchCommand: () => host.windowsRuntimeCommand(binary), launchEnv: () => options.env,
     launchCwd: () => home, endpoint: () => load("interfaceTransport").normalizedEndpoint("", home, "world_operator_chat").slice(7),
   });
   const child = spawn(binary, ["up"], { ...options, stdio: ["ignore", "inherit", "inherit"], windowsHide: true });
