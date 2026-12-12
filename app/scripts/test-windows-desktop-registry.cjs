@@ -73,7 +73,7 @@ async function stage(appRoot) {
 }
 
 test("Windows Desktop Session forms a coherent package and drives exact approved window observations", async t => {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "octopus-win-catalog-")));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "octopus-win-catalog-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const { registry, localPackages, baselineRegistry, desktop } = await stage(path.join(dir, "a"));
   const second = await stage(path.join(dir, "b"));
@@ -179,7 +179,7 @@ test("Windows Desktop Session adds its host to the browser setup plan and rolls 
   const { planDesktopApplicationPreferences } = require(path.join(source, native, "setup-preferences.cjs"));
   const { planBrowserNativeHost } = require(path.join(source, "worker_environment_kind/browser_session/packages/octopus-browser-session-env/native/setup-host.cjs"));
   if (process.platform === "win32") storage.nativeWindowsStorage().configureFileOwner();
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "octopus-win-slots-")));
+  const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "octopus-win-slots-")));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const root = path.join(scratch, "profile");
   await storage.createPrivateDirectory(root, { exclusive: true });

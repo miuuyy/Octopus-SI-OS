@@ -91,11 +91,11 @@
         "allow_process_signals": {
           "type": "boolean"
         },
-        "allow_windows_registry_read": {
-          "type": "boolean"
-        },
         "allow_sandbox_delegation": {
           "default": false,
+          "type": "boolean"
+        },
+        "allow_windows_registry_read": {
           "type": "boolean"
         },
         "executable_argument_paths": {

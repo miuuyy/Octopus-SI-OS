@@ -63,7 +63,7 @@ function formed(run) {
 }
 
 async function fixture(t) {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "oc-")));
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "oc-")));
   const hostRoot = path.join(home, "client", "desktop-native-host");
   const nativeStorage = process.platform === "win32" ? load("./electron/windowsStorage.cjs") : null;
   if (nativeStorage) {
@@ -327,7 +327,7 @@ test("Windows Computer Use keeps launch separate, rejects changed targets and in
 test("Only an installed packaged client with a focused Live owner can enable Windows Computer Use", async t => {
   const { EventEmitter } = require("node:events");
   const storage = load("./electron/windowsStorage.cjs");
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", "oc-")));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", "oc-")));
   const home = path.join(root, "home"), registry = path.join(home, "registry");
   const sourceRegistryRoot = path.join(root, "local-packages", "registry");
   const native = "worker_environment_kind/desktop_session/packages/octopus-system-gui-env/native/windows";
