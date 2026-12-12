@@ -252,6 +252,9 @@ journal with the exact earlier bytes of every file it touched and the checks
 it ran. Triggers lists each review with what it changed, and undoes one in a
 step while the files still hold what the review wrote.
 
+For tasks that rarely go quiet, see [Project review while a task is active](active-project-review.md).
+It uses an existing file watch to review work at handoffs.
+
 The Home personalization package does the same for one concrete place, the
 main screen. Its trigger counts from your last message and repeats while work
 continues, so it serves work you left running for hours or days rather than a
