@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { OctopusClientAccessProfile, OctopusDictationResponse } from "../../electron";
 import { transcribeDictation } from "../../projectionClient";
+import { captureMicrophone, MediaAccessError } from "../../clientMediaAccess";
 import { applyDictationDictionary, useClientPreferences, useSetClientPreferences } from "../../clientPreferences";
 import { dictationAudioRequest, dictationHost, dictationMessage, dictationResult, notifyDictationRecordingsChanged } from "../../clientDictationRecordings";
 import { encodeVoiceRecording } from "./voiceRecorderEncoding";
@@ -9,16 +10,8 @@ import dictationLimits from "../../../electron/clientDictationLimits.json";
 export type DictationPhase = "idle" | "starting" | "recording" | "transcribing";
 export type DictationStopReason = "insert" | "send";
 
-type DictationError = "microphone-missing" | "permission-denied" | "unavailable" | "unsupported" | "transcription";
 type RetryableDictation = { audio: Blob; durationMs: number; recordingId: string | null; action: DictationStopReason };
-type PreparedAudioResources = { stream: MediaStream; context: AudioContext; worklet: AudioWorkletNode | null };
-type PreparedEntry = {
-  deviceId: string;
-  promise: Promise<PreparedAudioResources>;
-  disposed: boolean;
-  adopted: boolean;
-  resources: PreparedAudioResources | null;
-};
+type PreparedAudioResources = { context: AudioContext; worklet: AudioWorkletNode | null };
 
 const MIN_RECORDING_MS = 250;
 const TRANSCRIPTION_SAMPLE_RATE = 24_000;
@@ -95,7 +88,7 @@ export function useLocalDictation({ accessProfile, composerId, onTranscriptStart
   const setClientPreferences = useSetClientPreferences();
   const [phase, setPhase] = useState<DictationPhase>("idle");
   const [stopReason, setStopReason] = useState<DictationStopReason | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | MediaAccessError>("");
   const [storageWarning, setStorageWarning] = useState("");
   const [lastRecordingId, setLastRecordingId] = useState<string | null>(null);
   const [retryAudio, setRetryAudio] = useState<Blob | null>(null);
@@ -103,7 +96,7 @@ export function useLocalDictation({ accessProfile, composerId, onTranscriptStart
   const streamRef = useRef<MediaStream | null>(null);
   const waveformRef = useRef<WaveformCapture | null>(null);
   const retryRef = useRef<RetryableDictation | null>(null);
-  const preparedRef = useRef<PreparedEntry | null>(null);
+  const preparedRef = useRef<Promise<PreparedAudioResources> | null>(null);
   const mountedRef = useRef(true);
   const phaseRef = useRef(phase);
   const operationRef = useRef(0);
@@ -125,13 +118,10 @@ export function useLocalDictation({ accessProfile, composerId, onTranscriptStart
     if (mountedRef.current) setPhase(next);
   }, []);
 
-  const disposePrepared = useCallback((target?: PreparedEntry | null) => {
-    const entry = target ?? preparedRef.current;
-    if (!entry) return;
-    if (preparedRef.current === entry) preparedRef.current = null;
-    if (entry.disposed || entry.adopted) return;
-    entry.disposed = true;
-    if (entry.resources) disposeAudioResources(entry.resources);
+  const disposePrepared = useCallback((target = preparedRef.current) => {
+    if (!target || target !== preparedRef.current) return;
+    preparedRef.current = null;
+    void target.then(disposeAudioResources, () => undefined);
   }, []);
 
   const stopCapture = useCallback(() => {
@@ -268,56 +258,30 @@ export function useLocalDictation({ accessProfile, composerId, onTranscriptStart
     if (phaseRef.current !== "idle" || accessProfile !== "live") return Promise.resolve();
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") return Promise.resolve();
     disposePrepared();
-    const deviceId = preferencesRef.current.audioInputDeviceId;
-    const entry: PreparedEntry = {
-      deviceId,
-      promise: Promise.resolve() as unknown as Promise<PreparedAudioResources>,
-      disposed: false,
-      adopted: false,
-      resources: null,
-    };
-    const promise = prepareAudioCapture(deviceId).then((resources) => {
-      if (entry.disposed || !mountedRef.current) {
-        disposeAudioResources(resources);
-        throw new Error("Prepared dictation was cancelled.");
-      }
-      entry.resources = resources;
-      return resources;
-    });
-    entry.promise = promise;
-    preparedRef.current = entry;
-    void promise.catch(() => {
-      if (preparedRef.current === entry) preparedRef.current = null;
-    });
+    const prepared = prepareAudioGraph(true);
+    preparedRef.current = prepared;
     if (settlePromise) {
       void settlePromise.then((accepted) => {
-        if (!accepted) disposePrepared(entry);
-      }, () => {
-        disposePrepared(entry);
-      });
+        if (!accepted) disposePrepared(prepared);
+      }, () => disposePrepared(prepared));
     }
-    return promise.then(() => undefined, () => undefined);
+    return prepared.then(() => undefined, () => undefined);
   }, [accessProfile, disposePrepared]);
 
   const startDictation = useCallback(async () => {
     if (phaseRef.current !== "idle") return;
     const deviceId = preferencesRef.current.audioInputDeviceId;
-    const candidate = preparedRef.current && !preparedRef.current.disposed && preparedRef.current.deviceId === deviceId
-      ? preparedRef.current
-      : null;
-    if (candidate) {
-      candidate.adopted = true;
-      preparedRef.current = null;
-    }
+    const candidate = preparedRef.current;
+    preparedRef.current = null;
     abortDictation();
     const operation = operationRef.current;
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") {
-      if (candidate) void candidate.promise.then(disposeAudioResources, () => undefined);
-      setError(dictationErrorMessage("unsupported"));
+      if (candidate) void candidate.then(disposeAudioResources, () => undefined);
+      setError("Dictation is not available on this device.");
       return;
     }
     if (accessProfile !== "live") {
-      if (candidate) void candidate.promise.then(disposeAudioResources, () => undefined);
+      if (candidate) void candidate.then(disposeAudioResources, () => undefined);
       setError(accessProfile === "watch"
         ? "Dictation is unavailable in read-only Watcher mode. Switch to Administrator to dictate."
         : "Transcription is unavailable in Test Lab. Use the Administrator profile to dictate.");
@@ -325,35 +289,23 @@ export function useLocalDictation({ accessProfile, composerId, onTranscriptStart
     }
     changePhase("starting");
     handlersRef.current.onTranscriptStart();
-    let microphoneReady = false;
+    let prepared = candidate;
     try {
       const host = dictationHost();
       if (!host.startDictationStream) throw new Error("Streaming dictation requires the updated desktop client.");
-      let stream: MediaStream;
-      let context: AudioContext;
-      let worklet: AudioWorkletNode | null = null;
-      if (candidate) {
-        try {
-          const warmed = await candidate.promise;
-          stream = warmed.stream;
-          context = warmed.context;
-          worklet = warmed.worklet;
-        } catch {
-          stream = await requestMicrophone(deviceId);
-          context = new AudioContext({ sampleRate: TRANSCRIPTION_SAMPLE_RATE });
-          worklet = await createDictationWorkletNode(context);
-        }
-      } else {
-        stream = await requestMicrophone(deviceId);
-        context = new AudioContext({ sampleRate: TRANSCRIPTION_SAMPLE_RATE });
-        worklet = await createDictationWorkletNode(context);
-      }
-      if (!mountedRef.current || operationRef.current !== operation) {
-        disposeAudioResources({ stream, context, worklet });
+      const current = () => mountedRef.current && operationRef.current === operation;
+      const stream = await captureMicrophone(deviceId, "dictation", current);
+      if (!current()) {
+        stream.getTracks().forEach((track) => track.stop());
         return;
       }
-      microphoneReady = true;
       streamRef.current = stream;
+      const { context, worklet } = await (prepared ?? prepareAudioGraph(false));
+      prepared = null;
+      if (!current()) {
+        disposeAudioResources({ context, worklet });
+        return;
+      }
       contextRef.current = context;
       const attemptId = crypto.randomUUID();
       requestRef.current = attemptId;
@@ -385,7 +337,9 @@ export function useLocalDictation({ accessProfile, composerId, onTranscriptStart
       handlersRef.current.onTranscriptCancel();
       if (mountedRef.current) setStopReason(null);
       changePhase("idle");
-      setError(microphoneReady || failure instanceof Error && !(failure instanceof DOMException) ? dictationMessage(failure) : dictationErrorMessage(classifyStartError(failure)));
+      setError(failure instanceof MediaAccessError ? failure : dictationMessage(failure));
+    } finally {
+      if (prepared) void prepared.then(disposeAudioResources, () => undefined);
     }
   }, [abortDictation, accessProfile, changePhase, stopCapture]);
 
@@ -405,7 +359,8 @@ export function useLocalDictation({ accessProfile, composerId, onTranscriptStart
     stopReason,
     abortDictation,
     canRetryDictation: Boolean(retryAudio),
-    error,
+    error: error instanceof MediaAccessError ? error.message : error,
+    microphoneIssue: error instanceof MediaAccessError ? error : null,
     storageWarning,
     lastRecordingId,
     isStarting: phase === "starting",
@@ -423,7 +378,6 @@ export function useLocalDictation({ accessProfile, composerId, onTranscriptStart
 type WaveformCapture = { encode: () => ReturnType<typeof encodeVoiceRecording>; stop: () => void };
 
 function disposeAudioResources(resources: PreparedAudioResources) {
-  resources.stream.getTracks().forEach((track) => track.stop());
   try {
     resources.worklet?.port.postMessage("stop");
     resources.worklet?.disconnect();
@@ -431,21 +385,16 @@ function disposeAudioResources(resources: PreparedAudioResources) {
   if (resources.context.state !== "closed") void resources.context.close().catch(() => undefined);
 }
 
-async function prepareAudioCapture(deviceId: string): Promise<PreparedAudioResources> {
+async function prepareAudioGraph(warmup: boolean): Promise<PreparedAudioResources> {
   const context = new AudioContext({ sampleRate: TRANSCRIPTION_SAMPLE_RATE });
-  const workletPromise = createDictationWorkletNode(context);
-  let stream: MediaStream;
   try {
-    stream = await requestMicrophone(deviceId);
+    const worklet = await createDictationWorkletNode(context);
+    if (warmup && context.state === "running") await context.suspend();
+    return { context, worklet };
   } catch (error) {
     if (context.state !== "closed") void context.close().catch(() => undefined);
     throw error;
   }
-  const worklet = await workletPromise;
-  if (context.state === "running") {
-    try { await context.suspend(); } catch { /* ignore */ }
-  }
-  return { stream, context, worklet };
 }
 
 async function createDictationWorkletNode(context: AudioContext): Promise<AudioWorkletNode | null> {
@@ -614,27 +563,4 @@ class DictationWaveform {
       drawing.fill();
     });
   }
-}
-
-async function requestMicrophone(deviceId: string) {
-  const audio = deviceId && deviceId !== "default"
-    ? { channelCount: 1, deviceId: { exact: deviceId } }
-    : { channelCount: 1 };
-  return navigator.mediaDevices.getUserMedia({ audio });
-}
-
-function classifyStartError(error: unknown): DictationError {
-  const name = error instanceof DOMException ? error.name : "";
-  if (name === "NotAllowedError" || name === "SecurityError") return "permission-denied";
-  if (name === "NotFoundError" || name === "DevicesNotFoundError" || name === "OverconstrainedError" || name === "ConstraintNotSatisfiedError") return "microphone-missing";
-  if (name === "NotReadableError" || name === "TrackStartError") return "unavailable";
-  return "unavailable";
-}
-
-function dictationErrorMessage(error: DictationError): string {
-  if (error === "permission-denied") return "Allow microphone access to use dictation";
-  if (error === "microphone-missing") return "Connect a microphone to use dictation";
-  if (error === "unavailable") return "Close other apps using the microphone";
-  if (error === "unsupported") return "Dictation is not available on this device";
-  return "Unable to transcribe audio";
 }

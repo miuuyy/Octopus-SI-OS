@@ -104,6 +104,28 @@ without access to it, such as the installation root a packaged MCP program is
 found under, is declared in `coordinate_root_slots`; no other slot reaches the
 process.
 
+On Windows a tool can connect to the local host that issued a private input.
+Declare `allow_local_ipc: true` in its process authority and put the endpoint
+on the matching entry in `process.private_read_subpaths`.
+
+```json
+{
+  "path": "secrets/browser-native-host.auth",
+  "optional": true,
+  "connect": {
+    "root_slot": "browser_native_host_root",
+    "relative_path": "engine.sock"
+  }
+}
+```
+
+The door must hold a read-only grant for the named directory slot. The
+endpoint is one filename inside that slot. The Windows launcher checks the
+declared input against the private copy prepared for this process generation.
+An absent optional input grants no connection. A copied tool can omit the
+connection but cannot change the slot or filename or attach it to a different input.
+This grants no permission to read host files, write files or open a listener.
+
 Physical isolation uses the default enforced sandbox mode. An explicit
 `sandbox_mode: "disabled"` opts out of the OS sandbox; policy checks alone do
 not provide that isolation. A process granted the whole host (read, write and

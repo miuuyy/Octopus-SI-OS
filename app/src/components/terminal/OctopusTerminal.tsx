@@ -125,7 +125,7 @@ export function OctopusTerminal({ autoFocus = true, id, onNewTerminalTab, onTitl
           onNewTerminalTab: onNewTerminalTabRef.current,
           pasteOnCtrlV: navigator.platform.toUpperCase().includes("WIN"),
           sendText: (text) => {
-            if (!readOnlyRef.current) session.write(text);
+            if (!disposed && !readOnlyRef.current) session.write(text);
           },
           term: terminal,
         }));
@@ -168,7 +168,7 @@ export function OctopusTerminal({ autoFocus = true, id, onNewTerminalTab, onTitl
           },
         });
         const input = terminal.onData((data) => {
-          if (!readOnlyRef.current) session.write(data);
+          if (!disposed && !readOnlyRef.current) session.write(data);
         });
         const title = terminal.onTitleChange((value) => onTitleChangeRef.current?.(value));
         disposeTerminal = () => {

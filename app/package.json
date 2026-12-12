@@ -73,6 +73,7 @@
     "micromark-core-commonmark": "^2.0.4",
     "motion": "^14.14.0",
     "node-pty": "^1.1.0",
+    "node-pty-windows": "npm:node-pty@1.2.0-beta.19",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-history": "^1.5.2",
     "prosemirror-inputrules": "^1.7.0",
@@ -127,6 +128,7 @@
   "allowScripts": {
     "esbuild@0.28.2": true,
     "node-pty@1.1.0": true,
+    "node-pty@1.2.0-beta.19": false,
     "fsevents@2.3.3": false
   }
 }

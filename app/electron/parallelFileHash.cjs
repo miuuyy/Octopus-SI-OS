@@ -40,7 +40,8 @@ parentPort.on("message", (task) => {
       || before.size !== task.size
       || before.mode !== task.mode
       || before.mtimeNs !== task.mtimeNs
-      || before.ctimeNs !== task.ctimeNs
+      || (process.platform !== "win32" && before.ctimeNs !== task.ctimeNs)
+      || (task.nlink !== undefined && before.nlink !== task.nlink)
     ) {
       parentPort.postMessage({ id: task.id, changed: true });
       return;
@@ -62,7 +63,8 @@ parentPort.on("message", (task) => {
       || after.size !== before.size
       || after.mode !== before.mode
       || after.mtimeNs !== before.mtimeNs
-      || after.ctimeNs !== before.ctimeNs
+      || (process.platform !== "win32" && after.ctimeNs !== before.ctimeNs)
+      || after.nlink !== before.nlink
     ) {
       parentPort.postMessage({ id: task.id, changed: true });
       return;
@@ -232,7 +234,8 @@ async function hashFileInline(filePath, expectedStat, changedLabel) {
         || before.size !== expectedStat.size
         || before.mode !== expectedStat.mode
         || before.mtimeNs !== expectedStat.mtimeNs
-        || before.ctimeNs !== expectedStat.ctimeNs
+        || (process.platform !== "win32" && before.ctimeNs !== expectedStat.ctimeNs)
+        || (expectedStat.nlink !== undefined && before.nlink !== expectedStat.nlink)
       )
     ) {
       throw new Error(`${changedLabel}: ${filePath}`);
@@ -256,7 +259,8 @@ async function hashFileInline(filePath, expectedStat, changedLabel) {
         || after.size !== before.size
         || after.mode !== before.mode
         || after.mtimeNs !== before.mtimeNs
-        || after.ctimeNs !== before.ctimeNs
+        || (process.platform !== "win32" && after.ctimeNs !== before.ctimeNs)
+        || after.nlink !== before.nlink
       ) {
         throw new Error(`${changedLabel}: ${filePath}`);
       }
@@ -267,31 +271,12 @@ async function hashFileInline(filePath, expectedStat, changedLabel) {
   }
 }
 
-async function hashVerifiedRegularFile(filePath, stat, options = {}) {
-  const changedLabel = options.changedLabel || "local package file changed while reading";
-  if (options.useVerifiedCache === true) {
-    const cached = getVerifiedFileDigest(stat);
-    if (cached) return cached;
-  }
-  const sizeNumber = Number(stat.size);
-  const hasExactStat = typeof stat.dev === "bigint"
-    && typeof stat.ino === "bigint"
-    && typeof stat.size === "bigint"
-    && typeof stat.mode === "bigint"
-    && typeof stat.mtimeNs === "bigint"
-    && typeof stat.ctimeNs === "bigint";
+function hashFileOnce(filePath, stat, changedLabel) {
   const canUseWorkers = WORKER_POOL_MAX > 1
     && fs.open === DEFAULT_FS_OPEN
-    && sizeNumber >= WORKER_HASH_MIN_BYTES
-    && hasExactStat;
-  if (!canUseWorkers) {
-    const result = await hashFileInline(filePath, stat, changedLabel);
-    if (hasExactStat && result.size === sizeNumber) {
-      recordVerifiedFileDigest(stat, result.sha256);
-    }
-    return result;
-  }
-  const result = await new Promise((resolve, reject) => {
+    && Number(stat.size) >= WORKER_HASH_MIN_BYTES;
+  if (!canUseWorkers) return hashFileInline(filePath, stat, changedLabel);
+  return new Promise((resolve, reject) => {
     const id = nextTaskId++;
     queue.push({
       id,
@@ -301,6 +286,7 @@ async function hashVerifiedRegularFile(filePath, stat, options = {}) {
         path: filePath,
         dev: stat.dev,
         ino: stat.ino,
+        nlink: stat.nlink,
         size: stat.size,
         mode: stat.mode,
         mtimeNs: stat.mtimeNs,
@@ -311,10 +297,47 @@ async function hashVerifiedRegularFile(filePath, stat, options = {}) {
     });
     dispatchQueue();
   });
-  if (result.size === sizeNumber) {
-    recordVerifiedFileDigest(stat, result.sha256);
+}
+
+async function hashVerifiedRegularFile(filePath, stat, options = {}) {
+  const label = options.changedLabel || "local package file changed while reading";
+  const key = verifiedInodeCacheKey(stat);
+  if (!key) return hashFileInline(filePath, stat, label);
+  const cache = options.inodeDigestCache;
+  let pending = cache?.get(key);
+  if (!pending) {
+    const cached = options.useVerifiedCache === true && getVerifiedFileDigest(stat);
+    pending = cached ? Promise.resolve(cached) : hashFileOnce(filePath, stat, label);
+    cache?.set(key, pending);
   }
-  return result;
+  try {
+    const content = await pending;
+    const changed = () => new Error(`${label}: ${filePath}`);
+    const checkName = async () => {
+      const current = await fs.lstat(filePath, { bigint: true });
+      if (!current.isFile() || current.isSymbolicLink() || current.dev !== stat.dev
+        || current.ino !== stat.ino || current.size !== stat.size || current.mode !== stat.mode
+        || current.mtimeNs !== stat.mtimeNs || (stat.nlink !== undefined && current.nlink !== stat.nlink)
+        || content.size !== Number(current.size)) throw changed();
+      return current;
+    };
+    const current = await checkName();
+    if (stat.ctimeNs !== current.ctimeNs) {
+      if (process.platform !== "win32") throw changed();
+      // NTFS also advances ChangeTime for an ACL update. Compare an independent,
+      // uncached read and keep the old metadata out of the digest cache.
+      const confirmed = await hashFileOnce(filePath, current, label);
+      if (confirmed.sha256 !== content.sha256 || confirmed.size !== content.size) throw changed();
+      await checkName();
+      if (cache?.get(key) === pending) cache.delete(key);
+    } else {
+      recordVerifiedFileDigest(stat, content.sha256);
+    }
+    return content;
+  } catch (error) {
+    if (cache?.get(key) === pending) cache.delete(key);
+    throw error;
+  }
 }
 
 module.exports = {

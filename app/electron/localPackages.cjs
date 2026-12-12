@@ -2124,24 +2124,9 @@ async function snapshotDirectory(rootValue, options = {}) {
   const hashedFiles = new Array(inventory.length);
   const metadata = new Array(inventory.length);
   await boundedEach(inventory, async ({ path: absolute, relative_path: relative, stat }, index) => {
-    const inodeKey = inodeCacheKey(stat);
-    let contentPromise = inodeDigestCache.get(inodeKey);
-    if (!contentPromise) {
-      contentPromise = hashVerifiedRegularFile(absolute, stat, {
-        useVerifiedCache: Boolean(options.cacheKey),
-      });
-      inodeDigestCache.set(inodeKey, contentPromise);
-      contentPromise.catch(() => {
-        if (inodeDigestCache.get(inodeKey) === contentPromise) inodeDigestCache.delete(inodeKey);
-      });
-    }
-    const content = await contentPromise;
-    const current = await lstatExact(absolute);
-    if (content.size !== Number(stat.size) || current.size !== stat.size || current.mtimeNs !== stat.mtimeNs
-      || current.ctimeNs !== stat.ctimeNs || current.mode !== stat.mode || current.ino !== stat.ino
-      || current.dev !== stat.dev || !current.isFile()) {
-      throw new Error(`local package file changed while reading: ${absolute}`);
-    }
+    const content = await hashVerifiedRegularFile(absolute, stat, {
+      useVerifiedCache: Boolean(options.cacheKey), inodeDigestCache,
+    });
     hashedFiles[index] = { path: absolute, relative_path: relative, size: Number(stat.size), mode: Number(stat.mode) & 0o777, sha256: content.sha256 };
     metadata[index] = {
       path: absolute,

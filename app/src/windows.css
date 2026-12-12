@@ -2,22 +2,28 @@
   --vscode-font-weight: 400;
   --windows-caption-left: 0px;
   --windows-caption-right: 0px;
-  --windows-caption-height: 48px;
+  --windows-caption-height: var(--height-toolbar-sm);
   --windows-focus: var(--color-ring);
 }
 
 :root[data-octopus-os="win32"][data-octopus-window-chrome="overlay"]:not([data-window-fullscreen]) {
   --windows-caption-left: env(titlebar-area-x, 0px);
   --windows-caption-right: max(0px, calc(100vw - env(titlebar-area-width, 100vw) - var(--windows-caption-left)));
-  --windows-caption-height: max(48px, env(titlebar-area-height, 0px));
+  --windows-caption-height: max(var(--height-toolbar-sm), env(titlebar-area-height, 0px));
 }
 
 :root[data-octopus-os="win32"] .app-titlebar {
-  left: var(--windows-caption-left);
-  right: var(--windows-caption-right);
-  width: auto;
-  height: var(--app-shell-titlebar-height);
   --windows-actions-right: calc(var(--app-titlebar-tray-width) + 6px);
+}
+
+:root[data-octopus-os="win32"] .app-shell:not(.is-fullscreen) {
+  --windows-tool-row: 38px;
+  --windows-tools-top: var(--windows-caption-height);
+  --app-shell-titlebar-height: calc(var(--windows-tools-top) + var(--windows-tool-row));
+}
+
+:root[data-octopus-os="win32"] .app-shell:has(> .app-titlebar[data-lower-controls]) {
+  --windows-tools-top: calc(var(--windows-caption-height) + var(--height-toolbar-sm));
 }
 
 :root[data-octopus-os="win32"] .app-shell:not(.is-fullscreen) .app-shell-page {
@@ -25,39 +31,52 @@
   height: calc(100% - var(--app-shell-titlebar-height));
 }
 
-:root[data-octopus-os="win32"] .app-shell {
-  --app-shell-titlebar-height: var(--windows-caption-height);
+.app-shell-computer-use {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: var(--app-shell-titlebar-height) var(--app-shell-page-gutter) var(--app-shell-page-gutter);
+  padding: 6px 10px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
 }
 
-:root[data-octopus-os="win32"] .app-shell:has(> .app-titlebar[data-stacked-tools]) {
-  --windows-tool-row: 38px;
-  --app-shell-titlebar-height: calc(var(--windows-caption-height) + var(--windows-tool-row));
+.app-shell.is-fullscreen > .app-shell-computer-use {
+  margin-top: var(--chrome-top, var(--app-shell-titlebar-height));
 }
 
-:root[data-octopus-os="win32"] .app-titlebar[data-stacked-tools] {
-  align-items: flex-start;
-  --windows-actions-right: calc(6px - var(--windows-caption-right));
+:root[data-octopus-os="win32"] .app-shell > .app-shell-computer-use + .app-shell-page {
+  margin-top: 0;
 }
 
-:root[data-octopus-os="win32"] .app-titlebar[data-stacked-tools] :is(.app-titlebar-system-tray, .app-titlebar-controls) {
+@media (max-width: 420px) {
+  .app-shell-computer-use { flex-wrap: wrap; justify-content: flex-end; }
+  .app-shell-computer-use [role="status"] { flex-basis: calc(100% - 26px); }
+}
+
+:root[data-octopus-os="win32"] .app-titlebar:not(.is-fullscreen) {
+  padding-top: var(--windows-tools-top);
+}
+
+:root[data-octopus-os="win32"] .app-titlebar-drag-region {
+  inset-inline: var(--windows-caption-left) var(--windows-caption-right);
+}
+
+:root[data-octopus-os="win32"] .app-titlebar:not(.is-fullscreen) .app-titlebar-controls {
+  position: absolute;
+  top: 0;
+  left: var(--windows-caption-left);
   height: var(--windows-caption-height);
 }
 
-:root[data-octopus-os="win32"] .app-titlebar[data-stacked-tools] .app-titlebar-dock-slot {
-  position: absolute;
-  left: calc(6px - var(--windows-caption-left));
-  top: var(--windows-caption-height);
-  height: var(--windows-tool-row);
-  margin-left: 0;
-  max-width: none;
-}
-
-:root[data-octopus-os="win32"] .app-titlebar[data-stacked-tools] .app-titlebar-pane-actions {
-  top: var(--windows-caption-height);
+:root[data-octopus-os="win32"] .app-titlebar:not(.is-fullscreen):not([data-tool-strip]) :is(.app-titlebar-pane-actions, .app-titlebar-system-tray) {
+  top: var(--windows-tools-top);
   height: var(--windows-tool-row);
 }
 
-:root[data-octopus-os="win32"] .app-titlebar:is([data-stacked-tools], [data-tool-strip]) :is(.app-titlebar-surface-context-slot, .app-titlebar-surface-title-inline) {
+:root[data-octopus-os="win32"] .app-titlebar[data-tool-strip] :is(.app-titlebar-surface-context-slot, .app-titlebar-surface-title-inline) {
   display: none;
 }
 
@@ -73,19 +92,19 @@
   width: max-content;
 }
 
-:root[data-octopus-os="win32"] .app-titlebar[data-lower-controls] .app-titlebar-controls {
-  position: absolute;
-  left: calc(0px - var(--windows-caption-left));
+:root[data-octopus-os="win32"] .app-titlebar:not(.is-fullscreen)[data-lower-controls] .app-titlebar-controls {
+  left: 0;
   top: var(--windows-caption-height);
-  height: var(--windows-tool-row);
+  height: var(--height-toolbar-sm);
+  max-width: calc(100vw - 12px);
 }
 
 :root[data-octopus-os="win32"] .app-titlebar[data-tool-strip] .windows-titlebar-tools {
   position: absolute;
   z-index: 3;
-  left: calc(var(--windows-strip-left) - var(--windows-caption-left));
-  right: calc(6px - var(--windows-caption-right));
-  top: var(--windows-caption-height);
+  left: var(--windows-strip-left);
+  right: 6px;
+  top: var(--windows-tools-top);
   display: flex;
   align-items: center;
   height: var(--windows-tool-row);
@@ -131,30 +150,132 @@
 :root[data-octopus-os="win32"] .app-titlebar-controls {
   flex-shrink: 0;
   gap: 2px;
-}
-
-:root[data-octopus-os="win32"] .windows-menu-button {
-  width: 32px;
-  height: 32px;
-}
-
-:root[data-octopus-os="win32"] .windows-menu-error {
-  position: absolute;
-  top: 100%;
-  left: 0;
   width: max-content;
-  max-width: min(360px, calc(100vw - 40px));
-  padding: 10px 12px;
-  background: var(--oc-color-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  color: var(--oc-color-danger);
+}
+
+.windows-menu-host {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.windows-menu-bar {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  gap: calc(var(--spacing) * .5);
+  padding-inline: var(--spacing) calc(var(--spacing) * 2);
+  user-select: none;
+}
+
+.windows-menu-bar.is-floating {
+  position: fixed;
+  inset: 0 auto auto var(--windows-caption-left);
+  z-index: 300;
+  height: var(--windows-caption-height);
+  max-width: calc(100vw - var(--windows-caption-right) - var(--windows-caption-left));
+  overflow-x: auto;
+  background: var(--color-background-application-menu);
+}
+
+.windows-menu-bar > button {
+  padding: var(--spacing) calc(var(--spacing) * 2.5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font: 400 var(--text-base)/1 var(--font-ui);
+  text-underline-offset: 2px;
+  cursor: var(--cursor-interaction);
+}
+
+.windows-menu-bar > button:is(:hover, :focus-visible) {
+  background: color-mix(in oklab, var(--color-text) 5%, transparent);
+  color: var(--color-text-secondary);
+}
+
+.windows-menu-bar > button[aria-expanded="true"] {
+  background: var(--color-background-neutral-soft-alpha);
+  color: var(--color-text);
+}
+
+@media (max-width: 300px) {
+  .windows-menu-bar { padding-inline: 0; gap: 0; }
+  .windows-menu-bar > button { padding-inline: 3px; font-size: var(--ui-font-12); }
+}
+
+.windows-menu-content {
+  position: fixed;
+  z-index: 301;
+  display: flex;
+  flex-direction: column;
+  min-width: min(220px, 100vw - 16px);
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 12px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding-block: var(--spacing);
+  border-radius: var(--radius-sm);
+  outline: none;
+  color: var(--color-text);
+  background: var(--color-background-application-menu);
+  box-shadow: 0 4px 12px #0000006b;
+  user-select: none;
+}
+
+.windows-menu-content[data-group="View"] { min-width: min(300px, 100vw - 16px); }
+
+.windows-menu-content > [role="separator"] {
+  flex: none;
+  height: .5px;
+  margin-block: calc(var(--spacing) * 2);
+  background: var(--color-border-strong);
+}
+
+.windows-menu-content > button {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+  margin-inline: var(--spacing);
+  padding: var(--padding-row-y) calc(var(--spacing) * 4);
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  background: transparent;
+  font: 400 var(--ui-font-12)/1.5 var(--font-ui);
+  text-align: start;
+  cursor: var(--cursor-interaction);
+  outline: none;
+}
+
+.windows-menu-content > button:enabled:is(:hover, :focus) { background: var(--color-background-secondary-ghost-hover); }
+.windows-menu-content > button:disabled { cursor: default; opacity: .6; }
+.windows-menu-content > button[aria-checked="true"]::before { content: "✓"; position: absolute; inset-inline-start: 3px; }
+.windows-menu-content > button > span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.windows-menu-content kbd { background: none; box-shadow: none; border: 0; padding: 0; color: color-mix(in srgb, currentColor 75%, transparent); font: inherit; }
+
+@media (max-width: 320px) {
+  .windows-menu-content > button > span { white-space: normal; overflow-wrap: anywhere; }
+  .windows-menu-content kbd { max-width: 50%; overflow-wrap: anywhere; }
+}
+
+@media (forced-colors: active) {
+  .windows-menu-content { border: 1px solid CanvasText; box-shadow: none; }
+  .windows-menu-content > [role="separator"] { border-top: 1px solid CanvasText; }
+  .windows-menu-content > button:enabled:is(:focus, :hover),
+  .windows-menu-bar > button[aria-expanded="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
 :root[data-octopus-os="win32"] .app-titlebar-dock-slot {
   min-width: 0;
-  flex-shrink: 1;
-  max-width: max(0px, calc(100% - var(--app-titlebar-controls-right) - var(--app-shell-titlebar-right) - 38px));
+  max-width: max(0px, calc(100% - var(--app-shell-titlebar-right) - 12px));
+}
+
+:root[data-octopus-os="win32"] .app-titlebar.is-fullscreen .app-titlebar-dock-slot {
+  max-width: max(0px, calc(100% - var(--app-titlebar-controls-right) - var(--app-shell-titlebar-right)));
 }
 
 :root[data-octopus-os="win32"] .navigation-rail {

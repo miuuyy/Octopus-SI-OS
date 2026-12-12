@@ -284,7 +284,7 @@ setup can be a folder. The file and everything it brings may hold up to 1 MiB.
 
 ## Codex CLI
 
-The app bundles [Codex CLI 0.177.1](https://github.com/openai/codex/releases/tag/rust-v0.177.1)
+The app bundles [Codex CLI 0.177.3](https://github.com/openai/codex/releases/tag/rust-v0.177.3)
 and verifies the pinned platform archives when packaging. You do not need to install Codex, and a
 Codex CLI you installed yourself is neither used nor updated by Octopus.
 

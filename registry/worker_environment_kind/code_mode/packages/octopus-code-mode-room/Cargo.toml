@@ -5,17 +5,26 @@ version.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["execution"]
+execution = ["octopus-code-mode-engine/execution", "dep:image", "dep:base64"]
+
+[[bin]]
+name = "octopus-code-mode-room-tool"
+path = "src/bin/octopus-code-mode-room-tool.rs"
+required-features = ["execution"]
+
 [dependencies]
 octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 hex.workspace = true
-base64 = "0.23.1"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+base64 = { version = "0.23.1", optional = true }
+image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "webp"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 
-octopus-code-mode-engine = { path = "../octopus-code-mode-engine" }
+octopus-code-mode-engine = { path = "../octopus-code-mode-engine", default-features = false }
 octopus-descriptors = { path = "../../../../../crates/octopus-descriptors" }
 octopus-ledger = { path = "../../../../../crates/octopus-ledger" }
 octopus-ledger-store = { path = "../../../../../crates/octopus-ledger-store" }

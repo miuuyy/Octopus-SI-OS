@@ -11,6 +11,21 @@ const run = { run_id: "run_task", chat_interface_id: "chat_task", provider_inter
 const receipt = { runId: run.run_id, chatInterfaceId: run.chat_interface_id, modelInterfaceId: run.provider_bound_interface_id,
   messageId: "message", messageVerdict: { admitted: { seq: 100 } }, afterSeq: 100, cursor: { offset: 10, seq: 100 } };
 
+test("listing Projects does not depend on provider accounts or their model catalogs", async () => {
+  const store = {
+    async read({ method }) {
+      assert.equal(method, "projection.operator.chat.contexts");
+      return { contexts: [{ ee_id: "project", goal: "Work", workers: [{ id: "worker" }] }] };
+    },
+    close() {},
+  };
+  const client = createClient({ home: os.tmpdir(), packageRoots: {} }, { store, loader: {}, metadata: {} });
+  try {
+    const projects = await client.projects();
+    assert.deepEqual(projects.map(project => project.id), ["project"]);
+  } finally { await client.close(); }
+});
+
 test("CLI projection readers leave publication recovery to its owning mutation", async () => {
   const { createEnvironment, projectionStore } = require("../cli/environment.cjs");
   const { projectionReadRequest } = require("../electron/projectionReadContract.cjs");

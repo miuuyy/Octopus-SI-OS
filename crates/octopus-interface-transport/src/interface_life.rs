@@ -1245,6 +1245,9 @@ pub(crate) fn interface_private_environment_source_fingerprint(
     })?;
     validate_private_environment_directory_metadata(var_dir, &var_dir_metadata)?;
     validate_private_environment_file_metadata(&path, &metadata)?;
+    #[cfg(windows)]
+    let bytes = read_windows_private_environment(var_dir, metadata.len())?;
+    #[cfg(not(windows))]
     let bytes = std::fs::read(&path).map_err(|error| {
         format!(
             "interface private environment '{}' cannot be read: {error}",
@@ -1589,7 +1592,7 @@ impl ImportedExecutableVerification {
                 .open(path).map_err(inspect)?
         };
         #[cfg(windows)]
-        let mut file = octopus_file_storage::windows::open_regular(path).map_err(inspect)?;
+        let mut file = octopus_file_storage::windows::open_stable_reader(path).map_err(inspect)?;
         #[cfg(windows)]
         let stamp = FileStamp::from_file(&file).map_err(inspect)?;
         let before = file.metadata().map_err(inspect)?;
@@ -1640,11 +1643,18 @@ impl ImportedExecutableVerification {
             return Err(changed());
         }
         #[cfg(windows)]
-        if stamp != FileStamp::from_file(&file).map_err(inspect)?
-            || stamp != FileStamp::from_file(&octopus_file_storage::windows::open_regular(path).map_err(inspect)?).map_err(inspect)?
-        {
-            return Err(changed());
-        }
+        let settled = {
+            use octopus_file_storage::windows;
+            let named = windows::open_regular(path).map_err(inspect)?;
+            if windows::identity(&file).map_err(inspect)? != windows::identity(&named).map_err(inspect)?
+                || before.modified().map_err(inspect)? != after.modified().map_err(inspect)?
+                || after.modified().map_err(inspect)? != current.modified().map_err(inspect)?
+            {
+                return Err(changed());
+            }
+            settled && stamp == FileStamp::from_file(&file).map_err(inspect)?
+                && stamp == FileStamp::from_file(&named).map_err(inspect)?
+        };
         let digest = ExecutableDigest {
             bytes,
             sha256: hex::encode(sha2::Digest::finalize(hash)),
@@ -2244,6 +2254,39 @@ fn materialize_private_var_directories(
     Ok(())
 }
 
+#[cfg(windows)]
+fn windows_var_roots(root: &Path, declared: &BTreeSet<String>) -> std::io::Result<BTreeSet<PathBuf>> {
+    use octopus_file_storage::windows as storage;
+
+    // A host-created private directory may have its own protected DACL. Its
+    // contents are already in the writable VAR tree but cannot inherit its grant.
+    let mut roots = BTreeSet::from([root.to_path_buf()]);
+    for relative in declared {
+        let mut current = root.to_path_buf();
+        for component in Path::new(relative).components() {
+            current.push(component);
+            roots.insert(current.clone());
+        }
+    }
+    let mut pending = roots.iter().cloned().collect::<Vec<_>>();
+    while let Some(directory) = pending.pop() {
+        for item in std::fs::read_dir(&directory)? {
+            let item = item?;
+            if !item.file_type()?.is_dir() {
+                continue;
+            }
+            let path = item.path();
+            if !roots.contains(&path)
+                && storage::private_directory_blocks_inheritance(&storage::open_directory(&path)?)?
+            {
+                pending.push(path.clone());
+                roots.insert(path);
+            }
+        }
+    }
+    Ok(roots)
+}
+
 #[cfg(not(unix))]
 fn materialize_private_var_directories(
     root: &Path,
@@ -2455,9 +2498,27 @@ fn validate_private_environment_directory_metadata(
         }
     }
     #[cfg(windows)]
-    octopus_file_storage::windows::verify_private_directory(path)
+    octopus_verifiers::windows_process::verify_running_directory(path)
         .map_err(|error| format!("interface private directory '{}' is not owner-only: {error}", path.display()))?;
     Ok(())
+}
+
+#[cfg(windows)]
+fn read_windows_private_environment(var_dir: &Path, expected: u64) -> Result<Vec<u8>, String> {
+    octopus_verifiers::windows_process::with_running_file(
+        var_dir,
+        INTERFACE_PRIVATE_ENVIRONMENT_FILE.as_ref(),
+        |file| {
+            let before = windows_version(file)?;
+            let mut bytes = Vec::new();
+            file.by_ref().take(INTERFACE_PRIVATE_ENVIRONMENT_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 != expected || before != windows_version(file)? {
+                return Err(std::io::Error::other("private environment changed while reading"));
+            }
+            Ok(bytes)
+        },
+    )
+    .map_err(|error| format!("interface private environment in '{}' cannot be read: {error}", var_dir.display()))
 }
 
 fn read_interface_private_environment(
@@ -2704,19 +2765,7 @@ pub fn read_private_environment_document(
     validate_private_environment_directory_metadata(var_dir, &var_dir_metadata)?;
     validate_private_environment_file_metadata(&path, &metadata)?;
     #[cfg(windows)]
-    let bytes = {
-        use octopus_file_storage::windows;
-        let inspect = |error| format!("interface '{interface}' private environment cannot be read: {error}");
-        let mut file = windows::open_regular(&path).map_err(inspect)?;
-        windows::verify_private_file(&file).map_err(inspect)?;
-        let before = windows_version(&file).map_err(inspect)?;
-        let mut bytes = Vec::new();
-        file.by_ref().take(INTERFACE_PRIVATE_ENVIRONMENT_MAX_BYTES + 1).read_to_end(&mut bytes).map_err(inspect)?;
-        if bytes.len() as u64 != metadata.len() || before != windows_version(&file).map_err(inspect)? {
-            return Err(format!("interface '{interface}' private environment changed while reading"));
-        }
-        bytes
-    };
+    let bytes = read_windows_private_environment(var_dir, metadata.len())?;
     #[cfg(unix)]
     let bytes = std::fs::read(&path).map_err(|error| {
         format!(
@@ -3332,6 +3381,11 @@ fn spawn_process_command_life(
         readable.extend(blobs_dir.iter().cloned());
         readable.extend(movement_metadata_dir.iter().cloned());
         let mut readable_exact = movements_path.iter().cloned().collect::<Vec<_>>();
+        #[cfg(windows)]
+        {
+            let directory = ctx.interface_registry_dir();
+            readable_exact.extend(read_interface_json_files(&directory)?.into_keys().map(|name| directory.join(name)));
+        }
         if let Some(path) = &ledger_index_path {
             readable_exact.push(path.clone());
             readable_exact.push(path_with_suffix(path, "-wal"));
@@ -3340,15 +3394,27 @@ fn spawn_process_command_life(
         let resolved_interface_descriptor = ctx.resolved_interface_descriptor()?;
         let additional = octopus_interfaces::additional_host_root_paths(&resolved_interface_descriptor, &ctx.root_slots)?;
         let (authority, authority_roots) = octopus_interfaces::expand_host_root_authority(&command_config.authority, &ctx.root_slots, &additional)?;
+        #[cfg(windows)]
+        let writable = windows_var_roots(&var_dir, &command_config.private_var_directories)
+            .map_err(|err| format!("cannot bind private VAR directory '{}': {err}", var_dir.display()))?;
+        #[cfg(not(windows))]
+        let writable = [var_dir.clone()];
         let mut resolved = authority.resolve(
             &executable_base,
             &authority_roots,
             &environment,
             readable,
-            [var_dir.clone()],
+            writable,
             std::iter::empty(),
             readable_exact,
         )?;
+        #[cfg(windows)]
+        {
+            let owner = private_environment_root_slot.as_ref()
+                .and_then(|slot| authority_roots.get(slot))
+                .map(PathBuf::as_path);
+            resolved.authority = resolved.authority.with_private_environment_roots(&var_dir, owner)?;
+        }
         if let Some(path) = &ledger_index_path {
             resolved.authority = resolved.authority.with_quiet_deny_write_exact([
                 path.clone(),

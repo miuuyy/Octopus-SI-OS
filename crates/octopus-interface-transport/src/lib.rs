@@ -2211,12 +2211,16 @@ fn interface_local_ipc_base(octopus_home: &Path) -> PathBuf {
 #[cfg(windows)]
 pub fn ensure_owner_only_directory(path: &Path, label: &str) -> Result<(), String> {
     use octopus_file_storage::windows;
-    match windows::create_private_directory(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            windows::verify_private_directory(path)
+    match windows::verify_private_directory(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match windows::create_private_directory(path) {
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    windows::verify_private_directory(path)
+                }
+                result => result,
+            }
         }
-        Err(error) => Err(error),
+        result => result,
     }.map_err(|error| format!("cannot establish private {label} '{}': {error}", path.display()))
 }
 

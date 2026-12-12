@@ -62,6 +62,29 @@ async function unpackRuntime(url, expected, destination, files = []) {
   run(path.join(process.env.SystemRoot, "System32", "tar.exe"), ["-xf", archive, ...files], destination);
 }
 
+async function installDesktopDriver(outputRoot) {
+  const pin = clientRuntime().windows_x64.cua_driver;
+  const owner = path.join(source, "worker_environment_kind/desktop_session/packages/octopus-system-gui-env/native/windows");
+  const directory = path.join(outputRoot, "bin", "cua");
+  const url = "https://github.com/trycua/cua/releases/download/cua-driver-rs-v" + pin.version
+    + "/cua-driver-rs-" + pin.version + "-windows-x86_64-binary.zip";
+  await unpackRuntime(url, pin.archive_sha256, directory, Object.keys(pin.files));
+  const helper = require(path.join(owner, "build.cjs")).buildWindowsDesktop(path.join(directory, "octopus-windows-desktop.exe"));
+  const programs = [...Object.keys(pin.files).map(name => path.join(directory, name)), helper];
+  for (const program of programs) checkBinary(program);
+  verifyStaticRuntime(programs);
+  const { describeWindowsDesktopDriver, receiptName } = require("../electron/windowsDesktopDriver.cjs");
+  const receipt = await describeWindowsDesktopDriver(directory);
+  const version = run(programs[0], ["--version"], directory, {
+    stdio: "pipe", encoding: "utf8", timeout: 15000,
+    env: { ...process.env, CUA_DRIVER_RS_TELEMETRY_ENABLED: "0", CUA_DRIVER_RS_UPDATE_CHECK: "0" },
+  }).trim();
+  if (version !== "cua-driver " + pin.version) throw new Error("Windows Computer Use runtime version disagrees with the distribution");
+  copyTree(path.join(owner, "licenses"), path.join(directory, "licenses"), { recursive: true });
+  copyFile(path.join(app, "native/runtime.json"), path.join(outputRoot, "native/runtime.json"));
+  fs.writeFileSync(path.join(directory, receiptName), JSON.stringify(receipt, null, 2) + "\n", { flag: "wx" });
+}
+
 async function installInterpreters(bin) {
   const { node, windows_x64: pin } = clientRuntime();
   const nodeFolder = `node-v${node}-win-x64`;
@@ -71,7 +94,11 @@ async function installInterpreters(bin) {
   fs.renameSync(path.join(bin, nodeFolder, "node.exe"), path.join(bin, "node.exe"));
   fs.renameSync(path.join(bin, nodeFolder, "LICENSE"), path.join(bin, "LICENSE-Node.txt"));
   fs.rmdirSync(path.join(bin, nodeFolder));
+  if (fs.existsSync(python)) throw new Error("Windows Python payload must be staged in a new directory");
   await unpackRuntime(`https://www.python.org/ftp/python/${pin.python}/python-${pin.python}-embed-amd64.zip`, pin.python_archive_sha256, python);
+  const pythonModules = fs.readdirSync(python, { withFileTypes: true })
+    .filter(entry => entry.isFile() && /\.(dll|pyd)$/.test(entry.name))
+    .map(entry => entry.name).sort();
   await installTimeZones(python, pin);
   const runtimes = [
     [path.join(bin, "node.exe"), node, ["-p", "process.versions.node"]],
@@ -82,6 +109,7 @@ async function installInterpreters(bin) {
     const actual = run(file, args, bin, { stdio: "pipe", encoding: "utf8" }).trim();
     if (actual !== expected) throw new Error(`Expected ${file} version ${expected}, got ${actual}`);
   }
+  return pythonModules;
 }
 
 async function installTimeZones(python, pin) {
@@ -149,8 +177,9 @@ async function buildWindowsRuntime({ outputRoot, mode }) {
   pack.copyRegistryBaseline(source, baselineRegistry, path.join(distribution, "system-baseline.json"));
   pack.copyRegistrySurface(source, registry);
   pack.copyLocalPackageDefinitions(packageDefinitions, localPackages);
+  const pythonModules = await installInterpreters(path.join(outputRoot, "bin"));
   await require("./windows-registry.cjs").prepareWindowsRegistry({
-    registry, baselineRegistry, localPackages, distribution, appRoot: outputRoot,
+    registry, baselineRegistry, localPackages, distribution, appRoot: outputRoot, pythonModules,
   });
   pack.copyLocalPackageDefinitions(localPackages, path.join(distribution, "local-packages"));
   const lives = [
@@ -183,7 +212,7 @@ async function buildWindowsRuntime({ outputRoot, mode }) {
   pack.copyBundledBinaries(binaries);
   pack.bundleManagedCodex(registries);
   pack.captureProviderSigningInputs(registries);
-  await installInterpreters(path.join(outputRoot, "bin"));
+  if (mode === "desktop") await installDesktopDriver(outputRoot);
   if (mode === "cli") {
     copyTree(path.join(repoRoot, "schemas"), path.join(outputRoot, "schemas"), { recursive: true });
     require("esbuild").buildSync({
@@ -200,14 +229,14 @@ function copyDependencies(directory) {
   for (const dependency of ["@noble/hashes", "ajv", "fast-deep-equal", "fast-uri", "json-schema-traverse", "require-from-string", "ws"]) {
     copyTree(path.join(app, "node_modules", dependency), path.join(directory, "node_modules", dependency), { recursive: true });
   }
-  const pty = "node_modules/node-pty";
+  const pty = "node_modules/node-pty-windows";
   const prebuilds = "prebuilds/win32-x64";
   for (const item of ["lib", "package.json", "LICENSE", prebuilds]) {
     copyTree(path.join(app, pty, item), path.join(directory, pty, item), {
       recursive: true, filter: file => !file.endsWith(".pdb") && !file.endsWith(".map") && !file.endsWith(".test.js"),
     });
   }
-  for (const file of ["conpty.node", "conpty_console_list.node", "pty.node", "winpty-agent.exe", "winpty.dll"]) {
+  for (const file of ["conpty.node", "conpty/conpty.dll", "conpty/OpenConsole.exe"]) {
     if (!fs.statSync(path.join(directory, pty, prebuilds, file)).isFile()) throw new Error(`Missing node-pty component: ${file}`);
   }
 }
@@ -216,8 +245,9 @@ function validateClient(executable, application) {
   const script = [
     'const storage = require("./native/build/octopus-filesystem.node")',
     'if(typeof storage.moveWriteThrough !== "function") throw new Error("Missing storage binding")',
-    'require("node-pty/lib/utils").loadNativeModule("conpty")',
-    'require("node-pty/lib/utils").loadNativeModule("conpty_console_list")',
+    'require("node-pty-windows/lib/utils").loadNativeModule("conpty")',
+    'require.resolve("node-pty-windows/lib/worker/conoutSocketWorker.js")',
+    'require("./electron/terminalHost.cjs").createTerminalHost()',
     'require("node:sqlite")',
     'require("./cli/transcript.cjs")',
     'require("./cli/client.cjs")',

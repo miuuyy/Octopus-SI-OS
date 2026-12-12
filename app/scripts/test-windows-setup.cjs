@@ -7,7 +7,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 const { copySnapshot } = require("../electron/localPackages.cjs");
-const { localEndpoint } = require("../electron/hostPlatform.cjs");
+const { localEndpoint, windowsRuntimeEnvironment } = require("../electron/hostPlatform.cjs");
+const { configureDesktopEnvironment, readHomeEnvironment, clientProcessEnvironment } = require("../electron/clientEnvironment.cjs");
 const { workspaceSetupForHome } = require("../electron/setupPaths.cjs");
 const { compileSetupPlan } = require("../cli/setup.cjs");
 const { workspaceInitializeRequestDigest } = require("../electron/workspaceSetup.cjs");
@@ -22,6 +23,31 @@ async function temporary(t) {
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   return root;
 }
+
+test("Windows desktop and CLI pin Home before reading .env and share the runtime environment", async t => {
+  const home = path.join(await temporary(t), "Home");
+  await createPrivateDirectory(home);
+  await fs.writeFile(path.join(home, ".env"), [
+    "OCTOPUS_HOME=X:\\Other", "Codex_Home=X:\\Unrelated", "Octopus_machine_codex_home=X:\\Elsewhere",
+    "OCTOPUS_MACHINE_CODEX_AUTH_FILE=X:\\Other\\auth.json", "OCTOPUS_PUBLICATION_LOCK_FILE=X:\\Other\\lock",
+    "OCTOPUS_CLIENT_LAB_SECRET=local", "Path=E:\\ignored",
+  ].join("\n"), { mode: 0o600 });
+  const inherited = { Path: "C:\\Tools;;C:\\APP\\BIN", octopus_client_admin_secret: "private", CODEX_HOME: "X:\\Personal" };
+  const desktop = { ...inherited };
+  assert.deepEqual(configureDesktopEnvironment(home, desktop, "win32"), { administratorSecret: "private", labSecret: "local" });
+  const cli = readHomeEnvironment(home, inherited, "win32");
+  const launch = windowsRuntimeEnvironment({ home, installationRoot: "C:\\App", runtimeBinary: "D:\\Run\\octopus.exe",
+    sourceRegistry: "E:\\Registry", userRoot: "C:\\Users\\Alex", inheritedPath: cli.PATH });
+  const child = clientProcessEnvironment(launch, cli, "win32");
+  assert.deepEqual(child, clientProcessEnvironment(launch, desktop, "win32"));
+  assert.equal(child.PATH, "C:\\App\\bin\\python;D:\\Run;C:\\App\\bin;C:\\Tools");
+  assert.equal(child.OCTOPUS_HOME, home);
+  assert.equal(child.OCTOPUS_PUBLICATION_LOCK_FILE, path.win32.join(home, "state", "publication.lock"));
+  assert.equal(child.OCTOPUS_MACHINE_CODEX_AUTH_FILE, path.win32.join(home, "interfaces", "world_provider_codex", "app-server-home", "auth.json"));
+  for (const env of [child, desktop]) {
+    assert.doesNotMatch(Object.keys(env).join("\n"), /^(CODEX_HOME|OCTOPUS_MACHINE_CODEX_HOME|OCTOPUS_CLIENT_(LAB|ADMIN)_SECRET)$/im);
+  }
+});
 
 test("Windows setup distinguishes explicit full access from a physical folder on another drive", () => {
   const home = "D:\\Пользователь\\My Home";

@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const pty = require("node-pty");
+const pty = process.platform === "win32" ? require("./windowsTerminal.cjs") : require("node-pty");
 
 const MAX_TRANSCRIPT_BYTES = 256 * 1024;
 const MAX_PREPARED_COMMAND_BYTES = 4 * 1024;
@@ -17,6 +17,7 @@ class TerminalHost extends EventEmitter {
   constructor() {
     super();
     this.sessions = new Map();
+    this.pendingExits = new Set();
   }
 
   open(ownerValue, request = {}) {
@@ -26,12 +27,12 @@ class TerminalHost extends EventEmitter {
     const rows = dimension(request.rows, 32);
     const key = terminalSessionKey(owner, terminalId);
     let session = this.sessions.get(key);
+    if (session?.stopping) throw new Error("terminal shell is closing");
     if (!session?.running) {
       session = this.createSession(owner, terminalId, cols, rows, request);
+    } else {
+      this.resizeSession(session, cols, rows);
     }
-    session.cols = cols;
-    session.rows = rows;
-    session.process.resize(cols, rows);
     return this.snapshot(session);
   }
 
@@ -39,10 +40,8 @@ class TerminalHost extends EventEmitter {
     const owner = terminalOwner(ownerValue);
     const terminalId = terminalIdValue(request.terminalId);
     const session = this.sessions.get(terminalSessionKey(owner, terminalId));
-    if (!session?.running) return null;
-    session.cols = dimension(request.cols, session.cols);
-    session.rows = dimension(request.rows, session.rows);
-    session.process.resize(session.cols, session.rows);
+    if (!session?.running || session.stopping) return null;
+    this.resizeSession(session, dimension(request.cols, session.cols), dimension(request.rows, session.rows));
     return this.snapshot(session);
   }
 
@@ -60,10 +59,15 @@ class TerminalHost extends EventEmitter {
 
   resize(ownerValue, terminalId, sessionId, request = {}) {
     const session = this.requireSession(terminalOwner(ownerValue), terminalId, sessionId);
-    session.cols = dimension(request.cols, session.cols);
-    session.rows = dimension(request.rows, session.rows);
-    session.process.resize(session.cols, session.rows);
+    this.resizeSession(session, dimension(request.cols, session.cols), dimension(request.rows, session.rows));
     return this.snapshot(session);
+  }
+
+  resizeSession(session, cols, rows) {
+    if (cols === session.cols && rows === session.rows) return;
+    session.process.resize(cols, rows);
+    session.cols = cols;
+    session.rows = rows;
   }
 
   close(ownerValue, terminalId) {
@@ -86,6 +90,10 @@ class TerminalHost extends EventEmitter {
     return this.closeMatching((session) => session.owner.senderId === senderId);
   }
 
+  closeDocument(senderId) {
+    return this.closeMatching((session) => session.owner.scope === "access" && session.owner.senderId === senderId);
+  }
+
   interruptAll() {
     return this.interruptMatching(() => true);
   }
@@ -103,7 +111,7 @@ class TerminalHost extends EventEmitter {
   prepareLaunchCommand() {
     let prepared = 0;
     for (const session of this.sessions.values()) {
-      if (!session.running || session.owner.scope !== "launch" || !session.command) continue;
+      if (!session.running || session.stopping || session.owner.scope !== "launch" || !session.command) continue;
       this.rejectLaunchSubmission(session, new Error("the prepared launch command was replaced"));
       session.awaitingLaunchSubmission = true;
       session.commandTyped = false;
@@ -144,7 +152,7 @@ class TerminalHost extends EventEmitter {
   interruptMatching(matches) {
     let interrupted = 0;
     for (const session of this.sessions.values()) {
-      if (!session.running || !matches(session)) continue;
+      if (!session.running || session.stopping || !matches(session)) continue;
       session.process.write("\x03");
       interrupted += 1;
     }
@@ -152,16 +160,20 @@ class TerminalHost extends EventEmitter {
   }
 
   async terminate(timeoutMs = 2_000) {
-    const running = [...this.sessions.values()].filter((session) => session.running);
-    const exits = running.map((session) => waitForExit(this, session.id));
-    for (const session of running) {
-      try {
-        session.process.kill("SIGTERM");
-      } catch {
+    let timeout;
+    try {
+      for (const session of this.sessions.values()) this.stopProcess(session, "SIGTERM");
+      await Promise.race([
+        Promise.all(this.pendingExits),
+        new Promise((resolve) => { timeout = setTimeout(resolve, timeoutMs); }),
+      ]);
+      if (process.platform === "win32" && this.pendingExits.size) {
+        throw new Error(`Timed out waiting for ${this.pendingExits.size} Windows terminal(s) to exit`);
       }
+    } finally {
+      clearTimeout(timeout);
+      this.closeAll();
     }
-    await Promise.race([Promise.all(exits), delay(timeoutMs)]);
-    this.closeAll();
   }
 
   closeAll() {
@@ -180,22 +192,23 @@ class TerminalHost extends EventEmitter {
 
   stopSession(key, session, signal = "SIGTERM") {
     if (this.sessions.get(key)?.id !== session.id) return;
+    this.stopProcess(session, signal);
     this.sessions.delete(key);
+    if (session.running && process.platform !== "win32") session.process.destroy();
+  }
+
+  stopProcess(session, signal) {
+    if (!session.running) return;
+    if (session.stopping) {
+      if (process.platform !== "win32" && signal === "SIGKILL") session.process.kill(signal);
+      return;
+    }
     if (session.typeTimer) clearTimeout(session.typeTimer);
     session.typeTimer = null;
     this.rejectLaunchSubmission(session, new Error("the boot terminal closed before command submission"));
-    const wasRunning = session.running;
-    session.running = false;
-    if (wasRunning) {
-      try {
-        session.process.kill(signal);
-      } catch {
-      }
-    }
-    try {
-      session.process.destroy();
-    } catch {
-    }
+    if (process.platform === "win32") session.process.kill();
+    else session.process.kill(signal);
+    session.stopping = true;
   }
 
   createSession(owner, terminalId, cols, rows, request) {
@@ -216,7 +229,7 @@ class TerminalHost extends EventEmitter {
       rows,
       process: null,
       running: true,
-      pid: null,
+      stopping: false,
       exitCode: null,
       signal: null,
       error: null,
@@ -242,20 +255,24 @@ class TerminalHost extends EventEmitter {
     });
     this.sessions.set(session.key, session);
     session.process = child;
-    session.pid = child.pid;
+    const { promise: exited, resolve: finish } = Promise.withResolvers();
+    this.pendingExits.add(exited);
     child.onData((data) => {
+      if (!session.running || session.stopping) return;
       this.append(session, data);
       this.scheduleCommandTyping(session, 160);
     });
-    child.onExit(({ exitCode, signal }) => {
+    child.onExit(({ exitCode, signal, error }) => {
+      if (!this.pendingExits.delete(exited)) return;
+      finish();
+      session.running = false;
       if (session.typeTimer) clearTimeout(session.typeTimer);
       session.typeTimer = null;
       this.rejectLaunchSubmission(session, new Error("the boot terminal exited before command submission"));
       if (this.sessions.get(session.key)?.id !== session.id) return;
-      session.running = false;
-      session.pid = null;
       session.exitCode = exitCode;
       session.signal = signal;
+      session.error = error ?? null;
       this.emit("exit", {
         owner: session.owner,
         terminalId,
@@ -276,6 +293,7 @@ class TerminalHost extends EventEmitter {
   }
 
   rejectLaunchSubmission(session, error) {
+    session.awaitingLaunchSubmission = false;
     session.submitLaunchWhenTyped = false;
     const waiters = [...session.launchSubmissionWaiters];
     session.launchSubmissionWaiters.clear();
@@ -283,11 +301,11 @@ class TerminalHost extends EventEmitter {
   }
 
   scheduleCommandTyping(session, delayMs) {
-    if (session.commandTyped || !session.running) return;
+    if (session.commandTyped || !session.running || session.stopping) return;
     if (session.typeTimer) clearTimeout(session.typeTimer);
     session.typeTimer = setTimeout(() => {
       session.typeTimer = null;
-      if (session.commandTyped || !session.running) return;
+      if (session.commandTyped || !session.running || session.stopping) return;
       if (this.sessions.get(session.key)?.id !== session.id) return;
       session.commandTyped = true;
       session.process.write(session.command);
@@ -320,6 +338,7 @@ class TerminalHost extends EventEmitter {
       throw new Error("terminal session is missing or stale");
     }
     if (!session.running) throw new Error("terminal shell has exited");
+    if (session.stopping) throw new Error("terminal shell is closing");
     return session;
   }
 
@@ -331,7 +350,7 @@ class TerminalHost extends EventEmitter {
       cwd: session.cwd,
       transcript: session.transcript,
       running: session.running,
-      pid: session.pid,
+      pid: session.running && session.process.pid > 0 ? session.process.pid : null,
       exitCode: session.exitCode,
       signal: session.signal,
       error: session.error,
@@ -363,17 +382,6 @@ function resolveShell() {
   }
   const file = process.env.SHELL || "/bin/zsh";
   return { file: absoluteExistingFile(file, "user shell"), args: [] };
-}
-
-function waitForExit(host, sessionId) {
-  return new Promise((resolve) => {
-    const onExit = (event) => {
-      if (event.sessionId !== sessionId) return;
-      host.off("exit", onExit);
-      resolve(true);
-    };
-    host.on("exit", onExit);
-  });
 }
 
 function terminalIdValue(value) {
@@ -445,10 +453,6 @@ function trimTranscript(value) {
   if (bytes <= MAX_TRANSCRIPT_BYTES) return value;
   const buffer = Buffer.from(value);
   return buffer.subarray(bytes - MAX_TRANSCRIPT_BYTES).toString("utf8");
-}
-
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 module.exports = { createTerminalHost };

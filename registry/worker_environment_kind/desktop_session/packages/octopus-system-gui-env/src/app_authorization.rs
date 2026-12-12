@@ -1,5 +1,8 @@
+#[cfg(unix)]
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -13,6 +16,13 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::protocol::application::{AppRef, Scope};
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AppApprovalConfig {
+    pub(crate) operator_interface: octopus_descriptors::InterfaceId,
+    pub(crate) resume_tool: String,
+}
 
 const MAX_RECORD_BYTES: u64 = 2 * 1024 * 1024;
 const RESPONSE_LABEL: &str = "operator.approval.response";
@@ -61,6 +71,7 @@ pub(crate) struct OriginalCall {
     pub source_artifact: ArtifactRef,
 }
 
+#[cfg(unix)]
 impl OriginalCall {
     pub(crate) fn source(&self) -> crate::protocol::application::Source {
         crate::protocol::application::Source { tool: self.tool.clone(), correlation_id: self.correlation_id.clone(),
@@ -199,6 +210,7 @@ impl PendingRequest {
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn validate_native_policy(application: &ApplicationTarget, native: Option<&crate::protocol::NativeAppPolicy>,
     digest: Option<&str>, configured: Option<&crate::config::ApplicationPolicy>) -> Result<(), String> {
     match (native, digest, configured) {
@@ -358,6 +370,7 @@ pub(crate) fn validate_result(value: &Value, request: &crate::protocol::Request)
     Ok(())
 }
 
+#[cfg(unix)]
 pub(crate) fn live_app_source(value: &Value, request: &crate::protocol::Request) -> Result<Option<crate::protocol::application::LiveAppSource>, String> {
     validate_result(value, request)?;
     let result: ApplicationResult = serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
@@ -375,6 +388,7 @@ pub(crate) fn live_app_source(value: &Value, request: &crate::protocol::Request)
     crate::protocol::application::LiveAppSource::from_state(&state, &grant, source).map(Some)
 }
 
+#[cfg(unix)]
 pub(crate) fn project_result(value: Value, evidence: Value, viewer: Value, request: &crate::protocol::Request) -> Result<Value, String> {
     let mut evidence: crate::protocol::Evidence = serde_json::from_value(evidence).map_err(|error| error.to_string())?;
     if let Some(source) = live_app_source(&value, request)? {
@@ -420,7 +434,7 @@ impl AdmittedDecision {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ApprovalBody { operator_approval_response: OperatorPermissionResponse }
+pub(crate) struct ApprovalBody { pub operator_approval_response: OperatorPermissionResponse }
 
 pub(crate) fn decode_resume(envelope: &InterfaceInvocationEnvelope, tool: &str) -> Result<ToolCallArtifact, String> {
     if envelope.read_artifact_manifest().map_err(|error| error.to_string())?.label != RESPONSE_LABEL {
@@ -445,10 +459,14 @@ pub(crate) fn record_path(root: &Path, request_id: &str, suffix: &str) -> Result
     Ok(root.join(format!("app-{digest}.{suffix}.json")))
 }
 
+#[cfg(windows)]
+use crate::windows::files::{read_record_bounded, create_record_bounded};
+
 pub(crate) fn read_record<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
     read_record_bounded(path, MAX_RECORD_BYTES)
 }
 
+#[cfg(unix)]
 pub(crate) fn read_record_bounded<T: for<'de> Deserialize<'de>>(path: &Path, limit: u64) -> Result<T, String> {
     crate::native_connection::validate_directory(path.parent().ok_or("application record has no private parent")?)?;
     let mut file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW)
@@ -468,6 +486,7 @@ pub(crate) fn create_record<T: Serialize>(path: &Path, record: &T) -> Result<(),
     create_record_bounded(path, record, MAX_RECORD_BYTES)
 }
 
+#[cfg(unix)]
 pub(crate) fn create_record_bounded<T: Serialize>(path: &Path, record: &T, limit: u64) -> Result<(), String> {
     let parent = path.parent().ok_or("application record has no private parent")?;
     crate::native_connection::validate_directory(parent)?;
@@ -488,8 +507,12 @@ pub(crate) fn admit_response(_ctx: &octopus_tool_door_runtime::InterfaceLiftCont
     let pending: PendingRequest = read_record(&record_path(root, &response.request_id, "request")?)?;
     pending.validate()?;
     let request = &pending.request;
+    #[cfg(unix)]
     validate_native_policy(&request.application, pending.native_policy.as_ref(), pending.native_policy_digest.as_deref(), config.host.as_ref().and_then(|host| host.application_policy.as_ref()))?;
+    #[cfg(unix)]
     let approval = config.app_approval.as_ref().ok_or("application approval configuration is absent")?;
+    #[cfg(windows)]
+    let approval = &config.app_approval;
     pending.validate_config(approval)?;
     let metadata = envelope.metadata().map_err(|error| error.to_string())?;
     let runtime = envelope.runtime().map_err(|error| error.to_string())?;
@@ -519,7 +542,9 @@ pub(crate) fn admit_response(_ctx: &octopus_tool_door_runtime::InterfaceLiftCont
         return Err("application decision does not match the exact verifier-admitted request and scope".into());
     }
     response.validate(&request.request_id, &request.call_id, request.permission_offer.as_ref())?;
+    #[cfg(unix)]
     let connection = crate::native_connection::PrivateConnection::read(&root.join("connection.json"), door.as_str())?;
+    #[cfg(unix)]
     if connection.host_generation != request.scope.host_generation {
         return Err("application approval belongs to a retired native host".into());
     }
@@ -569,6 +594,7 @@ impl PendingRequest {
     }
 }
 
+#[cfg(unix)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PermissionRecord {
@@ -577,6 +603,7 @@ pub(crate) struct PermissionRecord {
     pub decision: AdmittedDecision,
 }
 
+#[cfg(unix)]
 impl PermissionRecord {
     fn validate(&self, persistence: OperatorPermissionPersistence) -> Result<(), String> {
         self.request.validate()?;
@@ -603,6 +630,7 @@ pub(crate) fn permission_offer(client: InterfaceId, policy: &crate::protocol::Na
     OperatorPermissionOffer { client_interface: client, offered_choices: choices }
 }
 
+#[cfg(unix)]
 fn permission_path(root: &Path, request: &OperatorRequest, persistence: OperatorPermissionPersistence) -> Result<PathBuf, String> {
     let offer = request.permission_offer.as_ref().ok_or("application permission has no immutable offer")?;
     let (name, key) = match persistence {
@@ -615,6 +643,7 @@ fn permission_path(root: &Path, request: &OperatorRequest, persistence: Operator
     Ok(root.join(format!("app-permission-{name}-{digest}.json")))
 }
 
+#[cfg(unix)]
 fn permission_lock(root: &Path) -> Result<std::fs::File, String> {
     crate::native_connection::validate_directory(root)?;
     let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
@@ -631,6 +660,7 @@ fn permission_lock(root: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
+#[cfg(unix)]
 fn read_permission(root: &Path, request: &OperatorRequest, persistence: OperatorPermissionPersistence) -> Result<Option<PermissionRecord>, String> {
     let path = permission_path(root, request, persistence)?;
     if !path.try_exists().map_err(|error| error.to_string())? { return Ok(None); }
@@ -647,6 +677,7 @@ fn read_permission(root: &Path, request: &OperatorRequest, persistence: Operator
     Ok(Some(record))
 }
 
+#[cfg(unix)]
 pub(crate) fn lookup_permission(private: &Path, shared: Option<&Path>, request: &OperatorRequest) -> Result<Option<PermissionRecord>, String> {
     if request.permission_offer.is_none() { return Ok(None); }
     if let Some(record) = read_permission(private, request, OperatorPermissionPersistence::Session)? { return Ok(Some(record)); }
@@ -656,6 +687,7 @@ pub(crate) fn lookup_permission(private: &Path, shared: Option<&Path>, request: 
     read_permission(shared, request, OperatorPermissionPersistence::Always)
 }
 
+#[cfg(unix)]
 pub(crate) fn remember_permission(private: &Path, shared: Option<&Path>, request: &OperatorRequest,
     decision: &AdmittedDecision) -> Result<(), String> {
     decision.validate(request)?;
@@ -683,6 +715,7 @@ pub(crate) fn remember_permission(private: &Path, shared: Option<&Path>, request
     result
 }
 
+#[cfg(unix)]
 pub(crate) fn computer_use_enabled(root: &Path) -> Result<bool, String> {
     crate::native_connection::validate_directory(root)?;
     let path = root.join("computer-use.json");
@@ -699,6 +732,7 @@ pub(crate) fn computer_use_enabled(root: &Path) -> Result<bool, String> {
     Ok(record.enabled)
 }
 
+#[cfg(unix)]
 pub(crate) fn application_preferences(root: &Path, bundle: Option<&str>) -> Result<Value, String> {
     let _lock = permission_lock(root)?;
     if bundle.is_some_and(|id| id.is_empty() || id.trim() != id || id.len() > 4096 || id.contains('\0')) {

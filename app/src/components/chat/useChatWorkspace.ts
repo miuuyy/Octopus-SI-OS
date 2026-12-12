@@ -2303,8 +2303,14 @@ export function useChatWorkspace(
           const authoredAgent = turn.runId
             ? null
             : agentPresets.find((agent) => agent.id === turn.agentPresetId) ?? null;
-          if (!turn.runId && !authoredAgent) {
-            throw new Error("A new task requires one exact named Agent before runtime authoring.");
+          if (!turn.runId) {
+            if (!authoredAgent || authoredAgent.projectEeId !== turn.eeId || authoredAgent.workerInterfaceId !== turn.workerInterfaceId) {
+              throw new Error("A new task requires one exact named Agent before runtime authoring.");
+            }
+            const worker = executionContexts.find(context => context.eeId === turn.eeId)?.workers
+              .find(candidate => candidate.id === turn.workerInterfaceId);
+            const failure = clientAgentCapabilitySelectionFailure(authoredAgent, worker ?? null, turn.applicationIds, turn.driverNames, turn.accessMode);
+            if (failure) throw new Error(failure);
           }
           if (
             !turn.runId
@@ -2775,8 +2781,8 @@ export function useChatWorkspace(
       providerModel: activeProviderModel?.model ?? "",
       reasoningEffort,
       serviceTier,
-      applicationIds: submissionRunId ? [] : applicationIds,
-      driverNames: submissionRunId ? [] : driverNames,
+      applicationIds: submissionRunId ? [] : [...applicationIds],
+      driverNames: submissionRunId ? [] : [...driverNames],
       accessMode: submissionRunId ? "project_access" : accessMode,
       endpoint,
       continuation: submissionRunId ? null : continuation,

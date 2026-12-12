@@ -21,6 +21,12 @@ pub struct ResolvedProcessAuthority {
 pub struct ProcessAuthority {
     #[cfg(windows)]
     writable_directories: BTreeSet<PathBuf>,
+    #[cfg(windows)]
+    delegated_read_slots: BTreeMap<String, PathBuf>,
+    #[cfg(windows)]
+    private_environment_roots: BTreeSet<PathBuf>,
+    #[cfg(windows)]
+    allow_windows_registry_read: bool,
     sandbox_mode: octopus_descriptors::ProcessSandboxMode,
     readable: BTreeSet<PathBuf>,
     writable: BTreeSet<PathBuf>,
@@ -147,6 +153,12 @@ impl ProcessAuthority {
         Ok(Self {
             #[cfg(windows)]
             writable_directories: BTreeSet::new(),
+            #[cfg(windows)]
+            delegated_read_slots: BTreeMap::new(),
+            #[cfg(windows)]
+            private_environment_roots: BTreeSet::new(),
+            #[cfg(windows)]
+            allow_windows_registry_read: false,
             sandbox_mode,
             readable,
             writable,
@@ -179,6 +191,27 @@ impl ProcessAuthority {
 
     pub fn writable(&self) -> &BTreeSet<PathBuf> {
         &self.writable
+    }
+
+    #[cfg(windows)]
+    pub fn with_private_environment_roots(
+        mut self,
+        own: &Path,
+        owner: Option<&Path>,
+    ) -> Result<Self, String> {
+        let own = normalize_existing_path(own.to_owned())?;
+        if !self.writable.contains(&own) {
+            return Err("private environment is outside the process's writable roots".into());
+        }
+        self.private_environment_roots = BTreeSet::from([own.clone()]);
+        if let Some(path) = owner {
+            let path = normalize_existing_path(path.to_owned())?;
+            if !self.readable.contains(&path) || (path != own && self.writable.contains(&path)) {
+                return Err("shared private environment requires a declared read-only root".into());
+            }
+            self.private_environment_roots.insert(path);
+        }
+        Ok(self)
     }
 
     pub fn with_quiet_deny_write_exact(
@@ -250,6 +283,9 @@ impl ProcessAuthority {
             let mut policy = LaunchPolicy {
                 publications: Vec::new(),
                 owner_sid: None,
+                delegated_read_slots: self.delegated_read_slots.clone(),
+                private_environment_roots: self.private_environment_roots.clone(),
+                connect: BTreeSet::new(),
                 directories: self.writable_directories.clone(),
                 read: self.readable.clone(),
                 write: self.writable.clone(),
@@ -261,6 +297,7 @@ impl ProcessAuthority {
                 network: self.allow_network,
                 local_ipc: self.allow_local_ipc,
                 application_launch: self.allow_application_launch,
+                registry_read: self.allow_windows_registry_read,
                 delegate: self.allow_sandbox_delegation,
                 process_signals: self.allow_process_signals,
                 deny_write: self.quiet_deny_write_exact.clone(),
@@ -678,6 +715,16 @@ impl ProcessAuthoritySpecExecution for ProcessAuthoritySpec {
             let parent = command.parent().ok_or("resolved executable has no parent directory")?;
             readable.insert(normalize_existing_path(parent.join(&binding.relative_path))?);
         }
+        #[cfg(windows)]
+        for binding in &self.windows_runtime_libraries {
+            let exe = resolve_executable(&binding.executable, &repository_root, search_path)?;
+            let parent = exe.parent().ok_or("Windows runtime executable has no parent")?;
+            let library = normalize_existing_path(parent.join(&binding.relative_path))?;
+            if library.parent() != Some(parent) || !library.is_file() {
+                return Err(format!("Windows runtime library is not an adjacent file: {}", library.display()));
+            }
+            executable_exact.insert(library);
+        }
         let mut writable_exact_parents = BTreeSet::new();
         let has_argument_paths = !self.read_argument_paths.is_empty()
             || !self.write_argument_paths.is_empty()
@@ -717,6 +764,10 @@ impl ProcessAuthoritySpecExecution for ProcessAuthoritySpec {
         writable.extend(extra_writable);
         executable.extend(extra_executable);
         readable_exact.extend(extra_readable_exact);
+        #[cfg(not(windows))]
+        if self.allow_windows_registry_read || !self.windows_runtime_libraries.is_empty() {
+            return Err("Windows process authority requires a Windows host".into());
+        }
         let authority = ProcessAuthority::resolve(
             readable,
             writable,
@@ -736,6 +787,13 @@ impl ProcessAuthoritySpecExecution for ProcessAuthoritySpec {
         #[cfg(windows)]
         let authority = {
             let mut authority = authority;
+            authority.allow_windows_registry_read = self.allow_windows_registry_read;
+            if self.allow_sandbox_delegation {
+                authority.delegated_read_slots = self.read_root_slots.iter()
+                    .chain(&self.optional_read_root_slots)
+                    .filter_map(|slot| root_slots.get(slot).map(|path| (slot.clone(), path.clone())))
+                    .collect();
+            }
             authority.writable_directories = self.write_root_slots.iter()
                 .chain(&self.optional_write_root_slots)
                 .filter_map(|slot| root_slots.get(slot))

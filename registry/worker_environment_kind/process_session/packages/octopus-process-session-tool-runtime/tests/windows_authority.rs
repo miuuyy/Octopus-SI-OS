@@ -7,6 +7,30 @@ use std::fs;
 use std::path::Path;
 
 #[test]
+fn windows_delegation_snapshot_allows_only_readers_until_its_owner_closes() {
+    use octopus_file_storage::windows as storage;
+    use std::io::{Read, Write};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().canonicalize().unwrap().join("private");
+    storage::create_private_directory(&path).unwrap();
+    let directory = storage::open_directory(&path).unwrap();
+    let name = std::ffi::OsStr::new("decoded-call");
+    let mut writer = storage::create_private_temporary_child(&directory, name).unwrap();
+    writer.write_all(b"owner call").unwrap();
+    let mut reader = storage::open_child(&directory, name, false).unwrap();
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, b"owner call");
+    assert!(storage::open_regular_rw(&path.join(name)).is_err());
+    assert!(storage::open_child_for_removal(&directory, name).is_err());
+    drop(reader);
+    drop(writer);
+    let error = storage::open_child(&directory, name, false).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[test]
 fn windows_environment_preserves_host_evidence_regardless_of_case() {
     for name in [
         "Octopus_Interface_Descriptor_Json",
@@ -82,6 +106,7 @@ fn check_unproven_delegation(work: &Path, enabled: bool) {
         tool: "probe".into(),
         movement_seq: 1,
         generation: "0".repeat(64),
+        owner_decode_hash: None,
     };
     let delegation = delegate(request, &mut prepared).unwrap();
     let job = ProcessJob::new().unwrap();
@@ -137,22 +162,22 @@ fn windows_process_enforces_exact_roots() {
         drop(listener);
         return;
     }
-    let executable = Path::new(env!("CARGO_BIN_EXE_octopus-windows-process-authority"));
-    if std::env::var_os("OCTOPUS_WINDOWS_PROCESS_AUTHORITY").as_deref()
-        != Some(executable.as_os_str())
-    {
+    let Some(executable) = std::env::var_os("OCTOPUS_WINDOWS_PROCESS_AUTHORITY") else {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "windows_process_enforces_exact_roots",
                 "--nocapture",
             ])
-            .env("OCTOPUS_WINDOWS_PROCESS_AUTHORITY", executable)
+            .env("OCTOPUS_WINDOWS_PROCESS_AUTHORITY", env!("CARGO_BIN_EXE_octopus-windows-process-authority"))
             .status()
             .unwrap();
         assert!(status.success());
         return;
-    }
+    };
+    let executable = Path::new(&executable);
+    assert!(executable.is_absolute() && executable.is_file());
+    assert_eq!(executable.file_name().unwrap(), "octopus-windows-process-authority.exe");
     for enabled in [false, true] {
         run_exact_roots_probe(executable, enabled);
     }

@@ -191,6 +191,39 @@ the child processes and ConPTY provides interactive terminals. If the host
 cannot enforce the declared scope it refuses the operation. In particular, a
 persistent command may not outlive the isolation on which its grant depends.
 
+An interpreter can declare `windows_runtime_libraries` for individual DLL and
+PYD files adjacent to an executable in `executable_commands`. The launcher
+resolves each file independently. Reading a directory does not grant execution
+of its contents. `allow_windows_registry_read` separately grants the Windows
+`registryRead` capability for loading components that require it. Both grants
+default to absent and a copied descriptor can only narrow them.
+
+The Windows desktop door uses this same local transport contract as the
+browser. The client hosts the driver for a single Home. The run's grant,
+an active operator session, the app permission and current window identity
+must all hold at once. A launch decision cannot authorize window input.
+An observation is consumed by an input attempt. Stop invalidates pending
+decisions and observations. A lost reply never causes automatic replay.
+
+For a private local host, the door reads its connection files and the tool
+receives a private copy of the declared input. The launcher resolves the
+tool's exact connection against the door's declared read-only slots and passes a
+connected named-pipe handle into the tool's AppContainer. The tool cannot
+use that permission to bind the address or connect to a sibling endpoint.
+The client and door accept a temporary read-only access rule on the host
+directory and its direct files only while the launcher holds a registration
+for that AppContainer and the directory's volume and file ID.
+
+While an interface runs, its launcher registers the process's own private
+directory for writing and any separate `private_environment_root_slot`
+for reading. The registration names the AppContainer, volume, directory
+file ID and access mode. It adds no authority and ends with the grant.
+The runtime checks ownership and these exact permissions both when loading
+the configuration and when detecting changes. It opens the environment
+file through that directory handle. Only inherited permissions from the
+registered directory may cover the file, which must have a single link.
+Other read roots and local host registrations do not qualify.
+
 A Home coordinates file publications by taking byte-range locks on
 `state/publication.lock`. The file stores no state. Volume and file IDs in
 Windows directory preimages travel as unsigned decimal strings so readers

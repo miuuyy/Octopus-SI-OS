@@ -6,15 +6,20 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
-const { blake3 } = require("@noble/hashes/blake3.js");
-const { localEndpoint, nativePath } = require("../electron/hostPlatform.cjs");
-const windowsStorage = require("../electron/windowsStorage.cjs");
-const browser = "../../registry/worker_environment_kind/browser_session/packages/octopus-browser-session-env/native";
+const installed = process.argv[2] === "--installed";
+const appRoot = installed ? path.resolve(path.dirname(process.execPath), "..") : path.resolve(__dirname, "..");
+const load = require("node:module").createRequire(path.join(appRoot, "package.json"));
+const { blake3 } = load("@noble/hashes/blake3.js");
+const { localEndpoint, nativePath } = load("./electron/hostPlatform.cjs");
+const windowsStorage = load("./electron/windowsStorage.cjs");
+const registry = path.join(appRoot, installed ? "local-packages" : "..", "registry");
+const browser = path.join(registry, "worker_environment_kind/browser_session/packages/octopus-browser-session-env/native");
 const { planBrowserNativeHost } = require(browser + "/setup-host.cjs");
 const { createBrowserEngineHost } = require(browser + "/electron-host.cjs");
 
 test("Browser setup publishes a private authenticated endpoint and withdraws it on shutdown", { timeout: 15000 }, async () => {
   const windows = process.platform === "win32";
+  if (windows) windowsStorage.nativeWindowsStorage().configureFileOwner();
   const root = await fs.realpath(await fs.mkdtemp(path.join(windows ? os.tmpdir() : "/tmp", "browser-ipc-")));
   const home = path.join(root, windows ? "Мой браузер ".repeat(6) + "歷史" : "Home");
   let host, client;

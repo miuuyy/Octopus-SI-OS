@@ -24,6 +24,12 @@ import { restorePaneTabs } from "./paneTabs";
 
 export type SecondaryPaneTabState = WorkspacePaneTabState;
 
+export function browserAddressTab(tabs: readonly SecondaryPaneTabState[], activeId: string) {
+  const selected = tabs.find(tab => tab.id === activeId);
+  if (selected?.target.kind === "client_browser" || selected?.target.kind === "launcher") return selected;
+  return tabs.findLast(({ target }) => target.kind === "client_browser" || target.kind === "launcher" && target.browserOnly);
+}
+
 export type WorkspacePaneLayout = {
   activePane: "primary" | "secondary";
   focused: boolean;
@@ -250,7 +256,8 @@ function normalizeWorkspacePaneTarget(value: unknown): SecondaryPaneTabState["ta
         source = { kind: "worker_environment", target };
       } else return null;
     }
-    return { kind: "launcher", runId: boundedPaneText(row.runId, 512), workspaceKey, ...(source ? { source } : {}) };
+    return { kind: "launcher", runId: boundedPaneText(row.runId, 512), workspaceKey, ...(source ? { source } : {}),
+      ...(row.browserOnly === true ? { browserOnly: true } : {}) };
   }
   if (row.kind === "surface") {
     const surfaceId = boundedPaneText(row.surfaceId, 512);

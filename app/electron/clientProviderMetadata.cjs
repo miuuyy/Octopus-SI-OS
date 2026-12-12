@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { createPrivateDirectory } = require("./windowsStorage.cjs");
 const { modelServiceTiers, validateModelServiceTier } = require("./providerModelTiers.cjs");
 const {
   readInterfaceEnvironmentDeclarations,
@@ -211,7 +212,7 @@ function createClientProviderMetadata({ registryRoot, sourceRegistryRoot, octopu
     if (typeof value !== "string" || !value.trim() || value.includes("\0")) {
       throw new Error(`Provider '${descriptor.id}' credential '${authEnvKey}' must be a non-empty value.`);
     }
-    await fs.mkdir(path.join(home, "interfaces"), { recursive: true, mode: 0o700 });
+    await createPrivateDirectory(home);
     await writeInterfacePrivateValues(interfaceDir, descriptor.id, declaredNames, { [authEnvKey]: value });
     if (registryRoot() !== root || octopusHome() !== home) {
       throw new Error("Provider credential scope changed during setup.");

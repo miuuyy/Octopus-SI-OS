@@ -3,10 +3,11 @@ module.exports = { applicationLogoFileName, atomicWritePrivateEnvironment, mutat
 const fs = require("node:fs/promises");
 const crypto = require("node:crypto");
 const path = require("node:path");
+const { createPrivateDirectory, moveFile, openOwnedFile, privateEntry, syncDirectory, verifyOpenedFile } = require("../windowsStorage.cjs");
 const { APPLICATION_LOGO_MAX_BYTES, INTERFACE_PRIVATE_ENVIRONMENT_FILE, INTERFACE_PRIVATE_ENVIRONMENT_MAX_BYTES, INTERFACE_PRIVATE_RESERVED_ENV } = require("./constants.cjs");
 const { readOptionalRegularJsonDocument, readRegularJsonDocument, requirePlainDirectory } = require("./jsonFiles.cjs");
 const { normalizeRuntimeLaunchEnvironment, parseApplicationManifest, resolveAuthoredApplicationSetupFields } = require("./sidecars.cjs");
-const { exactObjectKeys, isPathInside, isPlainRecord, requiredDigest, requiredSafeRegistryId, requiredString, stringValue, syncDirectory, validJsonPointer } = require("./values.cjs");
+const { exactObjectKeys, isPathInside, isPlainRecord, requiredDigest, requiredSafeRegistryId, requiredString, stringValue, validJsonPointer } = require("./values.cjs");
 
 let applicationPrivateConfigurationMutationTail = Promise.resolve();
 
@@ -158,23 +159,34 @@ async function readInterfacePrivateEnvironmentDocument(directory, interfaceId, d
   }
   let stat;
   try {
-    stat = await fs.lstat(file);
+    stat = await fs.lstat(file, { bigint: true });
   } catch (error) {
     if (error?.code === "ENOENT") return { present: false, digest: "", values: new Map() };
     throw error;
   }
   validateInterfacePrivateFileStat(file, stat);
-  const body = await fs.readFile(file);
-  const after = await fs.lstat(file);
-  validateInterfacePrivateFileStat(file, after);
-  if (stat.dev !== after.dev || stat.ino !== after.ino || stat.size !== after.size || stat.mtimeMs !== after.mtimeMs) {
-    throw new Error(`interface private environment '${interfaceId}' changed while it was read`);
-  }
+  const changed = () => new Error(`interface private environment '${interfaceId}' changed while it was read`);
+  const handle = await openOwnedFile(file);
+  let body;
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (!sameFileVersion(stat, opened)) throw changed();
+    body = Buffer.alloc(Number(opened.size));
+    let offset = 0;
+    while (offset < body.length) {
+      const { bytesRead } = await handle.read(body, offset, body.length - offset, offset);
+      if (bytesRead === 0) throw changed();
+      offset += bytesRead;
+    }
+    const after = await fs.lstat(file, { bigint: true });
+    validateInterfacePrivateFileStat(file, after);
+    if (!sameFileVersion(stat, after) || !sameFileVersion(stat, await handle.stat({ bigint: true }))) throw changed();
+  } finally { await handle.close(); }
   let document;
   try {
-    document = JSON.parse(body.toString("utf8"));
-  } catch (error) {
-    throw new Error(`interface private environment '${interfaceId}' is malformed JSON: ${error.message}`);
+    document = JSON.parse(new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(body));
+  } catch {
+    throw new Error(`interface private environment '${interfaceId}' is malformed JSON`);
   }
   exactObjectKeys(document, ["schema_version", "interface", "values"], ["schema_version", "interface", "values"], `interface private environment ${interfaceId}`);
   if (document.schema_version !== 1 || document.interface !== interfaceId || !isPlainRecord(document.values)) {
@@ -194,25 +206,42 @@ async function readInterfacePrivateEnvironmentDocument(directory, interfaceId, d
   };
 }
 
+function sameFileVersion(before, after) {
+  return before.dev === after.dev && before.ino === after.ino && before.size === after.size
+    && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs;
+}
+
 function validateInterfacePrivateFileStat(file, stat) {
   if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`interface private environment '${file}' must be a regular file`);
+  if (Number(stat.nlink) !== 1) throw new Error(`interface private environment '${file}' must have a single link`);
   if (stat.size > INTERFACE_PRIVATE_ENVIRONMENT_MAX_BYTES) {
     throw new Error(`interface private environment '${file}' exceeds ${INTERFACE_PRIVATE_ENVIRONMENT_MAX_BYTES} bytes`);
   }
   validateOwnerOnlyStat(file, stat, false);
 }
 
+async function interfaceStorageRoot(root, create) {
+  // A fresh Home need not have any interface state before the first account probe.
+  try {
+    await requirePlainDirectory(root, "Interface storage root");
+  } catch (error) {
+    if (!create || error?.code !== "ENOENT" || path.basename(root) !== "interfaces") throw error;
+    await requirePlainDirectory(path.dirname(root), "Octopus Home");
+    await createPrivateDirectory(root);
+    await requirePlainDirectory(root, "Interface storage root");
+  }
+}
+
 async function validateInterfacePrivateDirectory(directory, create) {
+  await interfaceStorageRoot(path.dirname(directory), create);
   try {
     const stat = await fs.lstat(directory);
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`interface private directory '${directory}' must be a real directory`);
     validateOwnerOnlyStat(directory, stat, true);
   } catch (error) {
     if (!create || error?.code !== "ENOENT") throw error;
-    const parent = path.dirname(directory);
-    await requirePlainDirectory(parent, `interface private root ${parent}`);
     try {
-      await fs.mkdir(directory, { mode: 0o700 });
+      await createPrivateDirectory(directory, { exclusive: true });
     } catch (mkdirError) {
       if (mkdirError?.code !== "EEXIST") throw mkdirError;
     }
@@ -223,12 +252,11 @@ async function validateInterfacePrivateDirectory(directory, create) {
 }
 
 function validateOwnerOnlyStat(label, stat, directory) {
-  if (process.platform === "win32") return;
   const currentUid = typeof process.geteuid === "function" ? process.geteuid() : null;
-  if (currentUid !== null && Number.isSafeInteger(stat.uid) && stat.uid !== currentUid) {
+  if (currentUid !== null && Number(stat.uid) !== currentUid) {
     throw new Error(`${directory ? "interface private directory" : "interface private environment"} '${label}' is not owned by the current user`);
   }
-  if ((stat.mode & 0o077) !== 0) {
+  if (!privateEntry(label, stat.mode)) {
     throw new Error(`${directory ? "interface private directory" : "interface private environment"} '${label}' is not owner-only`);
   }
 }
@@ -322,7 +350,7 @@ async function mutateApplicationPrivateConfigurationUnlocked(registryRootValue, 
   if (updates.size === 0 && clears.length === 0) throw new Error("application private configuration mutation contains no changes");
 
   const interfacePrivateRoot = path.join(octopusHomeRoot, "interfaces");
-  await requirePlainDirectory(interfacePrivateRoot, `interface private root ${interfacePrivateRoot}`);
+  await interfaceStorageRoot(interfacePrivateRoot, true);
   const interfacePrivateDirectory = path.join(interfacePrivateRoot, interfaceId);
   let current;
   try {
@@ -356,10 +384,7 @@ async function mutateApplicationPrivateConfigurationUnlocked(registryRootValue, 
   const file = path.join(interfacePrivateDirectory, INTERFACE_PRIVATE_ENVIRONMENT_FILE);
   if (values.size === 0) {
     if (!current.present) throw new Error(`application private configuration '${interfaceId}' has no saved values to clear`);
-    const unchanged = await readInterfacePrivateEnvironmentDocument(interfacePrivateDirectory, interfaceId, declaredNames);
-    if (unchanged.digest !== current.digest) throw new Error(`application private configuration '${interfaceId}' changed before removal`);
-    await fs.unlink(file);
-    await syncDirectory(interfacePrivateDirectory);
+    await removePrivateEnvironment(file, current.digest, interfaceId, declaredNames);
     return { interfaceId, documentStatus: "absent", documentDigest: null, configuredFields: 0 };
   }
   await atomicWritePrivateEnvironment(file, body, current.present ? current.digest : null, interfaceId, declaredNames);
@@ -399,10 +424,7 @@ async function writeInterfacePrivateValuesUnlocked(interfacePrivateDirectory, in
   }
   const file = path.join(interfacePrivateDirectory, INTERFACE_PRIVATE_ENVIRONMENT_FILE);
   if (values.size === 0) {
-    if (current.present) {
-      await fs.unlink(file);
-      await syncDirectory(interfacePrivateDirectory);
-    }
+    if (current.present) await removePrivateEnvironment(file, current.digest, interfaceId, declaredNames);
     return new Map();
   }
   const document = {
@@ -418,27 +440,48 @@ async function writeInterfacePrivateValuesUnlocked(interfacePrivateDirectory, in
   return (await readInterfacePrivateEnvironmentDocument(interfacePrivateDirectory, interfaceId, declaredNames)).values;
 }
 
+async function removePrivateEnvironment(file, expectedDigest, interfaceId, declaredNames) {
+  const directory = path.dirname(file);
+  const current = await readInterfacePrivateEnvironmentDocument(directory, interfaceId, declaredNames);
+  if (!current.present || current.digest !== expectedDigest) {
+    throw new Error(`application private configuration '${interfaceId}' changed before removal`);
+  }
+  await fs.unlink(file);
+  await syncDirectory(directory);
+}
+
 async function atomicWritePrivateEnvironment(file, body, expectedDigest, interfaceId, declaredNames) {
   const directory = path.dirname(file);
+  if (body.byteLength > INTERFACE_PRIVATE_ENVIRONMENT_MAX_BYTES) {
+    throw new Error(`interface private environment '${interfaceId}' exceeds ${INTERFACE_PRIVATE_ENVIRONMENT_MAX_BYTES} bytes`);
+  }
+  await validateInterfacePrivateDirectory(directory, false);
   const temporary = path.join(directory, `.${INTERFACE_PRIVATE_ENVIRONMENT_FILE}.${process.pid}.${crypto.randomUUID()}.tmp`);
-  let handle;
+  const handle = await fs.open(temporary, "wx", 0o600);
+  let committed = false;
   try {
-    handle = await fs.open(temporary, "wx", 0o600);
-    await handle.writeFile(body);
-    await handle.sync();
-    await handle.close();
-    handle = null;
-    const temporaryStat = await fs.lstat(temporary);
-    validateInterfacePrivateFileStat(temporary, temporaryStat);
+    let written;
+    try {
+      await verifyOpenedFile(temporary, handle);
+      validateInterfacePrivateFileStat(temporary, await handle.stat({ bigint: true }));
+      await handle.writeFile(body);
+      await handle.sync();
+      written = await handle.stat({ bigint: true });
+    } finally { await handle.close(); }
     const current = await readInterfacePrivateEnvironmentDocument(directory, interfaceId, declaredNames);
     if ((current.present ? current.digest : null) !== expectedDigest) {
       throw new Error(`application private configuration '${interfaceId}' changed before commit`);
     }
-    await fs.rename(temporary, file);
+    const staged = await fs.lstat(temporary, { bigint: true });
+    validateInterfacePrivateFileStat(temporary, staged);
+    if (written.dev !== staged.dev || written.ino !== staged.ino || staged.size !== BigInt(body.byteLength)) {
+      throw new Error(`application private configuration '${interfaceId}' changed during staging`);
+    }
+    await moveFile(temporary, file, expectedDigest !== null);
+    committed = true;
     await syncDirectory(directory);
   } finally {
-    await handle?.close().catch(() => {});
-    await fs.rm(temporary, { force: true }).catch(() => {});
+    if (!committed) await fs.rm(temporary, { force: true });
   }
 }
 

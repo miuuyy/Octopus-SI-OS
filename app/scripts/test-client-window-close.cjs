@@ -46,16 +46,18 @@ function fixture() {
     globalDictationAccessToken: "foreign", clearGlobalDictationShortcut: () => effects.push("dictation.clear"),
     cdpViewerManager: { closeOwner: (token) => effects.push(`cdp.close:${token}`) }, processViewerManager: { closeOwner: (token) => effects.push(`process.close:${token}`) },
     desktopSurfaceHost: { pauseOwner: async (senderId) => effects.push(`desktop.pause:${senderId}`) },
-    nativeBrowserSurface: null,
-    nativeDesktopPermissions: { closeOwner: (id) => effects.push(`desktop.permissions.close:${id}`) },
-    nativeDesktopSettings: { closeOwner: (id) => effects.push(`desktop.settings.close:${id}`) },
+    isWindows: false, windowsDesktop: null, nativeBrowserHost: null, nativeBrowserSurface: null, nativeClientPresentations: null,
+    nativeDesktopPermissions: { closeOwner: (id) => effects.push(`desktop.permissions.close:${id}`), stop() {} },
+    nativeDesktopSettings: { closeOwner: (id) => effects.push(`desktop.settings.close:${id}`), stop() {} },
     nativeBrowserPresentations: null, nativeBrowserDownloadHistory: null, nativeDesktopPresentations: null,
     scheduleNativeDesktopPresentations: () => effects.push("desktop.refresh"),
     clientArtifactStreamStore: { abortOwner: async (token) => effects.push(`artifact.abort:${token}`) }, clientAttachmentStagingStore: { abortOwner: async (token) => effects.push(`attachment.abort:${token}`) },
     quickTaskAccessToken: "shared", quickTaskWindow: aux.quick,
     workerEnvironmentWindows: new Map([[1, { accessToken: "shared", win: aux.ownedEnvironment }], [2, { accessToken: "foreign", win: aux.foreignEnvironment }]]),
     taskMonitorWindows: new Map([[1, { accessToken: "shared", win: aux.ownedMonitor }], [2, { accessToken: "foreign", win: aux.foreignMonitor }]]),
-    runtimeInitializationPromise: null, appendClientLog: async () => {}, closeClientResources: () => effects.push("resources.close"),
+    runtimeInitializationPromise: null, appendClientLog: async (_level, event, detail) => {
+      if (event === "runtime.stop.failed") assert.fail(detail.message);
+    }, closeClientResources: () => effects.push("resources.close"),
     closeUnusedWatchProjections: () => effects.push("watch.close-unused"),
     terminalHost: { closeOwner: (token) => effects.push(`terminal.close:${token}`), interruptLaunch: () => { effects.push("interrupt"); return 1; }, terminate: async () => { effects.push("terminate"); }, closeAll: () => effects.push("terminals.close") },
     runtimeHost: { waitUntilStopped: async () => true, close: () => effects.push("runtime.close") },
@@ -229,8 +231,8 @@ test("actual logout IPC settles token peers before revoke, preserves cancellatio
 test("every desktop IPC sender detaches on document loss and closes once on destruction", async () => {
   const declaration = main.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "getDesktopSurfaceHost");
   const effects = [], host = { closeOwner: async (id) => effects.push(`close:${id}`), pauseOwner: async (id) => effects.push(`pause:${id}`) };
-  const getHost = Function("desktopSurfaceHost", "desktopSurfaceSenders", "nativeDesktopPermissions", "nativeDesktopPresentations", "nativeDesktopSettings", `${declaration.getText(main)}; return getDesktopSurfaceHost;`)(
-    host, new WeakSet(),
+  const getHost = Function("isWindows", "desktopSurfaceHost", "desktopSurfaceSenders", "nativeDesktopPermissions", "nativeDesktopPresentations", "nativeDesktopSettings", `${declaration.getText(main)}; return getDesktopSurfaceHost;`)(
+    false, host, new WeakSet(),
     { closeOwner: (id) => effects.push(`permissions:${id}`) },
     { closeViewsOwner: (id) => effects.push(`views:${id}`) },
     { closeOwner: (id) => effects.push(`settings:${id}`) },

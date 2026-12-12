@@ -45,6 +45,52 @@ Filename: "{app}\Octopus.exe"; WorkingDir: "{app}"; Description: "Open Octopus";
 [Code]
 const
   PathOwner = 'Software\Octopus\Installer';
+  TokenQuery = $0008;
+  TokenAdjustDefault = $0080;
+  TokenUser = 1;
+  TokenOwner = 4;
+  AdministratorsSid = 26;
+
+type
+  TTokenInfo = array[0..31] of LongWord;
+
+function CurrentProcess: THandle;
+  external 'GetCurrentProcess@kernel32.dll stdcall setuponly';
+function OpenProcessToken(Process: THandle; Access: LongWord; var Token: THandle): Boolean;
+  external 'OpenProcessToken@advapi32.dll stdcall setuponly';
+function CloseToken(Token: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall setuponly';
+function ReadTokenInfo(Token: THandle; Kind: Integer; var Info: TTokenInfo; Size: LongWord; var Written: LongWord): Boolean;
+  external 'GetTokenInformation@advapi32.dll stdcall setuponly';
+function SetTokenOwner(Token: THandle; Kind: Integer; var Sid: LongWord; Size: LongWord): Boolean;
+  external 'SetTokenInformation@advapi32.dll stdcall setuponly';
+function EqualSid(A, B: LongWord): Boolean;
+  external 'EqualSid@advapi32.dll stdcall setuponly';
+function IsWellKnownSid(Sid: LongWord; Kind: Integer): Boolean;
+  external 'IsWellKnownSid@advapi32.dll stdcall setuponly';
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Token: THandle;
+  User, Owner: TTokenInfo;
+  Written: LongWord;
+begin
+  Result := 'Windows could not set your account as the owner of new Octopus files.';
+  if not OpenProcessToken(CurrentProcess, TokenQuery or TokenAdjustDefault, Token) then exit;
+  try
+    if not ReadTokenInfo(Token, TokenUser, User, SizeOf(User), Written) then exit;
+    if not ReadTokenInfo(Token, TokenOwner, Owner, SizeOf(Owner), Written) then exit;
+    if not EqualSid(User[0], Owner[0]) then begin
+      if not IsWellKnownSid(Owner[0], AdministratorsSid) then exit;
+      if not SetTokenOwner(Token, TokenOwner, User[0], SizeOf(User[0])) then exit;
+      if not ReadTokenInfo(Token, TokenOwner, Owner, SizeOf(Owner), Written) then exit;
+      if not EqualSid(User[0], Owner[0]) then exit;
+    end;
+    Result := '';
+  finally
+    CloseToken(Token);
+  end;
+end;
 
 function CliDirectory: String;
 begin

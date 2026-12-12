@@ -109,7 +109,7 @@ export type ChatWorkerChoice = {
   externalInputs: ChatExternalInput[];
   externalRelays: ChatExternalRelay[];
   modelOutputs: ChatModelOutput[];
-  contextArtifactBindings: Array<{ id: string }>;
+  contextArtifactBindings: Array<{ id: string; prelude?: { owners: string[]; tools: Array<{ tool: string; interface: string }> } }>;
   payloadArtifactBindings: Array<{ id: string; content: number[] }>;
   selectedWorkerEnvironmentKinds: string[];
   selectedTools: ChatApplicationToolCapability[];
@@ -722,10 +722,18 @@ function asRequiredVerifiedArtifact(value: unknown): ChatRequiredVerifiedArtifac
     : null;
 }
 
-function asArtifactBindingIds(value: unknown): Array<{ id: string }> {
+function asArtifactBindingIds(value: unknown): ChatWorkerChoice["contextArtifactBindings"] {
   return (Array.isArray(value) ? value : []).flatMap((candidate) => {
-    const id = asString(asRecord(candidate).id);
-    return id ? [{ id }] : [];
+    const binding = asRecord(candidate);
+    const id = asString(binding.id);
+    if (!id) return [];
+    if (binding.prelude === undefined) return [{ id }];
+    const prelude = asRecord(binding.prelude);
+    const owners = asStringArray(prelude.owners);
+    const tools = Array.isArray(prelude.tools) ? prelude.tools.map(entry => ({
+      tool: asString(asRecord(entry).tool), interface: asString(asRecord(entry).interface),
+    })) : [];
+    return [{ id, prelude: { owners, tools } }];
   });
 }
 

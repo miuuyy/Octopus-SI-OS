@@ -1,9 +1,11 @@
 "use strict";
 
-const { TITLEBAR_HEIGHT } = require("./windowChrome.cjs");
+const { randomUUID } = require("node:crypto");
 
 const WINDOWS_APP_ID = "com.octopus.os";
 const NEW_WINDOW_ARGUMENT = "--octopus-new-window";
+const CAPTION_HEIGHT = 36;
+const MENU_KEYS = new Map([["KeyF", "File"], ["KeyE", "Edit"], ["KeyV", "View"], ["KeyH", "Help"]]);
 
 function windowFrame({ release, nativeTheme, systemPreferences, translucent, zoom, overlay }) {
   const [major, , build] = release.split(".").map(Number);
@@ -17,7 +19,7 @@ function windowFrame({ release, nativeTheme, systemPreferences, translucent, zoo
     ...(supportsMaterial ? { backgroundMaterial: mica ? "mica" : "none" } : {}),
     titleBarStyle: overlay ? "hidden" : "default",
     ...(overlay ? { titleBarOverlay: {
-      height: Math.round(TITLEBAR_HEIGHT * zoom),
+      height: Math.round(CAPTION_HEIGHT * zoom),
       color: contrast ? solid : "#00000000",
       symbolColor: contrast ? systemPreferences.getColor("window-text") : dark ? "#f5f5f5" : "#191919",
     } } : {}),
@@ -74,7 +76,7 @@ function reconcileDisplays(win, screen, minimum) {
   const [width, height] = win.getMinimumSize();
   if (width !== placed.minWidth || height !== placed.minHeight) win.setMinimumSize(placed.minWidth, placed.minHeight);
   if (win.isMaximized() || win.isSnapped()) return;
-  const caption = { ...bounds, height: Math.min(TITLEBAR_HEIGHT, bounds.height) };
+  const caption = { ...bounds, height: Math.min(CAPTION_HEIGHT, bounds.height) };
   const accessible = displays.some(({ workArea }) =>
     intersection(caption, workArea) >= 160 * 24 && bounds.width <= workArea.width && bounds.height <= workArea.height);
   if (!accessible) win.setBounds(placed.bounds);
@@ -137,9 +139,11 @@ function bindWindowsInput(win, { menu, newWindow, navigate, page }) {
       if (!input.control && !input.alt && !altReleased && !["F5", "F6", "F10", "F11"].includes(input.code)) return;
       if (!page.active()) return;
     }
-    if (plain && (altReleased || (!input.alt && input.type === "keyDown" && input.code === "F10"))) {
+    const group = input.alt && input.type === "keyDown" && MENU_KEYS.get(input.code);
+    if (plain && (group || altReleased || (!input.alt && input.type === "keyDown" && input.code === "F10"))) {
       event.preventDefault();
-      menu(win);
+      if (page) win.webContents.focus();
+      menu(win, group || null, contents);
     } else if (input.type === "keyDown" && !input.alt && !input.meta && input.control && input.shift && input.code === "KeyN") {
       event.preventDefault();
       newWindow(win);
@@ -169,46 +173,54 @@ function bindWindowsInput(win, { menu, newWindow, navigate, page }) {
   });
 }
 
-function popupMenu(win, Menu, template, location) {
-  const zoom = win.webContents.getZoomFactor();
-  const { width, height } = win.getContentBounds();
-  if (!Number.isFinite(location?.x) || !Number.isFinite(location?.y) || !Number.isFinite(zoom) || zoom <= 0) {
-    throw new Error("The application menu needs a valid point in the client window.");
+function createApplicationMenu({ template, authenticated, owner }) {
+  const snapshots = new WeakMap();
+  const editTargets = new WeakMap();
+
+  function clear(win) {
+    snapshots.delete(win);
+    editTargets.delete(win);
   }
-  const menu = Menu.buildFromTemplate(template);
-  return new Promise((resolve, reject) => {
-    const contents = win.webContents;
-    const cleanup = () => {
-      win.removeListener("closed", done);
-      contents.removeListener("did-start-navigation", navigated);
-      contents.removeListener("render-process-gone", cancel);
-    };
-    const done = () => {
-      cleanup();
-      resolve();
-    };
-    const cancel = () => {
-      done();
-      if (!win.isDestroyed()) menu.closePopup(win);
-    };
-    const navigated = (event, _url, inPlace, mainFrame) => {
-      if ((event.isMainFrame ?? mainFrame) && !(event.isSameDocument ?? inPlace)) cancel();
-    };
-    win.once("closed", done);
-    contents.on("did-start-navigation", navigated);
-    contents.once("render-process-gone", cancel);
-    try {
-      menu.popup({
-        window: win,
-        x: clamp(location.x * zoom, 0, width - 1),
-        y: clamp(location.y * zoom, 0, height - 1),
-        callback: done,
+  function activate(win, group, target) {
+    if (target === win.webContents) editTargets.delete(win);
+    else editTargets.set(win, target);
+    win.webContents.send("octopus:windows-menu-activate", group);
+  }
+  function snapshot(event) {
+    const win = owner(event);
+    if (!win?.isFocused()) throw new Error("The application menu needs the focused client window.");
+    const target = editTargets.get(win) ?? win.webContents;
+    clear(win);
+    const id = randomUUID();
+    const commands = new Map();
+    const groups = {};
+    for (const { label, submenu } of template(win, target)) {
+      groups[label] = submenu.map(item => {
+        if (item.type === "separator") return { type: "separator" };
+        if (!item.label || typeof item.click !== "function") throw new Error("Missing Windows menu command.");
+        const command = commands.size;
+        commands.set(command, item);
+        return { type: "command", command, label: item.label, enabled: item.enabled !== false,
+          checked: item.checked, accelerator: item.accelerator };
       });
-    } catch (error) {
-      cleanup();
-      reject(error);
     }
-  });
+    snapshots.set(win, { id, commands, token: authenticated(win), frame: event.senderFrame });
+    return { id, groups };
+  }
+  function finish(event, id, command) {
+    const win = owner(event);
+    const current = snapshots.get(win);
+    if (command === null && current?.id !== id) return;
+    if (!current || current.id !== id) throw new Error("The application menu has changed.");
+    snapshots.delete(win);
+    if (command === null) return;
+    const item = current.commands.get(command);
+    if (!win.isFocused() || current.frame !== event.senderFrame || current.token !== authenticated(win) || !item || item.enabled === false) {
+      throw new Error("This menu command is unavailable.");
+    }
+    item.click();
+  }
+  return { activate, clear, snapshot, finish };
 }
 
 function unreadIcon(nativeImage, systemPreferences) {
@@ -341,5 +353,5 @@ function createWindowsShell({ app, Tray, Menu, Notification, nativeImage, native
 }
 
 module.exports = {
-  WINDOWS_APP_ID, NEW_WINDOW_ARGUMENT, windowFrame, placeOnDisplay, reconcileDisplays, browserShortcuts, bindWindowsInput, popupMenu, createWindowsShell,
+  WINDOWS_APP_ID, NEW_WINDOW_ARGUMENT, windowFrame, placeOnDisplay, reconcileDisplays, browserShortcuts, bindWindowsInput, createApplicationMenu, createWindowsShell,
 };

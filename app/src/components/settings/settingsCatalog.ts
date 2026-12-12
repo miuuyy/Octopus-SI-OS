@@ -71,6 +71,8 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
   { id: "test-lab", label: "Test Lab", glyph: "flask", group: "Test", profile: "lab" },
 ];
 
+const windows = typeof window !== "undefined" && window.octopusTransport?.platform === "win32";
+
 export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   destination("account.identity", "account", "ChatGPT account", "Review the native account email and subscription plan.", "destination", ["identity", "email", "subscription", "plan"], "live"),
   destination("account.workspace", "account", "ChatGPT workspace", "Choose the ChatGPT workspace that Octopus and your Codex CLI use.", "setting", ["workspace", "switch account", "team", "business", "enterprise"], "live"),
@@ -119,8 +121,11 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   destination("access.test", "access", "Test password", "Set the credential for the isolated Test profile.", "action", ["lab", "security"]),
   destination("access.camera", "access", "Camera", "Review or request camera access for gestures and client surfaces.", "action", ["permission"]),
   destination("access.microphone", "access", "Microphone", "Review or request microphone access for dictation and Voice.", "action", ["permission"]),
-  destination("access.browser-permissions", "access", "Saved browser permissions", "Remove saved Always choices for file uploads and browsing history.", "action", ["browser", "upload", "history", "approval"], "live"),
-  destination("computer-use.setup", "computer-use", "Computer use", "Enable application access and set up macOS permissions.", "action", ["computer use", "screen recording", "accessibility", "permission"], "live"),
+  destination("access.browser-permissions", "access", "Saved browser permissions", "Remove saved Always choices for file uploads and browsing history.",
+    "action", ["browser", "upload", "history", "approval"], "live"),
+  destination("computer-use.setup", "computer-use", "Computer use",
+    windows ? "Enable or stop access to Windows apps." : "Enable application access and set up macOS permissions.",
+    "action", windows ? ["desktop control", "permission", "stop", "keyboard", "mouse"] : ["computer use", "screen recording", "accessibility", "permission"], "live"),
   destination("access.application-permissions", "computer-use", "Always-allowed apps", "Remove saved Always access through the current Computer Use host.", "action", ["computer use", "application", "approval"], "live"),
   destination("access.clear", "access", "Clear local client data", "Remove profile-local preferences, layouts, drafts, and Test fixtures.", "action", ["reset", "delete"]),
   destination("access.export", "access", "Export local settings", "Save profile-owned client settings as versioned JSON.", "action", ["backup", "json"]),
@@ -158,13 +163,11 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   destination("test.reset", "test-lab", "Reset test state", "Clear Test-only layouts, preferences, schedules, and gestures.", "action", ["delete", "fixtures"], "lab"),
 ];
 
-const windows = typeof window !== "undefined" && window.octopusTransport?.platform === "win32";
 const SECTION_BY_ID = new Map(SETTINGS_SECTIONS.map((section) => [section.id, section]));
 const DESTINATION_BY_ID = new Map(SETTINGS_DESTINATIONS.map((destination) => [destination.id, destination]));
 
 export function availableSettingsSections(profile: OctopusClientAccessProfile): SettingsSectionDefinition[] {
-  return SETTINGS_SECTIONS.filter((section) => !(windows && section.id === "computer-use")
-    && (section.profile === undefined || section.profile === profile));
+  return SETTINGS_SECTIONS.filter((section) => section.profile === undefined || section.profile === profile);
 }
 
 export function searchSettings(query: string, profile: OctopusClientAccessProfile): SettingsSearchResult[] {
@@ -172,7 +175,7 @@ export function searchSettings(query: string, profile: OctopusClientAccessProfil
   if (!normalizedQuery) return [];
   const tokens = normalizedQuery.split(" ").filter(Boolean);
   return SETTINGS_DESTINATIONS.flatMap((destination) => {
-    if (windows && (destination.sectionId === "computer-use" || destination.id === "access.touch-id")) return [];
+    if (windows && destination.id === "access.touch-id") return [];
     if (destination.profile && destination.profile !== profile) return [];
     const section = SECTION_BY_ID.get(destination.sectionId);
     if (!section || (section.profile && section.profile !== profile)) return [];

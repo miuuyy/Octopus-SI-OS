@@ -24,18 +24,10 @@ export function windowsTitlebarLayout({
   actions: number;
   fullScreen: boolean;
 }) {
-  const drag = fullScreen ? 0 : 42;
-  const captionTools = controls + tray + drag;
-  const dockTools = navigation + actions + TITLEBAR_END_INSET_PX;
-  const inline = captionTools + dockTools <= captionWidth;
-  const stacked = !inline && !fullScreen;
-  const lowerControls = stacked && controls + drag > captionWidth;
-  const strip = !inline && (
-    fullScreen || captionTools > captionWidth ||
-    dockTools + TITLEBAR_SAFE_LEFT_GAP_PX + TITLEBAR_CLUSTER_GAP_PX > viewportWidth
-  );
-  const stripLeft = lowerControls || fullScreen ? controls : TITLEBAR_SAFE_LEFT_GAP_PX;
-  return { stacked, lowerControls, strip, stripLeft };
+  const lowerControls = !fullScreen && controls + 42 > captionWidth;
+  const stripLeft = fullScreen ? controls : TITLEBAR_SAFE_LEFT_GAP_PX;
+  const strip = stripLeft + navigation + actions + tray + TITLEBAR_CLUSTER_GAP_PX + TITLEBAR_END_INSET_PX > viewportWidth;
+  return { lowerControls, strip, stripLeft };
 }
 
 export const CHROME_GUTTER_PX = 6;

@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawn, execFileSync } = require("node:child_process");
 const { once } = require("node:events");
@@ -86,13 +87,14 @@ async function boot(installation, home) {
   const load = name => require(path.join(root, "electron", name + ".cjs"));
   const storage = load("windowsStorage");
   const host = load("hostPlatform");
+  storage.nativeWindowsStorage().configureFileOwner();
   storage.privateDirectorySync(home);
   storage.preparePublicationLock(home);
   const binary = path.join(root, "bin", "octopus.exe");
-  const env = {
-    ...host.runtimeEnvironment(root, home), OCTOPUS_HOME: home, OCTOPUS_INSTALLATION_ROOT: root,
-    OCTOPUS_SOURCE_REGISTRY: path.join(root, "registry"), OCTOPUS_RUNTIME_BIN: binary,
-  };
+  const env = host.windowsRuntimeEnvironment({
+    installationRoot: root, home, runtimeBinary: binary, sourceRegistry: path.join(root, "registry"),
+    userRoot: os.homedir(), inheritedPath: process.env.PATH,
+  });
   for (const key of ["USERPROFILE", "SYSTEMROOT", "TMP", "TEMP", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "COMSPEC", "PATHEXT"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
@@ -111,12 +113,53 @@ async function boot(installation, home) {
     isPackaged: true, architecture: process.arch, electronVersion,
   });
   assert.equal(browser.mode, "standard");
-  console.log("Verified the installed Electron browser engine and application identity");
+  const directory = path.join(root, "bin", "cua");
+  const desktop = await load("windowsDesktopDriver").verifyWindowsDesktopDriver(directory);
+  const driver = path.join(directory, "cua-driver.exe");
+  const metadata = { ...options, env: { ...env, CUA_DRIVER_RS_TELEMETRY_ENABLED: "0", CUA_DRIVER_RS_UPDATE_CHECK: "0" } };
+  assert.equal(run(driver, ["--version"], metadata).trim(), "cua-driver " + desktop.version);
+  const catalog = JSON.parse(run(driver, ["dump-docs", "--type", "mcp"], metadata));
+  assert.equal(catalog.version, desktop.version);
+  const schema = name => {
+    const matches = catalog.tools.filter(tool => tool.name === name);
+    assert.equal(matches.length, 1, "Expected a single Windows desktop operation for " + name);
+    return matches[0].input_schema.properties;
+  };
+  assert.ok(schema("launch_app").path);
+  assert.ok(schema("get_window_state").tree_format.enum.includes("elements"));
+  assert.ok(schema("click").capture_id);
+  assert.ok(schema("set_value").element_token);
+  for (const name of ["bring_to_front", "get_window_state", "click", "drag", "scroll", "type_text", "press_key", "hotkey", "set_value"]) {
+    const fields = schema(name);
+    assert.ok(fields.pid && fields.window_id, name + " must address a specific window");
+    if (name !== "bring_to_front" && name !== "get_window_state") {
+      assert.ok(fields.delivery_mode.enum.includes("foreground"), name + " must support foreground input");
+    }
+  }
+  console.log("Verified the installed browser engine and Windows desktop driver contract");
   await verifySetup(root, home, env, load);
   console.log(run(binary, ["doctor"], options).slice(-2000));
   verifyClock(root, home, options);
   await exerciseRuntime(load, binary, home, options, "First launch");
   await exerciseRuntime(load, binary, home, options, "Restart");
+}
+
+// Start the installed launcher from the unmodified runner. A parent that changes
+// the default owner here would mask failures on Windows Server's Administrator.
+function verifyCliLaunch(installation, home) {
+  const cli = path.join(installation, "cli-bin", "octopus.exe");
+  const invoke = command => JSON.parse(run(cli, ["--home", home, command, "--json"]));
+  const started = invoke("up");
+  try {
+    const state = invoke("status");
+    assert.equal(state.home, home);
+    assert.equal(state.runtimeReady, true);
+    assert.equal(state.pid, started.pid);
+    assert.equal(state.clientReady, false);
+  } finally {
+    assert.equal(invoke("down").ok, true);
+  }
+  assert.equal(invoke("status").runtimeReady, false);
 }
 
 async function exerciseRuntime(load, binary, home, options, phase) {
@@ -170,8 +213,39 @@ async function main() {
   const home = path.join(root, homeName);
   try {
     assert.ok(fs.existsSync(path.join(destination, "Octopus.exe")));
+    run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", [
+      "$ErrorActionPreference = 'Stop'",
+      "$user = [Security.Principal.WindowsIdentity]::GetCurrent().User",
+      "foreach ($relative in @('resources\\app', 'resources\\app\\bin\\octopus.exe', 'resources\\app\\bin\\python\\python.exe')) {",
+      "  $acl = Get-Acl -LiteralPath (Join-Path $env:OCTOPUS_TEST_INSTALL $relative)",
+      "  if (!$acl.GetOwner([Security.Principal.SecurityIdentifier]).Equals($user)) { throw \"Wrong installer owner on $relative\" }",
+      "}",
+    ].join("\n")], { env: { ...process.env, OCTOPUS_TEST_INSTALL: destination } });
     const expected = [priorPath, path.join(destination, "cli-bin")].filter(Boolean).join(";");
     assert.ok(userPath() === expected, "Setup must append the CLI directory without rewriting existing PATH entries");
+    verifyCliLaunch(destination, path.join(root, "CLI Home"));
+    run(path.join(destination, "resources/app/bin/node.exe"), [path.join(__dirname, "test-windows-browser.cjs"), "--installed"], {
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    run(path.join(destination, "resources/app/bin/node.exe"), [path.join(__dirname, "test-windows-desktop-host.cjs"), "--installed"], {
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    run(path.join(destination, "Octopus.exe"), [path.join(__dirname, "test-windows-launch-terminal.cjs")], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "inherit", "inherit"],
+    });
+    for (const pack of ["codex", "headless"]) {
+      // Electron and the account server hold profile files until shutdown.
+      const scratch = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "Octopus первый запуск "));
+      try {
+        for (const args of [[], ["--reopen"]]) {
+          run(path.join(destination, "Octopus.exe"), [path.join(__dirname, "test-windows-desktop-setup.cjs"), pack, scratch, ...args], {
+            env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "inherit", "inherit"], timeout: 600000,
+          });
+        }
+      } finally {
+        await fs.promises.rm(scratch, { force: true, recursive: true, maxRetries: 5 });
+      }
+    }
     run(path.join(destination, "resources/app/bin/node.exe"), [__filename, "--boot"], {
       stdio: ["ignore", "inherit", "inherit"], timeout: 480000,
     });

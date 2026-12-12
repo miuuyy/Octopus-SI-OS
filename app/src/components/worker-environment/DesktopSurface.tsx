@@ -5,17 +5,56 @@ import { useSetClientPreferences } from "../../clientPreferences";
 import { dispatchClientCommand } from "../../clientActions";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import { ShellTooltip } from "../shell/ShellTooltip";
+import { useWindowsComputerUse } from "../shell/WindowsComputerUse";
+import { computerUseActivities } from "../shell/windowsComputerUseState";
 import { LiveSurfaceEmpty, ManualRoomControlWarning, dataText } from "./RunEnvironmentSurfacePrimitives";
 import type { DesktopApplicationPresentation, DesktopEvidence, DesktopSurfaceRequest } from "./desktopSurfaceModel";
-import { desktopApplicationPresentations, desktopEvidenceRevision } from "./desktopSurfaceModel";
+import { desktopApplicationPresentations, desktopEvidenceRevision, desktopViewNotice } from "./desktopSurfaceModel";
 import "./desktopSurface.css";
 
-export function DesktopSurface({ active = true, environment, surface }: {
+type DesktopSurfaceProps = {
   active?: boolean; environment: WorkerEnvironmentProjection; surface?: WorkerEnvironmentSurfaceProjection;
-}) {
+};
+
+export function DesktopSurface(props: DesktopSurfaceProps) {
+  if (props.surface?.protocol === "desktop_session.windows.v1") {
+    return <WindowsDesktopSurface environment={props.environment} surface={props.surface} />;
+  }
+  return <NativeDesktopSurface {...props} />;
+}
+
+function WindowsDesktopSurface({ environment, surface }: Required<Pick<DesktopSurfaceProps, "environment" | "surface">>) {
+  const control = useWindowsComputerUse();
+  const activities = computerUseActivities(control?.status ?? null);
+  const current = activities.filter(activity => activity.runId === environment.runId && activity.workerEnvironmentId === environment.id);
+  const pending = current.find(activity => activity.pending);
+  if (surface.readOnly || !control) return <LiveSurfaceEmpty glyph="desktop" title={surface.status}
+    detail={dataText(surface.data, "detail") || "Live computer control is unavailable for this task."} />;
+  const title = pending?.label ?? current[0]?.label ?? (control.error ? "Computer use unavailable" : !control.status ? "Checking computer use…"
+    : !control.status.enabled ? "Computer use is off" : control.status.owner ? "Another task has control" : "Waiting for an app");
+  const detail = control.error || (pending ? "Review the request in this task to decide whether to allow access."
+    : current.length ? "Octopus uses Windows apps in the foreground. Press Esc or choose Stop to turn off control."
+    : control.status?.enabled ? "This task is not controlling an app."
+    : "Turn on Computer use in Settings, then ask this task to work in a Windows app.");
+  return <div className="flex min-h-0 flex-1 overflow-auto">
+    <div className="we-desktop-permission">
+      <LiveSurfaceEmpty glyph="desktop" title={title} detail={detail} />
+      <div className="flex flex-wrap justify-center gap-2">
+        <OcButton onClick={control.openSettings} variant="secondary">Computer use settings</OcButton>
+        {pending ? <OcButton onClick={() => control.openRun(pending.runId)}>Review</OcButton> : null}
+        {current.length ? <OcButton tone="danger" variant="primary" disabled={control.busy === "stop"}
+          onClick={() => void control.send({ operation: "stop" })}>Stop</OcButton> : null}
+      </div>
+    </div>
+  </div>;
+}
+
+function NativeDesktopSurface({ active = true, environment, surface }: DesktopSurfaceProps) {
   const setPreferences = useSetClientPreferences();
   const [evidence, setEvidence] = useState<DesktopEvidence | null>(null);
   const [error, setError] = useState("");
+  const [permissionError, setPermissionError] = useState("");
+  const [openingPermissions, setOpeningPermissions] = useState(false);
   const [selected, setSelected] = useState("");
   const [pendingControl, setPendingControl] = useState<DesktopSurfaceRequest["operation"] | null>(null);
   const [warning, setWarning] = useState(false);
@@ -32,6 +71,7 @@ export function DesktopSurface({ active = true, environment, surface }: {
 
   useEffect(() => {
     setEvidence(null); setError(""); setSelected(""); setWarning(false); setPendingControl(null); controlPending.current = null;
+    setPermissionError(""); setOpeningPermissions(false);
   }, [identity]);
   useEffect(() => {
     const current = ++generation.current, attachment = crypto.randomUUID(); viewId.current = attachment;
@@ -84,13 +124,28 @@ export function DesktopSurface({ active = true, environment, surface }: {
     setPreferences({ settingsSection: "computer-use" });
     dispatchClientCommand("open_settings", "surface", { sectionId: "computer-use" });
   }
+  async function openPermissions() {
+    if (!surface || openingPermissions || !active) return;
+    setOpeningPermissions(true); setPermissionError("");
+    try {
+      const open = window.octopusTransport?.openDesktopPermissions;
+      if (!open) throw new Error("Desktop permissions are unavailable for this task.");
+      const result = await open({ workerEnvironmentId: environment.id, surfaceId: surface.id, runId: environment.runId });
+      if (!result?.opened) throw new Error("The desktop permissions window did not open.");
+    } catch (failure) {
+      if (activeIdentity.current === identity) setPermissionError(failure instanceof Error ? failure.message : String(failure));
+    } finally { if (activeIdentity.current === identity) setOpeningPermissions(false); }
+  }
   if (surface?.mode === "fixture") return <div className="we-desktop-shell"><div className="we-desktop-fixture">
     <div className="we-desktop-fixture-toolbar"><span /><span /><span /><strong>{dataText(surface.data, "title") || surface.label}</strong></div>
     <div><Glyph name="desktop" size={28} /><strong>{dataText(surface.data, "detail") || "Test desktop room"}</strong><small>No host desktop is connected.</small></div>
   </div></div>;
   if (!surface || !window.octopusTransport?.desktopSurfaceRequest) return <LiveSurfaceEmpty glyph="desktop" title="Computer use unavailable" detail="This task has no connected application view." />;
   const mode = evidence?.control.mode;
-  const permissionsMissing = evidence && (!evidence.permissions.screen_capture || !evidence.permissions.accessibility);
+  const notice = desktopViewNotice(evidence, application);
+  const onMac = window.octopusTransport.platform === "darwin";
+  const problem = error || inventoryError || (notice?.action === "permissions" && permissionError)
+    || (!notice?.action && application?.error);
   const state = mode === "stopped" ? "Stopped" : mode === "human" ? "You have control" : "Computer use";
   return <div className="we-browser-shell we-desktop-application-shell" data-control={mode || "unknown"}>
     <div className="we-browser-toolbar we-desktop-application-toolbar">
@@ -108,17 +163,15 @@ export function DesktopSurface({ active = true, environment, surface }: {
       </div>
     </div>
     <div className="we-desktop-native-viewport">
-      {application?.phase === "published" && !permissionsMissing && mode !== "stopped"
-        ? <NativeApplicationView key={`${identity}:${application.source_id}`} active={active} application={application} environment={environment} surface={surface} retry={refresh} />
-        : <div className="we-desktop-permission">
-          <LiveSurfaceEmpty glyph="desktop" title={permissionsMissing ? "Set up computer use" : mode === "stopped" ? "Computer use stopped" : "Waiting for an app"}
-            detail={permissionsMissing ? "Enable computer use and allow access in Settings." : mode === "stopped" ? "You can resume when you’re ready." : "The app this task uses will appear here."} />
-          {permissionsMissing ? <OcButton onClick={openSettings} size="sm" variant="secondary">Open Settings</OcButton> : null}
-        </div>}
+      {notice ? <div className="we-desktop-permission">
+        <LiveSurfaceEmpty glyph="desktop" title={notice.title} detail={notice.detail} />
+        {onMac && notice.action === "settings" ? <OcButton onClick={openSettings} size="sm" variant="secondary">Open Settings</OcButton> : null}
+        {onMac && notice.action === "permissions" ? <OcButton disabled={openingPermissions} onClick={() => void openPermissions()} size="sm" variant="secondary">Review permissions</OcButton> : null}
+      </div> : application ? <NativeApplicationView key={`${identity}:${application.source_id}`} active={active} application={application} environment={environment} surface={surface} retry={refresh} /> : null}
     </div>
-    {error || inventoryError || application?.error ? <div className="we-desktop-view-error" role="alert"><span>Application view unavailable.</span>
-      <details><summary>Error details</summary>{error || inventoryError || application?.error}</details>
-      <OcButton onClick={() => setRefresh(value => value + 1)} size="sm" variant="ghost">Try again</OcButton></div> : null}
+    {problem ? <div className="we-desktop-view-error" role="alert"><span>Application view unavailable.</span>
+      <details><summary>Error details</summary>{problem}</details>
+      <OcButton onClick={() => { setPermissionError(""); setRefresh(value => value + 1); }} size="sm" variant="ghost">Try again</OcButton></div> : null}
     <ManualRoomControlWarning glyph="desktop" onCancel={() => setWarning(false)} onContinue={() => void control("take_control")} open={warning} title="Take control of the desktop" />
   </div>;
 }

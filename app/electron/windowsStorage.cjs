@@ -43,6 +43,44 @@ function privateEntry(file, mode) {
   return true;
 }
 
+function readPrivateFileSync(file, label, limit) {
+  const expected = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  if (!expected) return null;
+  if (!expected.isFile() || expected.isSymbolicLink() || expected.nlink !== 1n
+      || expected.size <= 0n || expected.size > BigInt(limit)) {
+    throw new Error(`${label} must be a nonempty regular file with a single link and at most ${limit} bytes.`);
+  }
+  if (process.platform === "win32") {
+    const storage = nativeWindowsStorage();
+    storage.assertPrivate(path.dirname(file));
+    storage.assertPrivate(file);
+  } else if (expected.uid !== BigInt(process.getuid()) || !privateEntry(file, expected.mode)) {
+    throw new Error(`${label} must belong to the current user and have mode 0600.`);
+  }
+  const flags = process.platform === "win32" ? fs.constants.O_RDONLY
+    : fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
+  const fd = fs.openSync(file, flags);
+  try {
+    const unchanged = (stat) => {
+      if (!stat.isFile() || stat.dev !== expected.dev || stat.ino !== expected.ino || stat.nlink !== 1n
+          || stat.size !== expected.size || stat.mtimeNs !== expected.mtimeNs || stat.ctimeNs !== expected.ctimeNs) {
+        throw new Error(`${label} changed while being read.`);
+      }
+    };
+    unchanged(fs.fstatSync(fd, { bigint: true }));
+    const bytes = Buffer.alloc(Number(expected.size));
+    for (let offset = 0; offset < bytes.length;) {
+      const count = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (!count) throw new Error(`${label} ended before its declared size.`);
+      offset += count;
+    }
+    unchanged(fs.lstatSync(file, { bigint: true }));
+    return bytes.toString("utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function privateDirectorySync(directory) {
   if (process.platform !== "win32") return fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (!absoluteHostPath(directory) || path.parse(directory).root === directory) {
@@ -66,9 +104,8 @@ function prepareAccountDirectory(codexHome) {
 function preparePublicationLock(home) {
   if (process.platform !== "win32") throw new Error("The Windows publication lock requires a Windows host.");
   if (!absoluteHostPath(home) || home !== path.resolve(home)) throw new Error("Invalid publication Home path.");
-  const state = path.join(home, "state");
-  privateDirectorySync(state);
-  const file = path.join(state, "publication.lock");
+  const file = require("./hostPlatform.cjs").windowsPublicationLock(home);
+  privateDirectorySync(path.dirname(file));
   nativeWindowsStorage().publicationLock(file);
   return file;
 }
@@ -137,6 +174,6 @@ async function moveDirectory(source, destination) {
 }
 
 module.exports = {
-  nativeWindowsStorage, windowsSegment, absoluteHostPath, fileIdentityValue, isIdentityValue, privateEntry,
+  nativeWindowsStorage, windowsSegment, absoluteHostPath, fileIdentityValue, isIdentityValue, privateEntry, readPrivateFileSync,
   privateDirectorySync, prepareAccountDirectory, preparePublicationLock, createPrivateDirectory, openPlainFile, openOwnedFile, verifyOpenedFile, syncDirectory, moveFile, moveDirectory,
 };

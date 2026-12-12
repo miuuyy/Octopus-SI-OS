@@ -10,17 +10,15 @@ import { claimGesturePreview, GestureLiveStatus, gesturePreviewNote } from "../g
 import { GestureSimulateButtons } from "../gestures/GestureSimulateButtons";
 import {
   currentGestureState,
-  readCameraPermission,
+  resumePermittedGestures,
   refreshGestureCameras,
-  requestCameraPermission,
-  startGestureRecognition,
   useGestureDevices,
   useGestureRecognitionCoarseState,
-  type CameraPermission,
 } from "../../gestureRecognition";
 import { airHandGestures, defaultAirHandGestureCommand, useGestureShortcutPreferences, useSetGestureShortcutPreferences, type AirHandGestureId, type GestureCommandId } from "../../gestureShortcuts";
 import { OcButton, OcCard, OcEmptyState, OcGroup, OcIconButton, OcSelect, OcSettingsRow, OcStatus, OcSwitch, OcTextField } from "../../design-system/components";
 import { appToast } from "../../toasts";
+import { useMediaPermission } from "../../useMediaPermission";
 
 const CURL_KEYS: readonly (keyof FingerCurls)[] = ["thumb", "index", "middle", "ring", "little"];
 const RECORD_COUNTDOWN_STEPS = 3;
@@ -55,8 +53,7 @@ export function GestureManager({ accessProfile }: { accessProfile: OctopusClient
   const setPreferences = useSetGestureShortcutPreferences(accessProfile);
   const devicesView = useGestureDevices();
   const custom = useCustomGestures(accessProfile);
-  const [permission, setPermission] = useState<CameraPermission | null>(null);
-  const [requesting, setRequesting] = useState(false);
+  const { granted, canCapture, label, action, issue, requesting } = useMediaPermission("camera");
   const [recording, setRecording] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
 
@@ -66,20 +63,13 @@ export function GestureManager({ accessProfile }: { accessProfile: OctopusClient
   const [pip, setPip] = useState(false);
 
   useEffect(() => {
-    let disposed = false;
-    void readCameraPermission().then((value) => {
-      if (!disposed) setPermission(value);
-    });
-    return () => {
-      disposed = true;
-    };
-  }, []);
+    if (granted) resumePermittedGestures();
+  }, [granted]);
 
   useEffect(() => {
     if (devicesView.phase === "running") void refreshGestureCameras();
   }, [devicesView.phase]);
 
-  const granted = permission?.granted ?? false;
   const cameraLive = devicesView.phase === "running";
 
   const setMapping = (gesture: AirHandGestureId, command: GestureCommandId) => {
@@ -133,23 +123,6 @@ export function GestureManager({ accessProfile }: { accessProfile: OctopusClient
     return claimGesturePreview(canvas);
   }, [pip, preferences.enabled]);
 
-  const requestPermission = async () => {
-    setRequesting(true);
-    try {
-      const result = await requestCameraPermission();
-      setPermission(result);
-      if (result.granted && preferences.enabled) {
-        void startGestureRecognition({
-          cameraDeviceId: preferences.cameraDeviceId,
-          mirrorX: preferences.mirrorX,
-          sensitivity: preferences.sensitivity,
-        });
-      }
-    } finally {
-      setRequesting(false);
-    }
-  };
-
   return (
     <div className="gesture-manager">
       <OcCard>
@@ -168,19 +141,13 @@ export function GestureManager({ accessProfile }: { accessProfile: OctopusClient
       <OcGroup title="Camera">
         <OcCard>
           <OcSettingsRow
-            control={granted ? (
-              <OcStatus label="Allowed" tone="success" />
-            ) : (
+            control={(
               <div className="settings-inline-actions">
-                <OcStatus label={permissionLabel(permission)} tone={permission?.status === "denied" ? "danger" : "neutral"} />
-                <OcButton disabled={requesting || permission?.status === "denied"} onClick={() => void requestPermission()} size="sm">
-                  {requesting ? "Requesting…" : "Allow camera access"}
-                </OcButton>
+                <OcStatus label={label} tone={granted ? "success" : issue ? "danger" : "neutral"} />
+                {action ? <OcButton disabled={requesting} onClick={action.onSelect} size="sm">{action.label}</OcButton> : null}
               </div>
             )}
-            description={permission?.status === "denied"
-              ? "Camera access was denied. Enable it for Octopus in System Settings → Privacy & Security → Camera."
-              : "Frames stay in memory on this device, only long enough to find your hands."}
+            description={issue?.guidance ?? (devicesView.error || "Frames stay in memory on this device, only long enough to find your hands.")}
             label="Camera access"
           />
           <div className="gesture-camera-setting">
@@ -191,7 +158,7 @@ export function GestureManager({ accessProfile }: { accessProfile: OctopusClient
               </div>
               <div className="settings-inline-actions">
                 <OcSelect<string>
-                  disabled={!granted}
+                  disabled={!canCapture}
                   label="Gesture camera"
                   onChange={(cameraDeviceId) => setPreferences({ cameraDeviceId })}
                   options={[
@@ -200,15 +167,15 @@ export function GestureManager({ accessProfile }: { accessProfile: OctopusClient
                   ]}
                   value={preferences.cameraDeviceId}
                 />
-                <OcIconButton disabled={!granted} glyph="refresh" label="Refresh cameras" onClick={() => void refreshGestureCameras()} variant="ghost" />
+                <OcIconButton disabled={!canCapture} glyph="refresh" label="Refresh cameras" onClick={() => void refreshGestureCameras()} variant="ghost" />
               </div>
             </div>
             {preferences.enabled ? (
               <div className="gesture-preview-inline" ref={previewFrameRef}>
                 <canvas ref={inlineCanvasRef} />
-                <GestureLiveStatus cameraLive={cameraLive} idleNote={gesturePreviewNote(preferences.enabled, granted, devicesView.phase)} mappings={preferences.mappings} />
+                <GestureLiveStatus cameraLive={cameraLive} idleNote={gesturePreviewNote(preferences.enabled, canCapture, devicesView.phase)} mappings={preferences.mappings} />
                 {!cameraLive ? (
-                  <span className="gesture-preview-note">{gesturePreviewNote(preferences.enabled, granted, devicesView.phase)}</span>
+                  <span className="gesture-preview-note">{gesturePreviewNote(preferences.enabled, canCapture, devicesView.phase)}</span>
                 ) : null}
               </div>
             ) : null}
@@ -361,7 +328,7 @@ export function GestureManager({ accessProfile }: { accessProfile: OctopusClient
       {pip && preferences.enabled ? (
         <div className="gesture-preview-pip">
           <canvas ref={pipCanvasRef} />
-          <GestureLiveStatus cameraLive={cameraLive} idleNote={gesturePreviewNote(preferences.enabled, granted, devicesView.phase)} mappings={preferences.mappings} />
+          <GestureLiveStatus cameraLive={cameraLive} idleNote={gesturePreviewNote(preferences.enabled, canCapture, devicesView.phase)} mappings={preferences.mappings} />
         </div>
       ) : null}
     </div>
@@ -589,11 +556,4 @@ function steadyCurls(samples: FingerCurls[]): FingerCurls | null {
 
 function clampUnit(value: number): number {
   return Math.max(0, Math.min(1, value));
-}
-
-function permissionLabel(permission: CameraPermission | null): string {
-  if (!permission) return "Not requested";
-  if (permission.status === "denied") return "Denied";
-  if (permission.status === "restricted") return "Restricted";
-  return "Not requested";
 }

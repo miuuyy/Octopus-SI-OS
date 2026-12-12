@@ -25,6 +25,7 @@ import { TaskActionsController } from "../task/TaskActionsController";
 import { NAVIGATION_RAIL_WIDTH, clientNavigationDestinations, type ClientNavigationSection } from "../../shell/navigation";
 import type { ApplicationCatalogTarget } from "../ApplicationsView";
 import { DesktopTitleBar } from "./DesktopTitleBar";
+import { WindowsComputerUseBar } from "./WindowsComputerUse";
 import { OverlaySidebarResizeProvider, PanelContent, PanelResizeHandle, useAnimatedPanelSize } from "./PanelResizeHandle";
 import { WorkspacePaneManager } from "./WorkspacePaneManager";
 import { subscribeClientCommands } from "../../clientActions";
@@ -961,6 +962,7 @@ export function AppShell({
         onSurfaceTitleClick={onTitlebarSurfaceTitleClick}
       />
 
+      <WindowsComputerUseBar />
       <div className="app-shell-page">
         <div className="app-shell-page-region" aria-hidden={overlayActive || undefined} inert={overlayActive || undefined}>
           {compactSidebar && sidebarOpen ? (

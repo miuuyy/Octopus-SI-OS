@@ -109,6 +109,14 @@ export function formatKeyboardShortcuts(shortcuts: readonly string[]): string {
   return shortcuts.map(formatKeyboardShortcut).join("  ");
 }
 
+export function formatWindowsMenuShortcut(accelerator: string): string {
+  const keys: Record<string, string> = {
+    CommandOrControl: "Ctrl", Control: "Ctrl", Command: "Win", Plus: "Shift+=",
+    Up: "↑", Down: "↓", Left: "←", Right: "→", Enter: "⏎", Escape: "Esc",
+  };
+  return accelerator.split("+").map(part => keys[part] ?? part).join("+");
+}
+
 export function keyboardShortcutOwner(shortcut: string, shortcuts: KeyboardShortcutMap, except?: ClientCommandId): ClientCommandId | null {
   const normalized = normalizeKeyboardShortcut(shortcut);
   for (const command of clientCommands) {
@@ -124,7 +132,8 @@ export function keyboardShortcutReservedReason(shortcut: string): string {
     if (normalized.split("+").includes("Meta") || ["Alt+F4", "Alt+Tab", "Alt+Space", "Mod+Alt+Delete"].includes(normalized)) {
       return "Reserved by Windows.";
     }
-    if (["Mod+KeyW", "Mod+Tab", "Mod+Shift+Tab", "Mod+Shift+KeyN", "Mod+Equal", "Mod+Minus", "Mod+Digit0"].includes(normalized)) {
+    if (["Mod+KeyW", "Mod+Tab", "Mod+Shift+Tab", "Mod+Shift+KeyN", "Mod+Equal", "Mod+Minus", "Mod+Digit0",
+      "Alt+KeyF", "Alt+KeyE", "Alt+KeyV", "Alt+KeyH"].includes(normalized)) {
       return "Reserved for window and tab controls.";
     }
     if (["Mod+KeyC", "Mod+KeyX", "Mod+KeyV", "Mod+Shift+KeyV", "Mod+KeyZ", "Mod+KeyY", "Mod+KeyA"].includes(normalized)) {
@@ -149,7 +158,7 @@ export function cycleWindowsPaneFocus(backwards: boolean, from: Element | null =
     : ".app-shell-sidebar-slot, .workspace-pane";
   const visible = (element: HTMLElement) => !element.closest("[inert], [hidden], [aria-hidden='true']")
     && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
-  const regions = Array.from(root.querySelectorAll<HTMLElement>(".app-titlebar, " + page)).filter(visible);
+  const regions = Array.from(root.querySelectorAll<HTMLElement>(".app-titlebar, .app-shell-computer-use, " + page)).filter(visible);
   const active = from;
   const index = regions.findIndex((region) => region.contains(active));
   if (index >= 0 && active instanceof HTMLElement) lastPaneFocus.set(regions[index], active);

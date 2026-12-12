@@ -13,6 +13,7 @@ import type { OctopusClientAccessProfile } from "../../electron";
 import type {
   ClientExtensionCategory,
   ClientExtensionCredentialCheck,
+  ClientExtensionDeviceSource,
   ClientExtensionRecord,
   ClientExtensionRegistryState,
   ClientExtensionSource,
@@ -33,6 +34,8 @@ import {
 } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { appToast, useAppErrorToast } from "../../toasts";
+import { missingDeviceError } from "../../clientMediaAccess";
+import { systemSettingsAction, useMediaDevices, useMediaPermission } from "../../useMediaPermission";
 import { useClientPreferences, useSetClientPreferences } from "../../clientPreferences";
 import { builtinClientExtensionInputSection } from "../../extensions/builtinInputContributions";
 import {
@@ -941,7 +944,6 @@ function ExtensionSetupDialog({
   const [draft, setDraft] = useState<Record<string, ClientExtensionSourceConfiguration>>({});
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [checks, setChecks] = useState<Record<string, { pending: boolean; message: string; ok: boolean }>>({});
-  const [devices, setDevices] = useState<Record<string, MediaDeviceInfo[]>>({});
   const [localError, setLocalError] = useState("");
   const extensionId = extension?.manifest.id ?? "";
 
@@ -954,7 +956,6 @@ function ExtensionSetupDialog({
     if (!extension) return;
     setDraft(Object.fromEntries(Object.entries(extension.sourceConfiguration).map(([id, value]) => [id, { ...value }])));
     setLocalError("");
-    void loadDevices(extension).then(setDevices).catch((error) => setLocalError(error instanceof Error ? error.message : String(error)));
   }, [extension]);
 
   async function choosePath(sourceId: string, mode: "file" | "directory", label: string) {
@@ -967,19 +968,6 @@ function ExtensionSetupDialog({
       const result = await select({ mode, title: `Choose ${label}`, buttonLabel: "Choose" });
       if (!result.canceled) setDraft((current) => ({ ...current, [sourceId]: { ...current[sourceId], path: result.path } }));
       setLocalError("");
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  async function requestDevice(sourceId: string, device: "camera" | "microphone") {
-    try {
-      if (device === "camera") await window.octopusTransport?.requestCameraAccess?.();
-      else await window.octopusTransport?.requestMicrophoneAccess?.();
-      if (extension) setDevices(await loadDevices(extension));
-      setLocalError("");
-      const candidates = (await navigator.mediaDevices.enumerateDevices()).filter((candidate) => candidate.kind === (device === "camera" ? "videoinput" : "audioinput"));
-      if (candidates[0]) setDraft((current) => ({ ...current, [sourceId]: { ...current[sourceId], device_id: candidates[0].deviceId } }));
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : String(error));
     }
@@ -1090,19 +1078,12 @@ function ExtensionSetupDialog({
                       ) : null}
                     </>
                   ) : (
-                    <div className="flex items-start gap-2">
-                      <OcSelect
-                        disabled={busy || !(devices[source.id]?.length)}
-                        label={source.label}
-                        onChange={(deviceId) => setDraft((current) => ({ ...current, [source.id]: { ...current[source.id], device_id: deviceId } }))}
-                        options={(devices[source.id] ?? []).map((device, index) => ({ value: device.deviceId, label: device.label || `${source.device} ${index + 1}` }))}
-                        placeholder={`Choose ${source.device}`}
-                        showLabel={false}
-                        stretch
-                        value={draft[source.id]?.device_id ?? ""}
-                      />
-                      <OcButton disabled={busy || accessProfile !== "live"} onClick={() => void requestDevice(source.id, source.device)} size="sm" variant="outline">Allow</OcButton>
-                    </div>
+                    <ExtensionDevicePicker
+                      busy={busy || accessProfile !== "live"}
+                      onChange={(deviceId) => setDraft((current) => ({ ...current, [source.id]: { ...current[source.id], device_id: deviceId } }))}
+                      source={source}
+                      value={draft[source.id]?.device_id ?? ""}
+                    />
                   )}
                   <div className="text-xs text-secondary">{source.description}</div>
                 </div>
@@ -1299,15 +1280,37 @@ function DetailRow({ label, value, mono = false }: { label: string; value: strin
   );
 }
 
-async function loadDevices(extension: ClientExtensionRecord): Promise<Record<string, MediaDeviceInfo[]>> {
-  const deviceSources = (extension.manifest.sources ?? []).filter((source) => source.kind === "device");
-  if (!deviceSources.length) return {};
-  if (!navigator.mediaDevices?.enumerateDevices) throw new Error("Media devices are unavailable in this client.");
-  const available = await navigator.mediaDevices.enumerateDevices();
-  return Object.fromEntries(deviceSources.map((source) => [
-    source.id,
-    available.filter((device) => device.kind === (source.device === "camera" ? "videoinput" : "audioinput")),
-  ]));
+function ExtensionDevicePicker({ source, busy, value, onChange }: {
+  source: ClientExtensionDeviceSource;
+  busy: boolean;
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  const access = useMediaPermission(source.device);
+  const { devices, error } = useMediaDevices(access.canCapture ? "all" : "off");
+  const kind = source.device === "camera" ? "videoinput" : "audioinput";
+  const candidates = devices?.filter((item) => item.kind === kind && item.deviceId) ?? [];
+  const missing = access.granted && devices && !candidates.length ? missingDeviceError(source.device) : null;
+  const action = access.action ?? systemSettingsAction(missing?.settings);
+  const reason = access.issue?.message ?? missing?.message ?? error;
+  return (
+    <>
+      <div className="flex items-start gap-2">
+        <OcSelect
+          disabled={busy || !access.canCapture || !candidates.length}
+          label={source.label}
+          onChange={onChange}
+          options={candidates.map((item, index) => ({ value: item.deviceId, label: item.label || `${source.device} ${index + 1}` }))}
+          placeholder={`Choose ${source.device}`}
+          showLabel={false}
+          stretch
+          value={value}
+        />
+        {action ? <OcButton disabled={busy || access.requesting} onClick={action.onSelect} size="sm" variant="outline">{action.label}</OcButton> : null}
+      </div>
+      {reason ? <div className="text-xs text-token-error-foreground" role="alert">{reason}</div> : null}
+    </>
+  );
 }
 
 function rankExtensions(extensions: ClientExtensionRecord[], query: string): ClientExtensionRecord[] {

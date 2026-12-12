@@ -264,6 +264,34 @@ async function isProviderReadyForAutoVerify(
   return chatgptSignInCompleted();
 }
 
+async function setupFailureMessage(operationId: string, error: unknown): Promise<string> {
+  if (error instanceof ProductSetupError) return error.productMessage;
+  const message = error instanceof Error ? error.message : String(error);
+  const setup = await readClientSetup(operationId).catch(() => null);
+  const failure = setup?.lastError;
+  const cause = failure?.message && message.includes(failure.message) ? failure : null;
+  const component = cause ? {
+    packages: "installing local packages",
+    extensions: "setting up extensions",
+    provider: "checking your provider connection",
+    workspace: "configuring Home and projects",
+  }[cause.step] : "finishing setup";
+  const label = "Octopus stopped while " + component + ".";
+  if (/changed while it was read|changed during receipt verification/i.test(message)) {
+    return label + " A local file changed during setup. Wait for file updates to finish, then try again.";
+  }
+  if (/ENOSPC|not enough space|disk (?:is )?full/i.test(message)) {
+    return label + " Free up space on the drive that holds Home, then try again.";
+  }
+  if (/Windows private access check failed|private storage grants access/i.test(message)) {
+    return label + " Windows file permissions prevent Octopus from using this Home. Check that you own the folder and its files.";
+  }
+  if (/EACCES|access is denied|permission denied/i.test(message)) {
+    return label + " The system denied access to a required file. Check file permissions, then try again.";
+  }
+  return label + " Try again to continue. If this keeps happening, check the Octopus client log in Home.";
+}
+
 function canCancelClientSetup(setup: OctopusClientSetupState | null | undefined): boolean {
   if (!setup || setup.status !== "in_progress") return false;
   return setup.steps.find((entry) => entry.step === "workspace")?.state !== "complete";
@@ -501,7 +529,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
     }).then((complete) => {
       if (!complete) return;
       setDraftState({ draft: clearCompletedWorkspaceSetupDraft(persisted), error: "" });
-    }).catch((error) => {
+    }).catch(async (error) => {
       console.error("Workspace setup apply failed", error);
       void window.octopusTransport?.logClientEvent?.({
         level: "error", event: "workspace.setup.failed",
@@ -512,9 +540,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
         label: "Setup needs attention",
         detail: "",
         percent: null,
-        error: error instanceof ProductSetupError
-          ? error.productMessage
-          : "Octopus could not finish setup. Your choices are saved, so it is safe to try again.",
+        error: await setupFailureMessage(persisted.operationId, error),
       });
     }).finally(() => {
       activeOperationId.current = "";
@@ -573,7 +599,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
         percent: 100,
         error: "",
       });
-    }).catch((error) => {
+    }).catch(async (error) => {
       console.error("Saved client setup could not resume", error);
       void window.octopusTransport?.logClientEvent?.({
         level: "error", event: "workspace.setup.resume_failed",
@@ -591,7 +617,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
           ? error.productMessage
           : signInProvider
             ? `${providerName} sign-in did not complete. Your choices are saved, so it is safe to try again.`
-            : "Octopus could not finish the saved setup. Nothing was marked ready without proof.",
+            : await setupFailureMessage(setup.operationId, error),
       });
     }).finally(() => {
       activeOperationId.current = "";

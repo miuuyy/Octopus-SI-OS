@@ -37,6 +37,39 @@ pub struct Profile {
 struct Capability(Box<[u32; SECURITY_MAX_SID_SIZE as usize / 4]>);
 
 impl Capability {
+    fn registry_read() -> Result<Self, String> {
+        use windows_sys::Win32::Foundation::LocalFree;
+        let name: Vec<_> = "registryRead".encode_utf16().chain([0]).collect();
+        let mut groups = null_mut();
+        let mut group_count = 0;
+        let mut sids = null_mut();
+        let mut sid_count = 0;
+        checked(unsafe {
+            DeriveCapabilitySidsFromName(
+                name.as_ptr(), &mut groups, &mut group_count, &mut sids, &mut sid_count,
+            )
+        })
+        .map_err(|err| format!("cannot resolve Windows registryRead capability: {err}"))?;
+        let mut value = Self(Box::new([0; SECURITY_MAX_SID_SIZE as usize / 4]));
+        let result = if sid_count == 1 && !sids.is_null() {
+            checked(unsafe { CopySid(SECURITY_MAX_SID_SIZE, value.0.as_mut_ptr().cast(), *sids) })
+                .map_err(|err| format!("cannot copy Windows registryRead capability: {err}"))
+        } else {
+            Err("registryRead did not resolve to one Windows capability".into())
+        };
+        for (array, count) in [(groups, group_count), (sids, sid_count)] {
+            if !array.is_null() {
+                unsafe {
+                    for index in 0..count {
+                        LocalFree(*array.add(index as usize));
+                    }
+                    LocalFree(array.cast());
+                }
+            }
+        }
+        result.map(|()| value)
+    }
+
     fn new(kind: WELL_KNOWN_SID_TYPE) -> Result<Self, String> {
         let mut value = Self(Box::new([0; SECURITY_MAX_SID_SIZE as usize / 4]));
         let mut size = SECURITY_MAX_SID_SIZE;
@@ -56,8 +89,8 @@ impl Capability {
 }
 
 impl Profile {
-    pub fn new(network: bool) -> Result<Self, String> {
-        let capabilities = if network {
+    pub fn new(network: bool, registry_read: bool) -> Result<Self, String> {
+        let mut capabilities = if network {
             vec![
                 Capability::new(WinCapabilityInternetClientSid)?,
                 Capability::new(WinCapabilityInternetClientServerSid)?,
@@ -66,6 +99,9 @@ impl Profile {
         } else {
             vec![]
         };
+        if registry_read {
+            capabilities.push(Capability::registry_read()?);
+        }
         let caps: Vec<_> = capabilities.iter().map(Capability::enabled).collect();
         let name: Vec<_> = format!("Octopus.{}", uuid::Uuid::new_v4().simple())
             .encode_utf16()
@@ -157,6 +193,7 @@ impl Profile {
             CapabilityCount: caps.len() as u32,
             Reserved: 0,
         };
+        let stop = super::ProcessStop::take().map_err(stage("bind launch stop event"))?;
         let program_wide: Vec<_> = program.as_os_str().encode_wide().chain([0]).collect();
         let stdin = inherit_stdio(STD_INPUT_HANDLE).map_err(stage("DuplicateHandle(stdin)"))?;
         let stdout = inherit_stdio(STD_OUTPUT_HANDLE).map_err(stage("DuplicateHandle(stdout)"))?;
@@ -307,6 +344,11 @@ impl Profile {
             ));
         }
         drop(thread);
+        if let Some(stop) = stop {
+            if stop.wait(&process).map_err(stage("wait for launch stop"))? {
+                job.terminate(1)?;
+            }
+        }
         if unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) } != WAIT_OBJECT_0 {
             return Err(stage("WaitForSingleObject")(io::Error::last_os_error()));
         }

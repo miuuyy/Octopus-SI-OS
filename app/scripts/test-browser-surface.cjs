@@ -8,38 +8,38 @@ const { createNativeBrowserSurfaceAdapter, createBrowserPresentationHost } = req
 const rustBrowserToolEvidence = {
   "schema_version": 1,
   "producer": "native_transport_authenticates_admitted_body_and_preserves_partial_and_chunked_frames",
-  "crate_version": "0.1.0",
-  "receipt_sha256": "0d50eb1b7b306df805d5dedfe2015dc80d3d94be8e4b518bf49b866e08484e29",
+  "crate_version": "0.1.1",
+  "receipt_sha256": "807a49f17771f0c0662ab0bde509a45bb63923beb42d5752f1afcd59c10f39a9",
   "source_abi": {
-    "crates/octopus-tool-registry/src/lib.rs": "fe36d8e6ee1e3dec06481965f89b9991806d56170d8d0e535f602c6c9e4022ab",
-    "crates/octopus-descriptors/src/process_authority.rs": "954e4d0864ece6266dedd974a2e5dccedc68ff28c3c191a4e6210ac750506684",
+    "crates/octopus-tool-registry/src/lib.rs": "9313144b5a962e1588913408d40b24147e188293c24116ead3ac6a4412745e21",
+    "crates/octopus-descriptors/src/process_authority.rs": "55d25c2841a594acd256d11538426133411db70be33528ba98b8018fb0408ed0",
     "crates/octopus-descriptors/src/lib.rs": "4f593e0119339c89c35019914fefaeb74fe158bf3acba27aaeb6f03b3b0d17ea",
-    "crates/octopus-worker-env/src/formation.rs": "68633d5c21bf95d0a7a04f09c6bfa481ed30ac1e762ed4ea9d07956a3c097732",
-    "registry/worker_environment_kind/browser_session/packages/octopus-browser-session-env/src/lib.rs": "1061ff8d1b637b9bfb1d66aa73cadddf77550338ddb5078bcddecec89ebdbdf9",
-    "registry/worker_environment_kind/browser_session/packages/octopus-browser-session-env/src/tests.rs": "47a8d0a053bd54bb47c6033c861dfee05c55820137b308dbd34ce83759bcaf1e"
+    "crates/octopus-worker-env/src/formation.rs": "b8bfc17a5a344cc8c4496bea41afc227a1ba8fe10d214c604a888cd73913596d",
+    "registry/worker_environment_kind/browser_session/packages/octopus-browser-session-env/src/lib.rs": "ca7c785230ea90eaeb83fc68fbe4c3d3dd1bd76966741364ac1a4d5e4a15cdb0",
+    "registry/worker_environment_kind/browser_session/packages/octopus-browser-session-env/src/tests.rs": "b69d0cf91ef8c909cb7530d16b96e9383928b89bec95e16047ad7c76b61b40ed"
   },
   "pairs": [
     {
       "source_id": "browser.screenshot",
       "source_path": "registry/tool/browser.screenshot/tool.json",
-      "source_sha256": "547de8630e4a8ea1ed88603a23b0b8ed64a108e7ec8697451ce44a88b40071a2",
+      "source_sha256": "68b6d70fd65425461b906d08964b736ee3899fafacc101b300ead6cd2311e08e",
       "exact_id": "browser.screenshot__chat_fixture",
       "door": "system_browser__chat_fixture",
-      "formation_pin": "fa296b8b1bcc9c571256c87cd3910fe2dd77259d8f8a8c5b001145591c14bef0",
-      "tool_descriptor_hash": "2ad43c4b660767484d8016021f0bcac20c306c627cbb875ca23a4d13ce2ce873",
+      "formation_pin": "5ed00fc44ff4ffc938547402608a26c2edb2d384be839276ec4620c321c30d47",
+      "tool_descriptor_hash": "3f1d38397d5721a710b973d2caf2792ab5416bbf392e0bd0ca8f0e3bca404317",
       "tool_descriptor_contract_version": 3,
-      "normalized_canonical_base64": "eyJhcmdzX3NjaGVtYSI6eyJhZGRpdGlvbmFsUHJvcGVydGllcyI6ZmFsc2UsInByb3BlcnRpZXMiOnsiY2xpcCI6eyJhZGRpdGlvbmFsUHJvcGVydGllcyI6ZmFsc2UsInByb3BlcnRpZXMiOnsiaGVpZ2h0Ijp7ImV4Y2x1c2l2ZU1pbmltdW0iOjAsInR5cGUiOiJudW1iZXIifSwid2lkdGgiOnsiZXhjbHVzaXZlTWluaW11bSI6MCwidHlwZSI6Im51bWJlciJ9LCJ4Ijp7InR5cGUiOiJudW1iZXIifSwieSI6eyJ0eXBlIjoibnVtYmVyIn19LCJyZXF1aXJlZCI6WyJ4IiwieSIsIndpZHRoIiwiaGVpZ2h0Il0sInR5cGUiOiJvYmplY3QifSwiZm9ybWF0Ijp7ImVudW0iOlsicG5nIiwianBlZyIsIndlYnAiXSwidHlwZSI6InN0cmluZyJ9LCJmdWxsX3BhZ2UiOnsidHlwZSI6ImJvb2xlYW4ifSwicGl4ZWxfbW9kZSI6eyJlbnVtIjpbImNzcyIsImRldmljZSJdLCJ0eXBlIjoic3RyaW5nIn0sInF1YWxpdHkiOnsibWF4aW11bSI6MTAwLCJtaW5pbXVtIjowLCJ0eXBlIjoiaW50ZWdlciJ9LCJ0YXJnZXRfaWQiOnsiZGVzY3JpcHRpb24iOiJFeGFjdCBhbHJlYWR5LW93bmVkIHBhZ2UgcmV0dXJuZWQgYnkgYnJvd3Nlci50YWJzIG9yIGJyb3dzZXIudGFiX25ldy4gVGhpcyBkb2VzIG5vdCBzZWxlY3QsIHNob3csIGNyZWF0ZSwgb3IgZm9jdXMgdGhhdCBwYWdlLiIsIm1heExlbmd0aCI6MjU2LCJtaW5MZW5ndGgiOjEsInBhdHRlcm4iOiJeW0EtWmEtejAtOV8tXSskIiwidHlwZSI6InN0cmluZyJ9fSwidHlwZSI6Im9iamVjdCJ9LCJkZXNjcmlwdGlvbiI6IkNhcHR1cmUgdGhlIGN1cnJlbnQgcGFnZSBpbnRvIHRoaXMgd29ya2VyIGVudmlyb25tZW50J3MgcHJpdmF0ZSBjYXB0dXJlcyBkaXJlY3RvcnkgYW5kIHJldHVybiBpdHMgcGF0aCwgYnl0ZSBjb3VudCwgYW5kIGNvbnRlbnQgaGFzaCBhcyBldmlkZW5jZS4gU3VwcGx5IHRhcmdldF9pZCB0byBhY3Qgb24gdGhhdCBleGFjdCBhbHJlYWR5LW93bmVkIHBhZ2UgaW5kZXBlbmRlbnRseSBvZiB0aGUgc2VsZWN0ZWQgb3IgZGlzcGxheWVkIHRhYi4gT21pdCB0YXJnZXRfaWQgdG8gdXNlIHRoZSBzZWxlY3RlZCB0YWIuIEEgY29tcGxldGUgZG9jdW1lbnQtQ1NTIGNsaXAgdGFrZXMgcHJlY2VkZW5jZSBvdmVyIGZ1bGxfcGFnZS4gcGl4ZWxfbW9kZT1jc3MgdXNlcyAxL2RldmljZVBpeGVsUmF0aW8gQ0RQIHNjYWxpbmc7IGRldmljZSByZW1haW5zIHRoZSBleGlzdGluZyBkZWZhdWx0LiBSZXR1cm5lZCBhcnRpZmFjdCBnZW9tZXRyeSByZWNvcmRzIGFjdHVhbCBkZWNvZGVkIGRpbWVuc2lvbnMgYW5kIG1hcHBpbmcuIiwiaGFuZGxlcl9jb25maWciOnsib3BlcmF0aW9uIjoic2NyZWVuc2hvdCJ9LCJpZCI6ImJyb3dzZXIuc2NyZWVuc2hvdF9fY2hhdF9maXh0dXJlIiwiaW50ZXJmYWNlIjoic3lzdGVtX2Jyb3dzZXJfX2NoYXRfZml4dHVyZSIsImlzX3dvcmxkX2VmZmVjdCI6ZmFsc2UsInByb2Nlc3MiOnsiYXJncyI6W10sImF1dGhvcml0eSI6eyJhbGxvd19hcHBsaWNhdGlvbl9sYXVuY2giOmZhbHNlLCJhbGxvd19sb2NhbF9pcGMiOnRydWUsImFsbG93X25ldHdvcmsiOnRydWUsImFsbG93X3NhbmRib3hfZGVsZWdhdGlvbiI6ZmFsc2UsImV4ZWN1dGFibGVfYXJndW1lbnRfcGF0aHMiOltdLCJleGVjdXRhYmxlX2NvbW1hbmRzIjpbXSwiZXhlY3V0YWJsZV9lbnZfcGF0aHMiOltdLCJleGVjdXRhYmxlX2Vudl9zdWJwYXRocyI6W10sImV4ZWN1dGFibGVfcGF0aHMiOltdLCJleGVjdXRhYmxlX3Jvb3Rfc2xvdHMiOltdLCJleGVjdXRhYmxlX3Jvb3Rfc3VicGF0aHMiOltdLCJvcHRpb25hbF9leGVjdXRhYmxlX3Jvb3Rfc2xvdHMiOltdLCJvcHRpb25hbF9yZWFkX2Vudl9wYXRocyI6W10sIm9wdGlvbmFsX3JlYWRfcm9vdF9zbG90cyI6W10sIm9wdGlvbmFsX3dyaXRlX2Vudl9wYXRocyI6W10sIm9wdGlvbmFsX3dyaXRlX3Jvb3Rfc2xvdHMiOltdLCJyZWFkX2FyZ3VtZW50X3BhdGhzIjpbXSwicmVhZF9lbnZfcGF0aHMiOltdLCJyZWFkX2Vudl9zdWJwYXRocyI6W10sInJlYWRfcGF0aHMiOltdLCJyZWFkX3Jvb3Rfc2xvdHMiOltdLCJzYW5kYm94X21vZGUiOiJlbmZvcmNlZCIsIndyaXRlX2FyZ3VtZW50X3BhdGhzIjpbXSwid3JpdGVfZW52X3BhdGhzIjpbXSwid3JpdGVfZW52X3N1YnBhdGhzIjpbXSwid3JpdGVfcGF0aHMiOltdLCJ3cml0ZV9yb290X3Nsb3RzIjpbXX0sImJpbiI6InRhcmdldC9kZWJ1Zy9vY3RvcHVzLWJyb3dzZXItc2Vzc2lvbi10b29sIiwiY29vcmRpbmF0ZV9yb290X3Nsb3RzIjpbXSwiZW52Ijp7fSwiaW5oZXJpdF9lbnYiOltdLCJpbmhlcml0X2Vudl9mcm9tX2ludGVyZmFjZSI6W10sImludGVycnVwdGVkX2VmZmVjdF9yZWNvdmVyeSI6ImluZGV0ZXJtaW5hdGUiLCJwcml2YXRlX3JlYWRfc3VicGF0aHMiOlt7Im9wdGlvbmFsIjp0cnVlLCJwYXRoIjoic2VjcmV0cy9icm93c2VyLW5hdGl2ZS1ob3N0LmF1dGgifV0sInJlcXVpcmVkX2ZpbGVzIjpbXX0sInN1cHBvcnRlZF93b3JrZXJfZW52aXJvbm1lbnRfa2luZHMiOlsiYnJvd3Nlcl9zZXNzaW9uIl19"
+      "normalized_canonical_base64": "eyJhcmdzX3NjaGVtYSI6eyJhZGRpdGlvbmFsUHJvcGVydGllcyI6ZmFsc2UsInByb3BlcnRpZXMiOnsiY2xpcCI6eyJhZGRpdGlvbmFsUHJvcGVydGllcyI6ZmFsc2UsInByb3BlcnRpZXMiOnsiaGVpZ2h0Ijp7ImV4Y2x1c2l2ZU1pbmltdW0iOjAsInR5cGUiOiJudW1iZXIifSwid2lkdGgiOnsiZXhjbHVzaXZlTWluaW11bSI6MCwidHlwZSI6Im51bWJlciJ9LCJ4Ijp7InR5cGUiOiJudW1iZXIifSwieSI6eyJ0eXBlIjoibnVtYmVyIn19LCJyZXF1aXJlZCI6WyJ4IiwieSIsIndpZHRoIiwiaGVpZ2h0Il0sInR5cGUiOiJvYmplY3QifSwiZm9ybWF0Ijp7ImVudW0iOlsicG5nIiwianBlZyIsIndlYnAiXSwidHlwZSI6InN0cmluZyJ9LCJmdWxsX3BhZ2UiOnsidHlwZSI6ImJvb2xlYW4ifSwicGl4ZWxfbW9kZSI6eyJlbnVtIjpbImNzcyIsImRldmljZSJdLCJ0eXBlIjoic3RyaW5nIn0sInF1YWxpdHkiOnsibWF4aW11bSI6MTAwLCJtaW5pbXVtIjowLCJ0eXBlIjoiaW50ZWdlciJ9LCJ0YXJnZXRfaWQiOnsiZGVzY3JpcHRpb24iOiJFeGFjdCBhbHJlYWR5LW93bmVkIHBhZ2UgcmV0dXJuZWQgYnkgYnJvd3Nlci50YWJzIG9yIGJyb3dzZXIudGFiX25ldy4gVGhpcyBkb2VzIG5vdCBzZWxlY3QsIHNob3csIGNyZWF0ZSwgb3IgZm9jdXMgdGhhdCBwYWdlLiIsIm1heExlbmd0aCI6MjU2LCJtaW5MZW5ndGgiOjEsInBhdHRlcm4iOiJeW0EtWmEtejAtOV8tXSskIiwidHlwZSI6InN0cmluZyJ9fSwidHlwZSI6Im9iamVjdCJ9LCJkZXNjcmlwdGlvbiI6IkNhcHR1cmUgdGhlIGN1cnJlbnQgcGFnZSBpbnRvIHRoaXMgd29ya2VyIGVudmlyb25tZW50J3MgcHJpdmF0ZSBjYXB0dXJlcyBkaXJlY3RvcnkgYW5kIHJldHVybiBpdHMgcGF0aCwgYnl0ZSBjb3VudCwgYW5kIGNvbnRlbnQgaGFzaCBhcyBldmlkZW5jZS4gU3VwcGx5IHRhcmdldF9pZCB0byBhY3Qgb24gdGhhdCBleGFjdCBhbHJlYWR5LW93bmVkIHBhZ2UgaW5kZXBlbmRlbnRseSBvZiB0aGUgc2VsZWN0ZWQgb3IgZGlzcGxheWVkIHRhYi4gT21pdCB0YXJnZXRfaWQgdG8gdXNlIHRoZSBzZWxlY3RlZCB0YWIuIEEgY29tcGxldGUgZG9jdW1lbnQtQ1NTIGNsaXAgdGFrZXMgcHJlY2VkZW5jZSBvdmVyIGZ1bGxfcGFnZS4gcGl4ZWxfbW9kZT1jc3MgdXNlcyAxL2RldmljZVBpeGVsUmF0aW8gQ0RQIHNjYWxpbmc7IGRldmljZSByZW1haW5zIHRoZSBleGlzdGluZyBkZWZhdWx0LiBSZXR1cm5lZCBhcnRpZmFjdCBnZW9tZXRyeSByZWNvcmRzIGFjdHVhbCBkZWNvZGVkIGRpbWVuc2lvbnMgYW5kIG1hcHBpbmcuIiwiaGFuZGxlcl9jb25maWciOnsib3BlcmF0aW9uIjoic2NyZWVuc2hvdCJ9LCJpZCI6ImJyb3dzZXIuc2NyZWVuc2hvdF9fY2hhdF9maXh0dXJlIiwiaW50ZXJmYWNlIjoic3lzdGVtX2Jyb3dzZXJfX2NoYXRfZml4dHVyZSIsImlzX3dvcmxkX2VmZmVjdCI6ZmFsc2UsInByb2Nlc3MiOnsiYXJncyI6W10sImF1dGhvcml0eSI6eyJhbGxvd19hcHBsaWNhdGlvbl9sYXVuY2giOmZhbHNlLCJhbGxvd19sb2NhbF9pcGMiOnRydWUsImFsbG93X25ldHdvcmsiOnRydWUsImFsbG93X3NhbmRib3hfZGVsZWdhdGlvbiI6ZmFsc2UsImV4ZWN1dGFibGVfYXJndW1lbnRfcGF0aHMiOltdLCJleGVjdXRhYmxlX2NvbW1hbmRzIjpbXSwiZXhlY3V0YWJsZV9lbnZfcGF0aHMiOltdLCJleGVjdXRhYmxlX2Vudl9zdWJwYXRocyI6W10sImV4ZWN1dGFibGVfcGF0aHMiOltdLCJleGVjdXRhYmxlX3Jvb3Rfc2xvdHMiOltdLCJleGVjdXRhYmxlX3Jvb3Rfc3VicGF0aHMiOltdLCJvcHRpb25hbF9leGVjdXRhYmxlX3Jvb3Rfc2xvdHMiOltdLCJvcHRpb25hbF9yZWFkX2Vudl9wYXRocyI6W10sIm9wdGlvbmFsX3JlYWRfcm9vdF9zbG90cyI6W10sIm9wdGlvbmFsX3dyaXRlX2Vudl9wYXRocyI6W10sIm9wdGlvbmFsX3dyaXRlX3Jvb3Rfc2xvdHMiOltdLCJyZWFkX2FyZ3VtZW50X3BhdGhzIjpbXSwicmVhZF9lbnZfcGF0aHMiOltdLCJyZWFkX2Vudl9zdWJwYXRocyI6W10sInJlYWRfcGF0aHMiOltdLCJyZWFkX3Jvb3Rfc2xvdHMiOltdLCJzYW5kYm94X21vZGUiOiJlbmZvcmNlZCIsIndyaXRlX2FyZ3VtZW50X3BhdGhzIjpbXSwid3JpdGVfZW52X3BhdGhzIjpbXSwid3JpdGVfZW52X3N1YnBhdGhzIjpbXSwid3JpdGVfcGF0aHMiOltdLCJ3cml0ZV9yb290X3Nsb3RzIjpbXX0sImJpbiI6InRhcmdldC9kZWJ1Zy9vY3RvcHVzLWJyb3dzZXItc2Vzc2lvbi10b29sIiwiY29vcmRpbmF0ZV9yb290X3Nsb3RzIjpbXSwiZW52Ijp7fSwiaW5oZXJpdF9lbnYiOltdLCJpbmhlcml0X2Vudl9mcm9tX2ludGVyZmFjZSI6W10sImludGVycnVwdGVkX2VmZmVjdF9yZWNvdmVyeSI6ImluZGV0ZXJtaW5hdGUiLCJwcml2YXRlX3JlYWRfc3VicGF0aHMiOlt7ImNvbm5lY3QiOnsicmVsYXRpdmVfcGF0aCI6ImVuZ2luZS5zb2NrIiwicm9vdF9zbG90IjoiYnJvd3Nlcl9uYXRpdmVfaG9zdF9yb290In0sIm9wdGlvbmFsIjp0cnVlLCJwYXRoIjoic2VjcmV0cy9icm93c2VyLW5hdGl2ZS1ob3N0LmF1dGgifV0sInJlcXVpcmVkX2ZpbGVzIjpbXX0sInN1cHBvcnRlZF93b3JrZXJfZW52aXJvbm1lbnRfa2luZHMiOlsiYnJvd3Nlcl9zZXNzaW9uIl19"
     },
     {
       "source_id": "browser.download_wait",
       "source_path": "registry/tool/browser.download_wait/tool.json",
-      "source_sha256": "fc652f8b8ab5fcd6f7c613f0924f512199ad429ef962aee039005697efa7c3e4",
+      "source_sha256": "ff2d43f4b5267cb5bf6bc92bfc824ac36c9ad5ce734f36f468ab36b6dbe9713d",
       "exact_id": "browser.download_wait__chat_fixture",
       "door": "door",
-      "formation_pin": "eb2ead4e4a6cdc47df09d4fddaca97c3489ea48ca7aa9cebb7e050d7ba05bbad",
-      "tool_descriptor_hash": "61bc11fa87d6cbcf82e1e9f3a6526b1bc6a4482e279d39bbe6a48ee616d57905",
+      "formation_pin": "7a9af5512ea7d729b88d9438ccccdfbe476c5e7c005a780b6573d0837c1549d1",
+      "tool_descriptor_hash": "fb4a76decbfb747d3950340b1f1af5a98b7e6c459ed61371081e52f8c126e471",
       "tool_descriptor_contract_version": 3,
-      "normalized_canonical_base64": "eyJhcmdzX3NjaGVtYSI6eyJhZGRpdGlvbmFsUHJvcGVydGllcyI6ZmFsc2UsInByb3BlcnRpZXMiOnsiZG93bmxvYWRfaWQiOnsicGF0dGVybiI6Il5bMC05YS1mXXszMn0kIiwidHlwZSI6InN0cmluZyJ9LCJ0aW1lb3V0X21zIjp7Im1heGltdW0iOjMwMDAwLCJtaW5pbXVtIjoxLCJ0eXBlIjoiaW50ZWdlciJ9fSwicmVxdWlyZWQiOlsiZG93bmxvYWRfaWQiXSwidHlwZSI6Im9iamVjdCJ9LCJkZXNjcmlwdGlvbiI6Ik9ic2VydmUgYW4gZXhhY3QgcHJldmlvdXNseSBhcm1lZCBkb3dubG9hZCB3aXRoaW4gdGhpcyBmb3JtZWQgcm9vbSwgaW5kZXBlbmRlbnRseSBvZiB0aGUgc2VsZWN0ZWQgb3IgZGlzcGxheWVkIHRhYi4gVGhlIG9yaWdpbmFsIG5hdGl2ZSBEb3dubG9hZEl0ZW0gcmVtYWlucyBib3VuZCB0byBpdHMgYWRtaXR0ZWQgcm9vbSBhbmQgdGFyZ2V0LCBpbmNsdWRpbmcgYWZ0ZXIgdGhhdCB0YWIgY2xvc2VzLiBUZXJtaW5hbCBjb21wbGV0ZWQgRG93bmxvYWRJdGVtIGJ5dGVzIGFyZSBpbXBvcnRlZCBhcyBhbiBhcnRpZmFjdDsgcGVuZGluZyBzdGF0dXMgaXMgbm90IGNvbXBsZXRpb24uIHRpbWVvdXRfbXMgYm91bmRzIHRoaXMgb2JzZXJ2YXRpb24gb25seTsgY2FsbCBhZ2FpbiB3aXRoIHRoZSBzYW1lIGRvd25sb2FkX2lkIGlmIHN0aWxsIHBlbmRpbmcuIFRoaXMgZG9lcyBub3Qgc2VsZWN0IGEgdGFiLCB0cmlnZ2VyIG9yIHJlcGxheSBhbiBhY3Rpb24uIiwiaGFuZGxlcl9jb25maWciOnsib3BlcmF0aW9uIjoiZG93bmxvYWRfd2FpdCJ9LCJpZCI6ImJyb3dzZXIuZG93bmxvYWRfd2FpdF9fY2hhdF9maXh0dXJlIiwiaW50ZXJmYWNlIjoiZG9vciIsImlzX3dvcmxkX2VmZmVjdCI6ZmFsc2UsInByb2Nlc3MiOnsiYXJncyI6W10sImF1dGhvcml0eSI6eyJhbGxvd19hcHBsaWNhdGlvbl9sYXVuY2giOmZhbHNlLCJhbGxvd19sb2NhbF9pcGMiOnRydWUsImFsbG93X25ldHdvcmsiOnRydWUsImFsbG93X3NhbmRib3hfZGVsZWdhdGlvbiI6ZmFsc2UsImV4ZWN1dGFibGVfYXJndW1lbnRfcGF0aHMiOltdLCJleGVjdXRhYmxlX2NvbW1hbmRzIjpbXSwiZXhlY3V0YWJsZV9lbnZfcGF0aHMiOltdLCJleGVjdXRhYmxlX2Vudl9zdWJwYXRocyI6W10sImV4ZWN1dGFibGVfcGF0aHMiOltdLCJleGVjdXRhYmxlX3Jvb3Rfc2xvdHMiOltdLCJleGVjdXRhYmxlX3Jvb3Rfc3VicGF0aHMiOltdLCJvcHRpb25hbF9leGVjdXRhYmxlX3Jvb3Rfc2xvdHMiOltdLCJvcHRpb25hbF9yZWFkX2Vudl9wYXRocyI6W10sIm9wdGlvbmFsX3JlYWRfcm9vdF9zbG90cyI6W10sIm9wdGlvbmFsX3dyaXRlX2Vudl9wYXRocyI6W10sIm9wdGlvbmFsX3dyaXRlX3Jvb3Rfc2xvdHMiOltdLCJyZWFkX2FyZ3VtZW50X3BhdGhzIjpbXSwicmVhZF9lbnZfcGF0aHMiOltdLCJyZWFkX2Vudl9zdWJwYXRocyI6W10sInJlYWRfcGF0aHMiOltdLCJyZWFkX3Jvb3Rfc2xvdHMiOltdLCJzYW5kYm94X21vZGUiOiJlbmZvcmNlZCIsIndyaXRlX2FyZ3VtZW50X3BhdGhzIjpbXSwid3JpdGVfZW52X3BhdGhzIjpbXSwid3JpdGVfZW52X3N1YnBhdGhzIjpbXSwid3JpdGVfcGF0aHMiOltdLCJ3cml0ZV9yb290X3Nsb3RzIjpbXX0sImJpbiI6InRhcmdldC9kZWJ1Zy9vY3RvcHVzLWJyb3dzZXItc2Vzc2lvbi10b29sIiwiY29vcmRpbmF0ZV9yb290X3Nsb3RzIjpbXSwiZW52Ijp7fSwiaW5oZXJpdF9lbnYiOltdLCJpbmhlcml0X2Vudl9mcm9tX2ludGVyZmFjZSI6W10sImludGVycnVwdGVkX2VmZmVjdF9yZWNvdmVyeSI6ImluZGV0ZXJtaW5hdGUiLCJwcml2YXRlX3JlYWRfc3VicGF0aHMiOlt7Im9wdGlvbmFsIjp0cnVlLCJwYXRoIjoic2VjcmV0cy9icm93c2VyLW5hdGl2ZS1ob3N0LmF1dGgifV0sInJlcXVpcmVkX2ZpbGVzIjpbXX0sInN1cHBvcnRlZF93b3JrZXJfZW52aXJvbm1lbnRfa2luZHMiOlsiYnJvd3Nlcl9zZXNzaW9uIl19"
+      "normalized_canonical_base64": "eyJhcmdzX3NjaGVtYSI6eyJhZGRpdGlvbmFsUHJvcGVydGllcyI6ZmFsc2UsInByb3BlcnRpZXMiOnsiZG93bmxvYWRfaWQiOnsicGF0dGVybiI6Il5bMC05YS1mXXszMn0kIiwidHlwZSI6InN0cmluZyJ9LCJ0aW1lb3V0X21zIjp7Im1heGltdW0iOjMwMDAwLCJtaW5pbXVtIjoxLCJ0eXBlIjoiaW50ZWdlciJ9fSwicmVxdWlyZWQiOlsiZG93bmxvYWRfaWQiXSwidHlwZSI6Im9iamVjdCJ9LCJkZXNjcmlwdGlvbiI6Ik9ic2VydmUgYW4gZXhhY3QgcHJldmlvdXNseSBhcm1lZCBkb3dubG9hZCB3aXRoaW4gdGhpcyBmb3JtZWQgcm9vbSwgaW5kZXBlbmRlbnRseSBvZiB0aGUgc2VsZWN0ZWQgb3IgZGlzcGxheWVkIHRhYi4gVGhlIG9yaWdpbmFsIG5hdGl2ZSBEb3dubG9hZEl0ZW0gcmVtYWlucyBib3VuZCB0byBpdHMgYWRtaXR0ZWQgcm9vbSBhbmQgdGFyZ2V0LCBpbmNsdWRpbmcgYWZ0ZXIgdGhhdCB0YWIgY2xvc2VzLiBUZXJtaW5hbCBjb21wbGV0ZWQgRG93bmxvYWRJdGVtIGJ5dGVzIGFyZSBpbXBvcnRlZCBhcyBhbiBhcnRpZmFjdDsgcGVuZGluZyBzdGF0dXMgaXMgbm90IGNvbXBsZXRpb24uIHRpbWVvdXRfbXMgYm91bmRzIHRoaXMgb2JzZXJ2YXRpb24gb25seTsgY2FsbCBhZ2FpbiB3aXRoIHRoZSBzYW1lIGRvd25sb2FkX2lkIGlmIHN0aWxsIHBlbmRpbmcuIFRoaXMgZG9lcyBub3Qgc2VsZWN0IGEgdGFiLCB0cmlnZ2VyIG9yIHJlcGxheSBhbiBhY3Rpb24uIiwiaGFuZGxlcl9jb25maWciOnsib3BlcmF0aW9uIjoiZG93bmxvYWRfd2FpdCJ9LCJpZCI6ImJyb3dzZXIuZG93bmxvYWRfd2FpdF9fY2hhdF9maXh0dXJlIiwiaW50ZXJmYWNlIjoiZG9vciIsImlzX3dvcmxkX2VmZmVjdCI6ZmFsc2UsInByb2Nlc3MiOnsiYXJncyI6W10sImF1dGhvcml0eSI6eyJhbGxvd19hcHBsaWNhdGlvbl9sYXVuY2giOmZhbHNlLCJhbGxvd19sb2NhbF9pcGMiOnRydWUsImFsbG93X25ldHdvcmsiOnRydWUsImFsbG93X3NhbmRib3hfZGVsZWdhdGlvbiI6ZmFsc2UsImV4ZWN1dGFibGVfYXJndW1lbnRfcGF0aHMiOltdLCJleGVjdXRhYmxlX2NvbW1hbmRzIjpbXSwiZXhlY3V0YWJsZV9lbnZfcGF0aHMiOltdLCJleGVjdXRhYmxlX2Vudl9zdWJwYXRocyI6W10sImV4ZWN1dGFibGVfcGF0aHMiOltdLCJleGVjdXRhYmxlX3Jvb3Rfc2xvdHMiOltdLCJleGVjdXRhYmxlX3Jvb3Rfc3VicGF0aHMiOltdLCJvcHRpb25hbF9leGVjdXRhYmxlX3Jvb3Rfc2xvdHMiOltdLCJvcHRpb25hbF9yZWFkX2Vudl9wYXRocyI6W10sIm9wdGlvbmFsX3JlYWRfcm9vdF9zbG90cyI6W10sIm9wdGlvbmFsX3dyaXRlX2Vudl9wYXRocyI6W10sIm9wdGlvbmFsX3dyaXRlX3Jvb3Rfc2xvdHMiOltdLCJyZWFkX2FyZ3VtZW50X3BhdGhzIjpbXSwicmVhZF9lbnZfcGF0aHMiOltdLCJyZWFkX2Vudl9zdWJwYXRocyI6W10sInJlYWRfcGF0aHMiOltdLCJyZWFkX3Jvb3Rfc2xvdHMiOltdLCJzYW5kYm94X21vZGUiOiJlbmZvcmNlZCIsIndyaXRlX2FyZ3VtZW50X3BhdGhzIjpbXSwid3JpdGVfZW52X3BhdGhzIjpbXSwid3JpdGVfZW52X3N1YnBhdGhzIjpbXSwid3JpdGVfcGF0aHMiOltdLCJ3cml0ZV9yb290X3Nsb3RzIjpbXX0sImJpbiI6InRhcmdldC9kZWJ1Zy9vY3RvcHVzLWJyb3dzZXItc2Vzc2lvbi10b29sIiwiY29vcmRpbmF0ZV9yb290X3Nsb3RzIjpbXSwiZW52Ijp7fSwiaW5oZXJpdF9lbnYiOltdLCJpbmhlcml0X2Vudl9mcm9tX2ludGVyZmFjZSI6W10sImludGVycnVwdGVkX2VmZmVjdF9yZWNvdmVyeSI6ImluZGV0ZXJtaW5hdGUiLCJwcml2YXRlX3JlYWRfc3VicGF0aHMiOlt7ImNvbm5lY3QiOnsicmVsYXRpdmVfcGF0aCI6ImVuZ2luZS5zb2NrIiwicm9vdF9zbG90IjoiYnJvd3Nlcl9uYXRpdmVfaG9zdF9yb290In0sIm9wdGlvbmFsIjp0cnVlLCJwYXRoIjoic2VjcmV0cy9icm93c2VyLW5hdGl2ZS1ob3N0LmF1dGgifV0sInJlcXVpcmVkX2ZpbGVzIjpbXX0sInN1cHBvcnRlZF93b3JrZXJfZW52aXJvbm1lbnRfa2luZHMiOlsiYnJvd3Nlcl9zZXNzaW9uIl19"
     }
   ]
 };
@@ -184,7 +184,7 @@ async function startupChecks() {
   const clientRuntime = require("../native/runtime.cjs").clientRuntime();
   const ts = require("typescript");
   const main = ts.createSourceFile("main.cjs", fs.readFileSync(path.join(__dirname, "../electron/main.cjs"), "utf8"), ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-  const names = new Set(["guardNativeBrowserPackage", "requireNativeBrowserPackageOwner", "startNativeBrowserEngine", "planBrowserNativeHost", "requireNativeBrowserHost", "nativeBrowserTargetsForProjection"]);
+  const names = new Set(["recordLoadedWorkspaceDriver", "startNativeBrowserEngine", "requireNativeBrowserHost", "nativeBrowserTargetsForProjection"]);
   const declarations = main.statements.filter((node) => ts.isFunctionDeclaration(node) && names.has(node.name?.text));
   assert.equal(declarations.length, names.size);
   const functions = declarations.map((node) => node.getText(main)).join("\n");
@@ -192,10 +192,12 @@ async function startupChecks() {
   const machine = { root_refs: {} };
   const door = { id: "system_browser", interface_driver_config: { private_config: { browser_room: { transport: { wire: "browser.native.v1", host_root_slot: "browser_native_host_root" } } } } };
   const installation = { available: true, installed: true, receipt_state: "valid", receipt_digest: "a".repeat(64), member_states: [{ registry_kind: "worker_environment_kind", owner: "browser_session", materialized: true, source_digest: "b".repeat(64), installed_digest: "b".repeat(64) }] };
-  let guard, engineAvailable = false;
+  let guard, engineAvailable = false, workspace = null;
   const engineProof = Object.freeze({ receipt: "packaged-source-proof" });
   const context = vm.createContext({ path, console, process: { resourcesPath: "/client/Octopus.app/Contents/Resources", execPath: "/client/Octopus.app/Contents/MacOS/Octopus", arch: "arm64", versions: { node: clientRuntime.node, electron: clientRuntime.electron } }, resolveOctopusHome: () => "/test/home", initializeRuntimeHost: async () => {}, app: { whenReady: async () => {}, isPackaged: true }, clientSetupPackageRoots: () => ({ activeRegistryRoot: "/test/home/registry", stateRoot: "/test/home/client/package-state" }),
     isWindows: false,
+    requireInstalledDriver: require("../electron/workspaceDrivers.cjs").requireInstalledDriver,
+    async readPublishedWorkspace() { return workspace; },
     registerLocalPackageMutationGuard({ guard: callback }) { calls.push("guard"); guard = callback; return () => {}; },
     async withLocalPackageInstallation(_options, callback) { return callback(installation); },
     fs: { promises: { async lstat() { return { isFile: () => true, isSymbolicLink: () => false, size: 256 }; }, async readFile(file) { return JSON.stringify(file.endsWith("host.json") ? machine : door); }, async realpath(file) { return file; } } },
@@ -208,27 +210,37 @@ async function startupChecks() {
         assert.equal(options.resourcesRoot, "/client/Octopus.app/Contents/Resources"); assert.equal(Object.hasOwn(options, "receiptPath"), false);
         if (!engineAvailable) throw new Error("Packaged engine proof unavailable"); return { mode: "owned", engineProof };
       } };
-      if (modulePath.endsWith("setup-host.cjs")) return { planBrowserNativeHost: async (request) => ({ request }) };
       return { createBrowserEngineHost(options) { assert.equal(options.engineMode, "owned"); assert.equal(options.engineProof, engineProof); calls.push(options.hostRoot); return { async start() { calls.push("start"); }, async stop() { calls.push("stop"); }, listTargetsForProjection(request) { calls.push(request); return { targets: [], openIntent: null }; } }; } };
     },
   });
-  vm.runInContext(`let nativeBrowserHost = null, nativeBrowserStartup = null, nativeBrowserStartupError = null, nativeBrowserHome = '', nativeBrowserModuleLoaded = false, nativeBrowserMutationGuard = null;\n${functions}`, context);
+  vm.runInContext(`let nativeBrowserHost = null, nativeBrowserStartup = null, nativeBrowserStartupError = null, nativeBrowserHome = '', loadedWorkspaceDrivers = new Set(), workspaceDriverGuard = null;\n${functions}`, context);
+  const start = () => vm.runInContext('startNativeBrowserEngine("/test/home")', context);
+  await start();
+  assert.deepEqual(calls, [], "installing packages before workspace publication must not load the browser");
+  workspace = { operation_id: "published" };
+  await assert.rejects(vm.runInContext('startNativeBrowserEngine("/test/home", "different")', context), /published workspace/);
   installation.installed = false;
   installation.member_states[0].materialized = false;
+  Object.assign(installation, { receipt_state: "missing", materialized: false, partially_materialized: false });
+  await start();
+  assert.equal(vm.runInContext("nativeBrowserStartupError", context), null);
+  assert.equal(calls.includes("start"), false);
   installation.receipt_state = "stale";
   installation.member_states[0].installed_digest = "c".repeat(64);
-  await assert.rejects(vm.runInContext("startNativeBrowserEngine()", context), /installed browser owner is missing/);
+  await assert.rejects(start(), /browser_session.*missing its worker environment/);
   installation.member_states[0].installed_digest = "b".repeat(64);
   installation.member_states[0].materialized = true;
-  await assert.rejects(vm.runInContext("startNativeBrowserEngine()", context), /explicit canonical absolute/);
+  await assert.rejects(start(), /valid installation receipt/);
+  Object.assign(installation, { installed: true, receipt_state: "valid", materialized: true });
+  await assert.rejects(start(), /explicit canonical absolute/);
   assert.equal(calls.includes("start"), false);
   assert.equal(vm.runInContext("nativeBrowserStartup", context), null, "explicit setup must be able to retry failed startup");
   machine.root_refs.browser_native_host_root = "/test/home/client/browser-native-host";
   door.interface_driver_config.host_slots = { browser_native_host_root: { path: "/test/custom-native-host" } };
-  await assert.rejects(vm.runInContext("startNativeBrowserEngine()", context), /Packaged engine proof unavailable/);
+  await assert.rejects(start(), /Packaged engine proof unavailable/);
   assert.equal(calls.includes("start"), false, "native host publication cannot precede package proof");
   engineAvailable = true;
-  await Promise.all([vm.runInContext("startNativeBrowserEngine()", context), vm.runInContext("startNativeBrowserEngine()", context)]);
+  await Promise.all([start(), vm.runInContext('startNativeBrowserEngine("/test/home", "published")', context)]);
   assert.equal(calls.filter((call) => call === "start").length, 1);
   assert.equal(calls.filter((call) => call === "guard").length, 1);
   assert.ok(calls.includes("/test/custom-native-host"));
@@ -241,8 +253,12 @@ async function startupChecks() {
   assert.throws(() => guard(["driver.browser_session"]), /Restart/);
   installation.member_states[0].installed_digest = "c".repeat(64);
   installation.member_states[0].materialized = false;
-  await assert.rejects(vm.runInContext("planBrowserNativeHost({})", context), /installed browser owner is missing/);
-  assert.equal(calls.some((call) => call.endsWith?.("setup-host.cjs")), false);
+  const planners = require("../electron/workspaceDrivers.cjs").createWorkspaceDriverSetup({
+    home: context.resolveOctopusHome, packageRoots: context.clientSetupPackageRoots,
+    withLocalPackageInstallation: context.withLocalPackageInstallation,
+  });
+  await assert.rejects(planners.planBrowserNativeHost({ octopusHomeRoot: "/test/home" }), /browser_session.*missing its worker environment/);
+  await assert.rejects(planners.planDesktopApplicationPreferences({ octopusHomeRoot: "/other" }), /another Home/);
 }
 
 async function browserPreviewChecks() {
@@ -726,4 +742,5 @@ async function expectNavigationChecks() {
 }
 
 if (process.argv[2] === '--expect-navigation') expectNavigationChecks().catch(error => { console.error(error); process.exitCode = 1; });
+else if (process.argv[2] === "--startup") startupChecks().catch(error => { console.error(error); process.exitCode = 1; });
 else adapterChecks().then(startupChecks).then(browserPreviewChecks).then(downloadHistoryChecks).then(() => rendererChecks("owned")).then(() => rendererChecks("standard")).then(() => console.log("Native browser startup, presentation adapter and both renderer contracts passed (injected host; no native acceptance)."));

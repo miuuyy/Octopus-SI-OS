@@ -1,7 +1,8 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { OctopusClientAccessProfile } from "../../electron";
 import { OcButton, OcDialog, OcIconButton, OcStatus } from "../../design-system/components";
-import { readCameraPermission, requestCameraPermission, type CameraPermission } from "../../gestureRecognition";
+import { resumePermittedGestures } from "../../gestureRecognition";
+import { useMediaPermission } from "../../useMediaPermission";
 import { useGestureShortcutPreferences, useSetGestureShortcutPreferences } from "../../gestureShortcuts";
 import { GESTURE_GUIDE } from "./gestureGuide";
 import { GestureIllustration, type GestureArtId } from "./GestureIllustration";
@@ -101,45 +102,27 @@ function TourCopy({ children }: { children: ReactNode }) {
 }
 
 function TourCameraAccess() {
-  const [permission, setPermission] = useState<CameraPermission | null>(null);
-  const [requesting, setRequesting] = useState(false);
+  const { permission, granted, canCapture, issue, action, requesting } = useMediaPermission("camera");
   useEffect(() => {
-    let disposed = false;
-    void readCameraPermission().then((value) => {
-      if (!disposed) setPermission(value);
-    });
-    return () => {
-      disposed = true;
-    };
-  }, []);
+    if (granted) resumePermittedGestures();
+  }, [granted]);
   if (!permission) return null;
-  if (permission.granted) {
-    return <div className="flex justify-center"><OcStatus label="Camera is ready" tone="success" /></div>;
+  if (canCapture) {
+    return <div className="flex justify-center"><OcStatus label={granted ? "Camera access allowed" : "Your browser controls camera access"} tone={granted ? "success" : "neutral"} /></div>;
   }
-  const denied = permission.status === "denied";
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1 text-start">
-        <span className="text-sm font-medium text-default">Allow the camera</span>
+        <span className="text-sm font-medium text-default">{issue?.title ?? "Allow the camera"}</span>
         <span className="text-xs leading-4 text-secondary">
-          {denied
-            ? "Camera access was denied. Enable it for Octopus in System Settings → Privacy & Security → Camera."
-            : "Octopus needs the camera to see your hands."}
+          {issue?.guidance ?? "Octopus needs the camera to see your hands."}
         </span>
       </div>
-      {denied ? null : (
-        <OcButton
-          className="justify-center self-center"
-          disabled={requesting}
-          onClick={() => {
-            setRequesting(true);
-            void requestCameraPermission().then(setPermission).finally(() => setRequesting(false));
-          }}
-          variant="secondary"
-        >
-          {requesting ? "Requesting…" : "Allow camera access"}
+      {action ? (
+        <OcButton className="justify-center self-center" disabled={requesting} onClick={action.onSelect} variant="secondary">
+          {action.label}
         </OcButton>
-      )}
+      ) : null}
     </div>
   );
 }

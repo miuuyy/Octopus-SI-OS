@@ -1,24 +1,30 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { clientProcessEnvironment } = require("./paths.cjs");
 const { privateDirectorySync, preparePublicationLock } = require("../electron/windowsStorage.cjs");
 const { createHash, randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createClientSetupStore } = require("../electron/clientSetup.cjs");
-const { initializeWorkspace, readWorkspaceSetupState, workspaceInitializeRequestDigest } = require("../electron/workspaceSetup.cjs");
+const { createWorkspaceDriverSetup } = require("../electron/workspaceDrivers.cjs");
+const { initializeWorkspace, readWorkspaceSetupState, withUnpublishedWorkspace, workspaceInitializeRequestDigest } = require("../electron/workspaceSetup.cjs");
 const { applyLocalApplicationPack, readLocalPackageCatalog, withLocalPackageInstallation, withInstalledAgentPreset } = require("../electron/localPackages.cjs");
 const { createOperatorChatClientLoader } = require("../electron/operatorChatClientContract.cjs");
 const { createApplicationConnectionHost, createRegistryConnectionTargets } = require("../electron/applicationConnection.cjs");
 const { createClientProviderMetadata, validateProviderModelSelection, providerSetupRequiredState, readProviderDescriptor } = require("../electron/clientProviderMetadata.cjs");
 const { readProviderInterfaceDescriptors, mutateOctopusOsWorkspace, homeDeliveryArtifact, setupTriggerEntries, setupTriggerProof, armSetupTriggers, setupTriggerTaskPlanner } = require("../electron/projection.cjs");
-const { projectionReadRequest } = require("../electron/projectionReadContract.cjs");
+const { projectDefaultsProof, applyProjectDefaults } = require("../electron/setupProjectDefaults.cjs");
 const { planClientAgentTemplate } = require("../electron/clientAgentCatalog.cjs");
 const { commitProjectionClientAuthoring } = require("../electron/clientWorkspaceAuthoring.cjs");
-const { taskRetirementBarrier, projectionStore, requireDistribution, environmentValue } = require("./environment.cjs");
+const { runtimeChildEnv, taskRetirementBarrier, projectionStore, requireDistribution, environmentValue } = require("./environment.cjs");
 const { readInterfaceEnvironmentDeclarations, readInterfacePrivateEnvironmentDocument, validInterfaceEnvironmentName,
   writeInterfacePrivateValues } = require("../electron/projection/privateConfiguration.cjs");
 
 const DIGEST = /^[a-f0-9]{64}$/;
+
+function requireTerminalSetupPlan(plan) {
+  if (plan.extensions.length || plan.workspace.additions !== undefined) {
+    throw new Error("This setup includes desktop extensions or workspace additions. Resume it in the Octopus desktop app.");
+  }
+}
 
 async function setupEnvironment(environment, options = {}) {
   if (options.workspaceRoot !== undefined) throw new Error("Workspace paths belong to Project/Agent driver configuration. Setup does not accept workspaceRoot.");
@@ -49,6 +55,8 @@ async function setupEnvironment(environment, options = {}) {
   const setupStateRoot = path.join(environment.home, "client", "setup-state");
   const store = createClientSetupStore({ root: setupStateRoot, owners });
   try {
+    const current = await pathExists(setupStateRoot) ? await store.readCurrent() : null;
+    if (current?.status === "in_progress") requireTerminalSetupPlan(current.plan);
     const workspaceLayoutPresent = (await Promise.all([
       pathExists(path.join(environment.home, "state", "ee_instances")),
       pathExists(path.join(registryRoot, "interface")),
@@ -63,7 +71,6 @@ async function setupEnvironment(environment, options = {}) {
       workspace = await readWorkspaceSetupState(roots);
       if (workspace.status === "degraded") throw new Error(`Workspace setup needs repair: ${workspace.errors.join("; ")}`);
     }
-    const current = await pathExists(setupStateRoot) ? await store.readCurrent() : null;
     if (current?.status === "in_progress") {
       if (options.operationId && current.operationId !== options.operationId) throw new Error(`Setup '${current.operationId}' is in progress. Resume it before choosing another plan.`);
       if (workspace.status === "configured" && workspace.receipt.operation_id !== current.operationId) throw new Error("The unfinished setup and Home receipt belong to different operations.");
@@ -164,7 +171,7 @@ function createSetupOwners(environment, options = {}) {
     resolveTargets: createRegistryConnectionTargets({
       registryRoot: () => registryRoot,
       octopusHome: () => environment.home,
-      launchEnvironment: () => clientProcessEnvironment(environment),
+      launchEnvironment: () => runtimeChildEnv(environment),
       openExternal: (url) => {
         if (typeof options.ui?.openExternal !== "function") {
           throw new Error("Sign-in requires ui.openExternal(url) to display the native sign-in address.");
@@ -191,20 +198,12 @@ function createSetupOwners(environment, options = {}) {
     }, request);
   }
 
-  async function packagePlanner(packageId, owner, relativeFile, exported, request) {
-    return withLocalPackageInstallation({ ...environment.packageRoots, packageId, reuseVerifiedCache: true }, async (installation) => {
-      const member = installation.member_states?.find((row) => row.registry_kind === "worker_environment_kind" && row.owner === owner);
-      if (!installation.available || !installation.installed || installation.receipt_state !== "valid"
-        || !DIGEST.test(installation.receipt_digest) || !member?.materialized) {
-        throw new Error(`Setup requires the current installed '${packageId}' package and valid receipt.`);
-      }
-      const file = path.join(registryRoot, "worker_environment_kind", owner, relativeFile);
-      if (await fs.realpath(file) !== file) throw new Error("Installed capability setup helper must have a canonical path.");
-      const helper = require(file);
-      if (typeof helper[exported] !== "function") throw new Error(`Installed '${packageId}' has no '${exported}' setup helper.`);
-      return helper[exported](request);
-    });
-  }
+  const workspaceDriverSetup = createWorkspaceDriverSetup({
+    home: () => environment.home,
+    installationRoot: () => environment.installationRoot,
+    packageRoots: () => ({ ...environment.packageRoots, reuseVerifiedCache: true }),
+    withLocalPackageInstallation,
+  });
 
   async function agentPlanner({ choice, projectEeId, operationId, eeInstancesRoot }) {
     return withInstalledAgentPreset({ ...environment.packageRoots, reuseVerifiedCache: true }, { ...choice, home: environment.home }, async (source) => {
@@ -242,14 +241,12 @@ function createSetupOwners(environment, options = {}) {
       if (fingerprint !== lastWorkspaceProjectionFingerprint) {
         getProjection().invalidate(true, "structure", "state/ee_instances/workspace.json");
       }
-      const defaultContexts = await readAllProjectDefaultContexts(getProjection(), plan.workspace.project_defaults, state.receipt);
-      for (const { entry, context: defaultContext } of defaultContexts) {
-        if (!defaultContext.proven) {
-          lastWorkspaceProjectionFingerprint = null;
-          return null;
-        }
-        references.push(projectDefaultReference(entry, defaultContext));
+      const defaults = await projectDefaultsProof(getProjection(), plan.workspace.project_defaults, state.receipt, setupReference);
+      if (!defaults) {
+        lastWorkspaceProjectionFingerprint = null;
+        return null;
       }
+      references.push(...defaults);
       lastWorkspaceProjectionFingerprint = fingerprint;
     }
     const triggers = await setupTriggerProof(registryRoot, environment.home, await triggerEntries(plan));
@@ -329,10 +326,11 @@ function createSetupOwners(environment, options = {}) {
       },
     },
     extensions: {
-      async probe(plan) { if (plan.extensions.length) throw new Error("This terminal setup does not install client Extensions. Resume this plan in the desktop client."); return []; },
+      async probe(plan) { requireTerminalSetupPlan(plan); return []; },
       async apply() { throw new Error("Client Extensions require their owning desktop setup client."); },
     },
     workspace: {
+      withUnpublished: operation => withUnpublishedWorkspace(environment.home, operation),
       async probe(plan, context) {
         const client = await loader.load();
         if (typeof client.withOperatorWorkspaceTopologyLock !== "function") throw new Error("Installed operator chat package has no workspace topology lock.");
@@ -346,41 +344,18 @@ function createSetupOwners(environment, options = {}) {
           const state = await readWorkspaceSetupState(roots);
           if (state.status === "not_configured") await initializeWorkspace({ ...roots, request: plan.workspace.request,
             planOperatorSurface: planSurface, planAgentPreset: agentPlanner,
-            planBrowserNativeHost: (request) => packagePlanner("driver.browser_session", "browser_session",
-              "packages/octopus-browser-session-env/native/setup-host.cjs", "planBrowserNativeHost", request),
-            planDesktopApplicationPreferences: (request) => packagePlanner("driver.desktop_session", "desktop_session",
-              "packages/octopus-system-gui-env/native/setup-preferences.cjs", "planDesktopApplicationPreferences", request),
+            ...workspaceDriverSetup,
             onProgress: options.onProgress });
           else if (state.status !== "configured" || state.receipt.operation_id !== context.operationId
             || state.receipt.request_digest !== plan.workspace.request_digest) throw new Error("Another setup already owns this Home, or workspace evidence is degraded.");
           const configured = await readWorkspaceSetupState(roots);
           if (plan.workspace.project_defaults.length) {
             lastWorkspaceProjectionFingerprint = null;
-            getProjection().invalidate(true, "structure", "state/ee_instances/workspace.json");
-            const allContexts = await readAllProjectDefaultContexts(getProjection(), plan.workspace.project_defaults, configured.receipt);
-            const pendingEntries = [];
-            let targetScope = null;
-            for (const { entry, context: target } of allContexts) {
-              if (target.proven) continue;
-              targetScope ??= target.scope;
-              pendingEntries.push(entry.product_kind === "application"
-                ? { action: "configure_application", applicationId: entry.product_id,
-                  projects: target.targets.map((row) => ({ eeId: row.eeId, expectedDigest: row.recordDigest,
-                    available: true, selectedByDefault: entry.default_for_new_tasks })) }
-                : { action: "configure_driver", driverName: entry.product_id,
-                  projects: target.targets.map((row) => ({ eeId: row.eeId, expectedDigest: row.recordDigest,
-                    available: true, selectedByDefault: entry.default_for_new_tasks, hostSlots: row.hostSlots })) });
-            }
-            if (pendingEntries.length) {
-              await mutateOctopusOsWorkspace(registryRoot, environment.home, targetScope,
-                { action: "configure_project_defaults", entries: pendingEntries },
-                {
-                  commitClientAuthoring: (request) => commitProjectionClientAuthoring(environment.home, registryRoot, request,
-                    { publication: environment.packageRoots.publication, retirementBarrier: taskRetirementBarrier(environment) }),
-                });
-              lastWorkspaceProjectionFingerprint = null;
-              getProjection().invalidate(true, "structure", "state/ee_instances/workspace.json");
-            }
+            await applyProjectDefaults(getProjection(), plan.workspace.project_defaults, configured.receipt, (scope, mutation) =>
+              mutateOctopusOsWorkspace(registryRoot, environment.home, scope, mutation, {
+                commitClientAuthoring: request => commitProjectionClientAuthoring(environment.home, registryRoot, request,
+                  { publication: environment.packageRoots.publication, retirementBarrier: taskRetirementBarrier(environment) }),
+              }));
           }
           const entries = await triggerEntries(plan);
           await armSetupTriggers(registryRoot, environment.home, entries, {
@@ -467,54 +442,6 @@ function createSetupOwners(environment, options = {}) {
   };
 }
 
-async function readAllProjectDefaultContexts(store, entries, receipt) {
-  if (!entries.length) return [];
-  const scope = await store.read(projectionReadRequest("projection.operator.os.scope"));
-  if (scope.status !== "ready" || scope.root_ee_id !== receipt.root_ee_id || scope.home_run_id !== receipt.home_run_id
-    || scope.home_interface_id !== receipt.home_interface_id) throw new Error("Project defaults require the exact configured Home scope.");
-  const projectIds = new Map(receipt.project_ee_ids.map((row) => [row.key, row.ee_id]));
-  const environments = new Map([scope.root_environment, ...(scope.projects ?? [])].filter(Boolean).map((row) => [row.ee_id, row]));
-  const applicationEntries = entries.filter((entry) => entry.product_kind === "application");
-  const driverEntries = entries.filter((entry) => entry.product_kind === "driver");
-  const appPackageIds = [...new Set(applicationEntries.map((entry) => entry.package_id).filter(Boolean))];
-  const appProductIds = [...new Set(applicationEntries.map((entry) => entry.product_id).filter(Boolean))];
-  const driverPackageIds = [...new Set(driverEntries.map((entry) => entry.package_id).filter(Boolean))];
-  const [applicationsProjection, driversProjection] = await Promise.all([
-    applicationEntries.length
-      ? store.read(projectionReadRequest(
-        "projection.operator.os.applications",
-        appPackageIds.length ? { package_ids: appPackageIds, ...(appProductIds.length ? { application_ids: appProductIds } : {}) } : {},
-      ))
-      : Promise.resolve(null),
-    driverEntries.length
-      ? store.read(projectionReadRequest(
-        "projection.operator.os.drivers",
-        driverPackageIds.length ? { package_ids: driverPackageIds } : {},
-      ))
-      : Promise.resolve(null),
-  ]);
-  return entries.map((entry) => {
-    const ids = [receipt.root_ee_id, ...entry.project_keys.map((key) => {
-      if (!projectIds.has(key)) throw new Error(`Project default references unknown Project '${key}'.`);
-      return projectIds.get(key);
-    })];
-    const capability = (entry.product_kind === "application" ? applicationsProjection.applications : driversProjection.drivers)
-      .find((row) => (entry.product_kind === "application" ? row.id : row.name) === entry.product_id);
-    if (!capability?.installed) throw new Error(`Project default '${entry.product_id}' is not installed.`);
-    const states = new Map((capability.project_states ?? []).map((row) => [row.ee_id, row]));
-    const targets = ids.map((eeId) => {
-      const environment = environments.get(eeId), state = states.get(eeId);
-      if (!environment || !state || state.record_digest !== environment.record_digest) throw new Error("Project default state is stale or missing.");
-      return { eeId, recordDigest: environment.record_digest, policyAllowed: state.policy_allowed === true,
-        selectedByDefault: state.selected_by_default === true, hostSlots: entry.product_kind === "driver" ? state.host_slots ?? {} : {} };
-    });
-    return {
-      entry,
-      context: { scope, targets, proven: targets.every((row) => row.policyAllowed && row.selectedByDefault === entry.default_for_new_tasks) },
-    };
-  });
-}
-
 async function fileSha256OrMissing(filePath) {
   try {
     const bytes = await fs.readFile(filePath);
@@ -585,15 +512,6 @@ async function workspaceProjectionDiskFingerprint(environment, registryRoot, rec
     kindDigest,
     toolDigest,
   }));
-}
-
-function projectDefaultReference(entry, context) {
-  return setupReference("workspace_receipt", `default.${entry.product_kind}.${entry.product_id}`, {
-    package_id: entry.package_id, product_kind: entry.product_kind, product_id: entry.product_id,
-    default_for_new_tasks: entry.default_for_new_tasks, project_keys: entry.project_keys,
-    targets: context.targets.map((row) => ({ ee_id: row.eeId, policy_allowed: row.policyAllowed,
-      selected_by_default: row.selectedByDefault, record_digest: row.recordDigest })),
-  });
 }
 
 async function choosePack(catalog, options) {

@@ -141,6 +141,29 @@ if os.name == "nt":
     _OPEN_REPARSE_POINT = 0x00200000
     _BACKUP_SEMANTICS = 0x02000000
     _WRITE_THROUGH = 0x80000000
+    _SYNCHRONIZE = 0x100000
+    _OBJ_DONT_REPARSE = 0x1000
+    _OBJ_CASE_INSENSITIVE = 0x40
+    _FILE_SYNCHRONOUS_IO_NONALERT = 0x20
+    _FILE_WRITE_THROUGH = 2
+    _FILE_DIRECTORY_FILE = 1
+    _FILE_NON_DIRECTORY_FILE = 0x40
+    _FILE_OPEN = 1
+    _FILE_CREATE = 2
+    _nt = ct.WinDLL("ntdll")
+    _nt_open = _api(_nt, "NtCreateFile", ct.c_long, LPVOID, DWORD, LPVOID, LPVOID, LPVOID,
+                    DWORD, DWORD, DWORD, DWORD, LPVOID, DWORD)
+    _win_error = _api(_nt, "RtlNtStatusToDosError", DWORD, ct.c_long)
+    _sid_text = _api(_security, "ConvertSidToStringSidW", BOOL, LPVOID, LPVOID)
+    _security_descriptor = _api(_security, "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                                BOOL, LPCWSTR, DWORD, LPVOID, LPVOID)
+
+    class _UnicodeString(ct.Structure):
+        _fields_ = [("length", ct.c_ushort), ("capacity", ct.c_ushort), ("buffer", LPVOID)]
+
+    class _ObjectAttributes(ct.Structure):
+        _fields_ = [("length", DWORD), ("root", HANDLE), ("name", ct.POINTER(_UnicodeString)),
+                    ("flags", DWORD), ("security", LPVOID), ("quality", LPVOID)]
 
     class _BasicInfo(ct.Structure):
         _fields_ = [("creation", ct.c_int64), ("access", ct.c_int64), ("write", ct.c_int64),
@@ -171,6 +194,49 @@ if os.name == "nt":
 
     _token_storage = _token_sids()
     _user_sid, _container_sid = (LPVOID.from_buffer(buffer).value for buffer in _token_storage)
+
+    def _creation_owner():
+        sid, descriptor = LPVOID(), LPVOID()
+        if not _sid_text(_user_sid, ct.byref(sid)):
+            raise ct.WinError(ct.get_last_error())
+        try:
+            if not _security_descriptor("O:" + ct.wstring_at(sid.value), 1, ct.byref(descriptor), None):
+                raise ct.WinError(ct.get_last_error())
+            return descriptor
+        finally:
+            _free(sid)
+
+    def _open_on_granted_volume(path, access, share, create, directory):
+        item = Path(path)
+        drive = item.drive.removeprefix("\\\\?\\")
+        if (not item.is_absolute() or not re.fullmatch("[A-Za-z]:", drive)
+                or any(part == ".." or os.path.isreserved(part) for part in item.parts[1:])):
+            raise PermissionError("cron requires a local absolute path")
+        volume = json.loads(os.environ["OCTOPUS_WINDOWS_LOCAL_VOLUMES"]).get(drive[0].upper())
+        if not isinstance(volume, str) or not re.fullmatch(r"\\Device\\HarddiskVolume[0-9]+", volume):
+            raise PermissionError("cron path is outside the granted local volumes")
+        name = (volume + "\\" + "\\".join(item.parts[1:])).encode("utf-16-le")
+        if len(name) > 65532:
+            raise ValueError("cron storage path exceeds the Windows path limit")
+        buffer = ct.create_string_buffer(name, len(name) + 2)
+        text = _UnicodeString(len(name), len(buffer), ct.addressof(buffer))
+        attrs = _ObjectAttributes(ct.sizeof(_ObjectAttributes), None, ct.pointer(text),
+                                  _OBJ_DONT_REPARSE | _OBJ_CASE_INSENSITIVE, None, None)
+        result = HANDLE()
+        status = (ct.c_size_t * 2)()
+        options = _FILE_SYNCHRONOUS_IO_NONALERT | (_FILE_WRITE_THROUGH if create else _OPEN_REPARSE_POINT)
+        options |= _FILE_DIRECTORY_FILE if directory else _FILE_NON_DIRECTORY_FILE
+        security = _creation_owner() if create else None
+        try:
+            attrs.security = security
+            code = _nt_open(ct.byref(result), access | _SYNCHRONIZE, ct.byref(attrs), ct.byref(status), None,
+                            stat.FILE_ATTRIBUTE_NORMAL, share, _FILE_CREATE if create else _FILE_OPEN, options, None, 0)
+        finally:
+            if security:
+                _free(security)
+        if code < 0:
+            raise ct.WinError(_win_error(code))
+        return result.value
 
     def _verify_owner(handle):
         owner, acl, descriptor = LPVOID(), LPVOID(), LPVOID()
@@ -210,13 +276,14 @@ if os.name == "nt":
             raise PermissionError("cron refuses reserved Windows file names")
         flags = _OPEN_REPARSE_POINT | (_BACKUP_SEMANTICS if directory else 0)
         share = _SHARE_READ_WRITE
-        if create:
+        if create and not directory:
             flags |= _WRITE_THROUGH
             share = 0
         elif not directory and access != _DELETE:
             share |= _SHARE_DELETE
-        handle = _create_file(os.fspath(path), access | _READ_ATTRIBUTES | (_READ_CONTROL if private else 0),
-                              share, None, _CREATE_NEW if create else _OPEN_EXISTING, flags, None)
+        access |= _READ_ATTRIBUTES | (_READ_CONTROL if private else 0)
+        handle = (_open_on_granted_volume(path, access, share, create, directory) if _container_sid else
+                  _create_file(os.fspath(path), access, share, None, _CREATE_NEW if create else _OPEN_EXISTING, flags, None))
         if handle == HANDLE(-1).value:
             raise ct.WinError(ct.get_last_error())
         try:
@@ -245,6 +312,8 @@ if os.name == "nt":
             raise PermissionError("cron storage requires a local drive")
         with ExitStack() as stack:
             for parent in [*reversed(directory.parents), directory]:
+                if _container_sid and parent != directory and not (private and parent.is_relative_to(VAR_DIR)):
+                    continue
                 owned = private and parent.is_relative_to(VAR_DIR)
                 if parent == directory and private and not owned:
                     raise PermissionError("cron private directory escapes its owner")
@@ -256,7 +325,7 @@ if os.name == "nt":
                         raise
                     try:
                         if _container_sid:
-                            os.mkdir(parent)
+                            _close(_native_open(parent, access, directory=True, private=True, create=True))
                         else:
                             os.mkdir(parent, 0o700)
                     except FileExistsError:
@@ -321,6 +390,8 @@ if os.name == "nt":
 
 def _open_read(path, private=False):
     if os.name == "nt":
+        if _container_sid and not private:
+            return _windows_descriptor(path)
         with _directory_chain(os.path.dirname(path), private=private):
             return _windows_descriptor(path, private=private)
     return os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)

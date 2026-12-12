@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { OctopusClientAccessProfile } from "../../electron";
+import { captureMicrophone, MediaAccessError, missingDeviceError } from "../../clientMediaAccess";
 import {
   abortInterfaceArtifactStream,
   appendInterfaceArtifactStream,
@@ -69,7 +70,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
   const preferences = useClientPreferences();
   const setClientPreferences = useSetClientPreferences();
   const [phase, setPhase] = useState<VoicePhase>("idle");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | MediaAccessError>("");
   const [providerFailure, setProviderFailure] = useState<VoiceProviderFailure | null>(null);
   const [transcript, setTranscript] = useState<readonly VoiceTranscriptEntry[]>([]);
   const [waitingForReply, setWaitingForReply] = useState(false);
@@ -88,7 +89,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
   const [outputDevices, setOutputDevices] = useState<VoiceDeviceOption[]>([]);
   const [selectedInputId, setSelectedInputId] = useState(preferences.audioInputDeviceId);
   const [selectedOutputId, setSelectedOutputId] = useState(preferences.audioOutputDeviceId);
-  const [deviceError, setDeviceError] = useState("");
+  const [deviceError, setDeviceError] = useState<string | MediaAccessError>("");
   const [pendingAudioArtifact, setPendingAudioArtifact] = useState<PendingVoiceAudioArtifact | null>(null);
   const [meter] = useState(createVoiceMeterStore);
   const [outputMeter] = useState(createVoiceMeterStore);
@@ -174,7 +175,6 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
       setInputDevices(inputs);
       setOutputDevices(outputs);
       if (!callRef.current) {
-        setSelectedInputId((current) => chooseDeviceId(current, inputs));
         setSelectedOutputId((current) => chooseDeviceId(current, outputs));
       }
     } catch (failure) {
@@ -250,7 +250,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
     providerReadyRef.current = false;
     setPhase("ending");
     const stopping = (async () => {
-      let message = failure === undefined ? "" : typeof failure === "string" ? failure : microphoneError(failure);
+      let message = failure === undefined ? "" : errorText(failure);
       try {
         if (call) await closeVoiceCall(call);
         if (callRef.current === call && scope === scopeGenerationRef.current && Array.isArray(call.closedPayload?.transcript)) {
@@ -272,7 +272,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
       if (message) void window.octopusTransport?.logClientEvent?.({
         level: "error", event: "renderer.voice_closure", message: `${call.correlationId}: ${message}`,
       }).catch(() => undefined);
-      setError(message);
+      setError(failure instanceof MediaAccessError && message === failure.message ? failure : message);
       setProviderFailure(call.providerFailure ?? null);
       setPhase(unresolved ? "closure_unconfirmed" : message ? "error" : "ended");
       saveRecordingRef.current = false;
@@ -350,16 +350,12 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
       await assertVoiceControlReady(nextContext);
       if (!current()) return;
       recordVoiceStartup(call, "control ready");
-      const nativePermission = await window.octopusTransport?.requestMicrophoneAccess();
-      if (!current()) return;
-      if (nativePermission && !nativePermission.granted) throw new MicrophonePermissionError(nativePermission.status);
-      recordVoiceStartup(call, "microphone permission granted");
-      const stream = await requestMicrophone(inputDeviceId);
+      const stream = await captureMicrophone(inputDeviceId, "voice", current);
       if (!current()) { stream.getTracks().forEach((track) => track.stop()); return; }
       recordVoiceStartup(call, "microphone acquired");
       if (!stream.getAudioTracks().some((track) => track.readyState === "live")) {
         stream.getTracks().forEach((track) => track.stop());
-        throw new Error("The microphone has no live audio track.");
+        throw missingDeviceError("microphone");
       }
       streamRef.current = stream;
       for (const track of stream.getAudioTracks()) {
@@ -502,7 +498,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
         .catch((failure) => { if (current()) void finishCall(`Voice audio artifact failed: ${errorText(failure)}`); });
       void refreshDevices();
     } catch (failure) {
-      if (current()) await finishCall(failure instanceof Error ? failure : microphoneError(failure));
+      if (current()) await finishCall(failure instanceof Error ? failure : errorText(failure));
     }
   }, [accessProfile, authorizeIncomingAudioArtifact, finishCall, meter, outputMeter, refreshDevices]);
 
@@ -603,11 +599,11 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
       let replaced = false;
       let committed = false;
       try {
-        replacement = await requestMicrophone(deviceId);
+        replacement = await captureMicrophone(deviceId, "voice", selected);
         for (const track of replacement.getAudioTracks()) track.enabled = false;
         if (!selected()) return;
         const track = replacement.getAudioTracks()[0];
-        if (!track || track.readyState !== "live") throw new Error("Selected device has no live audio track.");
+        if (!track || track.readyState !== "live") throw missingDeviceError("microphone");
         const peer = peerConnectionRef.current;
         sender = peer?.getSenders().find((item) => item.track?.kind === "audio");
         const audioContext = audioContextRef.current;
@@ -634,7 +630,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
         setClientPreferences({ audioInputDeviceId: deviceId });
         setDeviceError("");
       } catch (failure) {
-        if (selected()) setDeviceError(errorText(failure));
+        if (selected()) setDeviceError(failure instanceof MediaAccessError ? failure : errorText(failure));
       } finally {
         if (!committed) {
           if (replaced && sender && current()) {
@@ -799,11 +795,11 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
 
   useEffect(() => {
     if (isVoiceCallActive(phase)) return;
-    const input = chooseDeviceId(preferences.audioInputDeviceId, inputDevices);
+    const input = accessProfile === "lab" ? "test-microphone" : preferences.audioInputDeviceId;
     const output = chooseDeviceId(preferences.audioOutputDeviceId, outputDevices);
     if (input && input !== selectedInputId) setSelectedInputId(input);
     if (output && output !== selectedOutputId) setSelectedOutputId(output);
-  }, [inputDevices, outputDevices, phase, preferences.audioInputDeviceId, preferences.audioOutputDeviceId, selectedInputId, selectedOutputId]);
+  }, [accessProfile, outputDevices, phase, preferences.audioInputDeviceId, preferences.audioOutputDeviceId, selectedInputId, selectedOutputId]);
 
   useEffect(() => {
     void refreshDevices();
@@ -816,10 +812,11 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
 
   return {
     context,
-    deviceError,
+    deviceError: errorText(deviceError),
+    microphoneIssue: error instanceof MediaAccessError ? error : !error && deviceError instanceof MediaAccessError ? deviceError : null,
     dismissError,
     end,
-    error,
+    error: errorText(error),
     getMeterSnapshot: meter.getSnapshot,
     getOutputMeterSnapshot: outputMeter.getSnapshot,
     inputDevices,
@@ -1355,18 +1352,6 @@ function recordVoiceStartup(call: VoiceCall, stage: string) {
   }).catch(() => undefined);
 }
 
-async function requestMicrophone(deviceId: string): Promise<MediaStream> {
-  return navigator.mediaDevices.getUserMedia({
-    audio: {
-      autoGainControl: true,
-      channelCount: 1,
-      deviceId: deviceId ? { exact: deviceId } : undefined,
-      echoCancellation: true,
-      noiseSuppression: true,
-    },
-  });
-}
-
 function normalizeDevices(devices: MediaDeviceInfo[], fallbackLabel: string): VoiceDeviceOption[] {
   return devices.map((device, index) => ({
     deviceId: device.deviceId,
@@ -1381,21 +1366,4 @@ function chooseDeviceId(current: string, devices: VoiceDeviceOption[]): string {
 
 function errorText(error: unknown): string {
   return error instanceof Error && error.message ? error.message : String(error);
-}
-
-function microphoneError(error: unknown): string {
-  if (error instanceof MicrophonePermissionError) {
-    return `Microphone access is ${error.status}. Allow Octopus in System Settings → Privacy & Security → Microphone.`;
-  }
-  const name = error instanceof DOMException ? error.name : "";
-  if (name === "NotAllowedError" || name === "SecurityError") return "Allow microphone access to start voice";
-  if (name === "NotFoundError" || name === "DevicesNotFoundError") return "Connect a microphone to start voice";
-  if (name === "NotReadableError" || name === "TrackStartError") return "The microphone is being used by another app";
-  return error instanceof Error && error.message ? error.message : "Voice input could not start";
-}
-
-class MicrophonePermissionError extends Error {
-  constructor(readonly status: string) {
-    super(`Microphone access is ${status}`);
-  }
 }

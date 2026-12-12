@@ -161,8 +161,9 @@ setPlist("CFBundleIconFile", "octopus.icns");
 setPlist("CFBundleShortVersionString", packageVersion);
 setPlist("CFBundleVersion", packageVersion);
 setPlist("LSMinimumSystemVersion", minimumSystemVersion);
-setPlist("NSMicrophoneUsageDescription", "Octopus uses the microphone for persistent voice conversations with your agent.");
+setPlist("NSMicrophoneUsageDescription", "Octopus uses the microphone when you dictate a message or start a voice call.");
 setPlist("NSCameraUsageDescription", "Octopus uses the camera locally to recognize hand gestures. Frames are not recorded or sent to the runtime.");
+setPlist("NSAppleEventsUsageDescription", "Octopus connects to its Computer Use helper to show a live preview of the app you approved.");
 setPlistBoolean("NSCameraUseContinuityCameraDeviceType", true);
 
 const providerSigningInputs = captureProviderSigningInputs([bundledRegistryRoot, localPackageRegistryRoot]);

@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
 const Ajv2020 = require("ajv/dist/2020");
+const { createPrivateDirectory, moveFile, openOwnedFile, openPlainFile, syncDirectory } = require("./windowsStorage.cjs");
 
 const clientExtensionManifestSchema = require("../schemas/client_extension_manifest.schema.json");
 const clientSurfaceDocumentSchema = require("../schemas/client_surface_document.schema.json");
@@ -62,11 +63,8 @@ function createClientExtensionStore(options) {
   let lastFingerprint = "";
 
   async function ensureRoot() {
-    await fsPromises.mkdir(packagesRoot, { recursive: true, mode: 0o700 });
-    await fsPromises.mkdir(receiptsRoot, { recursive: true, mode: 0o700 });
-    await fsPromises.mkdir(operationsRoot, { recursive: true, mode: 0o700 });
-    await fsPromises.mkdir(credentialsRoot, { recursive: true, mode: 0o700 });
     for (const candidate of [root, packagesRoot, receiptsRoot, operationsRoot, credentialsRoot]) {
+      await createPrivateDirectory(candidate);
       const stat = await fsPromises.lstat(candidate);
       if (!stat.isDirectory() || stat.isSymbolicLink()) {
         throw new Error(`client extension path must be a real directory: ${candidate}`);
@@ -79,7 +77,7 @@ function createClientExtensionStore(options) {
   }
 
   async function publishContract() {
-    await fsPromises.mkdir(contractRoot, { recursive: true, mode: 0o700 });
+    await createPrivateDirectory(contractRoot);
     const stat = await fsPromises.lstat(contractRoot);
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error(`client extension contract path must be a real directory: ${contractRoot}`);
     for (const name of Object.values(CONTRACT_FILES)) {
@@ -388,7 +386,7 @@ function createClientExtensionStore(options) {
   async function readState() {
     let bytes;
     try {
-      bytes = await stableReadFile(statePath, MAX_STATE_BYTES, "client extension state");
+      bytes = await stableReadFile(statePath, MAX_STATE_BYTES, "client extension state", openOwnedFile);
     } catch (error) {
       if (error?.code === "ENOENT") {
         return { state: {}, error: "", status: "missing", schemaVersion: 0 };
@@ -457,7 +455,7 @@ function createClientExtensionStore(options) {
     const file = path.join(receiptsRoot, `${id}.json`);
     let bytes;
     try {
-      bytes = await stableReadFile(file, MAX_STATE_BYTES, `client extension '${id}' lifecycle receipt`);
+      bytes = await stableReadFile(file, MAX_STATE_BYTES, `client extension '${id}' lifecycle receipt`, openOwnedFile);
     } catch (error) {
       if (error?.code === "ENOENT") return { receipt: null, error: "" };
       return { receipt: null, error: `client extension '${id}' lifecycle receipt: ${formatError(error)}` };
@@ -482,7 +480,7 @@ function createClientExtensionStore(options) {
     const file = path.join(operationsRoot, id, `${operationId}.json`);
     let bytes;
     try {
-      bytes = await stableReadFile(file, MAX_STATE_BYTES, `client extension '${id}' lifecycle operation '${operationId}'`);
+      bytes = await stableReadFile(file, MAX_STATE_BYTES, `client extension '${id}' lifecycle operation '${operationId}'`, openOwnedFile);
     } catch (error) {
       if (error?.code === "ENOENT") return { receipt: null, error: "" };
       return { receipt: null, error: `client extension '${id}' lifecycle operation '${operationId}': ${formatError(error)}` };
@@ -501,7 +499,7 @@ function createClientExtensionStore(options) {
   async function writeLifecycleOperationReceipt(value) {
     const receipt = normalizeLifecycleReceipt(value);
     const directory = path.join(operationsRoot, receipt.extension_id);
-    await fsPromises.mkdir(directory, { recursive: true, mode: 0o700 });
+    await createPrivateDirectory(directory);
     const stat = await fsPromises.lstat(directory);
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error(`client extension operation history is not a real directory: ${directory}`);
     const file = path.join(directory, `${receipt.operation_id}.json`);
@@ -564,7 +562,7 @@ function createClientExtensionStore(options) {
     const file = path.join(credentialsRoot, `${id}.json`);
     let bytes;
     try {
-      bytes = await stableReadFile(file, MAX_CREDENTIAL_FILE_BYTES, `client extension '${id}' credentials`);
+      bytes = await stableReadFile(file, MAX_CREDENTIAL_FILE_BYTES, `client extension '${id}' credentials`, openOwnedFile);
     } catch (error) {
       if (error?.code === "ENOENT") return {};
       throw error;
@@ -798,9 +796,8 @@ async function walkDirectory(root, relativeDirectory, depth, entries, state) {
   }
 }
 
-async function stableReadFile(filePath, maximumBytes, label) {
-  const noFollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
-  const handle = await fsPromises.open(filePath, fs.constants.O_RDONLY | noFollow);
+async function stableReadFile(filePath, maximumBytes, label, open = openPlainFile) {
+  const handle = await open(filePath);
   try {
     const before = await handle.stat();
     if (!before.isFile() || before.size > maximumBytes) throw new Error(`${label} exceeds ${maximumBytes} bytes or is not a regular file`);
@@ -1168,51 +1165,25 @@ async function writeJsonAtomic(file, value) {
 }
 
 async function writeJsonCreate(file, value) {
-  const bytes = Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8");
+  await writeBytesAtomic(file, Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8"), false);
+}
+
+async function writeBytesAtomic(file, bytes, replace = true) {
   const directory = path.dirname(file);
   const temporary = path.join(directory, `.${path.basename(file)}-${process.pid}-${crypto.randomUUID()}.tmp`);
   const handle = await fsPromises.open(temporary, "wx", 0o600);
   try {
-    await handle.writeFile(bytes);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
-    await fsPromises.link(temporary, file);
-    await fsPromises.unlink(temporary);
+    try {
+      await handle.writeFile(bytes);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await moveFile(temporary, file, replace);
     await syncDirectory(directory);
   } catch (error) {
     await fsPromises.unlink(temporary).catch(() => undefined);
     throw error;
-  }
-}
-
-async function writeBytesAtomic(file, bytes) {
-  const directory = path.dirname(file);
-  const temporary = path.join(directory, `.${path.basename(file)}-${process.pid}-${crypto.randomUUID()}.tmp`);
-  const handle = await fsPromises.open(temporary, "wx", 0o600);
-  try {
-    await handle.writeFile(bytes);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
-    await fsPromises.rename(temporary, file);
-    await syncDirectory(directory);
-  } catch (error) {
-    await fsPromises.unlink(temporary).catch(() => undefined);
-    throw error;
-  }
-}
-
-async function syncDirectory(directory) {
-  const handle = await fsPromises.open(directory, "r");
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
   }
 }
 

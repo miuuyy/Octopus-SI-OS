@@ -314,11 +314,11 @@ function createDesktopSurfaceHost(options) {
     };
     const exchangePermission = async (operation, permission, signal, settingsObserver) => {
       await check();
-      if (!['status', 'request', 'open_settings'].includes(operation) || (operation === 'status' ? permission !== null : typeof permission !== 'string')) throw new Error('Invalid human permission operation');
+      if (!['status', 'open_settings'].includes(operation) || (operation === 'status' ? permission !== null : typeof permission !== 'string')) throw new Error('Invalid human permission operation');
       if (settingsObserver && (typeof settingsObserver.update !== 'function' || typeof settingsObserver.unavailable !== 'function')) throw new Error('Settings source observation requires its private presentation owner');
       if (operation !== 'status') {
         const row = snapshot?.permissions.find(row => row.id === permission);
-        if (!row || !row[operation === 'request' ? 'can_request' : 'can_open_settings']) throw new Error('This native permission action is not currently available');
+        if (!row?.can_open_settings) throw new Error('This native permission action is not currently available');
       }
       const body = { schema_version: 2, worker_environment_id: input.workerEnvironmentId, request_id: randomUUID(), tool: 'operator.desktop', action: { type: 'permissions', operation, permission } };
       const abort = new AbortController(), cancel = () => abort.abort(new Error('Permission window or source was closed'));
@@ -362,8 +362,7 @@ function createDesktopSurfaceHost(options) {
           || value.operation !== 'permissions' || typeof value.accepted !== 'boolean') throw new Error('Native permission response changed its room or request');
         if (!value.accepted) throw new Error(value.error?.message || 'Native permission request was refused');
         if (value.error != null || value.evidence != null || value.application_result != null || value.receiver_bootstrap != null || value.presentation_result != null || value.permission_settings_source != null) throw new Error('Native permission response mixed unrelated authority or evidence');
-        const next = validatePermissionSnapshot(value.permission_result, hostGeneration);
-        if (snapshot && !isDeepStrictEqual(next.helper, snapshot.helper)) throw new Error('The native permission helper restarted; reopen permissions');
+        const next = validatePermissionSnapshot(value.permission_result, hostGeneration, snapshot);
         await check(); if (abort.signal.aborted) throw abort.signal.reason;
         snapshot = next; return structuredClone(next);
       } finally {
@@ -404,21 +403,50 @@ function createDesktopSurfaceHost(options) {
     });
   }
   async function stopConfiguredApplications(ownerId, revalidate) {
+    const epoch = ownerEpochs.get(ownerId);
+    const checkOwner = () => {
+      if (!Number.isSafeInteger(ownerId) || ownerId <= 0 || closedOwners.has(ownerId) || ownerEpochs.get(ownerId) !== epoch) throw new Error('Computer Use settings owner changed during Stop');
+    };
     return options.withDefaultPreferenceDriver(async door => {
       await revalidate(); const selected = await preferenceStore(door);
       if (!selected) throw new Error('Computer Use has no declared preference store');
       const rows = await options.resolvePreferenceEnvironments();
       if (!Array.isArray(rows)) throw new Error('Computer Use host inventory is unavailable');
+      const visited = new Set(), failures = [];
       for (const row of rows) {
-        if (row.lifecycle !== 'active' || row.worker_environment_kind !== 'desktop_session') continue;
-        const store = await preferenceStore(row.door);
-        if (!store || store.root !== selected.root || store.driver !== selected.driver) continue;
-        for (const surface of row.client_surfaces ?? []) if (surface.protocol === 'desktop_session' && surface.mode === 'direct') {
-          await revalidate(); if (!isDeepStrictEqual(await preferenceStore(door), selected)) throw new Error('Computer Use preference store changed during Stop');
-          await request({ workerEnvironmentId: row.worker_environment_id, surfaceId: surface.id, runId: row.run_id, viewId: randomUUID(), operation: 'stop' }, ownerId);
-          await revalidate();
+        if (!['active', 'failed'].includes(row.lifecycle) || row.worker_environment_kind !== 'desktop_session') continue;
+        const surfaces = (row.client_surfaces ?? []).filter(surface => surface?.protocol === 'desktop_session' && surface.mode === 'direct');
+        if (!surfaces.length) continue;
+        await revalidate(); checkOwner();
+        try {
+          const store = await preferenceStore(row.door);
+          if (!store || store.identity !== selected.identity || store.driver !== selected.driver) continue;
+          for (const surface of surfaces) {
+            const host = JSON.stringify([row.door, surface.data?.host_generation]);
+            if (visited.has(host)) continue;
+            const input = validateInput({ workerEnvironmentId: row.worker_environment_id, surfaceId: surface.id, runId: row.run_id, viewId: randomUUID(), operation: 'stop' });
+            const connection = await admit(input);
+            if (!connection.native || connection.descriptor.doorInterfaceId !== row.door || connection.descriptor.data.host_generation !== surface.data?.host_generation) throw new Error('Computer Use host changed during Stop');
+            const check = async () => {
+              if (!isDeepStrictEqual(await preferenceStore(door), selected) || (door !== row.door && !isDeepStrictEqual(await preferenceStore(row.door), store))) throw new Error('Computer Use preference store changed during Stop');
+              await current(connection, input); await revalidate(); checkOwner();
+            };
+            await check();
+            visited.add(host);
+            const status = await exchange(connection, { wireId: randomUUID() }, 'status', input);
+            await check();
+            if (status.control.mode === 'model') {
+              if (status.status !== 'disabled') throw new Error('The desktop host did not confirm Computer Use was disabled');
+              const stopped = await exchange(connection, { wireId: randomUUID() }, 'stop', input);
+              await check();
+              if (stopped.control.mode !== 'stopped') throw new Error('The desktop host did not confirm stopped control');
+            }
+          }
+        } catch (error) {
+          failures.push(new Error(`${row.door}: ${error.message}`, { cause: error }));
         }
       }
+      if (failures.length) throw new AggregateError(failures, `Could not confirm that all desktop sessions stopped. ${failures[0].message}`);
     });
   }
   async function defaultApplicationPermissions(raw, revalidate) {
@@ -628,7 +656,7 @@ function createDesktopPresentationHost(options) {
     app_instance_id: record.input.appInstanceId, source_window_id: record.input.sourceWindowId,
     display_name: record.source.application.display_name,
     window_title: record.source.windows.find(window => window.window_id === record.input.sourceWindowId)?.title ?? null,
-    phase: record.phase, batch_movement_seq: record.batch, completion_status: record.completionStatus || null, error: record.error || null,
+    phase: record.permissionRequired ? 'permission_required' : record.phase, batch_movement_seq: record.batch, completion_status: record.completionStatus || null, error: record.error || null,
   }));
   function changed() { options.onChange?.(snapshot()); }
   function current(record) {
@@ -897,29 +925,41 @@ function permissionSurfaceInput(raw) {
   for (const field of fields) required(raw[field], field);
   return { ...raw };
 }
-function validatePermissionSnapshot(value, hostGeneration) {
-  const exact = (object, fields) => object && typeof object === 'object' && !Array.isArray(object) && Object.keys(object).length === fields.length && Object.keys(object).every(key => fields.includes(key));
-  const text = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !value.includes('\0');
-  if (!exact(value, ['schema_version', 'host_generation', 'helper', 'permissions']) || value.schema_version !== 1 || value.host_generation !== hostGeneration
-    || !exact(value.helper, ['executable_path', 'display_name', 'process_id', 'bundle', 'responsible_app'])
-    || !['executable_path', 'display_name'].every(key => text(value.helper[key])) || !path.isAbsolute(value.helper.executable_path)
-    || ![value.helper.bundle, value.helper.responsible_app].every(bundle => bundle === null || exact(bundle, ['identifier', 'path']) && text(bundle.identifier) && text(bundle.path) && path.isAbsolute(bundle.path))
-    || !Number.isSafeInteger(value.helper.process_id) || value.helper.process_id <= 0 || value.helper.process_id > 2147483647 || !Array.isArray(value.permissions) || value.permissions.length > 64) throw new Error('Invalid native permission helper status');
+function exactFields(value, fields) {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key));
+}
+function permissionText(value) {
+  return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= 4096 && !value.includes('\0');
+}
+function validatePermissionHelper(helper) {
+  if (!exactFields(helper, ['executable_path', 'display_name', 'process_id', 'bundle', 'responsible_app'])
+    || !['executable_path', 'display_name'].every(key => permissionText(helper[key])) || !path.isAbsolute(helper.executable_path)
+    || ![helper.bundle, helper.responsible_app].every(bundle => bundle === null || exactFields(bundle, ['identifier', 'path']) && permissionText(bundle.identifier) && permissionText(bundle.path) && path.isAbsolute(bundle.path))
+    || !Number.isSafeInteger(helper.process_id) || helper.process_id <= 0 || helper.process_id > 2147483647) throw new Error('Invalid native permission helper status');
+}
+function validatePermissionSnapshot(value, hostGeneration, previous = null) {
+  const required = new Map([['screen_capture', 'CGPreflightScreenCaptureAccess'], ['accessibility', 'AXIsProcessTrusted']]);
+  if (!exactFields(value, ['schema_version', 'host_generation', 'helper', 'permissions']) || value.schema_version !== 1 || value.host_generation !== hostGeneration
+    || !Array.isArray(value.permissions) || value.permissions.length !== required.size) throw new Error('Invalid native permission snapshot. Screen Recording and Accessibility are required.');
+  validatePermissionHelper(value.helper);
   const ids = new Set();
   for (const row of value.permissions) {
     if (!row || Object.keys(row).some(key => !['id', 'kind', 'title', 'status', 'can_request', 'can_open_settings', 'detail', 'provenance'].includes(key))
-      || !text(row.id) || ids.has(row.id) || !text(row.title) || !['screen_capture', 'accessibility'].includes(row.kind)
-      || !['granted', 'not_granted', 'not_determined', 'denied', 'restricted', 'unavailable'].includes(row.status)
-      || typeof row.can_request !== 'boolean' || typeof row.can_open_settings !== 'boolean' || (row.detail != null && !text(row.detail))
-      || !exact(row.provenance, ['process_id', 'api']) || row.provenance.process_id !== value.helper.process_id
-      || row.provenance.api !== ({ screen_capture: 'CGPreflightScreenCaptureAccess', accessibility: 'AXIsProcessTrusted' })[row.kind]) throw new Error('Invalid native permission requirement');
+      || !permissionText(row.id) || ids.has(row.id) || !permissionText(row.title) || !required.has(row.kind)
+      || !['granted', 'not_granted'].includes(row.status)
+      || row.can_request !== false || typeof row.can_open_settings !== 'boolean' || (row.detail != null && !permissionText(row.detail))
+      || !exactFields(row.provenance, ['process_id', 'api']) || row.provenance.process_id !== value.helper.process_id
+      || row.provenance.api !== required.get(row.kind)) throw new Error('Invalid native permission requirement');
     ids.add(row.id);
+    required.delete(row.kind);
   }
+  if (previous && (!isDeepStrictEqual(value.helper, previous.helper) || value.permissions.some(row =>
+    !previous.permissions.some(old => old.id === row.id && old.kind === row.kind)))) throw new Error('The native permission helper or target changed. Reopen permissions.');
   return structuredClone(value);
 }
 function validatePermissionSettingsSource(value, hostGeneration, requestId, permission) {
-  const exact = (object, fields) => object && typeof object === 'object' && !Array.isArray(object) && Object.keys(object).length === fields.length && Object.keys(object).every(key => fields.includes(key));
-  if (!exact(value, ['schema_version', 'host_generation', 'permission_request_id', 'permission', 'state', 'settings', 'window'])
+  if (!exactFields(value, ['schema_version', 'host_generation', 'permission_request_id', 'permission', 'state', 'settings', 'window'])
     || value.schema_version !== 1 || value.host_generation !== hostGeneration || value.permission_request_id !== requestId
     || !['waiting', 'observed', 'ended'].includes(value.state)
     || (value.permission !== permission && !(value.state === 'ended' && value.permission === null))) throw new Error('Native Settings source changed its original human permission request');
@@ -927,29 +967,27 @@ function validatePermissionSettingsSource(value, hostGeneration, requestId, perm
     if (value.settings !== null || value.window !== null) throw new Error('An unavailable Settings source must not publish a window');
   } else {
     const process = value.settings, window = value.window;
-    if (!exact(process, ['process_id', 'executable_path', 'display_name', 'bundle', 'responsible_app', 'start_seconds', 'start_microseconds'])
+    if (!exactFields(process, ['process_id', 'executable_path', 'display_name', 'bundle', 'responsible_app', 'start_seconds', 'start_microseconds'])
       || !/^[1-9][0-9]{0,19}$/.test(process.start_seconds) || !/^(0|[1-9][0-9]{0,5})$/.test(process.start_microseconds)) throw new Error('Native Settings process incarnation is invalid');
     const { start_seconds, start_microseconds, ...helper } = process;
-    validatePermissionSnapshot({ schema_version: 1, host_generation: hostGeneration, helper, permissions: [] }, hostGeneration);
-    if (!exact(window, ['id', 'observation_sequence', 'bounds']) || !Number.isSafeInteger(window.id) || window.id <= 0 || window.id > 4294967295
+    validatePermissionHelper(helper);
+    if (!exactFields(window, ['id', 'observation_sequence', 'bounds']) || !Number.isSafeInteger(window.id) || window.id <= 0 || window.id > 4294967295
       || !Number.isSafeInteger(window.observation_sequence) || window.observation_sequence <= 0
-      || !exact(window.bounds, ['x', 'y', 'width', 'height']) || !Object.values(window.bounds).every(Number.isFinite)
+      || !exactFields(window.bounds, ['x', 'y', 'width', 'height']) || !Object.values(window.bounds).every(Number.isFinite)
       || window.bounds.width <= 0 || window.bounds.height <= 0) throw new Error('Native Settings window identity or geometry is invalid');
   }
   return structuredClone(value);
 }
 function validateAutomationRequirement(row, helper) {
-  const exact = (value, fields) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === fields.length && Object.keys(value).every(key => fields.includes(key));
-  const text = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !value.includes('\0');
   const processIdentity = value => {
-    if (!exact(value, ['process_id', 'executable_path', 'display_name', 'bundle', 'responsible_app', 'start_seconds', 'start_microseconds'])
+    if (!exactFields(value, ['process_id', 'executable_path', 'display_name', 'bundle', 'responsible_app', 'start_seconds', 'start_microseconds'])
       || !/^[1-9][0-9]{0,19}$/.test(value.start_seconds) || !/^(0|[1-9][0-9]{0,5})$/.test(value.start_microseconds)) return false;
     const { start_seconds, start_microseconds, ...identity } = value;
-    try { validatePermissionSnapshot({ schema_version: 1, host_generation: 'native', helper: identity, permissions: [] }, 'native'); return true; } catch { return false; }
+    try { validatePermissionHelper(identity); return true; } catch { return false; }
   };
-  if (!exact(row, ['id', 'kind', 'title', 'status', 'can_request', 'can_open_settings', 'detail', 'provenance']) || !text(row.id) || row.kind !== 'automation' || !text(row.title)
-    || !['granted', 'denied', 'not_determined', 'unavailable'].includes(row.status) || typeof row.can_request !== 'boolean' || typeof row.can_open_settings !== 'boolean' || !text(row.detail)
-    || !exact(row.provenance, ['api', 'event_class', 'event_id', 'sender', 'recipient']) || row.provenance.api !== 'AEDeterminePermissionToAutomateTarget'
+  if (!exactFields(row, ['id', 'kind', 'title', 'status', 'can_request', 'can_open_settings', 'detail', 'provenance']) || !permissionText(row.id) || row.kind !== 'automation' || !permissionText(row.title)
+    || !['granted', 'denied', 'not_determined', 'unavailable'].includes(row.status) || typeof row.can_request !== 'boolean' || typeof row.can_open_settings !== 'boolean' || !permissionText(row.detail)
+    || !exactFields(row.provenance, ['api', 'event_class', 'event_id', 'sender', 'recipient']) || row.provenance.api !== 'AEDeterminePermissionToAutomateTarget'
     || row.provenance.event_class !== 'OcPi' || row.provenance.event_id !== 'BtV1' || !processIdentity(row.provenance.sender) || !processIdentity(row.provenance.recipient)
     || row.provenance.sender.process_id !== process.pid || row.provenance.recipient.process_id !== helper.process_id || row.provenance.recipient.executable_path !== helper.executable_path
     || (row.can_request && row.status !== 'not_determined')) throw new Error('Native Automation requirement does not identify the actual sender and bound recipient');

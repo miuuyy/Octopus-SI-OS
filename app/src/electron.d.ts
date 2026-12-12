@@ -43,6 +43,28 @@ export type OctopusClientContextMenuRequest = {
   position?: { x: number; y: number };
 };
 export type OctopusClientContextMenuResult = { requestId: string; id: string | null };
+export type WindowsMenuGroup = "File" | "Edit" | "View" | "Help";
+export type WindowsMenuItem = { type: "separator" } | {
+  type: "command";
+  command: number;
+  label: string;
+  accelerator?: string;
+  enabled: boolean;
+  checked?: boolean;
+};
+export type WindowsMenuSnapshot = { id: string; groups: Record<WindowsMenuGroup, WindowsMenuItem[]> };
+export type OctopusWindowsComputerUseRequest =
+  | { operation: "status" | "enable" | "disable" | "stop" }
+  | { operation: "revoke"; appId: string };
+type WindowsControlOwner = { runId: string; workerEnvironmentId: string };
+export type OctopusWindowsComputerUseState = {
+  enabled: boolean;
+  owner: WindowsControlOwner | null;
+  pending: (WindowsControlOwner & { name: string }) | null;
+  active: (WindowsControlOwner & { appId: string; name: string; title: string; windowId: number | null }) | null;
+  saved: Array<{ appId: string; name: string; path: string; permissions: Array<"launch" | "window"> }>;
+  error: string | null;
+};
 
 export {};
 
@@ -56,11 +78,13 @@ declare global {
     octopusTransport?: {
       readonly platform: NodeJS.Platform;
       readonly windowsTitlebarOverlay: boolean;
-      showWindowsMenu?(point: { x: number; y: number }): Promise<void>;
+      windowsMenuSnapshot?(): Promise<WindowsMenuSnapshot>;
+      windowsComputerUse?(request: OctopusWindowsComputerUseRequest): Promise<OctopusWindowsComputerUseState>;
+      onWindowsComputerUseChanged?(listener: (state: OctopusWindowsComputerUseState) => void): () => void;
+      finishWindowsMenu?(id: string, command: number | null): Promise<void>;
+      onWindowsMenuActivate?(listener: (group: WindowsMenuGroup | null) => void): () => void;
       setWindowsUnreadCount?(count: number): Promise<void>;
       readonly canShowWindowsNotifications?: boolean;
-      openWindowsPrivacySettings?(device: "microphone" | "camera" | "notifications"): Promise<void>;
-      microphoneAccessStatus?(): Promise<OctopusMicrophoneAccess>;
       showWindowsNotification?(request: { title: string; body: string; silent: boolean }): Promise<boolean>;
       showClientContextMenu(request: OctopusClientContextMenuRequest): Promise<OctopusClientContextMenuResult>;
       cancelClientContextMenu(request: { requestId: string }): Promise<{ cancelled: boolean }>;
@@ -115,9 +139,11 @@ declare global {
       updateLabAccess(password: string): Promise<OctopusClientLabAccess>;
       accessDetails(): Promise<OctopusClientAccessDetails>;
       updateAdministratorAccess(request: OctopusAdministratorAccessUpdate): Promise<OctopusClientAccessDetails>;
-      requestMicrophoneAccess(): Promise<OctopusMicrophoneAccess>;
-      requestCameraAccess(): Promise<OctopusCameraAccess>;
-      cameraAccessStatus(): Promise<OctopusCameraAccess>;
+      requestMicrophoneAccess(): Promise<OctopusMediaAccess>;
+      microphoneAccessStatus(): Promise<OctopusMediaAccess>;
+      openSystemSettings?(page: "microphone" | "camera" | "sound" | "notifications"): Promise<void>;
+      requestCameraAccess(): Promise<OctopusMediaAccess>;
+      cameraAccessStatus(): Promise<OctopusMediaAccess>;
       saveGestureTrace(text: string): Promise<OctopusGestureTraceSaved>;
       revealGestureTrace(path: string): Promise<{ revealed: boolean; path: string }>;
       clientWindowBootstrap(): ClientWindowBootstrap | null;
@@ -1361,12 +1387,7 @@ export type OctopusAdministratorAccessUpdate = {
   password: string;
 };
 
-export type OctopusMicrophoneAccess = {
-  granted: boolean;
-  status: string;
-};
-
-export type OctopusCameraAccess = {
+export type OctopusMediaAccess = {
   granted: boolean;
   status: string;
 };

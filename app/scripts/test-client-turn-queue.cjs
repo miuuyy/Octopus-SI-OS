@@ -611,6 +611,7 @@ for (const [hadAttachments, attachments, recoverPreparedMessage] of [
     "./ChatAttachmentCard": { ChatAttachmentStrip: empty },
     "../icon-glyphs/geometric-primitives": load("src/components/icon-glyphs/geometric-primitives.tsx"),
     "./useLocalDictation": { useLocalDictation: () => ({}) }, "../../toasts": { appToast: {} },
+    "../../useMediaPermission": { systemSettingsAction: () => undefined },
     "./useComposerSuggestion": load("src/components/chat/useComposerSuggestion.ts"),
     "../../design-system/components": { ...menuComponents, OcDialog: empty },
     "../../design-system/OcDropdown": dropdown,

@@ -1,7 +1,7 @@
 mod broker;
 mod delegation;
 mod peers;
-pub use peers::bind_private_acl_peers;
+pub use peers::{bind_private_acl_peers, verify_running_directory, with_running_file};
 pub mod pipe;
 pub use broker::open_local_pipe;
 pub use delegation::{
@@ -21,7 +21,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 
-pub use job::ProcessJob;
+pub use job::{ProcessJob, ProcessStop};
 pub(crate) const LAUNCHER_ENV: &str = "OCTOPUS_WINDOWS_PROCESS_AUTHORITY";
 const AUTHORITY_BINARY: &str = "octopus-windows-process-authority.exe";
 
@@ -156,6 +156,12 @@ pub(crate) struct LaunchPolicy {
     pub(crate) publications: Vec<octopus_file_storage::windows::publication::AuthorizedFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) owner_sid: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) delegated_read_slots: BTreeMap<String, PathBuf>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) private_environment_roots: BTreeSet<PathBuf>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) connect: BTreeSet<PathBuf>,
     pub(crate) directories: BTreeSet<PathBuf>,
     pub(crate) read: BTreeSet<PathBuf>,
     pub(crate) write: BTreeSet<PathBuf>,
@@ -168,6 +174,8 @@ pub(crate) struct LaunchPolicy {
     pub(crate) network: bool,
     pub(crate) local_ipc: bool,
     pub(crate) application_launch: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) registry_read: bool,
     pub(crate) delegate: bool,
     pub(crate) process_signals: bool,
 }
@@ -264,7 +272,7 @@ pub fn run(verify: fn(&DelegateRequest) -> Result<DelegatedLaunch, String>) -> R
     }
     let _program_handle =
         octopus_file_storage::windows::open_regular(&program).map_err(|err| err.to_string())?;
-    let profile = container::Profile::new(policy.network)?;
+    let profile = container::Profile::new(policy.network, policy.registry_read)?;
     let _peer_scopes = peers::register(&policy, profile.sid()).map_err(|e| e.to_string())?;
     let access = access::acquire(&policy, &program, profile.sid())?;
     let outcome = profile.launch(&program, args, &policy, verify, &access);

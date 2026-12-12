@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { AnimatePresence } from "motion/react";
 import { recordClientExperimentSignal, useClientExperiment } from "../../clientExperiments";
 import { AppShell, readSidebarOpen, readSidebarWidth, writeSidebarWidth } from "./AppShell";
+import { WindowsComputerUseProvider } from "./WindowsComputerUse";
 import { isVoiceCallActive } from "../voice/voicePresentation";
 import { SurfacePage } from "./SurfacePage";
 import { ClientBrowserTab } from "./ClientBrowserTab";
@@ -119,6 +120,7 @@ import {
 } from "../chat/taskSourcesPane";
 import { defaultDashboardFilters, type DashboardFilters, type DashboardScope, type DashboardTopologyMode } from "../../uiState";
 import { appToast } from "../../toasts";
+import { systemSettingsAction } from "../../useMediaPermission";
 import { normalizeSettingsSection, useClientPreferences, useSetClientPreferences } from "../../clientPreferences";
 import { useVoiceSession } from "../voice/useVoiceSession";
 import { projectHomeVoiceContext } from "../voice/voiceCallArtifacts";
@@ -153,6 +155,7 @@ import { inspectClient } from "../../extensions/clientInventory";
 import { useExtensionReviewPrompt } from "../../extensions/useExtensionReviewPrompt";
 import type { ClientExtensionRegistryState } from "../../extensions/types";
 import {
+  browserAddressTab,
   clientDestination,
   clientWindowInitialDestination,
   initializeSurfaceNavigation,
@@ -1038,6 +1041,7 @@ export function OperatorShell({
   const launcherTab = activeSecondaryTab?.target.kind === "launcher" ? activeSecondaryTab : null;
   const launcherTabId = launcherTab?.id ?? "";
   const launcherWorkspaceKey = launcherTab?.target.workspaceKey ?? activeClientSurfaceIdentity.workspaceKey;
+  const browserAvailable = accessProfile === "live" && Boolean(window.octopusTransport?.clientBrowser);
 
   const changeLauncherAddress = useCallback((value: string) => {
     const draft = workspacePane.getLauncherAddressAt(paneStateKey, launcherTabId);
@@ -1108,7 +1112,8 @@ export function OperatorShell({
     const target = tab.target;
     if (target.kind === "client_browser") return { glyph: "browser" as const, id: tab.id, showWhenSingle: true, title: target.title || "Browser" };
     if (target.kind === "launcher") {
-      return { glyph: "browser" as const, id: tab.id, launcher: true, showWhenSingle: true, title: "New tab" };
+      return { glyph: "browser" as const, id: tab.id, launcher: target.browserOnly ? "browser" as const : "workspace" as const,
+        showWhenSingle: true, title: target.browserOnly ? "Browser" : "New tab" };
     }
     if (target.kind === "files") {
       return { glyph: "folder" as const, id: tab.id, showWhenSingle: true, title: "Files" };
@@ -1181,7 +1186,19 @@ export function OperatorShell({
     [surfaceRegistry.workerEnvironmentSurfaces, topology, workerEnvironmentActionRunIds],
   );
 
-  const openLauncherTab = useCallback(() => {
+  const openLauncherTab = useCallback((mode: "workspace" | "browser" = "workspace") => {
+    if (mode === "browser" && !browserAvailable) {
+      appToast.warning("The in-app browser is unavailable.");
+      return;
+    }
+    if (mode === "browser" && activeSecondaryTab?.target.kind === "launcher" && !activeSecondaryTab.target.browserOnly) {
+      const { id, target } = activeSecondaryTab;
+      secondaryTabModel.replaceTab(id, { id, target: { ...target, browserOnly: true } });
+      setSecondaryPaneOpen(true);
+      setActivePane("secondary");
+      setLauncherFocus((current) => ({ tabId: id, tick: current.tick + 1 }));
+      return;
+    }
     const target = activeClientSurfaceIdentity.pane === "secondary" ? activeSecondaryTab?.target : undefined;
     const source = target?.kind === "launcher" ? target.source
       : target?.kind === "terminal" ? { kind: "terminal" as const, cwd: target.cwd }
@@ -1190,10 +1207,12 @@ export function OperatorShell({
     const id = `launcher:${crypto.randomUUID()}`;
     openSecondaryTab({
       id,
-      target: { kind: "launcher", runId: workerEnvironmentActionRunIds[0] ?? "", workspaceKey: activeClientSurfaceIdentity.workspaceKey, ...(source ? { source } : {}) },
+      target: { kind: "launcher", runId: workerEnvironmentActionRunIds[0] ?? "", workspaceKey: activeClientSurfaceIdentity.workspaceKey,
+        ...(mode === "browser" ? { browserOnly: true } : {}), ...(source ? { source } : {}) },
     });
     setLauncherFocus((current) => ({ tabId: id, tick: current.tick + 1 }));
-  }, [activeClientSurfaceIdentity, activeSecondaryTab, openSecondaryTab, workerEnvironmentActionRunIds]);
+  }, [activeClientSurfaceIdentity, activeSecondaryTab, browserAvailable, openSecondaryTab, secondaryTabModel.replaceTab,
+    setActivePane, setSecondaryPaneOpen, workerEnvironmentActionRunIds]);
 
   useEffect(() => {
     const scope = JSON.stringify([accessProfile, runtimeHost.home]);
@@ -1252,6 +1271,7 @@ export function OperatorShell({
   const secondaryPaneAddActions = useMemo<WorkspacePaneAddAction[]>(() => [
     { glyph: "terminal" as const, id: "operator:terminal", section: "workspace", shortcut: paneShortcut("open_terminal"), title: "Terminal" },
     { glyph: "folder" as const, id: "operator:files", section: "workspace", title: "Files" },
+    ...(browserAvailable ? [{ glyph: "browser" as const, id: "operator:browser", section: "workspace", shortcut: paneShortcut("focus_browser_address"), title: "Browser" }] : []),
     ...workerEnvironmentActions.map((action) => ({
       description: action.description,
       glyph: action.glyph,
@@ -1264,7 +1284,7 @@ export function OperatorShell({
       shortcut: action.panelKind === "browser" ? paneShortcut("open_browser")
         : action.panelKind === "changes" ? paneShortcut("open_changes")
           : undefined,
-      title: action.title,
+      title: action.panelKind === "browser" && action.title === "Browser" ? "Task browser" : action.title,
     })),
     ...(workerEnvironmentActionRunIds.length ? [{ glyph: "chat" as const, id: "chat:side", section: "tasks", shortcut: paneShortcut("open_side_task"), title: "Side task" }] : []),
     { glyph: "newTask" as const, id: "chat:new", section: "tasks", title: "New task" },
@@ -1283,7 +1303,7 @@ export function OperatorShell({
         section: navigationSectionLabel(surface),
         title: surface.label,
       }))),
-  ], [paneShortcut, visibleSurfaces, workerEnvironmentActionRunIds, workerEnvironmentActions]);
+  ], [browserAvailable, paneShortcut, visibleSurfaces, workerEnvironmentActionRunIds, workerEnvironmentActions]);
 
   useEffect(() => {
     const activeTab = secondaryTabs.find((tab) => tab.id === activeSecondaryTabId);
@@ -1348,13 +1368,14 @@ export function OperatorShell({
     if (reportedVoiceFailure.current === failure) return;
     reportedVoiceFailure.current = failure;
     if (!failure || homeCallControlsVisible) return;
-    appToast.danger(voiceSession.error ? "Voice call failed." : "Check your audio devices.", 5, {
-      action: {
+    const issue = voiceSession.microphoneIssue;
+    appToast.danger(issue?.message ?? (voiceSession.error ? "Voice call failed." : "Check your audio devices."), issue ? 10 : 5, {
+      action: systemSettingsAction(issue?.settings) ?? {
         label: "Open Home",
         onSelect: () => { closeSystemOverlays(); openVoice(); setHomeViewMode("voice"); },
       },
     });
-  }, [closeSystemOverlays, homeCallControlsVisible, openVoice, voiceSession.deviceError, voiceSession.error]);
+  }, [closeSystemOverlays, homeCallControlsVisible, openVoice, voiceSession.deviceError, voiceSession.error, voiceSession.microphoneIssue]);
 
   const openHomeRun = useCallback((runId: string) => {
     if (!runId) return;
@@ -1759,6 +1780,16 @@ export function OperatorShell({
   }, [activateSecondaryTab, secondaryTabs, setActivePane]);
 
   const secondaryClosePendingRef = useRef(false);
+  const closingTerminals = useRef(new Set<string>());
+  useEffect(() => {
+    for (const terminalId of closingTerminals.current) {
+      if (secondaryTabs.some(({ target }) => target.kind === "terminal" && target.terminalId === terminalId)) continue;
+      closingTerminals.current.delete(terminalId);
+      void window.octopusTransport?.closeTerminal(terminalId).catch((error) => {
+        appToast.danger(error instanceof Error ? error.message : String(error));
+      });
+    }
+  }, [secondaryTabs]);
   const closeSecondaryTabSet = useCallback(async (tabIds: string[], focusTabId?: string) => {
     if (secondaryClosePendingRef.current) return;
     secondaryClosePendingRef.current = true;
@@ -1790,9 +1821,11 @@ export function OperatorShell({
       const nextActive = focusTabId && tabs.find((tab) => tab.id === focusTabId)
         || tabs.find((tab) => tab.id === state.activeSecondaryTabId)
         || tabs[Math.min(index, tabs.length - 1)];
+      for (const tab of closing) {
+        if (tab.target.kind === "terminal" && accessProfile === "live") closingTerminals.current.add(tab.target.terminalId);
+      }
       secondaryTabModel.replaceState({ tabs, activeTabId: nextActive?.id ?? "" });
       for (const tab of closing) {
-        if (tab.target.kind === "terminal") void window.octopusTransport?.closeTerminal(tab.target.terminalId).catch(() => undefined);
         if (tab.target.kind === "files") forgetFilesPane(filesPaneKey(accessProfile, tab.id, paneStateKey));
       }
       if (!nextActive) setSecondaryPaneOpen(false);
@@ -2359,6 +2392,10 @@ export function OperatorShell({
 
 
   const addSecondaryTab = useCallback((actionId: string) => {
+    if (actionId === "operator:browser") {
+      openLauncherTab("browser");
+      return;
+    }
     if (actionId === "operator:terminal") {
       openTerminalTab();
       return;
@@ -2395,7 +2432,7 @@ export function OperatorShell({
     ));
     if (!surface) return;
     openSecondaryTab(secondaryPaneTab(workspaceKey, surface.id, ""));
-  }, [openFilesTab, openSecondaryChatTab, openSecondaryTab, openTerminalTab, openWorkerEnvironmentPane, visibleSurfaces, workerEnvironmentActionRunIds, workerEnvironmentActions]);
+  }, [openFilesTab, openLauncherTab, openSecondaryChatTab, openSecondaryTab, openTerminalTab, openWorkerEnvironmentPane, visibleSurfaces, workerEnvironmentActionRunIds, workerEnvironmentActions]);
 
   const toggleSecondaryPane = useCallback(() => {
     if (secondaryPaneOpen) {
@@ -2505,15 +2542,22 @@ export function OperatorShell({
       }
       if (command === "focus_browser_address") {
         setCommandMenuOpen(false);
-        if (accessProfile !== "live" || !window.octopusTransport?.clientBrowser) {
+        if (!browserAvailable) {
           appToast.warning("The in-app browser is unavailable.");
           return;
         }
         const address = browserAddressRef.current;
-        if (address && !address.disabled) {
+        if (secondaryPaneOpen && address && !address.disabled) {
           address.focus({ preventScroll: true });
           address.select();
-        } else openLauncherTab();
+          return;
+        }
+        const browser = browserAddressTab(secondaryTabs, activeSecondaryTabId);
+        if (browser) {
+          setSecondaryPaneOpen(true);
+          selectSecondaryTab(browser.id);
+          setLauncherFocus((current) => ({ tabId: browser.id, tick: current.tick + 1 }));
+        } else openLauncherTab("browser");
         return;
       }
       const requestedWorkerEnvironmentPanel: WorkerEnvironmentPanelKind | null = command === "open_browser" ? "browser"
@@ -2793,14 +2837,14 @@ export function OperatorShell({
       canNativeDrag={secondaryTabCanNativeDrag}
       contextActions={secondaryTabContextActions}
       focused={secondaryPaneFocused}
-      launcherAddress={accessProfile === "live" && Boolean(window.octopusTransport?.clientBrowser) ? {
+      launcherAddress={browserAvailable ? {
         ...workspacePane.launcherAddress, onChange: changeLauncherAddress, onSubmit: openLauncherAddress,
       } : undefined}
       launcherFocus={launcherFocus}
       newTabShortcut={paneShortcut("new_workspace_tab")}
       onClose={closeSecondaryPane}
       onAddAction={addSecondaryTab}
-      onNewTab={openLauncherTab}
+      onNewTab={() => openLauncherTab()}
       onCloseOtherTabs={closeOtherSecondaryTabs}
       onCloseTabsToRight={closeSecondaryTabsToRight}
       onFocusedChange={setSecondaryPaneFocused}
@@ -2832,7 +2876,7 @@ export function OperatorShell({
         const selected = secondaryPaneOpen && tab.id === activeSecondaryTabId;
         const active = accessProfile === "live" && selected && !systemOverlayOpen;
         return <div className="h-full min-h-0" hidden={!selected} key={tab.id}>
-          <ClientBrowserTab active={active} addressRef={active ? browserAddressRef : undefined} id={tab.target.pageId} />
+          <ClientBrowserTab active={active} addressRef={active ? browserAddressRef : undefined} id={tab.target.pageId} initialUrl={tab.target.url} />
         </div>;
       })}
       <RetainedWorkerEnvironmentTabs
@@ -2899,6 +2943,20 @@ export function OperatorShell({
         openNewTask("", "", text);
       }}>
       <FilesPaneDialogs />
+      <WindowsComputerUseProvider
+        live={accessProfile === "live"}
+        openDrivers={() => openNavigationSection("drivers")}
+        openSettings={() => { setSettingsOpen(true); selectSettingsSection("computer-use"); }}
+        openRun={(runId) => {
+          closeSystemOverlays();
+          if (runId === homeRunId) {
+            openHomeRun(runId);
+            setHomeViewMode("activity");
+          } else openChat(runId);
+        }}
+        runTitle={(runId) => runId === homeRunId ? "Home"
+          : clientTaskTitle(runId, chatWorkspace.runs.find((run) => run.runId === runId)?.title ?? "", taskOrganization)}
+      >
       <AppShell
         accessProfile={accessProfile}
         paneStateKey={paneStateKey}
@@ -3064,6 +3122,7 @@ export function OperatorShell({
           />}
         </SurfaceRenderBoundary>
       </AppShell>
+      </WindowsComputerUseProvider>
       <Suspense fallback={null}><AnimatePresence>{clientPreferences.floatingCallPuck
         && isVoiceCallActive(voiceSession.phase)
         && !(secondaryPaneOpen && secondaryPaneFocused

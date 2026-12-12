@@ -311,7 +311,7 @@ export function executionContextTaskCapabilities(
   }>(worker.selectedTools
     .filter((selection) => selectedDriverNames.has(selection.workerEnvironmentKind))
     .map((selection) => [selection.tool, { ...selection }]));
-  const contextArtifactBindings = worker.contextArtifactBindings.map((binding) => ({ ...binding }));
+  const contextArtifactBindings = [...worker.contextArtifactBindings];
   const inputInterfaces = new Set(externalInputs.map((input) => input.interfaceId));
   const artifactIds = new Set(contextArtifactBindings.map((binding) => binding.id));
   const checkpointIds = new Set([
@@ -424,7 +424,14 @@ export function executionContextTaskCapabilities(
     externalInputs,
     externalRelays,
     modelOutputs,
-    contextArtifactBindings,
+    contextArtifactBindings: contextArtifactBindings.flatMap(({ id, prelude }) => {
+      if (!prelude) return [{ id }];
+      if (!prelude.owners.some(owner => selectedDoorInterfaces.has(owner))) return [];
+      if (!prelude.tools.length || prelude.tools.some(role => !role.interface || !role.tool)) {
+        throw new Error(`Context artifact '${id}' has no valid declared tool roles.`);
+      }
+      return prelude.tools.some(role => selectedTools.get(role.tool)?.interface === role.interface) ? [{ id }] : [];
+    }),
     payloadArtifactBindings: worker.payloadArtifactBindings.map((ref) => ({ id: ref.id, content: [...ref.content] })),
     selectedWorkerEnvironmentKinds: selectedDrivers.map((driver) => driver.name).sort(),
     selectedTools: [...selectedTools.values()].sort((left, right) => left.tool.localeCompare(right.tool)),

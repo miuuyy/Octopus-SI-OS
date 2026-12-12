@@ -4,6 +4,7 @@ import { OcButton, OcMenuItem, OcTextArea } from "../../design-system/components
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { operatorPermissionOffer, type OperatorPermissionChoice } from "./operator-permissions";
 import { Glyph, type GlyphName } from "../IconGlyphs";
+import { useWindowsComputerUse } from "../shell/WindowsComputerUse";
 import type { ChatOperatorResponse, ChatRenderMessage } from "./types";
 
 type Props = {
@@ -108,6 +109,7 @@ function ApprovalResponse({ data, clientInterface, disabled, onRespond }: {
   if (["application", "browser_file_upload", "browser_history_read"].includes(requestKind)) {
     const application = recordValue(detail.application);
     const policy = recordValue(detail.native_policy);
+    const windowsApp = requestKind === "application" && window.octopusTransport?.platform === "win32";
     const complete = requestKind === "application"
       ? Boolean(stringValue(application.display_name) && stringValue(application.bundle_path)
         && stringValue(application.bundle_id) && stringValue(data.call_id))
@@ -115,11 +117,14 @@ function ApprovalResponse({ data, clientInterface, disabled, onRespond }: {
         && (application.instance === null || Object.keys(recordValue(application.instance)).length > 0)
       : requestKind === "browser_file_upload" ? browserUploadPresentation(data).complete : browserHistoryPresentation(data).complete;
     const help = requestKind === "application"
-      ? application.instance === null ? "Allow opening and accessing this application." : "Allow accessing this running application."
+      ? windowsApp
+        ? application.instance === null ? ""
+          : "This permission covers the app’s windows, including screenshots and foreground input."
+        : application.instance === null ? "Allow opening and accessing this application." : "Allow accessing this running application."
       : requestKind === "browser_file_upload" ? "Allow the listed files to be supplied to this page."
       : "Allow this request to read the selected browsing history.";
     return <ToolPermissionResponse data={data} clientInterface={clientInterface} complete={complete} disabled={disabled}
-      help={help} warning={requestKind === "application" ? stringValue(policy.warning_subtitle) : ""} onRespond={onRespond} />;
+      help={help} warning={requestKind === "application" && !windowsApp ? stringValue(policy.warning_subtitle) : ""} onRespond={onRespond} />;
   }
   if (requestKind === "permission" || stringValue(data.method) === "item/permissions/requestApproval") {
     const requested = recordValue(detail.permissions);
@@ -153,10 +158,20 @@ function ToolPermissionResponse({ data, clientInterface, complete, disabled, hel
 }) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement>(null);
+  const control = useWindowsComputerUse();
   let offer: ReturnType<typeof operatorPermissionOffer> = null;
   let failure = complete ? "" : "The permission request is incomplete.";
   try { offer = operatorPermissionOffer(data, clientInterface); }
   catch (error) { failure = error instanceof Error ? error.message : String(error); }
+  if (!failure && control && data.kind === "application" && !offer) failure = "The application request has no permission choices.";
+  if (!failure && control && data.kind === "application" && !control.status?.enabled) {
+    return <div className="operator-request-actions is-stacked">
+      <div className="operator-request-help">{control.status
+        ? "Computer use is off. Cancel this request, then turn it on in Settings before asking again."
+        : control.error || "Checking computer use…"}</div>
+      <OcButton disabled={disabled} onClick={() => onRespond({ decision: "cancel" })} size="sm" variant="secondary">Cancel</OcButton>
+    </div>;
+  }
   const choices = offer?.offered_choices ?? [];
   const primary = choices.find((choice) => choice.decision === "accept"
     && choice.persistence === (data.kind === "application" ? "session" : "once"))
@@ -173,7 +188,7 @@ function ToolPermissionResponse({ data, clientInterface, complete, disabled, hel
   };
   return (
     <div className="operator-request-actions is-stacked">
-      <div className="operator-request-help">{help}</div>
+      {help ? <div className="operator-request-help">{help}</div> : null}
       {warning ? <div className="operator-request-help">{warning}</div> : null}
       <div className="flex flex-wrap gap-2">
         {!offer && !failure ? <>
@@ -419,7 +434,13 @@ export function requestPresentation(kind: "approval" | "elicitation" | "user_inp
     const path = stringValue(application.bundle_path);
     const bundleId = stringValue(application.bundle_id);
     if (path) context.push({ label: "Application", value: path, code: true });
-    if (bundleId) context.push({ label: "Bundle ID", value: bundleId, code: true });
+    const windows = window.octopusTransport?.platform === "win32";
+    if (bundleId) context.push({ label: windows ? "App ID" : "Bundle ID", value: bundleId, code: true });
+    if (windows) {
+      const launch = application.instance === null;
+      return { glyph: "lock", kicker: "Computer use", title: name ? `Allow Octopus to ${launch ? "open" : "view and control"} ${name}?` : "Application approval requested",
+        detail: stringValue(recordValue(detail.native_policy).warning_subtitle), context };
+    }
     return { glyph: "lock", kicker: "Application access", title: name ? `Allow access to ${name}?` : "Application approval requested", detail: "", context };
   }
   if (kind === "approval" && requestKind === "browser_file_upload") {

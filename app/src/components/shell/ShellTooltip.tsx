@@ -11,7 +11,7 @@ export function ShellTooltip({ children, asChild, className, label, shortcut, di
   disabled?: boolean;
   side?: "top" | "right" | "bottom";
 }) {
-  return <MessageTooltip asChild={asChild} className={className} delayMs={200} disabled={disabled || !label} side={side} variant="shell" label={
+  return <MessageTooltip asChild={asChild} className={className} delayMs={150} disabled={disabled || !label} side={side} variant="shell" label={
     label ? <span className="shell-tooltip-label">
       <span>{label}</span>
       {shortcut ? <kbd>{shortcut}</kbd> : null}

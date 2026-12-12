@@ -1,4 +1,5 @@
 const hostPlatform = require("./hostPlatform.cjs");
+const { configureDesktopEnvironment, clientProcessEnvironment } = require("./clientEnvironment.cjs");
 const { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net: electronNet, Notification, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences, Tray } = require("electron");
 const net = require("node:net");
 const fs = require("node:fs");
@@ -12,21 +13,40 @@ const { writeJsonFileAtomicallySync } = require("./atomicJsonFile.cjs");
 
 const isWindows = process.platform === "win32";
 const windows = require("./windowsShell.cjs");
-if (isWindows) app.setAppUserModelId(windows.WINDOWS_APP_ID);
+if (isWindows) {
+  require("./windowsStorage.cjs").nativeWindowsStorage().configureFileOwner();
+  app.setAppUserModelId(windows.WINDOWS_APP_ID);
+}
 let windowsShell = null;
 
 const clientLaunchSelectionPath = path.join(app.getPath("appData"), "Octopus", "launch.json");
 const previousHomeRecordPath = path.join(app.getPath("appData"), "Octopus", "previous-home.json");
 const clientLaunchSelection = resolveClientLaunchSelection({ selectionPath: clientLaunchSelectionPath, userRoot: os.homedir(), env: process.env });
+const windowsArchiveArgument = "--octopus-archive-request=";
+if (isWindows) {
+  // Chromium holds handles inside Home/client until the previous process exits.
+  // Complete an approved restart before Electron opens that profile again.
+  const index = process.argv.findIndex(value => value.startsWith(windowsArchiveArgument));
+  if (index !== -1) {
+    const [argument] = process.argv.splice(index, 1);
+    const result = require("./homeConflict.cjs").consumeWindowsHomeArchive({
+      currentHome: clientLaunchSelection.home,
+      recordPath: previousHomeRecordPath,
+      id: argument.slice(windowsArchiveArgument.length),
+    });
+    if (!result.ok) {
+      if (result.restoreFailed) throw new Error(result.error);
+      dialog.showErrorBox("Octopus could not archive Home", result.error);
+    }
+  }
+}
 const hasLocalHome = Boolean(process.env.OCTOPUS_HOME?.trim()) || fs.existsSync(path.join(clientLaunchSelection.home, "registry"));
-process.env.OCTOPUS_HOME = clientLaunchSelection.home;
 if (isWindows) {
   const storage = require("./windowsStorage.cjs");
   storage.privateDirectorySync(clientLaunchSelection.home);
-  process.env.OCTOPUS_PUBLICATION_LOCK_FILE = storage.preparePublicationLock(clientLaunchSelection.home);
-  delete process.env.CODEX_HOME;
+  storage.preparePublicationLock(clientLaunchSelection.home);
 } else if (clientLaunchSelection.codexHome) process.env.CODEX_HOME = clientLaunchSelection.codexHome;
-const clientEnvironment = loadClientEnvironment();
+const clientEnvironment = configureDesktopEnvironment(clientLaunchSelection.home, process.env, process.platform);
 const clientProfileRoot = path.join(resolveOctopusHome(), "client");
 fs.mkdirSync(clientProfileRoot, { recursive: true, mode: 0o700 });
 app.setPath("userData", clientProfileRoot);
@@ -119,7 +139,7 @@ const {
 const { createCodexUsageReader } = require("./codexUsage.cjs");
 const { createTerminalHost } = require("./terminalHost.cjs");
 const { createRuntimeHost } = require("./runtimeHost.cjs");
-const { transcribeClientDictation, dictationFailure } = require("./clientDictation.cjs");
+const { transcribeClientDictation, dictationFailure, invalidateClientDictationAuth } = require("./clientDictation.cjs");
 const { createClientDictationStream } = require("./clientDictationStream.cjs");
 const { createClientDictationRecordings } = require("./clientDictationRecordings.cjs");
 const clientDictationRecordings = createClientDictationRecordings(path.join(app.getPath("userData"), "dictation-recordings"));
@@ -144,11 +164,19 @@ const {
   withInstalledAgentPreset,
 } = require("./localPackages.cjs");
 const { planClientAgentTemplate } = require("./clientAgentCatalog.cjs");
+const { applyProjectDefaults } = require("./setupProjectDefaults.cjs");
+const {
+  clientSetupReference, requireClientSetupPack, clientSetupPackageProof, clientSetupExtensionProof,
+  clientSetupProjectDefaultProof, clientSetupWorkspaceProof,
+} = require("./desktopSetupProof.cjs");
+const { createWorkspaceDriverSetup, requireInstalledDriver } = require("./workspaceDrivers.cjs");
 const { createNativeBrowserSurfaceAdapter, createBrowserPresentationHost, createBrowserDownloadHistory } = require("./browserSurface.cjs");
 const {
   initializeWorkspace,
   inspectWorkspaceSetupState,
   mutateWorkspaceProject,
+  readPublishedWorkspace,
+  withUnpublishedWorkspace,
   readWorkspaceSetupState: readWorkspaceSetupStateTransaction,
   recoverWorkspaceTransactions,
 } = require("./workspaceSetup.cjs");
@@ -174,8 +202,16 @@ let nativeBrowserHost = null;
 let nativeBrowserStartup = null;
 let nativeBrowserStartupError = null;
 let nativeBrowserHome = "";
-let nativeBrowserModuleLoaded = false;
-let nativeBrowserMutationGuard = null;
+const loadedWorkspaceDrivers = new Set();
+let workspaceDriverGuard = null;
+const workspaceDriverSetup = createWorkspaceDriverSetup({
+  home: resolveOctopusHome,
+  installationRoot: () => isWindows && app.isPackaged ? app.getAppPath() : resolveInstallationRoot(),
+  packageRoots: clientSetupPackageRoots,
+  withLocalPackageInstallation,
+  prepare: initializeRuntimeHost,
+  onLoad: recordLoadedWorkspaceDriver,
+});
 let nativeBrowserSurface = null;
 let desktopSurfaceHost = null;
 let nativeDesktopPermissions = null;
@@ -255,6 +291,15 @@ let quickTaskAccessToken = "";
 const workerEnvironmentWindows = new Map();
 const taskMonitorWindows = new Map();
 let quitCleanupStarted = false;
+const windowsDesktop = isWindows && app.isPackaged && !isDev
+  ? require("./windowsDesktopHost.cjs").createWindowsDesktopClient({
+    electron: require("electron"), clientWindows, ownsClientDocument,
+    requireSession: (token, profiles) => getClientAccessController().requireSession(token, profiles),
+    homePath: resolveOctopusHome, packageRoots: clientSetupPackageRoots, withLocalPackageInstallation,
+    readPublishedWorkspace, onLoad: recordLoadedWorkspaceDriver, projection: () => getProjectionStore("live"),
+    quitting: () => quitCleanupStarted,
+    report: error => { void appendClientLog("error", "desktop.native_host.unavailable", { message: error.message }); },
+  }) : null;
 let quitReady = false;
 let relaunchRequested = false;
 let updaterQuitInProgress = false;
@@ -281,15 +326,19 @@ const clientWindowClose = createClientWindowCloseHost({
   reportError(error) { console.error("Client window close failed:", error); },
 });
 function clientMenuOwner(event) {
-  const entry = clientWindows.entryForWebContents(event.sender.id);
-  if (!entry || entry.win.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame) return null;
+  const win = clientWindows.entryForWebContents(event.sender.id)?.win;
+  return ownsClientDocument(win, event.sender, event.senderFrame) ? win : null;
+}
+
+function ownsClientDocument(win, sender, frame) {
+  if (!win || win.isDestroyed() || win.webContents !== sender || !frame || frame !== sender.mainFrame) return false;
   const expected = isDev
     ? new URL(process.env.VITE_DEV_SERVER_URL)
     : require("node:url").pathToFileURL(path.join(__dirname, "../dist/index.html"));
-  const actual = new URL(event.senderFrame.url);
-  if (actual.protocol !== expected.protocol || actual.host !== expected.host || actual.pathname !== expected.pathname
-    || actual.username || actual.password) return null;
-  return entry.win;
+  if (!URL.canParse(frame.url)) return false;
+  const actual = new URL(frame.url);
+  return actual.protocol === expected.protocol && actual.host === expected.host && actual.pathname === expected.pathname
+    && !actual.username && !actual.password;
 }
 
 const clientContextMenu = createClientContextMenuHost({
@@ -439,31 +488,6 @@ function getClientAccessController() {
     });
   }
   return clientAccessController;
-}
-
-function loadClientEnvironment() {
-  const file = path.join(resolveOctopusHome(), ".env");
-  let stat;
-  try {
-    stat = fs.lstatSync(file);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw new Error(`Client environment cannot be inspected: ${formatError(error)}`);
-  }
-  if (stat) {
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("Client environment path is not a regular file");
-    if (stat.size <= 0 || stat.size > 64 * 1024) throw new Error("Client environment file has an invalid size");
-    if (process.platform === "win32") {
-      require("./windowsStorage.cjs").nativeWindowsStorage().assertPrivate(file);
-    } else if ((stat.mode & 0o077) !== 0) {
-      throw new Error("Client environment file permissions are too broad; expected mode 0600");
-    }
-    process.loadEnvFile(file);
-  }
-  const administratorSecret = String(process.env.OCTOPUS_CLIENT_ADMIN_SECRET ?? "");
-  const labSecret = String(process.env.OCTOPUS_CLIENT_LAB_SECRET ?? "");
-  delete process.env.OCTOPUS_CLIENT_ADMIN_SECRET;
-  delete process.env.OCTOPUS_CLIENT_LAB_SECRET;
-  return { administratorSecret, labSecret };
 }
 
 function touchIdStatus() {
@@ -718,7 +742,10 @@ function getProjectionStore(profile, session = null) {
         for (const sender of projectionRecipients(profile)) {
           sender.send("octopus:projection-changed", { generation, kind: ["ledger", "runs", "files"].includes(kind) ? kind : "structure" });
         }
-        if (profile === "live") scheduleNativeDesktopPresentations();
+        if (profile === "live") {
+          scheduleNativeDesktopPresentations();
+          windowsDesktop?.refresh();
+        }
         if (profile === "live" && kind !== "ledger") {
           void cdpViewerManager?.revalidate();
           void nativeBrowserSurface?.revalidate();
@@ -828,31 +855,33 @@ function getNativeBrowserSurface() {
   return nativeBrowserSurface;
 }
 
-function guardNativeBrowserPackage() {
-  if (!nativeBrowserMutationGuard) nativeBrowserMutationGuard = registerLocalPackageMutationGuard({ stateRoot: clientSetupPackageRoots().stateRoot, guard: (ids) => {
-    if (nativeBrowserModuleLoaded && ids.includes("driver.browser_session")) throw new Error("Restart the client before changing the loaded native browser package.");
-  } });
+function recordLoadedWorkspaceDriver(packageId) {
+  loadedWorkspaceDrivers.add(packageId);
+  workspaceDriverGuard ??= registerLocalPackageMutationGuard({
+    stateRoot: clientSetupPackageRoots().stateRoot,
+    guard: ids => {
+      const loaded = ids.find(id => loadedWorkspaceDrivers.has(id));
+      if (loaded) throw new Error(`Restart the client before changing the loaded driver '${loaded}'.`);
+    },
+  });
 }
 
-function requireNativeBrowserPackageOwner(installation) {
-  const owners = installation.member_states?.filter((member) => member.registry_kind === "worker_environment_kind" && member.owner === "browser_session") ?? [];
-  const [owner] = owners;
-  if (!installation.available || owners.length !== 1 || !owner.materialized) {
-    throw new Error("The installed browser owner is missing. Restore the browser package before native browser use.");
-  }
-}
-
-async function startNativeBrowserEngine() {
-  if (nativeBrowserHome && nativeBrowserHome !== resolveOctopusHome()) throw new Error("Restart the client before changing the native browser Home.");
+async function startNativeBrowserEngine(home, operationId) {
+  const receipt = await readPublishedWorkspace({ octopusHomeRoot: home, registryRoot: path.join(home, "registry") });
+  if (!receipt && !operationId) return;
+  if (!receipt || (operationId && receipt.operation_id !== operationId)) throw new Error("Browser setup does not match the published workspace.");
+  if (home !== resolveOctopusHome() || (nativeBrowserHome && nativeBrowserHome !== home)) throw new Error("Restart the client before changing the native browser Home.");
   if (nativeBrowserHost) return;
   if (nativeBrowserStartup) return nativeBrowserStartup;
-  nativeBrowserHome = resolveOctopusHome();
+  nativeBrowserHome = home;
   const roots = clientSetupPackageRoots();
-  guardNativeBrowserPackage();
   nativeBrowserStartup = (async () => {
     await app.whenReady();
     await withLocalPackageInstallation({ ...roots, packageId: "driver.browser_session" }, async (installation) => {
-      requireNativeBrowserPackageOwner(installation);
+      if (installation.available && installation.receipt_state === "missing"
+          && installation.materialized === false && installation.partially_materialized === false
+          && installation.member_states.every(member => !member.materialized)) return;
+      requireInstalledDriver(installation, "browser_session");
       const readConfig = async (file) => {
         const stat = await fs.promises.lstat(file);
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 2 * 1024 * 1024) throw new Error("Native browser setup requires a regular bounded configuration file.");
@@ -873,12 +902,12 @@ async function startNativeBrowserEngine() {
       const modulePath = path.join(roots.activeRegistryRoot, "worker_environment_kind", "browser_session", "packages", "octopus-browser-session-env", "native", "electron-host.cjs");
       if (await fs.promises.realpath(modulePath) !== modulePath) throw new Error("The installed native browser module path must not contain symbolic links.");
       const { verifyBrowserEngine } = require(path.join(path.dirname(modulePath), "engine-mode.cjs"));
+      recordLoadedWorkspaceDriver("driver.browser_session");
       const browserEngine = verifyBrowserEngine({ resourcesRoot: process.resourcesPath, executablePath: process.execPath,
         isPackaged: app.isPackaged, architecture: process.arch, nodeVersion: process.versions.node, electronVersion: process.versions.electron });
       if (nativeBrowserHome !== resolveOctopusHome()) throw new Error("Browser Home changed during packaged engine verification.");
       const { createBrowserEngineHost } = require(modulePath);
       if (typeof createBrowserEngineHost !== "function") throw new Error("The installed browser kind has no native engine host export.");
-      nativeBrowserModuleLoaded = true;
       const host = createBrowserEngineHost({ electron: require("electron"), hostRoot, engineMode: browserEngine.mode, engineProof: browserEngine.engineProof,
         ...(isWindows ? { windowsStorage: require("./windowsStorage.cjs"), localEndpoint: hostPlatform.localEndpoint, nativePath: hostPlatform.nativePath } : {}),
         descriptorHash: (bytes) => Buffer.from(require("@noble/hashes/blake3.js").blake3(bytes)).toString("hex"), onEvent: (event) => {
@@ -889,61 +918,25 @@ async function startNativeBrowserEngine() {
       nativeBrowserHost = host;
       nativeBrowserStartupError = null;
     });
-  })().catch((error) => { nativeBrowserStartupError = error; throw error; }).finally(() => {
-    if (!nativeBrowserHost) nativeBrowserStartup = null;
+  })().finally(() => {
+    nativeBrowserStartup = null;
   });
   return nativeBrowserStartup;
 }
 
-async function planBrowserNativeHost(request) {
-  await initializeRuntimeHost();
-  const roots = clientSetupPackageRoots();
-  guardNativeBrowserPackage();
-  return withLocalPackageInstallation({ ...roots, packageId: "driver.browser_session" }, async (installation) => {
-    requireNativeBrowserPackageOwner(installation);
-    const modulePath = path.join(roots.activeRegistryRoot, "worker_environment_kind", "browser_session", "packages", "octopus-browser-session-env", "native", "setup-host.cjs");
-    if (await fs.promises.realpath(modulePath) !== modulePath) throw new Error("The installed browser setup module path must not contain symbolic links.");
-    const helper = require(modulePath);
-    if (typeof helper.planBrowserNativeHost !== "function") throw new Error("The installed browser kind has no native host setup planner.");
-    nativeBrowserModuleLoaded = true;
-    return helper.planBrowserNativeHost(request);
-  });
-}
-
-let desktopPreferencesSetupGuard = null;
-let desktopPreferencesSetupLoaded = false;
-async function planDesktopApplicationPreferences(request) {
-  await initializeRuntimeHost();
-  const roots = clientSetupPackageRoots(), home = resolveOctopusHome();
-  if (request.octopusHomeRoot !== home) throw new Error("Computer Use setup belongs to another Home.");
-  if (!desktopPreferencesSetupGuard) desktopPreferencesSetupGuard = registerLocalPackageMutationGuard({ stateRoot: roots.stateRoot,
-    guard: (ids) => { if (desktopPreferencesSetupLoaded && ids.includes("driver.desktop_session")) throw new Error("Restart the client before changing the loaded Computer Use setup package."); } });
-  return withLocalPackageInstallation({ ...roots, packageId: "driver.desktop_session" }, async (installation) => {
-    const owner = installation.member_states?.find((member) => member.registry_kind === "worker_environment_kind" && member.owner === "desktop_session");
-    if (!installation.available || !installation.installed || installation.receipt_state !== "valid" || !/^[a-f0-9]{64}$/.test(installation.receipt_digest)
-      || !owner?.materialized) throw new Error("Computer Use setup requires its current installed package and valid receipt.");
-    const modulePath = path.join(roots.activeRegistryRoot, "worker_environment_kind", "desktop_session", "packages", "octopus-system-gui-env", "native", "setup-preferences.cjs");
-    if (await fs.promises.realpath(modulePath) !== modulePath) throw new Error("The installed Computer Use setup module must not contain symbolic links.");
-    const helper = require(modulePath);
-    desktopPreferencesSetupLoaded = true;
-    if (typeof helper.planDesktopApplicationPreferences !== "function") throw new Error("The installed Computer Use package has no preference setup planner.");
-    if (resolveOctopusHome() !== home) throw new Error("Home changed during Computer Use setup verification.");
-    const plan = await helper.planDesktopApplicationPreferences(request);
-    if (resolveOctopusHome() !== home) { await plan.rollback(); throw new Error("Home changed during Computer Use preference setup."); }
-    return plan;
-  });
-}
-
-async function retryNativeBrowserAfterSetup() {
+async function activateWorkspaceDrivers(home, operationId) {
   try {
-    await startNativeBrowserEngine();
+    await startNativeBrowserEngine(home, operationId);
     if (nativeBrowserHost) void getNativeBrowserSurface().revalidate();
   } catch (error) {
+    nativeBrowserStartupError = error;
     await appendClientLog("error", "browser.native_host.unavailable", { message: error.message });
   }
+  await windowsDesktop?.activate(home, operationId);
 }
 
 function getDesktopSurfaceHost(sender) {
+  if (isWindows) throw new Error("Use Windows Computer Use controls for the selected application window.");
   if (!desktopSurfaceHost) {
     desktopSurfaceHost = createDesktopSurfaceHost({
       resolveSurface: resolveProjectedWorkerEnvironmentSurface,
@@ -990,18 +983,15 @@ function getNativeDesktopPermissions() {
   return nativeDesktopPermissions;
 }
 function getNativeDesktopSettings() {
-  if (!desktopPreferencesSetupGuard) desktopPreferencesSetupGuard = registerLocalPackageMutationGuard({ stateRoot: clientSetupPackageRoots().stateRoot,
-    guard: ids => { if (desktopPreferencesSetupLoaded && ids.includes("driver.desktop_session")) throw new Error("Restart the client before changing the loaded Computer Use Settings package."); } });
   if (!nativeDesktopSettings) nativeDesktopSettings = createNativeDesktopSettingsHost({
     homePath: resolveOctopusHome,
     prepareHelper: async () => {
       await initializeRuntimeHost();
       const home = resolveOctopusHome(), roots = clientSetupPackageRoots();
       const read = operation => withLocalPackageInstallation({ ...roots, packageId: "driver.desktop_session" }, async installation => {
-        const member = installation.member_states?.find(value => value.registry_kind === "worker_environment_kind" && value.owner === "desktop_session");
+        const member = requireInstalledDriver(installation, "desktop_session");
         const descriptor = installation.member_states?.find(value => value.registry_kind === "interface" && value.owner === "system_gui");
-        if (resolveOctopusHome() !== home || !installation.available || !installation.installed || installation.receipt_state !== "valid"
-          || !/^[a-f0-9]{64}$/.test(installation.receipt_digest) || !member?.materialized || !descriptor?.materialized) throw new Error("Computer Use setup requires its current verified installed driver.");
+        if (resolveOctopusHome() !== home || !descriptor?.materialized) throw new Error("Computer Use setup requires its current verified installed driver.");
         return operation(installation.receipt_digest, member.installed_digest);
       });
       const preferences = await getDesktopSurfaceHost().defaultPreferenceStore(() => {
@@ -1035,7 +1025,8 @@ function getNativeDesktopSettings() {
         const settingsStat = await fs.promises.lstat(settingsProgram);
         if (!settingsStat.isFile() || settingsStat.isSymbolicLink() || settingsStat.size < 1 || settingsStat.size > 64 * 1024 * 1024
           || !(settingsStat.mode & 0o111) || await fs.promises.realpath(settingsProgram) !== settingsProgram) throw new Error("Computer Use Settings reader is not its installed executable.");
-        const helper = require(modulePath); desktopPreferencesSetupLoaded = true;
+        const helper = require(modulePath);
+        recordLoadedWorkspaceDriver("driver.desktop_session");
         if (typeof helper.readComputerUsePreference !== "function" || typeof helper.writeComputerUsePreference !== "function") throw new Error("The installed Computer Use preference module is incomplete.");
         return { home, program, settingsProgram, preferenceRoot: preferences.root,
           applicationIdentity: JSON.stringify([receipt,digest,preferences.identity,preferences.generation,settingsProgram]),
@@ -1198,17 +1189,40 @@ function getNativeBrowserDownloadHistory() {
   return nativeBrowserDownloadHistory;
 }
 function scheduleNativeDesktopPresentations() {
-  if (process.platform !== "darwin" || quitCleanupStarted || nativeDesktopRefreshScheduled) return;
+  const mac = process.platform === "darwin";
+  if ((!mac && process.platform !== "win32") || quitCleanupStarted || nativeDesktopRefreshScheduled) return;
+  const browser = nativeBrowserHost;
+  const browserCurrent = () => browser && browser === nativeBrowserHost && nativeBrowserHome && nativeBrowserHome === resolveOctopusHome();
+  if (!mac && !browserCurrent()) {
+    nativeBrowserDownloadHistory?.revokeAll();
+    return;
+  }
+  const revoke = () => {
+    if (mac) nativeBrowserPresentations?.revokeAll();
+    nativeBrowserDownloadHistory?.revokeAll();
+    if (mac) nativeDesktopPresentations?.revokeAll();
+  };
   nativeDesktopRefreshScheduled = true;
   queueMicrotask(() => {
     nativeDesktopRefreshScheduled = false;
+    if (quitCleanupStarted) return;
     if (nativeDesktopRefreshRunning) { nativeDesktopRefreshAgain = true; return; }
     nativeDesktopRefreshRunning = true;
     void (async () => {
-      if (!nativeDesktopAccessEntries().length) { nativeBrowserPresentations?.revokeAll(); nativeBrowserDownloadHistory?.revokeAll(); nativeDesktopPresentations?.revokeAll(); return; }
-      const home = resolveOctopusHome(), store = getProjectionStore("live");
+      if (!nativeDesktopAccessEntries().length || (!mac && !browserCurrent())) { revoke(); return; }
+      const home = resolveOctopusHome();
+      const requireCurrent = () => {
+        requireNativeDesktopAccess();
+        if (quitCleanupStarted || home !== resolveOctopusHome()) throw new Error("Native client Home changed during room refresh.");
+        if (!mac) {
+          requireNativeBrowserHome(home);
+          if (requireNativeBrowserHost() !== browser) throw new Error("Browser host changed during room refresh.");
+        }
+      };
+      requireCurrent();
+      const store = getProjectionStore("live");
       const result = await store.read(projectionReadRequest("projection.worker_environments.list", { all_scopes: true, include_archived: false }));
-      if (home !== resolveOctopusHome()) throw new Error("Native desktop Home changed during source projection.");
+      requireCurrent();
       const candidates = [], browserRooms = [], historyRooms = [], runIds = new Set();
       for (const room of result.worker_environments ?? []) {
         if (room.worker_environment_kind === "browser_session" && nativeBrowserHost && home === nativeBrowserHome) {
@@ -1218,7 +1232,7 @@ function scheduleNativeDesktopPresentations() {
             && value.mode === "direct" && value.data?.engine_handle && value.data?.browser_context_id);
           if (room.lifecycle === "active" && surface) { browserRooms.push({ room, surface }); runIds.add(room.run_id); }
         }
-        if (room.lifecycle !== "active" || room.worker_environment_kind !== "desktop_session") continue;
+        if (!mac || room.lifecycle !== "active" || room.worker_environment_kind !== "desktop_session") continue;
         for (const surface of room.client_surfaces ?? []) {
           if (surface.protocol !== "desktop_session" || surface.mode !== "direct") continue;
           for (const source of surface.data?.desktop?.applications ?? []) for (const window of source.windows ?? []) {
@@ -1236,14 +1250,19 @@ function scheduleNativeDesktopPresentations() {
           }
         }
       }
-      for (const record of nativeDesktopPresentations?.snapshot() ?? []) runIds.add(record.run_id);
-      for (const record of nativeBrowserPresentations?.snapshot() ?? []) runIds.add(record.run_id);
-      if (!candidates.length && !nativeDesktopPresentations && !browserRooms.length && !historyRooms.length && !nativeBrowserPresentations && !nativeBrowserDownloadHistory) return;
+      if (mac) {
+        for (const record of nativeDesktopPresentations?.snapshot() ?? []) runIds.add(record.run_id);
+        for (const record of nativeBrowserPresentations?.snapshot() ?? []) runIds.add(record.run_id);
+      }
+      if (!runIds.size && (!mac || (!nativeDesktopPresentations && !nativeBrowserPresentations))) {
+        nativeBrowserDownloadHistory?.revokeAll();
+        return;
+      }
       const status = await store.read(projectionReadRequest("projection.operator.chats.status", { run_ids: [...runIds] }));
-      requireNativeDesktopAccess();
-      if (home !== resolveOctopusHome()) throw new Error("Native desktop Home changed before source admission.");
+      requireCurrent();
       const currentBrowserRooms = [];
       for (const owner of browserRooms) {
+        requireCurrent();
         const { room, surface } = owner;
         const turn = status.chats.find(value => value.run_id === room.run_id);
         if (!turn || !Number.isSafeInteger(turn.turn_opened_movement_seq)) continue;
@@ -1253,17 +1272,17 @@ function scheduleNativeDesktopPresentations() {
             formation_pin: room.formation_pin, engine_handle: surface.data.engine_handle, host_generation: surface.data.host_generation,
             browser_context_id: surface.data.browser_context_id },
             { open: turn.turn_open, openingMovementSeq: turn.turn_opened_movement_seq, observedMovementSeq: turn.last_movement_seq });
-          currentBrowserRooms.push(owner);
+          if (mac) currentBrowserRooms.push(owner);
         } catch (error) {
           void appendClientLog("error", "browser.native_presentation.room_unavailable", { workerEnvironmentId: room.worker_environment_id, message: error.message });
         }
       }
-      requireNativeDesktopAccess();
-      if (home !== resolveOctopusHome()) throw new Error("Native presentation Home changed during room revalidation.");
+      requireCurrent();
       if (historyRooms.length || nativeBrowserDownloadHistory) {
         try { await getNativeBrowserDownloadHistory().reconcile(historyRooms, status.chats); }
         catch (error) { void appendClientLog("error", "browser.download_history.unavailable", { message: error.message }); }
       }
+      if (!mac) return;
       if (currentBrowserRooms.length || nativeBrowserPresentations) {
         try { await getNativeBrowserPresentations().reconcile(currentBrowserRooms, status.chats); }
         catch (error) { void appendClientLog("error", "browser.native_presentation.unavailable", { message: error.message }); }
@@ -1274,8 +1293,9 @@ function scheduleNativeDesktopPresentations() {
       }
       nativeClientPresentations?.sync(status.chats);
     })().catch(error => {
-      if (!nativeDesktopAccessEntries().length || nativeClientPresentations?.home() && nativeClientPresentations.home() !== resolveOctopusHome()) { nativeBrowserPresentations?.revokeAll(); nativeBrowserDownloadHistory?.revokeAll(); nativeDesktopPresentations?.revokeAll(); }
-      void appendClientLog("error", "desktop.native_presentation.unavailable", { message: error.message });
+      if (!nativeDesktopAccessEntries().length || (!mac && !browserCurrent())
+        || (mac && nativeClientPresentations?.home() && nativeClientPresentations.home() !== resolveOctopusHome())) revoke();
+      void appendClientLog("error", mac ? "desktop.native_presentation.unavailable" : "browser.room_refresh.unavailable", { message: error.message });
     }).finally(() => {
       nativeDesktopRefreshRunning = false;
       if (nativeDesktopRefreshAgain) { nativeDesktopRefreshAgain = false; scheduleNativeDesktopPresentations(); }
@@ -1436,7 +1456,7 @@ function getClientSetupStore() {
 function createClientSetupOwners() {
   return {
     packages: {
-      probe: async (plan) => clientSetupPackageProof(plan),
+      probe: async (plan) => clientSetupPackageProof(plan, clientSetupPackageRoots()),
       apply: async (plan, context) => {
         const roots = clientSetupPackageRoots();
         const catalog = await readLocalPackageCatalog(roots);
@@ -1453,7 +1473,7 @@ function createClientSetupOwners() {
       },
     },
     extensions: {
-      probe: async (plan) => clientSetupExtensionProof(plan),
+      probe: async (plan) => clientSetupExtensionProof(plan, getClientExtensionStore()),
       apply: async (plan, context) => {
         const store = getClientExtensionStore();
         for (const extension of plan.extensions) {
@@ -1470,12 +1490,16 @@ function createClientSetupOwners() {
     },
     provider: getClientProviderMetadata().setupOwner,
     workspace: {
+      withUnpublished: operation => withUnpublishedWorkspace(resolveOctopusHome(), operation),
       probe: async (plan, context) => {
         const octopusHome = resolveOctopusHome();
         const { withOperatorWorkspaceTopologyLock } = await loadOperatorChatClient();
         return withOperatorWorkspaceTopologyLock(
           octopusHome,
-          () => clientSetupWorkspaceProof(plan, context.operationId),
+          () => clientSetupWorkspaceProof(plan, context.operationId, {
+            home: octopusHome, roots: clientSetupPackageRoots(), readWorkspaceSetupState,
+            projection: getProjectionStore("live"), additionsOwner: clientSetupAdditions(),
+          }),
         );
       },
       apply: async (plan, context) => {
@@ -1503,11 +1527,9 @@ function createClientSetupOwners() {
               },
               request: plan.workspace.request,
               planOperatorSurface: planWorkspaceHomeSurface,
-              planBrowserNativeHost,
-              planDesktopApplicationPreferences,
+              ...workspaceDriverSetup,
               planAgentPreset: planWorkspaceAgentPreset,
             });
-            await retryNativeBrowserAfterSetup();
           } else {
             throw new Error("Workspace setup evidence is degraded.");
           }
@@ -1550,28 +1572,6 @@ function clientSetupPackageRoots() {
   };
 }
 
-async function clientSetupPackageProof(plan) {
-  const catalog = await readLocalPackageCatalog(clientSetupPackageRoots());
-  requireClientSetupPack(catalog, plan);
-  const packages = new Map(catalog.packages.map((entry) => [entry.id, entry]));
-  const references = [];
-  for (const expected of plan.packages) {
-    const actual = packages.get(expected.id);
-    if (
-      !actual
-      || actual.installed !== true
-      || actual.receipt_state !== "valid"
-      || actual.source_digest !== expected.source_digest
-    ) return null;
-    references.push(clientSetupReference("package_install_evidence", expected.id, {
-      installed_digest: actual.installed_digest,
-      receipt_operation_id: actual.receipt_operation_id,
-      source_digest: actual.source_digest,
-    }));
-  }
-  return references;
-}
-
 async function validateClientSetupPlan(plan) {
   if (!plan || typeof plan !== "object" || Array.isArray(plan)) throw new Error("Client setup plan must be an object.");
   const catalog = await readLocalPackageCatalog(clientSetupPackageRoots());
@@ -1587,153 +1587,6 @@ async function validateClientSetupPlan(plan) {
   }
 }
 
-function requireClientSetupPack(catalog, plan) {
-  const pack = catalog.packs.find((entry) => entry.id === plan.pack.id);
-  if (!pack || pack.manifest_digest !== plan.pack.manifest_digest) {
-    throw new Error(`Client setup Application Pack '${plan.pack.id}' no longer matches its immutable manifest digest.`);
-  }
-  const recommended = new Set(pack.components
-    .filter((component) => component.selection === "recommended")
-    .map((component) => component.package_id));
-  if (plan.pack.selected_recommended.some((id) => !recommended.has(id))) {
-    throw new Error(`Client setup Application Pack '${plan.pack.id}' contains an invalid recommended selection.`);
-  }
-  const expectedPackages = pack.components.flatMap((component) => (
-    component.selection !== "recommended" || plan.pack.selected_recommended.includes(component.package_id)
-      ? [component.package_id]
-      : []
-  )).sort();
-  if (stableClientSetupJson(expectedPackages) !== stableClientSetupJson(plan.packages.map((entry) => entry.id).sort())) {
-    throw new Error(`Client setup Application Pack '${plan.pack.id}' package closure does not match its immutable plan.`);
-  }
-  const packExtensions = [...(pack.extensions ?? [])].sort((left, right) => left.extension_id.localeCompare(right.extension_id));
-  const plannedExtensions = [...plan.extensions].sort((left, right) => left.id.localeCompare(right.id));
-  if (
-    packExtensions.length !== plannedExtensions.length
-    || packExtensions.some((extension, index) => (
-      extension.extension_id !== plannedExtensions[index]?.id
-    ))
-  ) {
-    throw new Error(`Client setup Application Pack '${plan.pack.id}' Extension closure does not match its immutable plan.`);
-  }
-  const recipe = pack.workspace_setup?.home;
-  const taskRecipe = pack.workspace_setup?.task;
-  const requestHome = plan.workspace.request?.home;
-  const requestTask = plan.workspace.request?.task;
-  const selectedPackageIds = new Set(expectedPackages);
-  const expectedProjectDefaults = (pack.workspace_setup?.project_defaults ?? [])
-    .filter((entry) => selectedPackageIds.has(entry.package_id))
-    .map((entry) => {
-      const components = pack.components.filter((component) => component.package_id === entry.package_id);
-      if (components.length !== 1 || !["application", "driver"].includes(components[0].product_kind)) {
-        throw new Error(`Client setup Project default '${entry.package_id}' has no ordinary Application or Driver owner.`);
-      }
-      return {
-        package_id: entry.package_id,
-        product_kind: components[0].product_kind,
-        product_id: components[0].product_id,
-        default_for_new_tasks: entry.default_for_new_tasks,
-      };
-    })
-    .sort((left, right) => left.package_id.localeCompare(right.package_id));
-  const plannedProjectDefaults = [...(plan.workspace.project_defaults ?? [])]
-    .sort((left, right) => left.package_id.localeCompare(right.package_id));
-  const plannedProjectDefaultContract = plannedProjectDefaults.map((entry) => ({
-    package_id: entry.package_id,
-    product_kind: entry.product_kind,
-    product_id: entry.product_id,
-    default_for_new_tasks: entry.default_for_new_tasks,
-  }));
-  const requestProjectKeys = new Set((plan.workspace.request?.projects ?? []).map((project) => project.key));
-  const allowedHomeProviders = Array.isArray(recipe?.provider_interface_ids) && recipe.provider_interface_ids.length
-    ? recipe.provider_interface_ids
-    : recipe?.provider_interface_id ? [recipe.provider_interface_id] : [];
-  const presetChoices = plan.workspace.request?.agentPresets ?? [];
-  const presetIds = new Set();
-  for (const choice of presetChoices) {
-    const preset = pack.workspace_setup?.agent_presets?.find((entry) => entry.id === choice.presetId);
-    const expectedPresetProvider = preset?.provider_interface_id === recipe?.provider_interface_id
-      ? requestHome?.providerInterfaceId
-      : preset?.provider_interface_id;
-    if (!preset || presetIds.has(choice.presetId)
-        || choice.packId !== pack.id || choice.expectedPackManifestDigest !== pack.manifest_digest
-        || !selectedPackageIds.has(preset.component_package_id)
-        || !Array.isArray(choice.projectKeys) || choice.projectKeys.length === 0
-        || new Set(choice.projectKeys).size !== choice.projectKeys.length || choice.projectKeys.some((key) => !requestProjectKeys.has(key))
-        || choice.providerInterfaceId !== expectedPresetProvider || choice.providerInterfaceId !== requestHome?.providerInterfaceId
-        || choice.providerModel !== requestHome?.providerModel || choice.reasoningEffort !== (requestHome?.reasoningEffort ?? "")
-        || (choice.serviceTier ?? "") !== (requestHome?.serviceTier ?? "")) {
-      throw new Error(`Client setup Agent preset does not match its reviewed pack, Projects, or provider selection.`);
-    }
-    presetIds.add(choice.presetId);
-  }
-  if (plan.workspace.request?.applicationConsentAuthority !== undefined) {
-    throw new Error("Home applicationConsentAuthority setup selection is retired and requires an explicit new setup plan");
-  }
-  const canonicalWorkspaceRequest = {
-    operationId: plan.workspace.request?.operationId,
-    root: plan.workspace.request?.root,
-    home: {
-      ...(requestHome ?? {}),
-      reasoningEffort: requestHome?.reasoningEffort ?? "",
-    },
-    task: requestTask,
-    projects: plan.workspace.request?.projects,
-    ...(plan.workspace.request?.agentPresets?.length ? { agentPresets: plan.workspace.request.agentPresets } : {}),
-  };
-  const validVoiceModel = requestHome?.voiceModel === undefined
-    || (Boolean(recipe?.voice?.provider_interface_id) && typeof requestHome.voiceModel === "string" && requestHome.voiceModel.trim().length > 0);
-  if (
-    !recipe
-    || !taskRecipe
-    || !allowedHomeProviders.includes(requestHome?.providerInterfaceId)
-    || plan.provider.interface_id !== requestHome?.providerInterfaceId
-    || !validVoiceModel
-    || requestHome?.workerInterfaceId !== recipe.worker_interface_id
-    || stableClientSetupJson(requestHome?.doorHostSlots ?? {}) !== stableClientSetupJson(recipe.door_host_slots ?? {})
-    || typeof requestHome?.providerModel !== "string" || !requestHome.providerModel.trim()
-    || stableClientSetupJson(requestHome?.contextArtifactBindings ?? []) !== stableClientSetupJson(recipe.context_artifact_bindings)
-    || stableClientSetupJson(requestHome?.selectedWorkerEnvironmentKinds ?? []) !== stableClientSetupJson(recipe.selected_worker_environment_kinds)
-    || stableClientSetupJson(requestTask) !== stableClientSetupJson({
-      workerInterfaceId: taskRecipe.worker_interface_id,
-      contextArtifactBindings: taskRecipe.context_artifact_bindings,
-      selectedWorkerEnvironmentKinds: taskRecipe.selected_worker_environment_kinds,
-    })
-    || stableClientSetupJson(plannedProjectDefaultContract) !== stableClientSetupJson(expectedProjectDefaults)
-    || plannedProjectDefaults.some((entry) => entry.project_keys.some((projectKey) => !requestProjectKeys.has(projectKey)))
-    || plan.workspace.request_digest !== createHash("sha256").update(stableClientSetupJson(canonicalWorkspaceRequest)).digest("hex")
-  ) {
-    throw new Error(`Client setup Application Pack '${plan.pack.id}' workspace recipe does not match its immutable plan.`);
-  }
-  return pack;
-}
-
-async function clientSetupExtensionProof(plan) {
-  const snapshot = await getClientExtensionStore().snapshot();
-  if (snapshot.stateStatus !== "valid") return null;
-  const references = [];
-  for (const expected of plan.extensions) {
-    const evidence = snapshot.lifecycle[expected.id];
-    if (
-      evidence?.receiptState !== "valid"
-      || evidence.desiredState !== expected.desired_state
-      || evidence.sourceRevision?.digest !== expected.source_digest
-      || evidence.sourceRevision?.revision !== expected.version
-      || !/^[a-f0-9]{64}$/.test(evidence.receiptDigest)
-    ) return null;
-    references.push(clientSetupReference("extension_lifecycle_receipt", expected.id, {
-      extension_id: expected.id,
-      operation_id: evidence.operationId,
-      request_digest: evidence.requestDigest,
-      desired_state: evidence.desiredState,
-      source_revision: evidence.sourceRevision,
-      completed_at: evidence.completedAt,
-      receipt_digest: evidence.receiptDigest,
-    }));
-  }
-  return references;
-}
-
 function getClientProviderMetadata() {
   return createClientProviderMetadata({
     registryRoot: () => path.join(resolveOctopusHome(), "registry"),
@@ -1743,31 +1596,6 @@ function getClientProviderMetadata() {
     connectionHost: getApplicationConnectionHost,
     reference: clientSetupReference,
   });
-}
-
-async function clientSetupWorkspaceProof(plan, operationId) {
-  const state = await readWorkspaceSetupState({
-    octopusHomeRoot: resolveOctopusHome(),
-    registryRoot: path.join(resolveOctopusHome(), "registry"),
-  });
-  if (
-    state.status !== "configured"
-    || state.receipt?.operation_id !== operationId
-    || state.receipt.request_digest !== plan.workspace.request_digest
-  ) return null;
-  const defaultReferences = await clientSetupProjectDefaultProof(plan, state.receipt);
-  if (!defaultReferences) return null;
-  const triggers = await setupTriggerProof(path.join(resolveOctopusHome(), "registry"), resolveOctopusHome(), await clientSetupTriggerEntries(plan));
-  if (!triggers) return null;
-  const pack = requireClientSetupPack(await readLocalPackageCatalog(clientSetupPackageRoots()), plan);
-  const additions = await clientSetupAdditions().proof(plan, pack, state.receipt);
-  if (!additions) return null;
-  return [
-    clientSetupReference("workspace_receipt", operationId, state.receipt),
-    ...defaultReferences,
-    ...triggers.map((trigger) => clientSetupReference("workspace_receipt", `trigger.${trigger.interface_id}`, trigger)),
-    ...additions.map((entry) => clientSetupReference("workspace_receipt", entry.id, entry.evidence)),
-  ];
 }
 
 async function clientSetupTriggerEntries(plan) {
@@ -1813,159 +1641,13 @@ async function applyClientSetupProjectDefaults(plan, operationId) {
     || state.receipt?.operation_id !== operationId
     || state.receipt.request_digest !== plan.workspace.request_digest
   ) throw new Error("Workspace receipt is not ready for Project defaults.");
-  for (const projectDefault of plan.workspace.project_defaults) {
-    const context = await clientSetupProjectDefaultContext(projectDefault, state.receipt);
-    if (context.proven) continue;
-    const request = projectDefault.product_kind === "application"
-      ? {
-          action: "configure_application",
-          applicationId: projectDefault.product_id,
-          projects: context.targets.map((target) => ({
-            eeId: target.eeId,
-            available: true,
-            selectedByDefault: projectDefault.default_for_new_tasks,
-            expectedDigest: target.recordDigest,
-          })),
-        }
-      : {
-          action: "configure_driver",
-          driverName: projectDefault.product_id,
-          projects: context.targets.map((target) => ({
-            eeId: target.eeId,
-            available: true,
-            selectedByDefault: projectDefault.default_for_new_tasks,
-            hostSlots: target.hostSlots,
-            expectedDigest: target.recordDigest,
-          })),
-        };
-    await mutateOctopusOsWorkspace(
-      registryRoot,
-      octopusHome,
-      context.scope,
-      request,
-      {
-        commitClientAuthoring: (authoringRequest) => commitProjectionClientAuthoring(
-          octopusHome,
-          registryRoot,
-          authoringRequest,
-        ),
-      },
-    );
-    getProjectionStore("live").invalidate();
-  }
-  if (!await clientSetupProjectDefaultProof(plan, state.receipt)) {
+  await applyProjectDefaults(getProjectionStore("live"), plan.workspace.project_defaults, state.receipt, (scope, mutation) =>
+    mutateOctopusOsWorkspace(registryRoot, octopusHome, scope, mutation, {
+      commitClientAuthoring: request => commitProjectionClientAuthoring(octopusHome, registryRoot, request),
+    }));
+  if (!await clientSetupProjectDefaultProof(plan, state.receipt, getProjectionStore("live"))) {
     throw new Error("Workspace Project defaults were applied without canonical read-back proof.");
   }
-}
-
-async function clientSetupProjectDefaultProof(plan, receipt) {
-  const references = [];
-  for (const projectDefault of plan.workspace.project_defaults) {
-    const context = await clientSetupProjectDefaultContext(projectDefault, receipt);
-    if (!context.proven) return null;
-    references.push(clientSetupReference(
-      "workspace_receipt",
-      `default.${projectDefault.product_kind}.${projectDefault.product_id}`,
-      {
-        package_id: projectDefault.package_id,
-        product_kind: projectDefault.product_kind,
-        product_id: projectDefault.product_id,
-        default_for_new_tasks: projectDefault.default_for_new_tasks,
-        project_keys: projectDefault.project_keys,
-        targets: context.targets.map((target) => ({
-          ee_id: target.eeId,
-          policy_allowed: target.policyAllowed,
-          selected_by_default: target.selectedByDefault,
-          record_digest: target.recordDigest,
-        })),
-      },
-    ));
-  }
-  return references;
-}
-
-async function clientSetupProjectDefaultContext(projectDefault, receipt) {
-  const store = getProjectionStore("live");
-  store.invalidate();
-  const scope = await store.read(projectionReadRequest("projection.operator.os.scope"));
-  if (
-    scope?.status !== "ready"
-    || scope.root_ee_id !== receipt.root_ee_id
-    || scope.home_run_id !== receipt.home_run_id
-    || scope.home_interface_id !== receipt.home_interface_id
-  ) throw new Error("Workspace scope does not match its receipt while applying Project defaults.");
-  const projectReceipts = new Map(receipt.project_ee_ids.map((entry) => [entry.key, entry.ee_id]));
-  const missingProjectKey = projectDefault.project_keys.find((projectKey) => !projectReceipts.has(projectKey));
-  if (missingProjectKey) {
-    throw new Error(`Workspace Project default '${projectDefault.product_id}' references unknown Project '${missingProjectKey}'.`);
-  }
-  const targetIds = [
-    receipt.root_ee_id,
-    ...projectDefault.project_keys.map((projectKey) => projectReceipts.get(projectKey)),
-  ];
-  const environments = new Map(
-    [scope.root_environment, ...(scope.projects ?? [])]
-      .filter(Boolean)
-      .map((environment) => [environment.ee_id, environment]),
-  );
-  if (targetIds.some((eeId) => !environments.has(eeId))) {
-    throw new Error("Workspace receipt Project targets are missing from the canonical scope.");
-  }
-  const method = projectDefault.product_kind === "application"
-    ? "projection.operator.os.applications"
-    : "projection.operator.os.drivers";
-  const projection = await store.read(projectionReadRequest(method));
-  const records = projectDefault.product_kind === "application" ? projection.applications : projection.drivers;
-  const capability = (records ?? []).find((entry) => (
-    projectDefault.product_kind === "application"
-      ? entry.id === projectDefault.product_id
-      : entry.name === projectDefault.product_id
-  ));
-  if (!capability || capability.installed !== true) {
-    throw new Error(`Workspace Project default '${projectDefault.product_id}' is not installed.`);
-  }
-  const projectStates = new Map((capability.project_states ?? []).map((entry) => [entry.ee_id, entry]));
-  const targets = targetIds.map((eeId) => {
-    const environment = environments.get(eeId);
-    const state = projectStates.get(eeId);
-    if (!state || state.record_digest !== environment.record_digest) {
-      throw new Error(`Workspace Project default '${projectDefault.product_id}' has stale EE evidence for '${eeId}'.`);
-    }
-    return {
-      eeId,
-      recordDigest: environment.record_digest,
-      policyAllowed: state.policy_allowed === true,
-      selectedByDefault: state.selected_by_default === true,
-      hostSlots: projectDefault.product_kind === "driver" && state.host_slots && typeof state.host_slots === "object"
-        ? state.host_slots
-        : {},
-    };
-  });
-  return {
-    scope,
-    targets,
-    proven: targets.every((target) => (
-      target.policyAllowed
-      && target.selectedByDefault === projectDefault.default_for_new_tasks
-    )),
-  };
-}
-
-function clientSetupReference(kind, id, evidence) {
-  return {
-    kind,
-    id,
-    digest: createHash("sha256").update(stableClientSetupJson(evidence)).digest("hex"),
-    evidence,
-  };
-}
-
-function stableClientSetupJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableClientSetupJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableClientSetupJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 async function planWorkspaceHomeSurface({ eeInstancesRoot, request }) {
@@ -2039,6 +1721,7 @@ async function planWorkspaceAgentPreset({ choice, projectEeId, operationId, eeIn
 function getCodexUsageReader() {
   if (!codexUsageReader) {
     codexUsageReader = createCodexUsageReader({
+      codexHome: resolveOperatorCodexHome(),
       cacheRoot: path.join(app.getPath("userData"), "usage-cache"),
     });
   }
@@ -2081,6 +1764,9 @@ const nativeChromeWindows = new WeakSet();
 const customChromeWindows = new WeakSet();
 const windowsOverlay = new WeakSet();
 const windowShortcuts = new WeakMap();
+const windowsMenu = isWindows ? windows.createApplicationMenu({
+  owner: clientMenuOwner, template: applicationMenuTemplate, authenticated: authenticatedClientWindowToken,
+}) : null;
 const historyNavigationStates = new WeakMap();
 const windowPointerMonitors = new WeakMap();
 
@@ -2136,6 +1822,7 @@ function resetWindowChromeState(win) {
   windowChromeVisibility.delete(win);
   if (isWindows) {
     windowsShell?.clear(win);
+    windowsMenu.clear(win);
     windowShortcuts.delete(win);
     historyNavigationStates.delete(win);
   }
@@ -2241,6 +1928,7 @@ function createWindow(inheritedAccessToken = "", options = {}) {
     ...(openRequest.initialTarget ? { initialTarget: openRequest.initialTarget } : {}),
   });
   clientWindowClose.trackWindow(win, windowBootstrap.windowId);
+  windowsDesktop?.trackWindow(win);
   bindAccessInheritanceClaim(accessClaim, win);
   bindAppZoomShortcuts(win);
   if (primary) primaryWindow = win;
@@ -2267,7 +1955,7 @@ function createWindow(inheritedAccessToken = "", options = {}) {
   else if (isWindows) {
     windowsOverlay.add(win);
     windows.bindWindowsInput(win, {
-      menu: (target) => void showWindowsMenu(target).catch(reportWindowsShellError),
+      menu: windowsMenu.activate,
       newWindow: openNewClientWindowFromMenu,
       navigate(target, direction) {
         const history = historyNavigationStates.get(target);
@@ -2880,6 +2568,7 @@ if (!gotSingleInstanceLock) {
     setAppIdentity();
     applyThemePreference(loadStoredThemePreference());
     if (isWindows) {
+      windowsDesktop?.monitor();
       windowsShell = windows.createWindowsShell({
         app, Menu, Tray, Notification, nativeImage, nativeTheme, systemPreferences, screen,
         entries: () => clientWindows.entries(),
@@ -2911,15 +2600,16 @@ if (!gotSingleInstanceLock) {
 }
 
 function grantLocalMediaPermissions() {
-  const isLocalRenderer = (webContents) => {
-    const url = webContents?.getURL?.() ?? "";
-    return url.startsWith("http://127.0.0.1:") || url.startsWith("http://localhost:") || url.startsWith("file://");
+  const allowed = (webContents, permission, details) => {
+    if (permission !== "media" || !details?.isMainFrame || !webContents || webContents.isDestroyed()) return false;
+    const audioOnly = details.mediaType === "audio" || (details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio");
+    return Boolean(mediaWindowToken(webContents, webContents.mainFrame, audioOnly));
   };
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    callback(permission === "media" && isLocalRenderer(webContents));
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    callback(allowed(webContents, permission, details));
   });
-  session.defaultSession.setPermissionCheckHandler((webContents, permission) => (
-    permission === "media" && isLocalRenderer(webContents)
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, _origin, details) => (
+    allowed(webContents, permission, details)
   ));
 }
 
@@ -2947,6 +2637,7 @@ app.on("before-quit", (event) => {
 function startClientQuitCleanup() {
   if (quitCleanupStarted) return;
   quitCleanupStarted = true;
+  windowsDesktop?.disable();
   void (async () => {
     const startupRecovery = runtimeInitializationPromise;
     if (startupRecovery) {
@@ -2961,7 +2652,8 @@ function startClientQuitCleanup() {
     const archivePlan = pendingFreshHomeArchive;
     const shouldStopExternalRuntime = Boolean(updaterQuitInProgress || archivePlan);
     if (relaunchRequested && !archivePlan && !updaterQuitInProgress) app.relaunch();
-    const interrupted = relaunchRequested && !archivePlan ? 0 : terminalHost?.interruptLaunch() ?? 0;
+    const detached = isWindows && app.isPackaged;
+    const interrupted = detached || (relaunchRequested && !archivePlan) ? 0 : terminalHost?.interruptLaunch() ?? 0;
     const stopObservation = interrupted > 0 && runtimeHost
       ? runtimeHost.waitUntilStopped()
       : Promise.resolve(true);
@@ -2981,10 +2673,18 @@ function startClientQuitCleanup() {
       nativeDesktopSettings?.stop();
       nativeDesktopPresentations?.stop();
       nativeClientPresentations?.stop();
-      await nativeBrowserHost?.stop();
+      await Promise.all([nativeBrowserHost?.stop(), windowsDesktop?.stop()]);
       nativeBrowserHost = null;
     }
     if (archivePlan) {
+      if (isWindows) {
+        if (!relaunchRequested || updaterQuitInProgress) throw new Error("Home archival requires an Octopus restart.");
+        const id = require("./homeConflict.cjs").prepareWindowsHomeArchive({
+          ...archivePlan, recordPath: previousHomeRecordPath,
+        });
+        app.relaunch({ args: [...process.argv.slice(1), windowsArchiveArgument + id] });
+        return;
+      }
       await archiveHomeDirectory({
         ...archivePlan,
         recordPath: previousHomeRecordPath,
@@ -2992,6 +2692,10 @@ function startClientQuitCleanup() {
       if (relaunchRequested && !updaterQuitInProgress) app.relaunch();
     }
   })().catch(async (error) => {
+    if (isWindows && pendingFreshHomeArchive) {
+      dialog.showErrorBox("Octopus could not archive Home", error instanceof Error ? error.message : String(error));
+      if (relaunchRequested && !updaterQuitInProgress) app.relaunch();
+    }
     await appendClientLog("error", "runtime.stop.failed", {
       message: error instanceof Error ? error.message : String(error),
     });
@@ -3123,13 +2827,9 @@ async function initializeRuntimeHost() {
       } finally {
         releaseGuard();
       }
-      // Only the idle package host starts here. Room engines require admitted tool requests.
-      try { await startNativeBrowserEngine(); } catch (error) {
-        await appendClientLog("error", "browser.native_host.unavailable", { message: error.message });
-      }
+      await activateWorkspaceDrivers(octopusHome);
       projectionStores.get("live")?.invalidate();
       runtimeInitializationComplete = true;
-      if (nativeBrowserHost) void getNativeBrowserSurface().revalidate();
       return host;
     })().finally(() => {
       runtimeInitializationPromise = null;
@@ -3180,6 +2880,10 @@ function publishTerminalEvent(channel, payload) {
 }
 
 function terminalOwner(event, token) {
+  getClientAccessController().requireSession(token, ["live"]);
+  if (event.sender.isDestroyed() || clientWindows.entryForWebContents(event.sender.id)?.accessToken !== token) {
+    throw new Error("The terminal belongs to the current authenticated Octopus window.");
+  }
   return { scope: "access", senderId: event.sender.id, token };
 }
 
@@ -3281,6 +2985,9 @@ function trackTerminalSender(sender) {
   if (terminalSenderIds.has(sender.id)) return;
   const senderId = sender.id;
   terminalSenderIds.add(senderId);
+  const closeDocument = () => terminalHost?.closeDocument(senderId);
+  sender.on("render-process-gone", closeDocument);
+  sender.on("did-navigate", closeDocument);
   sender.once("destroyed", () => {
     terminalSenderIds.delete(senderId);
     terminalHost?.closeSender(senderId);
@@ -3392,6 +3099,7 @@ ipcMain.handle("octopus:archive-home-for-fresh-setup", async (event, token, requ
   pendingFreshHomeArchive = {
     currentHome,
     archivePath,
+    ...(isWindows ? { homeId: require("./homeConflict.cjs").windowsHomeArchiveIdentity(currentHome) } : {}),
     fromVersion: app.getVersion(),
     toVersion: app.getVersion(),
     reasons,
@@ -3438,29 +3146,31 @@ ipcMain.handle("octopus:runtime-events-subscribe", subscribeRuntimeEvents);
 ipcMain.handle("octopus:runtime-events-unsubscribe", unsubscribeRuntimeEvents);
 
 ipcMain.handle("octopus:terminal-open", async (event, token, request) => {
-  getClientAccessController().requireSession(token, ["live"]);
+  const owner = terminalOwner(event, token);
+  if (quitCleanupStarted) throw new Error("The client is already closing.");
   trackTerminalSender(event.sender);
   const launch = { ...request, cwd: request?.cwd || resolveRepoRoot() || os.homedir() };
-  return getTerminalHost().open(terminalOwner(event, token), launch);
+  return getTerminalHost().open(owner, launch);
 });
 
 ipcMain.handle("octopus:terminal-write", async (event, token, terminalId, sessionId, data) => {
-  getClientAccessController().requireSession(token, ["live"]);
-  return getTerminalHost().write(terminalOwner(event, token), terminalId, sessionId, data);
+  const owner = terminalOwner(event, token);
+  return getTerminalHost().write(owner, terminalId, sessionId, data);
 });
 
 ipcMain.handle("octopus:terminal-resize", async (event, token, terminalId, sessionId, request) => {
-  getClientAccessController().requireSession(token, ["live"]);
-  return getTerminalHost().resize(terminalOwner(event, token), terminalId, sessionId, request);
+  const owner = terminalOwner(event, token);
+  return getTerminalHost().resize(owner, terminalId, sessionId, request);
 });
 
 ipcMain.handle("octopus:terminal-close", async (event, token, terminalId) => {
-  getClientAccessController().requireSession(token, ["live"]);
-  return { closed: getTerminalHost().close(terminalOwner(event, token), terminalId) };
+  const owner = terminalOwner(event, token);
+  return { closed: getTerminalHost().close(owner, terminalId) };
 });
 
 ipcMain.handle("octopus:launch-terminal-open", async (event, token, request) => {
   const owner = launchTerminalOwner(event, token);
+  if (quitCleanupStarted) throw new Error("The client is already closing.");
   trackTerminalSender(event.sender);
   const existing = terminalHost?.openExisting(owner, {
     terminalId: "launch",
@@ -3471,7 +3181,8 @@ ipcMain.handle("octopus:launch-terminal-open", async (event, token, request) => 
   const host = await initializeRuntimeHost();
   const state = await host.probe();
   if (state.ready) throw new Error("Octopus runtime is already ready for this Home");
-  return getTerminalHost().open(owner, {
+  if (quitCleanupStarted || event.sender.isDestroyed()) throw new Error("The launch window is closing.");
+  return getTerminalHost().open(launchTerminalOwner(event, token), {
     terminalId: "launch",
     cwd: state.launchCwd,
     env: state.launchEnv,
@@ -3490,23 +3201,37 @@ ipcMain.handle("octopus:launch-terminal-resize", async (event, token, sessionId,
 ));
 
 let chatgptSignIn = null;
+function resolveClientCodexBinary() {
+  const root = resolveInstallationRoot();
+  const name = hostPlatform.executableName("codex", process.platform);
+  const bundled = path.join(root, "bin", name);
+  if (app.isPackaged || fs.existsSync(bundled)) return bundled;
+  const repoManaged = path.join(root, "registry", "interface", "world_provider_codex", "packages", "bin", name);
+  if (fs.existsSync(repoManaged)) return repoManaged;
+  return bundled;
+}
+
+function clientDictationOptions() {
+  const clientVersion = app.getVersion();
+  if (!isWindows) return { clientVersion, cwd: app.getPath("home") };
+  const codexHome = resolveOperatorCodexHome();
+  require("./windowsStorage.cjs").prepareAccountDirectory(codexHome);
+  return {
+    clientVersion, cwd: codexHome, codexExecutable: resolveClientCodexBinary(),
+    env: { ...process.env, CODEX_HOME: codexHome, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "octopus_desktop" },
+  };
+}
+
 function getChatgptSignIn() {
   if (!chatgptSignIn) {
     chatgptSignIn = createChatgptSignIn({
-      codexBinary: () => {
-        const root = resolveInstallationRoot();
-        const bundled = path.join(root, "bin", hostPlatform.executableName("codex"));
-        if (app.isPackaged) return bundled;
-        if (require("node:fs").existsSync(bundled)) return bundled;
-        const repoManaged = path.join(root, "registry", "interface", "world_provider_codex", "packages", "bin", hostPlatform.executableName("codex"));
-        if (require("node:fs").existsSync(repoManaged)) return repoManaged;
-        return bundled;
-      },
+      codexBinary: () => resolveClientCodexBinary(),
       codexHome: resolveOperatorCodexHome,
       octopusHome: resolveOctopusHome,
       version: () => app.getVersion(),
       openExternal: (url) => shell.openExternal(url),
       onAccountChanged: () => {
+        invalidateClientDictationAuth();
         for (const win of BrowserWindow.getAllWindows()) {
           if (!win.isDestroyed()) win.webContents.send("octopus:chatgpt-account-changed");
         }
@@ -3775,8 +3500,10 @@ function bindClientWindowAccessToken(event, token) {
 }
 
 function releaseClientDocument(sender) {
+  windowsDesktop?.closeOwner(sender.id);
   powerSaveBlockers.get(sender)?.release();
   clientBrowserManager?.release(sender);
+  terminalHost?.closeDocument(sender.id);
 }
 
 function requireClientLockWindow(event, token) {
@@ -4244,27 +3971,44 @@ ipcMain.handle("octopus:lab-access-update", async (_event, token, password) => g
 ipcMain.handle("octopus:access-details", async (_event, token) => getClientAccessController().accessDetails(token));
 ipcMain.handle("octopus:administrator-access-update", async (_event, token, request) => {
   const result = getClientAccessController().updateAdministratorAccess(token, request?.currentPassword, request?.password);
+  windowsDesktop?.refresh();
   clearTouchIdEnrollment();
   return result;
 });
 
-async function mediaAccessStatus(device, request) {
-  if (!isWindows && process.platform !== "darwin") return { granted: true, status: "browser-managed" };
+function mediaWindowToken(sender, frame, audioOnly) {
+  const entry = clientWindows.entryForWebContents(sender.id);
+  if (entry && ownsClientDocument(entry.win, sender, frame)) return authenticatedClientWindowToken(entry.win);
+  if (!audioOnly || !ownsClientDocument(quickTaskWindow, sender, frame)) return "";
+  try {
+    getClientAccessController().requireSession(quickTaskAccessToken, ["live"]);
+    return quickTaskAccessToken;
+  } catch {
+    return "";
+  }
+}
+
+function requireMediaWindow(event, token, page) {
+  if (!token || token !== mediaWindowToken(event.sender, event.senderFrame, page === "microphone" || page === "sound")) {
+    throw new Error("Device settings require an unlocked client window.");
+  }
+}
+
+async function mediaAccessStatus(event, token, device, request) {
+  requireMediaWindow(event, token, device);
+  if (request) getClientAccessController().requireSession(token);
+  if (!isWindows && process.platform !== "darwin") return { granted: false, status: "browser-managed" };
   const status = systemPreferences.getMediaAccessStatus(device);
-  if (isWindows || !request || !["not-determined", "unknown"].includes(status)) return { granted: status === "granted", status };
+  if (isWindows || !request || status !== "not-determined") return { granted: status === "granted", status };
   const granted = await systemPreferences.askForMediaAccess(device);
+  requireMediaWindow(event, token, device);
   return { granted, status: granted ? "granted" : systemPreferences.getMediaAccessStatus(device) };
 }
 
-ipcMain.handle("octopus:request-microphone-access", async (_event, token) => {
-  getClientAccessController().requireSession(token);
-  return mediaAccessStatus("microphone", true);
-});
-
-ipcMain.handle("octopus:camera-access-status", async (_event, token) => {
-  getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
-  return mediaAccessStatus("camera", false);
-});
+for (const device of ["microphone", "camera"]) {
+  ipcMain.handle(`octopus:${device}-access-status`, (event, token) => mediaAccessStatus(event, token, device, false));
+  ipcMain.handle(`octopus:request-${device}-access`, (event, token) => mediaAccessStatus(event, token, device, true));
+}
 
 ipcMain.handle("octopus:gesture-trace-save", async (_event, token, text) => {
   getClientAccessController().requireSession(token, ["live"]);
@@ -4276,36 +4020,37 @@ ipcMain.handle("octopus:gesture-trace-reveal", async (_event, token, target) => 
   return revealGestureTrace({ root: clientProfileRoot, target, shell });
 });
 
-ipcMain.handle("octopus:request-camera-access", async (_event, token) => {
-  getClientAccessController().requireSession(token);
-  return mediaAccessStatus("camera", true);
-});
-
 ipcMain.handle("octopus:client-context-menu", (event, request) => clientContextMenu.show(event, request));
 ipcMain.handle("octopus:client-context-menu-cancel", (event, request) => clientContextMenu.cancel(event, request));
 
-if (isWindows) {
-  const settingsPages = new Map([
+if (isWindows || process.platform === "darwin") {
+  const settingsPages = new Map(isWindows ? [
     ["camera", "ms-settings:privacy-webcam"],
     ["microphone", "ms-settings:privacy-microphone"],
+    ["sound", "ms-settings:sound"],
     ["notifications", "ms-settings:notifications"],
+  ] : [
+    ["camera", "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"],
+    ["microphone", "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"],
   ]);
-  ipcMain.handle("octopus:microphone-access-status", (_event, token) => {
-    getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
-    return mediaAccessStatus("microphone", false);
-  });
-  ipcMain.handle("octopus:windows-privacy-settings", (event, token, device) => {
-    const win = clientMenuOwner(event);
-    if (!win || !token || authenticatedClientWindowToken(win) !== token) throw new Error("Windows Settings requires an unlocked client window.");
-    const uri = settingsPages.get(device);
-    if (!uri) throw new Error("Unknown Windows Settings page.");
+  ipcMain.handle("octopus:system-settings", (event, token, page) => {
+    requireMediaWindow(event, token, page);
+    const uri = settingsPages.get(page);
+    if (!uri) throw new Error("Unknown system settings page.");
     return shell.openExternal(uri);
   });
-  ipcMain.handle("octopus:windows-menu", (event, point) => {
-    const win = clientMenuOwner(event);
-    if (!win || !win.isFocused()) throw new Error("The application menu needs the focused client window.");
-    return showWindowsMenu(win, point);
+}
+
+if (isWindows) {
+  ipcMain.handle("octopus:windows-computer-use", async (event, token, request) => {
+    if (!windowsDesktop) throw new Error("Computer Use requires the packaged Windows client.");
+    getClientAccessController().requireSession(token, ["live"]);
+    if (!clientMenuOwner(event)) throw new Error("Computer Use requires the current Octopus client document.");
+    await initializeRuntimeHost();
+    return windowsDesktop.settings(event, token, request);
   });
+  ipcMain.handle("octopus:windows-menu-snapshot", windowsMenu.snapshot);
+  ipcMain.handle("octopus:windows-menu-finish", windowsMenu.finish);
   function windowsActivityOwner(event, token) {
     const win = clientMenuOwner(event);
     if (!win || win !== clientWindows.primaryEntry()?.win || !token || token !== authenticatedClientWindowToken(win)) {
@@ -4609,7 +4354,10 @@ ipcMain.handle("octopus:projection-read", async (_event, token, request) => {
   if (profile === "live") await prepareLiveProjectionRead();
   const result = await getProjectionStore(profile, session).read(request);
   getClientAccessController().requireSession(token, [profile]);
-  if (profile === "live") scheduleNativeDesktopPresentations();
+  if (profile === "live" && (!isWindows || request.method === "projection.worker_environments.list"
+    && result?.worker_environments?.some(room => room.worker_environment_kind === "browser_session" && room.lifecycle === "active"))) {
+    scheduleNativeDesktopPresentations();
+  }
   if (profile === "live" && request.method === "projection.operator.os.local_packages") {
     const catalog = await getClientProviderMetadata().setupCatalog(result);
     getClientAccessController().requireSession(token, [profile]);
@@ -4706,6 +4454,7 @@ ipcMain.handle("octopus:client-setup-cancel", async (_event, token, request) => 
 
 ipcMain.handle("octopus:client-setup-resume", async (event, token, request) => {
   getClientAccessController().requireSession(token, ["live"]);
+  const home = resolveOctopusHome();
   const setupWindow = isWindows ? BrowserWindow.fromWebContents(event.sender) : null;
   try {
     const result = await getClientSetupStore().resume(request, {
@@ -4716,6 +4465,7 @@ ipcMain.handle("octopus:client-setup-resume", async (event, token, request) => {
         if (!event.sender.isDestroyed()) event.sender.send("octopus:client-setup-progress", progress);
       },
     });
+    if (result.status === "complete") await activateWorkspaceDrivers(home, result.operationId);
     if (latestSetupProgress) latestSetupProgress = { ...latestSetupProgress, state: result.status === "complete" ? "complete" : "paused" };
     return result;
   } catch (error) {
@@ -4768,7 +4518,7 @@ function getApplicationConnectionHost() {
     resolveTargets: createRegistryConnectionTargets({
       registryRoot: () => path.join(resolveOctopusHome(), "registry"),
       octopusHome: resolveOctopusHome,
-      launchEnvironment: () => ({ ...process.env, ...resolveRuntimeLaunchEnv() }),
+      launchEnvironment: runtimeChildEnv,
       openExternal: (url) => shell.openExternal(url),
     }),
     scope: resolveOctopusHome,
@@ -4877,14 +4627,13 @@ ipcMain.handle("octopus:os-workspace-mutate", async (event, token, request) => {
         },
         request,
         planOperatorSurface: planWorkspaceHomeSurface,
-        planBrowserNativeHost,
-        planDesktopApplicationPreferences,
+        ...workspaceDriverSetup,
         planAgentPreset: planWorkspaceAgentPreset,
         onProgress: (progress) => {
           if (!event.sender.isDestroyed()) event.sender.send("octopus:workspace-setup-progress", progress);
         },
       }));
-    await retryNativeBrowserAfterSetup();
+    await activateWorkspaceDrivers(octopusHome, outcome.operationId);
   } else {
     const taskLifecycle = (await (await loadOperatorChatClient()).loadOperatorTaskLifecycle({
       octopusHome: () => octopusHome, registryRoot: () => registryRoot, installationRoot: resolveInstallationRoot,
@@ -4970,7 +4719,7 @@ ipcMain.handle("octopus:client-browser", (event, token, request) => {
     electron: require("electron"), getHome: resolveOctopusHome,
     requireAccess: value => getClientAccessController().requireSession(value, ["live"]),
     bindPageInput: isWindows ? page => windows.bindWindowsInput(page.win, {
-      menu: target => void showWindowsMenu(target).catch(reportWindowsShellError),
+      menu: windowsMenu.activate,
       newWindow: openNewClientWindowFromMenu,
       page: { ...page, zoom: handleAppZoomShortcut, command: shortcut => windowShortcuts.get(page.win)?.browser.get(shortcut) },
     }) : undefined,
@@ -5669,8 +5418,7 @@ ipcMain.handle("octopus:transcribe-dictation", async (_event, token, request) =>
       sampleRateHz: request?.sampleRateHz,
       timeoutMs: request?.timeoutMs,
     }, {
-      clientVersion: app.getVersion(),
-      cwd: app.getPath("home"),
+      ...clientDictationOptions(),
       fetch: electronNet.fetch,
       signal: controller.signal,
     });
@@ -5694,7 +5442,7 @@ ipcMain.handle("octopus:dictation-stream-start", async (event, token, request) =
     getClientAccessController().requireSession(token, ["live"]);
     if (!/^[a-f0-9-]{36}$/.test(request?.attemptId ?? "") || [...clientDictationStreams.values()].some((entry) => entry.owner === event.sender.id)) throw new Error("Dictation is already active.");
     stream = createClientDictationStream(request, {
-      clientVersion: app.getVersion(), cwd: app.getPath("home"),
+      ...clientDictationOptions(),
       onEvent(payload) {
         try {
           getClientAccessController().requireSession(token, ["live"]);
@@ -5761,7 +5509,7 @@ for (const [channel, operation] of [
   });
 }
 
-ipcMain.handle("octopus:submit-interface-artifact", async (_event, token, request) => {
+ipcMain.handle("octopus:submit-interface-artifact", async (event, token, request) => {
   const { profile } = getClientAccessController().requireSession(token, ["live", "lab"]);
   if (profile === "lab") return getProjectionStore("lab").submitInterfaceArtifact(request);
   await prepareLiveProjectionRead();
@@ -5769,7 +5517,10 @@ ipcMain.handle("octopus:submit-interface-artifact", async (_event, token, reques
   return submitClientInterfaceArtifact({
     clientArtifactsRoot: (interfaceId) => path.join(octopusHome, "interface-hand-in", interfaceId, "client"),
     projectionStore: () => getProjectionStore("live"),
-    handInArtifact: (input) => handInArtifact({ ...input, octopusHome }),
+    handInArtifact: (input) => {
+      windowsDesktop?.operatorResponse(event, token, request);
+      return handInArtifact({ ...input, octopusHome });
+    },
     authorizeSubmission: authorizeClientInterfaceArtifactSubmission,
   }, request);
 });
@@ -5824,37 +5575,41 @@ function reportWindowsShellError(error) {
   }).catch(() => {});
 }
 
-function showWindowsMenu(win, point = { x: 8, y: 46 }) {
-  return windows.popupMenu(win, Menu, applicationMenuTemplate(win), point);
-}
-
 function windowsWindowList(win) {
   const entries = clientWindows.entries();
   let number = 1;
-  return {
-    label: "&Window",
-    submenu: [
-      { role: "minimize" },
-      { label: win.isMaximized() ? "Restore" : "Maximize", enabled: !win.isFullScreen(), click: () => {
-        if (win.isMaximized()) win.unmaximize();
-        else win.maximize();
-      } },
-      { type: "separator" },
-      ...entries.map((entry) => ({
-        type: "checkbox", checked: entry.win === win, label: entry.primary ? "Main Window" : "Window " + ++number,
-        click: () => revealClientWindow(entry.win),
-      })),
-    ],
-  };
+  return [
+    { type: "separator" },
+    { label: "Minimize", click: () => win.minimize() },
+    { label: win.isMaximized() ? "Restore" : "Maximize", enabled: !win.isFullScreen(), click: () => {
+      if (win.isMaximized()) win.unmaximize();
+      else win.maximize();
+    } },
+    { type: "separator" },
+    ...entries.map((entry) => ({
+      checked: entry.win === win, label: entry.primary ? "Main Window" : "Window " + ++number,
+      click: () => {
+        if (entry.win.isDestroyed()) throw new Error("That window has closed.");
+        revealClientWindow(entry.win);
+      },
+    })),
+  ];
 }
 
-function applicationMenuTemplate(win = null) {
+function applicationMenuTemplate(win = null, editTarget = null) {
   const shortcuts = win ? windowShortcuts.get(win)?.menu ?? {} : nativeCommandShortcuts;
   const token = win ? authenticatedClientWindowToken(win) : null;
+  const editItem = (role, label, accelerator) => win ? {
+    label, accelerator,
+    click() {
+      if (editTarget.isDestroyed()) throw new Error("The editor has closed.");
+      editTarget[role]();
+    },
+  } : { role };
   const commandItem = (label, command) => ({
     label,
     ...(shortcuts[command] ? { accelerator: shortcuts[command] } : {}),
-    ...(win ? { enabled: Boolean(token), registerAccelerator: false } : {}),
+    ...(win ? { enabled: Boolean(token) } : {}),
     click: () => {
       if (!win) sendNativeClientCommand(command);
       else if (token && authenticatedClientWindowToken(win) === token) sendClientWindowEvent(win, "octopus:native-client-command", command);
@@ -5878,10 +5633,10 @@ function applicationMenuTemplate(win = null) {
       ],
     }]),
     {
-      label: win ? "&File" : "File",
+      label: "File",
       submenu: [
         { label: "New Window", click: () => openNewClientWindowFromMenu(win ?? undefined),
-          ...(win ? { enabled: Boolean(token), accelerator: "Ctrl+Shift+N", registerAccelerator: false } : {}) },
+          ...(win ? { enabled: Boolean(token), accelerator: "Ctrl+Shift+N" } : {}) },
         commandItem("New Tab", "new_workspace_tab"),
         { type: "separator" },
         commandItem("New Task", "new_chat"),
@@ -5895,30 +5650,30 @@ function applicationMenuTemplate(win = null) {
         ...(win ? [
           commandItem("Settings…", "open_settings"),
           { type: "separator" },
-          { label: "Close Window", accelerator: "Alt+F4", registerAccelerator: false, click: () => win.close() },
-          { label: "E&xit Octopus", click: () => app.quit() },
+          { label: "Close Window", accelerator: "Alt+F4", click: () => win.close() },
+          { label: "Exit Octopus", click: () => app.quit() },
         ] : [{ role: "close" }]),
       ],
     },
     {
-      label: win ? "&Edit" : "Edit",
+      label: "Edit",
       submenu: [
-        { role: "undo" },
-        { role: "redo" },
+        editItem("undo", "Undo", "Ctrl+Z"),
+        editItem("redo", "Redo", "Ctrl+Y"),
         { type: "separator" },
-        { role: "cut" },
-        { role: "copy" },
-        { role: "paste" },
-        { role: "selectAll" },
+        editItem("cut", "Cut", "Ctrl+X"),
+        editItem("copy", "Copy", "Ctrl+C"),
+        editItem("paste", "Paste", "Ctrl+V"),
+        editItem("selectAll", "Select All", "Ctrl+A"),
         { type: "separator" },
         commandItem("Toggle Dictation", "start_dictation"),
       ],
     },
     {
-      label: win ? "&View" : "View",
+      label: "View",
       submenu: [
         commandItem("Command Menu…", "open_command_menu"),
-        commandItem("Focus Browser Address", "focus_browser_address"),
+        commandItem("Open Browser", "focus_browser_address"),
         { type: "separator" },
         commandItem("Back", "navigate_back"),
         commandItem("Forward", "navigate_forward"),
@@ -5929,23 +5684,24 @@ function applicationMenuTemplate(win = null) {
         commandItem("Toggle Split View", "toggle_split"),
         commandItem("Toggle Task Summary", "toggle_task_summary"),
         commandItem("Open Terminal", "open_terminal"),
-        commandItem("Open Worker Environment Browser", "open_browser"),
+        commandItem("Open Task Browser", "open_browser"),
         commandItem("Open Worker Environment Changes", "open_changes"),
         commandItem("Open Model Picker", "open_model_picker"),
         commandItem("Open Side Task", "open_side_task"),
         { type: "separator" },
         ...(win ? [
-          { label: "Zoom In", accelerator: "Ctrl+Plus", registerAccelerator: false, click: () => updateAppZoomFactor(appZoomFactor + APP_ZOOM_STEP) },
-          { label: "Zoom Out", accelerator: "Ctrl+-", registerAccelerator: false, click: () => updateAppZoomFactor(appZoomFactor - APP_ZOOM_STEP) },
-          { label: "Actual Size", accelerator: "Ctrl+0", registerAccelerator: false, click: () => updateAppZoomFactor(DEFAULT_APP_ZOOM_FACTOR) },
+          { label: "Zoom In", accelerator: "Ctrl+Plus", click: () => updateAppZoomFactor(appZoomFactor + APP_ZOOM_STEP) },
+          { label: "Zoom Out", accelerator: "Ctrl+-", click: () => updateAppZoomFactor(appZoomFactor - APP_ZOOM_STEP) },
+          { label: "Actual Size", accelerator: "Ctrl+0", click: () => updateAppZoomFactor(DEFAULT_APP_ZOOM_FACTOR) },
           { type: "separator" },
-          { label: win.isFullScreen() ? "Exit Full Screen" : "Full Screen", accelerator: "F11", registerAccelerator: false, click: () => win.setFullScreen(!win.isFullScreen()) },
+          { label: win.isFullScreen() ? "Exit Full Screen" : "Full Screen", accelerator: "F11", click: () => win.setFullScreen(!win.isFullScreen()) },
+          ...windowsWindowList(win),
         ] : [{ role: "togglefullscreen" }]),
       ],
     },
-    win ? windowsWindowList(win) : { role: "windowMenu" },
+    ...(win ? [] : [{ role: "windowMenu" }]),
     {
-      label: win ? "&Help" : "Help", role: "help",
+      label: "Help", role: "help",
       submenu: [
         { label: "Documentation", click: () => openHelpLink("https://github.com/miuuyy/Octopus-SI-OS/blob/main/docs/client.md") },
         { label: "Troubleshooting", click: () => openHelpLink("https://github.com/miuuyy/Octopus-SI-OS/blob/main/TROUBLESHOOTING.md") },
@@ -6083,7 +5839,12 @@ function resolveRuntimeBinary() {
 }
 
 function resolveRuntimeLaunchCommand() {
-  if (process.platform === "win32") return hostPlatform.windowsRuntimeCommand(resolveRuntimeBinary());
+  if (process.platform === "win32") {
+    const executable = app.isPackaged
+      ? path.join(path.dirname(process.execPath), "cli-bin", "octopus.exe")
+      : resolveRuntimeBinary();
+    return hostPlatform.windowsRuntimeCommand(executable);
+  }
   return `${shellDisplay(resolveRuntimeBinary())} up`;
 }
 
@@ -6092,7 +5853,21 @@ function resolveRuntimeLaunchCwd() {
   return resolveRepoRoot() || os.homedir();
 }
 
+function runtimeChildEnv() {
+  return clientProcessEnvironment(resolveRuntimeLaunchEnv(), process.env, process.platform);
+}
+
 function resolveRuntimeLaunchEnv() {
+  if (isWindows) {
+    return hostPlatform.windowsRuntimeEnvironment({
+      installationRoot: resolveInstallationRoot(),
+      home: resolveOctopusHome(),
+      runtimeBinary: resolveRuntimeBinary(),
+      sourceRegistry: resolveSourceRegistry(),
+      userRoot: os.homedir(),
+      inheritedPath: process.env.PATH,
+    });
+  }
   const env = {
     OCTOPUS_HOME: resolveOctopusHome(),
     OCTOPUS_SOURCE_REGISTRY: resolveSourceRegistry(),
@@ -6107,7 +5882,6 @@ function resolveRuntimeLaunchEnv() {
       ...env,
       OCTOPUS_INSTALLATION_ROOT: root,
       PATH: [path.join(root, "bin"), process.env.PATH ?? ""].join(path.delimiter),
-      ...hostPlatform.runtimeEnvironment(root, resolveOctopusHome()),
     };
   }
   const targets = [path.join(root, "target", "release"), path.join(root, "target", "debug")];
@@ -6121,11 +5895,8 @@ function shellDisplay(value) {
 }
 
 function resolveOctopusHome() {
-  const configured = stringValue(process.env.OCTOPUS_HOME);
-  if (configured && !path.isAbsolute(configured)) {
-    throw new Error("OCTOPUS_HOME must be absolute");
-  }
-  return path.resolve(configured || path.join(os.homedir(), ".octopus"));
+  if (process.env.OCTOPUS_HOME !== clientLaunchSelection.home) throw new Error("Restart the client before changing the selected Octopus Home.");
+  return clientLaunchSelection.home;
 }
 
 function resolveOperatorCodexHome() {
@@ -6396,7 +6167,7 @@ async function projectEePolicies() {
   const output = await new Promise((resolve, reject) => {
     const child = spawn(binary, ["project-ee-policies"], {
       cwd: path.dirname(binary),
-      env: { ...process.env, ...resolveRuntimeLaunchEnv() },
+      env: runtimeChildEnv(),
       stdio: ["ignore", "pipe", "pipe"],
     });
     const stdout = [];

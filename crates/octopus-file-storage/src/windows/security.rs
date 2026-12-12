@@ -160,7 +160,10 @@ impl PrivateSecurity {
         let acl = match (parent, user.package()) {
             (Some(parent), Some(_)) => {
                 verify_private_directory_handle(parent)?;
-                format!("D:AI(A;OICI;FA;;;{sid})")
+                // An explicit DACL on NtCreateFile can prevent inheritance of the
+                // current launch's grant. Inherit the verified private parent's ACL.
+                // create_private_child checks the resulting handle before returning.
+                String::new()
             }
             (None, Some(package)) => {
                 format!("D:P(A;;GA;;;{sid})(A;;GRGW;;;{})", User::text(package)?)
@@ -208,20 +211,66 @@ pub fn verify_private_directory(path: &Path) -> io::Result<()> {
 }
 
 pub fn verify_private_directory_handle(file: &File) -> io::Result<()> {
-    verify_private(file, true, false)
+    verify_private(file, true, Scope::Private)
+}
+
+type RunningCheck = fn(&str, &File, u32, bool) -> io::Result<bool>;
+
+pub fn verify_running_directory(directory: &File, registered: RunningCheck) -> io::Result<()> {
+    if restricted()? {
+        return verify_private_directory_handle(directory);
+    }
+    let _lock = lock_acl_changes()?;
+    verify_private(directory, true, Scope::Running(directory, registered))
+}
+
+pub fn with_running_file<T>(
+    directory: &File,
+    name: &std::ffi::OsStr,
+    registered: RunningCheck,
+    read: impl FnOnce(&mut File) -> io::Result<T>,
+) -> io::Result<T> {
+    let sandboxed = restricted()?;
+    let _lock = if sandboxed { None } else { Some(lock_acl_changes()?) };
+    let scope = if sandboxed {
+        Scope::Private
+    } else {
+        Scope::Running(directory, registered)
+    };
+    verify_private(directory, true, scope)?;
+    let mut file = super::open_child(directory, name, false)?;
+    verify_private(&file, false, scope)?;
+    read(&mut file)
+}
+
+pub fn verify_private_host_directory(path: &Path) -> io::Result<()> {
+    verify_private(&super::open_directory(path)?, true, Scope::Host)
+}
+
+pub fn verify_private_host_file(file: &File) -> io::Result<()> {
+    verify_private(file, false, Scope::Host)
+}
+
+pub fn private_directory_blocks_inheritance(file: &File) -> io::Result<bool> {
+    if !FileAcl::read(file)?.protected {
+        return Ok(false);
+    }
+    verify_private_directory_handle(file)?;
+    Ok(true)
 }
 
 pub fn verify_private_file(file: &File) -> io::Result<()> {
-    verify_private(file, false, false)
+    verify_private(file, false, Scope::Private)
 }
 
 pub(super) fn verify_lock(file: &File) -> io::Result<()> {
-    verify_private(file, false, true)
+    verify_private(file, false, Scope::Coordinator)
 }
 
-fn read_only_package(sid: PSID, mask: u32) -> bool {
-    use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
-    mask & !FILE_GENERIC_READ == 0 && package_sid(sid)
+fn read_only_package(sid: PSID, mask: u32, directory: bool) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_TRAVERSE};
+    let permitted = FILE_GENERIC_READ | if directory { FILE_TRAVERSE } else { 0 };
+    mask & !permitted == 0 && package_sid(sid)
 }
 
 fn package_sid(sid: PSID) -> bool {
@@ -233,9 +282,10 @@ fn package_sid(sid: PSID) -> bool {
     }
 }
 
-static PEER_CHECK: std::sync::OnceLock<fn(&str, &File) -> bool> = std::sync::OnceLock::new();
+type PeerCheck = fn(&str, &File, bool) -> bool;
+static PEER_CHECK: std::sync::OnceLock<PeerCheck> = std::sync::OnceLock::new();
 
-pub fn register_private_acl_peer_check(check: fn(&str, &File) -> bool) -> io::Result<()> {
+pub fn register_private_acl_peer_check(check: PeerCheck) -> io::Result<()> {
     if !restricted()? {
         return Err(super::invalid(
             "peer access validation requires an AppContainer",
@@ -265,11 +315,19 @@ fn authorized_package(user: &User, sid: PSID, file: &File) -> io::Result<bool> {
         std::env::var("OCTOPUS_WINDOWS_AUTHORITY_OWNER_SID").is_ok_and(|owner| owner == candidate)
             || PEER_CHECK
                 .get()
-                .is_some_and(|check| check(&candidate, file)),
+                .is_some_and(|check| check(&candidate, file, false)),
     )
 }
 
-fn verify_private(file: &File, directory: bool, coordinator: bool) -> io::Result<()> {
+#[derive(Clone, Copy)]
+enum Scope<'a> {
+    Private,
+    Coordinator,
+    Host,
+    Running(&'a File, RunningCheck),
+}
+
+fn verify_private(file: &File, directory: bool, scope: Scope<'_>) -> io::Result<()> {
     super::validate(file.try_clone()?, Some(directory))?;
     if !directory && super::links(file)? != 1 {
         return Err(super::invalid("private file must have one link"));
@@ -317,11 +375,25 @@ fn verify_private(file: &File, directory: bool, coordinator: bool) -> io::Result
         let sid = unsafe { addr_of_mut!((*ace.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast() };
         if unsafe { EqualSid(sid, user.sid()) } != 0 {
             owner_access = true;
-        } else if coordinator
-            && read_only_package(sid, unsafe { (*ace.cast::<ACCESS_ALLOWED_ACE>()).Mask })
-        {
-            continue;
-        } else if !coordinator && authorized_package(&user, sid, file)? {
+        } else if match scope {
+            Scope::Private => authorized_package(&user, sid, file)?,
+            Scope::Running(root, registered) => {
+                let mask = unsafe { (*ace.cast::<ACCESS_ALLOWED_ACE>()).Mask };
+                let inherited = u32::from(header.AceFlags) & INHERITED_ACE != 0;
+                inherited != directory && user.package().is_none() && package_sid(sid)
+                    && registered(&User::text(sid)?, root, mask, directory)?
+            }
+            Scope::Coordinator => {
+                read_only_package(sid, unsafe { (*ace.cast::<ACCESS_ALLOWED_ACE>()).Mask }, false)
+            }
+            Scope::Host => {
+                let mask = unsafe { (*ace.cast::<ACCESS_ALLOWED_ACE>()).Mask };
+                read_only_package(sid, mask, directory)
+                    && PEER_CHECK.get().is_some_and(|check| {
+                        User::text(sid).is_ok_and(|peer| check(&peer, file, true))
+                    })
+            }
+        } {
             continue;
         } else if unsafe {
             IsWellKnownSid(sid, WinLocalSystemSid) == 0

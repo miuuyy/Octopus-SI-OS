@@ -24,6 +24,9 @@ mod process_authority;
 
 #[cfg(windows)]
 mod windows;
+#[cfg(any(windows, test))]
+#[path = "windows/owner_decode.rs"]
+mod windows_owner_decode;
 #[cfg(windows)]
 pub use windows::verify_windows_delegate;
 #[cfg(windows)]
@@ -608,6 +611,8 @@ pub(crate) struct ToolProcessEnvelope {
     worker_environment: Option<WorkerEnvironmentFormation>,
     worker_environment_kind: Option<WorkerEnvKindSpec>,
     output_source: Option<ToolDoorOutputSource>,
+    #[cfg(windows)]
+    owner_target: Option<ToolResultTarget>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -703,6 +708,8 @@ impl ToolProcessEnvelope {
             worker_environment: None,
             worker_environment_kind: None,
             output_source: None,
+            #[cfg(windows)]
+            owner_target: None,
         })
     }
 
@@ -2584,7 +2591,7 @@ impl ToolProcessClient {
             )?;
         #[cfg(windows)]
         let (prepared, delegation) = windows::prepare_delegation(
-            prepared, source, process_key, arguments, durable_var.as_deref(),
+            ctx, prepared, source, process_key, &generation_dir, formation, arguments, durable_var.as_deref(),
             host_io_limits.max_payload_bytes,
         )?;
         let executable = prepared.executable.clone();
@@ -3384,6 +3391,8 @@ fn worker_environment_record_lock(
 
 pub(crate) struct ToolProcessBrokerHost {
     owner: ToolDoorOwner,
+    #[cfg(windows)]
+    decoder: Option<ToolDoorArtifactDecoder>,
     output_callback: Option<ToolDoorOutputCallback>,
     routing: tokio::sync::Mutex<ToolProcessBrokerState>,
     shards: tokio::sync::Mutex<ToolProcessBrokerShards>,
@@ -3495,6 +3504,8 @@ impl ToolProcessBrokerHost {
         owner.validate()?;
         Ok(Self {
             owner,
+            #[cfg(windows)]
+            decoder: None,
             output_callback: None,
             routing: tokio::sync::Mutex::new(ToolProcessBrokerState::default()),
             shards: tokio::sync::Mutex::new(ToolProcessBrokerShards::default()),
@@ -3694,6 +3705,8 @@ impl ToolProcessBrokerHost {
         let result = shard.lock().await.invoke(
             ctx, tool, arguments, envelope, process_key, terminalize_on_failure, interrupted_recovery,
             &self.owner, self.output_callback.as_ref(), &mut primary_input,
+            #[cfg(windows)]
+            self.decoder,
         ).await;
         match result {
             ToolProcessBrokerResult::Completed => {
@@ -3797,7 +3810,11 @@ impl ToolProcessBrokerHost {
                 &contract,
                 self.owner.private_read_max_bytes,
                 #[cfg(windows)]
-                source_movement_seq,
+                windows::Source::Release {
+                    movement_seq: source_movement_seq,
+                    opening_seq: record.opened_at_movement_seq,
+                    decoder: self.decoder,
+                },
             )?);
             WorkerEnvironmentReleaseMode::ColdRecovery
         } else {
@@ -4111,7 +4128,7 @@ fn spawn_worker_environment_release_process(
     ctx: &InterfaceLiftContext,
     contract: &WorkerEnvironmentReleaseContract,
     private_read_max_bytes_ceiling: u64,
-    #[cfg(windows)] source_movement_seq: u64,
+    #[cfg(windows)] source: windows::Source<'_>,
 ) -> Result<ToolProcessClient, String> {
     let (release_ctx, key) = worker_environment_release_key(ctx, contract, private_read_max_bytes_ceiling)?;
     ToolProcessClient::spawn(
@@ -4127,7 +4144,7 @@ fn spawn_worker_environment_release_process(
         &key.invocation_authority_hash,
         &key.execution_inputs_hash,
         #[cfg(windows)]
-        windows::Source::Release(source_movement_seq),
+        source,
     )
     .map_err(tool_process_error_message)
 }
@@ -4269,6 +4286,7 @@ impl ToolProcessBrokerState {
         owner: &ToolDoorOwner,
         output_callback: Option<&ToolDoorOutputCallback>,
         primary_input: &mut Option<ToolProcessPrimaryInput>,
+        #[cfg(windows)] decoder: Option<ToolDoorArtifactDecoder>,
     ) -> ToolProcessBrokerResult {
         let source_movement_seq = envelope.source_movement_seq;
         if let Err(error) = require_tool_in_invocation_grant(&envelope, &tool) {
@@ -4474,7 +4492,12 @@ impl ToolProcessBrokerState {
                 &process_key.invocation_authority_hash,
                 &process_key.execution_inputs_hash,
                 #[cfg(windows)]
-                windows::Source::Invoke(&descriptor, &envelope),
+                windows::Source::Invoke {
+                    descriptor: &descriptor,
+                    envelope: &envelope,
+                    arguments: &arguments,
+                    decoder,
+                },
             ) {
                 Ok(process) => process,
                 Err(ToolProcessInvokeError::Capability(error)) => {
@@ -7488,7 +7511,7 @@ pub(crate) enum ToolProcessInvokeError {
     Capability(String),
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct ToolResultTarget {
     tool: String,
     correlation_id: Option<String>,
@@ -8163,6 +8186,10 @@ async fn tool_door_life(
     ctx.installation_root()?;
     let mut host = ToolProcessBrokerHost::new(owner.clone())?;
     host.output_callback = output_callback;
+    #[cfg(windows)]
+    {
+        host.decoder = Some(decoder);
+    }
     let host = Arc::new(host);
     let result = tool_door_loop(&ctx, &owner, Arc::clone(&host), decoder, idle_before_sleep).await;
     let detached = host.detach(&ctx).await;
@@ -8591,6 +8618,10 @@ async fn execute_tool_invocation(
     primary_input: &mut Option<ToolProcessPrimaryInput>,
 ) -> Result<ToolDoorJournalState, String> {
     let target = ToolResultTarget::from(&call);
+    #[cfg(windows)]
+    {
+        captured.owner_target = Some(target.clone());
+    }
     let failure_output = match host.output_callback.as_ref() {
         Some(callback) => Some((callback, ToolDoorOutputSource {
             movement: ctx.source_movement(&envelope)?.clone(),
@@ -9464,6 +9495,8 @@ fn validate_private_read_handle(handle: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tool_process_private_boundary_tests {
+    include!("../tests/support/windows_delegation.rs");
+
     mod contract_update_tests {
         include!("../tests/support/contract_update.rs");
     }
@@ -10220,6 +10253,8 @@ mod tool_process_private_boundary_tests {
             worker_environment: Some(formation.clone()),
             worker_environment_kind: Some(test_worker_environment_kind()),
             output_source: None,
+            #[cfg(windows)]
+            owner_target: None,
         }
     }
 
@@ -10652,6 +10687,7 @@ mod tool_process_private_boundary_tests {
         let declared = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secrets/room.auth".to_string(),
             optional: false,
+            connect: None,
         }]);
         let process = process_declaration(declared.clone());
         let expected_hash = private_read_snapshot_hash(source.path(), &declared, 64).unwrap();
@@ -10718,6 +10754,7 @@ mod tool_process_private_boundary_tests {
         let linked = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secrets/linked.auth".to_string(),
             optional: false,
+            connect: None,
         }]);
         assert!(private_read_snapshot_hash(source.path(), &linked, 64).is_err());
 
@@ -10742,6 +10779,7 @@ mod tool_process_private_boundary_tests {
         let declared = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "oversized".to_string(),
             optional: false,
+            connect: None,
         }]);
         let error = private_read_snapshot_hash(source.path(), &declared, 6).unwrap_err();
         assert!(error.contains("exceeds owning life-process ceiling of 6 bytes"));
@@ -10757,12 +10795,14 @@ mod tool_process_private_boundary_tests {
         let required = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secrets/room.auth".to_string(),
             optional: false,
+            connect: None,
         }]);
         assert!(private_read_snapshot_hash(source.path(), &required, 64).is_err());
 
         let optional = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secrets/room.auth".to_string(),
             optional: true,
+            connect: None,
         }]);
         let absent_hash = private_read_snapshot_hash(source.path(), &optional, 64).unwrap();
         let process = process_declaration(optional.clone());
@@ -10840,6 +10880,7 @@ mod tool_process_private_boundary_tests {
         let declared = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secret".to_string(),
             optional: false,
+            connect: None,
         }]);
         let process = process_declaration(declared.clone());
         let expected = private_read_snapshot_hash(source.path(), &declared, 64).unwrap();
@@ -11122,6 +11163,7 @@ mod tool_process_private_boundary_tests {
         let declared = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secret".to_string(),
             optional: false,
+            connect: None,
         }]);
         let process = process_declaration(declared.clone());
         let hash = private_read_snapshot_hash(source.path(), &declared, 64).unwrap();
@@ -11541,6 +11583,8 @@ mod tool_process_carrier_tests {
             worker_environment: None,
             worker_environment_kind: None,
             output_source: None,
+            #[cfg(windows)]
+            owner_target: None,
         };
         let wire = envelope
             .clone()
@@ -11785,6 +11829,8 @@ mod tool_argument_gate_tests {
             worker_environment: None,
             worker_environment_kind: None,
             output_source: None,
+            #[cfg(windows)]
+            owner_target: None,
         };
         assert!(require_tool_in_invocation_grant(&envelope, "test.allowed").is_ok());
         assert!(require_tool_in_invocation_grant(&envelope, "test.blocked").is_err());

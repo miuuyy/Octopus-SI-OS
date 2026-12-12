@@ -25,7 +25,7 @@ type DelegationReply = Result<delegation::Attached, String>;
 enum Request {
     Open { path: PathBuf, mode: LocalPipeMode },
     Delegate(delegation::Attach),
-    Peer { sid: String, file: usize },
+    Peer { sid: String, file: usize, reader: bool },
 }
 
 struct Channel {
@@ -95,13 +95,17 @@ impl Endpoint {
             .filter(|_| policy.publications.is_empty())
             .map(|p| normalize(p))
             .collect::<io::Result<Vec<_>>>()?;
+        if !policy.connect.is_empty() && (!policy.local_ipc || policy.owner_sid.is_none()) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "unverified local connection"));
+        }
+        let connect = policy.connect.clone();
         let mut channel = self.parent;
         std::thread::Builder::new()
             .name("octopus-local-pipes".into())
             .spawn(move || {
                 while let Ok(request) = channel.receive::<Request>() {
                     let answer = match request {
-                        Request::Open { path, mode } => serve(path, mode, &roots, &exact, &target),
+                        Request::Open { path, mode } => serve(path, mode, &roots, &exact, &connect, &target),
                         Request::Delegate(attach) => {
                             let reply: DelegationReply = match &delegation {
                                 Some(host) => {
@@ -114,9 +118,9 @@ impl Endpoint {
                             }
                             continue;
                         }
-                        Request::Peer { sid, file } => match &owner {
+                        Request::Peer { sid, file, reader } => match &owner {
                             Some(owner) => {
-                                super::peers::allowed(owner, &sid, &target, file).map(usize::from)
+                                super::peers::allowed(owner, &sid, &target, file, reader).map(usize::from)
                             }
                             None => Ok(0),
                         },
@@ -141,10 +145,12 @@ fn serve(
     mode: LocalPipeMode,
     roots: &[PathBuf],
     exact: &[PathBuf],
+    connect: &std::collections::BTreeSet<PathBuf>,
     target: &OwnedHandle,
 ) -> io::Result<usize> {
     let path = normalize(&path)?;
-    if !roots.iter().any(|root| path.starts_with(root)) && !exact.contains(&path) {
+    let declared = mode == LocalPipeMode::Connect && connect.contains(&path);
+    if !declared && !roots.iter().any(|root| path.starts_with(root)) && !exact.contains(&path) {
         return Err(io::Error::from(io::ErrorKind::PermissionDenied));
     }
     let handle = pipe::open(&path, mode)?;
@@ -275,11 +281,12 @@ pub(super) fn attach(request: delegation::Attach) -> io::Result<delegation::Atta
         .map_err(io::Error::other)
 }
 
-pub(super) fn check_peer(sid: &str, file: &File) -> bool {
+pub(super) fn check_peer(sid: &str, file: &File, reader: bool) -> bool {
     matches!(
         submit(Request::Peer {
             sid: sid.to_owned(),
-            file: file.as_raw_handle() as usize
+            file: file.as_raw_handle() as usize,
+            reader,
         }),
         Ok(Some(1))
     )

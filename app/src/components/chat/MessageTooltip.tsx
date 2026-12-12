@@ -4,7 +4,7 @@ import "./messageTooltip.css";
 
 const TooltipTriggerContext = createContext(false);
 const TOOLTIP_WARMUP_MS = 300;
-const TOOLTIP_ANCHOR_GAP_PX = 4;
+const TOOLTIP_ANCHOR_GAP_PX = 2;
 let currentTooltip: { id: string; open: boolean; close: () => void } | null = null;
 let lastClosedTooltipId: string | null = null;
 let warmupUntilMs = 0;
@@ -169,8 +169,8 @@ export function MessageTooltip({ children, asChild = false, className, delayMs, 
     const bottomSpace = anchor.viewportHeight - anchor.triggerBottom - viewportPadding - TOOLTIP_ANCHOR_GAP_PX;
     const naturalHeight = tooltip.scrollHeight;
     if (anchor.side === "right" || anchor.side === "left") {
-      const rightSpace = anchor.viewportWidth - anchor.triggerRight - 16;
-      const leftSpace = anchor.triggerLeft - 16;
+      const rightSpace = anchor.viewportWidth - anchor.triggerRight - viewportPadding - TOOLTIP_ANCHOR_GAP_PX;
+      const leftSpace = anchor.triggerLeft - viewportPadding - TOOLTIP_ANCHOR_GAP_PX;
       const nextSide = tooltip.scrollWidth > rightSpace && leftSpace > rightSpace ? "left" : "right";
       const nextY = Math.max(viewportPadding + rect.height / 2, Math.min(anchor.triggerY, anchor.viewportHeight - viewportPadding - rect.height / 2));
       if (anchor.side !== nextSide || Math.abs(anchor.y - nextY) >= .5) setAnchor((current) => current ? { ...current, side: nextSide, y: nextY } : current);
@@ -324,9 +324,11 @@ export function MessageTooltip({ children, asChild = false, className, delayMs, 
               ref={tooltipRef}
               role="tooltip"
               style={{
-                left: anchor.side === "right" ? anchor.triggerRight : anchor.side === "left" ? anchor.triggerLeft : anchor.x,
+                left: anchor.side === "right" ? anchor.triggerRight + TOOLTIP_ANCHOR_GAP_PX
+                  : anchor.side === "left" ? anchor.triggerLeft - TOOLTIP_ANCHOR_GAP_PX : anchor.x,
                 maxHeight: availableHeight,
-                top: anchor.side === "right" || anchor.side === "left" ? anchor.y : anchor.side === "top" ? anchor.triggerTop : anchor.triggerBottom,
+                top: anchor.side === "top" ? anchor.triggerTop - TOOLTIP_ANCHOR_GAP_PX
+                  : anchor.side === "bottom" ? anchor.triggerBottom + TOOLTIP_ANCHOR_GAP_PX : anchor.y,
                 zIndex: triggerRef.current?.closest('[data-oc-dialog]') ? 1200 : 300,
               }}
             >

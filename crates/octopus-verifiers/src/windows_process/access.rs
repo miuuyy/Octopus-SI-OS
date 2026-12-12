@@ -104,10 +104,39 @@ fn change(
         )
     })?;
     let _descriptor = Allocation(descriptor);
-    if dacl.is_null() {
+    if dacl.is_null() || unsafe { IsValidAcl(dacl) } == 0 {
         return Err(io::Error::other(
-            "cannot confine a process to a resource with a null DACL",
+            "cannot confine a process to a resource without a valid DACL",
         ));
+    }
+    if mode == REVOKE_ACCESS {
+        use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
+        let mut changed = false;
+        for index in (0..u32::from(unsafe { (*dacl).AceCount })).rev() {
+            let mut raw = null_mut();
+            checked(unsafe { GetAce(dacl, index, &mut raw) })?;
+            let header = unsafe { &*raw.cast::<ACE_HEADER>() };
+            if !matches!(u32::from(header.AceType), ACCESS_ALLOWED_ACE_TYPE | ACCESS_DENIED_ACE_TYPE)
+                || u32::from(header.AceFlags) & INHERITED_ACE != 0
+                || usize::from(header.AceSize) < std::mem::size_of::<ACCESS_ALLOWED_ACE>()
+            {
+                continue;
+            }
+            let trustee = unsafe { std::ptr::addr_of_mut!((*raw.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast() };
+            if unsafe { EqualSid(trustee, sid) } != 0 {
+                checked(unsafe { DeleteAce(dacl, index) })?;
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        return status(unsafe {
+            SetSecurityInfo(
+                file.as_raw_handle(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                null_mut(), null_mut(), dacl, null(),
+            )
+        });
     }
     let entry = EXPLICIT_ACCESS_W {
         grfAccessPermissions: mask,
@@ -140,6 +169,7 @@ pub struct Access {
     sid: PSID,
     applied: Vec<(PathBuf, File, u32)>,
     external: Vec<(PathBuf, File, u32)>,
+    registrations: Vec<OwnedHandle>,
 }
 
 impl Access {
@@ -342,6 +372,7 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
         sid,
         applied: vec![],
         external: vec![],
+        registrations: vec![],
     };
     let security = storage::PrivateSecurity::new().map_err(|e| e.to_string())?;
     for (path, rule) in rules {
@@ -396,6 +427,28 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
                 path.display()
             )
         };
+        if directory && policy.delegate && policy.owner_sid.is_none()
+            && rule.tree == FILE_GENERIC_READ && rule.object & !FILE_GENERIC_READ == 0
+            && policy.delegated_read_slots.values().any(|root| *root == path)
+        {
+            granted.registrations.push(super::peers::register_reader(sid, &file).map_err(error)?);
+        }
+        if policy.private_environment_roots.contains(&path) {
+            let writable = policy.write.contains(&path);
+            let mask = if writable {
+                FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE
+            } else {
+                FILE_GENERIC_READ
+            };
+            if !directory || policy.owner_sid.is_some() || rule.protected
+                || rule.tree != mask || rule.object & !mask != 0
+            {
+                return Err(format!("invalid private environment authority on '{}'", path.display()));
+            }
+            granted.registrations.push(
+                super::peers::register_environment(sid, &file, writable).map_err(error)?
+            );
+        }
         granted
             .applied
             .push((path.clone(), file, rule.tree | rule.object));

@@ -1,3 +1,10 @@
+#[cfg(windows)]
+fn main() {
+    eprintln!("octopus-desktop-host is the macOS host. Windows Computer Use runs in the Octopus client.");
+    std::process::exit(1);
+}
+
+#[cfg(unix)]
 #[tokio::main]
 async fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
@@ -12,6 +19,7 @@ async fn main() {
     }
 }
 
+#[cfg(unix)]
 fn application_settings(root: &std::path::Path) -> Result<(), String> {
     use std::io::{Read, Write};
     let mut bytes = Vec::new();

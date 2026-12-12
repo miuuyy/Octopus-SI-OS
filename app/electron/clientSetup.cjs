@@ -1,4 +1,5 @@
 const { absoluteHostPath, createPrivateDirectory, moveFile, openPlainFile, syncDirectory } = require("./windowsStorage.cjs");
+const { withClientFileLock } = require("./clientFileLock.cjs");
 const crypto = require("node:crypto");
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
@@ -18,8 +19,6 @@ const PROOF_KIND = {
   provider: "provider_observation",
   workspace: "workspace_receipt",
 };
-const transactionTails = new Map();
-const executionTails = new Map();
 const activeResumes = new Map();
 
 const validators = new Ajv2020({ allErrors: true, strict: true });
@@ -48,7 +47,7 @@ function createClientSetupStore(options) {
   }
 
   async function begin(request) {
-    return withClientSetupLock(root, () => withClientSetupLock(root, async () => {
+    return withSetupExecution(root, () => withClientSetupLock(root, async () => {
       await ensureRoot();
       const operationId = requiredOperationId(request?.operationId);
       const plan = normalizePlan(request?.plan, operationId);
@@ -56,6 +55,9 @@ function createClientSetupStore(options) {
       const current = await readCurrentUnlocked();
       if (current?.status === "in_progress" && current.operationId !== operationId) {
         throw new Error(`Client setup operation '${current.operationId}' is still in progress; resume it before beginning another plan.`);
+      }
+      if (current?.status === "complete" && current.operationId !== operationId) {
+        throw new Error("This Home already has a completed setup. Its choices cannot be replaced.");
       }
       const receipt = await readReceipt(operationId);
       if (receipt) {
@@ -82,7 +84,7 @@ function createClientSetupStore(options) {
       await writeJsonAtomic(operationPath(operationId), operation);
       await selectCurrent(operation);
       return projectOperation(operation);
-    }), executionTails);
+    }));
   }
 
   async function read(operationIdValue) {
@@ -105,30 +107,31 @@ function createClientSetupStore(options) {
 
   async function cancel(operationIdValue) {
     const operationId = requiredOperationId(operationIdValue?.operationId ?? operationIdValue);
-    return withClientSetupLock(root, () => withClientSetupLock(root, async () => {
+    return withSetupExecution(root, () => withClientSetupLock(root, async () => {
       await ensureRoot();
       const receipt = await readReceipt(operationId);
       if (receipt) {
         throw new Error(`Client setup operation '${operationId}' is already complete and cannot be cancelled.`);
       }
       const operation = await readOperation(operationId);
-      if (!operation) {
-        const selected = await readCurrentSelection();
-        if (selected?.operation_id === operationId) {
-          await fsPromises.rm(currentPath, { force: true });
-        }
-        return { cancelled: false, operationId };
-      }
+      if (!operation) return { cancelled: false, operationId };
       if (operation.steps.some((entry) => entry.step === "workspace" && entry.state === "complete")) {
         throw new Error(`Client setup operation '${operationId}' already created Home and projects and cannot be cancelled.`);
       }
-      await fsPromises.rm(operationPath(operationId), { force: true });
-      const selected = await readCurrentSelection();
-      if (selected?.operation_id === operationId) {
-        await fsPromises.rm(currentPath, { force: true });
+      if (typeof owners.workspace.withUnpublished !== "function") {
+        throw new Error("Cannot cancel setup without the workspace owner.");
       }
-      return { cancelled: true, operationId };
-    }), executionTails);
+      return owners.workspace.withUnpublished(async () => {
+        const selected = await readCurrentSelection();
+        if (selected?.operation_id === operationId) {
+          await fsPromises.unlink(currentPath);
+          await syncDirectory(root);
+        }
+        await fsPromises.unlink(operationPath(operationId));
+        await syncDirectory(operationsRoot);
+        return { cancelled: true, operationId };
+      });
+    }));
   }
 
   async function resume(operationIdValue, resumeOptions = {}) {
@@ -136,7 +139,7 @@ function createClientSetupStore(options) {
     if (stopBefore !== undefined && stopBefore !== "provider") throw new Error("Unsupported client setup stop point.");
     const operationId = requiredOperationId(operationIdValue?.operationId ?? operationIdValue);
     return joinClientSetupResume(root, operationId, stopBefore, resumeOptions.onProgress, (onProgress) =>
-      withClientSetupLock(root, () => resumeOperation(operationId, stopBefore, onProgress), executionTails));
+      withSetupExecution(root, () => resumeOperation(operationId, stopBefore, onProgress)));
   }
 
   async function resumeOperation(operationId, stopBefore, onProgress) {
@@ -690,17 +693,20 @@ function temporaryPath(file) {
   return path.join(path.dirname(file), `.${path.basename(file)}-${process.pid}-${crypto.randomUUID()}.tmp`);
 }
 
-function withClientSetupLock(root, operation, tails = transactionTails) {
-  const key = path.resolve(root);
-  const previous = tails.get(key) ?? Promise.resolve();
-  let release;
-  const current = new Promise((resolve) => { release = resolve; });
-  const tail = previous.then(() => current);
-  tails.set(key, tail);
-  return previous.then(operation).finally(() => {
-    release();
-    if (tails.get(key) === tail) tails.delete(key);
-  });
+function withSetupExecution(root, operation) {
+  return withClientFileLock({
+    directory: root, filename: "execution-lock.sqlite",
+    busyCode: "client_setup_busy",
+    busyMessage: "Another Octopus client is already running setup for this Home.",
+  }, operation);
+}
+
+function withClientSetupLock(root, operation) {
+  return withClientFileLock({
+    directory: root, filename: "state-lock.sqlite", waitMs: 5000,
+    busyCode: "client_setup_state_busy",
+    busyMessage: "Another Octopus client is saving setup progress for this Home.",
+  }, operation);
 }
 
 function joinClientSetupResume(root, operationId, stopBefore, listener, execute) {

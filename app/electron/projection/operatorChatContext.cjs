@@ -63,6 +63,20 @@ function operatorChatContextProjection(store) {
       row,
     ]).filter(([eeId]) => eeId));
     const privateInterfaceIds = new Set(octopusOsInterfaceSidecars(projection).keys());
+    const preludeOwners = new Map();
+    for (const row of descriptorRows(projection, "interface")) {
+      if (privateInterfaceIds.has(row.id)) continue;
+      const recipe = row.interface_driver_config?.private_config?.operator_chat_persistent;
+      for (const id of arrayValue(recipe?.prelude_artifacts)) {
+        if (!preludeOwners.has(id)) preludeOwners.set(id, []);
+        preludeOwners.get(id).push(row.id);
+      }
+    }
+    const preludeTools = new Map(descriptorRows(projection, "artifact")
+      .filter(row => preludeOwners.has(row.id))
+      .map(row => [row.id, Object.values(objectOrEmpty(row.tool_roles)).map(role => ({
+        tool: stringValue(role?.tool), interface: stringValue(role?.interface),
+      }))]));
     const providerIds = descriptorRows(projection, "interface")
       .filter((row) => (
         !privateInterfaceIds.has(stringValue(row.id ?? row.rule_id))
@@ -248,7 +262,11 @@ function operatorChatContextProjection(store) {
             external_inputs: arrayValue(authoringProfile?.external_inputs),
             external_relays: arrayValue(authoringProfile?.external_relays),
             model_outputs: arrayValue(authoringProfile?.model_outputs),
-            context_artifact_bindings: arrayValue(authoringProfile?.context_artifact_bindings),
+            context_artifact_bindings: arrayValue(authoringProfile?.context_artifact_bindings).map(binding => {
+              const owners = preludeOwners.get(binding.id);
+              if (!owners) return binding;
+              return { id: binding.id, prelude: { owners, tools: preludeTools.get(binding.id) ?? [] } };
+            }),
             payload_artifact_bindings: payloadArtifactBindings(authoringProfile?.payload_artifact_bindings),
             selected_worker_environment_kinds: arrayValue(authoringProfile?.selected_worker_environment_kinds),
             selected_tools: arrayValue(authoringProfile?.selected_tools),

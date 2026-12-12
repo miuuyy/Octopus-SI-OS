@@ -121,18 +121,28 @@ contextBridge.exposeInMainWorld("octopusTransport", {
   platform: process.platform,
   windowsTitlebarOverlay: process.platform === "win32" && process.argv.includes("--octopus-windows-overlay"),
   ...(process.platform === "win32" ? {
+    windowsComputerUse(request) {
+      return invokeAccess("octopus:windows-computer-use", request);
+    },
+    onWindowsComputerUseChanged(listener) {
+      const wrapped = (_event, state) => listener(state);
+      ipcRenderer.on("octopus:windows-computer-use-changed", wrapped);
+      return () => ipcRenderer.removeListener("octopus:windows-computer-use-changed", wrapped);
+    },
     canShowWindowsNotifications: process.argv.includes("--octopus-windows-notifications"),
     showWindowsNotification(request) {
       return invokeAccess("octopus:windows-notification", request);
     },
-    openWindowsPrivacySettings(device) {
-      return invokeAccess("octopus:windows-privacy-settings", device);
+    windowsMenuSnapshot() {
+      return ipcRenderer.invoke("octopus:windows-menu-snapshot");
     },
-    microphoneAccessStatus() {
-      return invokeAccess("octopus:microphone-access-status");
+    finishWindowsMenu(id, command) {
+      return ipcRenderer.invoke("octopus:windows-menu-finish", id, command);
     },
-    showWindowsMenu(point) {
-      return ipcRenderer.invoke("octopus:windows-menu", point);
+    onWindowsMenuActivate(listener) {
+      const wrapped = (_event, group) => listener(group);
+      ipcRenderer.on("octopus:windows-menu-activate", wrapped);
+      return () => ipcRenderer.removeListener("octopus:windows-menu-activate", wrapped);
     },
     setWindowsUnreadCount(count) {
       return invokeAccess("octopus:windows-unread-count", count);
@@ -330,6 +340,14 @@ contextBridge.exposeInMainWorld("octopusTransport", {
   requestMicrophoneAccess() {
     return invokeAccess("octopus:request-microphone-access");
   },
+  microphoneAccessStatus() {
+    return invokeAccess("octopus:microphone-access-status");
+  },
+  ...(process.platform === "win32" || process.platform === "darwin" ? {
+    openSystemSettings(page) {
+      return invokeAccess("octopus:system-settings", page);
+    },
+  } : {}),
   requestCameraAccess() {
     return invokeAccess("octopus:request-camera-access");
   },

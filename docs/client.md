@@ -55,17 +55,37 @@ Each conversation retains its right-pane tabs, selected tab, open state and
 pane layout when you leave it and return. This presentation state is local to
 the selected Home, access profile and client window.
 
-On Windows, press **Alt** or **F10** to open the application menu. Use
-**Ctrl+Shift+N** to open another window and **F11** to enter or leave full
-screen. The tray menu can bring Octopus to the front or start a task in the
-unlocked window. If you close the main window and leave another open, click
-the tray icon to reopen the main window and resume Inbox notifications.
+On Windows, **Alt** or **F10** focuses the menu bar. Press **Alt+F** for
+File, **Alt+E** for Edit, **Alt+V** for View or **Alt+H** for Help.
+Use the arrow keys to move between commands and **Esc** to return to your work.
+Use **View** to switch windows, **Ctrl+Shift+N** to open another window
+and **F11** to enter or leave full screen. The tray menu can bring Octopus
+to the front or start a task in the unlocked window. If you close the main
+window and leave another open, click the tray icon to reopen the main
+window and resume Inbox notifications.
 **Help → Check for Updates** checks for a new installer.
 
 **Settings → Access & Privacy** shows the camera and microphone permissions
 reported by Windows. If access is off, use the button beside the device to
 open its Windows settings. Return to Octopus to refresh the status. The same
 section links to notification settings.
+
+On macOS, open **Settings → Computer use** to enable app control. Allow
+Screen Recording and Accessibility for the helper shown in the permissions
+window. A task can ask for Automation separately to display an app preview.
+Open the permissions from that task's desktop pane and review the request
+there. Each application still needs your approval.
+
+On Windows, turn on **Settings → Computer use → Any App** in the Live window.
+Home or a task with Desktop Session can then ask to open an app or use its
+windows. Review each request in the task. Windows input happens in the
+foreground. Press **Esc** or choose **Stop** to take back control. The switch
+stays off until you turn it on again. Review saved app permissions under
+**Always-allowed apps**. [Windows desktop access](windows.md#computer-use)
+requires an unlocked session running at normal user privileges.
+
+The task browser has its own permissions. Review saved decisions about uploads
+and browsing history in **Settings → Access & Privacy**.
 
 ### Home: conversation, Activity, and voice
 
@@ -103,6 +123,11 @@ see, you can sign in or take over in the same page, and Home can close the pane.
 Home knows whether the right pane is open, what kind of content its tabs hold and
 the addresses of pages you opened there yourself. It does not read or control
 those pages; it can open the same address in its own browser.
+
+Choose **+ → Open browser** on Home or press **Ctrl+L** on Windows or **⌘L** on
+macOS to open your own browser or select its address. Use **New Tab → Browser**
+to keep another page open. In task chat, `/browser` opens your browser and
+`/task-browser` shows the page the task is using, if it has one.
 
 ![Home conversation beside a Files pane showing a local client configuration](images/client/home-files.png)
 

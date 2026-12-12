@@ -28,8 +28,10 @@ mod security;
 pub(crate) use security::install_publication_access;
 pub(crate) use security::restricted;
 pub use security::{
-    PrivateSecurity, lock_acl_changes, register_private_acl_peer_check, verify_private_directory,
-    verify_private_directory_handle, verify_private_file,
+    PrivateSecurity, lock_acl_changes, private_directory_blocks_inheritance,
+    register_private_acl_peer_check, verify_private_directory,
+    verify_private_directory_handle, verify_private_file, verify_running_directory, with_running_file,
+    verify_private_host_directory, verify_private_host_file,
 };
 mod lock;
 pub(crate) use lock::ObjectLock;
@@ -267,6 +269,7 @@ fn raw_child(
         Some(parent),
         &mut valid_name(name)?,
         access,
+        SHARING,
         disposition,
         options,
         security,
@@ -277,6 +280,7 @@ fn open_native(
     parent: Option<&File>,
     wide: &mut [u16],
     access: u32,
+    sharing: u32,
     disposition: u32,
     options: u32,
     security: Option<&PrivateSecurity>,
@@ -311,7 +315,7 @@ fn open_native(
             &mut status,
             null(),
             FILE_ATTRIBUTE_NORMAL,
-            SHARING,
+            sharing,
             disposition,
             options
                 | nt::FILE_SYNCHRONOUS_IO_NONALERT
@@ -496,7 +500,7 @@ fn open_path(path: &Path, access: u32, directory: Option<bool>) -> io::Result<Fi
         options
     };
     validate(
-        open_native(None, &mut native, access, nt::FILE_OPEN, options, None)?,
+        open_native(None, &mut native, access, SHARING, nt::FILE_OPEN, options, None)?,
         directory,
     )
     .map_err(|e| operation(path, "validate opened storage", e))
@@ -531,6 +535,11 @@ pub(crate) fn inspect(path: &Path) -> io::Result<File> {
 
 pub fn open_regular(path: &Path) -> io::Result<File> {
     open_path(path, FILE_GENERIC_READ, Some(false))
+}
+
+pub fn open_stable_reader(path: &Path) -> io::Result<File> {
+    let pinned = open_regular(path)?;
+    checked_access(path, &pinned, FILE_GENERIC_READ, FILE_SHARE_READ)
 }
 
 fn create(
@@ -594,6 +603,24 @@ pub fn create_private_directory(path: &Path) -> io::Result<()> {
         .ok_or_else(|| invalid("private storage needs a child path"))?;
     let dir = walk(path.parent().unwrap(), FILE_TRAVERSE | READ_CONTROL)?;
     create_private_child(&dir, name, true).map(drop)
+}
+
+pub fn create_private_temporary_child(parent: &File, name: &OsStr) -> io::Result<File> {
+    let security = PrivateSecurity::for_child(parent)?;
+    let file = validate(
+        open_native(
+            Some(parent),
+            &mut valid_name(name)?,
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE,
+            FILE_SHARE_READ,
+            nt::FILE_CREATE,
+            nt::FILE_NON_DIRECTORY_FILE | nt::FILE_DELETE_ON_CLOSE,
+            Some(&security),
+        )?,
+        Some(false),
+    )?;
+    verify_private_file(&file)?;
+    Ok(file)
 }
 
 pub fn create_private_file(path: &Path) -> io::Result<File> {

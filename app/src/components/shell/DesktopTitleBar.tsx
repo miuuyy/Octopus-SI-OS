@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type Ref } from "react";
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type Ref } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useShouldReduceMotion } from "../../appearance";
 import { Glyph, type GlyphName } from "../IconGlyphs";
@@ -13,6 +13,8 @@ import {
   windowsTitlebarLayout,
 } from "../../shell/shellMetrics";
 import { ShellTooltip } from "./ShellTooltip";
+
+export const WindowsMenuHost = createContext<((host: HTMLDivElement | null) => void) | null>(null);
 
 type Props = {
   accessProfile: OctopusClientAccessProfile;
@@ -101,8 +103,7 @@ export function DesktopTitleBar({
   const isElectron = Boolean(window.octopusTransport);
   const windows = window.octopusTransport?.platform === "win32";
   const Tools = windows ? WindowsTitlebarTools : Fragment;
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [menuError, setMenuError] = useState("");
+  const menuHost = useContext(WindowsMenuHost);
   const [uncontrolledFullScreen, setUncontrolledFullScreen] = useState(false);
   const [uncontrolledNativeInset, setUncontrolledNativeInset] = useState(isElectron && !windows ? NATIVE_CONTROL_INSET_DEFAULT_PX : 0);
   const fullScreen = controlledFullScreen ?? uncontrolledFullScreen;
@@ -173,7 +174,7 @@ export function DesktopTitleBar({
       if (windows) {
         const dockWidth = header.querySelector<HTMLElement>("[data-app-navigation-rail]")?.scrollWidth ?? 0;
         const layout = windowsTitlebarLayout({
-          captionWidth: headerRect.width,
+          captionWidth: header.querySelector<HTMLElement>(".app-titlebar-drag-region")?.clientWidth ?? headerRect.width,
           viewportWidth: document.documentElement.clientWidth,
           controls: left,
           tray: nextTrayWidth,
@@ -181,7 +182,6 @@ export function DesktopTitleBar({
           actions: Math.ceil(paneActionsRect.width),
           fullScreen,
         });
-        header.toggleAttribute("data-stacked-tools", layout.stacked);
         header.toggleAttribute("data-tool-strip", layout.strip);
         header.toggleAttribute("data-lower-controls", layout.lowerControls);
         header.style.setProperty("--windows-strip-left", layout.stripLeft + "px");
@@ -195,6 +195,8 @@ export function DesktopTitleBar({
       observer.observe(headerRef.current);
       const navigation = headerRef.current.querySelector<HTMLElement>("[data-app-navigation-rail]");
       if (navigation) observer.observe(navigation);
+      const caption = headerRef.current.querySelector<HTMLElement>(".app-titlebar-drag-region");
+      if (windows && caption) observer.observe(caption);
     }
     observer.observe(controls);
     observer.observe(paneActions);
@@ -217,6 +219,14 @@ export function DesktopTitleBar({
     windows,
   ]);
 
+  const sidebarButton = !systemOverlayOpen && sidebarAvailable ? <TitlebarButton
+    buttonRef={sidebarToggleRef}
+    glyph={sidebarOpen ? "sidebarOpen" : "sidebarClosed"}
+    label={`${sidebarOpen ? "Hide" : "Show"} sidebar`}
+    onClick={onToggleSidebar}
+    shortcut={formatKeyboardShortcuts(shortcuts.toggle_sidebar ?? [])}
+  /> : null;
+
   return (
     <header
       aria-label="Window navigation"
@@ -229,36 +239,7 @@ export function DesktopTitleBar({
     >
       {!fullScreen ? <div aria-hidden="true" className="app-titlebar-drag-region" /> : null}
       <div className="app-titlebar-controls no-drag" ref={controlsRef}>
-        {windows ? (
-          <ShellTooltip asChild label="Octopus menu" shortcut="Alt">
-            <button
-              aria-label="Octopus menu"
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              className="app-titlebar-action windows-menu-button"
-              type="button"
-              onClick={(event) => {
-                const transport = window.octopusTransport;
-                if (menuOpen) return;
-                if (!transport?.showWindowsMenu) {
-                  setMenuError("The application menu is unavailable.");
-                  return;
-                }
-                const anchor = event.currentTarget.getBoundingClientRect();
-                setMenuOpen(true);
-                setMenuError("");
-                void transport.showWindowsMenu({ x: Math.round(anchor.left), y: Math.ceil(anchor.bottom) })
-                  .catch((error) => setMenuError(error instanceof Error ? error.message : String(error)))
-                  .finally(() => setMenuOpen(false));
-              }}
-            >
-              <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeLinecap="round">
-                <path d="M2 3.5h12M2 8h12M2 12.5h12" />
-              </svg>
-            </button>
-          </ShellTooltip>
-        ) : null}
-        {menuError ? <button type="button" aria-live="assertive" className="windows-menu-error" onClick={() => setMenuError("")}>{menuError}</button> : null}
+        {windows ? sidebarButton : null}
         {!systemOverlayOpen && !homeIsDesktop ? (
           <span className="app-titlebar-history">
             <TitlebarButton
@@ -278,13 +259,8 @@ export function DesktopTitleBar({
             />
           </span>
         ) : null}
-        {!systemOverlayOpen && sidebarAvailable ? <TitlebarButton
-          buttonRef={sidebarToggleRef}
-          glyph={sidebarOpen ? "sidebarOpen" : "sidebarClosed"}
-          label={`${sidebarOpen ? "Hide" : "Show"} sidebar`}
-          onClick={onToggleSidebar}
-          shortcut={formatKeyboardShortcuts(shortcuts.toggle_sidebar ?? [])}
-        /> : null}
+        {!windows ? sidebarButton : null}
+        {windows && !fullScreen ? <div className="windows-menu-host" ref={menuHost} /> : null}
       </div>
       <Tools>
         <AnimatePresence initial={false}>

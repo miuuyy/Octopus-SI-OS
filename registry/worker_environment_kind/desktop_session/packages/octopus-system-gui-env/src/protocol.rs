@@ -350,6 +350,24 @@ pub const MAX_NATIVE_TEXT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_NATIVE_RESULT_BYTES: usize =
     MAX_SOURCE_MEDIA_BYTES.div_ceil(3) * 4 + MAX_MEDIA_ITEMS * 256 + MAX_NATIVE_TEXT_BYTES;
 
+#[derive(Clone, Debug, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApplicationInstructionText {
+    pub content_sha256: String,
+    pub text: String,
+}
+
+impl ApplicationInstructionText {
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        use sha2::Digest;
+        if self.text.trim().is_empty() || self.text.len() > 32768 || self.text.contains('\0')
+            || hex::encode(sha2::Sha256::digest(self.text.as_bytes())) != self.content_sha256 {
+            return Err("native application instructions require bounded UTF-8 text and its exact content digest".into());
+        }
+        Ok(())
+    }
+}
+
 pub mod application {
     use std::collections::BTreeSet;
 
@@ -1411,7 +1429,7 @@ pub mod application {
                 if instructions.bundle_id != self.application.bundle_id || instructions.bundle_path != self.application.bundle_path {
                     return Err("application instructions identify a different approved target".into());
                 }
-                crate::config::ApplicationInstructionText { text:instructions.text.clone(), content_sha256:instructions.content_sha256.clone() }.validate()?;
+                super::ApplicationInstructionText { text:instructions.text.clone(), content_sha256:instructions.content_sha256.clone() }.validate()?;
             }
             if self.preparation_effects.len() > 4096 { return Err("native read preparation exceeded its evidence bound".into()); }
             for effect in &self.preparation_effects {

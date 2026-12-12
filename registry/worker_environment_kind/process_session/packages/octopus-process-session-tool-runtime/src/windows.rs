@@ -166,12 +166,28 @@ impl ToolJob {
     pub(super) fn spawn(
         &self,
         command: &mut tokio::process::Command,
-        delegation: Option<Delegation>,
+        delegation: Option<PreparedDelegation>,
     ) -> io::Result<ToolChild> {
         let Some(delegation) = delegation else {
             return command.spawn().map(ToolChild::direct);
         };
-        let child = delegation.spawn(&self.job).map_err(io::Error::other)?;
+        let carrier = delegation
+            .owner_decode
+            .map(|(directory, bytes)| {
+                let directory = storage::open_directory(&directory)?;
+                let mut file = storage::create_private_temporary_child(
+                    &directory,
+                    OWNER_DECODE_FILE.as_ref(),
+                )?;
+                file.write_all(&bytes)?;
+                Ok::<_, io::Error>(file)
+            })
+            .transpose()?;
+        let child = delegation
+            .launch
+            .spawn(&self.job)
+            .map_err(io::Error::other)?;
+        drop(carrier);
         Ok(ToolChild {
             stdin: Some(tokio::process::ChildStdin::from_std(child.stdin)?),
             stdout: Some(tokio::process::ChildStdout::from_std(child.stdout)?),
@@ -367,16 +383,84 @@ pub(super) fn materialize_private_read_source(
     copy.map_err(|error| format!("private input '{declaration}' could not be retained: {error}"))
 }
 
+const OWNER_DECODE_FILE: &str = "owner-decoded-call.json";
+
+pub(super) struct PreparedDelegation {
+    launch: Delegation,
+    owner_decode: Option<(PathBuf, Vec<u8>)>,
+}
+
 pub(super) enum Source<'a> {
-    Invoke(&'a ToolDescriptor, &'a ToolProcessEnvelope),
-    Release(u64),
+    Invoke {
+        descriptor: &'a ToolDescriptor,
+        envelope: &'a ToolProcessEnvelope,
+        arguments: &'a serde_json::Value,
+        decoder: Option<ToolDoorArtifactDecoder>,
+    },
+    Release {
+        movement_seq: u64,
+        opening_seq: u64,
+        decoder: Option<ToolDoorArtifactDecoder>,
+    },
 }
 
 impl Source<'_> {
     pub(super) fn movement_seq(&self) -> u64 {
         match self {
-            Self::Invoke(_, envelope) => envelope.source_movement_seq,
-            Self::Release(seq) => *seq,
+            Self::Invoke { envelope, .. } => envelope.source_movement_seq,
+            Self::Release { movement_seq, .. } => *movement_seq,
+        }
+    }
+
+    fn owner_decode(
+        &self,
+        ctx: &InterfaceLiftContext,
+        formation: &WorkerEnvironmentFormation,
+        maximum: u64,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let pins = &formation.tool_descriptor_hashes;
+        match self {
+            Self::Invoke {
+                descriptor,
+                envelope,
+                arguments,
+                decoder,
+            } => {
+                let input = envelope
+                    .output_source
+                    .as_ref()
+                    .ok_or("delegated invocation has no door source")?;
+                let target = envelope
+                    .owner_target
+                    .as_ref()
+                    .ok_or("delegated invocation has no door target")?;
+                if input.movement.seq.0 != envelope.source_movement_seq
+                    || target.tool != descriptor.id.as_str()
+                {
+                    return Err(
+                        "delegated dispatch differs from its exact source or descriptor".into(),
+                    );
+                }
+                windows_owner_decode::capture(
+                    ctx,
+                    &input.movement,
+                    &input.envelope,
+                    *decoder,
+                    pins,
+                    Some((target, arguments)),
+                    maximum,
+                )
+            }
+            Self::Release {
+                opening_seq,
+                decoder,
+                ..
+            } => {
+                let (source, envelope) = door_life::delegated_source(ctx, *opening_seq)?;
+                windows_owner_decode::capture(
+                    ctx, &source, &envelope, *decoder, pins, None, maximum,
+                )
+            }
         }
     }
 }
@@ -400,30 +484,54 @@ fn exact_publications(
 }
 
 pub(super) fn prepare_delegation(
+    ctx: &InterfaceLiftContext,
     mut prepared: process_authority::PreparedProcess,
     source: Source<'_>,
     generation: String,
+    generation_dir: &Path,
+    formation: Option<&WorkerEnvironmentFormation>,
     arguments: Option<&serde_json::Value>,
     durable: Option<&Path>,
     max_bytes: u64,
-) -> Result<(process_authority::PreparedProcess, Option<Delegation>), ToolProcessInvokeError> {
+) -> Result<
+    (
+        process_authority::PreparedProcess,
+        Option<PreparedDelegation>,
+    ),
+    ToolProcessInvokeError,
+> {
     let unavailable = ToolProcessInvokeError::Unavailable;
     let restricted =
         windows_process::restricted_parent().map_err(|error| unavailable(error.to_string()))?;
     if restricted {
+        let formation =
+            formation.ok_or_else(|| unavailable("delegation requires a formation".into()))?;
+        let owner_decode = source
+            .owner_decode(ctx, formation, max_bytes)
+            .map_err(unavailable)?;
         let request = DelegateRequest {
             tool: match &source {
-                Source::Invoke(descriptor, _) => descriptor.id.as_str().to_owned(),
-                Source::Release(_) => String::new(),
+                Source::Invoke { descriptor, .. } => descriptor.id.as_str().to_owned(),
+                Source::Release { .. } => String::new(),
             },
             movement_seq: source.movement_seq(),
             generation,
+            owner_decode_hash: owner_decode
+                .as_deref()
+                .map(|bytes| ContentHash::of_bytes(bytes).to_hex()),
         };
-        let delegation = windows_process::delegate(request, &mut prepared).map_err(unavailable)?;
+        let delegation = PreparedDelegation {
+            launch: windows_process::delegate(request, &mut prepared).map_err(unavailable)?,
+            owner_decode: owner_decode.map(|bytes| (generation_dir.to_path_buf(), bytes)),
+        };
         return Ok((prepared, Some(delegation)));
     }
     if prepared.executable != prepared.program
-        && let Source::Invoke(descriptor, envelope) = source
+        && let Source::Invoke {
+            descriptor,
+            envelope,
+            ..
+        } = source
         && !descriptor.process.authority.write_argument_paths.is_empty()
     {
         let publications = exact_publications(
@@ -479,21 +587,67 @@ fn trusted_invocation(
     envelope: &InterfaceInvocationEnvelope,
     source: &Movement,
     routing: &mut ToolProcessBrokerState,
+    request: &DelegateRequest,
 ) -> Result<Invocation, String> {
-    let call = decode_tool_call(envelope)?.ok_or("delegated movement is not a tool call")?;
-    let captured =
-        ToolProcessEnvelope::capture(envelope, source.seq.0, &ctx.required_host_io_limits()?)?;
-    attest_tool_process_source_interface(&ctx.interface, captured.metadata.as_ref())
-        .map_err(tool_process_error_message)?;
-    require_tool_in_invocation_grant(&captured, &call.tool)?;
+    let proof = if let Some(hash) = request.owner_decode_hash.as_deref() {
+        if request.generation.len() != 64
+            || !request.generation.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("invalid owner decode generation".into());
+        }
+        let path = existing_private_dir(
+            &ctx.interface_var_dir(),
+            &[
+                ".tool-process-host-state",
+                "generations",
+                &request.generation,
+            ],
+        )?;
+        let directory = storage::open_directory(&path).map_err(|e| e.to_string())?;
+        let file = storage::open_child(&directory, OWNER_DECODE_FILE.as_ref(), false)
+            .map_err(|e| e.to_string())?;
+        let (bytes, _) = read_input(&file, ctx.required_host_io_limits()?.max_payload_bytes)?;
+        Some((hash, bytes))
+    } else {
+        None
+    };
+    let (call, owner_pin, captured) = windows_owner_decode::resolve(
+        ctx,
+        source,
+        envelope,
+        proof
+            .as_ref()
+            .map(|(hash, bytes)| (*hash, bytes.as_slice())),
+    )?;
     let descriptor = routing
         .load_effective_tool_descriptor(ctx, ctx.root_slot("registry_tool_root")?, &call.tool)?
         .ok_or("delegated tool descriptor is unavailable")?;
+    if let Some(pin) = &owner_pin {
+        windows_owner_decode::check_descriptor(
+            pin,
+            &descriptor.canonical_hash,
+            &descriptor.descriptor.process,
+        )?;
+    }
     let owner = trusted_owner(ctx, &descriptor.descriptor)?;
     roots::trusted_door_context(ctx, &owner.worker_environment_kind)?;
     let (key, formed) = routing
         .resolve_process_key(ctx, &call.tool, &call.arguments, &captured, &owner)
         .map_err(|error| format!("delegated process authority refused: {error:?}"))?;
+    if owner_pin.is_some() {
+        let slots = captured
+            .metadata
+            .as_ref()
+            .and_then(|m| m.grant().ee_root_slot_allowance_set());
+        let static_declaration = narrow_process_declaration(
+            &descriptor.descriptor.process,
+            Some(&formed.formation),
+            slots.as_ref(),
+        )?;
+        if key.declaration != static_declaration {
+            return Err("owner-decoded arguments cannot alter process authority".into());
+        }
+    }
     if formed.formation.tool_descriptor_hashes.get(&call.tool) != Some(&descriptor.canonical_hash) {
         return Err("delegated tool descriptor changed during formation".into());
     }
@@ -564,6 +718,11 @@ fn delegated_launch(
     if state_dir != materialized.state_dir {
         return Err("delegated process state left its private directory".into());
     }
+    let connections = declaration.private_read_subpaths.iter()
+        .filter(|input| materialized.private_reads.contains_key(&input.path))
+        .filter_map(|input| input.connect.as_ref())
+        .map(|endpoint| ctx.root_slot(&endpoint.root_slot).map(|_| endpoint.clone()))
+        .collect::<Result<BTreeSet<_>, _>>()?;
     let environment = effective_tool_process_environment(ctx, declaration)?;
     if tool_process_environment_hash(&environment) != key.effective_environment_hash {
         return Err("delegated tool environment changed".into());
@@ -617,6 +776,7 @@ fn delegated_launch(
         cwd: launch.cwd,
         environment: launch.environment,
         publications,
+        connections,
     })
 }
 
@@ -643,7 +803,7 @@ pub fn verify_windows_delegate(request: &DelegateRequest) -> Result<DelegatedLau
             return Err("delegated release is outside the formation lifetime".into());
         }
         let (opening, original) = door_life::delegated_source(&ctx, record.opened_at_movement_seq)?;
-        let verified = trusted_invocation(&mut ctx, &original, &opening, &mut routing)?;
+        let verified = trusted_invocation(&mut ctx, &original, &opening, &mut routing, request)?;
         if verified.formed.formation != record.formation {
             return Err("release record differs from its admitted opening grant".into());
         }
@@ -664,7 +824,7 @@ pub fn verify_windows_delegate(request: &DelegateRequest) -> Result<DelegatedLau
             None,
         );
     }
-    let verified = trusted_invocation(&mut ctx, &envelope, &source, &mut routing)?;
+    let verified = trusted_invocation(&mut ctx, &envelope, &source, &mut routing, request)?;
     if verified.call.tool != request.tool {
         return Err("delegated tool differs from the source movement".into());
     }

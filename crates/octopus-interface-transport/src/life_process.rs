@@ -18,6 +18,8 @@ pub(crate) struct LifeProcess {
     child: tokio::process::Child,
     #[cfg(windows)]
     job: octopus_verifiers::windows_process::ProcessJob,
+    #[cfg(windows)]
+    stop: Option<octopus_verifiers::windows_process::ProcessStop>,
     #[cfg(all(unix, not(target_os = "macos")))]
     closed: bool,
 }
@@ -82,6 +84,9 @@ impl LifeProcess {
                 if allow_breakaway { ProcessJob::new_allow_breakaway() } else { ProcessJob::new() }
                     .map_err(|error| format!("life job cannot be created: {error}"))?
             };
+            #[cfg(windows)]
+            let stop = octopus_verifiers::windows_process::ProcessStop::prepare(command.as_std_mut())
+                .map_err(|e| format!("cannot prepare interface shutdown: {e}"))?;
             let mut child = command.spawn().map_err(|e| e.to_string())?;
             #[cfg(windows)]
             {
@@ -96,6 +101,8 @@ impl LifeProcess {
             Ok(Self {
                 #[cfg(windows)]
                 job,
+                #[cfg(windows)]
+                stop,
                 pid: child.id().ok_or("life child has no owned PID")?,
                 stdin: child.stdin.take(),
                 stdout: child.stdout.take(),
@@ -138,7 +145,11 @@ impl LifeProcess {
     }
 
     pub(crate) async fn terminate(&mut self) -> Result<(), String> {
-        tokio::time::timeout(CLEANUP_TIMEOUT, self.terminate_owned())
+        #[cfg(windows)]
+        let timeout = if self.stop.is_some() { Duration::from_secs(60) } else { CLEANUP_TIMEOUT };
+        #[cfg(not(windows))]
+        let timeout = CLEANUP_TIMEOUT;
+        tokio::time::timeout(timeout, self.terminate_owned())
             .await
             .map_err(|_| "life process group closure timed out".to_string())?
             .map_err(|error| format!("life process group termination failed: {error}"))
@@ -182,7 +193,9 @@ impl LifeProcess {
         }
         #[cfg(windows)]
         {
-            if self.job.active_processes()? > 0 {
+            if let Some(stop) = &self.stop {
+                stop.request()?;
+            } else if self.job.active_processes()? > 0 {
                 self.job.terminate(1)?;
             }
             self.child.wait().await?;

@@ -34,6 +34,7 @@ pub struct DelegateRequest {
     pub tool: String,
     pub movement_seq: u64,
     pub generation: String,
+    pub owner_decode_hash: Option<String>,
 }
 
 pub struct DelegatedLaunch {
@@ -41,6 +42,7 @@ pub struct DelegatedLaunch {
     pub cwd: PathBuf,
     pub environment: BTreeMap<OsString, OsString>,
     pub publications: Vec<AuthorizedFile>,
+    pub connections: BTreeSet<octopus_descriptors::ProcessRootSubpathSpec>,
 }
 
 pub(super) type Verify = fn(&DelegateRequest) -> Result<DelegatedLaunch, String>;
@@ -376,6 +378,7 @@ struct Authority {
     job: ProcessJob,
     launcher: File,
     allowed: BTreeMap<PathBuf, File>,
+    readable_slots: BTreeMap<String, PathBuf>,
     generations: Mutex<BTreeSet<String>>,
 }
 
@@ -416,12 +419,20 @@ impl Host {
                 allowed.insert(storage::normalize(path)?, pin_program(path)?);
             }
         }
+        let mut readable_slots = BTreeMap::new();
+        for (slot, root) in &policy.delegated_read_slots {
+            if !policy.read.contains(root) {
+                return Err(io::Error::other("delegated slot exceeds the door's read grant"));
+            }
+            readable_slots.insert(slot.clone(), storage::normalize(root)?);
+        }
         Ok(Self(Arc::new(Authority {
             verify,
             owner: sid_string(sid)?,
             job: ProcessJob(job.0.try_clone()?),
             launcher,
             allowed,
+            readable_slots,
             generations: Mutex::default(),
         })))
     }
@@ -498,6 +509,23 @@ impl Authority {
             return Err(io::Error::other(
                 "delegated tool already has an owning AppContainer",
             ));
+        }
+        if !policy.connect.is_empty() || !launch.connections.is_empty() && !policy.local_ipc {
+            return Err(io::Error::other("local connection exceeds the verified tool grant"));
+        }
+        for endpoint in launch.connections {
+            endpoint.validate_local_endpoint().map_err(io::Error::other)?;
+            let root = self.readable_slots.get(&endpoint.root_slot).ok_or_else(|| {
+                io::Error::other("local connection requires a readable slot owned by the door")
+            })?;
+            if !super::peers::registered_reader(&self.owner, &storage::open_directory(root)?)? {
+                return Err(io::Error::other("local connection lost its door's private read grant"));
+            }
+            let path = storage::normalize(&root.join(endpoint.relative_path))?;
+            if path.parent() != Some(root.as_path()) {
+                return Err(io::Error::other("local connection escaped its declared slot"));
+            }
+            policy.connect.insert(path);
         }
         policy
             .check_publications(&launch.publications)

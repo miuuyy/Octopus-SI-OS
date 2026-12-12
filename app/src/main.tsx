@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { WorkerPoolContextProvider, useWorkerPool } from "@pierre/diffs/react";
 import PierreDiffWorker from "@pierre/diffs/worker/worker.js?worker";
 import { App } from "./App";
+import { WindowsApplicationFrame } from "./components/shell/WindowsApplicationMenu";
 import { RendererFailureBoundary } from "./RendererFailureBoundary";
 import { applyAppearance, useAppearance } from "./appearance";
 import { octopusDiffThemeName, registerOctopusDiffThemes } from "./components/settings/octopusDiffThemes";
@@ -58,11 +59,13 @@ if (windowTransport) {
   document.documentElement.classList.add("electron-opaque");
 }
 
+const WindowFrame = windowTransport?.windowsTitlebarOverlay ? WindowsApplicationFrame : React.Fragment;
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <RendererFailureBoundary>
       <PierreDiffWorkerProvider>
-        <App />
+        <WindowFrame><App /></WindowFrame>
       </PierreDiffWorkerProvider>
     </RendererFailureBoundary>
   </React.StrictMode>,

@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { materializeWindowsDesktop, desktopPolicy } = require("../../registry/worker_environment_kind/desktop_session/packages/octopus-system-gui-env/native/windows/distribution.cjs");
 
 const windowsEnvironment = [
   "USERPROFILE", "SYSTEMROOT", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramData", "TEMP", "TMP",
@@ -22,9 +23,17 @@ function commands(list, optional) {
   }));
 }
 
-function windowsAuthority(value, workspace) {
+function windowsAuthority(value, workspace, pythonModules) {
   if (value.executable_commands) value.executable_commands = commands(value.executable_commands, false);
   if (value.optional_executable_commands) value.optional_executable_commands = commands(value.optional_executable_commands, true);
+  if (value.executable_commands?.includes("python.exe")) {
+    if (!Array.isArray(pythonModules) || !pythonModules.some(name => /^python3[0-9]+\.dll$/.test(name))
+        || !pythonModules.every(name => /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.(dll|pyd)$/.test(name))) {
+      throw new Error("Windows Python authority requires the exact embedded runtime modules");
+    }
+    value.allow_windows_registry_read = true;
+    value.windows_runtime_libraries = pythonModules.map(relative_path => ({ executable: "python.exe", relative_path }));
+  }
   if (workspace && value.executable_commands?.includes("git.exe")) {
     value.executable_commands = value.executable_commands.filter(name => name !== "git.exe");
     value.optional_executable_commands = unique([...(value.optional_executable_commands ?? []), "git.exe"]);
@@ -64,14 +73,14 @@ function windowsPythonLife(process) {
   };
 }
 
-function windowsDescriptor(descriptor, { kind, owner, filename }) {
+function windowsDescriptor(descriptor, { kind, owner, filename, pythonModules }) {
   const workspace = owner === "system_workspace_env" || kind === "tool" && owner.startsWith("workspace.");
   function map(node, key) {
     if (Array.isArray(node)) return node.map(item => map(item, key));
     if (node !== null && typeof node === "object") {
       for (const field of Object.keys(node)) node[field] = map(node[field], field);
       if (node.authority) {
-        windowsAuthority(node.authority, workspace);
+        windowsAuthority(node.authority, workspace, pythonModules);
         if (node.bin) {
           if (node.bin === "python.exe" && filename === "life.json") windowsPythonLife(node);
           const env = node.inherit_env ?? [];
@@ -105,16 +114,7 @@ function windowsDescriptor(descriptor, { kind, owner, filename }) {
   return descriptor;
 }
 
-function omitMembers(node, names) {
-  if (Array.isArray(node)) {
-    return node.filter(item => !names.has(item) && !names.has(item?.package_id)
-      && !names.has(item?.component_package_id) && !names.has(item?.id)).map(item => omitMembers(item, names));
-  }
-  if (!node || typeof node !== "object") return node;
-  return Object.fromEntries(Object.entries(node).filter(([key]) => !names.has(key)).map(([key, item]) => [key, omitMembers(item, names)]));
-}
-
-function specializeRegistry(root, names) {
+function specializeRegistry(root, names, pythonModules) {
   const descriptorNames = new Set(["life.json", "tool.json", "verifier.json", "policy.json", "interface.json", "ee_template.json", "worker_environment_kind.json"]);
   for (const kind of ["interface", "tool", "verifier", "worker_environment_kind", "ee_template"]) {
     const directory = path.join(root, kind);
@@ -129,62 +129,33 @@ function specializeRegistry(root, names) {
         }
         if (!descriptorNames.has(filename)) continue;
         const data = read(file), before = JSON.stringify(data);
-        const surface = filename === "policy.json" || filename === "ee_template.json" ? omitMembers(data, names) : data;
-        const mapped = windowsDescriptor(surface, { kind, owner: owner.name, filename });
+        if (kind === "tool" && data.interface === "system_gui") continue;
+        const surface = filename === "policy.json" || filename === "ee_template.json" ? desktopPolicy(data, names) : data;
+        const mapped = windowsDescriptor(surface, { kind, owner: owner.name, filename, pythonModules });
         if (JSON.stringify(mapped) !== before) write(file, mapped);
       }
     }
   }
 }
 
-function prepareWindowsRegistry({ registry, baselineRegistry, localPackages, distribution, appRoot }) {
+function prepareWindowsRegistry({ registry, baselineRegistry, localPackages, distribution, appRoot, pythonModules }) {
   for (const root of [registry, baselineRegistry, localPackages]) {
     const relative = path.relative(appRoot, root);
     if (!relative || relative.startsWith("..") || path.isAbsolute(relative) || fs.realpathSync(root) === fs.realpathSync(path.resolve(__dirname, "../../registry"))) {
       throw new Error("Windows registry materialization requires a staged installation");
     }
   }
-  const packages = path.join(localPackages, "packages");
-  const omitted = new Set(["artifact-code-mode-cua-prelude"]);
-  const manifests = fs.readdirSync(packages).filter(file => file.endsWith(".json")).map(file => {
-    const source = path.join(packages, file);
-    return { source, manifest: read(source) };
-  });
-  const desktop = manifests.find(({ manifest }) => manifest.id === "driver.desktop_session");
-  if (!desktop) throw new Error("Windows package selection requires the full source catalog");
-  omitted.add(desktop.manifest.id);
-  const retained = new Set(manifests.filter(row => row !== desktop).flatMap(({ manifest }) =>
-    manifest.members.map(member => member.registry_kind + "/" + member.owner)));
-  for (const { registry_kind: kind, owner } of desktop.manifest.members) {
-    if (retained.has(kind + "/" + owner)) continue;
-    if (!/^[a-z_]+$/.test(kind) || !/^[a-zA-Z0-9][\w.-]*$/.test(owner)) throw new Error("Invalid registry owner");
-    fs.rmSync(path.join(registry, kind, owner), { recursive: true });
-    omitted.add(owner);
-  }
-  fs.unlinkSync(desktop.source);
-  for (const { manifest, source } of manifests) {
-    if (manifest.id === desktop.manifest.id || !manifest.required_packages?.includes(desktop.manifest.id)) continue;
-    manifest.required_packages = manifest.required_packages.filter(id => !omitted.has(id));
-    write(source, manifest);
-  }
+  const omitted = materializeWindowsDesktop({ registry, localPackages });
   const codexFile = path.join(localPackages, "packs", "codex.json");
-  const pack = omitMembers(read(codexFile), omitted);
-  pack.description = "Antigravity and Codex providers, voice, working context, browser, files, PowerShell and Git worktrees.";
+  const pack = read(codexFile);
+  pack.description = "Antigravity and Codex providers, voice, working context, browser, Windows applications, files, PowerShell and Git worktrees.";
   for (const component of pack.components) {
+    if (component.package_id === "driver.desktop_session") component.reason = "Lets Home and tasks work with Windows applications you approve.";
     if (component.package_id === "world_provider_codex") component.reason = "Provides Codex and the Home's ChatGPT sign-in for Codex, voice and dictation.";
     if (component.package_id === "driver.audio_device_session") component.reason = "Provides audio device tools for explicitly selected environments.";
   }
   write(codexFile, pack);
-  const setups = path.join(distribution, "setups");
-  for (const item of fs.readdirSync(setups, { recursive: true })) {
-    if (!item.endsWith(".octopus-setup.json")) continue;
-    const file = path.join(setups, item);
-    const data = read(file);
-    if (!Array.isArray(data.capabilities)) continue;
-    const selected = data.capabilities.filter(entry => !omitted.has(entry.id));
-    if (selected.length !== data.capabilities.length) write(file, { ...data, capabilities: selected });
-  }
-  for (const root of [registry, baselineRegistry]) specializeRegistry(root, omitted);
+  for (const root of [registry, baselineRegistry]) specializeRegistry(root, omitted, pythonModules);
 }
 
 module.exports = { prepareWindowsRegistry, windowsDescriptor };

@@ -62,6 +62,8 @@ pub struct ProcessAuthoritySpec {
     pub optional_executable_commands: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub read_executable_relative_paths: Vec<ProcessExecutableRelativePathSpec>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub windows_runtime_libraries: BTreeSet<ProcessExecutableRelativePathSpec>,
     pub read_env_paths: BTreeSet<String>,
     pub write_env_paths: BTreeSet<String>,
     pub executable_env_paths: BTreeSet<String>,
@@ -91,6 +93,8 @@ pub struct ProcessAuthoritySpec {
     pub allow_sandbox_delegation: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_process_signals: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_windows_registry_read: bool,
 }
 
 impl ProcessAuthoritySpec {
@@ -247,6 +251,7 @@ impl ProcessAuthoritySpec {
             && self.optional_executable_commands.is_subset(&original.optional_executable_commands)
             && self.read_executable_relative_paths.iter()
                 .all(|path| original.read_executable_relative_paths.contains(path))
+            && self.windows_runtime_libraries.is_subset(&original.windows_runtime_libraries)
             && self.read_env_paths.is_subset(&original.read_env_paths)
             && self.write_env_paths.is_subset(&original.write_env_paths)
             && self.executable_env_paths.is_subset(&original.executable_env_paths)
@@ -264,6 +269,7 @@ impl ProcessAuthoritySpec {
             && (!self.allow_application_launch || original.allow_application_launch)
             && (!self.allow_sandbox_delegation || original.allow_sandbox_delegation)
             && (!self.allow_process_signals || original.allow_process_signals)
+            && (!self.allow_windows_registry_read || original.allow_windows_registry_read)
     }
 
     pub fn has_argument_paths(&self) -> bool {
@@ -355,6 +361,17 @@ impl ProcessAuthoritySpec {
                     .to_string(),
             );
         }
+        for value in &self.windows_runtime_libraries {
+            let name = &value.relative_path;
+            if !self.executable_commands.contains(&value.executable)
+                || !name.as_bytes().first().is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                || !name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+                || !matches!(name.rsplit('.').next(), Some("dll" | "pyd"))
+                || !name.contains('.')
+            {
+                return Err("Windows runtime libraries must name a DLL or PYD next to a declared command".into());
+            }
+        }
         for value in &self.read_executable_relative_paths {
             if !self.executable_commands.contains(&value.executable) {
                 return Err(format!("process authority read_executable_relative_paths names undeclared executable {:?}", value.executable));
@@ -444,6 +461,20 @@ impl ProcessAuthoritySpec {
 }
 
 impl ProcessRootSubpathSpec {
+    pub fn validate_local_endpoint(&self) -> Result<(), String> {
+        self.validate("local endpoint")?;
+        let name = &self.relative_path;
+        if self.root_slot.chars().any(char::is_control)
+            || name.contains(['/', '\\', ':', '"', '<', '>', '|', '?', '*'])
+            || name.ends_with('.')
+            || name.chars().any(char::is_control)
+            || name.encode_utf16().count() > 255
+        {
+            return Err("local endpoint requires one ordinary filename under its root slot".into());
+        }
+        Ok(())
+    }
+
     fn validate(&self, field: &str) -> Result<(), String> {
         validate_atom(&format!("{field}.root_slot"), &self.root_slot)?;
         validate_relative_subpath(&format!("{field}.relative_path"), &self.relative_path)
@@ -545,6 +576,33 @@ fn validate_relative_subpath(field: &str, value: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_loader_permissions_are_independent_and_require_adjacent_modules() {
+        let base = ProcessAuthoritySpec {
+            executable_commands: BTreeSet::from(["python.exe".into()]),
+            ..Default::default()
+        };
+        let library = |name: &str| ProcessExecutableRelativePathSpec {
+            executable: "python.exe".into(),
+            relative_path: name.into(),
+        };
+        let mut modules = base.clone();
+        modules.windows_runtime_libraries = BTreeSet::from([library("python314.dll"), library("_zoneinfo.pyd")]);
+        assert!(modules.validate().is_ok());
+        assert!(base.narrows(&modules));
+        assert!(!modules.narrows(&base));
+        let mut with_registry = modules.clone();
+        with_registry.allow_windows_registry_read = true;
+        assert!(modules.narrows(&with_registry));
+        assert!(!with_registry.narrows(&modules));
+        with_registry.executable_commands.clear();
+        assert!(with_registry.validate().is_err());
+        for name in ["../other.dll", r"sub\other.pyd", "python.exe", ".dll", "other.dll:stream"] {
+            modules.windows_runtime_libraries = BTreeSet::from([library(name)]);
+            assert!(modules.validate().is_err(), "{name}");
+        }
+    }
 
     #[test]
     fn executable_relative_reads_are_explicit_and_cannot_be_added_by_a_copy() {

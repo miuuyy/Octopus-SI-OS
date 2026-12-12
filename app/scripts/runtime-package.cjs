@@ -22,17 +22,22 @@ function isPackagedExecutable(file, platform) {
   } finally { fs.closeSync(fd); }
 }
 
-function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = process.platform }) {
+function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = process.platform, windowsBinaries }) {
   for (const [name, value] of Object.entries({ repoRoot, appRoot, outputRoot })) {
     if (typeof value !== "string" || !path.isAbsolute(value)) throw new Error(`${name} must be absolute`);
   }
   const bundledAppRoot = outputRoot;
   const executable = (name) => executableName(name, platform);
+  if (windowsBinaries !== undefined &&
+      (platform !== "win32" || !path.isAbsolute(windowsBinaries) || !fs.lstatSync(windowsBinaries).isDirectory())) {
+    throw new Error("Windows packaging requires an absolute directory of x64 binaries");
+  }
   const cargoTarget = platform === "win32" ? require("./cli-target.cjs").hostTarget(platform, "x64") : null;
-  const releaseRoot = cargoTarget ? path.join(repoRoot, "target", cargoTarget, "release") : path.join(repoRoot, "target", "release");
+  const releaseRoot = windowsBinaries ?? path.join(repoRoot, "target", cargoTarget ?? "", "release");
   const releaseBinary = (name) => path.join(releaseRoot, executable(name));
   const generatedOutputs = readGeneratedSourcePaths(repoRoot);
   const openCodexOwnerRoot = path.join(repoRoot, "registry", "interface", "world_provider_codex", "packages", "octopus-provider-codex");
+  const bridgeBin = path.join(openCodexOwnerRoot, "opencodex-bridge", "bin");
   const managedCodexRoot = path.join(openCodexOwnerRoot, "managed-cli");
   const managedCodexDistribution = require(path.join(managedCodexRoot, "bootstrap.cjs"));
   const openCodexLifeBinary = "octopus-provider-opencodex-life";
@@ -113,6 +118,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
   }
 
   function registryCopyFilter(candidate) {
+    if (path.dirname(candidate) === bridgeBin && path.basename(candidate) !== executable("octopus-opencodex-bridge")) return false;
     if (platform === "win32" && isGeneratedSourcePath(path.relative(repoRoot, candidate), generatedOutputs)) return false;
     return !candidate.split(path.sep).some((part) => (
       part === ".git"

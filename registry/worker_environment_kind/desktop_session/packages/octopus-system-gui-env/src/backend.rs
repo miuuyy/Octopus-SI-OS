@@ -58,10 +58,57 @@ impl DesktopExecutor for UnavailableNativeExecutor {
 struct DeviceState {
     control: Control,
     observations: BTreeMap<String, Observation>,
-    active_cancel: Option<PathBuf>,
+    active_cancel: Option<(String, PathBuf)>,
+    // The operator hold survives room retirement. The physical lock does not.
+    held_room: Option<(String, Option<String>)>,
+    application_rooms: BTreeMap<String, ApplicationRoom>,
     device_lock: Option<Arc<std::fs::File>>,
     input_lease: Option<protocol::application::InputLease>,
     input_revoking: bool,
+}
+
+struct ApplicationRoom {
+    formation_pin: String,
+    pending: BTreeSet<String>,
+}
+
+impl DeviceState {
+    fn retain_operator_hold(&mut self, requested_room: &str) {
+        if self.held_room.is_some() { return; }
+        let id = self.control.owner.as_deref()
+            .or_else(|| self.active_cancel.as_ref().map(|(id, _)| id.as_str()))
+            .unwrap_or(requested_room);
+        let pin = self.application_rooms.get(id).map(|room| room.formation_pin.clone());
+        self.held_room = Some((id.to_owned(), pin));
+    }
+
+    fn application_room(&mut self, scope: &protocol::application::Scope, open: bool) -> Result<&mut ApplicationRoom, String> {
+        if self.input_revoking { return Err("desktop_busy: native teardown is still in progress".into()); }
+        if let Some((id, Some(pin))) = &self.held_room {
+            if id == &scope.worker_environment_id && pin != &scope.formation_pin {
+                return Err("application_formation_changed: operator hold belongs to a different formation".into());
+            }
+        }
+        if open {
+            if self.application_rooms.len() >= 256 && !self.application_rooms.contains_key(&scope.worker_environment_id) {
+                return Err("native application room inventory exceeds its bound".into());
+            }
+            self.application_rooms.entry(scope.worker_environment_id.clone()).or_insert_with(|| ApplicationRoom {
+                formation_pin: scope.formation_pin.clone(), pending: BTreeSet::new(),
+            });
+        }
+        self.application_rooms.get_mut(&scope.worker_environment_id)
+            .filter(|room| room.formation_pin == scope.formation_pin)
+            .ok_or_else(|| "application_formation_changed: native room is no longer active".into())
+    }
+
+    fn unlock_if_unused(&mut self) -> Result<(), String> {
+        if self.control.owner.is_none() && self.held_room.is_none() && self.active_cancel.is_none()
+            && self.input_lease.is_none() && !self.input_revoking {
+            release_device_lock(self)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone)]
@@ -182,6 +229,8 @@ impl DesktopHost {
                 control,
                 observations: BTreeMap::new(),
                 active_cancel: None,
+                held_room: None,
+                application_rooms: BTreeMap::new(),
                 device_lock: None,
                 input_lease: None,
                 input_revoking: false,
@@ -624,6 +673,74 @@ impl DesktopHost {
         result
     }
 
+    // Keep request and decision files as history. Only pending entries in a
+    // live room can authorize an unconsumed application resume.
+    fn retire_applications(&self, state: &mut DeviceState, only: Option<&str>) -> Result<Vec<(String, String)>, String> {
+        let matches = |room: &str| only.is_none_or(|id| id == room);
+        let pending = self.permission_pending.lock().map_err(|_| "native permission cancellation lock poisoned")?;
+        if let Some(entry) = pending.as_ref().filter(|entry| matches(&entry.request.worker_environment_id)) {
+            std::fs::write(&entry.cancel_file, b"released").map_err(|e| e.to_string())?;
+        }
+        self.app_grants.lock().map_err(|_| "application grants lock poisoned")?
+            .retain(|_, grant| !matches(&grant.request.scope.worker_environment_id));
+        self.app_observations.lock().map_err(|_| "application observations lock poisoned")?
+            .retain(|_, entry| !matches(&entry.scope.worker_environment_id));
+        self.app_sources.lock().map_err(|_| "application sources lock poisoned")?
+            .retain(|(room, _, _), _| !matches(room));
+        let mut retired = Vec::new();
+        for (id, room) in &mut state.application_rooms {
+            if matches(id) {
+                room.pending.clear();
+                retired.push((id.clone(), room.formation_pin.clone()));
+            }
+        }
+        state.input_revoking |= !retired.is_empty();
+        Ok(retired)
+    }
+
+    async fn release_formation(&self, request: &Request) -> Result<Evidence, String> {
+        let id = request.worker_environment_id.as_str();
+        let pin = request.action["formation_pin"].as_str()
+            .filter(|pin| !pin.is_empty() && pin.trim() == *pin && !pin.contains('\0') && pin.len() <= 4096)
+            .ok_or("desktop room release requires its exact formation pin")?;
+        if request.tool != "worker_environment.release" || request.action.as_object().is_none_or(|action| action.len() != 2) {
+            return Err("desktop room release requires the formed lifecycle request".into());
+        }
+        let (lease, rooms, draining) = {
+            let mut state = self.state.lock().map_err(|_| "desktop control lock poisoned")?;
+            if state.input_revoking { return Err("desktop_busy: native teardown is still in progress".into()); }
+            let held = state.held_room.as_ref().filter(|(room, _)| room == id);
+            if held.is_some_and(|(_, saved)| saved.as_deref().is_some_and(|saved| saved != pin))
+                || state.application_rooms.get(id).is_some_and(|room| room.formation_pin != pin)
+                || state.input_lease.as_ref().is_some_and(|lease| lease.scope.worker_environment_id == id && lease.scope.formation_pin != pin) {
+                return Err("application_formation_changed: release belongs to a different formation".into());
+            }
+            let active = state.active_cancel.as_ref().filter(|(room, _)| room == id);
+            let owns_hold = held.is_some();
+            let owns_device = state.control.owner.as_deref() == Some(id) || owns_hold
+                || state.input_lease.as_ref().is_some_and(|lease| lease.scope.worker_environment_id == id);
+            if let Some((_, path)) = active { std::fs::write(path, b"released").map_err(|e| e.to_string())?; }
+            let draining = active.is_some();
+            if owns_device || draining {
+                state.control.generation = state.control.generation.checked_add(1).ok_or("desktop control generation overflow")?;
+                if state.control.owner.as_deref() == Some(id) {
+                    state.control.mode = "idle".into();
+                    state.control.owner = None;
+                }
+                if owns_hold { state.held_room = None; }
+                self.persist_control(&state.control)?;
+            }
+            state.observations.remove(id);
+            let lease = if owns_device { state.input_lease.take() } else { None };
+            state.input_revoking = lease.is_some() || draining;
+            let rooms = self.retire_applications(&mut state, Some(id))?;
+            state.unlock_if_unused()?;
+            (lease, rooms, draining)
+        };
+        self.finish_teardown(lease, rooms, draining).await?;
+        self.control_evidence()
+    }
+
     async fn perform(&self, request: &Request, operator: bool) -> Result<Evidence, String> {
         let operation = request.action["type"]
             .as_str()
@@ -673,11 +790,12 @@ impl DesktopHost {
             evidence.observation = Some(observation);
             return Ok(evidence);
         }
-        if matches!(
-            operation,
-            "cancel" | "release" | "take_control" | "release_control" | "stop"
-        ) {
-            let revoked = {
+        if operation == "release" {
+            return self.release_formation(request).await;
+        }
+        let yielding = operation == "control" && request.action["mode"] == "release";
+        if yielding || matches!(operation, "cancel" | "take_control" | "release_control" | "stop") {
+            let (revoked, rooms) = {
                 let mut state = self
                     .state
                     .lock()
@@ -692,7 +810,7 @@ impl DesktopHost {
                     }
                 }
                 if !operator
-                    && operation == "release"
+                    && yielding
                     && matches!(state.control.mode.as_str(), "human" | "stopped")
                 {
                     return Err(
@@ -709,12 +827,11 @@ impl DesktopHost {
                 {
                     return Err("desktop control belongs to another room".into());
                 }
-                if let Some(path) = &state.active_cancel {
+                if let Some((_, path)) = &state.active_cancel {
                     std::fs::write(path, b"cancelled").map_err(|e| e.to_string())?;
                 }
-                if !matches!(operation, "release" | "release_control")
-                    && state.device_lock.is_none()
-                {
+                let hold = matches!(operation, "stop" | "take_control" | "cancel");
+                if hold && state.device_lock.is_none() {
                     acquire_device_lock(&self.device_file)?;
                     state.device_lock = Some(self.device_file.clone());
                 }
@@ -731,37 +848,27 @@ impl DesktopHost {
                     "idle"
                 }
                 .into();
+                if hold { state.retain_operator_hold(&request.worker_environment_id); }
+                else { state.held_room = None; }
                 state.control.owner = None;
                 state.observations.clear();
                 self.app_observations.lock().map_err(|_| "application observations lock poisoned")?.clear();
                 let revoked = state.input_lease.take();
                 state.input_revoking = revoked.is_some();
-                if state.control.mode == "idle" && state.active_cancel.is_none() && !state.input_revoking {
-                    release_device_lock(&mut state)?;
-                }
+                let rooms = if hold { self.retire_applications(&mut state, None)? } else { Vec::new() };
+                state.unlock_if_unused()?;
                 self.persist_control(&state.control)?;
-                revoked
+                (revoked, rooms)
             };
-            if let Some(lease) = revoked { self.revoke_native_input(lease).await?; }
-            if operation == "release" {
-                if let Some(pin) = request.action["formation_pin"].as_str() {
-                    self.app_grants.lock().map_err(|_| "application grants lock poisoned")?.retain(|_, grant|
-                        grant.request.scope.worker_environment_id != request.worker_environment_id || grant.request.scope.formation_pin != pin);
-                    self.app_sources.lock().map_err(|_| "application sources lock poisoned")?.retain(|_, source|
-                        source.scope.worker_environment_id != request.worker_environment_id || source.scope.formation_pin != pin);
-                    self.executor.execute(json!({"type":"app_release","worker_environment_id":request.worker_environment_id,"formation_pin":pin})).await?;
-                }
-            }
-            return self.cached_status();
+            self.finish_teardown(revoked, rooms, false).await?;
+            return self.control_evidence();
         }
         if operation == "control" {
-            if request.action["mode"] == "release" {
-                let mut release = request.clone();
-                release.action = json!({"type":"release"});
-                return Box::pin(self.perform(&release, false)).await;
-            }
             if request.action["mode"] != "acquire" {
                 return Err("unknown control mode".into());
+            }
+            if matches!(self.state.lock().map_err(|_| "desktop control lock poisoned")?.control.mode.as_str(), "human" | "stopped") {
+                return Err("human_intervention: operator must explicitly release control before model input".into());
             }
             let status = self.status().await?;
             if !status.permissions.accessibility || !status.permissions.screen_capture {
@@ -917,19 +1024,20 @@ impl DesktopHost {
             file.write_all(&serde_json::to_vec(request).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
             file.sync_all().map_err(|e| e.to_string())?;
-            state.active_cancel = Some(cancel.clone());
+            state.active_cancel = Some((request.worker_environment_id.clone(), cancel.clone()));
             state.observations.remove(&request.worker_environment_id);
         }
         let result = self.with_computer_use_input(&cancel, self.executor.execute(action)).await;
+        let intervention = if result.as_ref().is_ok_and(|native| native["completed"] == false && native["execution_error"].is_null()) {
+            self.interrupt_input(&cancel, b"native_interruption", Some(generation)).await
+        } else { Ok(()) };
         let interrupted = {
             let mut state = self
                 .state
                 .lock()
                 .map_err(|_| "desktop control lock poisoned")?;
             state.active_cancel = None;
-            if state.control.mode == "idle" && !state.input_revoking {
-                release_device_lock(&mut state)?;
-            }
+            state.unlock_if_unused()?;
             state.control.generation != generation
         };
         let native = result?;
@@ -943,6 +1051,7 @@ impl DesktopHost {
             .open(&completed)
             .and_then(|file| file.sync_all())
             .map_err(|e| e.to_string())?;
+        intervention?;
         if interrupted || native["completed"] != true {
             return Err(format!(
                 "input_interrupted: execution receipt {}; events_posted={}",
@@ -972,6 +1081,7 @@ impl DesktopHost {
         let _gate = self.input_gate.try_lock().map_err(|_| "desktop_busy: another native application operation is in progress")?;
         if request.action["type"] == "apps" {
             if context.call.arguments != json!({}) { return Err("application catalog accepts no arguments".into()); }
+            self.state.lock().map_err(|_| "desktop control lock poisoned")?.application_room(&context.scope, true)?;
             let native = self.executor.execute(json!({"type":"apps","scope":context.scope})).await?;
             let catalog: authorization::ApplicationCatalog = serde_json::from_value(native["catalog"].clone())
                 .map_err(|error| format!("native application catalog: {error}"))?;
@@ -998,6 +1108,13 @@ impl DesktopHost {
                 application: authorization::ApplicationTarget,
                 #[serde(default)] native_policy: Option<protocol::NativeAppPolicy>,
                 #[serde(default)] native_policy_digest: Option<String>,
+            }
+            {
+                let mut state = self.state.lock().map_err(|_| "desktop control lock poisoned")?;
+                if matches!(state.control.mode.as_str(), "stopped" | "human") {
+                    return Err("human_intervention: the operator must release control before application access".into());
+                }
+                state.application_room(&context.scope, true)?;
             }
             let native = self.executor.execute(json!({"type":"app_resolve","scope":context.scope,"selector":request.action["app"]})).await?;
             let resolved: Resolved = serde_json::from_value(native["resolved"].clone()).map_err(|error| format!("native application target: {error}"))?;
@@ -1029,20 +1146,33 @@ impl DesktopHost {
                 native_policy: resolved.native_policy, native_policy_digest: resolved.native_policy_digest };
             pending.validate_config(config)?;
             let path = authorization::record_path(&self.root, &pending.request.request_id, "request")?;
-            if path.try_exists().map_err(|error| error.to_string())? {
-                let existing: PendingRequest = authorization::read_record(&path)?;
-                if existing.request != pending.request || existing.operator_interface != pending.operator_interface
-                    || existing.provider_interface != pending.provider_interface
-                    || existing.native_policy != pending.native_policy || existing.native_policy_digest != pending.native_policy_digest {
-                    return Err("application request identity conflicts with its existing immutable record".into());
+            {
+                let mut state = self.state.lock().map_err(|_| "desktop control lock poisoned")?;
+                let room = state.application_room(&context.scope, false)?;
+                if path.try_exists().map_err(|error| error.to_string())? {
+                    let existing: PendingRequest = authorization::read_record(&path)?;
+                    if existing.request != pending.request || existing.operator_interface != pending.operator_interface
+                        || existing.provider_interface != pending.provider_interface
+                        || existing.native_policy != pending.native_policy || existing.native_policy_digest != pending.native_policy_digest {
+                        return Err("application request identity conflicts with its existing immutable record".into());
+                    }
+                    if !room.pending.contains(&pending.request.request_id) {
+                        return Err("application_approval_inactive: this request is no longer pending".into());
+                    }
+                } else {
+                    if room.pending.len() >= 1024 { return Err("native pending approval inventory exceeds its bound".into()); }
+                    authorization::create_record(&path, &pending)?;
                 }
-            } else { authorization::create_record(&path, &pending)?; }
-            if let Some(saved) = saved {
-                {
+                if saved.is_some() {
+                    room.pending.remove(&pending.request.request_id);
                     let mut grants = self.app_grants.lock().map_err(|_| "application grants lock poisoned")?;
                     if grants.len() >= 1024 && !grants.contains_key(&key) { return Err("native application grant inventory exceeds its bound".into()); }
                     grants.insert(key, pending.clone());
+                } else {
+                    room.pending.insert(pending.request.request_id.clone());
                 }
+            }
+            if let Some(saved) = saved {
                 let state = self.capture_application(request, &context.scope, &pending.native_target_handle, &pending.request.application,
                     &pending.request.request_id, &context.call, request.action["include_screenshots"].as_bool().ok_or("application capture mode is missing")?).await?;
                 let mut evidence = self.cached_status()?;
@@ -1083,14 +1213,21 @@ impl DesktopHost {
         if consumed.try_exists().map_err(|error| error.to_string())? {
             return Err("effect_uncertain: application approval was consumed without a terminal receipt; native operation was not replayed".into());
         }
-        authorization::remember_permission(&self.root, self.application_preferences.as_deref(), original, &decision)?;
-        if decision.decision == Decision::Accept {
-            let mut grants = self.app_grants.lock().map_err(|_| "application grants lock poisoned")?;
-            let key = application_grant_key(original);
-            if grants.len() >= 1024 && !grants.contains_key(&key) { return Err("native application grant inventory exceeds its bound".into()); }
-            grants.insert(key, pending.clone());
+        {
+            let mut state = self.state.lock().map_err(|_| "desktop control lock poisoned")?;
+            let room = state.application_room(&context.scope, false)?;
+            if !room.pending.remove(request_id) {
+                return Err("application_approval_inactive: this request is no longer pending".into());
+            }
+            authorization::remember_permission(&self.root, self.application_preferences.as_deref(), original, &decision)?;
+            if decision.decision == Decision::Accept {
+                let mut grants = self.app_grants.lock().map_err(|_| "application grants lock poisoned")?;
+                let key = application_grant_key(original);
+                if grants.len() >= 1024 && !grants.contains_key(&key) { return Err("native application grant inventory exceeds its bound".into()); }
+                grants.insert(key, pending.clone());
+            }
+            authorization::create_record(&consumed, &decision)?;
         }
-        authorization::create_record(&consumed, &decision)?;
         let original_result = if decision.decision != Decision::Accept {
             let (code, detail) = match decision.decision {
                 Decision::Cancel => ("application_approval_cancelled", "Operator cancelled the exact application request; no launch, capture or input was performed"),
@@ -1139,6 +1276,7 @@ impl DesktopHost {
             if matches!(state.control.mode.as_str(), "human" | "stopped") || state.control.owner.as_deref().is_some_and(|owner| owner != request.worker_environment_id) {
                 return Err("human_intervention: application operation was not started while control is held".into());
             }
+            state.application_room(scope, false)?;
             if cancel.try_exists().map_err(|error| error.to_string())? { return Err("application invocation has already been cancelled".into()); }
             if needs_focus {
                 if state.device_lock.is_none() {
@@ -1156,7 +1294,7 @@ impl DesktopHost {
                 state.input_lease = Some(lease.clone());
                 preparation_lease = Some(lease);
             }
-            state.active_cancel = Some(cancel.clone());
+            state.active_cancel = Some((request.worker_environment_id.clone(), cancel.clone()));
             state.control.generation
         };
         let result = self.with_computer_use_input(&cancel, async {
@@ -1172,6 +1310,7 @@ impl DesktopHost {
         let interrupted = {
             let mut state = self.state.lock().map_err(|_| "desktop control lock poisoned")?;
             state.active_cancel = None;
+            state.unlock_if_unused()?;
             state.control.generation != generation
         };
         if temporary_device {
@@ -1181,7 +1320,7 @@ impl DesktopHost {
                     let lease = state.input_lease.take(); state.input_revoking = lease.is_some(); lease
                 } else { None }
             };
-            if let Some(lease) = lease { self.revoke_native_input(lease).await?; }
+            self.finish_teardown(lease, Vec::new(), false).await?;
         }
         let native = result?;
         if interrupted { return Err("application operation was interrupted; no stale state was published".into()); }
@@ -1205,8 +1344,9 @@ impl DesktopHost {
             grant_request_id: grant_request_id.into(), observation_id: application.accessibility.observation_id.clone(),
             revision: application.accessibility.revision, control_generation: generation };
         let key = format!("{}:{}", scope.worker_environment_id, observation.app.app_instance_id);
-        let state = self.state.lock().map_err(|_| "desktop control lock poisoned")?;
+        let mut state = self.state.lock().map_err(|_| "desktop control lock poisoned")?;
         if state.control.generation != generation { return Err("application control changed before observation publication".into()); }
+        state.application_room(scope, false)?;
         let mut observations = self.app_observations.lock().map_err(|_| "application observations lock poisoned")?;
         if observations.len() >= 1024 && !observations.contains_key(&key) { return Err("application observation inventory exceeds its bound".into()); }
         let mut sources = self.app_sources.lock().map_err(|_| "application sources lock poisoned")?;
@@ -1260,7 +1400,7 @@ impl DesktopHost {
             }
             if cancel.try_exists().map_err(|error| error.to_string())? { return Err("application action was already cancelled".into()); }
             authorization::create_record(&pending, &json!({"invocation":context,"call":call}))?;
-            state.active_cancel = Some(cancel.clone());
+            state.active_cancel = Some((request.worker_environment_id.clone(), cancel.clone()));
             state.input_lease = Some(lease.clone());
             self.app_observations.lock().map_err(|_| "application observations lock poisoned")?.remove(&key);
         }
@@ -1271,10 +1411,15 @@ impl DesktopHost {
             }
             self.executor.execute(json!({"type":"app_action","scope":context.scope,"call":call,"cancel_file":cancel})).await
         }).await;
+        let intervention = match native.as_ref().ok().and_then(|value| value["application_action"]["error"]["code"].as_str()) {
+            Some("application_interrupted" | "application_input_interrupted" | "application_paste_interrupted") =>
+                self.interrupt_input(&cancel, b"native_interruption", Some(call.target.control_generation)).await,
+            _ => Ok(()),
+        };
         let interrupted = {
             let mut state = self.state.lock().map_err(|_| "desktop control lock poisoned")?;
             state.active_cancel = None;
-            if state.control.mode == "idle" && !state.input_revoking { release_device_lock(&mut state)?; }
+            state.unlock_if_unused()?;
             state.control.generation != call.target.control_generation
         };
         let native = native.map_err(|error| format!("effect_uncertain: native application action did not produce a terminal receipt: {error}; not replayed"))?;
@@ -1292,6 +1437,7 @@ impl DesktopHost {
         }
         let result = serde_json::to_value(ApplicationResult::Action { schema_version: 3, action }).map_err(|error| error.to_string())?;
         authorization::create_record(&completed, &result)?;
+        intervention?;
         Ok((self.status_from_native(&native)?, result))
     }
 
@@ -1317,17 +1463,7 @@ impl DesktopHost {
         tokio::select! {
             result = &mut input => result,
             reason = &mut withdrawal => {
-                let revoked = {
-                    let mut state = self.state.lock().map_err(|_| "desktop control lock poisoned")?;
-                    std::fs::write(cancel, b"computer_use_disabled").map_err(|error| error.to_string())?;
-                    state.control.generation = state.control.generation.checked_add(1).ok_or("desktop control generation overflow")?;
-                    state.control.mode = "stopped".into(); state.control.owner = None;
-                    state.observations.clear();
-                    self.app_observations.lock().map_err(|_| "application observations lock poisoned")?.clear();
-                    let lease = state.input_lease.take(); state.input_revoking = lease.is_some();
-                    self.persist_control(&state.control)?; lease
-                };
-                if let Some(lease) = revoked { self.revoke_native_input(lease).await?; }
+                self.interrupt_input(cancel, b"computer_use_disabled", None).await?;
                 input.await.map_err(|error| format!("{reason}; native input was cancelled: {error}"))
             }
         }
@@ -1338,22 +1474,41 @@ impl DesktopHost {
         self.status_from_native(&native)
     }
 
-    async fn revoke_native_input(&self, lease: protocol::application::InputLease) -> Result<(), String> {
-        let result = self.executor.execute(json!({"type":"input_lease_revoke","lease":lease})).await.and_then(|native| {
-            if native["input_quiesced"] != true || native["input_lease"] != serde_json::to_value(&lease).map_err(|error| error.to_string())? {
-                return Err("native input teardown did not acknowledge the exact lease".into());
+    async fn finish_teardown(&self, lease: Option<protocol::application::InputLease>, rooms: Vec<(String, String)>, draining: bool) -> Result<(), String> {
+        if lease.is_none() && rooms.is_empty() && !draining { return Ok(()); }
+        let result: Result<(), String> = async {
+            if let Some(lease) = lease {
+                let native = self.executor.execute(json!({"type":"input_lease_revoke","lease":lease})).await?;
+                if native["input_quiesced"] != true || native["input_lease"] != serde_json::to_value(&lease).map_err(|error| error.to_string())? {
+                    return Err("native input teardown did not acknowledge the exact lease".into());
+                }
+            }
+            for (room, pin) in &rooms {
+                let reply = self.executor.execute(json!({"type":"app_release","worker_environment_id":room,"formation_pin":pin})).await?;
+                if reply["worker_environment_id"].as_str() != Some(room) || reply["formation_pin"].as_str() != Some(pin)
+                    || !matches!(reply["status"].as_str(), Some("released" | "absent")) {
+                    return Err("native application teardown did not acknowledge the exact formation".into());
+                }
             }
             Ok(())
-        });
+        }.await;
         if let Err(error) = &result {
             self.executor.shutdown().await.map_err(|shutdown|
                 format!("input_teardown_uncertain: {error}; helper reap failed: {shutdown}; device lock retained"))?;
-            self.app_sources.lock().map_err(|_| "application sources lock poisoned")?.clear();
-            self.app_grants.lock().map_err(|_| "application grants lock poisoned")?.clear();
+            *self.last_native.lock().map_err(|_| "native status poisoned")? = None;
         }
+        // Only the lifecycle owner waits for the interrupted call's terminal
+        // receipt. Stop and disconnect can be invoked while that call is held.
+        let _drained = if draining { Some(self.input_gate.lock().await) } else { None };
         let mut state = self.state.lock().map_err(|_| "desktop control lock poisoned")?;
+        if result.is_err() {
+            self.retire_applications(&mut state, None)?;
+            state.application_rooms.clear();
+        } else {
+            for (room, _) in rooms { state.application_rooms.remove(&room); }
+        }
         state.input_revoking = false;
-        if state.control.mode == "idle" && state.active_cancel.is_none() { release_device_lock(&mut state)?; }
+        state.unlock_if_unused()?;
         result.map_err(|error| format!("input_teardown_failed: {error}; owned helper was reaped; no effect replayed"))
     }
 
@@ -1379,32 +1534,44 @@ impl DesktopHost {
         .to_hex()
         .to_string();
         let cancel = self.root.join(format!("{key}.cancel"));
-        let revoked = {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "desktop control lock poisoned")?;
-        if state.active_cancel.as_ref() == Some(&cancel) {
-            std::fs::write(cancel, b"caller_disconnected").map_err(|e| e.to_string())?;
-            state.control = Control {
-                mode: "stopped".into(),
-                owner: None,
-                generation: state
-                    .control
-                    .generation
-                    .checked_add(1)
-                    .ok_or("desktop control generation overflow")?,
-            };
+        self.interrupt_input(&cancel, b"caller_disconnected", None).await
+    }
+
+    async fn interrupt_input(&self, cancel: &Path, reason: &[u8], generation: Option<u64>) -> Result<(), String> {
+        let (lease, rooms) = {
+            let mut state = self.state.lock().map_err(|_| "desktop control lock poisoned")?;
+            let Some((room, _)) = state.active_cancel.as_ref().filter(|(_, path)| path == cancel) else { return Ok(()); };
+            let room = room.clone();
+            if state.input_revoking || generation.is_some_and(|expected| expected != state.control.generation)
+                || matches!(state.control.mode.as_str(), "human" | "stopped") { return Ok(()); }
+            std::fs::write(cancel, reason).map_err(|e| e.to_string())?;
+            state.retain_operator_hold(&room);
+            state.control.mode = "stopped".into();
+            state.control.owner = None;
+            state.control.generation = state.control.generation.checked_add(1).ok_or("desktop control generation overflow")?;
             state.observations.clear();
-            self.app_observations.lock().map_err(|_| "application observations lock poisoned")?.clear();
             self.persist_control(&state.control)?;
-            let revoked = state.input_lease.take();
-            state.input_revoking = revoked.is_some();
-            revoked
-        } else { None }
+            let lease = state.input_lease.take();
+            state.input_revoking = lease.is_some();
+            let rooms = self.retire_applications(&mut state, None)?;
+            (lease, rooms)
         };
-        if let Some(lease) = revoked { self.revoke_native_input(lease).await?; }
-        Ok(())
+        self.finish_teardown(lease, rooms, false).await
+    }
+
+    fn control_evidence(&self) -> Result<Evidence, String> {
+        if self.last_native.lock().map_err(|_| "native status poisoned")?.is_some() {
+            return self.cached_status();
+        }
+        // Lifecycle and operator control can precede the first native request.
+        // No screen or permission has been observed, so never report readiness.
+        let control = self.state.lock().map_err(|_| "desktop control lock poisoned")?.control.clone();
+        Ok(Evidence {
+            status: if control.mode == "stopped" { "stopped" } else { "unavailable" }.into(),
+            permissions: Permissions { screen_capture: false, accessibility: false },
+            control, screens: Vec::new(), observation: None, effect: None, view_image_ref: None,
+            applications: Vec::new(), presentation_intent: None,
+        })
     }
 
     fn cached_status(&self) -> Result<Evidence, String> {
@@ -1639,7 +1806,7 @@ pub async fn run_desktop_host() -> Result<(), String> {
             read = stdin.read(&mut input) => { if read.map_err(|e| e.to_string())? == 0 { break; } }
         }
     }
-    if let Some(path) = &host
+    if let Some((_, path)) = &host
         .state
         .lock()
         .map_err(|_| "desktop control lock poisoned")?

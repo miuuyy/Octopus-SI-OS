@@ -20,6 +20,7 @@ const streamListeners = new Set();
 let activeAttempt;
 const streamedAudio = [];
 w.octopusTransport = {
+  requestMicrophoneAccess: async () => ({ granted: true, status: "granted" }),
   startDictationStream: async ({ attemptId }) => { activeAttempt = attemptId; return { ok: true, value: null }; },
   appendDictationAudio: (attemptId, bytes) => streamedAudio.push({ attemptId, bytes }),
   finishDictationStream: async () => {
@@ -145,6 +146,37 @@ const cancelDictation = async () => {
   await act(async () => { query("textarea").dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
 };
 const latestBars = () => draws.at(-1).splice(0).map(({ x, width, height }) => ({ x: Math.round(x * 100) / 100, width, height }));
+
+test("dictation requests the microphone only after confirmation and ignores a late grant after cancellation", async () => {
+  const { useLocalDictation, ClientPreferencesProvider } = await compiled;
+  let current, approve;
+  function Capture() {
+    current = useLocalDictation({ accessProfile: "live", composerId: "permission", onTranscriptStart: noop,
+      onTranscriptUpdate: noop, onTranscriptCancel: noop, onTranscriptInsert: noop, onTranscriptSend: noop });
+    return null;
+  }
+  const original = w.octopusTransport;
+  const before = media.tracks.length;
+  try {
+    const prompts = [];
+    w.octopusTransport = { ...original, platform: "win32", requestMicrophoneAccess: async () => {
+      prompts.push("microphone");
+      return { granted: false, status: "denied" };
+    } };
+    await act(async () => root.render(React.createElement(ClientPreferencesProvider, { profile: "live" }, React.createElement(Capture))));
+    await current.prepareDictation(Promise.resolve(false));
+    assert.equal(prompts.length, 0);
+    await act(async () => current.startDictation());
+    assert.equal(current.microphoneIssue.settings, "microphone");
+    assert.equal(prompts.length, 1);
+    w.octopusTransport.requestMicrophoneAccess = () => new Promise(resolve => { approve = resolve; });
+    let pending;
+    await act(async () => { pending = current.startDictation(); });
+    await act(async () => { current.abortDictation(); approve({ granted: true, status: "granted" }); await pending; });
+    assert.equal(current.phase, "idle");
+    assert.equal(media.tracks.length, before);
+  } finally { w.octopusTransport = original; await act(async () => root.render(null)); }
+});
 
 test("initial mount effects preserve dictation started immediately after commit", async () => {
   const { useLocalDictation, ClientPreferencesProvider } = await compiled;

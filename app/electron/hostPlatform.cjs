@@ -35,16 +35,36 @@ function windowsRuntimeCommand(binary) {
   return "& '" + binary.replaceAll("'", "''") + "' up";
 }
 
-function runtimeEnvironment(root, home, platform = process.platform) {
-  if (platform !== "win32") return {};
+function windowsPublicationLock(home) {
+  return path.win32.join(home, "state", "publication.lock");
+}
+
+function windowsHomeEnvironment(home) {
   const codex = windowsCodexHome(home);
   return {
-    OCTOPUS_PUBLICATION_LOCK_FILE: path.win32.join(home, "state", "publication.lock"),
+    OCTOPUS_HOME: home,
+    OCTOPUS_PUBLICATION_LOCK_FILE: windowsPublicationLock(home),
     OCTOPUS_MACHINE_CODEX_AUTH_FILE: path.win32.join(codex, "auth.json"),
     OCTOPUS_MACHINE_CODEX_AUTH_LOCK_FILE: path.win32.join(codex, "auth.lock"),
-    HOME: require("node:os").homedir(),
-    PATH: [path.win32.join(root, "bin", "python"), path.win32.join(root, "bin"), process.env.PATH].filter(Boolean).join(";"),
   };
 }
 
-module.exports = { nativePath, localEndpoint, executableName, isExecutable, windowsCodexHome, windowsRuntimeCommand, runtimeEnvironment };
+function windowsRuntimeEnvironment({ installationRoot, home, runtimeBinary, sourceRegistry, userRoot, inheritedPath }) {
+  const bin = path.win32.join(installationRoot, "bin");
+  const search = new Map();
+  for (const dir of [path.win32.join(bin, "python"), path.win32.dirname(runtimeBinary), bin, ...(inheritedPath ?? "").split(";")]) {
+    if (!dir) continue;
+    const key = path.win32.normalize(dir).toLowerCase();
+    if (!search.has(key)) search.set(key, dir);
+  }
+  return {
+    ...windowsHomeEnvironment(home),
+    OCTOPUS_INSTALLATION_ROOT: installationRoot,
+    OCTOPUS_SOURCE_REGISTRY: sourceRegistry,
+    OCTOPUS_RUNTIME_BIN: runtimeBinary,
+    HOME: userRoot,
+    PATH: [...search.values()].join(";"),
+  };
+}
+
+module.exports = { nativePath, localEndpoint, executableName, isExecutable, windowsCodexHome, windowsRuntimeCommand, windowsPublicationLock, windowsHomeEnvironment, windowsRuntimeEnvironment };

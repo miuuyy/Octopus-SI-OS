@@ -1,5 +1,7 @@
 import { settingsTargetProps } from "./settingsCatalog";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { missingDeviceError } from "../../clientMediaAccess";
+import { systemSettingsAction, useMediaDevices, useMediaPermission } from "../../useMediaPermission";
 import { useClientPreferences, useSetClientPreferences, type DictationProvider } from "../../clientPreferences";
 import { OcButton, OcCard, OcGroup, OcSelect, OcSettingsRow, OcStatus, OcSwitch, OcTextField } from "../../design-system/components";
 import type { OctopusClientAccessProfile } from "../../electron";
@@ -12,64 +14,24 @@ export function VoiceAudioSection({ accessProfile, recordingId, onShowAllRecordi
   const preferences = useClientPreferences();
   const setClientPreferences = useSetClientPreferences();
   const keyboardShortcuts = useKeyboardShortcuts(accessProfile);
-  const [audioInputs, setAudioInputs] = useState<Array<{ deviceId: string; label: string }>>([]);
-  const [audioOutputs, setAudioOutputs] = useState<Array<{ deviceId: string; label: string }>>([]);
-  const [deviceError, setDeviceError] = useState("");
-  const [deviceLoading, setDeviceLoading] = useState(true);
+  const lab = accessProfile === "lab";
+  const microphone = useMediaPermission("microphone", accessProfile === "live");
+  const { devices, error: deviceError } = useMediaDevices(lab ? "off" : microphone.canCapture || accessProfile === "watch" ? "all" : "outputs");
+  const deviceLoading = !lab && !devices;
+  const missing = microphone.granted && devices && !devices.some((item) => item.kind === "audioinput") ? missingDeviceError("microphone") : null;
+  const action = microphone.action ?? systemSettingsAction(missing?.settings);
   const [dictionaryExpanded, setDictionaryExpanded] = useState(false);
   const [dictionaryDraft, setDictionaryDraft] = useState<{ id: string; phrase: string; replacement: string } | null>(null);
   useAppErrorToast(deviceError);
 
-  useEffect(() => {
-    let cancelled = false;
-    const mediaDevices = navigator.mediaDevices;
-    const refresh = async () => {
-      setDeviceLoading(true);
-      if (accessProfile === "lab") {
-        if (!cancelled) {
-          setAudioInputs([{ deviceId: "test-microphone", label: "Test microphone" }]);
-          setAudioOutputs([{ deviceId: "test-speaker", label: "Test speaker" }]);
-          setDeviceError("");
-          setDeviceLoading(false);
-        }
-        return;
-      }
-      if (!mediaDevices?.enumerateDevices) {
-        if (!cancelled) {
-          setDeviceError("Audio device enumeration is unavailable in this client host.");
-          setDeviceLoading(false);
-        }
-        return;
-      }
-      try {
-        const devices = await mediaDevices.enumerateDevices();
-        if (cancelled) return;
-        setAudioInputs(settingsAudioDevices(devices.filter((device) => device.kind === "audioinput"), "Microphone"));
-        setAudioOutputs(settingsAudioDevices(devices.filter((device) => device.kind === "audiooutput"), "Speaker"));
-        setDeviceError("");
-      } catch (failure) {
-        if (!cancelled) setDeviceError(failure instanceof Error ? failure.message : String(failure));
-      } finally {
-        if (!cancelled) setDeviceLoading(false);
-      }
-    };
-    void refresh();
-    const onDeviceChange = () => void refresh();
-    mediaDevices?.addEventListener?.("devicechange", onDeviceChange);
-    return () => {
-      cancelled = true;
-      mediaDevices?.removeEventListener?.("devicechange", onDeviceChange);
-    };
-  }, [accessProfile]);
-
-  const inputOptions = useMemo(
-    () => settingsAudioOptions(audioInputs, preferences.audioInputDeviceId, "System default"),
-    [audioInputs, preferences.audioInputDeviceId],
-  );
-  const outputOptions = useMemo(
-    () => settingsAudioOptions(audioOutputs, preferences.audioOutputDeviceId, "System default"),
-    [audioOutputs, preferences.audioOutputDeviceId],
-  );
+  const inputOptions = useMemo(() => settingsAudioOptions(lab
+    ? [{ deviceId: "test-microphone", label: "Test microphone" }]
+    : settingsAudioDevices((devices ?? []).filter((device) => device.kind === "audioinput"), "Microphone"),
+  preferences.audioInputDeviceId, "System default"), [devices, lab, preferences.audioInputDeviceId]);
+  const outputOptions = useMemo(() => settingsAudioOptions(lab
+    ? [{ deviceId: "test-speaker", label: "Test speaker" }]
+    : settingsAudioDevices((devices ?? []).filter((device) => device.kind === "audiooutput"), "Speaker"),
+  preferences.audioOutputDeviceId, "System default"), [devices, lab, preferences.audioOutputDeviceId]);
 
   function beginDictionaryEntry(id = "") {
     const existing = preferences.dictationDictionary.find((entry) => entry.id === id);
@@ -111,16 +73,18 @@ export function VoiceAudioSection({ accessProfile, recordingId, onShowAllRecordi
       <OcGroup title="Devices" description="Capture and playback devices used by voice surfaces.">
         <OcCard>
           <OcSettingsRow {...settingsTargetProps("voice.microphone")}
-            control={(
+            control={action ? (
+              <OcButton disabled={microphone.requesting} onClick={action.onSelect}>{action.label}</OcButton>
+            ) : (
               <OcSelect<string>
-                disabled={deviceLoading || inputOptions.length === 0}
+                disabled={deviceLoading || Boolean(missing || microphone.issue)}
                 label="Microphone"
                 onChange={(audioInputDeviceId) => setClientPreferences({ audioInputDeviceId })}
                 options={inputOptions}
                 value={preferences.audioInputDeviceId}
               />
             )}
-            description="Used for dictation and Voice."
+            description={microphone.issue?.message ?? missing?.message ?? "Used by dictation and Voice."}
             label="Microphone"
           />
           <OcSettingsRow {...settingsTargetProps("voice.speaker")}

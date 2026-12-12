@@ -84,7 +84,7 @@ const commandPresentation: Partial<Record<ClientCommandId, { glyph: GlyphName; g
   open_terminal: { glyph: "terminal", group: "Panels" },
   open_browser: { glyph: "browser", group: "Panels" },
   new_workspace_tab: { glyph: "plus", group: "Panels" },
-  focus_browser_address: { glyph: "search", group: "Navigation" },
+  focus_browser_address: { glyph: "browser", group: "Panels" },
   open_changes: { glyph: "changes", group: "Panels" },
   review_changes: { glyph: "changes", group: "Task" },
   start_dictation: { glyph: "microphone", group: "Task" },

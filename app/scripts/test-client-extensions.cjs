@@ -4,13 +4,15 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { createClientExtensionStore } = require("../electron/clientExtensions.cjs");
+const { nativeWindowsStorage } = require("../electron/windowsStorage.cjs");
 const {
   PROVIDER_CREDENTIAL_REPAIR_EXTENSION,
   readClientExtensionActionStatuses,
 } = require("../electron/clientExtensionActions.cjs");
 
 async function main() {
-  const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "octopus-client-extensions-"));
+  if (process.platform === "win32") nativeWindowsStorage().configureFileOwner();
+  const temporary = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "octopus-client-extensions-"));
   const root = path.join(temporary, "extensions");
   let store = createClientExtensionStore({ root });
   try {
@@ -318,7 +320,12 @@ async function main() {
     assert.equal(snapshot.credentials[inputId].decision_key.origin, "https://openrouter.ai");
     assert.equal(JSON.stringify(snapshot).includes(secret), false);
     const credentialFile = path.join(root, "credentials", `${inputId}.json`);
-    assert.equal((await fs.stat(credentialFile)).mode & 0o777, 0o600);
+    if (process.platform === "win32") {
+      nativeWindowsStorage().assertPrivate(path.dirname(credentialFile));
+      nativeWindowsStorage().assertPrivate(credentialFile);
+    } else {
+      assert.equal((await fs.stat(credentialFile)).mode & 0o777, 0o600);
+    }
     assert.deepEqual(await store.credential(inputId, "decision_key"), {
       origin: "https://openrouter.ai",
       checkPath: "/api/v1/key",
@@ -349,7 +356,7 @@ async function main() {
     assert.equal(snapshot.stateStatus, "invalid");
     assert.equal(verifiedInstalled(snapshot).length, 0);
   } finally {
-    store.close();
+    await store.close();
     await fs.rm(temporary, { recursive: true, force: true });
   }
 }

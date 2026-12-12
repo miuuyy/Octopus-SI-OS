@@ -3,6 +3,31 @@ const { EventEmitter } = require("node:events");
 const test = require("node:test");
 const { createClientBrowser } = require("../electron/clientBrowser.cjs");
 
+test("Open browser restores the operator's address bar and never takes a worker page", () => {
+  const { buildSync } = require("esbuild");
+  const { outputFiles } = buildSync({ entryPoints: [require.resolve("../src/components/shell/operatorShellState.ts")],
+    bundle: true, platform: "node", format: "cjs", write: false });
+  const storage = new Map();
+  const client = { localStorage: { setItem: (key, value) => storage.set(key, value), getItem: key => storage.get(key) } };
+  const module = { exports: {} };
+  Function("module", "exports", "require", "window", outputFiles[0].text)(module, module.exports, require, client);
+  const { browserAddressTab, writeSecondaryPaneStateAtKey, readSecondaryPaneStateAtKey } = module.exports;
+  const task = { id: "task", target: { kind: "worker_environment", target: { panelKind: "browser" } } };
+  const page = { id: "page", target: { kind: "client_browser", pageId: "local", url: "https://example.test/" } };
+  const launcher = { id: "new", target: { kind: "launcher", runId: "", workspaceKey: "octopus-os" } };
+  const browser = { id: "address", target: { ...launcher.target, browserOnly: true } };
+  assert.equal(browserAddressTab([task], task.id), undefined);
+  assert.equal(browserAddressTab([page, task, launcher], task.id), page);
+  assert.equal(browserAddressTab([page, task, launcher], launcher.id), launcher);
+  assert.equal(browserAddressTab([page, browser], page.id), page);
+  assert.equal(browserAddressTab([page, browser, task], task.id), browser);
+  writeSecondaryPaneStateAtKey("main", "tabs", { activeTabId: browser.id, open: true, tabs: [browser, page] });
+  const restored = readSecondaryPaneStateAtKey("main", "tabs");
+  assert.deepEqual(restored.tabs, [browser]);
+  assert.equal(restored.activeTabId, browser.id);
+  assert.doesNotMatch(storage.get("tabs"), /example\.test/);
+});
+
 test("client links own isolated tabs, stay inside their window, and revoke access without granting model control", () => {
   const views = [], sent = [];
   const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false, getZoomFactor: () => 1.5, send: (...args) => sent.push(args) });

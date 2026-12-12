@@ -203,14 +203,12 @@ async function configureOctopusOsDriver(
     ["worker_environment_kind_id", "worker_environment_kind", "kind", "id"],
   );
   const toolRoot = await fs.realpath(path.join(registryRoot, "tool"));
-  const allTools = await installedDescriptorIds(toolRoot, "tool.json", ["id"]);
+  const toolDocuments = await installedDescriptors(toolRoot, "tool.json", ["id"]);
+  const allTools = [...toolDocuments.keys()].sort();
   const toolIds = [];
   const doorInterfaces = new Set();
   for (const toolId of allTools) {
-    const tool = (await readRegularJsonDocument(
-      path.join(toolRoot, toolId, "tool.json"),
-      `tool descriptor ${toolId}`,
-    )).document;
+    const tool = toolDocuments.get(toolId);
     if (arrayValue(tool.supported_worker_environment_kinds).map(stringValue).includes(driverName)) {
       toolIds.push(toolId);
       doorInterfaces.add(requiredSafeRegistryId(tool.interface, `tool '${toolId}' owner interface`));
@@ -395,30 +393,19 @@ async function configureOctopusOsProjectDefaults(
     throw new Error("configure_project_defaults requires 1 to 64 capability entries");
   }
   const seenCapabilities = new Set();
-  const [allInterfaces, allTools, allKinds] = await Promise.all([
+  const [allInterfaces, toolDocuments, allKinds] = await Promise.all([
     installedDescriptorIds(path.join(registryRoot, "interface"), "interface.json", ["id", "rule_id"]),
-    installedDescriptorIds(path.join(registryRoot, "tool"), "tool.json", ["id"]),
+    installedDescriptors(path.join(registryRoot, "tool"), "tool.json", ["id"]),
     installedDescriptorIds(path.join(registryRoot, "worker_environment_kind"), "worker_environment_kind.json", ["worker_environment_kind_id", "worker_environment_kind", "kind", "id"]),
   ]);
   const hasApplication = entries.some((entry) => stringValue(entry?.action) === "configure_application");
   const hasDriver = entries.some((entry) => stringValue(entry?.action) === "configure_driver");
   const interfaceRoot = hasApplication ? await fs.realpath(path.join(registryRoot, "interface")) : null;
   const kindRoot = hasDriver ? await fs.realpath(path.join(registryRoot, "worker_environment_kind")) : null;
-  const toolRoot = hasDriver && allTools.length > 0 ? await fs.realpath(path.join(registryRoot, "tool")) : null;
+  const allTools = [...toolDocuments.keys()].sort();
   const applicationDocuments = hasApplication
     ? await readInstalledApplicationManifestDocuments(registryRoot)
     : [];
-  const toolDocuments = new Map();
-  if (hasDriver && toolRoot) {
-    await Promise.all(allTools.map(async (toolId) => {
-      const doc = (await readRegularJsonDocument(
-        path.join(toolRoot, toolId, "tool.json"),
-        `tool descriptor ${toolId}`,
-      )).document;
-      toolDocuments.set(toolId, doc);
-    }));
-  }
-
   const eeStates = new Map();
   const loadEeState = async (eeId, expectedDigest) => {
     const environment = scope.byId.get(eeId);
@@ -619,8 +606,12 @@ function parseDriverHostSlots(value, descriptor, driverName) {
 }
 
 async function installedDescriptorIds(root, fileName, identityFields) {
+  return [...(await installedDescriptors(root, fileName, identityFields)).keys()].sort();
+}
+
+async function installedDescriptors(root, fileName, identityFields) {
   const entries = await readDirectoryEntries(root);
-  const ids = [];
+  const documents = new Map();
   for (const entry of entries) {
     if (!entry.isDirectory() || !safeInterfacePathSegment(entry.name)) continue;
     const descriptor = await readOptionalRegularJsonDocument(
@@ -630,7 +621,7 @@ async function installedDescriptorIds(root, fileName, identityFields) {
     if (!descriptor) continue;
     const identity = identityFields.map((field) => stringValue(descriptor.document[field])).find(Boolean);
     if (identity !== entry.name) throw new Error(`${fileName} descriptor '${entry.name}' has drifted identity`);
-    ids.push(entry.name);
+    documents.set(entry.name, descriptor.document);
   }
-  return ids.sort();
+  return documents;
 }

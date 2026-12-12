@@ -33,10 +33,14 @@ jobs:
         run: npm --prefix app ci --ignore-scripts
       - name: Build the native filesystem module
         run: node app/native/build.cjs
+      - name: Exercise extensions, private settings and Home archival as the Windows user
+        run: node --test app/scripts/test-client-extensions.cjs app/scripts/test-private-configuration.cjs app/scripts/test-windows-home-archive.cjs
+      - name: Read setup progress from a second Windows process
+        run: node app/scripts/test-client-setup.cjs --live-progress
       - name: Check private storage, named pipes and desktop interactions
         run: |
           ./.github/windows-test-owner.ps1
-          node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs
+          node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs app/scripts/test-windows-document.cjs app/scripts/test-windows-desktop-host.cjs app/scripts/test-windows-desktop-registry.cjs registry/worker_environment_kind/desktop_session/packages/octopus-system-gui-env/native/windows/driver.test.cjs
   contracts:
     name: Windows storage and process contracts
     concurrency:
@@ -76,6 +80,7 @@ jobs:
             '-p octopus-process-session-tool-runtime --test windows_authority'
             '-p octopus-process-session-tool-runtime --lib windows_delegation_'
             '-p octopus-verifiers --test windows_delegation'
+            '-p octopus-browser-session-env --lib native_transport_authenticates_admitted_body_and_preserves_partial_and_chunked_frames'
             '-p octopus-workspace-substrate -p octopus-system-workspace-env -p octopus-system-room-env --lib -- windows_room_'
             '-p octopus-system-room-env --test tool_process_lifecycle -- --exact file_write_process_reports_active_before_completion_and_accepts_release'
             '-p octopus-system-room-env --test tool_process_lifecycle -- --exact ordered_file_write_process_reports_durable_partial_effects'
@@ -155,9 +160,7 @@ jobs:
         run: npm --prefix app run package:windows
       - name: Install, boot a temporary Home and uninstall
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        run: |
-          ./.github/windows-test-owner.ps1
-          node app/scripts/test-windows-installation.cjs
+        run: node app/scripts/test-windows-installation.cjs
       - name: Record the verified installer for release assembly
         shell: bash
         working-directory: app/build

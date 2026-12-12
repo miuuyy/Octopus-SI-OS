@@ -6,7 +6,7 @@
   },
   "process": {
     "bin": "target/debug/octopus-browser-session-tool",
-    "private_read_subpaths": [{"path": "secrets/browser-native-host.auth", "optional": true}],
+    "private_read_subpaths": [{"path": "secrets/browser-native-host.auth", "optional": true, "connect": {"root_slot": "browser_native_host_root", "relative_path": "engine.sock"}}],
     "authority": {
       "read_root_slots": [], "write_root_slots": [], "executable_root_slots": [],
       "read_paths": [], "write_paths": [], "executable_paths": [], "executable_commands": [],

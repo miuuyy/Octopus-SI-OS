@@ -17,7 +17,7 @@ import { useWorkspacePanePresentation } from "./WorkspacePaneManager";
 import { WorkspacePaneActionMenu, WorkspacePaneLauncher, type WorkspacePaneAddAction, type WorkspacePaneLauncherAddress } from "./WorkspacePaneLauncher";
 
 export type WorkspacePaneTab = PaneTabPresentation & {
-  launcher?: boolean;
+  launcher?: "workspace" | "browser";
   showWhenSingle?: boolean;
 };
 
@@ -84,12 +84,13 @@ export function WorkspaceSurfacePane({
   const launcherRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const handledLauncherFocus = useRef(0);
-  const launcherTabId = tabs.find((tab) => tab.id === activeTabId && tab.launcher)?.id;
+  const launcherTab = tabs.find((tab) => tab.id === activeTabId && tab.launcher);
+  const launcherTabId = launcherTab?.id;
   const showLauncher = tabs.length === 0 || Boolean(launcherTabId);
   const wasShowingLauncher = useRef(showLauncher);
 
   useLayoutEffect(() => {
-    if (!showLauncher || !launcherFocus || launcherFocus.tabId !== activeTabId || launcherFocus.tick === handledLauncherFocus.current) return;
+    if (!launcherFocus || launcherFocus.tabId !== activeTabId || launcherFocus.tick === handledLauncherFocus.current) return;
     handledLauncherFocus.current = launcherFocus.tick;
     const input = browserAddressRef?.current;
     if (input && !input.disabled) {
@@ -202,6 +203,7 @@ export function WorkspaceSurfacePane({
             actions={addActions}
             address={launcherAddress}
             addressRef={browserAddressRef}
+            browserOnly={launcherTab?.launcher === "browser"}
             key={launcherTabId ?? ""}
             onAction={selectAction}
             onClose={closeLauncher}

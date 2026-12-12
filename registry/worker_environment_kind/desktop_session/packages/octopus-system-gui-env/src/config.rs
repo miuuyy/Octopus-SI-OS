@@ -9,12 +9,7 @@ pub(crate) const CONFIG_FILE: &str = "desktop.json";
 const MAX_REQUEST_TIMEOUT_MS: u64 = 600_000;
 const MAX_RESPONSE_BYTES: usize = crate::protocol::MAX_NATIVE_RESULT_BYTES;
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct AppApprovalConfig {
-    pub(crate) operator_interface: octopus_descriptors::InterfaceId,
-    pub(crate) resume_tool: String,
-}
+pub(crate) use crate::app_authorization::AppApprovalConfig;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -511,12 +506,7 @@ pub struct ApplicationInstructionResource {
     pub content_sha256: String,
 }
 
-#[derive(Clone, Debug, serde::Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ApplicationInstructionText {
-    pub content_sha256: String,
-    pub text: String,
-}
+pub use crate::protocol::ApplicationInstructionText;
 
 #[derive(Clone, Debug, serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -526,17 +516,6 @@ pub struct ApplicationInstructionCatalog {
     pub aliases: BTreeMap<String, Vec<String>>,
     pub suppressed_bundle_ids: std::collections::BTreeSet<String>,
     pub http_scheme: Option<ApplicationInstructionText>,
-}
-
-impl ApplicationInstructionText {
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        use sha2::Digest;
-        if self.text.trim().is_empty() || self.text.len() > 32768 || self.text.contains('\0')
-            || hex::encode(sha2::Sha256::digest(self.text.as_bytes())) != self.content_sha256 {
-            return Err("native application instructions require bounded UTF-8 text and its exact content digest".into());
-        }
-        Ok(())
-    }
 }
 
 impl ApplicationInstructionResource {

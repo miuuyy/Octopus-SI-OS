@@ -179,7 +179,10 @@ function fakeElectron(world) {
         getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 }, scaleFactor: world.scaleFactor }),
         getCursorScreenPoint: () => world.cursorPoint ?? ({ x: 0, y: 0 }),
       }),
-      session: { defaultSession: { setPermissionRequestHandler: () => {}, setPermissionCheckHandler: () => {} } },
+      session: { defaultSession: {
+        setPermissionRequestHandler: handler => { world.mediaRequest = handler; },
+        setPermissionCheckHandler: handler => { world.mediaCheck = handler; },
+      } },
       shell: { openExternal: async (url) => { world.events.push(["external", url]); }, openPath: async () => "", showItemInFolder: () => {} },
       systemPreferences: world.touchId === false ? {} : {
         getMediaAccessStatus: device => world.mediaAccess?.[device] ?? "granted",
@@ -226,6 +229,7 @@ function fakeTerminalHost(world) {
       resize: (...args) => world.events.push(["terminal-resize", ...args]),
       close: () => true,
       closeOwner: (...args) => world.events.push(["terminal-close-owner", ...args]),
+      closeDocument: (...args) => world.events.push(["terminal-close-document", ...args]),
       closeSender: (...args) => world.events.push(["terminal-close-sender", ...args]),
       closeAll: () => world.events.push(["terminal-close-all"]),
       interruptLaunch: () => { world.events.push(["interrupt-launch"]); return world.interruptedLaunches ?? 1; },
@@ -267,7 +271,11 @@ function overrides(world) {
     "./workspaceSetup.cjs": (real) => ({ ...real, recoverWorkspaceTransactions: async () => { world.events.push(["recover-workspace"]); } }),
     "./localPackages.cjs": (real) => ({
       ...real,
-      recoverLocalPackageTransactions: async () => { world.events.push(["recover-packages"]); await world.recoveryGate; },
+      recoverLocalPackageTransactions: async ({ activeRegistryRoot }) => {
+        world.events.push(["recover-packages"]);
+        await world.recoveryGate;
+        fs.mkdirSync(activeRegistryRoot, { recursive: true });
+      },
       registerLocalPackageMutationGuard: () => () => {},
       withLocalPackageInstallation: async (roots) => { throw new Error(`${roots.packageId} is not installed in this fixture`); },
     }),
@@ -342,9 +350,27 @@ async function launchMain(options = {}) {
   const replaced = overrides(world);
   if (options.platform === "win32") {
     replaced["node:os"] = () => ({ ...os, release: () => "10.0.26100" });
-    replaced["./hostPlatform.cjs"] = (real) => ({ ...real, windowsCodexHome: () => codexHome });
+    const accountHome = path.join(home, "interfaces", "world_provider_codex", "app-server-home");
+    replaced["./hostPlatform.cjs"] = (real) => ({ ...real, windowsCodexHome: () => accountHome });
+    replaced["./codexUsage.cjs"] = () => ({ createCodexUsageReader: ({ codexHome }) => ({
+      readUsage: () => ({ codexHome }),
+    }) });
+    const recordDictation = ({ cwd, env, codexExecutable }) => world.events.push(["dictation-scope", cwd, env?.CODEX_HOME, codexExecutable]);
+    replaced["./clientDictation.cjs"] = real => ({ ...real, async transcribeClientDictation(_request, options) {
+      recordDictation(options);
+      return { text: "Fixture" };
+    } });
+    replaced["./clientDictationStream.cjs"] = () => ({ createClientDictationStream(_request, options) {
+      recordDictation(options);
+      return { ready: Promise.resolve(), close() {} };
+    } });
     replaced["./windowsStorage.cjs"] = () => ({
-      privateDirectorySync: directory => fs.mkdirSync(directory, { recursive: true, mode: 0o700 }),
+      nativeWindowsStorage: () => ({ configureFileOwner() { world.fileOwnerConfigured = true; } }),
+      prepareAccountDirectory(directory) { assert.equal(directory, accountHome); },
+      privateDirectorySync(directory) {
+        assert.equal(world.fileOwnerConfigured, true, "Configure the Windows file owner before creating Home");
+        fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      },
       preparePublicationLock(directory) {
         assert.equal(directory, home);
         const lock = path.join(directory, "publication.lock");
@@ -411,6 +437,22 @@ async function launchMain(options = {}) {
 }
 
 const surface = { kind: "surface", runId: "run-1", surfaceId: "chat", workspaceKey: "octopus-os" };
+
+test("Windows usage and both dictation modes use the selected Home and bundled Codex", async () => {
+  const main = await launchMain({ platform: "win32" });
+  const [primary] = main.windows();
+  const token = await main.unlock(primary);
+  const codexHome = path.join(main.world.home, "interfaces", "world_provider_codex", "app-server-home");
+  const binary = path.join(main.world.root, "install", "bin", "codex.exe");
+  const usage = await main.invoke("octopus:client-codex-usage-read", primary, token, {});
+  assert.notEqual(codexHome, main.world.codexHome);
+  assert.equal(usage.codexHome, codexHome);
+  const request = { attemptId: require("node:crypto").randomUUID(), sampleRateHz: 24_000, bytes: Buffer.alloc(44) };
+  assert.equal((await main.invoke("octopus:transcribe-dictation", primary, token, request)).ok, true);
+  assert.equal((await main.invoke("octopus:dictation-stream-start", primary, token, request)).ok, true);
+  assert.deepEqual(main.eventsOf("dictation-scope"), Array(2).fill(["dictation-scope", codexHome, codexHome, binary]));
+  primary.destroy();
+});
 
 test("streaming dictation binds audio, events and finalization to the unlocked owner window and closes on lock", async () => {
   const main = await launchMain();
@@ -572,9 +614,10 @@ test("startup paints the primary window before Home recovery, and a second insta
   assert.deepEqual(names(main, ["window", "recover-packages"]), ["window", "recover-packages"]);
   assert.equal(main.world.runtimeHosts.length, 1);
   assert.equal(main.eventsOf("runtime-start").length, 0, "the client observes the runtime and never starts it");
-  await until(() => main.log().some((entry) => entry.event === "browser.native_host.unavailable"), "startup initialization completes");
-  assert.equal(main.log().some((entry) => entry.event === "client.startup_failed"), false);
   const [primary] = main.windows();
+  await main.invoke("octopus:projection-read", primary, await main.unlock(primary), { method: "projection.operator.os.scope" });
+  assert.equal(main.log().some((entry) => entry.event === "browser.native_host.unavailable"), false);
+  assert.equal(main.log().some((entry) => entry.event === "client.startup_failed"), false);
   primary.minimized = true;
   main.emitApp("second-instance");
   await settle(5);
@@ -856,6 +899,47 @@ test("quick task, Worker Environment popout and global dictation hand their requ
   assert.equal(main.sendSync("octopus:access-inherit", replacement, claimOf(replacement)), token);
 });
 
+test("terminal input belongs to the mounted view and the current window's access", async (t) => {
+  const main = await launchMain();
+  const [primary] = main.windows();
+  const token = await main.unlock(primary);
+  const request = { terminalId: "user-tab" };
+  const invoke = (action, ...args) => main.invoke("octopus:terminal-" + action, primary, token, ...args);
+  const pending = Promise.withResolvers();
+  globalThis.window = { octopusTransport: {
+    openTerminal: () => pending.promise,
+    writeTerminal: (...args) => invoke("write", ...args),
+    resizeTerminal: (...args) => invoke("resize", ...args),
+    onTerminalExit: () => () => {},
+    onTerminalData: () => () => {},
+  } };
+  t.after(() => { delete globalThis.window; });
+  const { createShellSession } = require("../src/components/terminal/shellSession.ts");
+  const shell = createShellSession(() => request);
+  const output = [];
+  const subscribe = () => shell.subscribe({ onInitLog: (log) => output.push(log), onData: (data) => output.push(data) });
+  const detach = subscribe();
+  const opening = shell.open({ cols: 90, rows: 32 });
+  detach();
+  const unmount = subscribe();
+  pending.resolve(await invoke("open", request));
+  await opening;
+  shell.write("late input");
+  assert.deepEqual(output, []);
+  await shell.open({ cols: 90, rows: 32 });
+  shell.write("current input");
+  unmount();
+  shell.write("\x1b[1;1R");
+  shell.resize({ cols: 80, rows: 24 });
+  await invoke("close", request.terminalId);
+  assert.deepEqual(main.eventsOf("terminal-write").map((event) => event.at(-1)), ["current input"]);
+  assert.deepEqual(main.eventsOf("terminal-resize"), []);
+  primary.webContents.emit("did-navigate");
+  assert.deepEqual(main.eventsOf("terminal-close-document"), [["terminal-close-document", primary.webContents.id]]);
+  await main.unlock(primary);
+  await assert.rejects(invoke("open", request), /current authenticated Octopus window/);
+});
+
 test("the launch terminal belongs to the primary window, reuses its shell and opens the runtime's prepared command", async () => {
   const main = await launchMain();
   const [primary] = main.windows();
@@ -1129,6 +1213,52 @@ export const outcome: Exact<ClientWindowOpenOutcome, { opened: true; windowId: s
 });
 
 
+test("media permissions use the unlocked client frame and the platform's own prompt and settings", async () => {
+  for (const platform of ["win32", "darwin"]) {
+    const main = await launchMain({ platform });
+    const [win] = main.windows();
+    const contents = win.webContents;
+    contents.mainFrame.url = require("node:url").pathToFileURL(win.loads[0][1]).href;
+    const details = { isMainFrame: true, requestingUrl: contents.mainFrame.url };
+    const check = () => main.world.mediaCheck(contents, "media", "file://", details);
+    assert.equal(check(), false);
+    const token = await main.unlock(win);
+    const invoke = (channel, ...args) => main.invoke("octopus:" + channel, win, token, ...args);
+    assert.equal(check(), true);
+    main.world.mediaRequest(contents, "media", result => assert.equal(result, false), { ...details, isMainFrame: false });
+    const prompted = [];
+    main.electron.module.systemPreferences.askForMediaAccess = async device => { prompted.push(device); return true; };
+    main.world.mediaAccess = { microphone: "not-determined", camera: "denied" };
+    assert.equal((await invoke("microphone-access-status")).granted, false);
+    assert.equal((await invoke("request-camera-access")).granted, false);
+    assert.deepEqual(prompted, []);
+    assert.equal((await invoke("request-microphone-access")).granted, platform === "darwin");
+    assert.deepEqual(prompted, platform === "darwin" ? ["microphone"] : []);
+    assert.deepEqual(main.eventsOf("external"), []);
+    await invoke("system-settings", "microphone");
+    assert.equal(main.eventsOf("external").at(-1)[1], platform === "darwin"
+      ? "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" : "ms-settings:privacy-microphone");
+    await assert.rejects(invoke("system-settings", "ms-settings:other"), /Unknown/);
+    if (platform === "win32") {
+      await invoke("system-settings", "sound");
+      assert.equal(main.eventsOf("external").at(-1)[1], "ms-settings:sound");
+    }
+    await invoke("quick-task-open");
+    const quick = main.windows().at(-1);
+    quick.webContents.mainFrame.url = contents.mainFrame.url + "?window=quick-task";
+    main.world.mediaAccess.microphone = "granted";
+    assert.equal((await main.invoke("octopus:request-microphone-access", quick, token)).granted, true);
+    assert.equal(main.world.mediaCheck(quick.webContents, "media", "file://", { ...details, mediaType: "audio" }), true);
+    assert.equal(main.world.mediaCheck(quick.webContents, "media", "file://", { ...details, mediaType: "video" }), false);
+    quick.destroy();
+    contents.mainFrame.url = "file:///other.html";
+    assert.equal(check(), false);
+    await assert.rejects(invoke("request-microphone-access"), /unlocked/);
+    await assert.rejects(invoke("system-settings", "camera"), /unlocked/);
+    win.destroy();
+  }
+});
+
 test("Windows shell keeps caption controls, taskbar and menus with their client window", async () => {
   const main = await launchMain({ platform: "win32", files: {
     "window-state.json": { bounds: { x: -1850, y: -920, width: 1540, height: 1120 } },
@@ -1142,7 +1272,7 @@ test("Windows shell keeps caption controls, taskbar and menus with their client 
   assert.equal(main.world.menu, null);
   assert.deepEqual(primary.getBounds(), { x: 0, y: 0, width: 1440, height: 900 });
   assert.equal(primary.options.backgroundMaterial, "mica");
-  assert.equal(primary.options.titleBarOverlay.height, 48);
+  assert.equal(primary.options.titleBarOverlay.height, 36);
   const state = () => main.invoke("octopus:window-state", primary);
   assert.equal((await state()).windowsTitlebarOverlay, true);
   assert.equal((await state()).customWindowControls, false);
@@ -1151,7 +1281,7 @@ test("Windows shell keeps caption controls, taskbar and menus with their client 
   input("Equal", { control: true });
   input("Equal", { control: true, type: "keyUp" });
   const overlay = () => primary.calls.filter(([method]) => method === "setTitleBarOverlay").at(-1)[1];
-  assert.equal(overlay().height, 53);
+  assert.equal(overlay().height, 40);
   const theme = main.electron.module.nativeTheme;
   theme.inForcedColorsMode = true;
   theme.emit("updated");
@@ -1169,25 +1299,40 @@ test("Windows shell keeps caption controls, taskbar and menus with their client 
   input("AltLeft", { alt: true });
   input("ArrowLeft", { alt: true });
   input("AltLeft", { type: "keyUp" });
-  assert.equal(main.world.popup, undefined);
+  const activations = () => content.sentOn("octopus:windows-menu-activate");
+  assert.deepEqual(activations(), []);
   input("F10");
-  const menuTask = () => main.world.popup.template[0].submenu.find(({ label }) => label === "New Task");
-  assert.equal(menuTask().enabled, false);
+  input("AltLeft", { alt: true });
+  input("KeyV", { alt: true });
+  input("AltLeft", { type: "keyUp" });
+  assert.deepEqual(activations(), [[null], ["View"]]);
+  const snapshot = () => main.invoke("octopus:windows-menu-snapshot", primary);
+  const choose = (menu, item, win = primary) => main.invoke("octopus:windows-menu-finish", win, menu.id, item.command);
+  const task = menu => menu.groups.File.find(item => item.label === "New Task");
+  const locked = await snapshot();
+  assert.deepEqual(Object.keys(locked.groups), ["File", "Edit", "View", "Help"]);
+  assert.equal(task(locked).enabled, false);
+  await assert.rejects(choose(locked, task(locked)), /unavailable/);
   const token = await main.unlock(primary);
   main.world.mediaAccess = { camera: "denied", microphone: "restricted" };
   assert.deepEqual(await main.invoke("octopus:camera-access-status", primary, token), { granted: false, status: "denied" });
   assert.deepEqual(await main.invoke("octopus:request-microphone-access", primary, token), { granted: false, status: "restricted" });
   main.world.mediaAccess.microphone = "granted";
   assert.deepEqual(await main.invoke("octopus:microphone-access-status", primary, token), { granted: true, status: "granted" });
-  await assert.rejects(main.invoke("octopus:windows-privacy-settings", primary, token, "other"), /Unknown/);
-  await main.invoke("octopus:windows-privacy-settings", primary, token, "microphone");
-  assert.deepEqual(main.eventsOf("external").at(-1), ["external", "ms-settings:privacy-microphone"]);
-  await main.invoke("octopus:native-command-shortcuts", primary, token, { new_chat: ["Mod+KeyN"] });
-  await main.invoke("octopus:windows-menu", primary, { x: 8, y: 40 });
-  assert.equal(main.world.popup.options.y, 44);
-  assert.equal(menuTask().accelerator, "CommandOrControl+N");
-  menuTask().click();
+  await main.invoke("octopus:native-command-shortcuts", primary, token, { new_chat: ["Mod+KeyN"], next_surface: ["Mod+PageDown"] });
+  const menu = await snapshot();
+  assert.equal(task(menu).accelerator, "CommandOrControl+N");
+  assert.equal(menu.groups.View.find(item => item.label === "Next Surface").accelerator, "CommandOrControl+PageDown");
+  assert.equal(menu.groups.View.find(item => item.label === "Main Window").checked, true);
+  await choose(menu, task(menu));
+  await assert.rejects(choose(menu, task(menu)), /changed/);
   assert.deepEqual(content.sentOn("octopus:native-client-command"), [["new_chat"]]);
+  const copy = await snapshot();
+  let copies = 0;
+  content.copy = () => { copies++; };
+  await choose(copy, copy.groups.Edit.find(item => item.label === "Copy"));
+  assert.equal(copies, 1);
+  const pendingMenu = await snapshot();
   main.sendSync("octopus:history-navigation-state", primary, { canNavigateBack: true });
   primary.emit("app-command", { preventDefault() {} }, "browser-backward");
   assert.equal(content.sentOn("octopus:navigate-back").length, 1);
@@ -1208,12 +1353,14 @@ test("Windows shell keeps caption controls, taskbar and menus with their client 
   peer.webContents.mainFrame.url = content.mainFrame.url;
   assert.equal(main.sendSync("octopus:access-inherit", peer, claimOf(peer)), token);
   await assert.rejects(main.invoke("octopus:windows-unread-count", peer, token, 42), /unlocked primary/);
+  await assert.rejects(choose(pendingMenu, task(pendingMenu), peer), /changed/);
   await main.invoke("octopus:access-lock", primary, token);
   main.world.toast.emit("click");
   assert.equal(await pendingClick, false);
   assert.equal(main.world.tray.tooltip, "Octopus");
   assert.equal(primary.calls.filter(([method]) => method === "setOverlayIcon").at(-1)[1], null);
-  menuTask().click();
+  primary.focus();
+  await assert.rejects(choose(pendingMenu, task(pendingMenu)), /unavailable|changed/);
   assert.deepEqual(content.sentOn("octopus:native-client-command"), [["new_chat"]]);
   main.emitApp("will-quit");
   assert.equal(main.world.tray.destroyed, true);

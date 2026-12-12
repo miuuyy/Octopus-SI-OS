@@ -15,6 +15,7 @@ const KINDS = {
 };
 
 async function main() {
+  if (process.platform === "win32") require("../electron/windowsStorage.cjs").nativeWindowsStorage().configureFileOwner();
   const temporary = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "octopus-client-setup-")));
   try {
     if (process.argv[2] === "--plan-admission") return await rendererPlanAdmission(path.join(temporary, "renderer"));
@@ -102,9 +103,7 @@ async function rendererPlanAdmission(root) {
   const pack = { id: native.id, manifestDigest: native.manifest_digest, components,
     recipe: { ...native.workspace_setup.home, task: native.workspace_setup.task,
       project_defaults: native.workspace_setup.project_defaults, agent_presets: native.workspace_setup.agent_presets } };
-  const main = await source("electron/main.cjs");
-  const stableClientSetupJson = extract(main, "stableClientSetupJson", {});
-  const admit = extract(main, "requireClientSetupPack", { createHash: crypto.createHash, stableClientSetupJson });
+  const { requireClientSetupPack: admit } = require("../electron/desktopSetupProof.cjs");
   const compile = extract(await source("src/components/onboarding/WorkspaceSetupGate.tsx"), "compileClientSetupPlanWithDigest", {
     compileWorkspaceInitializeRequest: renderer.compileWorkspaceInitializeRequest, DIGEST: /^[a-f0-9]{64}$/, ProductSetupError: Error,
   });
@@ -131,6 +130,7 @@ async function rendererPlanAdmission(root) {
   const cli = require("../cli/setup.cjs").compileSetupPlan(native, { operationId: draft.operationId, workspaceName: "Fresh", workspaceGoal: "Fresh",
     projects: [], model: draft.providerModel, reasoningEffort: draft.reasoningEffort, recommended: [] });
   assert.deepEqual(cli.workspace.request.home.doorHostSlots, request.home.doorHostSlots);
+  assert.equal(admit({ packs: [{ ...native, extensions: [] }] }, cli).id, native.id);
   assert.throws(() => renderer.compileWorkspaceInitializeRequest(draft, { ...pack.recipe, door_host_slots: { system_workspace_env: { host_filesystem_root: "relative" } } }, pack), /absolute path/);
   const requestDigest = await renderer.workspaceInitializeRequestDigest(request);
   const plan = compile(draft, pack, selection, requestDigest);
@@ -351,6 +351,19 @@ async function readWhileApplying(root) {
       assert.deepEqual(state.steps.map(step => step.state), ["complete", "pending", "pending", "pending"]);
     }
     assert.deepEqual(reopenedProgress, [originalProgress.at(-1)], "a returning window receives the current installation phase");
+    require("node:child_process").execFileSync(process.execPath, ["-e", `
+      const assert = require("node:assert/strict");
+      const owner = { probe: assert.fail, apply: assert.fail };
+      const store = require(process.argv[1]).createClientSetupStore({ root: process.argv[2],
+        owners: { packages: owner, extensions: owner, provider: owner, workspace: owner } });
+      (async () => {
+        const current = await store.readCurrent();
+        assert.equal(current.operationId, process.argv[3]);
+        assert.equal(current.steps[0].state, "complete");
+        await assert.rejects(store.resume(current.operationId), { code: "client_setup_busy" });
+        await assert.rejects(store.cancel(current.operationId), { code: "client_setup_busy" });
+      })().catch(error => { console.error(error); process.exitCode = 1; });
+    `, require.resolve("../electron/clientSetup.cjs"), options.root, operationId], { timeout: 5000 });
   } finally {
     clearTimeout(timer);
     release();
@@ -515,7 +528,9 @@ async function refuseCorruptOperation(root) {
 
 async function cancelBeforeWorkspace(root) {
   const ownerState = path.join(root, "owner-state.json");
-  const store = createClientSetupStore({ root: path.join(root, "setup-state"), owners: owners(ownerState) });
+  const ownerSet = owners(ownerState);
+  ownerSet.workspace.withUnpublished = operation => require("../electron/workspaceSetup.cjs").withUnpublishedWorkspace(root, operation);
+  const store = createClientSetupStore({ root: path.join(root, "setup-state"), owners: ownerSet });
   const firstId = "workspace_setup_cancel_001";
   await store.begin({ operationId: firstId, plan: setupPlan(firstId) });
   await store.resume({ operationId: firstId, stopBefore: "provider" });
@@ -526,8 +541,14 @@ async function cancelBeforeWorkspace(root) {
   const nextPlan = { ...setupPlan(secondId), provider: { interface_id: "world_provider_other", required_state: "account_readable" } };
   const begun = await store.begin({ operationId: secondId, plan: nextPlan });
   assert.equal(begun.operationId, secondId);
+  const interrupted = path.join(root, "client-state", "workspace", "transactions", secondId);
+  await fs.mkdir(interrupted, { recursive: true });
+  await assert.rejects(store.cancel(secondId), /workspace change was interrupted/);
+  assert.deepEqual((await store.readCurrent()).plan, begun.plan);
+  await fs.rmdir(interrupted);
   await store.resume(secondId);
   await assert.rejects(store.cancel(secondId), /already complete/);
+  await assert.rejects(store.begin({ operationId: firstId, plan: setupPlan(firstId) }), /already has a completed setup/);
 }
 
 function owners(statePath, afterCommit = {}) {
