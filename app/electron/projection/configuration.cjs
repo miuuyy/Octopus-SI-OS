@@ -294,7 +294,8 @@ function configurationProjection(store) {
       eePolicyProjection,
       eePolicyProjectionError,
       hostRootRefs,
-      fullAccessRoot: path.parse(homeRoot).root,
+      fullAccessRoot: "/",
+      workspaceRootDefault: path.parse(homeRoot).root,
       hostManifestError,
       warnings,
     };

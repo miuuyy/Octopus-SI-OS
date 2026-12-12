@@ -90,6 +90,7 @@ pub use process::ExecProcessEvent;
 pub use process::ExecProcessEventReceiver;
 pub use process::ExecProcessFuture;
 pub use process::StartedExecProcess;
+pub use process::powershell_command;
 pub use process_id::ProcessId;
 pub use protocol::ByteChunk;
 pub use protocol::EnvironmentInfo;

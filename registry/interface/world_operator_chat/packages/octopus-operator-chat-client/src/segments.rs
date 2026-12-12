@@ -37,6 +37,32 @@ pub(crate) fn require_absolute<'a>(field: &str, path: &'a Path) -> Result<&'a Pa
     Ok(path)
 }
 
+pub(crate) const HOST_FILESYSTEM_ROOT_SLOT: &str = "host_filesystem_root";
+
+pub(crate) fn requests_full_host(slots: &BTreeMap<String, PathBuf>) -> bool {
+    slots.get(HOST_FILESYSTEM_ROOT_SLOT).is_some_and(|root| root.as_os_str() == "/")
+}
+
+pub fn require_door_host_path(slot: &str, field: &str, path: &Path) -> Result<(), String> {
+    if slot.is_empty() || slot.trim() != slot {
+        return Err(format!("{field} requires an exact slot name"));
+    }
+    if path.components().any(|part| matches!(part, std::path::Component::ParentDir | std::path::Component::CurDir)) {
+        return Err(format!("{field} '{slot}' must not contain traversal"));
+    }
+    #[cfg(windows)]
+    {
+        if slot == HOST_FILESYSTEM_ROOT_SLOT && path.as_os_str() == "/" {
+            return Ok(());
+        }
+        octopus_file_storage::windows::normalize(path)
+            .map_err(|error| format!("{field} '{slot}' requires an absolute local drive path: {error}"))?;
+    }
+    #[cfg(unix)]
+    require_absolute(field, path)?;
+    Ok(())
+}
+
 pub(crate) fn check_registry_path(path: &Path, source: &str) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("{source} registry path must be absolute"));

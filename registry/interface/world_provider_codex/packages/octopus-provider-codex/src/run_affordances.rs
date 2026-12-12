@@ -45,6 +45,21 @@ pub struct PreviewRead {
 
 const PREVIEW_PAGE_BYTES: usize = 4096;
 
+fn attach_creation_key(summary: &mut Value, key: &str) {
+    if key.len() <= PREVIEW_PAGE_BYTES {
+        summary["creation_key"] = json!(key);
+    } else {
+        summary["creation_key_hash"] = json!(ContentHash::of_bytes(key.as_bytes()).to_hex());
+    }
+}
+
+fn write_summary(receipt: &Value, files: &[FileProof]) -> Value {
+    json!({
+        "tool":receipt["tool"], "correlation_id":receipt["correlation_id"],
+        "ok":receipt["ok"], "result":receipt["body"]["result"], "file_count":files.len(),
+    })
+}
+
 fn preview_page(value: &Value, pointer: &str, read: &PreviewRead) -> Result<Value, String> {
     let selected = value.pointer(pointer).ok_or("preview_read pointer does not exist")?;
     let text = serde_json::to_string(selected).map_err(|error| error.to_string())?;
@@ -73,11 +88,7 @@ fn peer_preview(plan: &AuthoredRunCompositionPlan, creation_key: &str, preview: 
     let mut result = json!({"ok":plan.validation.safe_to_apply,"preview":preview,"installed":false,
         "seed_admitted":false,"run_summary":run_summary(&plan.run),
         "file_count":files.len(),"work_completed":false});
-    if creation_key.len() <= PREVIEW_PAGE_BYTES {
-        result["creation_key"] = json!(creation_key);
-    } else {
-        result["creation_key_hash"] = json!(ContentHash::of_bytes(creation_key.as_bytes()).to_hex());
-    }
+    attach_creation_key(&mut result, creation_key);
     if let Some(read) = read {
         let path = read.pointer.strip_prefix('/').ok_or("preview_read requires a JSON pointer")?;
         let root = path.split('/').next().unwrap_or_default();
@@ -525,13 +536,11 @@ impl NativePending {
 
     fn advance_current_run(&self, stage: &CurrentRunStage, plan: &PendingCurrentRun, body: &Value, receipt: &Value) -> Result<NativeStep, String> {
         let mut next = plan.clone();
-        if !matches!(stage, CurrentRunStage::Readback) {
-            next.receipts.push(receipt.clone());
-        }
         match stage {
             CurrentRunStage::Dependencies => {
                 validate_file_receipt(&self.effect, body, &plan.dependency_files)?;
                 readback_files(&plan.dependency_files)?;
+                next.receipts.push(write_summary(receipt, &plan.dependency_files));
                 self.validate_publication_reads(&plan.validation_roots.registry_root)?;
                 let (effect, stage) = match &plan.activation {
                     Some(effect) => (effect.clone(), CurrentRunStage::Activation),
@@ -545,6 +554,7 @@ impl NativePending {
             CurrentRunStage::Activation => {
                 validate_file_receipt(&self.effect, body, &plan.activation_files)?;
                 readback_files(&plan.activation_files)?;
+                next.receipts.push(write_summary(receipt, &plan.activation_files));
                 self.validate_publication_reads(&plan.validation_roots.registry_root)?;
                 let effect = plan.readback.clone();
                 Ok(NativeStep::Effect {
@@ -714,7 +724,8 @@ impl NativePending {
                     return Ok(NativeStep::Complete {
                         result: json!({
                             "ok":false,"installed":true,"seed_admitted":false,"work_completed":false,
-                            "created":created,"files":files,"write_receipt":result,
+                            "call_id":self.call_id,"operation":self.operation_name,
+                            "created":created,"write_receipt":write_summary(result, files),
                             "validation":validation_report(&validation),"unmet_dependencies":unexpected,
                         }),
                     });
@@ -723,7 +734,8 @@ impl NativePending {
                     return Ok(NativeStep::Complete {
                         result: json!({
                             "ok":true,"installed":true,"seed_admitted":false,"work_completed":false,
-                            "created":created,"files":files,"write_receipt":result,"validation":validation_report(&validation),
+                            "call_id":self.call_id,"operation":self.operation_name,
+                            "created":created,"write_receipt":write_summary(result, files),"validation":validation_report(&validation),
                         }),
                     });
                 };
@@ -758,7 +770,7 @@ impl NativePending {
                 let admitted = matches!(verdict, DeliveryVerdict::Admitted { .. });
                 let mut completed = json!({
                         "ok":admitted,"call_id":self.call_id,"operation":self.operation_name,
-                        "created":created,"installed":true,"files":files,"write_receipt":write_receipt,
+                        "created":created,"installed":true,"write_receipt":write_summary(write_receipt, files),
                         "validation":validation,"seed_receipt":result,"seed_admitted":admitted,"work_completed":false,
                     });
                 if let Some(refs) = self.publication_read_refs() { completed["publication_read_refs"] = json!(refs); }
@@ -798,8 +810,8 @@ impl NativePending {
                 Ok(NativeStep::Complete {
                     result: json!({
                         "call_id": self.call_id, "operation": self.operation_name,
-                        "created": created, "installed": true, "files": files,
-                        "write_receipt": write_receipt, "seed_receipt": result,
+                        "created": created, "installed": true,
+                        "write_receipt": write_summary(write_receipt, files), "seed_receipt": result,
                         "ok": matches!(verdict, DeliveryVerdict::Admitted { .. }),
                         "seed_admitted": matches!(verdict, DeliveryVerdict::Admitted { .. }),
                         "work_completed": false,
@@ -837,7 +849,7 @@ impl NativePending {
             }
             NativePhase::Applying { created, files, .. } | NativePhase::PinnedApplying { created, files, .. } => {
                 result["created"] = created.clone();
-                result["planned_files"] = json!(files);
+                result["planned_file_count"] = json!(files.len());
                 result["installed"] = Value::Null;
                 result["seed_admitted"] = json!(false);
             }
@@ -854,15 +866,14 @@ impl NativePending {
                 ..
             } => {
                 result["created"] = created.clone();
-                result["files"] = json!(files);
-                result["write_receipt"] = write_receipt.clone();
+                result["write_receipt"] = write_summary(write_receipt, files);
                 result["validation"] = validation.clone();
                 result["installed"] = json!(true);
                 result["seed_admitted"] = Value::Null;
             }
             NativePhase::Writing { created, files, .. } => {
                 result["created"] = json!(created);
-                result["planned_files"] = json!(files);
+                result["planned_file_count"] = json!(files.len());
                 result["installed"] = Value::Null;
                 result["seed_admitted"] = json!(false);
             }
@@ -872,8 +883,7 @@ impl NativePending {
                 write_receipt,
             } => {
                 result["created"] = json!(created);
-                result["files"] = json!(files);
-                result["write_receipt"] = write_receipt.clone();
+                result["write_receipt"] = write_summary(write_receipt, files);
                 result["installed"] = json!(true);
                 result["seed_admitted"] = Value::Null;
             }
@@ -1244,6 +1254,7 @@ impl RunAffordances {
                         creation_key,
                         plan,
                         preview,
+                        revise,
                         read.as_ref(),
                     );
                 }
@@ -1343,19 +1354,21 @@ impl RunAffordances {
             }
             RunOperation::ListRuns => {
                 let request = crate::run_observation::ListRunsRequest::parse(arguments)?;
-                let peers = declared_peers(metadata, parent_record, self.config.roots.as_ref().map(|roots| roots.registry_root.as_path()));
+                let (peers, peer_read_errors) = declared_peers(metadata, parent_record, self.config.roots.as_ref().map(|roots| roots.registry_root.as_path()));
                 let include_other_runs = self.config.roots.is_some()
                     && self.config.file_read_tool.as_ref().is_some_and(|tool| {
                         metadata.grant.tools.contains(tool)
                             && !metadata.grant.hard_blocked_tools.contains(tool)
                     });
-                let observed = crate::run_observation::observe_runs_pulse(
+                let mut observed = crate::run_observation::observe_runs_for_request(
                     parent_record,
                     &peers,
                     self.config.roots.as_ref(),
                     life_context,
                     include_other_runs,
+                    &request,
                 );
+                observed.descriptor_read_errors += peer_read_errors;
                 let receive_interface_id = declared_receive_interface(
                     parent_record,
                     &metadata.runtime.as_ref().ok_or("list requires runtime metadata")?.interface,
@@ -1593,6 +1606,7 @@ impl RunAffordances {
             creation_key,
             exact,
             preview,
+            false,
             read,
         )
     }
@@ -1606,6 +1620,7 @@ impl RunAffordances {
         creation_key: String,
         plan: AuthoredRunCompositionPlan,
         preview: bool,
+        revise: bool,
         read: Option<&PreviewRead>,
     ) -> Result<NativeStep, String> {
         let roots = self
@@ -1643,14 +1658,16 @@ impl RunAffordances {
             arguments,
             correlation_id: format!("{identity}:write"),
         };
-        let mut created = json!({"run_id":plan.run.id,"ee_id":plan.run.ee,"worker_interface_id":plan.run.worker,
-            "creation_key":creation_key});
-        if plan.authored.run_patch.is_some() {
-            created["checkpoint_count"] = json!(plan.run.checkpoints.len());
-            created["active_checkpoint_count"] = json!(plan.run.active_checkpoints.len());
-        } else {
-            created["active_checkpoints"] = json!(plan.run.active_checkpoints);
-            created["checkpoints"] = json!(plan.run.checkpoints);
+        let mut created = run_summary(&plan.run);
+        attach_creation_key(&mut created, &creation_key);
+        let target = roots.run_records_root.join(format!("{}.json", plan.run.id));
+        if let Some(proof) = files.iter().find(|file| file.path == target) {
+            created["authored_run_hash"] = json!(proof.after_hash);
+        }
+        if revise {
+            created["file_hashes"] = Value::Array(files.iter()
+                .map(|file| json!({"path":file.path,"after_hash":file.after_hash}))
+                .collect());
         }
         let pending = NativePending {
             call_id: call_id.into(),
@@ -2083,15 +2100,31 @@ fn declared_receive_interface(record: &RunRecord, provider: &InterfaceId) -> Res
     }
 }
 
-fn declared_peers(metadata: &InvocationMetadata, record: &RunRecord, registry: Option<&Path>) -> BTreeMap<String, Option<String>> {
-    metadata
-        .grant
-        .attached_interface_bindings
-        .iter()
+enum PeerTarget {
+    Worker,
+    Intake(String),
+}
+
+fn declared_peers(
+    metadata: &InvocationMetadata,
+    record: &RunRecord,
+    registry: Option<&Path>,
+) -> (BTreeMap<String, Option<String>>, usize) {
+    let mut peers = BTreeMap::new();
+    let mut errors = 0;
+    let interfaces = metadata.grant.attached_interface_bindings.iter()
         .filter(|binding| binding.interface_type == "system")
         .map(|binding| binding.interface.as_str())
-        .filter_map(|interface| require_peer_target(metadata, record, interface, registry).ok().map(|run| (interface.to_string(), run)))
-        .collect()
+        .collect::<BTreeSet<_>>();
+    for interface in interfaces {
+        match peer_target(metadata, record, interface, registry) {
+            Ok(Some(PeerTarget::Worker)) => { peers.insert(interface.to_string(), None); }
+            Ok(Some(PeerTarget::Intake(run))) => { peers.insert(interface.to_string(), Some(run)); }
+            Ok(None) => {}
+            Err(_) => errors += 1,
+        }
+    }
+    (peers, errors)
 }
 
 fn require_peer_target(
@@ -2099,48 +2132,54 @@ fn require_peer_target(
     record: &RunRecord,
     interface: &str,
     registry: Option<&Path>,
-) -> Result<Option<String>, String> {
+) -> Result<(), String> {
+    peer_target(metadata, record, interface, registry)?
+        .map(|_| ())
+        .ok_or_else(|| format!("peer interface '{interface}' is not a granted outgoing System input admitting {PEER_MESSAGE_LABEL}"))
+}
+
+fn peer_target(
+    metadata: &InvocationMetadata,
+    record: &RunRecord,
+    interface: &str,
+    registry: Option<&Path>,
+) -> Result<Option<PeerTarget>, String> {
     exact_string(interface, "peer interface")?;
-    let service = metadata.grant.attached_interface_bindings.iter().any(|bound| bound.interface.as_str() == interface && bound.interface_type == "system" && bound.role == "service");
-    let mut served_run = None;
-    if service {
-        let root = registry.ok_or("exact intake descriptor validation requires declared registry roots")?;
-        if interface.contains('/') || interface == "." || interface == ".." { return Err("invalid exact intake interface".into()); }
-        let bytes = std::fs::read(root.join("interface").join(interface).join("interface.json")).map_err(|e| e.to_string())?;
-        let descriptor: octopus_interfaces::InterfaceDescriptor = octopus_descriptors::parse_strict(&bytes).map_err(|e| e.to_string())?;
-        if descriptor.id.as_str() != interface || descriptor.interface_type != octopus_interfaces::InterfaceType::System || descriptor.role.0 != "service" || descriptor.interface_driver_ref != octopus_operator_chat_client::input_intake::INPUT_INTAKE_DRIVER { return Err("peer target is not the declared exact input service".into()); }
-        let config: octopus_operator_chat_client::input_intake::InputIntakeConfig = serde_json::from_value(descriptor.interface_driver_config.as_ref().and_then(|c| c.private_config.get("input_intake")).cloned().ok_or("input service has no concrete declaration")?).map_err(|e| e.to_string())?;
-        config.validate(&descriptor.id)?;
-        served_run = Some(config.run.clone());
-    }
     if !metadata.grant.interfaces.iter().any(|id| id == interface)
-        || !metadata
-            .grant
-            .attached_interface_bindings
-            .iter()
-            .any(|bound| {
-                bound.interface.as_str() == interface
-                    && bound.interface_type == "system"
-                    && (bound.role == "worker" || service)
-            })
+        || !record.checkpoints.iter()
+            .filter(|checkpoint| record.active_checkpoints.contains(&checkpoint.id))
+            .flat_map(|checkpoint| &checkpoint.outbound_interface_bindings)
+            .any(|binding| binding.interface.as_str() == interface
+                && binding.config.artifact_policy.admits(PEER_MESSAGE_LABEL))
     {
-        return Err(format!(
-            "peer interface '{interface}' is not an exact granted outgoing System input binding"
-        ));
+        return Ok(None);
     }
-    if !record
-        .checkpoints
-        .iter()
-        .filter(|checkpoint| record.active_checkpoints.contains(&checkpoint.id))
-        .flat_map(|checkpoint| &checkpoint.outbound_interface_bindings)
-        .any(|binding| {
-            binding.interface.as_str() == interface
-                && binding.config.artifact_policy.admits(PEER_MESSAGE_LABEL)
-        })
-    {
-        return Err("peer message label is not admitted by the exact outgoing binding".into());
+    let mut roles = metadata.grant.attached_interface_bindings.iter()
+        .filter(|bound| bound.interface.as_str() == interface && bound.interface_type == "system")
+        .map(|bound| bound.role.as_str());
+    if !roles.clone().any(|role| role == "service") {
+        return Ok(roles.any(|role| role == "worker").then_some(PeerTarget::Worker));
     }
-    Ok(served_run)
+    let root = registry.ok_or("exact intake descriptor validation requires declared registry roots")?;
+    if !matches!(Path::new(interface).components().next(), Some(Component::Normal(_)))
+        || interface.contains(['/', '\\']) {
+        return Err("invalid exact intake interface".into());
+    }
+    let bytes = std::fs::read(root.join("interface").join(interface).join("interface.json")).map_err(|e| e.to_string())?;
+    let descriptor: octopus_interfaces::InterfaceDescriptor = octopus_descriptors::parse_strict(&bytes).map_err(|e| e.to_string())?;
+    if descriptor.id.as_str() != interface || descriptor.interface_type != octopus_interfaces::InterfaceType::System || descriptor.role.0 != "service" {
+        return Err("peer target does not match its declared System service".into());
+    }
+    if descriptor.interface_driver_ref != octopus_operator_chat_client::input_intake::INPUT_INTAKE_DRIVER {
+        return Ok(None);
+    }
+    let config: octopus_operator_chat_client::input_intake::InputIntakeConfig = serde_json::from_value(
+        descriptor.interface_driver_config.as_ref()
+            .and_then(|c| c.private_config.get("input_intake")).cloned()
+            .ok_or("input service has no concrete declaration")?
+    ).map_err(|e| e.to_string())?;
+    config.validate(&descriptor.id)?;
+    Ok(Some(PeerTarget::Intake(config.run)))
 }
 
 fn require_readable_refs(
@@ -2268,8 +2307,8 @@ fn validate_defaults(defaults: &RunDefaults) -> Result<(), String> {
         exact_string(value, field)?;
     }
     for paths in defaults.door_host_slots.values() {
-        for path in paths.values() {
-            absolute_path(path)?;
+        for (slot, path) in paths {
+            octopus_operator_chat_client::require_door_host_path(slot, "native composition root", path)?;
         }
     }
     for id in defaults
@@ -2517,6 +2556,16 @@ mod tests {
             "active_checkpoints":["send"]
         })).unwrap();
         assert!(require_peer_target(&metadata, &record, "system_worker_peer", None).is_ok());
+        let root = tempfile::tempdir().unwrap();
+        let registry = Some(root.path());
+        let (peers, errors) = declared_peers(&metadata, &record, registry);
+        assert_eq!(errors, 0);
+        assert_eq!(peers.get("system_worker_peer"), Some(&None));
+        let mut unavailable = metadata.clone();
+        unavailable.grant.attached_interface_bindings[0].role = "service".into();
+        assert_eq!(declared_peers(&unavailable, &record, registry), (BTreeMap::new(), 1));
+        unavailable.grant.interfaces.clear();
+        assert_eq!(declared_peers(&unavailable, &record, registry), (BTreeMap::new(), 0));
         let reference = ArtifactRef { id: "catalog".into(), content: ContentHash::of_bytes(b"catalog") };
         metadata.artifact_binding_refs = vec![reference.clone()];
         metadata.grant.artifact_access.insert("catalog".into(), serde_json::from_value(json!({"read":true})).unwrap());

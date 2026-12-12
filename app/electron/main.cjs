@@ -298,6 +298,7 @@ const clientContextMenu = createClientContextMenuHost({
   reportError(error) { console.error("Native context-menu cleanup failed:", error); },
 });
 const powerSaveBlockers = new Map();
+let clientBrowserManager;
 let globalDictationShortcut = "";
 let globalDictationAccessToken = "";
 let nativeCommandShortcuts = {};
@@ -905,7 +906,7 @@ async function planBrowserNativeHost(request) {
     const helper = require(modulePath);
     if (typeof helper.planBrowserNativeHost !== "function") throw new Error("The installed browser kind has no native host setup planner.");
     nativeBrowserModuleLoaded = true;
-    return helper.planBrowserNativeHost(isWindows ? { ...request, windowsStorage: require("./windowsStorage.cjs"), nativePath: hostPlatform.nativePath } : request);
+    return helper.planBrowserNativeHost(request);
   });
 }
 
@@ -2159,21 +2160,23 @@ function updateAppZoomFactor(next) {
 }
 
 function bindAppZoomShortcuts(win) {
-  win.webContents.on("before-input-event", (event, input) => {
-    if (input.type !== "keyDown" || input.isComposing || input.alt) return;
-    if (isWindows ? !input.control || input.meta : !(input.meta || input.control)) return;
-    const code = input.code || "";
-    if (code === "Equal" || code === "NumpadAdd") {
-      event.preventDefault();
-      updateAppZoomFactor(appZoomFactor + APP_ZOOM_STEP);
-    } else if (code === "Minus" || code === "NumpadSubtract") {
-      event.preventDefault();
-      updateAppZoomFactor(appZoomFactor - APP_ZOOM_STEP);
-    } else if (code === "Digit0" || code === "Numpad0") {
-      event.preventDefault();
-      updateAppZoomFactor(DEFAULT_APP_ZOOM_FACTOR);
-    }
-  });
+  win.webContents.on("before-input-event", handleAppZoomShortcut);
+}
+
+function handleAppZoomShortcut(event, input) {
+  if (input.type !== "keyDown" || input.isComposing || input.alt) return;
+  if (isWindows ? !input.control || input.meta : !(input.meta || input.control)) return;
+  const code = input.code || "";
+  if (code === "Equal" || code === "NumpadAdd") {
+    event.preventDefault();
+    updateAppZoomFactor(appZoomFactor + APP_ZOOM_STEP);
+  } else if (code === "Minus" || code === "NumpadSubtract") {
+    event.preventDefault();
+    updateAppZoomFactor(appZoomFactor - APP_ZOOM_STEP);
+  } else if (code === "Digit0" || code === "Numpad0") {
+    event.preventDefault();
+    updateAppZoomFactor(DEFAULT_APP_ZOOM_FACTOR);
+  }
 }
 
 function createWindow(inheritedAccessToken = "", options = {}) {
@@ -2824,7 +2827,9 @@ function ensureClientWindowForAccess(accessToken, focusedWindow = BrowserWindow.
 }
 
 function focusAppropriateClientWindow() {
-  return revealClientWindow(selectedClientWindow(undefined) ?? createWindow());
+  const selected = selectedClientWindow(undefined);
+  if (isWindows && !clientWindows.primaryEntry()) return revealClientWindow(createWindow(authenticatedClientWindowToken(selected)));
+  return revealClientWindow(selected ?? createWindow());
 }
 
 function authenticatedClientWindowToken(win) {
@@ -2843,7 +2848,7 @@ function openNewClientWindowFromMenu(focused = BrowserWindow.getFocusedWindow())
     ?? clientWindows.select({ focusedWindow: focused })?.win;
   const token = authenticatedClientWindowToken(source);
   if (!token) return ensurePrimaryClientWindow();
-  return createWindow(token, { primary: false });
+  return createWindow(token, { primary: isWindows && !clientWindows.primaryEntry() });
 }
 
 function sendClientWindowEvent(win, channel, payload) {
@@ -2881,6 +2886,7 @@ if (!gotSingleInstanceLock) {
         selected: () => selectedClientWindow(undefined),
         iconPath: appIconPath(), executable: process.execPath, minimum: MIN_WINDOW_BOUNDS,
         focus: (win) => win ? revealClientWindow(win) : focusAppropriateClientWindow(),
+        show: focusAppropriateClientWindow,
         newWindow: openNewClientWindowFromMenu,
         authenticated: authenticatedClientWindowToken,
         dispatch: (win, command) => sendClientWindowEvent(win, "octopus:native-client-command", command),
@@ -3761,8 +3767,16 @@ ipcMain.on("octopus:access-inherit", (event, claimValue) => {
 function bindClientWindowAccessToken(event, token) {
   const entry = clientWindows.entryForWebContents(event.sender.id);
   if (!entry) return;
-  if (entry.accessToken !== token) clearRuntimeEventSubscription(event.sender.id);
+  if (entry.accessToken !== token) {
+    clearRuntimeEventSubscription(event.sender.id);
+    releaseClientDocument(event.sender);
+  }
   clientWindows.setAccessToken(event.sender.id, token);
+}
+
+function releaseClientDocument(sender) {
+  powerSaveBlockers.get(sender)?.release();
+  clientBrowserManager?.release(sender);
 }
 
 function requireClientLockWindow(event, token) {
@@ -3808,6 +3822,7 @@ function disconnectWatchProfile(id) {
   const controller = getClientAccessController();
   for (const token of controller.revokeWatcher(id)) {
     if (windowsShell && clientWindows.primaryEntry()?.accessToken === token) windowsShell.clear(clientWindows.primaryEntry().win);
+    for (const entry of clientWindows.entries()) if (entry.accessToken === token) releaseClientDocument(entry.win.webContents);
     clientWindows.clearAccessToken(token);
   }
   for (const sender of recipients) sender.send("octopus:client-access-locked", controller.status(""));
@@ -4060,6 +4075,7 @@ async function leaveClientProfile(event, token, switchProfile) {
       }
       clientWindows.clearAccessToken(token);
       for (const entry of targets) {
+        releaseClientDocument(entry.win.webContents);
         windowsShell?.clear(entry.win);
         if (!switchProfile || entry.win.webContents !== sender) sendClientWindowEvent(entry.win, "octopus:client-access-locked", locked);
       }
@@ -4206,7 +4222,7 @@ ipcMain.handle("octopus:native-command-shortcuts", async (event, token, shortcut
   if (isWindows) {
     const owner = clientMenuOwner(event);
     if (!owner || authenticatedClientWindowToken(owner) !== token) throw new Error("Menu shortcuts require their client window.");
-    windowShortcuts.set(owner, configured);
+    windowShortcuts.set(owner, { menu: configured, browser: windows.browserShortcuts(objectOrEmpty(shortcuts)) });
   } else {
     nativeCommandShortcuts = configured;
     setApplicationMenu();
@@ -4311,26 +4327,35 @@ ipcMain.handle("octopus:window-state", async (event) => {
 });
 
 ipcMain.handle("octopus:power-save-blocker", async (event, token, enabled) => {
-  getClientAccessController().requireSession(token, ["live", "lab", "watch"]);
-  const key = event.sender.id;
-  const current = powerSaveBlockers.get(key);
-  if (enabled === true) {
-    if (current && typeof current.id === "number" && powerSaveBlocker.isStarted(current.id)) return { enabled: true };
-    if (current?.onDestroyed && !event.sender.isDestroyed()) event.sender.removeListener("destroyed", current.onDestroyed);
-    const id = powerSaveBlocker.start("prevent-app-suspension");
-    const onDestroyed = () => {
-      const active = powerSaveBlockers.get(key);
-      if (active && typeof active.id === "number" && powerSaveBlocker.isStarted(active.id)) powerSaveBlocker.stop(active.id);
-      powerSaveBlockers.delete(key);
-    };
-    powerSaveBlockers.set(key, { id, onDestroyed });
-    event.sender.once("destroyed", onDestroyed);
-    return { enabled: true };
+  const sender = currentClientWindowCloseSender(event);
+  const current = powerSaveBlockers.get(sender);
+  if (enabled !== true) {
+    if (current && current.token === token) current.release();
+    return { enabled: false };
   }
-  if (current?.onDestroyed && !event.sender.isDestroyed()) event.sender.removeListener("destroyed", current.onDestroyed);
-  if (current && typeof current.id === "number" && powerSaveBlocker.isStarted(current.id)) powerSaveBlocker.stop(current.id);
-  powerSaveBlockers.delete(key);
-  return { enabled: false };
+  if (!sender || !token || clientWindows.entryForWebContents(sender.id)?.accessToken !== token) {
+    throw new Error("Keeping the computer awake requires the unlocked client window.");
+  }
+  getClientAccessController().requireSession(token, ALL_CLIENT_PROFILES);
+  if (current?.token === token && powerSaveBlocker.isStarted(current.id)) return { enabled: true };
+  current?.release();
+  const id = powerSaveBlocker.start("prevent-app-suspension");
+  const navigating = (details, _url, inPlace, mainFrame) => {
+    if ((details.isMainFrame ?? mainFrame) && !(details.isSameDocument ?? inPlace)) release();
+  };
+  function release() {
+    if (powerSaveBlockers.get(sender)?.release !== release) return;
+    powerSaveBlockers.delete(sender);
+    sender.removeListener("did-start-navigation", navigating);
+    sender.removeListener("destroyed", release);
+    sender.removeListener("render-process-gone", release);
+    if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id);
+  }
+  powerSaveBlockers.set(sender, { id, token, release });
+  sender.on("did-start-navigation", navigating);
+  sender.once("destroyed", release);
+  sender.once("render-process-gone", release);
+  return { enabled: true };
 });
 
 ipcMain.on("octopus:history-navigation-state", (event, state) => {
@@ -4939,11 +4964,17 @@ ipcMain.handle("octopus:os-workspace-mutate", async (event, token, request) => {
   return outcome;
 });
 
-let clientBrowserManager;
 ipcMain.handle("octopus:client-browser", (event, token, request) => {
   if (event.senderFrame !== event.sender.mainFrame) throw new Error("Browser requires the owning client frame.");
-  clientBrowserManager ??= require("./clientBrowser.cjs").createClientBrowser({ electron: require("electron"),
-    getHome: resolveOctopusHome, requireAccess: value => getClientAccessController().requireSession(value, ["live"]) });
+  clientBrowserManager ??= require("./clientBrowser.cjs").createClientBrowser({
+    electron: require("electron"), getHome: resolveOctopusHome,
+    requireAccess: value => getClientAccessController().requireSession(value, ["live"]),
+    bindPageInput: isWindows ? page => windows.bindWindowsInput(page.win, {
+      menu: target => void showWindowsMenu(target).catch(reportWindowsShellError),
+      newWindow: openNewClientWindowFromMenu,
+      page: { ...page, zoom: handleAppZoomShortcut, command: shortcut => windowShortcuts.get(page.win)?.browser.get(shortcut) },
+    }) : undefined,
+  });
   return clientBrowserManager.handle(token, event.sender, request);
 });
 
@@ -5818,7 +5849,7 @@ function windowsWindowList(win) {
 }
 
 function applicationMenuTemplate(win = null) {
-  const shortcuts = win ? windowShortcuts.get(win) ?? {} : nativeCommandShortcuts;
+  const shortcuts = win ? windowShortcuts.get(win)?.menu ?? {} : nativeCommandShortcuts;
   const token = win ? authenticatedClientWindowToken(win) : null;
   const commandItem = (label, command) => ({
     label,

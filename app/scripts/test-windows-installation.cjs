@@ -38,6 +38,49 @@ function verifyClock(root, home, options) {
   console.log("Verified trigger time zones and private staging with the installed Python interpreter");
 }
 
+async function verifySetup(root, home, env, load) {
+  const { createEnvironment } = require(path.join(root, "cli/environment.cjs"));
+  const { createSetupOwners, compileSetupPlan } = require(path.join(root, "cli/setup.cjs"));
+  const { providerSetupRequiredState, readProviderDescriptor } = load("clientProviderMetadata");
+  const environment = createEnvironment({ home, installationRoot: root, env });
+  const owners = createSetupOwners(environment);
+  try {
+    const { packageRoots } = environment;
+    const { packs, packages, errors } = await load("localPackages").readLocalPackageCatalog(packageRoots);
+    assert.deepEqual(errors, []);
+    const store = load("clientSetup").createClientSetupStore({ root: path.join(home, "client/setup-state"), owners });
+    for (const id of ["headless", "codex"]) {
+      const pack = packs.find(item => item.id === id);
+      assert.ok(pack, id + " must ship with the installer");
+      const recipe = pack.workspace_setup.home;
+      const providerId = recipe.provider_interface_id;
+      const descriptor = await readProviderDescriptor(packageRoots.sourceRegistryRoot, providerId);
+      const operationId = randomUUID();
+      const plan = compileSetupPlan(pack, {
+        operationId, workspaceName: "Пространство", workspaceGoal: "First launch", projects: [{ name: "Проект" }],
+        providerId, providerPackage: packages.find(item => item.id === providerId),
+        requiredState: providerSetupRequiredState(descriptor), model: recipe.default_model,
+        reasoningEffort: recipe.default_reasoning_effort, recommended: [],
+      });
+      const slots = plan.workspace.request.home.doorHostSlots.system_workspace_env;
+      assert.deepEqual(slots, { workspace_root: path.parse(home).root, host_filesystem_root: "/" });
+      assert.equal(plan.workspace.request_digest, load("workspaceSetup").workspaceInitializeRequestDigest(plan.workspace.request));
+      await store.begin({ operationId, plan });
+      assert.deepEqual((await store.readCurrent()).plan, plan);
+      console.log("Saved and verified the " + id + " setup plan with its first Project");
+      if (id === "codex") {
+        const installed = await store.resume({ operationId, stopBefore: "provider" });
+        assert.deepEqual(installed.steps.map(step => step.state), ["complete", "complete", "pending", "pending"]);
+        console.log("Installed " + plan.packages.length + " packages in a fresh Windows Home");
+      }
+      assert.equal((await store.cancel(operationId)).cancelled, true);
+    }
+  } finally {
+    owners.close();
+    environment.close();
+  }
+}
+
 async function boot(installation, home) {
   const root = path.join(installation, "resources", "app");
   const load = name => require(path.join(root, "electron", name + ".cjs"));
@@ -59,7 +102,6 @@ async function boot(installation, home) {
   const receipt = require(path.join(root, "bin", "codex-cli-receipt.json"));
   assert.equal(run(codex, ["--version"], { ...options, env: { ...env, CODEX_HOME: path.join(home, "codex-version") } }).trim(), "codex-cli " + receipt.version);
 
-  const packages = load("localPackages");
   const libraryRoot = path.join(root, "local-packages");
   const sourceRegistryRoot = path.join(libraryRoot, "registry");
   const engine = require(path.join(sourceRegistryRoot, "worker_environment_kind/browser_session/packages/octopus-browser-session-env/native/engine-mode.cjs"));
@@ -70,25 +112,7 @@ async function boot(installation, home) {
   });
   assert.equal(browser.mode, "standard");
   console.log("Verified the installed Electron browser engine and application identity");
-  const activeRegistryRoot = path.join(home, "registry");
-  storage.privateDirectorySync(activeRegistryRoot);
-  const roots = { libraryRoot, sourceRegistryRoot, activeRegistryRoot, stateRoot: path.join(home, "client", "package-state"),
-    publication: load("packageStorage").createPackageStoragePublisher(sourceRegistryRoot, root, home) };
-  const catalog = await packages.inspectLocalPackageCatalog(roots);
-  assert.deepEqual(catalog.errors, []);
-  const byId = new Map(catalog.packages.map(item => [item.id, item]));
-  const packageIds = [];
-  const include = id => {
-    if (packageIds.includes(id)) return;
-    const entry = byId.get(id);
-    assert.ok(entry && entry.available !== false && !entry.error, id + ": " + entry?.error);
-    packageIds.push(id);
-    (entry.required_packages ?? []).forEach(include);
-  };
-  for (const id of ["world_operator_chat", "world_provider_codex", "world_provider_antigravity", "world_cron"]) include(id);
-  await packages.installLocalPackages({ ...roots, packageIds, operationId: randomUUID(),
-    expectedSourceDigests: Object.fromEntries(packageIds.map(id => [id, byId.get(id).source_digest])) });
-  console.log("Installed " + packageIds.length + " packages in a fresh Windows Home");
+  await verifySetup(root, home, env, load);
   console.log(run(binary, ["doctor"], options).slice(-2000));
   verifyClock(root, home, options);
   await exerciseRuntime(load, binary, home, options, "First launch");
@@ -149,7 +173,7 @@ async function main() {
     const expected = [priorPath, path.join(destination, "cli-bin")].filter(Boolean).join(";");
     assert.ok(userPath() === expected, "Setup must append the CLI directory without rewriting existing PATH entries");
     run(path.join(destination, "resources/app/bin/node.exe"), [__filename, "--boot"], {
-      stdio: ["ignore", "inherit", "inherit"], timeout: 360000,
+      stdio: ["ignore", "inherit", "inherit"], timeout: 480000,
     });
   } finally {
     run("pwsh.exe", ["-NoProfile", "-NonInteractive", "-Command",

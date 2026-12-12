@@ -89,29 +89,56 @@ pub(crate) fn plan_capability_doors(
         } else {
             preserve_exact_door_host_slots(interface_root, &binding.interface, door_id)?
         };
-        if let Some(overrides) = requested_host_slots.get(source_interface_id.as_str()) {
+        let overrides = requested_host_slots.get(source_interface_id.as_str());
+        let full_host = overrides.is_some_and(requests_full_host);
+        if let Some(config) = driver_config.as_mut() {
+            if !full_host && config.host_slots.get(HOST_FILESYSTEM_ROOT_SLOT)
+                .is_some_and(|slot| slot.path.as_os_str() == "/")
+            {
+                config.host_slots.remove(HOST_FILESYSTEM_ROOT_SLOT);
+            }
+        }
+        if let Some(overrides) = overrides {
             consumed_host_slots.insert(source_interface_id.as_str().to_string());
             let config = driver_config.get_or_insert_with(Default::default);
             for (slot, path) in overrides {
+                require_door_host_path(slot, "door_host_slots path", path)?;
                 let slot = safe_segment(slot, "door_host_slots slot")?;
-                require_absolute("door_host_slots path", path)?;
                 let additional_paths = config.host_slots.get(&slot).filter(|binding| binding.path == *path)
                     .map(|binding| binding.additional_paths.clone()).unwrap_or_default();
                 config.host_slots.insert(slot, octopus_interfaces::HostSlotOverride { additional_paths, path: path.clone() });
             }
         }
-        if let Some(primary) = source_folders.first() {
+        if full_host || !source_folders.is_empty() {
             let mut uses_workspace = false;
+            let mut declares_host = false;
             for kind in &binding.worker_environment_kinds {
                 let file = registry_root.join("worker_environment_kind").join(kind.as_str()).join("worker_environment_kind.json");
                 let descriptor: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-                uses_workspace |= ["read_root_refs", "write_root_refs"].iter().any(|field| descriptor["boundary_defaults"][field]
-                    .as_array().is_some_and(|roots| roots.iter().any(|root| root["path"].as_str() == Some("workspace_root"))));
+                for field in ["read_root_refs", "write_root_refs"] {
+                    for root in descriptor["boundary_defaults"][field].as_array().into_iter().flatten() {
+                        uses_workspace |= root["path"].as_str() == Some("workspace_root");
+                        declares_host |= root["path"].as_str() == Some(HOST_FILESYSTEM_ROOT_SLOT);
+                    }
+                }
             }
-            if uses_workspace && !interface_root.join(door_id).join("interface.json").exists() {
+            if full_host && !declares_host {
+                return Err(format!("door '{source_interface_id}' has no declared host filesystem root"));
+            }
+            if let Some(primary) = source_folders.first().filter(|_| uses_workspace && !interface_root.join(door_id).join("interface.json").exists()) {
                 driver_config.get_or_insert_default().host_slots.insert("workspace_root".into(), octopus_interfaces::HostSlotOverride {
                     path: primary.clone(), additional_paths: source_folders[1..].to_vec(),
                 });
+            }
+        }
+        #[cfg(windows)]
+        if let Some(config) = &driver_config {
+            for (slot, root) in &config.host_slots {
+                require_door_host_path(slot, "planned door root", &root.path)?;
+                for path in &root.additional_paths {
+                    octopus_file_storage::windows::normalize(path)
+                        .map_err(|error| format!("additional door root '{slot}' is invalid: {error}"))?;
+                }
             }
         }
         if let Some(owner) = identity.code_mode_owners.get(source_interface_id.as_str()) {
@@ -351,7 +378,7 @@ pub(crate) fn project_source_folders(ee_instances_root: &Path, ee_id: &str) -> R
     let folders: Vec<PathBuf> = serde_json::from_value(folders.clone()).map_err(|e| format!("invalid Project source folders: {e}"))?;
     let mut seen = BTreeSet::new();
     for folder in &folders {
-        require_absolute("Project source folder", folder)?;
+        require_door_host_path("workspace_root", "Project source folder", folder)?;
         if !folder.is_dir() || !seen.insert(folder.clone()) { return Err("Project source folders must be existing, distinct directories".into()); }
     }
     Ok(folders)

@@ -8,7 +8,7 @@ const { readDirectoryEntries } = require("./providerDescriptors.cjs");
 const { parseApplicationManifest } = require("./sidecars.cjs");
 const { readInstalledApplicationManifestDocuments } = require("./taskApplications.cjs");
 const { scopedRecordPath } = require("./taskDeletion.cjs");
-const { arrayValue, isPlainRecord, objectOrEmpty, requiredDigest, requiredSafeRegistryId, safeInterfacePathSegment, stringValue } = require("./values.cjs");
+const { arrayValue, isPlainRecord, objectOrEmpty, requiredDigest, requiredSafeRegistryId, safeInterfacePathSegment, stringValue, validHostSlotPath } = require("./values.cjs");
 
 async function configureOctopusOsApplication(
   registryRoot,
@@ -610,10 +610,10 @@ function parseDriverHostSlots(value, descriptor, driverName) {
   ].map((entry) => stringValue(entry?.path)).filter(Boolean));
   const result = {};
   for (const [slot, slotPath] of Object.entries(value)) {
-    if (!declared.has(slot) || typeof slotPath !== "string" || !path.isAbsolute(slotPath)) {
+    if (!declared.has(slot) || !validHostSlotPath(slot, slotPath)) {
       throw new Error(`driver '${driverName}' host slot '${slot}' is not a declared absolute path`);
     }
-    result[slot] = path.normalize(slotPath);
+    result[slot] = slotPath === "/" ? slotPath : path.normalize(slotPath);
   }
   return result;
 }

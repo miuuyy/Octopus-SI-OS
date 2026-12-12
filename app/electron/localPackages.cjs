@@ -2,6 +2,7 @@ const {
   absoluteHostPath, createPrivateDirectory, fileIdentityValue, isIdentityValue, moveFile, openPlainFile,
   privateEntry, syncDirectory, windowsSegment,
 } = require("./windowsStorage.cjs");
+const { workspaceSetupForHome } = require("./setupPaths.cjs");
 const crypto = require("node:crypto");
 const fsSync = require("node:fs");
 const fs = require("node:fs/promises");
@@ -155,7 +156,8 @@ async function readLocalPackageCatalog(options) {
         entry.error = errorMessage(error);
       }
     }
-    const packs = library.packs.map((entry) => packCatalogRecord(entry, packageById));
+    const home = path.dirname(roots.activeRegistryRoot);
+    const packs = library.packs.map((entry) => packCatalogRecord(entry, packageById, home));
     return { packages, packs, errors: library.errors };
   });
 }
@@ -2043,7 +2045,7 @@ function packageCatalogRecord(entry, source, state) {
   };
 }
 
-function packCatalogRecord(entry, packageById) {
+function packCatalogRecord(entry, packageById, home) {
   const components = entry.pack.components.map((component) => {
     const packageRecord = packageById.get(component.package_id);
     return {
@@ -2064,6 +2066,7 @@ function packCatalogRecord(entry, packageById) {
   });
   return {
     ...entry.pack,
+    ...(entry.pack.workspace_setup ? { workspace_setup: workspaceSetupForHome(entry.pack.workspace_setup, home) } : {}),
     manifest_path: entry.file,
     manifest_digest: entry.packDigest,
     components,

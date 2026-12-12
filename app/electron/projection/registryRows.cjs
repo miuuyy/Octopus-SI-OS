@@ -9,7 +9,7 @@ const { operatorChatRuntimeProviderId } = require("./operatorChatEvents.cjs");
 const { listDirectFiles } = require("./providerDescriptors.cjs");
 const { resolveAuthoredApplicationSetupFields } = require("./sidecars.cjs");
 const { readClientTaskArchive } = require("./taskArchive.cjs");
-const { arrayValue, capSetStrings, descriptorIdentity, exactObjectKeys, filterByString, interfaceBindingArtifactNames, interfaceBindingId, isEeInstanceJsonPath, isPlainRecord, isRunRecordJsonPath, isSortedUniqueStrings, ledgerArtifactId, ledgerArtifactLabel, numberValue, objectOrEmpty, requiredSafeRegistryId, rowTimeMs, stringValue, timestampOf, validateAuthoredInterfaceBinding } = require("./values.cjs");
+const { arrayValue, capSetStrings, descriptorIdentity, exactObjectKeys, filterByString, interfaceBindingArtifactNames, interfaceBindingId, isEeInstanceJsonPath, isPlainRecord, isRunRecordJsonPath, isSortedUniqueStrings, ledgerArtifactId, ledgerArtifactLabel, numberValue, objectOrEmpty, requiredSafeRegistryId, rowTimeMs, stringValue, timestampOf, validateAuthoredInterfaceBinding, validHostSlotPath } = require("./values.cjs");
 
 function projectionTruthChange(filename) {
   if (filename === null || filename === undefined) return "structure";
@@ -170,7 +170,7 @@ async function readHostRootRefs(homeRoot) {
   const entries = Object.entries(document.root_refs).sort(([left], [right]) => left.localeCompare(right));
   for (const [slot, root] of entries) {
     requiredSafeRegistryId(slot, `host manifest root_refs slot in ${file}`);
-    if (typeof root !== "string" || !path.isAbsolute(root)) {
+    if (!validHostSlotPath(slot, root)) {
       throw new Error(`host manifest root_refs.${slot} is not an absolute path: ${file}`);
     }
   }
@@ -564,6 +564,10 @@ async function readEeInstanceRecords(eeInstancesRoot, warnings = []) {
   return records;
 }
 
+function physicalRoot(root) {
+  return typeof root === "string" && path.isAbsolute(root) && !(process.platform === "win32" && root === "/");
+}
+
 function projectedFilesystemRootSurfaces({ formation, id, lifecycle, rootBindings, status }) {
   if (lifecycle !== "active") return [];
   const bindings = new Map(rootBindings.map(([name, value]) => [stringValue(name), stringValue(value)]));
@@ -575,7 +579,7 @@ function projectedFilesystemRootSurfaces({ formation, id, lifecycle, rootBinding
   const seenRoots = new Set();
   let projectedIndex = 0;
   return projectedSlots.flatMap((slot) => [bindings.get(slot), ...arrayValue(formation.door_additional_root_bindings?.[slot])].flatMap((root, index) => {
-      if (!root || !path.isAbsolute(root) || seenRoots.has(root)) return [];
+      if (!physicalRoot(root) || seenRoots.has(root)) return [];
       seenRoots.add(root);
       const writable = writableSlots.has(slot);
       const first = projectedIndex === 0;
@@ -600,7 +604,7 @@ async function projectedGitSurfaces({ id, kindCapabilities, lifecycle, rootBindi
   const candidates = rootBindings.flatMap(([rawSlot, rawRoot]) => {
     const slot = stringValue(rawSlot);
     const root = stringValue(rawRoot);
-    if (!slot || !path.isAbsolute(root) || seenRoots.has(root)) return [];
+    if (!slot || !physicalRoot(root) || seenRoots.has(root)) return [];
     seenRoots.add(root);
     return [{ root, slot }];
   });
@@ -717,12 +721,12 @@ function workerEnvironmentCapabilities(formation, kindCapabilities = []) {
 
 function workerEnvironmentWorkspace(liveState, rootBindings) {
   const projected = stringValue(liveState.workspace);
-  if (projected) return projected;
+  if (projected && !(process.platform === "win32" && projected === "/")) return projected;
   for (const preferred of ["workspace_root", "worktree_root", "workspace", "worktree", "project", "root"]) {
     const match = rootBindings.find(([name]) => name === preferred);
-    if (match) return stringValue(match[1]);
+    if (match && physicalRoot(match[1])) return stringValue(match[1]);
   }
-  return stringValue(rootBindings[0]?.[1]);
+  return stringValue(rootBindings.find(([, root]) => physicalRoot(root))?.[1]);
 }
 
 function workerEnvironmentSession(liveState) {

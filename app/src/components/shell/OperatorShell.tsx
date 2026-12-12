@@ -440,9 +440,13 @@ export function OperatorShell({
   useEffect(() => {
     const bridge = window.octopusTransport;
     if (!bridge?.setPowerSaveBlocker) return;
-    void bridge.setPowerSaveBlocker(shouldKeepAwake);
+    let disposed = false;
+    void bridge.setPowerSaveBlocker(shouldKeepAwake).catch((error) => {
+      if (!disposed) appToast.warning(error instanceof Error ? error.message : String(error));
+    });
     return () => {
-      if (shouldKeepAwake) void bridge.setPowerSaveBlocker(false);
+      disposed = true;
+      if (shouldKeepAwake) void bridge.setPowerSaveBlocker(false).catch((error) => window.reportError(error));
     };
   }, [shouldKeepAwake]);
 
@@ -2622,6 +2626,24 @@ export function OperatorShell({
     if (systemOverlayOpen) setCommandMenuOpen(false);
   }, [systemOverlayOpen]);
 
+  const cycleSecondaryTab = useCallback((backwards: boolean) => {
+    if (!secondaryTabs.length) return;
+    const current = secondaryTabs.findIndex((tab) => tab.id === activeSecondaryTabId);
+    const start = current < 0 && backwards ? 0 : current;
+    const index = (start + (backwards ? -1 : 1) + secondaryTabs.length) % secondaryTabs.length;
+    selectSecondaryTab(secondaryTabs[index].id);
+  }, [activeSecondaryTabId, secondaryTabs, selectSecondaryTab]);
+
+  useEffect(() => window.octopusTransport?.onClientBrowserShortcut?.(({ id, action }) => {
+    if (commandMenuOpen || systemOverlayOpen || clientDialogOwnsCommands() || !secondaryPaneOpen) return;
+    if (activeSecondaryTab?.target.kind !== "client_browser" || activeSecondaryTab.target.pageId !== id) return;
+    if (action === "close-tab") void closeSecondaryTab(activeSecondaryTab.id);
+    else if (action === "previous-tab" || action === "next-tab") cycleSecondaryTab(action === "previous-tab");
+    else if (action === "focus-previous-pane" || action === "focus-next-pane") {
+      cycleWindowsPaneFocus(action === "focus-previous-pane", browserAddressRef.current);
+    } else if (isClientCommandId(action)) dispatchClientCommand(action, "keyboard");
+  }), [activeSecondaryTab, closeSecondaryTab, commandMenuOpen, cycleSecondaryTab, secondaryPaneOpen, systemOverlayOpen]);
+
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || commandMenuOpen || event.isComposing || event.getModifierState?.("AltGraph")) return;
@@ -2644,10 +2666,7 @@ export function OperatorShell({
         }
         if (!systemOverlayOpen && event.ctrlKey && event.key === "Tab" && secondaryPaneOpen && secondaryTabs.length) {
           event.preventDefault();
-          const current = secondaryTabs.findIndex((tab) => tab.id === activeSecondaryTabId);
-          const start = current < 0 && event.shiftKey ? 0 : current;
-          const index = (start + (event.shiftKey ? -1 : 1) + secondaryTabs.length) % secondaryTabs.length;
-          selectSecondaryTab(secondaryTabs[index].id);
+          cycleSecondaryTab(event.shiftKey);
           return;
         }
       }
@@ -2676,8 +2695,8 @@ export function OperatorShell({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activePane, activeSecondaryTab, activeSecondaryTabId, closeSecondaryTab, closeSystemOverlays, commandMenuOpen, keyboardShortcuts,
-    openNavigationSection, primaryPaneBlocked, secondaryPaneOpen, secondaryTabs, selectSecondaryTab, shortcutNavigationDestinations, systemOverlayOpen]);
+  }, [activePane, activeSecondaryTab, closeSecondaryTab, closeSystemOverlays, commandMenuOpen, cycleSecondaryTab, keyboardShortcuts,
+    openNavigationSection, primaryPaneBlocked, secondaryPaneOpen, secondaryTabs, shortcutNavigationDestinations, systemOverlayOpen]);
 
   useEffect(() => {
     const surface = visibleSurfaces.find((candidate) => candidate.id === activeClientSurfaceIdentity.surfaceId);

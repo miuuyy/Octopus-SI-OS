@@ -106,6 +106,7 @@ pub fn apply_current_run_change(mut selection: CurrentRunSelection, change: Curr
         let held = selection.door_host_slots.get_mut(&door)
             .ok_or_else(|| format!("change removes host slots of door '{door}' that the current selection does not hold"))?;
         for (slot, path) in slots {
+            crate::require_door_host_path(&slot, "current run root path", &path)?;
             if held.get(&slot) != Some(&path) {
                 return Err(format!("change removes host slot '{slot}' of door '{door}' that the current selection does not hold at that path"));
             }
@@ -117,6 +118,7 @@ pub fn apply_current_run_change(mut selection: CurrentRunSelection, change: Curr
         changed = true;
         let held = selection.door_host_slots.entry(door.clone()).or_default();
         for (slot, path) in slots {
+            crate::require_door_host_path(&slot, "current run root path", &path)?;
             if held.contains_key(&slot) {
                 return Err(format!("change adds host slot '{slot}' of door '{door}' that the current selection already holds"));
             }

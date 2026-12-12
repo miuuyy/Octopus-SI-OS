@@ -558,8 +558,11 @@ pub(crate) use external_routes::*;
 mod operation_routes;
 pub(crate) use operation_routes::*;
 mod segments;
-pub(crate) use segments::{check_registry_path, require_absolute, safe_policy_axis_value, safe_segment};
-pub use segments::{canonical_directory, canonical_directory_matches};
+pub(crate) use segments::{
+    check_registry_path, require_absolute, requests_full_host, safe_policy_axis_value,
+    safe_segment, HOST_FILESYSTEM_ROOT_SLOT,
+};
+pub use segments::{canonical_directory, canonical_directory_matches, require_door_host_path};
 #[cfg(windows)]
 pub use segments::verify_publication_home;
 

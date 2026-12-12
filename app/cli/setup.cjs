@@ -100,6 +100,18 @@ async function setupEnvironment(environment, options = {}) {
       : {};
     const catalog = await readLocalPackageCatalog({ ...environment.packageRoots, ...catalogFilter });
     const pack = await choosePack(catalog, options);
+    if (process.platform === "win32") {
+      const slots = Object.values(pack.workspace_setup.home.door_host_slots ?? {});
+      const roots = [...new Set(slots.map(row => row.host_filesystem_root).filter(Boolean))];
+      if (roots.length) {
+        const label = roots.includes("/")
+          ? "Home requests full access to this computer, including all drives."
+          : `Home requests filesystem access to ${roots.join(", ")}`;
+        const notice = { phase: "home_access", label };
+        if (typeof options.onProgress === "function") progress(notice);
+        else options.ui?.progress?.(notice);
+      }
+    }
     const choices = await collectChoices(environment, catalog, pack, options);
     const plan = compileSetupPlan(pack, choices);
     await verifySetupPlan(environment, plan);

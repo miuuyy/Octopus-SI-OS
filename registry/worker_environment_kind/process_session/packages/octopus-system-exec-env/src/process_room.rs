@@ -1208,12 +1208,10 @@ fn windows_room_environment(env: &mut HashMap<String, String>, workspace: &Path)
 
 #[cfg(windows)]
 fn shell_argv(shell: &str, command: Option<&str>) -> Vec<String> {
-    let mut argv = vec![shell.to_string(), "-NoLogo".into(), "-NoProfile".into()];
-    if let Some(command) = command {
-        let bytes: Vec<_> = command.encode_utf16().flat_map(u16::to_le_bytes).collect();
-        argv.extend(["-EncodedCommand".into(), BASE64_STANDARD.encode(bytes)]);
+    match command {
+        Some(command) => octopus_exec::powershell_command(shell, command),
+        None => vec![shell.to_string(), "-NoLogo".into(), "-NoProfile".into()],
     }
-    argv
 }
 
 #[cfg(not(windows))]
@@ -2581,7 +2579,7 @@ mod tests {
         );
         #[cfg(windows)]
         let (one_shot_argv, persistent_argv, input) = (
-            json!("[Console]::Write('OCTOPUS-ONESHOT')"),
+            json!(r#"[Console]::Write("OCTOPUS-ONESHOT"); [Console]::Error.Write('Проверка 🌍')"#),
             json!([
                 PathBuf::from(std::env::var_os("SYSTEMROOT").unwrap())
                     .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
@@ -2609,6 +2607,8 @@ mod tests {
         assert_eq!(one_shot["body"]["completed"], true, "{one_shot}");
         assert_eq!(one_shot["body"]["output"]["exit_code"], 0, "{one_shot}");
         assert_eq!(one_shot["body"]["output"]["stdout"], "OCTOPUS-ONESHOT", "{one_shot}");
+        #[cfg(windows)]
+        assert_eq!(one_shot["body"]["output"]["stderr"], "Проверка 🌍", "{one_shot}");
 
         let started = invoke(
             &room,

@@ -463,6 +463,10 @@ fn current_run_requires_complete_effects_and_exact_final_readback_with_original_
     let NativeStep::Complete {result}=restored.advance(&final_receipt).unwrap() else {panic!("exact final readback did not complete");};
     assert_eq!(result["call_id"],"original-model-call");assert_eq!(result["installed"],true);assert_eq!(result["ok"],true,"{result}");
     assert_eq!(result["run_summary"]["run_id"], composition.run_id);
+    for write in &result["receipts"].as_array().unwrap()[..2] {
+        assert_eq!(write["file_count"], 1);
+        assert!(write.get("body").is_none());
+    }
     assert_eq!(result["receipts"][2]["body"]["bytes"], content.len());
     assert_eq!(result["receipts"][2]["body"]["content_hash"], result["readback_hash"]);
     assert!(result.to_string().len() < 10_000);
@@ -655,6 +659,11 @@ fn full_authored_run_preserves_wait_return_and_verification_then_checks_real_ord
         "interface_binding":octopus_runtime::AuthoredInterfaceBinding::all("system_worker_parent".into()),
         "outbound_interface_bindings":[octopus_runtime::AuthoredInterfaceBinding::all("system_worker_parent".into())],
         "artifact_bindings":context,"required_verified_artifacts":[{"mark":"task.summary.received","artifact_label":"task.summary", "verifier":"artifact_exists","params":{"explicit_obligation":"Keep the result evidence"}}]});
+    for index in 0..128 {
+        let mut dormant = wait.clone();
+        dormant["id"] = json!(format!("deferred-{index}"));
+        run["checkpoints"].as_array_mut().unwrap().push(dormant);
+    }
     run["checkpoints"]
         .as_array_mut()
         .unwrap()
@@ -851,6 +860,23 @@ fn full_authored_run_preserves_wait_return_and_verification_then_checks_real_ord
     };
     assert_eq!(result["seed_admitted"], true);
     assert_eq!(result["work_completed"], false);
+    assert_eq!(result["created"]["checkpoint_count"], installed.checkpoints.len());
+    assert_eq!(result["created"]["active_checkpoint_count"], installed.active_checkpoints.len());
+    assert_eq!(result["write_receipt"]["file_count"], authored.writes.len());
+    assert_eq!(result["write_receipt"]["correlation_id"], effect.correlation_id);
+    assert_eq!(result["seed_receipt"]["body"]["admitted"]["seq"], 17);
+    assert!(result["created"].get("checkpoints").is_none());
+    assert!(result.get("files").is_none());
+    assert!(result["write_receipt"].get("body").is_none());
+    assert!(serde_json::to_vec(&result).unwrap().len() < 2048);
+    let refused = json!(ToolResultArtifact::success(&seed.tool, Some(seed_pending.effect.correlation_id.clone()),
+        json!({"refused":{"reason":"policy","detail":{"rule":"missing_grant"}}})));
+    let NativeStep::Complete { result } = seed_pending.advance(&refused).unwrap() else { panic!() };
+    assert_eq!(result["installed"], true);
+    assert_eq!(result["seed_admitted"], false);
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["seed_receipt"], refused);
+    assert!(serde_json::to_vec(&result).unwrap().len() < 2048);
 }
 
 #[test]
@@ -1009,6 +1035,9 @@ fn exact_runs_allow_no_provider_or_client_and_revision_may_change_the_record() {
     assert_eq!(result["installed"], true);
     assert_eq!(result["seed_admitted"], false);
     assert_eq!(result["work_completed"], false);
+    assert_eq!(result["call_id"], pending.call_id);
+    assert!(result["created"]["authored_run_hash"].is_string());
+    assert_eq!(result["created"]["file_hashes"][0]["after_hash"], result["created"]["authored_run_hash"]);
     let installed = RunRecord::from_bytes(&std::fs::read(&run_path).unwrap()).unwrap();
     assert_eq!(
         installed.checkpoints,

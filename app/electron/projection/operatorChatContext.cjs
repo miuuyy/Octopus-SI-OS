@@ -276,6 +276,7 @@ function operatorChatContextProjection(store) {
         default_task_access_mode: defaultTaskAccessMode,
         host_root_refs: objectOrEmpty(projection.hostRootRefs),
         full_access_root: stringValue(projection.fullAccessRoot),
+        workspace_root_default: stringValue(projection.workspaceRootDefault),
         source_folders: arrayValue(environment.config?.octopus_os?.source_folders),
         formed_envelope: effectivePolicy,
         workers: availableWorkers,

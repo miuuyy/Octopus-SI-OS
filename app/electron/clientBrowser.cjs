@@ -7,7 +7,7 @@ function webUrl(value) {
   return url.href;
 }
 
-function createClientBrowser({ electron, getHome, requireAccess }) {
+function createClientBrowser({ electron, getHome, requireAccess, bindPageInput }) {
   const pages = new Map(), owners = new Map();
   function state(page) {
     const contents = page.view.webContents;
@@ -18,6 +18,7 @@ function createClientBrowser({ electron, getHome, requireAccess }) {
   function close(page) {
     if (!pages.delete(page.id)) return;
     page.owner.pages.delete(page);
+    page.unbindInput?.();
     if (!page.owner.window.isDestroyed()) page.owner.window.contentView.removeChildView(page.view);
     if (!page.view.webContents.isDestroyed()) page.view.webContents.close();
   }
@@ -37,21 +38,26 @@ function createClientBrowser({ electron, getHome, requireAccess }) {
       owners.set(sender, owner);
       const dispose = () => {
         if (owners.get(sender) !== owner) return;
-        for (const page of [...owner.pages]) close(page);
         owners.delete(sender);
         sender.removeListener("destroyed", dispose);
+        sender.removeListener("render-process-gone", dispose);
         sender.removeListener("did-start-navigation", navigating);
+        for (const page of [...owner.pages]) close(page);
       };
-      const navigating = (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) dispose(); };
+      const navigating = (event, _url, inPlace, mainFrame) => {
+        if ((event.isMainFrame ?? mainFrame) && !(event.isSameDocument ?? inPlace)) dispose();
+      };
       owner.dispose = dispose;
-      sender.once("destroyed", dispose); sender.on("did-start-navigation", navigating);
+      sender.once("destroyed", dispose);
+      sender.once("render-process-gone", dispose);
+      sender.on("did-start-navigation", navigating);
     }
     return owner;
   }
   function publish(page) {
     if (!pages.has(page.id) || page.owner.sender.isDestroyed() || page.view.webContents.isDestroyed()) return;
     try { requireAccess(page.owner.token); if (page.owner.home !== getHome()) { close(page); return; } }
-    catch { page.view.setVisible(false); return; }
+    catch { page.owner.dispose(); return; }
     page.owner.sender.send("octopus:client-browser-state", state(page));
   }
   function open(owner, url, navigateImmediately = true) {
@@ -62,6 +68,18 @@ function createClientBrowser({ electron, getHome, requireAccess }) {
     pages.set(page.id, page); owner.pages.add(page);
     owner.window.contentView.addChildView(view); view.setVisible(false);
     const contents = view.webContents;
+    function current() {
+      return owners.get(owner.sender) === owner && owner.home === getHome() && !owner.sender.isDestroyed()
+        && !owner.window.isDestroyed() && pages.get(page.id) === page && !contents.isDestroyed();
+    }
+    if (bindPageInput) page.unbindInput = bindPageInput({
+      win: owner.window, contents, id: page.id,
+      active() {
+        if (!current() || !view.getVisible() || !contents.isFocused()) return false;
+        try { requireAccess(owner.token); return true; }
+        catch { owner.dispose(); return false; }
+      },
+    });
     const navigate = (event, value) => { try { webUrl(value); } catch { event.preventDefault(); } };
     contents.on("will-navigate", navigate);
     contents.on("will-redirect", navigate);
@@ -69,11 +87,11 @@ function createClientBrowser({ electron, getHome, requireAccess }) {
     contents.setWindowOpenHandler(({ url: next }) => {
       try {
         requireAccess(owner.token);
-        if (owner.home !== getHome() || owner.sender.isDestroyed()) return { action: "deny" };
+        if (!current()) return { action: "deny" };
         const url = webUrl(next);
         return { action: "allow", outlivesOpener: true, createWindow: () => {
           requireAccess(owner.token);
-          if (owner.home !== getHome() || owner.sender.isDestroyed()) throw new Error("Browser window changed before opening the tab.");
+          if (!current()) throw new Error("Browser window changed before opening the tab.");
           const child = open(owner, url, false);
           owner.sender.send("octopus:client-browser-opened", state(child));
           return child.view.webContents;
@@ -91,6 +109,7 @@ function createClientBrowser({ electron, getHome, requireAccess }) {
     return page;
   }
   return {
+    release(sender) { owners.get(sender)?.dispose(); },
     handle(token, sender, request) {
       if (!request || typeof request !== "object" || Array.isArray(request)) throw new Error("Invalid browser request.");
       if (request.action === "open") {

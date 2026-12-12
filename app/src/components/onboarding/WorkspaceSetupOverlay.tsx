@@ -12,6 +12,7 @@ import {
   compileWorkspaceSetupDraft,
   createWorkspaceSetupDraft,
   replaceWorkspaceSetupPreset,
+  windowsSetupHasFullAccess,
   type WorkspaceSetupCapability,
   type WorkspaceSetupCapabilityKind,
   type WorkspaceSetupDraft,
@@ -769,6 +770,7 @@ function ReviewStep({
   voiceProvider: OctopusProviderInterface | null;
 }) {
   const intent = compileWorkspaceSetupDraft(draft);
+  const fullAccess = windowsSetupHasFullAccess(homeRecipe);
   const names = new Map(catalog.map((capability) => [`${capability.kind}:${capability.id}`, capability.name]));
   const selectedModel = provider?.models.find((entry) => entry.model === draft.providerModel);
   const modelSummary = `${provider?.label ? `${provider.label} · ` : ""}${selectedModel?.displayName || draft.providerModel || ""}${draft.reasoningEffort ? ` (${draft.reasoningEffort})` : ""}`;
@@ -779,6 +781,16 @@ function ReviewStep({
   const voiceAuthProviderLabel = voiceAuthLabel(providers, homeRecipe, voiceProvider);
   return (
     <div className="setup-review">
+      {fullAccess ? (
+        <section className="welcome-card setup-review-card setup-access-review" style={{ "--i": 0 } as React.CSSProperties}>
+          <span className="welcome-card-title">Full access to this PC</span>
+          <p className="welcome-card-copy">
+            Home and new tasks use Full access by default. They can run commands and change files across local drives
+            within your Windows permissions. Choosing a project folder sets the working directory without limiting access.
+            To limit a task, select Project access before starting it.
+          </p>
+        </section>
+      ) : null}
       <section className="welcome-card setup-review-card" style={{ "--i": 0 } as React.CSSProperties}>
         <span className="welcome-card-title">{intent.root.name}</span>
         <div className="setup-review-line">

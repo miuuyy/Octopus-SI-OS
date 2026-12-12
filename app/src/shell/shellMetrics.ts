@@ -13,6 +13,31 @@ export const TITLEBAR_CLUSTER_GAP_PX = 8;
 export const TITLEBAR_END_INSET_PX = 6;
 export const TITLEBAR_TRAY_RIGHT_OFFSET_PX = 10;
 
+export function windowsTitlebarLayout({
+  captionWidth, viewportWidth, controls, tray, navigation, actions, fullScreen,
+}: {
+  captionWidth: number;
+  viewportWidth: number;
+  controls: number;
+  tray: number;
+  navigation: number;
+  actions: number;
+  fullScreen: boolean;
+}) {
+  const drag = fullScreen ? 0 : 42;
+  const captionTools = controls + tray + drag;
+  const dockTools = navigation + actions + TITLEBAR_END_INSET_PX;
+  const inline = captionTools + dockTools <= captionWidth;
+  const stacked = !inline && !fullScreen;
+  const lowerControls = stacked && controls + drag > captionWidth;
+  const strip = !inline && (
+    fullScreen || captionTools > captionWidth ||
+    dockTools + TITLEBAR_SAFE_LEFT_GAP_PX + TITLEBAR_CLUSTER_GAP_PX > viewportWidth
+  );
+  const stripLeft = lowerControls || fullScreen ? controls : TITLEBAR_SAFE_LEFT_GAP_PX;
+  return { stacked, lowerControls, strip, stripLeft };
+}
+
 export const CHROME_GUTTER_PX = 6;
 export const CHROME_RADIUS_PX = 12;
 export const CHROME_TOP_TRIGGER_PX = 12;

@@ -17,6 +17,55 @@ use crate::boundary::project_sandbox;
 pub const FAMILY_PROCESS_EXEC: &str = "process_exec";
 pub const WORKSPACE_ROOT_SLOT: &str = "workspace_root";
 
+pub fn workspace_target(root: &Path, supplied: &str) -> Result<AbsPath, WorkerEnvError> {
+    let raw = Path::new(supplied);
+    #[cfg(windows)]
+    if raw
+        .components()
+        .any(|part| matches!(part, Component::ParentDir))
+        || (!raw.is_absolute()
+            && (raw.has_root() || matches!(raw.components().next(), Some(Component::Prefix(_)))))
+    {
+        return Err(WorkerEnvError::PathIo {
+            operation: "normalize",
+            path: supplied.to_string(),
+            reason: "use a drive-qualified or workspace-relative path without '..'".into(),
+        });
+    }
+    let joined = if raw.is_absolute() {
+        raw.to_owned()
+    } else if supplied == "." || supplied.is_empty() {
+        root.to_owned()
+    } else {
+        root.join(raw)
+    };
+    #[cfg(windows)]
+    let joined =
+        octopus_file_storage::windows::normalize(&joined).map_err(|e| WorkerEnvError::PathIo {
+            operation: "normalize",
+            path: joined.display().to_string(),
+            reason: e.to_string(),
+        })?;
+    AbsPath::new(&joined)
+}
+
+pub fn hunk_relative_paths(hunk: &Hunk) -> Vec<String> {
+    match hunk {
+        Hunk::AddFile { path, .. } | Hunk::DeleteFile { path } => {
+            vec![path.to_string_lossy().to_string()]
+        }
+        Hunk::UpdateFile {
+            path, move_path, ..
+        } => {
+            let mut paths = vec![path.to_string_lossy().to_string()];
+            if let Some(dest) = move_path {
+                paths.push(dest.to_string_lossy().to_string());
+            }
+            paths
+        }
+    }
+}
+
 pub fn gated_file_surface(sandbox: Arc<ProjectedSandbox>, patch_root: AbsPath) -> Arc<dyn FileSurface> {
     Arc::new(GatedFs {
         sandbox,
@@ -100,7 +149,7 @@ fn ensure_real_directory(path: &AbsPath, name: &str) -> Result<(), WorkerEnvErro
         });
     }
     let canonical =
-        std::fs::canonicalize(path.as_path()).map_err(|error| WorkerEnvError::OpenFailed {
+        octopus_file_storage::canonicalize(path.as_path()).map_err(|error| WorkerEnvError::OpenFailed {
             substrate_family: FAMILY_PROCESS_EXEC.to_string(),
             reason: format!("cannot canonicalize {name} '{}': {error}", path.as_str()),
         })?;
@@ -342,11 +391,22 @@ impl FileSurface for GatedFs {
             if let Some(parent) = resolved.as_path().parent() {
                 let parent = AbsPath::new(parent)?;
                 sandbox.authorize_write(&parent)?;
-                create_workspace_parents(parent.as_path()).map_err(|e| WorkerEnvError::PathIo {
-                    operation: "create directory",
-                    path: parent.as_str().to_string(),
-                    reason: e.to_string(),
-                })?;
+                #[cfg(windows)]
+                let needs_parent = resolved.as_path().try_exists().map(|exists| !exists)
+                    .map_err(|e| WorkerEnvError::PathIo {
+                        operation: "inspect",
+                        path: resolved.as_str().to_string(),
+                        reason: e.to_string(),
+                    })?;
+                #[cfg(unix)]
+                let needs_parent = true;
+                if needs_parent {
+                    create_workspace_parents(parent.as_path()).map_err(|e| WorkerEnvError::PathIo {
+                        operation: "create directory",
+                        path: parent.as_str().to_string(),
+                        reason: e.to_string(),
+                    })?;
+                }
             }
             write_workspace_file(resolved.as_path(), &bytes).map_err(|e| {
                 WorkerEnvError::PathIo {
@@ -527,7 +587,7 @@ fn resolve_existing_ancestor(
             }
         }
     }
-    let mut resolved = std::fs::canonicalize(&existing).map_err(|error| WorkerEnvError::PathIo {
+    let mut resolved = octopus_file_storage::canonicalize(&existing).map_err(|error| WorkerEnvError::PathIo {
         operation: "resolve",
         path: target.as_str().to_string(),
         reason: error.to_string(),

@@ -483,9 +483,10 @@ pub(crate) fn plan_operator_chat_topology_files_for_source(
     let (run_record_content, mut voice_run_writes) = home_voice::wire(request, &config, &identity, &role_artifacts, &selected_context, run_record_content)?;
     let run_record_content = context_bindings::configure_tool_context(registry_root, &identity, run_record_content, request.existing_run_record.as_ref())
         .map_err(|error| format!("tool context composition: {error}"))?;
-    let run_record_content = if request.retain_current_capabilities {
+    let run_record_content = if retain_current_capabilities {
         context_bindings::retain_context_access(run_record_content,
-            request.existing_run_record.as_ref().ok_or("retained context access requires its existing record")?, &identity.model_interface_id)?
+            request.existing_run_record.as_ref().ok_or("retained context access requires its existing record")?, &identity.model_interface_id,
+            preserve_existing_writers.then_some(previous_authoring_profile.context_artifact_bindings.as_slice()))?
     } else { run_record_content };
     let (run_record_content, mut maintenance_runs) = maintenance_attachment::wire(
         maintenance_attachment::AttachmentRequest {

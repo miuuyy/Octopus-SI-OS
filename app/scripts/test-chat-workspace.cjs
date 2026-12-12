@@ -890,9 +890,9 @@ const researcher = { ...writerAgent, id: "worker.research", label: "Research", p
   applications: [notesApp, mailApp], drivers, selected_tools: [{ tool: "shell.exec", interface: "iface.shell", worker_environment_kind: "system_shell" }, { tool: "browser.open", interface: "iface.browser", worker_environment_kind: "system_browser" }],
   client_agent_id: "agent-research", client_agent_name: "Researcher", client_template_provider_model: "model-b", client_template_reasoning_effort: "high",
   client_template_application_ids: ["app.notes"], client_template_worker_environment_kinds: ["system_shell"] };
-const rootContext = (workers) => ({ ee_id: "ee.root", is_os_root: true, display_name: "Root", agent_catalog_digest: "catalog-1", full_access_root: "/", host_root_refs: { host_filesystem_root: "/" },
+const rootContext = (workers) => ({ ee_id: "ee.root", is_os_root: true, display_name: "Root", agent_catalog_digest: "catalog-1", full_access_root: "/", workspace_root_default: "/", host_root_refs: { host_filesystem_root: "/" },
   workers: workers.map((worker) => ({ label: worker.id, provider_interface_ids: [provider.id, otherProvider.id], interface_policy: policy(["model-a", "model-b"]), ...worker })) });
-const projectContext = { ee_id: "ee.proj", display_name: "Market study", agent_catalog_digest: "catalog-2", full_access_root: "/", host_root_refs: { host_filesystem_root: "/" }, workers: [researcher] };
+const projectContext = { ee_id: "ee.proj", display_name: "Market study", agent_catalog_digest: "catalog-2", full_access_root: "/", workspace_root_default: "/", host_root_refs: { host_filesystem_root: "/" }, workers: [researcher] };
 function capableHost(contexts = [rootContext([{ id: "worker.test" }]), projectContext], { home = true } = {}) {
   localStorage.clear();
   const host = fakeHost();

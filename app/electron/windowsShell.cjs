@@ -80,31 +80,87 @@ function reconcileDisplays(win, screen, minimum) {
   if (!accessible) win.setBounds(placed.bounds);
 }
 
-function bindWindowsInput(win, { menu, newWindow, navigate }) {
+const PAGE_COMMANDS = new Set(["new_workspace_tab", "focus_browser_address", "previous_surface", "next_surface", "open_settings", "open_command_menu"]);
+
+function browserShortcuts(shortcuts) {
+  const commands = new Map();
+  for (const [command, values] of Object.entries(shortcuts)) {
+    if (!PAGE_COMMANDS.has(command) || !Array.isArray(values)) continue;
+    for (const value of values) if (typeof value === "string") commands.set(value, command);
+  }
+  return commands;
+}
+
+function browserInput(event, input, page) {
+  if (input.type !== "keyDown" || input.meta || input.alt && input.control) return;
+  const { win, contents, id } = page;
+  if (input.alt && !input.shift && ["ArrowLeft", "ArrowRight"].includes(input.code)) {
+    event.preventDefault();
+    const history = contents.navigationHistory;
+    if (input.code === "ArrowLeft" && history.canGoBack()) history.goBack();
+    if (input.code === "ArrowRight" && history.canGoForward()) history.goForward();
+    return;
+  }
+  let action;
+  if (!input.alt && !input.control && input.code === "F6") action = input.shift ? "focus-previous-pane" : "focus-next-pane";
+  else if (input.control && input.code === "Tab") action = input.shift ? "previous-tab" : "next-tab";
+  else if (input.control && !input.shift && input.code === "KeyW") action = "close-tab";
+  else {
+    const shortcut = [input.control && "Mod", input.alt && "Alt", input.shift && "Shift", input.code].filter(Boolean).join("+");
+    action = page.command(shortcut);
+  }
+  if (action) {
+    event.preventDefault();
+    win.webContents.focus();
+    win.webContents.send("octopus:client-browser-shortcut", { id, action });
+  } else if (!input.shift && !input.alt && input.code === (input.control ? "KeyR" : "F5")) {
+    event.preventDefault();
+    contents.reload();
+  } else if (input.control) {
+    page.zoom(event, input);
+  }
+}
+
+function bindWindowsInput(win, { menu, newWindow, navigate, page }) {
+  const contents = page ? page.contents : win.webContents;
   let altAlone = false;
   const reset = () => { altAlone = false; };
-  win.on("blur", reset);
-  win.webContents.on("before-mouse-event", (_event, input) => {
+  const mouse = (_event, input) => {
     if (input.type === "mouseDown") reset();
-  });
-  win.webContents.on("before-input-event", (event, input) => {
+  };
+  const keyboard = (event, input) => {
     const altReleased = input.type === "keyUp" && input.code === "AltLeft" && altAlone;
     const plain = !input.shift && !input.control && !input.meta && !input.isComposing && !input.isAutoRepeat;
     altAlone = input.type === "keyDown" && plain && input.code === "AltLeft";
     if (input.isComposing || input.isAutoRepeat) return;
+    if (page) {
+      if (!input.control && !input.alt && !altReleased && !["F5", "F6", "F10", "F11"].includes(input.code)) return;
+      if (!page.active()) return;
+    }
     if (plain && (altReleased || (!input.alt && input.type === "keyDown" && input.code === "F10"))) {
       event.preventDefault();
       menu(win);
-    } else if (input.type === "keyDown" && !input.alt && !input.meta) {
-      if (input.control && input.shift && input.code === "KeyN") {
-        event.preventDefault();
-        newWindow(win);
-      } else if (plain && input.code === "F11") {
-        event.preventDefault();
-        win.setFullScreen(!win.isFullScreen());
-      }
+    } else if (input.type === "keyDown" && !input.alt && !input.meta && input.control && input.shift && input.code === "KeyN") {
+      event.preventDefault();
+      newWindow(win);
+    } else if (input.type === "keyDown" && !input.alt && plain && input.code === "F11") {
+      event.preventDefault();
+      win.setFullScreen(!win.isFullScreen());
+    } else if (page) {
+      browserInput(event, input, page);
     }
-  });
+  };
+  contents.on("before-mouse-event", mouse);
+  contents.on("before-input-event", keyboard);
+  if (page) {
+    contents.on("blur", reset);
+    return () => {
+      contents.removeListener("blur", reset);
+      contents.removeListener("before-mouse-event", mouse);
+      contents.removeListener("before-input-event", keyboard);
+    };
+  }
+  win.on("blur", reset);
   win.on("app-command", (event, command) => {
     reset();
     if (command === "browser-backward" || command === "browser-forward") {
@@ -176,7 +232,7 @@ function unreadIcon(nativeImage, systemPreferences) {
 }
 
 function createWindowsShell({ app, Tray, Menu, Notification, nativeImage, nativeTheme, systemPreferences, screen, iconPath, executable,
-  entries, selected, focus, newWindow, authenticated, dispatch, refresh, minimum, report }) {
+  entries, selected, focus, show, newWindow, authenticated, dispatch, refresh, minimum, report }) {
   const tray = new Tray(iconPath);
   let owner = null;
   let unread = 0;
@@ -240,7 +296,7 @@ function createWindowsShell({ app, Tray, Menu, Notification, nativeImage, native
       },
     });
     tray.popUpContextMenu(Menu.buildFromTemplate([
-      { label: "&Show Octopus", click: () => focus(selected()) },
+      { label: "&Show Octopus", click: show },
       { label: "New &Window", enabled: Boolean(token), click: () => newWindow(source) },
       command("New &Task", "new_chat"),
       command("Open &Home", "open_voice"),
@@ -253,7 +309,7 @@ function createWindowsShell({ app, Tray, Menu, Notification, nativeImage, native
     program: executable, arguments: NEW_WINDOW_ARGUMENT, iconPath: executable,
     iconIndex: 0, title: "New window", description: "Open a new Octopus window",
   }])) report("Windows did not accept the Octopus Jump List.");
-  tray.on("click", () => focus(selected()));
+  tray.on("click", show);
   tray.on("right-click", contextMenu);
   syncBadge();
   function themeChanged() {
@@ -285,5 +341,5 @@ function createWindowsShell({ app, Tray, Menu, Notification, nativeImage, native
 }
 
 module.exports = {
-  WINDOWS_APP_ID, NEW_WINDOW_ARGUMENT, windowFrame, placeOnDisplay, reconcileDisplays, bindWindowsInput, popupMenu, createWindowsShell,
+  WINDOWS_APP_ID, NEW_WINDOW_ARGUMENT, windowFrame, placeOnDisplay, reconcileDisplays, browserShortcuts, bindWindowsInput, popupMenu, createWindowsShell,
 };

@@ -4194,10 +4194,11 @@ impl ToolProcessBrokerState {
             .metadata
             .as_ref()
             .and_then(|metadata| metadata.grant().ee_root_slot_allowance_set());
-        let effective_declaration = narrow_process_declaration(
-            &descriptor.process,
-            Some(formation),
+        let effective_declaration = invocation_process_declaration(
+            &descriptor,
+            formation,
             ee_root_slot_allowance.as_ref(),
+            arguments,
         )
         .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
         let effective_environment = effective_tool_process_environment(ctx, &effective_declaration)
@@ -4357,10 +4358,11 @@ impl ToolProcessBrokerState {
         envelope.worker_environment = Some(formation.clone());
         envelope.worker_environment_kind = Some(worker_environment_kind.clone());
         let base_declaration = descriptor.process.clone();
-        let effective_declaration = match narrow_process_declaration(
-            &base_declaration,
-            Some(&formation),
+        let effective_declaration = match invocation_process_declaration(
+            &descriptor,
+            &formation,
             ee_root_slot_allowance.as_ref(),
+            &arguments,
         ) {
             Ok(declaration) => declaration,
             Err(error) => return ToolProcessBrokerResult::InvocationRefused { error },
@@ -5310,6 +5312,34 @@ fn registry_file_fingerprint(path: &Path) -> Result<Option<RegistryFileFingerpri
             )
         },
     }))
+}
+
+fn invocation_process_declaration(
+    descriptor: &ToolDescriptor,
+    formation: &WorkerEnvironmentFormation,
+    ee_root_slot_allowance: Option<&BTreeSet<String>>,
+    _arguments: &serde_json::Value,
+) -> Result<ToolProcessDeclaration, String> {
+    let declaration = narrow_process_declaration(
+        &descriptor.process,
+        Some(formation),
+        ee_root_slot_allowance,
+    )?;
+    #[cfg(windows)]
+    let declaration = {
+        let mut narrowed = declaration;
+        octopus_workspace_substrate::windows_fs::narrow_invocation(
+            &narrowed.bin,
+            &mut narrowed.authority,
+            &mut narrowed.coordinate_root_slots,
+            &formation.door_root_bindings,
+            &formation.door_additional_root_bindings,
+            &descriptor.handler_config,
+            _arguments,
+        )?;
+        narrowed
+    };
+    Ok(declaration)
 }
 
 fn narrow_process_declaration(

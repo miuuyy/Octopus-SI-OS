@@ -58,6 +58,16 @@ run in AppContainer and Windows Job Objects keep their children together.
 The runtime checks a nested tool request against the original entry in the
 movement ledger before it starts the tool.
 
+On the setup review screen, check the access requested by Home. Full access
+can span drives within your Windows account's permissions. Selecting a working
+folder sets the starting directory. Choose Project access before starting a
+task to restrict it to the project and its granted folders.
+
+Use a project folder for file creation. The isolated file tools can open a
+specific existing file outside the project when access is granted. They
+cannot create a new file there or list a drive root. Use a directory such as
+`D:\Projects\Example` as the search or listing target.
+
 For linked Git worktrees, explicitly grant `git_common_root` when the shared
 Git directory is outside the granted checkout and worktree roots. A pointer
 in `.git` cannot grant access to another directory.

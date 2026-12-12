@@ -49,7 +49,7 @@
   top: var(--windows-caption-height);
   height: var(--windows-tool-row);
   margin-left: 0;
-  max-width: max(0px, calc(100vw - var(--windows-action-width) - 20px));
+  max-width: none;
 }
 
 :root[data-octopus-os="win32"] .app-titlebar[data-stacked-tools] .app-titlebar-pane-actions {
@@ -57,8 +57,75 @@
   height: var(--windows-tool-row);
 }
 
-:root[data-octopus-os="win32"] .app-titlebar[data-stacked-tools] :is(.app-titlebar-surface-context-slot, .app-titlebar-surface-title-inline) {
+:root[data-octopus-os="win32"] .app-titlebar:is([data-stacked-tools], [data-tool-strip]) :is(.app-titlebar-surface-context-slot, .app-titlebar-surface-title-inline) {
   display: none;
+}
+
+:root[data-octopus-os="win32"] :is(.windows-titlebar-tools, .windows-titlebar-scroll, .windows-titlebar-track) {
+  display: contents;
+}
+
+:root[data-octopus-os="win32"] .app-titlebar:not([data-tool-strip]) .windows-titlebar-tools > button {
+  display: none;
+}
+
+:root[data-octopus-os="win32"] :is(.app-titlebar-pane-actions, .app-titlebar-system-tray) {
+  width: max-content;
+}
+
+:root[data-octopus-os="win32"] .app-titlebar[data-lower-controls] .app-titlebar-controls {
+  position: absolute;
+  left: calc(0px - var(--windows-caption-left));
+  top: var(--windows-caption-height);
+  height: var(--windows-tool-row);
+}
+
+:root[data-octopus-os="win32"] .app-titlebar[data-tool-strip] .windows-titlebar-tools {
+  position: absolute;
+  z-index: 3;
+  left: calc(var(--windows-strip-left) - var(--windows-caption-left));
+  right: calc(6px - var(--windows-caption-right));
+  top: var(--windows-caption-height);
+  display: flex;
+  align-items: center;
+  height: var(--windows-tool-row);
+  -webkit-app-region: no-drag;
+}
+
+:root[data-octopus-os="win32"] .app-titlebar.is-fullscreen[data-tool-strip] .windows-titlebar-tools {
+  top: 0;
+  height: 100%;
+}
+
+:root[data-octopus-os="win32"] .app-titlebar[data-tool-strip] .windows-titlebar-scroll {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+:root[data-octopus-os="win32"] .app-titlebar[data-tool-strip] .windows-titlebar-track {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  height: 100%;
+  align-items: center;
+  gap: 6px;
+}
+
+:root[data-octopus-os="win32"] .app-titlebar[data-tool-strip] :is(.app-titlebar-dock-slot, .app-titlebar-pane-actions, .app-titlebar-system-tray) {
+  position: static;
+  height: 100%;
+  flex: none;
+  max-width: none;
+  margin-left: 0;
+}
+
+:root[data-octopus-os="win32"] .app-titlebar[data-tool-strip] .app-titlebar-system-tray {
+  margin-left: auto;
 }
 
 :root[data-octopus-os="win32"] .app-titlebar-controls {
@@ -91,9 +158,8 @@
 }
 
 :root[data-octopus-os="win32"] .navigation-rail {
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex: none;
+  width: max-content;
 }
 
 :root[data-octopus-os="win32"] .navigation-menu-item {
@@ -130,6 +196,10 @@
 
 :root[data-octopus-os="win32"] .welcome-top .welcome-brand {
   -webkit-app-region: drag;
+}
+
+:root[data-octopus-os="win32"] .setup-access-review {
+  grid-column: 1 / -1;
 }
 
 :root[data-octopus-os="win32"] :is(.worker-environment-window-titlebar, .task-monitor-titlebar, .quick-task-titlebar) {
@@ -178,22 +248,13 @@
   outline-offset: -2px;
 }
 
-@container titlebar (max-width: 580px) {
-  :root[data-octopus-os="win32"] .app-titlebar-surface-title-inline { display: none; }
-  :root[data-octopus-os="win32"] .windows-menu-error {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  width: max-content;
-  max-width: min(360px, calc(100vw - 40px));
-  padding: 10px 12px;
-  background: var(--oc-color-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  color: var(--oc-color-danger);
+@container titlebar (max-width: 840px) {
+  :root[data-octopus-os="win32"] .app-titlebar-history { display: none; }
 }
 
-:root[data-octopus-os="win32"] .app-titlebar-dock-slot { margin-left: 2px; }
+@container titlebar (max-width: 580px) {
+  :root[data-octopus-os="win32"] .app-titlebar-surface-title-inline { display: none; }
+  :root[data-octopus-os="win32"] .app-titlebar-dock-slot { margin-left: 2px; }
   :root[data-octopus-os="win32"] .navigation-menu-item { padding-inline: 5px; }
 }
 

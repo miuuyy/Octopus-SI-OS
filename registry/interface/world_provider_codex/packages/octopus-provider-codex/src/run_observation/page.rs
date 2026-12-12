@@ -1,5 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use octopus_run_record::RunRecord;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -27,6 +28,10 @@ pub(crate) struct RunPage {
 }
 
 impl ListRunsRequest {
+    pub(super) fn exact_run(&self) -> Option<&str> {
+        self.page.as_ref()?.run_id.as_deref()
+    }
+
     pub(crate) fn parse(arguments: &Value) -> Result<Self, String> {
         let request: Self = serde_json::from_value(arguments.clone()).map_err(|e| e.to_string())?;
         if let Some(page) = &request.page {
@@ -59,6 +64,11 @@ impl ListRunsRequest {
     }
 }
 
+pub(super) struct PageWindow {
+    total: usize,
+    has_more: bool,
+}
+
 struct Entry<'a> {
     row: &'a Value,
     interfaces: Vec<&'a str>,
@@ -70,11 +80,46 @@ impl Entry<'_> {
         let fields = row.as_object_mut().expect("run observation is an object");
         fields.remove("interface_id");
         fields.insert("peer_interfaces".into(), json!(self.interfaces));
+        super::bound_inline_list(fields, "peer_interfaces");
         row
     }
 }
 
 impl RunPage {
+    pub(super) fn select(
+        &self,
+        ids: &mut BTreeSet<String>,
+        records: &BTreeMap<String, RunRecord>,
+    ) -> Option<PageWindow> {
+        if let Some(ee) = &self.ee_id {
+            ids.retain(|id| records.get(id).is_some_and(|record| record.ee.as_str() == ee));
+        }
+        if self.phase.is_some() || self.after_seq.is_some() {
+            return None;
+        }
+        let mut window = PageWindow {
+            total: ids.len(),
+            has_more: false,
+        };
+        let mut minimum_bytes = 0;
+        ids.retain(|id| {
+            if self.after_run_id.as_ref().is_some_and(|cursor| id <= cursor) {
+                return false;
+            }
+            if minimum_bytes >= MAX_LIST_RUNS_BYTES {
+                window.has_more = true;
+                return false;
+            }
+            minimum_bytes += br#"{"run_id":"","peer_interfaces":[],"activity":{}}"#.len() + id.len();
+            if let Some(record) = records.get(id) {
+                minimum_bytes += br#","ee_id":"","worker_interface_id":"","recorded_status":"""#.len()
+                    + record.ee.as_str().len() + record.worker.as_str().len();
+            }
+            true
+        });
+        Some(window)
+    }
+
     fn matches(&self, id: &str, row: &Value) -> bool {
         self.run_id.as_deref().is_none_or(|wanted| wanted == id)
             && self.ee_id.as_deref().is_none_or(|ee| row["ee_id"] == ee)
@@ -123,7 +168,7 @@ impl RunPage {
             "source_run_id": source_run_id,
             "receive_interface_id": receive_interface_id,
             "includes_other_runs": observed.other_runs.is_some(),
-            "matching_runs_total": runs.len(),
+            "matching_runs_total": observed.page_window.as_ref().map_or(runs.len(), |page| page.total),
             "runs": [],
             "next_page": null,
         });
@@ -134,7 +179,7 @@ impl RunPage {
             .peekable();
         let mut size = json_size(&result)? - json_size(&Value::Null)?;
         while let Some((id, entry)) = rows.next() {
-            let next = if rows.peek().is_some() {
+            let next = if rows.peek().is_some() || observed.page_window.as_ref().is_some_and(|page| page.has_more) {
                 json!(Self {
                     after_run_id: Some(id.to_owned()),
                     ..self.clone()

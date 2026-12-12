@@ -1,8 +1,7 @@
 module.exports = { parseOctopusOsAuthoringProfile, parseOctopusOsContextArtifactBindings, parseOctopusOsExternalInputs, parseOctopusOsExternalRelays, parseOctopusOsModelOutputs, parseOctopusOsPresentation, parseOctopusOsRequiredVerifiedArtifacts, parseOctopusOsSelectedTools, parseOctopusOsSelectedWorkerEnvironmentKinds, parseOctopusOsTaskAuthoringProfiles, projectOctopusOsRequiredVerifiedArtifacts };
 
 const { payloadArtifactBindings } = require("../contentAddressedArtifact.cjs");
-const path = require("node:path");
-const { arrayValue, exactObjectKeys, isPlainRecord, objectOrEmpty, requiredContractToken, requiredSafeRegistryId, stringValue } = require("./values.cjs");
+const { arrayValue, exactObjectKeys, isPlainRecord, objectOrEmpty, requiredContractToken, requiredSafeRegistryId, stringValue, validHostSlotPath } = require("./values.cjs");
 
 function parseOctopusOsPresentation(value, file) {
   exactObjectKeys(
@@ -79,11 +78,10 @@ function parseOctopusOsAuthoringProfile(value, workerChoice, file) {
     const normalized = {};
     for (const [slotName, root] of Object.entries(slots)) {
       const slot = requiredSafeRegistryId(slotName, "Octopus OS authoring profile root slot");
-      const rootPath = stringValue(root);
-      if (!path.isAbsolute(rootPath)) {
+      if (slotName !== slot || !validHostSlotPath(slot, root)) {
         throw new Error(`Octopus OS authoring profile root '${door}.${slot}' is not absolute: ${file}`);
       }
-      normalized[slot] = rootPath;
+      normalized[slot] = root;
     }
     doorHostSlots[door] = normalized;
   }

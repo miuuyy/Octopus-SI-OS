@@ -1,4 +1,4 @@
-module.exports = { absolutePath, arrayValue, artifactIdHasLabel, artifactLabel, assertAdmitted, boundedPositiveInteger, contentHashHex, databaseInteger, decimalSafeInteger, endpointId, endpointInterfaceId, exactArrivalRuntime, exactOutboundRuntime, integerAtLeast, invocationRuntime, isObject, nonNegativeInteger, numberValue, optionalServiceTier, positiveInteger, randomToken, readJsonDocumentIfPresent, readJsonIfPresent, requiredArray, requiredFunction, requiredObject, requiredString, requiredTrimmedString, safeFilename, safeSegment, sha256Hex, streamFragmentValue, stringValue };
+module.exports = { absolutePath, doorRootPath, arrayValue, artifactIdHasLabel, artifactLabel, assertAdmitted, boundedPositiveInteger, contentHashHex, databaseInteger, decimalSafeInteger, endpointId, endpointInterfaceId, exactArrivalRuntime, exactOutboundRuntime, integerAtLeast, invocationRuntime, isObject, nonNegativeInteger, numberValue, optionalServiceTier, positiveInteger, randomToken, readJsonDocumentIfPresent, readJsonIfPresent, requiredArray, requiredFunction, requiredObject, requiredString, requiredTrimmedString, safeFilename, safeSegment, sha256Hex, streamFragmentValue, stringValue };
 
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
@@ -150,6 +150,17 @@ function absolutePath(value, field) {
   const input = requiredString(value, field);
   if (!path.isAbsolute(input)) throw new Error(`${field} must be absolute`);
   return path.normalize(input);
+}
+
+function doorRootPath(slot, value, field) {
+  const root = requiredTrimmedString(value, field);
+  if (slot === "host_filesystem_root" && root === "/") return root;
+  if (root.includes("\0") || (process.platform === "win32" && (
+    !/^[a-z]:[\\/]/i.test(root) || root.slice(3).split(/[\\/]/).some(part => part === ".." || part === ".")
+  ))) {
+    throw new Error(`${field} must be an absolute filesystem path`);
+  }
+  return absolutePath(root, field);
 }
 
 function randomToken(length) {

@@ -263,7 +263,7 @@ export function executionContextTaskCapabilities(
 ) {
   const context = contexts.find((candidate) => candidate.eeId === eeId);
   const worker = context?.workers.find((candidate) => candidate.id === workerInterfaceId);
-  if (!worker) {
+  if (!context || !worker) {
     throw new Error(`Agent worker template '${workerInterfaceId}' is not projected in EE '${eeId}'.`);
   }
   const selectionFailure = taskCapabilitySelectionFailure(worker, applicationIds, driverNames, accessMode);
@@ -360,13 +360,15 @@ export function executionContextTaskCapabilities(
   const doorHostSlots: Record<string, Record<string, string>> = {};
   for (const [door, slots] of Object.entries(worker.doorHostSlots)) {
     if (!selectedDoorInterfaces.has(door)) continue;
-    doorHostSlots[door] = { ...(doorHostSlots[door] ?? {}), ...slots };
+    const local = Object.entries(slots).filter(([slot]) => slot !== HOST_FILESYSTEM_ROOT_SLOT);
+    if (local.length) doorHostSlots[door] = Object.fromEntries(local);
   }
   const projectSlotOwners = new Map<string, string>();
   for (const driver of selectedDrivers) {
     for (const door of driver.doorInterfaces) {
       const slots = doorHostSlots[door] ?? {};
       for (const [slot, root] of Object.entries(driver.hostSlots)) {
+        if (slot === HOST_FILESYSTEM_ROOT_SLOT) continue;
         const key = `${door}\0${slot}`;
         const owner = projectSlotOwners.get(key);
         if (owner && slots[slot] !== root) {
@@ -380,7 +382,7 @@ export function executionContextTaskCapabilities(
   }
   for (const driver of selectedDrivers.filter((driver) => driver.rootSlots.includes("workspace_root"))) {
     for (const door of driver.doorInterfaces) {
-      if (context?.sourceFolders?.length) {
+      if (context.sourceFolders?.length) {
         doorHostSlots[door] = { ...doorHostSlots[door], workspace_root: context.sourceFolders[0] };
       }
     }
@@ -389,21 +391,26 @@ export function executionContextTaskCapabilities(
     ? selectedDrivers.filter((candidate) => candidate.rootSlots.includes(HOST_FILESYSTEM_ROOT_SLOT))
     : [];
   if (hostRootDrivers.length) {
-    const hostFilesystemRoot = context?.fullAccessRoot;
-    if (!hostFilesystemRoot) {
+    const hostFilesystemRoot = context.fullAccessRoot;
+    if (hostFilesystemRoot !== "/") {
       throw new Error("The host filesystem root is unavailable. Reload the task configuration.");
     }
     for (const driver of hostRootDrivers) {
       for (const door of driver.doorInterfaces) {
         const slots = doorHostSlots[door] ?? {};
-        const configured = slots[HOST_FILESYSTEM_ROOT_SLOT];
-        if (configured && configured !== hostFilesystemRoot) {
-          throw new Error(
-            `Worker Environment '${driver.name}' configures '${HOST_FILESYSTEM_ROOT_SLOT}' as '${configured}', not the host root '${hostFilesystemRoot}'.`,
-          );
+        const roots = [worker.doorHostSlots[door]?.[HOST_FILESYSTEM_ROOT_SLOT], driver.hostSlots[HOST_FILESYSTEM_ROOT_SLOT]];
+        for (const root of roots) {
+          if (root !== undefined && root !== hostFilesystemRoot) {
+            throw new Error(`Full access conflicts with the configured root '${root}' for '${door}.${HOST_FILESYSTEM_ROOT_SLOT}'.`);
+          }
         }
         slots[HOST_FILESYSTEM_ROOT_SLOT] = hostFilesystemRoot;
-        if (driver.rootSlots.includes("workspace_root") && !slots.workspace_root) slots.workspace_root = hostFilesystemRoot;
+        if (driver.rootSlots.includes("workspace_root") && !slots.workspace_root) {
+          if (!context.workspaceRootDefault) {
+            throw new Error("The default working folder is unavailable. Choose a project folder or reload the task configuration.");
+          }
+          slots.workspace_root = context.workspaceRootDefault;
+        }
         doorHostSlots[door] = slots;
       }
     }
@@ -411,7 +418,7 @@ export function executionContextTaskCapabilities(
   return {
     doorHostSlots,
     workspaceSelectionError: selectedDrivers.some((driver) => driver.rootSlots.includes("workspace_root")
-      && driver.doorInterfaces.some((door) => !doorHostSlots[door]?.workspace_root && !context?.hostRootRefs.workspace_root))
+      && driver.doorInterfaces.some((door) => !doorHostSlots[door]?.workspace_root && !context.hostRootRefs.workspace_root))
       ? "This task has no working folder. Choose a project folder or change the task's access settings."
       : "",
     externalInputs,

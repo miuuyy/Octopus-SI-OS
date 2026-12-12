@@ -209,6 +209,7 @@ declare global {
       applicationConnectionDisconnect(request: { applicationId: string; interfaceId: string }): Promise<OctopusApplicationConnectionState>;
       mutateOctopusOsWorkspace(request: OctopusOsWorkspaceMutationRequest): Promise<OctopusOsWorkspaceMutationOutcome>;
       clientBrowser(request: ClientBrowserRequest): Promise<ClientBrowserState | null>;
+      onClientBrowserShortcut(listener: (shortcut: { id: string; action: string }) => void): () => void;
       onClientBrowserState(listener: (state: ClientBrowserState) => void): () => void;
       onClientBrowserOpened(listener: (state: ClientBrowserState) => void): () => void;
       openCdpViewer(request: OctopusCdpViewerOpenRequest): Promise<OctopusCdpViewerState>;

@@ -30,7 +30,7 @@ let readiness, chooseAccess;
 })(source);
 function selection(patch = {}) {
   const worker = { id: "worker", applications: [], drivers: [{ name: "files", rootSlots: ["host_filesystem_root"], doorInterfaces: ["door"], tools: [], hostSlots: {} }], externalInputs: [], externalRelays: [], modelOutputs: [], selectedTools: [], contextArtifactBindings: [], payloadArtifactBindings: [], doorHostSlots: {} };
-  const context = { eeId: "project", fullAccessRoot: "/", hostRootRefs: { host_filesystem_root: "/" }, workers: [worker] };
+  const context = { eeId: "project", fullAccessRoot: "/", workspaceRootDefault: "/", hostRootRefs: { host_filesystem_root: "/" }, workers: [worker] };
   const state = { ...capabilities, executionContextsLoaded: true, providerInterfacesLoaded: true,
     pendingNewTaskTargetRef: { current: null }, activeRunIdRef: { current: "" }, newTaskTargetResolutionBlocked: false,
     selectedClientAgent: { id: "agent", projectEeId: "project", workerInterfaceId: "worker" }, selectedWorker: worker,
@@ -57,6 +57,23 @@ test("Full access waits for matching loaded selections and still refuses unsuppo
   assert.equal(capabilities.agentTaskAccessMode(context, "worker", ["browser"], "full_access"), "project_access", "an Agent without a host-root Worker Environment starts visibly in project access");
 });
 
+test("a single drive never promotes a continuation to full access and project access drops inherited host roots", () => {
+  const { taskAccessModeFromDoorHostSlots } = load("components/chat/taskAccess.ts");
+  const state = selection();
+  const context = state.executionContexts[0], worker = state.selectedWorker;
+  const prepare = mode => capabilities.executionContextTaskCapabilities([context], context.eeId, worker.id, [], ["files"], mode);
+  worker.doorHostSlots = { door: { host_filesystem_root: "D:\\", workspace_root: "D:\\project" } };
+  assert.equal(taskAccessModeFromDoorHostSlots(worker.doorHostSlots), "project_access");
+  worker.drivers[0].hostSlots = { host_filesystem_root: "/" };
+  assert.throws(() => prepare("full_access"), /conflicts/);
+  assert.deepEqual(prepare("project_access").doorHostSlots, { door: { workspace_root: "D:\\project" } });
+  worker.doorHostSlots.door = { host_filesystem_root: "/" };
+  assert.deepEqual(prepare("project_access").doorHostSlots, {});
+  assert.equal(taskAccessModeFromDoorHostSlots(prepare("full_access").doorHostSlots), "full_access");
+  context.fullAccessRoot = "D:\\";
+  assert.throws(() => prepare("full_access"), /host filesystem root/);
+});
+
 test("tasks require an explicit working folder without blocking access-mode selection", () => {
   const state = selection();
   const context = state.executionContexts[0], worker = state.selectedWorker;
@@ -66,6 +83,13 @@ test("tasks require an explicit working folder without blocking access-mode sele
   assert.match(prepare("project_access").workspaceSelectionError, /no working folder/);
   assert.equal(prepare("full_access").workspaceSelectionError, "");
   assert.equal(prepare("full_access").doorHostSlots.door.workspace_root, "/");
+  context.workspaceRootDefault = "D:\\";
+  assert.deepEqual(prepare("full_access").doorHostSlots.door, { host_filesystem_root: "/", workspace_root: "D:\\" });
+  context.workspaceRootDefault = "";
+  assert.throws(() => prepare("full_access"), /default working folder/);
+  context.sourceFolders = ["E:\\Dev"];
+  assert.deepEqual(prepare("full_access").doorHostSlots.door, { host_filesystem_root: "/", workspace_root: "E:\\Dev" });
+  assert.deepEqual(prepare("project_access").doorHostSlots.door, { workspace_root: "E:\\Dev" });
   context.sourceFolders = ["/project"];
   assert.equal(prepare("project_access").workspaceSelectionError, "");
   assert.equal(prepare("project_access").doorHostSlots.door.workspace_root, "/project");

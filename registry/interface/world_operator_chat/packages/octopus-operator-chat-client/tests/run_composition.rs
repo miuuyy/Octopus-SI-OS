@@ -199,7 +199,18 @@ fn current_change_retires_a_standing_external_input() {
     let pulse = ExternalInputSeed { checkpoint_id: "pulse".into(), interface_id: "world_test_pulse".into(),
         artifact_names: vec!["cron.current_time".into()], required_verified_artifacts: Vec::new(), allowed_operations: None };
     request.external_inputs.push(pulse.clone());
+    let client_path = "registry/interface/world_operator_chat/client.json";
+    let mut config: Value = serde_json::from_slice(&std::fs::read(root.join(client_path)).unwrap()).unwrap();
+    for id in ["bound-note", "selected-note"] {
+        write(&root, &format!("registry/artifact/{id}/artifact.json"), json!({"id":id,"label":"context.reference","text":id}));
+    }
+    config["run"]["context_artifact_bindings"] = json!([{"id":"bound-note"}]);
+    write(&root, client_path, config.clone());
+    let selected_note = octopus_operator_chat_client::ArtifactBindingSeed { id: "selected-note".into() };
+    request.context_artifact_bindings.push(selected_note.clone());
     let composition = plan_run_composition(&request).unwrap();
+    config["run"]["context_artifact_bindings"] = json!([]);
+    write(&root, client_path, config);
     for file in composition_candidate_writes(&composition) {
         std::fs::create_dir_all(file.path.parent().unwrap()).unwrap();
         std::fs::write(file.path, file.content).unwrap();
@@ -240,6 +251,7 @@ fn current_change_retires_a_standing_external_input() {
     add.context_artifact_bindings.push(octopus_operator_chat_client::ArtifactBindingSeed { id: "pulse-notes".into() });
     let mut remove = CurrentRunSelectionEntries::default();
     remove.external_inputs.push(pulse);
+    remove.context_artifact_bindings.push(selected_note);
     let plan = plan_current_run_amendment(&request.roots, &current, &provider, CurrentRunRequest {
         change: Some(CurrentRunChange { add, remove }),
         amendment_key: "retire-pulse".into(), publications: vec![], selection: None, authored: None },
@@ -250,6 +262,16 @@ fn current_change_retires_a_standing_external_input() {
     let retired = json!(current)["checkpoints"].as_array().unwrap().iter()
         .find(|cp| cp["interface_binding"]["interface"] == "world_test_pulse").unwrap()["id"].clone();
     let provider_state = &after["interface_state"][provider.as_str()];
+    let next = RunRecord::from_bytes(&serde_json::to_vec(&after).unwrap()).unwrap();
+    let visible = octopus_run_authoring::provider_context_bindings(&next, &provider).unwrap();
+    assert!(visible.iter().any(|binding| binding.id.as_str() == "bound-note"));
+    assert!(!visible.iter().any(|binding| binding.id.as_str() == "selected-note"));
+    for template in provider_state["run_authoring_binding"]["checkpoints"].as_array().unwrap().iter()
+        .filter(|t| (t["role"] == "stable" && t["include_context"] == true) || t["role"] == "provider_tool_output") {
+        let ids = template["static_artifact_bindings"].as_array().unwrap();
+        assert!(ids.contains(&json!("bound-note")));
+        assert!(!ids.contains(&json!("selected-note")));
+    }
     assert!(!provider_state["frontier_checkpoint_ids"].as_array().unwrap().contains(&retired));
     assert!(!after["active_checkpoints"].as_array().unwrap().contains(&retired));
     assert!(!provider_state["run_authoring_binding"]["checkpoints"].as_array().unwrap().iter()
@@ -263,7 +285,7 @@ fn current_change_retires_a_standing_external_input() {
         && cp["artifact_bindings"].as_array().unwrap().iter().any(|binding| binding["id"] == "pulse-notes")));
     let sidecar: Value = serde_json::from_str(&plan.activation_writes.iter().find(|write|
         write.path.ends_with(format!("{client}/octopus_os.json"))).unwrap().content).unwrap();
-    assert!(sidecar["authoring_profile"]["context_artifact_bindings"].as_array().unwrap().iter().any(|binding| binding["id"] == "pulse-notes"));
+    assert_eq!(sidecar["authoring_profile"]["context_artifact_bindings"], json!([{"id":"pulse-notes"}]));
     assert!(!sidecar["authoring_profile"]["external_inputs"].as_array().into_iter().flatten().any(|input| input["interface_id"] == "world_test_pulse"));
 }
 

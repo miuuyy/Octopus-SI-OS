@@ -1,7 +1,5 @@
 use super::*;
 
-const HOST_FILESYSTEM_ROOT_SLOT: &str = "host_filesystem_root";
-
 pub(crate) fn plan_provider_interface(
     interface_root: &Path,
     config: &ClientConfig,
@@ -67,7 +65,7 @@ pub(crate) fn plan_provider_interface(
         driver_config.private_config.remove("reasoning_effort");
     }
     if driver_config.private_config.contains_key("approval_policy") {
-        let full_access = door_host_slots.values().any(|slots| slots.contains_key(HOST_FILESYSTEM_ROOT_SLOT));
+        let full_access = door_host_slots.values().any(requests_full_host);
         driver_config.private_config.insert(
             "approval_policy".into(),
             serde_json::json!(if full_access { "never" } else { "on-request" }),

@@ -632,6 +632,11 @@ contextBridge.exposeInMainWorld("octopusTransport", {
     return invokeAccess("octopus:native-browser-viewer-close", request);
   },
   clientBrowser(request) { return invokeAccess("octopus:client-browser", request); },
+  onClientBrowserShortcut(listener) {
+    const wrapped = (_event, shortcut) => listener(shortcut);
+    ipcRenderer.on("octopus:client-browser-shortcut", wrapped);
+    return () => ipcRenderer.removeListener("octopus:client-browser-shortcut", wrapped);
+  },
   onClientBrowserState(listener) {
     const handler = (_event, state) => listener(state);
     ipcRenderer.on("octopus:client-browser-state", handler);

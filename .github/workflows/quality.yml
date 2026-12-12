@@ -338,10 +338,22 @@ jobs:
           | test(failed_source_projection_reaches_only_a_proven_standing_route)
           | test(account_limits_preserve_plan_and_spend_units)
           | test(managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes)
+          | test(full_authored_run_preserves_wait_return_and_verification_then_checks_real_ordered_readback)
+          | test(exact_runs_allow_no_provider_or_client_and_revision_may_change_the_record)
+          | test(current_run_requires_complete_effects_and_exact_final_readback_with_original_call_identity)
+          | test(peer_contract_rejects_fake_origin_empty_work_and_unbound_targets)
           | test(list_runs_stays_bounded_valid_json_and_prioritizes_active_runs)
           | test(observe_runs_pulse_folds_phases_errors_index_and_gating)
           | test(retained_verified_wait_is_not_pending_after_its_own_complete_admission)
           | test(indexed_intake_observes_destinations_across_pages_and_rejects_stale_edges)'
+
+      - name: Static context and outgoing bindings during run changes
+        run: >-
+          cargo nextest run --locked -p octopus-operator-chat-client -p octopus-run-authoring
+          --lib --test run_composition
+          -E 'test(current_change_retires_a_standing_external_input)
+          | test(current_run_change_adds_and_removes_exact_entries_and_refuses_what_it_cannot_apply)
+          | test(base_provider_profile_lifts_derives_and_persists_exact_run_handoff)'
 
       - name: Provider history on ordinary and queued inputs
         run: cargo nextest run --locked -p octopus-run-authoring -p octopus-provider-codex --lib -E 'test(bound_snapshot_history_is_reconstructed_once_in_either_order) | test(bound_history_already_in_the_checked_snapshot_is_used_once) | test(deferred_message_uses_the_same_snapshot_chain_after_restart)'

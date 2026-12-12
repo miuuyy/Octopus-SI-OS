@@ -58,7 +58,9 @@ the selected Home, access profile and client window.
 On Windows, press **Alt** or **F10** to open the application menu. Use
 **Ctrl+Shift+N** to open another window and **F11** to enter or leave full
 screen. The tray menu can bring Octopus to the front or start a task in the
-unlocked window. **Help → Check for Updates** checks for a new installer.
+unlocked window. If you close the main window and leave another open, click
+the tray icon to reopen the main window and resume Inbox notifications.
+**Help → Check for Updates** checks for a new installer.
 
 **Settings → Access & Privacy** shows the camera and microphone permissions
 reported by Windows. If access is off, use the button beside the device to
@@ -225,6 +227,12 @@ creating a task does not itself promise branch isolation.
 **New tab** opens the workspace launcher. In Live, enter a web address or type a search and press Enter. Search sends the submitted query to Google. On macOS, ⌘T opens a tab and ⌘L focuses its address field. **Customize** lets you choose the shortcuts on the new tab and reorder them by dragging. From a focused drag handle, use Space, the arrow keys, then Space to drop. **Done** saves the shortcuts in your client profile. **More tools** lists additional actions available in the current task.
 
 Web links in messages use the same personal browser. Its toolbar includes **Open in default browser**. The task's own browser is available separately through its worker environment.
+
+In the personal browser on Windows, use **Ctrl+T** for a new tab and
+**Ctrl+L** to select the address. **Ctrl+Tab** and **Ctrl+Shift+Tab** switch
+between tabs. **Ctrl+W** closes the current tab while the page has focus.
+Use **F6** to move back into the workspace. Locking Octopus or switching
+profiles closes the personal browser pages in that session.
 
 Artifacts opened from the tool trace, Sources, and Outputs use the right **Files**
 pane. A recorded read shows the content read at that point, including its recorded

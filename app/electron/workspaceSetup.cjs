@@ -146,7 +146,14 @@ async function initializeWorkspace(options) {
     }
     try {
       if (needsBrowserNativeHost) {
-        const setup = await options.planBrowserNativeHost({ octopusHomeRoot: roots.octopusHomeRoot, plannedWrites: writes });
+        const setup = await options.planBrowserNativeHost({
+          octopusHomeRoot: roots.octopusHomeRoot,
+          plannedWrites: writes,
+          ...(process.platform === "win32" ? {
+            windowsStorage: require("./windowsStorage.cjs"),
+            nativePath: require("./hostPlatform.cjs").nativePath,
+          } : {}),
+        });
         if (typeof setup?.rollback === "function") setupPlans.push(setup);
         if (!Array.isArray(setup?.writes) || typeof setup.rollback !== "function" || setup.writes.length !== 1
           || setup.writes.some((write) => write.destination !== path.join(roots.octopusHomeRoot, "host.json") || write.publishBarrier !== false)) {
@@ -3975,8 +3982,8 @@ function parseDirectoryPlan(value) {
   const moves = publication.moves.map(value => {
     exactObject(value, ["source", "destination", "expected"], ["source", "destination", "expected"], "Workspace directory movement");
     for (const target of [value.source, value.destination]) {
-      if (typeof target !== "string" || !path.isAbsolute(target) || target !== path.resolve(target) || target.includes("\0")
-        || target.split("/").includes(".octopus-publication")) throw new Error("Workspace directory movement requires an exact ordinary absolute path");
+      if (!absoluteHostPath(target) || target !== path.resolve(target)
+        || target.split(path.sep).includes(".octopus-publication")) throw new Error("Workspace directory movement requires an exact ordinary absolute path");
     }
     if (value.source === value.destination) throw new Error("Workspace directory movement repeats its endpoint");
     return { source: value.source, destination: value.destination, expected: parseDirectoryPreimage(value.expected) };
@@ -5014,7 +5021,9 @@ function parseDoorHostSlots(value) {
     const slots = exactObject(slotsValue, Object.keys(slotsValue ?? {}), [], `Home folder access ${id}`);
     output[id] = {};
     for (const [slot, root] of Object.entries(slots)) {
-      output[id][requiredId(slot, `Home folder access ${id} slot`)] = requiredAbsolutePath(root, `Home folder access ${id} root`);
+      const name = requiredId(slot, `Home folder access ${id} slot`);
+      output[id][name] = name === "host_filesystem_root" && root === "/"
+        ? root : requiredAbsolutePath(root, `Home folder access ${id} root`);
     }
   }
   return output;

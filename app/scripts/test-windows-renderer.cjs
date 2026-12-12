@@ -8,6 +8,7 @@ const rendererSource = buildSync({
   stdin: {
     contents: [
       'export * from "./appearance";',
+      'export * from "./shell/shellMetrics";',
       'export * from "./keyboardShortcuts";',
       'export * from "./clientNotifications";',
       'export * from "./components/settings/settingsCatalog";',
@@ -55,6 +56,34 @@ test("Windows appearance tracks native chrome and honors transparency and motion
   assert.deepEqual(api.searchSettings("Touch ID", "live"), []);
 });
 
+test("Windows titlebar keeps caption drag space and all action groups at 480 DIP and up to 250% zoom", t => {
+  const { api } = renderer(t);
+  for (const zoom of [1, 1.25, 1.5, 2, 2.5]) {
+    for (const overlay of [138 / zoom, 138]) {
+      for (const controls of [46, 76]) {
+        for (const tray of [102, 134]) {
+          const viewportWidth = 480 / zoom, captionWidth = viewportWidth - overlay;
+          const widths = { controls, tray, navigation: 158, actions: 122, viewportWidth, captionWidth, fullScreen: false };
+          const { stacked, strip, lowerControls, stripLeft } = api.windowsTitlebarLayout(widths);
+          assert.ok(stacked);
+          assert.ok(captionWidth - (lowerControls ? 0 : controls) - (strip ? 0 : tray) >= 42);
+          if (strip) {
+            assert.ok(viewportWidth - stripLeft - 6 - 2 * 28 >= 28, "two paging buttons and at least one whole action");
+            if (lowerControls) assert.ok(stripLeft >= controls);
+          } else assert.ok(widths.navigation + widths.actions + 20 <= viewportWidth);
+          const fullscreen = api.windowsTitlebarLayout({ ...widths, fullScreen: true, captionWidth: viewportWidth });
+          assert.equal(fullscreen.stacked, false);
+          if (fullscreen.strip) assert.equal(fullscreen.stripLeft, controls);
+        }
+      }
+    }
+  }
+  const regular = { viewportWidth: 1100, captionWidth: 962, controls: 140, tray: 134, navigation: 380, actions: 122, fullScreen: false };
+  assert.equal(api.windowsTitlebarLayout(regular).stacked, false);
+  const narrow = api.windowsTitlebarLayout({ ...regular, viewportWidth: 760, captionWidth: 622 });
+  assert.ok(narrow.stacked && !narrow.strip);
+});
+
 test("Windows keys preserve typing and traverse only visible panes, restoring the prior input", t => {
   const { window, api } = renderer(t);
   const key = (code, modifiers) => new window.KeyboardEvent("keydown", { code, ...modifiers });
@@ -99,14 +128,19 @@ test("the Windows client publishes an Inbox activation only when its own native 
   assert.deepEqual(selected, [notification.target]);
 });
 
-test("Windows Home setup preserves exact drive paths and distinguishes the whole-host grant", t => {
+test("Windows Home setup distinguishes physical working folders from explicit whole-host access", t => {
   const { api } = renderer(t);
   const draft = { ...api.createWorkspaceSetupDraft("work"), providerModel: "model" };
   const worker = { worker_interface_id: "worker", context_artifact_bindings: [], selected_worker_environment_kinds: [] };
-  const compile = root => api.compileWorkspaceInitializeRequest(draft, { ...worker, task: worker, provider_interface_id: "provider",
-    project_defaults: [], door_host_slots: { door: { workspace_root: root } } });
-  for (const root of ["/", "D:/Projects", "C:\\Users\\Иван\\My project"]) {
-    assert.equal(compile(root).home.doorHostSlots.door.workspace_root, root);
+  const compile = (root, host = "/") => api.compileWorkspaceInitializeRequest(draft, { ...worker, task: worker, provider_interface_id: "provider",
+    project_defaults: [], door_host_slots: { door: { workspace_root: root, host_filesystem_root: host } } });
+  for (const root of ["D:\\", "D:/Projects", "C:\\Users\\Иван\\My project"]) {
+    const slots = compile(root).home.doorHostSlots;
+    assert.deepEqual(slots.door, { workspace_root: root, host_filesystem_root: "/" });
+    assert.equal(api.windowsSetupHasFullAccess({ door_host_slots: slots }), true);
   }
-  for (const root of ["D:Projects", "\\\\server\\share", "\\\\?\\C:\\Users", "/Users"]) assert.throws(() => compile(root), /absolute path/);
+  for (const root of ["/", "D:Projects", "\\\\server\\share", "\\\\?\\C:\\Users", "/Users"]) assert.throws(() => compile(root), /absolute path/);
+  const restricted = compile("C:\\My project", "D:\\").home.doorHostSlots;
+  assert.equal(api.windowsSetupHasFullAccess({ door_host_slots: restricted }), false);
+  assert.equal(api.windowsSetupHasFullAccess(null), false);
 });

@@ -326,8 +326,13 @@ With `{"page":{}}` it lists visible runs in ascending ID order, one row per
 run other than the caller. Pass the returned `next_page` as `page` until it is
 null. The page accepts an exact `run_id`, exact `ee_id`, observed `phase` or
 exclusive movement sequence `after_seq`. Each page is a live observation.
-Keep the first page's `observed_through_seq` for the next review so changes
-during pagination remain eligible.
+For a review across multiple pages, keep the first page's
+`observed_through_seq` and finish the entire review before using it as the
+next `after_seq`. If any page fails or has a null boundary, keep the previous
+review's boundary. The response reports `ledger_readable` and counts of any
+record or descriptor read errors. This keeps a partially observed run
+eligible on retry. Large lists of routes, pending calls or external inputs
+show the total and omitted counts alongside the entries that fit.
 
 Connected routes appear in `peer_interfaces`. Discovery of other active runs
 requires the configured file read tool in the grant. A filter cannot expand
@@ -354,8 +359,19 @@ repeat the preview with the same creation key and `preview_read.pointer` under
 `/authored`, `/run_contract`, `/files` or `/validation`. Each page contains
 up to 4096 bytes of JSON text. Continue with its next byte offset and content
 hash. A change to the selected value invalidates the continuation.
-Current-run previews return a future-contract hash, counts and write proofs;
-successful amendments return the checked readback hash, counts and stage
+A completed `create_run` reports the run identity, checkpoint counts and
+the hash of the authored record. The write summary identifies the tool,
+correlation and file count. The exact write result stays in the ledger.
+`revise_run` also reports the path and resulting hash for each proposed file.
+Check `installed` separately from `seed_admitted`. A run can be installed
+even when the assignment is refused. Admission alone never establishes
+completion of the work.
+
+When `amend_current_run` changes the profile, a retained route keeps its
+existing static context and access, including bindings supplied outside the
+profile. Removing an explicit selection still removes that selection.
+Current-run previews return a future-contract hash, counts and write proofs.
+Successful amendments return the checked readback hash, counts and stage
 receipts. The readback validates the full record without returning its private
 interface state.
 

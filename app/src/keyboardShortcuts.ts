@@ -141,7 +141,7 @@ export function keyboardShortcutReservedReason(shortcut: string): string {
 
 const lastPaneFocus = new WeakMap<HTMLElement, HTMLElement>();
 
-export function cycleWindowsPaneFocus(backwards: boolean): boolean {
+export function cycleWindowsPaneFocus(backwards: boolean, from: Element | null = document.activeElement): boolean {
   const root = document.querySelector<HTMLElement>(".app-shell");
   if (!root) return false;
   const page = root.classList.contains("is-overlay-open")
@@ -150,7 +150,7 @@ export function cycleWindowsPaneFocus(backwards: boolean): boolean {
   const visible = (element: HTMLElement) => !element.closest("[inert], [hidden], [aria-hidden='true']")
     && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
   const regions = Array.from(root.querySelectorAll<HTMLElement>(".app-titlebar, " + page)).filter(visible);
-  const active = document.activeElement;
+  const active = from;
   const index = regions.findIndex((region) => region.contains(active));
   if (index >= 0 && active instanceof HTMLElement) lastPaneFocus.set(regions[index], active);
   const start = index < 0 && backwards ? 0 : index;

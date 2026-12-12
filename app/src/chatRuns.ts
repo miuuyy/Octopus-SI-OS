@@ -67,6 +67,7 @@ export type ChatTerminalMessage = {
 export type ChatExecutionContext = {
   sourceFolders: string[];
   fullAccessRoot: string;
+  workspaceRootDefault: string;
   eeId: string;
   agentCatalogDigest: string;
   defaultTaskAccessMode: TaskAccessMode;
@@ -606,6 +607,7 @@ function projectChatCapabilityCatalog(
       defaultTaskAccessMode: normalizeTaskAccessMode(row.default_task_access_mode),
       sourceFolders: asStringArray(row.source_folders),
       fullAccessRoot: asString(row.full_access_root),
+      workspaceRootDefault: asString(row.workspace_root_default),
       hostRootRefs: Object.fromEntries(Object.entries(asRecord(row.host_root_refs)).flatMap(([slot, root]) => (
         typeof root === "string" && root ? [[slot, root]] : []
       ))),

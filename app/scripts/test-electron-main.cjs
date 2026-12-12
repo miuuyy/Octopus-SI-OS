@@ -1231,3 +1231,90 @@ test("Windows keeps a restored caption on the same display when its scale and po
   assert.equal(ten.backgroundMaterial, undefined);
   assert.notEqual(ten.backgroundColor, "#00000000");
 });
+
+test("Windows restores a primary from the tray, second launch or New Window after only a peer remains", async () => {
+  const main = await launchMain({ platform: "win32" });
+  const [primary] = main.windows();
+  const token = await main.unlock(primary);
+  const { peer } = await openPeer(main, primary, token);
+  primary.close();
+  for (const open of [
+    () => main.world.tray.emit("click"),
+    () => main.emitApp("second-instance", {}, ["Octopus.exe"]),
+    () => peer.webContents.emit("before-input-event", { preventDefault() {} }, { type: "keyDown", control: true, shift: true, code: "KeyN" }),
+  ]) {
+    peer.focus();
+    open();
+    await until(() => main.windows().length === 2, "restored primary");
+    const restored = main.windows().at(-1);
+    assert.equal(main.sendSync("octopus:client-window-bootstrap", restored).primary, true);
+    assert.equal(main.sendSync("octopus:access-inherit", restored, claimOf(restored)), token);
+    assert.ok(restored.options.webPreferences.additionalArguments.includes("--octopus-windows-notifications"));
+    restored.close();
+  }
+});
+
+test("sleep prevention and native browser views follow the current client document and access owner", async () => {
+  const main = await launchMain({ platform: "win32" });
+  const [win] = main.windows();
+  const sender = win.webContents, electron = main.electron.module;
+  const token = await main.unlock(win);
+  sender.mainFrame.url = require("node:url").pathToFileURL(win.loads[0][1]).href;
+  const blockers = new Set(), views = new Set();
+  let next = 0;
+  electron.powerSaveBlocker.start = () => { blockers.add(++next); return next; };
+  electron.powerSaveBlocker.stop = id => blockers.delete(id);
+  electron.powerSaveBlocker.isStarted = id => blockers.has(id);
+  electron.session.fromPartition = () => ({ setPermissionRequestHandler() {}, setPermissionCheckHandler() {} });
+  win.contentView = { addChildView: view => views.add(view), removeChildView: view => views.delete(view) };
+  sender.focus = () => win.focus();
+  electron.WebContentsView = class {
+    webContents = Object.assign(new EventEmitter(), {
+      getURL: () => "https://example.test/", getTitle: () => "Tab", isLoading: () => false, isFocused: () => true,
+      isDestroyed() { return this.closed === true; }, close() { this.closed = true; },
+      navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+      setWindowOpenHandler(handler) { this.popup = handler; }, loadURL: async () => {},
+    });
+    setBounds() {}
+    setVisible(value) { this.visible = value; }
+    getVisible() { return this.visible; }
+  };
+  const awake = (owner, enabled) => main.invoke("octopus:power-save-blocker", win, owner, enabled);
+  const browser = request => main.invoke("octopus:client-browser", win, token, request);
+  await main.invoke("octopus:native-command-shortcuts", win, token, { focus_browser_address: ["Mod+KeyL"] });
+  for (const end of ["navigation", "crash", "switch"]) {
+    await awake(token, true); await awake(token, true);
+    const { id } = await browser({ action: "open", url: "https://example.test/" });
+    const contents = [...views][0].webContents;
+    const key = (code, modifiers = {}) => {
+      let handled = false;
+      contents.emit("before-input-event", { preventDefault() { handled = true; } }, { type: "keyDown", code, ...modifiers });
+      return handled;
+    };
+    assert.equal(key("KeyW", { control: true }), false);
+    await browser({ action: "layout", id, visible: true, bounds: { x: 50, y: 100, width: 200, height: 200 } });
+    if (end === "navigation") {
+      assert.equal(key("KeyL", { control: true, alt: true }), false);
+      assert.equal(key("KeyW", { control: true, isComposing: true }), false);
+      assert.equal(key("KeyL", { control: true }), true);
+      assert.equal(key("Tab", { control: true, shift: true }), true);
+      assert.equal(key("F6"), true);
+      assert.equal(key("KeyW", { control: true }), true);
+      assert.deepEqual(sender.sentOn("octopus:client-browser-shortcut"), ["focus_browser_address", "previous-tab", "focus-next-pane", "close-tab"].map(action => [{ id, action }]));
+      sender.emit("did-start-navigation", {}, "#same", true, true);
+      assert.equal(views.size, 1); assert.equal(blockers.size, 1);
+      sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+      sender.emit("did-navigate");
+    } else if (end === "crash") sender.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+    else {
+      const switched = await main.invoke("octopus:access-switch-profile", win, token, { profile: "lab" });
+      assert.equal(blockers.size, 0);
+      await awake(switched.token, true);
+      await awake(token, false);
+      assert.equal(blockers.size, 1);
+      await main.invoke("octopus:access-lock", win, switched.token);
+    }
+    assert.equal(blockers.size, 0); assert.equal(views.size, 0);
+    assert.equal(contents.closed, true); assert.equal(contents.listenerCount("before-input-event"), 0);
+  }
+});

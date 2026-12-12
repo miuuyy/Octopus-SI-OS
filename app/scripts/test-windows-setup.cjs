@@ -8,6 +8,9 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { copySnapshot } = require("../electron/localPackages.cjs");
 const { localEndpoint } = require("../electron/hostPlatform.cjs");
+const { workspaceSetupForHome } = require("../electron/setupPaths.cjs");
+const { compileSetupPlan } = require("../cli/setup.cjs");
+const { workspaceInitializeRequestDigest } = require("../electron/workspaceSetup.cjs");
 const {
   absoluteHostPath, createPrivateDirectory, fileIdentityValue, isIdentityValue, moveFile,
   nativeWindowsStorage, prepareAccountDirectory, preparePublicationLock, syncDirectory, windowsSegment,
@@ -19,6 +22,84 @@ async function temporary(t) {
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   return root;
 }
+
+test("Windows setup distinguishes explicit full access from a physical folder on another drive", () => {
+  const home = "D:\\Пользователь\\My Home";
+  const recipe = { home: { door_host_slots: { files: { workspace_root: "F:\\Work\\Проект", host_filesystem_root: "F:\\" } } } };
+  assert.deepEqual(workspaceSetupForHome(recipe, home, "win32"), recipe);
+  delete recipe.home.door_host_slots.files.host_filesystem_root;
+  assert.deepEqual(workspaceSetupForHome(recipe, home, "win32"), recipe);
+  for (const invalid of ["\\", "/project", "D:project", "C:\\bad\\..\\foo", "\\\\server\\share"]) {
+    recipe.home.door_host_slots.files.workspace_root = invalid;
+    assert.throws(() => workspaceSetupForHome(recipe, home, "win32"), /drive path/);
+  }
+  assert.throws(() => workspaceSetupForHome(recipe, "\\Home", "win32"), /canonical Home/);
+});
+
+for (const id of ["headless", "codex"]) {
+  test("The " + id + " recipe preserves its Home access and compiles a first-project plan", () => {
+    const library = path.join(__dirname, "../distribution/local-packages");
+    const source = require(path.join(library, "packs", id + ".json"));
+    const bound = workspaceSetupForHome(source.workspace_setup, "D:\\Рабочая среда", "win32");
+    for (const target of [bound.home, ...bound.triggers.map(entry => entry.task)]) {
+      if (!target.door_host_slots) continue;
+      assert.deepEqual(target.door_host_slots.system_workspace_env, { workspace_root: "D:\\", host_filesystem_root: "/" });
+    }
+    assert.equal(source.workspace_setup.home.door_host_slots.system_workspace_env.workspace_root, "/");
+    const pack = {
+      ...source,
+      components: source.components.map(row => ({
+        ...row, ...require(path.join(library, "packages", row.package_id + ".json")),
+      })),
+      workspace_setup: process.platform === "win32" ? bound : source.workspace_setup,
+    };
+    const plan = compileSetupPlan(pack, {
+      operationId: randomUUID(), workspaceName: "My Home", workspaceGoal: "Test", projects: [{ name: "Первый проект" }],
+      model: bound.home.default_model, reasoningEffort: bound.home.default_reasoning_effort, recommended: [], agentPresets: [],
+    });
+    const { request, request_digest } = plan.workspace;
+    assert.equal(request_digest, workspaceInitializeRequestDigest(request));
+    assert.deepEqual(request.home.doorHostSlots, pack.workspace_setup.home.door_host_slots);
+    assert.equal(request.projects[0].name, "Первый проект");
+    if (process.platform === "win32") {
+      const slots = request.home.doorHostSlots.system_workspace_env;
+      slots.workspace_root = "/";
+      assert.throws(() => workspaceInitializeRequestDigest(request), /absolute path/);
+      slots.workspace_root = "D:\\";
+      slots.host_filesystem_root = "D:\\";
+      assert.notEqual(workspaceInitializeRequestDigest(request), request_digest);
+    }
+  });
+}
+
+test("Operator topology and task projection keep whole-host access separate from working folders", () => {
+  const { operatorDoorHostSlots } = require("../../registry/interface/world_operator_chat/client/topologyPlan.cjs");
+  const { parseDriverHostSlots } = require("../electron/projection/applicationConfiguration.cjs");
+  const { parseOctopusOsAuthoringProfile } = require("../electron/projection/authoringProfiles.cjs");
+  const { projectedFilesystemRootSurfaces, workerEnvironmentWorkspace } = require("../electron/projection/registryRows.cjs");
+  const descriptor = require("../../registry/worker_environment_kind/filesystem_workspace/worker_environment_kind.json");
+  const configure = slots => parseDriverHostSlots(slots, descriptor, "filesystem_workspace");
+  const plan = slots => operatorDoorHostSlots({ system_workspace_env: slots });
+  const project = slots => parseOctopusOsAuthoringProfile({
+    ee_id: "project", worker_choice_interface: "worker", door_host_slots: { system_workspace_env: slots },
+  }, "worker", "task").door_host_slots.system_workspace_env;
+  const win = process.platform === "win32";
+  const folder = win ? "D:\\Мой проект" : "/work/Мой проект";
+  for (const host of ["/", win ? "F:\\" : "/limited"]) {
+    const expected = { workspace_root: folder, host_filesystem_root: host };
+    const selected = project(plan(configure(expected)).system_workspace_env);
+    assert.deepEqual(selected, expected);
+    const rootBindings = Object.entries(selected);
+    assert.equal(workerEnvironmentWorkspace({}, rootBindings), folder);
+    const surfaces = projectedFilesystemRootSurfaces({
+      rootBindings, lifecycle: "active", formation: { writable_root_slots: Object.keys(selected) },
+    });
+    assert.deepEqual(surfaces.map(row => row.root), win && host === "/" ? [folder] : [host, folder]);
+  }
+  const invalid = [{ host_filesystem_root: " / " }, { workspace_root: "relative" }];
+  if (win) invalid.push({ workspace_root: "/" }, { host_filesystem_root: "\\" }, { workspace_root: "D:relative" });
+  for (const slots of invalid) for (const stage of [configure, plan, project]) assert.throws(() => stage(slots));
+});
 
 test("Windows setup preserves local Unicode paths, exact file indices and the operator pipe address", () => {
   const logical = "C:\\Users\\Илья\\My Home\\app-server-control\\a.sock";
