@@ -9,12 +9,12 @@ on:
       - "README.md"
 permissions:
   contents: read
-concurrency:
-  group: windows-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   client:
     name: Windows native storage, pipes and renderer
+    concurrency:
+      group: windows-client-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -39,6 +39,9 @@ jobs:
           node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs
   contracts:
     name: Windows storage and process contracts
+    concurrency:
+      group: windows-contracts-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: windows-2025
     timeout-minutes: 60
     env:
@@ -78,9 +81,20 @@ jobs:
             cargo test --locked --no-fail-fast @arguments
             if ($LASTEXITCODE) { $failed = $true }
           }
-          if ($failed) { throw 'Windows contract checks failed' }
+          if ($failed) {
+            $tools = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            $dumpbin = & $tools -latest -products * -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+            if ($dumpbin) {
+              Get-ChildItem target/debug/build -Recurse -File -Include 'windows_authority-*.exe','octopus_system_room_env-*.exe','windows_delegation-*.exe' |
+                ForEach-Object { & $dumpbin /nologo /dependents $_.FullName }
+            }
+            throw 'Windows contract checks failed'
+          }
   desktop:
     name: Windows x64 desktop and CLI
+    concurrency:
+      group: windows-installer-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: windows-2025
     timeout-minutes: 110
     env:

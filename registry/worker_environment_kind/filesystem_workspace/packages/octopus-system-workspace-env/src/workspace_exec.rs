@@ -648,7 +648,6 @@ pub(crate) fn command_argv(
                     reason: "login shell is disabled by the tool descriptor".to_string(),
                 });
             }
-            #[cfg(windows)]
             if ["powershell.exe", "pwsh.exe"].iter().any(|shell| shell.eq_ignore_ascii_case(&requested_shell)) {
                 if login {
                     return Err(ToolHandlerError::InvalidArguments {

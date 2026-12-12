@@ -13,20 +13,22 @@ use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{
-    DuplicateHandle, LocalFree, DUPLICATE_SAME_ACCESS, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    DuplicateHandle, LocalFree, DUPLICATE_SAME_ACCESS, ERROR_IO_PENDING, HANDLE, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::{Authorization::ConvertSidToStringSidW, PSID};
 use windows_sys::Win32::Storage::FileSystem::{
-    GetFileType, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_TYPE_PIPE,
+    GetFileType, WriteFile, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_TYPE_PIPE,
 };
 use windows_sys::Win32::System::Console::{
     GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
 use windows_sys::Win32::System::JobObjects::IsProcessInJob;
 use windows_sys::Win32::System::Threading::*;
+use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 
 pub(super) const HELPER: &str = "--relay-verified-tool";
 pub(super) const OWNER_SID: &str = "OCTOPUS_WINDOWS_AUTHORITY_OWNER_SID";
@@ -198,11 +200,13 @@ impl Delegation {
         let (input, relay_writer) = broker::channel()?;
         let (relay_reader, output) = broker::channel()?;
         let current = unsafe { GetCurrentProcess() };
-        let mut control = pipe(current, stdin as usize)?;
-        for file in [relay_reader, relay_writer] {
+        let control = pipe(current, stdin as usize)?;
+        let mut header = [0u8; 16];
+        for (bytes, file) in header.chunks_exact_mut(8).zip([relay_reader, relay_writer]) {
             let handle = duplicate(current, file.as_raw_handle() as usize, child)?;
-            control.write_all(&(handle as u64).to_le_bytes())?;
+            bytes.copy_from_slice(&(handle as u64).to_le_bytes());
         }
+        write_control(&control, &header)?;
         broker::attach(Attach {
             request: self.0,
             process: child as usize,
@@ -211,6 +215,38 @@ impl Delegation {
             output: output.as_raw_handle() as usize,
         })
     }
+}
+
+fn write_control(control: &File, header: &[u8; 16]) -> io::Result<()> {
+    let event = owned(unsafe { CreateEventW(null(), 1, 0, null()) })?;
+    let mut operation = OVERLAPPED {
+        hEvent: (event.as_raw_handle() as usize | 1) as HANDLE,
+        ..Default::default()
+    };
+    let mut completed = 0;
+    let stream = control.as_raw_handle();
+    let started = unsafe {
+        WriteFile(
+            stream,
+            header.as_ptr(),
+            header.len() as u32,
+            &mut completed,
+            &mut operation,
+        )
+    };
+    if started == 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+            return Err(error);
+        }
+        checked(unsafe { GetOverlappedResult(stream, &operation, &mut completed, 1) })?;
+    }
+    if completed as usize != header.len() {
+        return Err(io::Error::other(
+            "delegated Windows control header was incomplete",
+        ));
+    }
+    Ok(())
 }
 
 fn u64_from(file: &mut File) -> io::Result<u64> {

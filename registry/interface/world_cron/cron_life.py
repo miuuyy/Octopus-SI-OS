@@ -111,7 +111,6 @@ if os.name == "nt":
     _same_sid = _api(_security, "EqualSid", BOOL, LPVOID, LPVOID)
     _known_sid = _api(_security, "IsWellKnownSid", BOOL, LPVOID, DWORD)
     _create_file = _api(_kernel, "CreateFileW", HANDLE, LPCWSTR, DWORD, DWORD, LPVOID, DWORD, DWORD, HANDLE)
-    _reopen_file = _api(_kernel, "ReOpenFile", HANDLE, HANDLE, DWORD, DWORD, DWORD)
     _get_info = _api(_kernel, "GetFileInformationByHandleEx", BOOL, HANDLE, DWORD, LPVOID, DWORD)
     _set_info = _api(_kernel, "SetFileInformationByHandle", BOOL, HANDLE, DWORD, LPVOID, DWORD)
     _move_file = _api(_kernel, "MoveFileExW", BOOL, LPCWSTR, LPCWSTR, DWORD)
@@ -238,6 +237,8 @@ if os.name == "nt":
 
     @contextmanager
     def _directory_chain(path, *, private=False, create=False, writable=False):
+        if writable and not private:
+            raise PermissionError("cron can only sync its private directories")
         directory = Path(path)
         if (not directory.is_absolute() or not re.fullmatch(r"(?:\\\\\?\\)?[a-zA-Z]:", directory.drive)
                 or any(part == ".." or os.path.isreserved(part) for part in directory.parts[1:])):
@@ -247,8 +248,9 @@ if os.name == "nt":
                 owned = private and parent.is_relative_to(VAR_DIR)
                 if parent == directory and private and not owned:
                     raise PermissionError("cron private directory escapes its owner")
+                access = _WRITE if writable and parent == directory else 0
                 try:
-                    handle = _native_open(parent, 0, directory=True, private=owned)
+                    handle = _native_open(parent, access, directory=True, private=owned)
                 except FileNotFoundError:
                     if not (owned and create):
                         raise
@@ -259,15 +261,7 @@ if os.name == "nt":
                             os.mkdir(parent, 0o700)
                     except FileExistsError:
                         pass
-                    handle = _native_open(parent, 0, directory=True, private=True)
-                stack.callback(_close, handle)
-            if writable:
-                if not private:
-                    raise PermissionError("cron can only sync its private directories")
-                handle = _reopen_file(handle, _WRITE | _READ_ATTRIBUTES, _SHARE_READ_WRITE | _SHARE_DELETE,
-                                      _BACKUP_SEMANTICS | _OPEN_REPARSE_POINT)
-                if handle == HANDLE(-1).value:
-                    raise ct.WinError(ct.get_last_error())
+                    handle = _native_open(parent, access, directory=True, private=True)
                 stack.callback(_close, handle)
             yield handle
 

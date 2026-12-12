@@ -269,7 +269,10 @@ impl ProcessAuthority {
             let launcher = windows_process::launcher()?;
             let mut environment = windows_process::launch_environment(Some(&mut policy))?;
             if policy.delegate {
-                environment.insert(windows_process::LAUNCHER_ENV.into(), launcher.clone().into());
+                let image = octopus_file_storage::windows::open_regular(&launcher)
+                    .and_then(|file| octopus_file_storage::windows::final_path(&file))
+                    .map_err(|e| format!("cannot resolve delegated Windows launcher: {e}"))?;
+                environment.insert(windows_process::LAUNCHER_ENV.into(), image.into());
             }
             return Ok(PreparedProcess {
                 program: launcher,

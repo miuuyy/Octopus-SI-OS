@@ -61,8 +61,13 @@ fn target(path: &Path, user: PSID) -> io::Result<Target> {
     if owner.is_null() || unsafe { EqualSid(owner, user) } == 0 {
         return Ok(Target::External(checked));
     }
+    let directory_access = if metadata.is_dir() {
+        FILE_LIST_DIRECTORY | FILE_TRAVERSE
+    } else {
+        0
+    };
     let file = OpenOptions::new()
-        .access_mode(READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES)
+        .access_mode(READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES | directory_access)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)?;
@@ -398,7 +403,7 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
                         file,
                         sid,
                         GRANT_ACCESS,
-                        FILE_TRAVERSE,
+                        mask | FILE_TRAVERSE,
                         SUB_CONTAINERS_ONLY_INHERIT,
                     )
                     .map_err(error)?;

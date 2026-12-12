@@ -225,6 +225,14 @@ impl Profile {
                 .map_err(stage("set child process policy"))?;
         }
         let mut startup = STARTUPINFOEXW::default();
+        let mut desktop = super::desktop::PrivateDesktop::for_noninteractive_host(self.sid())?;
+        if let Some(isolated) = desktop.as_mut() {
+            startup.StartupInfo.lpDesktop = isolated.name();
+        }
+        let cwd = std::fs::canonicalize(std::env::current_dir()?)
+            .map_err(stage("resolve AppContainer working directory"))?;
+        let cwd = octopus_file_storage::windows::normalize(&cwd)?;
+        let cwd: Vec<u16> = cwd.as_os_str().encode_wide().chain([0]).collect();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         startup.StartupInfo.hStdInput = handles[0];
@@ -247,7 +255,7 @@ impl Profile {
                 1,
                 EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED,
                 null(),
-                null(),
+                cwd.as_ptr(),
                 &startup.StartupInfo,
                 &mut info,
             )
@@ -305,6 +313,14 @@ impl Profile {
             while job.active_processes()? != 0 {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
+        }
+        if matches!(status, 0xc0000008 | 0xc0000142) {
+            let reason = if status == 0xc0000008 {
+                "STATUS_INVALID_HANDLE"
+            } else {
+                "STATUS_DLL_INIT_FAILED"
+            };
+            eprintln!("Windows AppContainer process '{}' exited with {reason} ({status:#x}), private desktop={}, child restriction={deny_children}",program.display(),desktop.is_some());
         }
         Ok(status)
     }

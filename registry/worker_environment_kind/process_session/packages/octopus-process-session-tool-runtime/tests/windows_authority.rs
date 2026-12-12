@@ -61,6 +61,7 @@ fn check_unproven_delegation(work: &Path, enabled: bool) {
     use std::os::windows::process::CommandExt;
     use std::process::Stdio;
 
+    eprintln!("AppContainer probe: preparing relay (delegation={enabled})");
     let probe = std::env::current_exe().unwrap();
     let mut prepared = ProcessAuthority::resolve(
         [],
@@ -85,7 +86,9 @@ fn check_unproven_delegation(work: &Path, enabled: bool) {
         generation: "0".repeat(64),
     };
     let relay = delegate(request, &mut prepared).unwrap();
+    eprintln!("AppContainer probe: creating relay job");
     let job = ProcessJob::new().unwrap();
+    eprintln!("AppContainer probe: starting suspended relay");
     let mut child = prepared
         .command()
         .env_clear()
@@ -96,8 +99,10 @@ fn check_unproven_delegation(work: &Path, enabled: bool) {
         .creation_flags(0x08000004) // CREATE_NO_WINDOW | CREATE_SUSPENDED
         .spawn()
         .unwrap();
+    eprintln!("AppContainer probe: attaching suspended relay");
     let attachment = relay.attach(&child, &job, child.stdin.as_ref().unwrap());
     if !enabled {
+        eprintln!("AppContainer probe: stopping refused relay");
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(
@@ -107,6 +112,7 @@ fn check_unproven_delegation(work: &Path, enabled: bool) {
         return;
     }
     attachment.unwrap();
+    eprintln!("AppContainer probe: resuming relay");
     job.assign_and_resume(&child).unwrap();
     let result = child.wait_with_output().unwrap();
     assert!(!result.status.success());
@@ -117,27 +123,36 @@ fn check_unproven_delegation(work: &Path, enabled: bool) {
 #[test]
 fn windows_process_enforces_exact_roots() {
     if restricted_parent().unwrap() {
+        eprintln!("AppContainer probe: reading granted file");
         let writable = std::env::current_dir().unwrap();
         let outside = writable.parent().unwrap().join("excluded");
         assert_eq!(fs::read_to_string("granted.txt").unwrap(), "allowed");
+        eprintln!("AppContainer probe: writing granted file");
         fs::write("result.txt", "ok").unwrap();
+        eprintln!("AppContainer probe: checking denied read");
         assert!(fs::read(outside.join("private.txt")).is_err());
+        eprintln!("AppContainer probe: checking denied write");
         assert!(fs::write(outside.join("ungranted.txt"), "bad").is_err());
+        eprintln!("AppContainer probe: binding local pipe");
         let endpoint = writable.join("test.sock");
         let listener = open_local_pipe(&endpoint, LocalPipeMode::Bind)
             .unwrap()
             .unwrap();
-        assert!(
-            open_local_pipe(&endpoint, LocalPipeMode::Connect)
-                .unwrap()
-                .is_some()
-        );
+        eprintln!("AppContainer probe: connecting to local pipe");
+        let client = open_local_pipe(&endpoint, LocalPipeMode::Connect)
+            .unwrap()
+            .unwrap();
+        eprintln!("AppContainer probe: closing local pipe client");
+        drop(client);
+        eprintln!("AppContainer probe: checking denied pipe");
         assert!(open_local_pipe(&outside.join("test.sock"), LocalPipeMode::Bind).is_err());
+        eprintln!("AppContainer probe: closing local pipe listener");
         drop(listener);
         check_unproven_delegation(
             &writable,
             std::env::var("PROBE_DELEGATION").unwrap() == "yes",
         );
+        eprintln!("AppContainer probe: relay check completed");
         return;
     }
     let executable = Path::new(env!("CARGO_BIN_EXE_octopus-windows-process-authority"));
@@ -163,13 +178,17 @@ fn windows_process_enforces_exact_roots() {
 
 fn run_exact_roots_probe(executable: &Path, enabled: bool) {
     let fixture = tempfile::tempdir().unwrap();
-    let work = fixture.path().join("work space Ω");
-    let outside = fixture.path().join("excluded");
+    // The runner's TEMP can contain an 8.3 alias. Use the same long path
+    // for the child's cwd, its file grants and its logical pipe endpoints.
+    let root =
+        octopus_file_storage::windows::normalize(&fixture.path().canonicalize().unwrap()).unwrap();
+    let work = root.join("work space Ω");
+    let outside = root.join("excluded");
     fs::create_dir(&work).unwrap();
     fs::create_dir(&outside).unwrap();
     fs::write(work.join("granted.txt"), "allowed").unwrap();
     fs::write(outside.join("private.txt"), "secret").unwrap();
-    let binary = fixture.path().join("probe.exe");
+    let binary = root.join("probe.exe");
     fs::copy(std::env::current_exe().unwrap(), &binary).unwrap();
     let authority = ProcessAuthority::resolve(
         [],
@@ -196,7 +215,7 @@ fn run_exact_roots_probe(executable: &Path, enabled: bool) {
             ],
             &work,
             None,
-            fixture.path(),
+            &root,
         )
         .unwrap();
     let result = prepared
@@ -210,7 +229,7 @@ fn run_exact_roots_probe(executable: &Path, enabled: bool) {
         .unwrap();
     assert!(
         result.status.success(),
-        "AppContainer probe returned {}: {} {}",
+        "AppContainer probe (delegation={enabled}) returned {}: {} {}",
         result.status,
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)

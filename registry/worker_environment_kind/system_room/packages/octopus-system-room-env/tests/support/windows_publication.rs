@@ -112,8 +112,13 @@ fn restricted_call() {
 
 #[test]
 fn windows_room_exact_run_update_checks_preimage_and_preserves_replay() {
-    if restricted_parent().unwrap() {
+    const ENTERED: &str = "Windows publication test entered";
+    const COMPLETED: &str = "AppContainer checked file.write and replay";
+    eprintln!("{ENTERED} (pid {})", std::process::id());
+    if restricted_parent().expect("cannot inspect the publication test token") {
+        eprintln!("Publication test is running under AppContainer");
         restricted_call();
+        eprintln!("{COMPLETED}");
         return;
     }
     let launcher = PathBuf::from(
@@ -177,15 +182,25 @@ fn windows_room_exact_run_update_checks_preimage_and_preserves_replay() {
                     launcher.display()
                 )
             });
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let stage = match result.status.code() {
+            Some(windows_sys::Win32::Foundation::STATUS_DLL_INIT_FAILED)
+                if !stderr.contains(ENTERED) =>
+            {
+                "DLL initialization failed before entering the publication test"
+            }
+            _ if !stderr.contains(ENTERED) => "the child did not enter the publication test",
+            _ if !stderr.contains(COMPLETED) => "the child did not finish the publication checks",
+            _ => "the child exited after the publication checks",
+        };
         assert!(
-            result.status.success(),
-            "{phase}: launcher '{}' returned {} for '{}' in '{}'\nstdout: {}\nstderr: {}",
+            result.status.success() && stderr.contains(COMPLETED),
+            "{phase}: {stage}, launcher '{}' returned {} for '{}' in '{}'\nstdout: {stdout}\nstderr: {stderr}",
             launcher.display(),
             result.status,
             target.display(),
             durable.display(),
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
         );
         assert_eq!(fs::read(&sibling).unwrap(), SIBLING);
     };

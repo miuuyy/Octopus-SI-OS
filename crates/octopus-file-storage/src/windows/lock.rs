@@ -4,13 +4,13 @@ use super::{
 };
 use std::fs::File;
 use std::io;
-use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION;
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_SHARE_READ, LOCKFILE_EXCLUSIVE_LOCK,
-    LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, ReOpenFile, UnlockFileEx,
+    FILE_GENERIC_READ, FILE_SHARE_READ, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
+    LockFileEx, UnlockFileEx,
 };
 use windows_sys::Win32::System::IO::OVERLAPPED;
 
@@ -24,18 +24,7 @@ static COORDINATOR: OnceLock<Coordinator> = OnceLock::new();
 
 fn open_coordinator(path: &Path) -> io::Result<File> {
     let file = open_regular(path)?;
-    let pinned = unsafe {
-        ReOpenFile(
-            file.as_raw_handle(),
-            FILE_GENERIC_READ,
-            FILE_SHARE_READ,
-            FILE_FLAG_OPEN_REPARSE_POINT,
-        )
-    };
-    if pinned == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    let held = unsafe { File::from_raw_handle(pinned) };
+    let held = super::checked_access(path, &file, FILE_GENERIC_READ, FILE_SHARE_READ)?;
     if held.metadata()?.len() != 0 || identity(&held)? != identity(&open_regular(path)?)? {
         return Err(invalid("publication lock must name the same empty file"));
     }

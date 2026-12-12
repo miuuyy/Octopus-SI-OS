@@ -71,13 +71,17 @@ pub fn identity(file: &File) -> io::Result<(u64, u64)> {
 }
 
 pub fn final_path(file: &File) -> io::Result<PathBuf> {
+    handle_path(file, FILE_NAME_NORMALIZED)
+}
+
+fn handle_path(file: &File, flags: GETFINALPATHNAMEBYHANDLE_FLAGS) -> io::Result<PathBuf> {
     let mut buffer = vec![0u16; 32768];
     let size = unsafe {
         GetFinalPathNameByHandleW(
             file.as_raw_handle(),
             buffer.as_mut_ptr(),
             buffer.len() as u32,
-            0,
+            flags,
         )
     };
     if size == 0 {
@@ -757,27 +761,45 @@ pub fn remove_file(path: &Path) -> io::Result<()> {
     unlink_handle(&mutable_child(&dir, name, false)?)
 }
 
-pub(crate) fn sync(file: &File) -> io::Result<()> {
-    let handle = unsafe {
-        ReOpenFile(
-            file.as_raw_handle(),
-            GENERIC_WRITE | FILE_READ_ATTRIBUTES,
-            SHARING,
+fn checked_access(path: &Path, pinned: &File, access: u32, sharing: u32) -> io::Result<File> {
+    let path = normalize(path)?;
+    let wide: Vec<u16> = r"\\?\"
+        .encode_utf16()
+        .chain(path.as_os_str().encode_wide())
+        .chain([0])
+        .collect();
+    let raw = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            access | FILE_READ_ATTRIBUTES,
+            sharing,
+            null(),
+            OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            null_mut(),
         )
     };
-    if handle == INVALID_HANDLE_VALUE {
+    if raw == INVALID_HANDLE_VALUE {
         let error = io::Error::last_os_error();
         return Err(io::Error::new(
             error.kind(),
-            format!("cannot reopen pinned storage for write-through flush: {error}"),
+            format!(
+                "CreateFileW failed for pinned '{}' with access {access:#x}: {error}",
+                path.display()
+            ),
         ));
     }
-    let flush = unsafe { File::from_raw_handle(handle) };
-    if identity(&flush)? != identity(file)? {
-        return Err(invalid("storage identity changed before flush"));
+    let file = validate(unsafe { File::from_raw_handle(raw) }, None)?;
+    if identity(&file)? != identity(pinned)? {
+        return Err(invalid(
+            "storage name no longer identifies the pinned object",
+        ));
     }
-    if unsafe { FlushFileBuffers(flush.as_raw_handle()) } == 0 {
+    Ok(file)
+}
+
+fn flush(file: &File) -> io::Result<()> {
+    if unsafe { FlushFileBuffers(file.as_raw_handle()) } == 0 {
         let error = io::Error::last_os_error();
         return Err(io::Error::new(
             error.kind(),
@@ -785,4 +807,26 @@ pub(crate) fn sync(file: &File) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(crate) fn sync_at(path: &Path, pinned: &File) -> io::Result<()> {
+    flush(&checked_access(path, pinned, GENERIC_WRITE, SHARING)?)
+}
+
+pub(crate) fn sync(file: &File) -> io::Result<()> {
+    let mut access = nt::FILE_ACCESS_INFORMATION::default();
+    let mut status = IO_STATUS_BLOCK::default();
+    checked(unsafe {
+        nt::NtQueryInformationFile(
+            file.as_raw_handle(),
+            &mut status,
+            (&raw mut access).cast(),
+            size_of_val(&access) as u32,
+            nt::FileAccessInformation,
+        )
+    })?;
+    if access.AccessFlags & FILE_GENERIC_WRITE == FILE_GENERIC_WRITE {
+        return flush(file);
+    }
+    sync_at(&handle_path(file, FILE_NAME_OPENED)?, file)
 }

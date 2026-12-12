@@ -1222,6 +1222,9 @@ impl WriteGuard {
         #[cfg(windows)]
         self.verify_before_install(expected_before, algorithm)?;
         replace(&target.path, &stage)?;
+        #[cfg(windows)]
+        crate::windows::sync_at(&stage, &current.file)?;
+        #[cfg(unix)]
         crate::sync_ordered(&current.file)?;
         sync_directory(&target.root)?;
         sync_directory(target.path.parent().unwrap())?;

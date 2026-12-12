@@ -426,10 +426,7 @@ pub(crate) fn install_publication_access(
     installed: &File,
     previous: Option<&File>,
 ) -> io::Result<()> {
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_OPEN_REPARSE_POINT, READ_CONTROL, ReOpenFile, WRITE_DAC,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, WRITE_DAC};
     let _lock = lock_acl_changes()?;
     let mut source = FileAcl::read(previous.unwrap_or(installed))?;
     let mut buffer = vec![0u32; 16383];
@@ -468,18 +465,7 @@ pub(crate) fn install_publication_access(
         (*acl).AclSize = u16::try_from(size.AclBytesInUse)
             .map_err(|_| super::invalid("publication access list exceeds Windows limit"))?;
     }
-    let raw = unsafe {
-        ReOpenFile(
-            installed.as_raw_handle(),
-            WRITE_DAC,
-            super::SHARING,
-            FILE_FLAG_OPEN_REPARSE_POINT,
-        )
-    };
-    if raw == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let handle = super::checked_access(path, installed, WRITE_DAC, super::SHARING)?;
     let information = DACL_SECURITY_INFORMATION
         | if source.protected {
             PROTECTED_DACL_SECURITY_INFORMATION

@@ -54,7 +54,7 @@ pub fn sync_filesystem_ordered(file: &File) -> io::Result<bool> {
 
 pub fn sync_directory_ordered(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
-    { windows::sync(&windows::open_directory(path)?) }
+    { windows::sync_at(path, &windows::ancestor(path)?) }
     #[cfg(not(windows))]
     { sync_ordered(&File::open(path)?) }
 }

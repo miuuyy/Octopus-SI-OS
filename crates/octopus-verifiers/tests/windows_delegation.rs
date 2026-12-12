@@ -106,12 +106,14 @@ mod probe {
             .unwrap();
         job.assign_and_resume(&child).unwrap();
         let mut ready = [0; 5];
-        child
-            .stdout
-            .as_mut()
-            .unwrap()
-            .read_exact(&mut ready)
-            .unwrap();
+        if let Err(error) = child.stdout.as_mut().unwrap().read_exact(&mut ready) {
+            let result = child.wait_with_output().unwrap();
+            panic!(
+                "delegated tool could not report readiness ({error}), {}: {}",
+                result.status,
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
         assert_eq!(&ready, b"ready");
         storage::verify_private_directory(&cwd.join("output")).unwrap();
         child.stdin.take().unwrap().write_all(b"payload").unwrap();

@@ -8,6 +8,7 @@ pub use delegation::{delegate, DelegateRequest, DelegatedLaunch, Delegation};
 pub use pipe::LocalPipeMode;
 mod access;
 mod container;
+mod desktop;
 mod job;
 
 use serde::{Deserialize, Serialize};
