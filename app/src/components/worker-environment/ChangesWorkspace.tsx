@@ -4,6 +4,7 @@ import { FileDiff } from "@pierre/diffs/react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { OcMenuItem, OcMenuMessage, OcMenuSurface } from "../../design-system/components";
 import { useAppearance } from "../../appearance";
+import { useTranslate } from "../../i18n/I18nProvider";
 import type { WorkerEnvironmentSurfaceProjection } from "../../data/topology";
 import type { OctopusWorkerEnvironmentGitSnapshot, OctopusWorkerEnvironmentOperatorAction } from "../../electron";
 import { copyText } from "../../runtimeFormat";
@@ -87,6 +88,7 @@ const changesUnsafeCss = `${octopusDiffRawUnsafeCss}
 }`;
 
 export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllustration, fileSurface, onOpenFile, projectionRevision, runId, surface, workerEnvironmentId }: ChangesWorkspaceProps) {
+  const t = useTranslate();
   const appearance = useAppearance();
   const directGit = isDirectGitSurface(surface);
   const [stageFilter, setStageFilter] = useState<ReviewScopeFilter>("branch");
@@ -153,10 +155,10 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
     if (index < 0) return;
     const comment = review.comments[index];
     review.remove(commentId);
-    appToast.info("Review comment deleted", 8, {
+    appToast.info(t("workerEnv.changes.commentDeleted"), 8, {
       dedupeKey: `operator-review-delete:${reviewScope.runId}:${commentId}`,
       action: {
-        label: "Undo",
+        label: t("workerEnv.changes.undo"),
         onSelect: () => review.restore([{ comment, index }]),
       },
     });
@@ -168,10 +170,10 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
     review.clear();
     cancelPendingReview();
     setReviewExpanded(false);
-    appToast.info(`${removed.length} review ${removed.length === 1 ? "comment" : "comments"} cleared`, 8, {
+    appToast.info(t(removed.length === 1 ? "workerEnv.changes.commentsCleared_one" : "workerEnv.changes.commentsCleared_other", { count: removed.length }), 8, {
       dedupeKey: `operator-review-clear:${reviewScope.runId}:${reviewScope.workerEnvironmentId}:${reviewScope.surfaceId}`,
       action: {
-        label: "Undo",
+        label: t("workerEnv.changes.undo"),
         onSelect: () => review.restore(removed),
       },
     });
@@ -208,7 +210,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
     const transport = window.octopusTransport;
     if (!transport?.inspectWorkerEnvironmentGit) {
       setGitSnapshot(null);
-      setGitSnapshotError("Git review requires the desktop client.");
+      setGitSnapshotError(t("workerEnv.changes.gitRequiresDesktop"));
       setGitSnapshotLoading(false);
       return;
     }
@@ -472,7 +474,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
   async function performOperatorAction(action: OctopusWorkerEnvironmentOperatorAction, paths: string[]) {
     const transport = window.octopusTransport;
     if (!transport?.performWorkerEnvironmentOperatorAction) {
-      appToast.danger("Worker Environment operator actions require the desktop client.");
+      appToast.danger(t("workerEnv.changes.operatorRequiresDesktop"));
       return;
     }
     setPendingOperatorAction(action);
@@ -515,13 +517,14 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
         surfaceId: surface.id,
         workerEnvironmentId,
       });
+      const count = paths.length;
       appToast.success(action === "revert"
-        ? `${paths.length} ${paths.length === 1 ? "change" : "changes"} reverted outside Octopus evidence.`
+        ? t(count === 1 ? "workerEnv.changes.reverted_one" : "workerEnv.changes.reverted_other", { count })
         : action === "apply"
-          ? `${paths.length} ${paths.length === 1 ? "change" : "changes"} applied outside Octopus evidence.`
+          ? t(count === 1 ? "workerEnv.changes.applied_one" : "workerEnv.changes.applied_other", { count })
           : action === "stage"
-            ? `${paths.length} ${paths.length === 1 ? "file" : "files"} staged outside Octopus evidence.`
-            : `${paths.length} ${paths.length === 1 ? "file" : "files"} unstaged outside Octopus evidence.`);
+            ? t(count === 1 ? "workerEnv.changes.staged_one" : "workerEnv.changes.staged_other", { count })
+            : t(count === 1 ? "workerEnv.changes.unstaged_one" : "workerEnv.changes.unstaged_other", { count }));
       if (directGit && (action === "stage" || action === "unstage")) {
         setGitReloadTick((value) => value + 1);
       }
@@ -549,7 +552,11 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
     const path = stringValue(entry.path);
     return path ? [path] : [];
   });
-  const scopeLabel = stageFilter === "branch" ? "Branch" : stageFilter === "staged" ? "Staged" : "Unstaged";
+  const scopeLabel = stageFilter === "branch"
+    ? t("workerEnv.changes.scopeBranchLabel")
+    : stageFilter === "staged"
+      ? t("workerEnv.changes.scopeStagedLabel")
+      : t("workerEnv.changes.scopeUnstagedLabel");
 
   function revealChange(path: string) {
     setActivePath(path);
@@ -569,7 +576,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
   function revealAssistantComment(comment: ProjectedAssistantCodeComment) {
     if (!branchChanges.some((change) => change.path === comment.path)) {
       if (fileSurface && onOpenFile) onOpenFile(comment.path, true, fileSurface);
-      else appToast.warning(`The projected diff does not contain ${comment.path}.`);
+      else appToast.warning(t("workerEnv.changes.diffMissingPath", { path: comment.path }));
       return;
     }
     setStageFilter("branch");
@@ -603,7 +610,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
   async function copyChangePath(path: string) {
     try {
       if (!await copyText(path)) throw new Error("Clipboard access is unavailable");
-      appToast.success("Copied file path");
+      appToast.success(t("workerEnv.changes.copiedFilePath"));
     } catch (error) {
       appToast.danger(error instanceof Error ? error.message : String(error));
     }
@@ -620,7 +627,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
     if (!fileSurface) return;
     const transport = window.octopusTransport;
     if (!transport?.performWorkerEnvironmentFileSystemAction) {
-      appToast.danger("File reveal requires the desktop client.");
+      appToast.danger(t("workerEnv.changes.revealRequiresDesktop"));
       return;
     }
     try {
@@ -666,10 +673,10 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
             <Glyph name="chevronDown" size={12} />
           </button>
           {scopeMenuOpen ? (
-            <OcMenuSurface aria-label="Review scope" className="we-review-scope-menu" role="menu">
-              <OcMenuItem label={`Branch · ${branchChanges.length}`} onClick={() => { setStageFilter("branch"); setScopeMenuOpen(false); }} role="menuitemradio" selected={stageFilter === "branch"} />
-              <OcMenuItem disabled={unstagedCount === 0} label={`Unstaged · ${unstagedCount}`} onClick={() => { setStageFilter("unstaged"); setScopeMenuOpen(false); }} role="menuitemradio" selected={stageFilter === "unstaged"} />
-              <OcMenuItem disabled={stagedCount === 0} label={`Staged · ${stagedCount}`} onClick={() => { setStageFilter("staged"); setScopeMenuOpen(false); }} role="menuitemradio" selected={stageFilter === "staged"} />
+            <OcMenuSurface aria-label={t("workerEnv.changes.reviewScopeAria")} className="we-review-scope-menu" role="menu">
+              <OcMenuItem label={t("workerEnv.changes.scopeBranch", { count: branchChanges.length })} onClick={() => { setStageFilter("branch"); setScopeMenuOpen(false); }} role="menuitemradio" selected={stageFilter === "branch"} />
+              <OcMenuItem disabled={unstagedCount === 0} label={t("workerEnv.changes.scopeUnstaged", { count: unstagedCount })} onClick={() => { setStageFilter("unstaged"); setScopeMenuOpen(false); }} role="menuitemradio" selected={stageFilter === "unstaged"} />
+              <OcMenuItem disabled={stagedCount === 0} label={t("workerEnv.changes.scopeStaged", { count: stagedCount })} onClick={() => { setStageFilter("staged"); setScopeMenuOpen(false); }} role="menuitemradio" selected={stageFilter === "staged"} />
             </OcMenuSurface>
           ) : null}
         </div>
@@ -681,7 +688,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
             <button
               aria-expanded={optionsMenuOpen}
               aria-haspopup="menu"
-              aria-label="Review options"
+              aria-label={t("workerEnv.changes.reviewOptionsAria")}
               onClick={() => {
                 setScopeMenuOpen(false);
                 setJumpMenuOpen(false);
@@ -690,23 +697,23 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
               type="button"
             ><Glyph name="more" size={14} /></button>
             {optionsMenuOpen ? (
-              <OcMenuSurface aria-label="Review options" className="we-review-options-menu" role="menu">
-                {directGit ? <OcMenuItem label="Refresh" leadingIcon="refresh" onClick={() => { setGitReloadTick((value) => value + 1); setOptionsMenuOpen(false); }} /> : null}
-                <OcMenuItem label={wrap ? "Disable word wrap" : "Enable word wrap"} leadingIcon="viewAll" onClick={() => { setWrap((value) => !value); setOptionsMenuOpen(false); }} />
-                <OcMenuItem label={allVisibleCollapsed ? "Expand all diffs" : "Collapse all diffs"} leadingIcon="expand" onClick={() => { setAllCollapsed(!allVisibleCollapsed); setOptionsMenuOpen(false); }} />
-                <OcMenuItem label={wordDiffs ? "Disable word diffs" : "Enable word diffs"} leadingIcon="changes" onClick={() => { setWordDiffs((value) => !value); setOptionsMenuOpen(false); }} />
-                <OcMenuItem label={hideWhitespace ? "Show white space" : "Hide white space"} leadingIcon="code" onClick={() => { setHideWhitespace((value) => !value); setOptionsMenuOpen(false); }} />
-                {stageableVisiblePaths.length ? <OcMenuItem label={`Stage ${stageableVisiblePaths.length === visibleChanges.length ? "all files" : `${stageableVisiblePaths.length} files`}`} leadingIcon="check" onClick={() => { void performOperatorAction("stage", stageableVisiblePaths); setOptionsMenuOpen(false); }} /> : null}
-                {!stageableVisiblePaths.length && unstageableVisiblePaths.length ? <OcMenuItem label="Unstage all files" leadingIcon="arrowLeft" onClick={() => { void performOperatorAction("unstage", unstageableVisiblePaths); setOptionsMenuOpen(false); }} /> : null}
-                {revertedVisiblePaths.length ? <OcMenuItem label={`Apply ${revertedVisiblePaths.length === visibleChanges.length ? "all changes" : `${revertedVisiblePaths.length} changes`}`} leadingIcon="changes" onClick={() => { requestContentAction("apply", revertedVisiblePaths); setOptionsMenuOpen(false); }} /> : null}
-                {appliedVisiblePaths.length ? <OcMenuItem label={`Revert ${appliedVisiblePaths.length === visibleChanges.length ? "all changes" : `${appliedVisiblePaths.length} changes`}`} leadingIcon="retry" onClick={() => { requestContentAction("revert", appliedVisiblePaths); setOptionsMenuOpen(false); }} /> : null}
-                {omittedPaths.length ? <OcMenuMessage>{omittedPaths.length} nested worktree {omittedPaths.length === 1 ? "entry is" : "entries are"} reviewed separately.</OcMenuMessage> : null}
-                {omittedPreviewCount ? <OcMenuMessage>{omittedPreviewCount} oversized diff {omittedPreviewCount === 1 ? "preview is" : "previews are"} omitted.</OcMenuMessage> : null}
+              <OcMenuSurface aria-label={t("workerEnv.changes.reviewOptionsAria")} className="we-review-options-menu" role="menu">
+                {directGit ? <OcMenuItem label={t("workerEnv.changes.refresh")} leadingIcon="refresh" onClick={() => { setGitReloadTick((value) => value + 1); setOptionsMenuOpen(false); }} /> : null}
+                <OcMenuItem label={wrap ? t("workerEnv.changes.disableWordWrap") : t("workerEnv.changes.enableWordWrap")} leadingIcon="viewAll" onClick={() => { setWrap((value) => !value); setOptionsMenuOpen(false); }} />
+                <OcMenuItem label={allVisibleCollapsed ? t("workerEnv.changes.expandAllDiffs") : t("workerEnv.changes.collapseAllDiffs")} leadingIcon="expand" onClick={() => { setAllCollapsed(!allVisibleCollapsed); setOptionsMenuOpen(false); }} />
+                <OcMenuItem label={wordDiffs ? t("workerEnv.changes.disableWordDiffs") : t("workerEnv.changes.enableWordDiffs")} leadingIcon="changes" onClick={() => { setWordDiffs((value) => !value); setOptionsMenuOpen(false); }} />
+                <OcMenuItem label={hideWhitespace ? t("workerEnv.changes.showWhitespace") : t("workerEnv.changes.hideWhitespace")} leadingIcon="code" onClick={() => { setHideWhitespace((value) => !value); setOptionsMenuOpen(false); }} />
+                {stageableVisiblePaths.length ? <OcMenuItem label={stageableVisiblePaths.length === visibleChanges.length ? t("workerEnv.changes.stageAll") : t("workerEnv.changes.stageCount", { count: stageableVisiblePaths.length })} leadingIcon="check" onClick={() => { void performOperatorAction("stage", stageableVisiblePaths); setOptionsMenuOpen(false); }} /> : null}
+                {!stageableVisiblePaths.length && unstageableVisiblePaths.length ? <OcMenuItem label={t("workerEnv.changes.unstageAll")} leadingIcon="arrowLeft" onClick={() => { void performOperatorAction("unstage", unstageableVisiblePaths); setOptionsMenuOpen(false); }} /> : null}
+                {revertedVisiblePaths.length ? <OcMenuItem label={revertedVisiblePaths.length === visibleChanges.length ? t("workerEnv.changes.applyAll") : t("workerEnv.changes.applyCount", { count: revertedVisiblePaths.length })} leadingIcon="changes" onClick={() => { requestContentAction("apply", revertedVisiblePaths); setOptionsMenuOpen(false); }} /> : null}
+                {appliedVisiblePaths.length ? <OcMenuItem label={appliedVisiblePaths.length === visibleChanges.length ? t("workerEnv.changes.revertAll") : t("workerEnv.changes.revertCount", { count: appliedVisiblePaths.length })} leadingIcon="retry" onClick={() => { requestContentAction("revert", appliedVisiblePaths); setOptionsMenuOpen(false); }} /> : null}
+                {omittedPaths.length ? <OcMenuMessage>{t(omittedPaths.length === 1 ? "workerEnv.changes.omittedEntries_one" : "workerEnv.changes.omittedEntries_other", { count: omittedPaths.length })}</OcMenuMessage> : null}
+                {omittedPreviewCount ? <OcMenuMessage>{t(omittedPreviewCount === 1 ? "workerEnv.changes.omittedPreviews_one" : "workerEnv.changes.omittedPreviews_other", { count: omittedPreviewCount })}</OcMenuMessage> : null}
               </OcMenuSurface>
             ) : null}
           </div>
           <div className="we-review-jump" ref={jumpMenuRef}>
-            <button aria-expanded={jumpMenuOpen} aria-haspopup="dialog" aria-label="Jump to file" onClick={() => {
+            <button aria-expanded={jumpMenuOpen} aria-haspopup="dialog" aria-label={t("workerEnv.changes.jumpToFile")} onClick={() => {
               setOptionsMenuOpen(false);
               setScopeMenuOpen(false);
               setJumpMenuOpen((open) => !open);
@@ -714,7 +721,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
             }} type="button"><Glyph name="search" size={14} /></button>
             {jumpMenuOpen ? (
               <div className="we-review-jump-popover">
-                <OctopusFilterField autoFocus inputId="review-jump-file" inputRef={jumpSearchRef} label="Jump to file" onQueryChange={setQuery} placeholder="Search files" searchQuery={query} />
+                <OctopusFilterField autoFocus inputId="review-jump-file" inputRef={jumpSearchRef} label={t("workerEnv.changes.jumpToFile")} onQueryChange={setQuery} placeholder={t("workerEnv.changes.searchFiles")} searchQuery={query} />
                 <div className="we-review-jump-results">
                   {visibleChanges.map((change) => (
                     <button key={change.path} onClick={() => { revealChange(change.path); setJumpMenuOpen(false); }} type="button">
@@ -723,19 +730,19 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
                       <span className="we-review-file-stats"><b>+{change.stats.additions}</b><i>−{change.stats.deletions}</i></span>
                     </button>
                   ))}
-                  {!visibleChanges.length ? <span>No matching files</span> : null}
+                  {!visibleChanges.length ? <span>{t("workerEnv.changes.noMatchingFiles")}</span> : null}
                 </div>
               </div>
             ) : null}
           </div>
-          {directGit ? <button aria-label="Refresh changes" disabled={gitSnapshotLoading} onClick={() => setGitReloadTick((value) => value + 1)} type="button"><Glyph className={gitSnapshotLoading ? "is-spinning" : ""} name="refresh" size={14} /></button> : null}
-          <button aria-label={wrap ? "Disable word wrap" : "Enable word wrap"} aria-pressed={wrap} className={wrap ? "is-active" : ""} onClick={() => setWrap((value) => !value)} type="button"><Glyph name="viewAll" size={14} /></button>
-          <button aria-label={allVisibleCollapsed ? "Expand all diffs" : "Collapse all diffs"} onClick={() => setAllCollapsed(!allVisibleCollapsed)} type="button"><Glyph className={allVisibleCollapsed ? "" : "-rotate-90"} name="chevronDown" size={14} /></button>
-          <button aria-label={layout === "unified" ? "Switch to split diff" : "Switch to unified diff"} onClick={() => setLayout(layout === "unified" ? "split" : "unified")} type="button">
+          {directGit ? <button aria-label={t("workerEnv.changes.refreshChangesAria")} disabled={gitSnapshotLoading} onClick={() => setGitReloadTick((value) => value + 1)} type="button"><Glyph className={gitSnapshotLoading ? "is-spinning" : ""} name="refresh" size={14} /></button> : null}
+          <button aria-label={wrap ? t("workerEnv.changes.disableWordWrap") : t("workerEnv.changes.enableWordWrap")} aria-pressed={wrap} className={wrap ? "is-active" : ""} onClick={() => setWrap((value) => !value)} type="button"><Glyph name="viewAll" size={14} /></button>
+          <button aria-label={allVisibleCollapsed ? t("workerEnv.changes.expandAllDiffs") : t("workerEnv.changes.collapseAllDiffs")} onClick={() => setAllCollapsed(!allVisibleCollapsed)} type="button"><Glyph className={allVisibleCollapsed ? "" : "-rotate-90"} name="chevronDown" size={14} /></button>
+          <button aria-label={layout === "unified" ? t("workerEnv.changes.switchToSplitDiff") : t("workerEnv.changes.switchToUnifiedDiff")} onClick={() => setLayout(layout === "unified" ? "split" : "unified")} type="button">
             {layout === "unified" ? <UnifiedDiffGlyph /> : <SplitDiffGlyph />}
           </button>
           <button
-            aria-label={filesOpen ? "Hide file list" : "Show file list"}
+            aria-label={filesOpen ? t("workerEnv.changes.hideFileList") : t("workerEnv.changes.showFileList")}
             aria-pressed={filesOpen}
             className={filesOpen ? "is-active" : ""}
             onClick={() => setFilesOpen((open) => !open)}
@@ -745,7 +752,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
         {stageFilter === "branch" && (branch || base) ? (
           <div className="we-review-compare">
             <span className="flex h-token-button-composer min-w-0 flex-[0_2_auto] items-center px-1.5 text-base font-normal select-text">
-              <span className="min-w-0 truncate">{branch || "Working tree"}</span>
+              <span className="min-w-0 truncate">{branch || t("workerEnv.changes.workingTree")}</span>
             </span>
             {base ? (
               <>
@@ -783,7 +790,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
       {largeDiff && changes.length ? (
         <div className="we-review-large-diff" role="status">
           <Glyph name="warning" size={14} />
-          <span>This diff is large, showing one file at a time</span>
+          <span>{t("workerEnv.changes.largeDiff")}</span>
         </div>
       ) : null}
 
@@ -792,27 +799,27 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
         {gitSnapshotLoading ? (
           <div className="we-review-empty" role="status">
             <span className="we-review-empty-icon"><Glyph name="refresh" size={26} /></span>
-            <strong>Reading worktree changes</strong>
-            <span>The client is inspecting the exact Git root projected by this Worker Environment.</span>
+            <strong>{t("workerEnv.changes.readingChanges")}</strong>
+            <span>{t("workerEnv.changes.readingChangesDetail")}</span>
           </div>
         ) : gitSnapshotError && !gitSnapshot ? (
           <div className="we-review-empty" role="alert">
             <span className="we-review-empty-icon"><Glyph name="warning" size={26} /></span>
-            <strong>Changes unavailable</strong>
+            <strong>{t("workerEnv.changes.changesUnavailable")}</strong>
             <span>{gitSnapshotError}</span>
-            <button onClick={() => setGitReloadTick((value) => value + 1)} type="button">Try again</button>
+            <button onClick={() => setGitReloadTick((value) => value + 1)} type="button">{t("workerEnv.changes.tryAgain")}</button>
           </div>
         ) : changes.length === 0 ? (
           <div className="we-review-empty">
             <span className={`we-review-empty-icon${emptyIllustration ? " is-illustration" : ""}`}>{emptyIllustration ?? <Glyph name="file" size={26} />}</span>
-            <strong>{stageFilter === "branch" && directGit && branchError ? "Branch review unavailable" : stageFilter === "branch" && directGit && !base ? "Comparison branch unavailable" : "No file changes yet"}</strong>
+            <strong>{stageFilter === "branch" && directGit && branchError ? t("workerEnv.changes.branchReviewUnavailable") : stageFilter === "branch" && directGit && !base ? t("workerEnv.changes.comparisonBranchUnavailable") : t("workerEnv.changes.noFileChanges")}</strong>
             <span>{stageFilter === "branch" && directGit && branchError
               ? branchError
               : stageFilter === "branch" && directGit && !base
-              ? "Project a Git remote default branch or upstream before opening Branch review."
+              ? t("workerEnv.changes.projectGitBranch")
               : stageFilter === "branch"
-                ? "Changes on this branch will appear here."
-                : `${scopeLabel} changes in this project will appear here.`}</span>
+                ? t("workerEnv.changes.branchChangesHere")
+                : t("workerEnv.changes.scopeChangesHere", { scope: scopeLabel })}</span>
           </div>
         ) : null}
         {displayedChanges.map((change) => {
@@ -830,11 +837,11 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
             >
               <div className="we-change-file-header">
                 <button
-                  aria-label={viewed ? `Mark ${change.path} as unviewed` : `Mark ${change.path} as viewed`}
+                  aria-label={viewed ? t("workerEnv.changes.markUnviewedAria", { path: change.path }) : t("workerEnv.changes.markViewedAria", { path: change.path })}
                   aria-pressed={viewed}
                   className="we-change-file-viewed"
                   onClick={() => toggleViewed(change.path)}
-                  title={viewed ? "Mark as unviewed" : "Mark as viewed"}
+                  title={viewed ? t("workerEnv.changes.markUnviewed") : t("workerEnv.changes.markViewed")}
                   type="button"
                 >
                   {viewed ? <Glyph name="check" size={12} /> : null}
@@ -850,13 +857,13 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
                   <span className="we-change-file-stats"><b>+{change.stats.additions}</b><i>−{change.stats.deletions}</i></span>
                 </button>
                 <span className="we-change-file-actions">
-                  <button aria-label={`File actions for ${change.path}`} onClick={(event) => openFileMenu(event, change.path)} type="button"><Glyph name="more" size={13} /></button>
+                  <button aria-label={t("workerEnv.changes.fileActionsAria", { path: change.path })} onClick={(event) => openFileMenu(event, change.path)} type="button"><Glyph name="more" size={13} /></button>
                 </span>
               </div>
               {!collapsed ? (
                 <div className="we-change-file-diff" style={{ "--we-change-layout": layout } as CSSProperties}>
                   {!change.fileDiff ? (
-                    <div className="we-change-unavailable"><Glyph name="file" size={16} /><span>{change.previewOmitted ? "Diff preview omitted by the bounded Review memory budget" : change.binary ? "Binary diff preview unavailable" : "Text diff could not be rendered"}</span></div>
+                    <div className="we-change-unavailable"><Glyph name="file" size={16} /><span>{change.previewOmitted ? t("workerEnv.changes.previewOmitted") : change.binary ? t("workerEnv.changes.binaryPreviewUnavailable") : t("workerEnv.changes.textDiffFailed")}</span></div>
                   ) : highlightReady ? (
                     <FileDiff<OperatorDiffReviewAnnotationMetadata>
                       disableWorkerPool
@@ -883,20 +890,20 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
                       )}
                       selectedLines={selectedLines}
                     />
-                  ) : <OcLoadingRows className="we-change-loading" label="Loading diff…" />}
+                  ) : <OcLoadingRows className="we-change-loading" label={t("workerEnv.changes.loadingDiff")} />}
                 </div>
               ) : null}
             </section>
           );
         })}
         {changes.length > 0 && !visibleChanges.length ? (
-          <div className="we-changes-no-match"><Glyph name="search" size={18} /><strong>No matching changes</strong><span>Adjust the scope or file filter.</span></div>
+          <div className="we-changes-no-match"><Glyph name="search" size={18} /><strong>{t("workerEnv.changes.noMatchingChanges")}</strong><span>{t("workerEnv.changes.adjustFilter")}</span></div>
         ) : null}
       </div>
 
       {filesOpen ? (
         <aside className="we-review-files">
-          <OctopusFilterField inputId="review-file-tree-search" inputRef={fileSearchRef} label="Filter files" onQueryChange={setQuery} placeholder="Filter files…" searchQuery={query} />
+          <OctopusFilterField inputId="review-file-tree-search" inputRef={fileSearchRef} label={t("workerEnv.changes.filterFiles")} onQueryChange={setQuery} placeholder={t("workerEnv.changes.filterFilesPlaceholder")} searchQuery={query} />
           <div className="we-review-octopus-tree">
             {visibleChanges.length ? (
               <OctopusFileTree
@@ -907,7 +914,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
                 paths={visibleChanges.map((change) => change.path)}
                 resetKey={`${effectiveRevision}:${stageFilter}:${query}`}
               />
-            ) : <span className="we-review-files-empty">{changes.length ? "No matching files" : "No file changes yet"}</span>}
+            ) : <span className="we-review-files-empty">{changes.length ? t("workerEnv.changes.noMatchingFiles") : t("workerEnv.changes.noFileChanges")}</span>}
           </div>
         </aside>
       ) : null}
@@ -925,16 +932,16 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
       ) : null}
       {fileMenu ? (
         <OcMenuSurface
-          aria-label={`File actions for ${fileMenu.path}`}
+          aria-label={t("workerEnv.changes.fileActionsAria", { path: fileMenu.path })}
           className="we-review-file-menu"
           role="menu"
           style={{ left: Math.min(fileMenu.x, window.innerWidth - 224), top: Math.min(fileMenu.y, window.innerHeight - 260) }}
         >
-          <OcMenuItem label="Copy path" leadingIcon="copy" onClick={() => void copyChangePath(fileMenu.path)} />
-          {fileSurface && onOpenFile ? <OcMenuItem label="Open file" leadingIcon="file" onClick={() => openChange(fileMenu.path)} /> : null}
-          {fileSurface ? <OcMenuItem label={window.octopusTransport?.platform === "win32" ? "Show in File Explorer" : "Reveal in Finder"} leadingIcon="folderOpen" onClick={() => void revealChangeInFileManager(fileMenu.path)} /> : null}
-          {mutableReview && fileMenuChange ? <OcMenuItem disabled={Boolean(pendingOperatorAction) || operatorChanges[fileMenu.path]?.content === "reverted"} label={fileMenuChange.stage === "staged" ? "Unstage file" : "Stage file"} leadingIcon={fileMenuChange.stage === "staged" ? "arrowLeft" : "check"} onClick={() => { void performOperatorAction(fileMenuChange.stage === "staged" ? "unstage" : "stage", [fileMenu.path]); setFileMenu(null); }} /> : null}
-          {mutableReview && fileMenuChange && !fileMenuChange.binary ? <OcMenuItem disabled={Boolean(pendingOperatorAction)} label={operatorChanges[fileMenu.path]?.content === "reverted" ? "Apply changes" : "Revert changes"} leadingIcon={operatorChanges[fileMenu.path]?.content === "reverted" ? "changes" : "retry"} onClick={() => { requestContentAction(operatorChanges[fileMenu.path]?.content === "reverted" ? "apply" : "revert", [fileMenu.path]); setFileMenu(null); }} /> : null}
+          <OcMenuItem label={t("workerEnv.changes.copyPath")} leadingIcon="copy" onClick={() => void copyChangePath(fileMenu.path)} />
+          {fileSurface && onOpenFile ? <OcMenuItem label={t("workerEnv.changes.openFile")} leadingIcon="file" onClick={() => openChange(fileMenu.path)} /> : null}
+          {fileSurface ? <OcMenuItem label={window.octopusTransport?.platform === "win32" ? t("common.showInFileExplorer") : t("workerEnv.changes.revealInFinder")} leadingIcon="folderOpen" onClick={() => void revealChangeInFileManager(fileMenu.path)} /> : null}
+          {mutableReview && fileMenuChange ? <OcMenuItem disabled={Boolean(pendingOperatorAction) || operatorChanges[fileMenu.path]?.content === "reverted"} label={fileMenuChange.stage === "staged" ? t("workerEnv.changes.unstageFile") : t("workerEnv.changes.stageFile")} leadingIcon={fileMenuChange.stage === "staged" ? "arrowLeft" : "check"} onClick={() => { void performOperatorAction(fileMenuChange.stage === "staged" ? "unstage" : "stage", [fileMenu.path]); setFileMenu(null); }} /> : null}
+          {mutableReview && fileMenuChange && !fileMenuChange.binary ? <OcMenuItem disabled={Boolean(pendingOperatorAction)} label={operatorChanges[fileMenu.path]?.content === "reverted" ? t("workerEnv.changes.applyChanges") : t("workerEnv.changes.revertChanges")} leadingIcon={operatorChanges[fileMenu.path]?.content === "reverted" ? "changes" : "retry"} onClick={() => { requestContentAction(operatorChanges[fileMenu.path]?.content === "reverted" ? "apply" : "revert", [fileMenu.path]); setFileMenu(null); }} /> : null}
         </OcMenuSurface>
       ) : null}
     </div>

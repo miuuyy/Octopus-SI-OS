@@ -5,6 +5,8 @@ import PierreDiffWorker from "@pierre/diffs/worker/worker.js?worker";
 import { App } from "./App";
 import { RendererFailureBoundary } from "./RendererFailureBoundary";
 import { applyAppearance, useAppearance } from "./appearance";
+import { I18nProvider } from "./i18n/I18nProvider";
+import { applyDocumentLanguage } from "./i18n/language";
 import { octopusDiffThemeName, registerOctopusDiffThemes } from "./components/settings/octopusDiffThemes";
 import "./foundation.css";
 import "./owned-utilities.css";
@@ -18,6 +20,7 @@ import type { OctopusWindowState } from "./electron";
 import "@xterm/xterm/css/xterm.css";
 
 applyAppearance();
+applyDocumentLanguage();
 
 const pierreThemeRegistrationKey = Symbol.for("octopus.diff-themes.registered");
 const pierreThemeRegistry = globalThis as typeof globalThis & { [pierreThemeRegistrationKey]?: boolean };
@@ -61,9 +64,11 @@ if (windowTransport) {
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <RendererFailureBoundary>
-      <PierreDiffWorkerProvider>
-        <App />
-      </PierreDiffWorkerProvider>
+      <I18nProvider>
+        <PierreDiffWorkerProvider>
+          <App />
+        </PierreDiffWorkerProvider>
+      </I18nProvider>
     </RendererFailureBoundary>
   </React.StrictMode>,
 );

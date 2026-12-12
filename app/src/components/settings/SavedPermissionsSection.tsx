@@ -4,8 +4,10 @@ import { OcButton, OcCard, OcDialog, OcDialogFooter, OcDialogHeader, OcGroup, Oc
 import type { OctopusSavedApplicationPermissions, OctopusSavedBrowserPermissions } from "../../electron";
 import { useProjectionGeneration } from "../../projectionLive";
 import { settingsTargetProps } from "./settingsCatalog";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function SavedPermissionsSection() {
+  const t = useTranslate();
   const generation = useProjectionGeneration();
   const [revision, setRevision] = useState(0);
   const [browser, setBrowser] = useState<OctopusSavedBrowserPermissions | null>(null);
@@ -36,20 +38,24 @@ export function SavedPermissionsSection() {
   }
 
   return <>
-    <OcGroup title="Saved browser permissions" description="Remove an Always choice to ask again on a future request. Choices for an existing task remain separate.">
+    <OcGroup title={t("settings.permissions.browserGroup")} description={t("settings.permissions.browserGroupDescription")}>
       <OcCard {...settingsTargetProps("access.browser-permissions")}>
-        {browserLoading && !browser ? <OcLoadingRows label="Loading saved browser permissions…" /> : browserError ? <OcSettingsRow label="Browser permissions unavailable" description={browserError} />
-          : browser?.entries.length === 0 ? <OcSettingsRow label="No saved browser permissions" /> : browser?.entries.map(entry => <OcSettingsRow key={entry.id}
+        {browserLoading && !browser ? <OcLoadingRows label={t("settings.permissions.browserLoading")} /> : browserError ? <OcSettingsRow label={t("settings.permissions.browserUnavailable")} description={browserError} />
+          : browser?.entries.length === 0 ? <OcSettingsRow label={t("settings.permissions.browserEmpty")} /> : browser?.entries.map(entry => <OcSettingsRow key={entry.id}
             label={entry.subject.type === "upload" ? entry.subject.origin : entry.subject.source.id}
-            description={`${entry.subject.type === "upload" ? "File uploads" : "Browsing history"} · ${entry.decision === "accept" ? "Always allowed" : "Always declined"}`}
-            control={<OcButton disabled={browserBusy || browserLoading} onClick={() => void removeBrowser(entry.id)} variant="ghost">Remove</OcButton>} />)}
-        <OcSettingsRow label="Refresh browser permissions" control={<OcButton disabled={browserBusy || browserLoading} onClick={() => setRevision(value => value + 1)}>Refresh</OcButton>} />
+            description={t("settings.permissions.savedEntry", {
+              kind: t(entry.subject.type === "upload" ? "settings.permissions.kindUpload" : "settings.permissions.kindHistory"),
+              decision: t(entry.decision === "accept" ? "settings.permissions.decisionAllowed" : "settings.permissions.decisionDeclined"),
+            })}
+            control={<OcButton disabled={browserBusy || browserLoading} onClick={() => void removeBrowser(entry.id)} variant="ghost">{t("common.remove")}</OcButton>} />)}
+        <OcSettingsRow label={t("settings.permissions.refreshBrowser")} control={<OcButton disabled={browserBusy || browserLoading} onClick={() => setRevision(value => value + 1)}>{t("settings.permissions.refresh")}</OcButton>} />
       </OcCard>
     </OcGroup>
   </>;
 }
 
 export function SavedApplicationPermissionsSection() {
+  const t = useTranslate();
   const generation = useProjectionGeneration();
   const [revision, setRevision] = useState(0);
   const [applications, setApplications] = useState<OctopusSavedApplicationPermissions | null>(null);
@@ -83,22 +89,22 @@ export function SavedApplicationPermissionsSection() {
     finally { setApplicationBusy(false); }
   }
   return <>
-    <OcGroup title="Always-allowed apps">
+    <OcGroup title={t("settings.permissions.appGroup")}>
       <OcCard {...settingsTargetProps("access.application-permissions")}>
-        {applicationLoading && !applications ? <OcLoadingRows label="Loading apps…" />
-          : applicationError ? <OcSettingsRow label="Application permissions unavailable" description={<details><summary>Error details</summary>{applicationError}</details>} />
-          : applications?.applications.length === 0 ? <OcSettingsRow label="None yet" />
+        {applicationLoading && !applications ? <OcLoadingRows label={t("settings.permissions.appLoading")} />
+          : applicationError ? <OcSettingsRow label={t("settings.permissions.appUnavailable")} description={<details><summary>{t("settings.permissions.errorDetails")}</summary>{applicationError}</details>} />
+          : applications?.applications.length === 0 ? <OcSettingsRow label={t("settings.permissions.appEmpty")} />
           : applications?.applications.map(item => <OcSettingsRow key={item.bundle_id} label={item.display_name}
-            control={<OcButton disabled={applicationBusy || applicationLoading} onClick={() => setRemoving(item)} variant="ghost">Remove</OcButton>} />)}
-        {applicationError ? <OcSettingsRow label="Check saved apps" control={<OcButton disabled={applicationBusy || applicationLoading} onClick={() => setRevision(value => value + 1)}>Refresh</OcButton>} /> : null}
+            control={<OcButton disabled={applicationBusy || applicationLoading} onClick={() => setRemoving(item)} variant="ghost">{t("common.remove")}</OcButton>} />)}
+        {applicationError ? <OcSettingsRow label={t("settings.permissions.checkSavedApps")} control={<OcButton disabled={applicationBusy || applicationLoading} onClick={() => setRevision(value => value + 1)}>{t("settings.permissions.refresh")}</OcButton>} /> : null}
       </OcCard>
     </OcGroup>
     <OcDialog open={removing !== null} onClose={() => { if (!applicationBusy) setRemoving(null); }} size="compact" busy={applicationBusy}>
-      <OcDialogHeader title={`Remove “${removing?.display_name ?? ""}” from always-allowed apps?`}
-        description={`Octopus will ask to use “${removing?.display_name ?? ""}” in the next computer use task.`} />
+      <OcDialogHeader title={t("settings.permissions.removeAppTitle", { name: removing?.display_name ?? "" })}
+        description={t("settings.permissions.removeAppDescription", { name: removing?.display_name ?? "" })} />
       <OcDialogFooter>
-        <OcButton disabled={applicationBusy} onClick={() => setRemoving(null)} variant="ghost">Cancel</OcButton>
-        <OcButton disabled={applicationBusy} onClick={() => void removeApplication()} tone="danger" variant="primary">Remove</OcButton>
+        <OcButton disabled={applicationBusy} onClick={() => setRemoving(null)} variant="ghost">{t("common.cancel")}</OcButton>
+        <OcButton disabled={applicationBusy} onClick={() => void removeApplication()} tone="danger" variant="primary">{t("common.remove")}</OcButton>
       </OcDialogFooter>
     </OcDialog>
   </>;

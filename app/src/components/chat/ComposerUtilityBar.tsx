@@ -8,6 +8,7 @@ import { ProjectLogo } from "../project/ProjectLogo";
 import { Glyph } from "../IconGlyphs";
 import type { TaskAccessMode } from "./taskAccess";
 import { ShellTooltip } from "../shell/ShellTooltip";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 
 const CHIP_BUTTON_CLASS = "border-token-border no-drag cursor-interaction flex items-center gap-1 border whitespace-nowrap select-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 rounded-full text-token-text-tertiary enabled:hover:bg-token-foreground/5 data-[state=open]:bg-token-list-hover-background border-transparent h-token-button-composer-sm px-1.5 py-0 text-sm leading-[18px] composer-utility-label min-w-0 items-center";
 const CHIP_FOREGROUND_CLASS = "text-token-text-primary [&_svg]:size-4 [&_svg]:text-current";
@@ -78,6 +79,8 @@ export function ComposerUtilityBar({
   onManageApplications,
   onDriverToggle,
 }: Props) {
+  const t = useTranslate();
+  const noProjectLabel = t("chat.utilityBar.noProject");
   const selectedContext = contexts.find((context) => context.eeId === eeId) ?? null;
   const rootContext = contexts.find((context) => context.isOsRoot) ?? null;
   const projectContexts = contexts.filter((context) => !context.isOsRoot);
@@ -147,25 +150,25 @@ export function ComposerUtilityBar({
             indicator="none"
             navigationTarget="workspace-project"
             title={selectedAgent
-              ? `Project fixed by ${selectedAgent.name}`
-              : projectSelected ? "Change the project for this task" : "Select a project to run your task in"}
+              ? t("chat.utilityBar.projectFixedBy", { name: selectedAgent.name })
+              : projectSelected ? t("chat.utilityBar.changeProject") : t("chat.utilityBar.selectProject")}
             value={selectedContext
               ? selectedContext.isOsRoot
-                ? "No project"
+                ? noProjectLabel
                 : selectedProjectName
-              : "Choose project"}
+              : t("chat.utilityBar.chooseProject")}
             valueClassName="!max-w-60 text-token-foreground"
           >
             {(close, query) => (
               <div className={MENU_BODY_CLASS}>
-                <MenuSearch placeholder="Search projects" />
+                <MenuSearch placeholder={t("chat.utilityBar.searchProjects")} />
                 <div className={MENU_LIST_CLASS}>
-                  <OcMenuSectionLabel className="text-token-description-foreground">Projects</OcMenuSectionLabel>
+                  <OcMenuSectionLabel className="text-token-description-foreground">{t("chat.utilityBar.projects")}</OcMenuSectionLabel>
                   <div className={MENU_SECTION_CLASS}>
-                    {rootContext && matches("No project", query) ? (
+                    {rootContext && matches(noProjectLabel, query) ? (
                       <UtilityBarItem
                         icon={<Glyph name="folder" size={16} />}
-                        label="No project"
+                        label={noProjectLabel}
                         selected={rootContext.eeId === eeId}
                         onSelect={() => {
                           onEeChange(rootContext.eeId);
@@ -188,7 +191,7 @@ export function ComposerUtilityBar({
                           }}
                         />
                       ))}
-                    {!contexts.length ? <UtilityBarDisabledItem label="No projects found" /> : null}
+                    {!contexts.length ? <UtilityBarDisabledItem label={t("chat.utilityBar.noProjectsFound")} /> : null}
                   </div>
                 </div>
               </div>
@@ -206,22 +209,22 @@ export function ComposerUtilityBar({
             indicator="none"
             navigationTarget="workspace-agent"
             title={selectedAgent
-              ? `Agent: ${selectedAgent.name}`
+              ? t("chat.utilityBar.agentNamed", { name: selectedAgent.name })
               : taskConfiguration
-                ? "This task uses its own configuration"
+                ? t("chat.utilityBar.taskUsesOwnConfiguration")
               : locked
-                ? "This task's Agent identity is unavailable"
-                : "Select an agent for this task"}
-            value={selectedAgent?.name || (taskConfiguration ? "Task configuration" : locked ? "Agent unavailable" : "Choose agent")}
+                ? t("chat.utilityBar.agentIdentityUnavailable")
+                : t("chat.utilityBar.selectAgent")}
+            value={selectedAgent?.name || (taskConfiguration ? t("chat.utilityBar.taskConfiguration") : locked ? t("chat.utilityBar.agentUnavailable") : t("chat.utilityBar.chooseAgent"))}
             valueClassName="max-w-40 text-sm"
           >
             {(close, query) => (
               <div className={MENU_BODY_CLASS}>
-                <MenuSearch placeholder="Search agents" />
+                <MenuSearch placeholder={t("chat.utilityBar.searchAgents")} />
                 <div className={MENU_LIST_CLASS}>
                   {agentOptions.some((option) => matches(option.searchValue, query)) ? (
                     <div className={MENU_SECTION_CLASS}>
-                      <OcMenuSectionLabel className="text-token-description-foreground">Agents</OcMenuSectionLabel>
+                      <OcMenuSectionLabel className="text-token-description-foreground">{t("chat.utilityBar.agents")}</OcMenuSectionLabel>
                       {agentOptions
                         .filter((option) => matches(option.searchValue, query))
                         .map(({ agent, defaultAccessMode, projectColor, subText }) => (
@@ -249,18 +252,18 @@ export function ComposerUtilityBar({
                     </div>
                   ) : null}
                   {!agentOptions.some((option) => matches(option.searchValue, query))
-                    ? <UtilityBarDisabledItem label="No agents found" />
+                    ? <UtilityBarDisabledItem label={t("chat.utilityBar.noAgentsFound")} />
                     : null}
                 </div>
               </div>
             )}
           </UtilityBarDropdown>
 
-          <ShellTooltip label={locked ? "Access is fixed for this task" : !selectedWorker ? "Choose an agent to set access"
+          <ShellTooltip label={locked ? t("chat.utilityBar.accessFixed") : !selectedWorker ? t("chat.utilityBar.chooseAgentForAccess")
             : accessMode !== "full_access" && fullAccessUnavailableReason ? fullAccessUnavailableReason
-            : accessMode === "full_access" ? "Use project access" : "Use full access"}>
+            : accessMode === "full_access" ? t("chat.utilityBar.useProjectAccess") : t("chat.utilityBar.useFullAccess")}>
           <button
-            aria-label={accessMode === "full_access" ? "Use project access" : "Use full access"}
+            aria-label={accessMode === "full_access" ? t("chat.utilityBar.useProjectAccess") : t("chat.utilityBar.useFullAccess")}
             aria-pressed={accessMode === "full_access"}
             className={`${CHIP_BUTTON_CLASS} composer-agent-access-toggle shrink-0`}
             data-composer-navigation-target="permissions"
@@ -270,7 +273,7 @@ export function ComposerUtilityBar({
             type="button"
           >
             <TaskAccessIcon accessMode={accessMode} className="icon-xs shrink-0" />
-            <span>{accessMode === "full_access" ? "Full access" : "Project access"}</span>
+            <span>{accessMode === "full_access" ? t("chat.utilityBar.fullAccess") : t("chat.utilityBar.projectAccess")}</span>
           </button>
           </ShellTooltip>
         </div>
@@ -281,8 +284,8 @@ export function ComposerUtilityBar({
           icon={<Glyph name="storefront" size={16} />}
           indicator="collapsible-chevron"
           navigationTarget="workspace-applications"
-          title="Apps for this task"
-          value={partialIds.size ? `Apps · ${partialIds.size} incomplete` : applicationIds.length ? `Apps · ${applicationIds.length}` : "Apps"}
+          title={t("chat.utilityBar.appsForTask")}
+          value={partialIds.size ? t("chat.utilityBar.appsIncomplete", { count: partialIds.size }) : applicationIds.length ? t("chat.utilityBar.appsWithCount", { count: applicationIds.length }) : t("chat.utilityBar.apps")}
           valueClassName="max-w-40 text-sm"
         >
           {(close, query) => {
@@ -292,29 +295,29 @@ export function ComposerUtilityBar({
             const partial = partialTaskApplications.filter(({ application }) => match(application));
             return (
               <div className={MENU_BODY_CLASS}>
-                <MenuSearch placeholder="Search apps" />
+                <MenuSearch placeholder={t("chat.utilityBar.searchApps")} />
                 <div className={MENU_LIST_CLASS}>
                   {applicationLocked && <div className="px-2 py-1 text-xs text-token-description-foreground" role="status">
-                    {applicationLockReason === "turn" ? "You can change apps after this turn."
-                      : applicationLockReason === "saving" ? "Saving your changes…" : "App access is read-only in this task."}
+                    {applicationLockReason === "turn" ? t("chat.utilityBar.appsAfterTurn")
+                      : applicationLockReason === "saving" ? t("chat.utilityBar.savingChanges") : t("chat.utilityBar.appAccessReadOnly")}
                   </div>}
                   {partial.map(({ application, completionBlockReason, removalBlockReason }) => (
                     <div className={MENU_SECTION_CLASS} key={application.id}>
-                      <OcMenuSectionLabel>{application.name} · Incomplete connection</OcMenuSectionLabel>
+                      <OcMenuSectionLabel>{t("chat.utilityBar.incompleteConnection", { name: application.name })}</OcMenuSectionLabel>
                       <UtilityBarItem
                         disabled={applicationLocked || Boolean(completionBlockReason) || !onSetApplicationConnected}
                         icon={<ApplicationChoiceLogo application={application} />}
-                        label={`Finish connecting ${application.name}`}
+                        label={t("chat.utilityBar.finishConnecting", { name: application.name })}
                         selected={false}
-                        subText={completionBlockReason || "Add the missing connections to this task"}
+                        subText={completionBlockReason || t("chat.utilityBar.addMissingConnections")}
                         onSelect={() => onSetApplicationConnected?.(application.id, true)}
                       />
                       <UtilityBarItem
                         disabled={applicationLocked || Boolean(removalBlockReason) || !onSetApplicationConnected}
                         icon={<Glyph name="close" size={16} />}
-                        label={`Disconnect ${application.name}`}
+                        label={t("chat.utilityBar.disconnectApp", { name: application.name })}
                         selected={false}
-                        subText={removalBlockReason || "Remove the remaining connections from this task"}
+                        subText={removalBlockReason || t("chat.utilityBar.removeRemainingConnections")}
                         onSelect={() => onSetApplicationConnected?.(application.id, false)}
                       />
                     </div>
@@ -324,11 +327,11 @@ export function ComposerUtilityBar({
                     if (!rows.length) return null;
                     return (
                       <div className={MENU_SECTION_CLASS} key={group}>
-                        <OcMenuSectionLabel>{group}</OcMenuSectionLabel>
+                        <OcMenuSectionLabel>{applicationGroupLabel(group, t)}</OcMenuSectionLabel>
                         {rows.map((app) => {
                           const selected = applicationIds.includes(app.id);
                           const description = app.receivesEvents
-                            ? channelDescription(eventListeners[app.id] ?? [], runId, selected)
+                            ? channelDescription(eventListeners[app.id] ?? [], runId, selected, t)
                             : app.description || app.name;
                           return <UtilityBarItem
                             checkable
@@ -339,7 +342,7 @@ export function ComposerUtilityBar({
                             label={app.name}
                             selected={selected}
                             subText={description}
-                            title={app.receivesEvents ? `${app.name} · ${description}` : app.name}
+                            title={app.receivesEvents ? t("chat.utilityBar.appTitleWithDescription", { name: app.name, description }) : app.name}
                             onSelect={() => onApplicationToggle(app.id)}
                           />;
                         })}
@@ -347,11 +350,11 @@ export function ComposerUtilityBar({
                     );
                   })}
                   {selectedAgent && additions.length > 0 && <div className={MENU_SECTION_CLASS}>
-                    <OcMenuSectionLabel>{runId ? `Outside ${selectedAgent.name}’s task access` : `Add to ${selectedAgent.name}`}</OcMenuSectionLabel>
+                    <OcMenuSectionLabel>{runId ? t("chat.utilityBar.outsideAgentAccess", { name: selectedAgent.name }) : t("chat.utilityBar.addToAgent", { name: selectedAgent.name })}</OcMenuSectionLabel>
                     {additions.map((app) => {
-                      const description = runId ? "This task was created without this app"
-                        : app.receivesEvents ? `Adds to ${selectedAgent.name}. ${channelDescription(eventListeners[app.id] ?? [], "", true)}.`
-                        : `Adds to ${selectedAgent.name} and enables in this draft`;
+                      const description = runId ? t("chat.utilityBar.createdWithoutApp")
+                        : app.receivesEvents ? t("chat.utilityBar.addsToAgentWithChannels", { name: selectedAgent.name, description: channelDescription(eventListeners[app.id] ?? [], "", true, t) })
+                        : t("chat.utilityBar.addsToAgentDraft", { name: selectedAgent.name });
                       return <UtilityBarItem
                         disabled={applicationLocked || Boolean(runId)}
                         icon={<ApplicationChoiceLogo application={app} />}
@@ -366,23 +369,23 @@ export function ComposerUtilityBar({
                     })}
                   </div>}
                   {unavailable.filter((id) => matches(id, query)).map((id) => (
-                    <UtilityBarDisabledItem key={id} label={`Unavailable selection: ${selectedWorker?.unavailableApplications?.find((app) => app.id === id)?.name || id}`} />
+                    <UtilityBarDisabledItem key={id} label={t("chat.utilityBar.unavailableSelectionNamed", { name: selectedWorker?.unavailableApplications?.find((app) => app.id === id)?.name || id })} />
                   ))}
                   {!choices.length && !additions.length && !partial.length && !unavailable.some((id) => matches(id, query)) && <UtilityBarDisabledItem label={
-                    query.trim() ? "No matching apps" : selectedAgent || runId ? "No apps available for this task" : "Choose an agent to see its apps"
+                    query.trim() ? t("chat.utilityBar.noMatchingApps") : selectedAgent || runId ? t("chat.utilityBar.noAppsForTask") : t("chat.utilityBar.chooseAgentForApps")
                   } />}
                 </div>
                 {onManageApplications && <>
                   <OcMenuSeparator />
                   {singleSelectedApp && <OcMenuItem
                     leading={<ApplicationChoiceLogo application={singleSelectedApp} />}
-                    label={`View ${singleSelectedApp.name}`}
+                    label={t("chat.utilityBar.viewApp", { name: singleSelectedApp.name })}
                     onClick={() => { close(); onManageApplications(singleSelectedApp.id); }}
                     role="menuitem"
                   />}
                   <OcMenuItem
                     leadingIcon="storefront"
-                    label="Manage applications"
+                    label={t("chat.utilityBar.manageApplications")}
                     onClick={() => { close(); onManageApplications(); }}
                     role="menuitem"
                   />
@@ -399,12 +402,12 @@ export function ComposerUtilityBar({
           indicator="collapsible-chevron"
           navigationTarget="workspace-drivers"
           title={locked
-            ? "Worker Environments are fixed for this active task"
+            ? t("chat.utilityBar.workerEnvironmentsFixed")
             : drivers.length
               ? runId
-                ? "Worker Environments are fixed for this active task"
-                : "Choose which Worker Environments provided by this Agent this task can use"
-              : "No Worker Environments are available for this task"}
+                ? t("chat.utilityBar.workerEnvironmentsFixed")
+                : t("chat.utilityBar.chooseWorkerEnvironments")
+              : t("chat.utilityBar.noWorkerEnvironmentsForTask")}
           value={selectionLabel(
             effectiveDriverNames,
             drivers.map((driver) => ({
@@ -412,16 +415,17 @@ export function ComposerUtilityBar({
               label: displayDriverName(driver.name),
               selectedByDefault: driver.selectedByDefault,
             })),
-            "Worker Environments",
+            t("chat.utilityBar.workerEnvironments"),
             false,
+            t,
           )}
           valueClassName="max-w-40 text-sm"
         >
           {(_close, query) => (
             <div className={MENU_BODY_CLASS}>
-              <MenuSearch placeholder="Search Worker Environments" />
+              <MenuSearch placeholder={t("chat.utilityBar.searchWorkerEnvironments")} />
               <div className={MENU_LIST_CLASS}>
-                <OcMenuSectionLabel className="text-token-description-foreground">Worker Environments</OcMenuSectionLabel>
+                <OcMenuSectionLabel className="text-token-description-foreground">{t("chat.utilityBar.workerEnvironments")}</OcMenuSectionLabel>
                 <div className={MENU_SECTION_CLASS}>
                   {drivers.filter((driver) => matches(`${driver.name} ${driver.capabilities.join(" ")}`, query)).map((driver) => (
                     <UtilityBarItem
@@ -432,13 +436,14 @@ export function ComposerUtilityBar({
                       selected={effectiveDriverNames.includes(driver.name)}
                       subText={capabilityChoiceDescription(
                         !runId && driver.selectedByDefault,
-                        driver.capabilities.join(" · ") || `${driver.toolIds.length} tools`,
+                        driver.capabilities.join(" · ") || t(driver.toolIds.length === 1 ? "chat.utilityBar.toolCount_one" : "chat.utilityBar.toolCount_other", { count: driver.toolIds.length }),
+                        t,
                       )}
                       onSelect={() => onDriverToggle(driver.name)}
                     />
                   ))}
                   {!drivers.some((driver) => matches(`${driver.name} ${driver.capabilities.join(" ")}`, query))
-                    ? <UtilityBarDisabledItem label="No Worker Environments found" />
+                    ? <UtilityBarDisabledItem label={t("chat.utilityBar.noWorkerEnvironmentsFound")} />
                     : null}
                 </div>
               </div>
@@ -452,9 +457,10 @@ export function ComposerUtilityBar({
 }
 
 function UtilityBarContent({ children }: { children: ReactNode }) {
+  const t = useTranslate();
   return (
     <div
-      aria-label="Composer utility bar"
+      aria-label={t("chat.utilityBar.utilityBarAria")}
       className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
       role="group"
     >
@@ -472,6 +478,7 @@ function ProjectClearSlot({
   children: ReactNode;
   onClear: () => void;
 }) {
+  const t = useTranslate();
   const [suppressed, setSuppressed] = useState(false);
   const active = available && !suppressed;
   return (
@@ -484,9 +491,9 @@ function ProjectClearSlot({
       onPointerEnter={() => setSuppressed(false)}
       onPointerLeave={() => setSuppressed(false)}
     >
-      <ShellTooltip className="pointer-events-none absolute inset-y-0 left-0 z-10 aspect-square" disabled={!active} label="Don't work in a project">
+      <ShellTooltip className="pointer-events-none absolute inset-y-0 left-0 z-10 aspect-square" disabled={!active} label={t("chat.utilityBar.dontWorkInProject")}>
         <button
-          aria-label="Don't work in a project"
+          aria-label={t("chat.utilityBar.dontWorkInProject")}
           className={`${CLEAR_BUTTON_CLASS}${active ? ` ${CLEAR_BUTTON_AVAILABLE_CLASS}` : ""}`}
           data-clear-project-button=""
           disabled={!active}
@@ -704,47 +711,55 @@ function selectionLabel(
   choices: readonly { id: string; label: string; selectedByDefault: boolean }[],
   pluralLabel: string,
   showProjectDefaults: boolean,
+  t: Translate,
 ): string {
   const selected = choices.filter((choice) => selectedIds.includes(choice.id));
   const unavailableCount = selectedIds.length - selected.length;
   if (!selected.length && unavailableCount > 0) {
-    return unavailableCount === 1 ? "Unavailable selection" : `${unavailableCount} unavailable selections`;
+    return t(unavailableCount === 1 ? "chat.utilityBar.unavailableSelection_one" : "chat.utilityBar.unavailableSelection_other", { count: unavailableCount });
   }
-  if (!choices.length) return `No ${pluralLabel} available`;
-  if (!selected.length) return `No ${pluralLabel}`;
+  if (!choices.length) return t("chat.utilityBar.noLabelAvailable", { label: pluralLabel });
+  if (!selected.length) return t("chat.utilityBar.noLabel", { label: pluralLabel });
   const projectDefaults = choices.filter((choice) => choice.selectedByDefault);
   const selectedIsProjectDefault = showProjectDefaults
     && projectDefaults.length > 0
     && projectDefaults.length === selected.length
     && projectDefaults.every((choice) => selectedIds.includes(choice.id));
   if (selected.length === 1) return selectedIsProjectDefault
-    ? `${selected[0].label} · default`
+    ? t("chat.utilityBar.labelDefault", { label: selected[0].label })
     : selected[0].label;
-  if (selectedIsProjectDefault) return `${selected.length} default ${pluralLabel}`;
-  return `${selected.length} ${pluralLabel}`;
+  if (selectedIsProjectDefault) return t("chat.utilityBar.defaultLabelCount", { count: selected.length, label: pluralLabel });
+  return t("chat.utilityBar.labelCount", { count: selected.length, label: pluralLabel });
 }
 
-function channelDescription(listeners: ApplicationReceivers[string], runId: string, selected: boolean): string {
+function channelDescription(listeners: ApplicationReceivers[string], runId: string, selected: boolean, t: Translate): string {
   const own = listeners.find((task) => task.runId === runId);
   const others = listeners.filter((task) => task.runId !== runId);
-  if (own?.status === "project_blocked") return "Incoming messages are blocked by this project’s access settings";
-  if (own?.status === "project_partially_blocked") return "Some incoming routes are blocked by this project’s access settings";
+  if (own?.status === "project_blocked") return t("chat.utilityBar.receivingBlocked");
+  if (own?.status === "project_partially_blocked") return t("chat.utilityBar.receivingPartiallyBlocked");
   const here = runId ? Boolean(own) : selected;
   if (!others.length) {
-    if (here) return runId ? "This task is set up to receive messages" : "Receive messages in this task";
-    return "Enable to receive messages in this task";
+    if (here) return runId ? t("chat.utilityBar.receivesMessages") : t("chat.utilityBar.receiveInThisTask");
+    return t("chat.utilityBar.enableReceiving");
   }
   const destination = others.length === 1
-    ? others[0].title ? `“${others[0].title}”` : "another task"
-    : `${others.length} other tasks`;
+    ? others[0].title ? `“${others[0].title}”` : t("chat.utilityBar.anotherTask")
+    : t("chat.utilityBar.otherTasks", { count: others.length });
   const blocked = others.some((task) => task.status === "project_blocked" || task.status === "project_partially_blocked");
-  if (blocked) return `Incoming routes in ${destination} are limited by project access`;
-  if (here) return runId ? `Set up to receive here and in ${destination}` : `Receive here too. Already set up in ${destination}`;
-  return `Set up to receive messages in ${destination}`;
+  if (blocked) return t("chat.utilityBar.incomingLimited", { destination });
+  if (here) return runId ? t("chat.utilityBar.receiveHereAndThere", { destination }) : t("chat.utilityBar.receiveHereToo", { destination });
+  return t("chat.utilityBar.receiveThere", { destination });
 }
 
-function capabilityChoiceDescription(selectedByDefault: boolean, description: string): string {
-  return selectedByDefault ? `Project default · ${description}` : description;
+function capabilityChoiceDescription(selectedByDefault: boolean, description: string, t: Translate): string {
+  return selectedByDefault ? t("chat.utilityBar.projectDefault", { description }) : description;
+}
+
+function applicationGroupLabel(group: "Tools" | "Channels" | "Context" | "Other apps", t: Translate): string {
+  if (group === "Tools") return t("chat.utilityBar.groupTools");
+  if (group === "Channels") return t("chat.utilityBar.groupChannels");
+  if (group === "Context") return t("chat.utilityBar.groupContext");
+  return t("chat.utilityBar.groupOtherApps");
 }
 
 function applicationGroup(app: ChatApplicationChoice): "Tools" | "Channels" | "Context" | "Other apps" {

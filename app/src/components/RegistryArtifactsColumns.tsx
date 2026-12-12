@@ -5,6 +5,7 @@ import { useProjectionGeneration } from "../projectionLive";
 import { ArtifactLibrary } from "./artifacts/ArtifactLibrary";
 import type { ArtifactLibraryRow } from "./artifacts/types";
 import type { FilesOpenTarget } from "./files/types";
+import { useTranslate } from "../i18n/I18nProvider";
 import {
   ProjectionResourceFailure,
   ProjectionResourceIssue,
@@ -37,6 +38,7 @@ export function RegistryArtifactsColumns({ onOpenFiles, query }: {
   onOpenFiles: (target: FilesOpenTarget) => void;
   query: string;
 }) {
+  const t = useTranslate();
   const projectionAvailable = hasProjectionBridge();
   const generation = useProjectionGeneration(true, projectionAvailable);
   const [selectedId, setSelectedId] = useState("");
@@ -66,20 +68,20 @@ export function RegistryArtifactsColumns({ onOpenFiles, query }: {
   return (
     <section aria-busy={artifacts.phase === "refreshing"} className="rg-col rg-col-artifact-library">
       <header className="rg-col-head">
-        <div className="rg-col-title">Artifacts</div>
+        <div className="rg-col-title">{t("dashboard.registry.artifacts")}</div>
       </header>
       <div className="rg-col-body flex min-h-0 flex-col">
         {!projectionAvailable ? (
-          <OcEmptyState className="h-full" detail="Artifacts are read from the movement ledger through the desktop app." glyph="warning" title="Artifacts are unavailable" />
+          <OcEmptyState className="h-full" detail={t("dashboard.registry.artifactsUnavailableDetail")} glyph="warning" title={t("dashboard.registry.artifactsUnavailable")} />
         ) : artifacts.phase === "initial-loading" && !artifacts.error ? (
-          <ProjectionResourceLoading label="Reading artifacts" />
+          <ProjectionResourceLoading label={t("dashboard.registry.readingArtifacts")} />
         ) : collection === null ? (
           <ProjectionResourceFailure
             className="h-full"
             detail={artifacts.error}
             onRetry={artifacts.retry}
             retrying={artifacts.phase === "initial-loading" || artifacts.phase === "refreshing"}
-            title="Unable to load artifacts"
+            title={t("dashboard.registry.unableToLoadArtifacts")}
           />
         ) : (
           <>
@@ -89,20 +91,20 @@ export function RegistryArtifactsColumns({ onOpenFiles, query }: {
                 detail={artifacts.error}
                 onRetry={artifacts.retry}
                 retrying={artifacts.phase === "refreshing"}
-                title="Artifacts could not be refreshed"
+                title={t("dashboard.registry.artifactsRefreshFailed")}
               />
             ) : null}
             {rows.length === 0 ? (
               <OcEmptyState
                 className="h-full"
                 detail={collection.unavailableCount > 0
-                  ? "Recorded artifact movements are still visible in Movements. Opening a payload requires exact admitted run and interface coordinates."
-                  : "Artifacts appear here after they cross a declared interface in a run."}
+                  ? t("dashboard.registry.artifactsMovedDetail")
+                  : t("dashboard.registry.artifactsAppearDetail")}
                 glyph="artifact"
-                title={collection.unavailableCount > 0 ? "No available artifact payloads" : "No recorded artifacts"}
+                title={t(collection.unavailableCount > 0 ? "dashboard.registry.noArtifactPayloads" : "dashboard.registry.noRecordedArtifacts")}
               />
             ) : visibleRows.length === 0 ? (
-              <OcEmptyState className="h-full" detail="Try a different artifact, task, interface, or movement term." glyph="search" title="No matching artifacts" />
+              <OcEmptyState className="h-full" detail={t("dashboard.registry.noMatchingArtifactsDetail")} glyph="search" title={t("dashboard.registry.noMatchingArtifacts")} />
             ) : (
               <div className="min-h-0 flex-1">
                 <ArtifactLibrary

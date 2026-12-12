@@ -2,6 +2,7 @@ import { useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, t
 import { OcButton, OcDialog, OcDialogFooter, OcDialogHeader, OcSwitch, OcTextField, cx } from "../../design-system/components";
 import { Glyph } from "../IconGlyphs";
 import { MessageTooltip } from "../chat/MessageTooltip";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import {
   INTERVAL_UNITS,
   QUIET_PERIOD_UNITS,
@@ -46,6 +47,7 @@ export function ScheduledDialog({
   onCancel: () => void;
   onSave: (draft: ScheduledEditorDraft, source: ScheduledInterfaceProjection) => void;
 }) {
+  const t = useTranslate();
   const titleId = useId();
   const instructionsRef = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState(initialDraft);
@@ -81,7 +83,7 @@ export function ScheduledDialog({
         onSubmit={submit}
       >
         <div className="flex w-full shrink-0 flex-col">
-          <h2 className="m-0 text-form-title text-default" id={titleId}>{creating ? "Create a trigger" : "Edit trigger"}</h2>
+          <h2 className="m-0 text-form-title text-default" id={titleId}>{creating ? t("scheduled.dialog.createTitle") : t("scheduled.dialog.editTitle")}</h2>
         </div>
         <div className="flex min-h-0 w-full flex-auto flex-col pt-5">
           <div className="hide-scrollbar min-h-0 overflow-y-auto">
@@ -93,10 +95,10 @@ export function ScheduledDialog({
                     if (event.target === event.currentTarget) { event.preventDefault(); instructionsRef.current?.focus(); }
                   }} role="presentation">
                     <textarea
-                      aria-label="Instructions"
+                      aria-label={t("scheduled.dialog.instructionsAria")}
                       className="min-h-[calc(var(--text-form-body--line-height)*4)] w-full resize-none border-0 bg-transparent p-0 text-form-body text-default outline-none [field-sizing:content] placeholder:text-tertiary"
                       onChange={(event) => setDraft({ ...draft, instructions: event.target.value })}
-                      placeholder="Instructions…"
+                      placeholder={t("scheduled.dialog.instructionsPlaceholder")}
                       ref={instructionsRef}
                       value={draft.instructions}
                     />
@@ -111,11 +113,11 @@ export function ScheduledDialog({
         </div>
         <div className="flex w-full shrink-0 flex-col pt-5">
           <div className="flex w-full flex-wrap items-center justify-end gap-3">
-            {creating ? <OcButton className="shrink-0 rounded-full! px-4" disabled={pending} onClick={onCancel} size="md" variant="secondary">Cancel</OcButton> : null}
+            {creating ? <OcButton className="shrink-0 rounded-full! px-4" disabled={pending} onClick={onCancel} size="md" variant="secondary">{t("common.cancel")}</OcButton> : null}
             <MessageTooltip label={draftError}>
               <span className="inline-flex">
                 <OcButton className="shrink-0 rounded-full! px-4" disabled={blocked} size="md" type="submit" variant="primary">
-                  {pending ? "Saving…" : creating ? "Create" : "Save"}
+                  {pending ? t("scheduled.dialog.saving") : creating ? t("scheduled.dialog.create") : t("common.save")}
                 </OcButton>
               </span>
             </MessageTooltip>
@@ -123,7 +125,7 @@ export function ScheduledDialog({
         </div>
       </form>
       <button
-        aria-label="Close dialog"
+        aria-label={t("scheduled.dialog.closeAria")}
         className="no-drag absolute top-4 right-3.5 flex size-8 cursor-interaction items-center justify-center rounded-full leading-none text-tertiary hover:bg-primary-ghost-hover hover:text-default focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0 disabled:opacity-40"
         disabled={pending}
         onClick={onCancel}
@@ -142,36 +144,37 @@ function ScheduleSection({ draft, onChange, onEditRule, scopeOptions }: {
   onEditRule: () => void;
   scopeOptions: ScheduledScopeOption[];
 }) {
+  const t = useTranslate();
   const mode = repeatMode(draft);
   const clock = cronClock(draft);
   const zoneName = timezoneName(draft.timezone);
   const rows: ReactNode[] = [
-    <ScheduleFormRow control={<RepeatSwitch checked={mode !== "once"} onChange={(repeat) => onChange(withRepeat(draft, repeat))} />} key="repeat-task" label="Repeat task" />,
+    <ScheduleFormRow control={<RepeatSwitch checked={mode !== "once"} onChange={(repeat) => onChange(withRepeat(draft, repeat))} />} key="repeat-task" label={t("scheduled.form.repeatTask")} />,
   ];
   if (mode === "once") {
     const at = draft.dueAt ? new Date(draft.dueAt) : new Date();
     const date = localDate(at);
     rows.push(
-      <ScheduleFormRow control={<ScheduleFormDate ariaLabel="Scheduled date" onChange={(value) => onChange({ ...draft, dueAt: localInstant(value, at.getHours(), at.getMinutes()) })} value={date} />} key="date" label="Date" />,
-      <ScheduleFormRow control={<TimeMenu hour={at.getHours()} minute={at.getMinutes()} onSelect={(hour, minute) => onChange({ ...draft, dueAt: localInstant(date, hour, minute) })} zone={timezoneName("local", at.getTime())} />} key="start" label="Start time" />,
+      <ScheduleFormRow control={<ScheduleFormDate ariaLabel={t("scheduled.form.scheduledDateAria")} onChange={(value) => onChange({ ...draft, dueAt: localInstant(value, at.getHours(), at.getMinutes()) })} value={date} />} key="date" label={t("scheduled.form.date")} />,
+      <ScheduleFormRow control={<TimeMenu hour={at.getHours()} minute={at.getMinutes()} onSelect={(hour, minute) => onChange({ ...draft, dueAt: localInstant(date, hour, minute) })} zone={timezoneName("local", at.getTime())} />} key="start" label={t("scheduled.form.startTime")} />,
     );
   } else {
     rows.push(<ScheduleFormRow control={(
       <ScheduleFormMenu<RepeatMode>
-        ariaLabel="Repeat schedule"
+        ariaLabel={t("scheduled.form.repeatScheduleAria")}
         onSelect={(next) => { onChange(withRepeatMode(draft, next)); if (next === "custom") onEditRule(); }}
         options={REPEAT_OPTIONS}
         value={mode}
       />
-    )} key="repeat" label="Repeat" />);
+    )} key="repeat" label={t("scheduled.form.repeat")} />);
     if (mode === "weekly") {
-      rows.push(<ScheduleFormRow control={<ScheduleFormMenu<number> ariaLabel="Day of the week" onSelect={(weekday) => onChange(withCronClock(draft, { weekday }))} options={WEEKDAY_OPTIONS} value={clock.weekday} />} key="day" label="On" labelSizing="content" />);
+      rows.push(<ScheduleFormRow control={<ScheduleFormMenu<number> ariaLabel={t("scheduled.form.weekdayAria")} onSelect={(weekday) => onChange(withCronClock(draft, { weekday }))} options={WEEKDAY_OPTIONS} value={clock.weekday} />} key="day" label={t("scheduled.form.on")} labelSizing="content" />);
     }
     if (mode === "daily" || mode === "weekdays" || mode === "weekly") {
-      rows.push(<ScheduleFormRow control={<TimeMenu hour={clock.hour} minute={clock.minute} onSelect={(hour, minute) => onChange(withCronClock(draft, { hour, minute }))} zone={zoneName} />} key="time" label="Time" />);
+      rows.push(<ScheduleFormRow control={<TimeMenu hour={clock.hour} minute={clock.minute} onSelect={(hour, minute) => onChange(withCronClock(draft, { hour, minute }))} zone={zoneName} />} key="time" label={t("scheduled.form.time")} />);
     }
     if (mode === "hourly") {
-      rows.push(<ScheduleFormRow control={<ScheduleFormNumber ariaLabel="Minute past the hour" min={0} onChange={(minute) => onChange(withCronClock(draft, { minute: Math.min(59, minute) }))} value={clock.minute} />} key="minute" label="At minute" />);
+      rows.push(<ScheduleFormRow control={<ScheduleFormNumber ariaLabel={t("scheduled.form.minutePastHourAria")} min={0} onChange={(minute) => onChange(withCronClock(draft, { minute: Math.min(59, minute) }))} value={clock.minute} />} key="minute" label={t("scheduled.form.atMinute")} />);
     }
     if (mode === "interval") {
       const seconds = draft.intervalSeconds ?? 3600;
@@ -179,42 +182,42 @@ function ScheduleSection({ draft, onChange, onEditRule, scopeOptions }: {
       const unitSeconds = INTERVAL_UNITS.find((entry) => entry.value === unit)?.seconds ?? 1;
       rows.push(<ScheduleFormRow control={(
         <ScheduleFormNumber
-          ariaLabel="Repeat interval"
+          ariaLabel={t("scheduled.form.repeatIntervalAria")}
           decimal={unit === "seconds"}
           min={unit === "seconds" ? 0.001 : 1}
           onChange={(value) => onChange({ ...draft, intervalSeconds: value * unitSeconds })}
-          suffix={<ScheduleFormMenu<IntervalUnit> ariaLabel="Interval unit" onSelect={(next) => onChange({ ...draft, intervalSeconds: seconds / unitSeconds * (INTERVAL_UNITS.find((entry) => entry.value === next)?.seconds ?? 1) })} options={INTERVAL_UNITS.map((entry) => ({ id: entry.value, label: unitLabel(entry.label, seconds / unitSeconds) }))} value={unit} />}
+          suffix={<ScheduleFormMenu<IntervalUnit> ariaLabel={t("scheduled.form.intervalUnitAria")} onSelect={(next) => onChange({ ...draft, intervalSeconds: seconds / unitSeconds * (INTERVAL_UNITS.find((entry) => entry.value === next)?.seconds ?? 1) })} options={INTERVAL_UNITS.map((entry) => ({ id: entry.value, label: unitLabel(entry.label, seconds / unitSeconds) }))} value={unit} />}
           value={seconds / unitSeconds}
         />
-      )} key="every" label="Every" />);
+      )} key="every" label={t("scheduled.form.every")} />);
     }
-    if (mode === "inactivity") rows.push(...inactivityRows(draft, onChange, scopeOptions));
+    if (mode === "inactivity") rows.push(...inactivityRows(draft, onChange, scopeOptions, t));
     if (mode === "custom") {
-      rows.push(<ScheduleFormRow control={<OcButton className="rounded-full!" onClick={onEditRule} size="xs" variant="ghost">Edit rule</OcButton>} key="rule" label={validCron(draft.cron ?? "") ? describeCron(draft.cron ?? "") : "Advanced schedule"} />);
+      rows.push(<ScheduleFormRow control={<OcButton className="rounded-full!" onClick={onEditRule} size="xs" variant="ghost">{t("scheduled.form.editRule")}</OcButton>} key="rule" label={validCron(draft.cron ?? "") ? describeCron(draft.cron ?? "") : t("scheduled.dialog.advancedSchedule")} />);
     }
   }
   return <ScheduleFormGroup variant="input">{rows}</ScheduleFormGroup>;
 }
 
-function inactivityRows(draft: ScheduledEditorDraft, onChange: (draft: ScheduledEditorDraft) => void, scopeOptions: ScheduledScopeOption[]): ReactNode[] {
+function inactivityRows(draft: ScheduledEditorDraft, onChange: (draft: ScheduledEditorDraft) => void, scopeOptions: ScheduledScopeOption[], t: Translate): ReactNode[] {
   const inactivity = draft.inactivity ?? { seconds: 3600, interface_match: {} };
   const unit = quietPeriodUnit(inactivity.seconds);
   const unitSeconds = QUIET_PERIOD_UNITS.find((entry) => entry.value === unit)?.seconds ?? 60;
-  const scopes = [{ id: "", label: "All work" }, ...scopeOptions.map((option) => ({ id: option.eeId, label: option.name })),
+  const scopes = [{ id: "", label: t("scheduled.form.allWork") }, ...scopeOptions.map((option) => ({ id: option.eeId, label: option.name })),
     ...(inactivity.within_ee && !scopeOptions.some((option) => option.eeId === inactivity.within_ee) ? [{ id: inactivity.within_ee, label: inactivity.within_ee }] : [])];
   return [
     <ScheduleFormRow control={(
       <ScheduleFormNumber
-        ariaLabel="Quiet period"
+        ariaLabel={t("scheduled.form.quietPeriodAria")}
         min={1}
         onChange={(value) => onChange({ ...draft, inactivity: { ...inactivity, seconds: value * unitSeconds } })}
-        suffix={<ScheduleFormMenu<QuietPeriodUnit> ariaLabel="Quiet period unit" onSelect={(next) => onChange({ ...draft, inactivity: { ...inactivity, seconds: inactivity.seconds / unitSeconds * (QUIET_PERIOD_UNITS.find((entry) => entry.value === next)?.seconds ?? 60) } })} options={QUIET_PERIOD_UNITS.map((entry) => ({ id: entry.value, label: unitLabel(entry.label.toLocaleLowerCase(), inactivity.seconds / unitSeconds) }))} value={unit} />}
+        suffix={<ScheduleFormMenu<QuietPeriodUnit> ariaLabel={t("scheduled.form.quietPeriodUnitAria")} onSelect={(next) => onChange({ ...draft, inactivity: { ...inactivity, seconds: inactivity.seconds / unitSeconds * (QUIET_PERIOD_UNITS.find((entry) => entry.value === next)?.seconds ?? 60) } })} options={QUIET_PERIOD_UNITS.map((entry) => ({ id: entry.value, label: unitLabel(entry.label.toLocaleLowerCase(), inactivity.seconds / unitSeconds) }))} value={unit} />}
         value={inactivity.seconds / unitSeconds}
       />
-    )} key="quiet" label="Quiet for" />,
+    )} key="quiet" label={t("scheduled.form.quietFor")} />,
     <ScheduleFormRow control={(
       <ScheduleFormMenu<string>
-        ariaLabel="Scope"
+        ariaLabel={t("scheduled.form.scopeAria")}
         onSelect={(eeId) => {
           const next = { ...inactivity };
           if (eeId) next.within_ee = eeId;
@@ -224,7 +227,7 @@ function inactivityRows(draft: ScheduledEditorDraft, onChange: (draft: Scheduled
         options={scopes}
         value={inactivity.within_ee ?? ""}
       />
-    )} key="scope" label="Counts work in" />,
+    )} key="scope" label={t("scheduled.form.countsWorkIn")} />,
   ];
 }
 
@@ -236,6 +239,7 @@ function AdvancedSection({ creating, draft, onChange, onChooseTemplate, source, 
   source: ScheduledInterfaceProjection;
   templates: ScheduledInterfaceProjection[];
 }) {
+  const t = useTranslate();
   const regionId = useId();
   const [expanded, setExpanded] = useState(false);
   const timeBased = draft.type === "cron" || draft.type === "interval";
@@ -250,7 +254,7 @@ function AdvancedSection({ creating, draft, onChange, onChooseTemplate, source, 
         onClick={() => setExpanded(!expanded)}
         type="button"
       >
-        Advanced
+        {t("scheduled.dialog.advanced")}
         <span className={cx("inline-flex motion-safe:transition-transform motion-safe:duration-basic motion-safe:ease-enter-snappy", expanded && "-rotate-180")}>
           <Glyph className="icon-xs" name="chevronDown" size={16} />
         </span>
@@ -259,33 +263,33 @@ function AdvancedSection({ creating, draft, onChange, onChooseTemplate, source, 
         <div aria-labelledby={`${regionId}-trigger`} className="grid overflow-hidden" id={regionId} role="region">
           <div className="min-h-0 overflow-hidden">
             <div className="flex flex-col gap-3 pt-3 [&>*]:rounded-2xl [&>*]:border [&>*]:border-default">
-              {creating ? <ScheduleFormRow control={<ScheduleFormMenu<string> ariaLabel="Trigger template" onSelect={onChooseTemplate} options={templateOptions} value={source.interfaceId} />} label="Template" /> : null}
+              {creating ? <ScheduleFormRow control={<ScheduleFormMenu<string> ariaLabel={t("scheduled.advanced.templateAria")} onSelect={onChooseTemplate} options={templateOptions} value={source.interfaceId} />} label={t("scheduled.advanced.template")} /> : null}
               <ScheduleFormRow control={creating ? (
                 <input
-                  aria-label="Interface id"
+                  aria-label={t("scheduled.advanced.interfaceIdAria")}
                   className="min-w-0 flex-1 bg-transparent text-end text-form-body text-secondary outline-none placeholder:text-tertiary focus:text-default"
                   onChange={(event) => onChange({ ...draft, interfaceId: event.target.value.trim().toLowerCase() })}
                   placeholder="world_daily_brief"
                   spellCheck={false}
                   value={draft.interfaceId}
                 />
-              ) : <ScheduleFormValue>{draft.interfaceId}</ScheduleFormValue>} label="Interface" />
+              ) : <ScheduleFormValue>{draft.interfaceId}</ScheduleFormValue>} label={t("scheduled.advanced.interface")} />
               {timeBased ? (
                 <ScheduleFormRow control={(
                   <input
-                    aria-label="Time zone"
+                    aria-label={t("scheduled.advanced.timeZone")}
                     className="min-w-0 flex-1 bg-transparent text-end text-form-body text-secondary outline-none placeholder:text-tertiary focus:text-default"
                     onChange={(event) => onChange({ ...draft, timezone: event.target.value })}
                     placeholder="local, UTC, or Europe/Kyiv"
                     spellCheck={false}
                     value={draft.timezone}
                   />
-                )} label="Time zone" />
+                )} label={t("scheduled.advanced.timeZone")} />
               ) : null}
-              {timeBased ? <ScheduleFormRow control={<RepeatSwitch checked={draft.fireOnStart} label="Run once on start" onChange={(fireOnStart) => onChange({ ...draft, fireOnStart })} />} label="Run once on start" labelSizing="content" /> : null}
+              {timeBased ? <ScheduleFormRow control={<RepeatSwitch checked={draft.fireOnStart} label={t("scheduled.advanced.runOnceOnStart")} onChange={(fireOnStart) => onChange({ ...draft, fireOnStart })} />} label={t("scheduled.advanced.runOnceOnStart")} labelSizing="content" /> : null}
               <div className="flex flex-col [&>*:not(:last-child)]:relative [&>*:not(:last-child)]:after:pointer-events-none [&>*:not(:last-child)]:after:absolute [&>*:not(:last-child)]:after:inset-x-5 [&>*:not(:last-child)]:after:bottom-0 [&>*:not(:last-child)]:after:h-px [&>*:not(:last-child)]:after:bg-[var(--color-border-subtle)] [&>*:not(:last-child)]:after:content-['']">
-                <ScheduleFormRow control={<ScheduleFormValue>{source.targets.length ? source.targets.map((target) => target.title).join(", ") : "No task yet"}</ScheduleFormValue>} label="Sends to" />
-                {source.reminderEnv ? <ScheduleFormRow control={<ScheduleFormValue>{source.reminderEnv}</ScheduleFormValue>} label="Environment override" /> : null}
+                <ScheduleFormRow control={<ScheduleFormValue>{source.targets.length ? source.targets.map((target) => target.title).join(", ") : t("scheduled.advanced.noTaskYet")}</ScheduleFormValue>} label={t("scheduled.advanced.sendsTo")} />
+                {source.reminderEnv ? <ScheduleFormRow control={<ScheduleFormValue>{source.reminderEnv}</ScheduleFormValue>} label={t("scheduled.advanced.environmentOverride")} /> : null}
               </div>
             </div>
           </div>
@@ -295,32 +299,35 @@ function AdvancedSection({ creating, draft, onChange, onChooseTemplate, source, 
   );
 }
 
-function RepeatSwitch({ checked, label = "Repeat task", onChange }: { checked: boolean; label?: string; onChange: (checked: boolean) => void }) {
-  return <OcSwitch checked={checked} label={label} onCheckedChange={onChange} />;
+function RepeatSwitch({ checked, label, onChange }: { checked: boolean; label?: string; onChange: (checked: boolean) => void }) {
+  const t = useTranslate();
+  return <OcSwitch checked={checked} label={label ?? t("scheduled.form.repeatTask")} onCheckedChange={onChange} />;
 }
 
 function TimeMenu({ hour, minute, onSelect, zone }: { hour: number; minute: number; onSelect: (hour: number, minute: number) => void; zone: string }) {
+  const t = useTranslate();
   const value = hour * 60 + minute;
   const options = useMemo(() => {
     const times = [...new Set([...QUARTER_HOURS.map((entry) => entry.hour * 60 + entry.minute), value])].sort((left, right) => left - right);
     return times.map((id) => ({ id, label: clockLabel(Math.floor(id / 60), id % 60) }));
   }, [value]);
-  return <ScheduleFormMenu<number> ariaLabel="Time" onSelect={(next) => onSelect(Math.floor(next / 60), next % 60)} options={options} value={value} valueLabel={`${clockLabel(hour, minute)}${zone ? ` ${zone}` : ""}`} />;
+  return <ScheduleFormMenu<number> ariaLabel={t("scheduled.form.time")} onSelect={(next) => onSelect(Math.floor(next / 60), next % 60)} options={options} value={value} valueLabel={`${clockLabel(hour, minute)}${zone ? ` ${zone}` : ""}`} />;
 }
 
 function CronRuleDialog({ cron, onClose, onSave }: { cron: string; onClose: () => void; onSave: (cron: string) => void }) {
+  const t = useTranslate();
   const titleId = useId();
   const [value, setValue] = useState(cron);
   const valid = validCron(value);
   return (
     <OcDialog ariaLabelledBy={titleId} onClose={onClose} open size="compact">
       <form onSubmit={(event) => { event.preventDefault(); if (valid) onSave(value.trim()); }}>
-        <OcDialogHeader description="Use a cron expression to define a custom schedule" title="Edit schedule rule" titleId={titleId} />
+        <OcDialogHeader description={t("scheduled.cron.description")} title={t("scheduled.cron.title")} titleId={titleId} />
         <div className="px-6 pb-4">
           <OcTextField
             autoFocus
-            error={value.trim() && !valid ? "Enter a valid cron expression" : undefined}
-            label="Cron"
+            error={value.trim() && !valid ? t("scheduled.cron.invalid") : undefined}
+            label={t("scheduled.cron.label")}
             onChange={(event) => setValue(event.target.value)}
             placeholder="0 9 * * 1-5"
             showLabel
@@ -329,8 +336,8 @@ function CronRuleDialog({ cron, onClose, onSave }: { cron: string; onClose: () =
           />
         </div>
         <OcDialogFooter>
-          <OcButton onClick={onClose} variant="ghost">Cancel</OcButton>
-          <OcButton disabled={!valid} type="submit" variant="primary">Save</OcButton>
+          <OcButton onClick={onClose} variant="ghost">{t("common.cancel")}</OcButton>
+          <OcButton disabled={!valid} type="submit" variant="primary">{t("common.save")}</OcButton>
         </OcDialogFooter>
       </form>
     </OcDialog>

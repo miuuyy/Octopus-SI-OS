@@ -1,5 +1,7 @@
 import { readProjection } from "../projectionClient";
 import { loadChatRuns } from "../chatRuns";
+import type { Translate } from "../i18n/I18nProvider";
+import type { MessageKey } from "../i18n/catalog";
 
 export type MetricPeriod = "1h" | "6h" | "24h" | "7d" | "30d" | "90d" | "custom";
 export type MetricRange = { start: string; end: string };
@@ -38,13 +40,13 @@ export type MetricsModel = Pick<MovementSummary, "totals" | "previous" | "series
 const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
 
-export const METRIC_PERIODS: Record<Exclude<MetricPeriod, "custom">, { buckets: number; width: number; bucketLabel: string }> = {
-  "1h": { buckets: 30, width: 120_000, bucketLabel: "Every 2 minutes" },
-  "6h": { buckets: 36, width: 600_000, bucketLabel: "Every 10 minutes" },
-  "24h": { buckets: 48, width: HOUR_MS / 2, bucketLabel: "Every 30 minutes" },
-  "7d": { buckets: 42, width: 4 * HOUR_MS, bucketLabel: "Every 4 hours" },
-  "30d": { buckets: 30, width: DAY_MS, bucketLabel: "Daily" },
-  "90d": { buckets: 90, width: DAY_MS, bucketLabel: "Daily" },
+export const METRIC_PERIODS: Record<Exclude<MetricPeriod, "custom">, { buckets: number; width: number; bucketLabelKey: MessageKey }> = {
+  "1h": { buckets: 30, width: 120_000, bucketLabelKey: "dashboard.metrics.bucketEvery2Minutes" },
+  "6h": { buckets: 36, width: 600_000, bucketLabelKey: "dashboard.metrics.bucketEvery10Minutes" },
+  "24h": { buckets: 48, width: HOUR_MS / 2, bucketLabelKey: "dashboard.metrics.bucketEvery30Minutes" },
+  "7d": { buckets: 42, width: 4 * HOUR_MS, bucketLabelKey: "dashboard.metrics.bucketEvery4Hours" },
+  "30d": { buckets: 30, width: DAY_MS, bucketLabelKey: "dashboard.metrics.bucketDaily" },
+  "90d": { buckets: 90, width: DAY_MS, bucketLabelKey: "dashboard.metrics.bucketDaily" },
 };
 
 const SIGNAL_IDS: MetricSignalId[] = ["movements", "runs", "tool_calls", "marks", "refusals"];
@@ -59,23 +61,23 @@ export function toDateInput(timestamp: number): string {
   return new Date(timestamp - new Date(timestamp).getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
 
-function metricWindow(period: MetricPeriod, range: MetricRange) {
+function metricWindow(period: MetricPeriod, range: MetricRange, t: Translate) {
   if (period !== "custom") {
-    const { buckets, width, bucketLabel } = METRIC_PERIODS[period];
+    const { buckets, width, bucketLabelKey } = METRIC_PERIODS[period];
     const offset = new Date().getTimezoneOffset() * 60_000;
     const end = Math.ceil((Date.now() + 1 - offset) / width) * width + offset;
-    return { start: end - buckets * width, end, buckets, bucketLabel };
+    return { start: end - buckets * width, end, buckets, bucketLabel: t(bucketLabelKey) };
   }
   const start = parseDateInput(range.start, false);
   const end = parseDateInput(range.end, true) + 1;
   const days = Math.max(1, Math.round((end - start) / DAY_MS));
-  if (days <= 2) return { start, end, buckets: days * 24, bucketLabel: "Hourly" };
-  if (days <= 90) return { start, end, buckets: days, bucketLabel: "Daily" };
-  return { start, end, buckets: 90, bucketLabel: `Every ${Math.round(days / 9) / 10} days` };
+  if (days <= 2) return { start, end, buckets: days * 24, bucketLabel: t("dashboard.metrics.bucketHourly") };
+  if (days <= 90) return { start, end, buckets: days, bucketLabel: t("dashboard.metrics.bucketDaily") };
+  return { start, end, buckets: 90, bucketLabel: t("dashboard.metrics.bucketEveryDays", { days: Math.round(days / 9) / 10 }) };
 }
 
-export async function loadMetrics(period: MetricPeriod, range: MetricRange): Promise<MetricsModel> {
-  const { start, end, buckets, bucketLabel } = metricWindow(period, range);
+export async function loadMetrics(period: MetricPeriod, range: MetricRange, t: Translate): Promise<MetricsModel> {
+  const { start, end, buckets, bucketLabel } = metricWindow(period, range, t);
   const [response, chats] = await Promise.all([
     readProjection<{ summary?: MovementSummary }>("projection.movements.list", {
       summary: { start_unix_ms: start, end_unix_ms: end, buckets },
@@ -94,19 +96,19 @@ export async function loadMetrics(period: MetricPeriod, range: MetricRange): Pro
     series: summary.series,
     runs: grouped(summary.runs, (row) => runName(row.id)).map(({ rows, ...row }) => {
       const calls = rows.reduce((sum, item) => sum + item.tool_calls, 0);
-      return { ...row, detail: calls ? `${calls} tool ${calls === 1 ? "call" : "calls"}` : "" };
+      return { ...row, detail: calls ? t(calls === 1 ? "dashboard.metrics.toolCallCount_one" : "dashboard.metrics.toolCallCount_other", { count: calls }) : "" };
     }),
     interfaces: grouped(summary.interfaces, (row) => readableId(row.id)).map(({ rows, ...row }) => ({
       ...row,
       series: rows[0].series.map((_, index) => rows.reduce((sum, item) => sum + item.series[index], 0)),
     })),
     artifacts: grouped(summary.artifacts, (row) => artifactLabel(row.id)).map(({ rows: _, ...row }) => row),
-    checks: grouped(summary.outcomes, (row) => `${checkName(row.kind)}${artifactLabel(row.id)}`).map(({ rows: _, ...row }) => row),
+    checks: grouped(summary.outcomes, (row) => checkName(row.kind, artifactLabel(row.id), t)).map(({ rows: _, ...row }) => row),
     events: summary.events.map((row) => ({
       key: row.seq,
       timestamp: row.recorded_at_unix_ms,
-      label: row.mark ? row.mark : artifactLabel(row.artifact_label ?? "") || "artifact",
-      action: eventAction(row.kind),
+      label: row.mark ? row.mark : artifactLabel(row.artifact_label ?? "") || t("dashboard.metrics.artifactFallback"),
+      action: eventAction(row.kind, t),
       route: row.from_id === row.to_id ? readableId(row.to_id) : `${readableId(row.from_id)} → ${readableId(row.to_id)}`,
       run: row.runtime_run ? runName(row.runtime_run) : "",
       tone: row.kind === "MarkOutcomeAdmitted" ? "purple" : row.kind === "DeliveryRefused" ? "red" : row.kind === "VerificationFailed" ? "amber" : "green",
@@ -150,16 +152,16 @@ function runNames(chats: Array<{ runId: string; title: string }>) {
   };
 }
 
-function checkName(kind: string): string {
-  if (kind === "DeliveryRefused") return "Delivery refused: ";
-  return kind === "VerificationFailed" ? "Check not met: " : "";
+function checkName(kind: string, label: string, t: Translate): string {
+  if (kind === "DeliveryRefused") return t("dashboard.metrics.checkDeliveryRefused", { label });
+  return kind === "VerificationFailed" ? t("dashboard.metrics.checkNotMet", { label }) : label;
 }
 
-function eventAction(kind: string): string {
-  if (kind === "InterfaceArrival") return "Arrived";
-  if (kind === "InterfaceOutbound") return "Sent";
-  if (kind === "ArtifactMoved") return "Moved";
-  if (kind === "MarkOutcomeAdmitted") return "Mark admitted";
-  if (kind === "VerificationFailed") return "Check not met";
-  return kind === "DeliveryRefused" ? "Delivery refused" : words(kind.replace(/(?<=[a-z])(?=[A-Z])/gu, "_").toLowerCase());
+function eventAction(kind: string, t: Translate): string {
+  if (kind === "InterfaceArrival") return t("dashboard.metrics.actionArrived");
+  if (kind === "InterfaceOutbound") return t("dashboard.metrics.actionSent");
+  if (kind === "ArtifactMoved") return t("dashboard.metrics.actionMoved");
+  if (kind === "MarkOutcomeAdmitted") return t("dashboard.metrics.actionMarkAdmitted");
+  if (kind === "VerificationFailed") return t("dashboard.metrics.actionCheckNotMet");
+  return kind === "DeliveryRefused" ? t("dashboard.metrics.actionDeliveryRefused") : words(kind.replace(/(?<=[a-z])(?=[A-Z])/gu, "_").toLowerCase());
 }

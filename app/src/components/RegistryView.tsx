@@ -12,6 +12,9 @@ import { Glyph } from "./IconGlyphs";
 import { JsonPanel } from "./JsonPanel";
 import type { FilesOpenTarget } from "./files/types";
 import { useFixedVirtualRange } from "./useFixedVirtualRange";
+import { useTranslate, type Translate } from "../i18n/I18nProvider";
+import type { MessageKey } from "../i18n/catalog";
+import { statusText } from "../statusText";
 
 type RegistryFrame = {
   path: string;
@@ -89,6 +92,7 @@ export function RegistryView({ accessProfile, onOpenFiles, query }: {
   onOpenFiles: (target: FilesOpenTarget) => void;
   query: string;
 }) {
+  const t = useTranslate();
   const [frames, setFrames] = useState<RegistryFrame[]>([
     { path: REGISTRY_ROOT, selectedPath: DEFAULT_REGISTRY_SECTION },
     { path: DEFAULT_REGISTRY_SECTION },
@@ -104,11 +108,11 @@ export function RegistryView({ accessProfile, onOpenFiles, query }: {
   const activeFileMenu = fileMenu ?? (fileMenuMotion.mounted ? lastFileMenuRef.current : null);
 
   if (accessProfile === "watch") {
-    return <RuntimeEmpty title="Registry files are unavailable in Watcher mode" detail="Remote host files are not exposed over read-only streams. Use Topology, Movements, and Tasks to inspect live projected state." />;
+    return <RuntimeEmpty title={t("dashboard.registry.watchTitle")} detail={t("dashboard.registry.watchDetail")} />;
   }
 
   if (!window.octopusTransport?.listOsFiles) {
-    return <RuntimeEmpty title="Files bridge unavailable" detail="Registry is the admitted registry/ directory tree." />;
+    return <RuntimeEmpty title={t("dashboard.registry.bridgeTitle")} detail={t("dashboard.registry.bridgeDetail")} />;
   }
 
   return (
@@ -180,7 +184,7 @@ export function RegistryView({ accessProfile, onOpenFiles, query }: {
       {activeFileMenu && fileMenuMotion.mounted ? createPortal(
         <OcMenuSurface
           aria-hidden={fileMenuMotion.exiting || undefined}
-          aria-label={`Registry file actions for ${activeFileMenu.path}`}
+          aria-label={t("dashboard.registry.fileActions", { path: activeFileMenu.path })}
           className="registry-file-context-menu"
           data-settings-layer="true"
           inert={fileMenuMotion.exiting ? true : undefined}
@@ -192,7 +196,7 @@ export function RegistryView({ accessProfile, onOpenFiles, query }: {
           }}
         >
           <OcMenuItem
-            label="Open in Files"
+            label={t("dashboard.registry.openInFiles")}
             leadingIcon="file"
             onClick={() => {
               const path = activeFileMenu.path;
@@ -210,6 +214,7 @@ export function RegistryView({ accessProfile, onOpenFiles, query }: {
 }
 
 function RegistryJsonColumn({ onOpenFiles, target }: { onOpenFiles: (target: FilesOpenTarget) => void; target: RegistryDescriptorTarget }) {
+  const t = useTranslate();
   const transport = window.octopusTransport;
   const [file, setFile] = useState<OctopusOsFile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -255,7 +260,7 @@ function RegistryJsonColumn({ onOpenFiles, target }: { onOpenFiles: (target: Fil
       <header className="rg-col-head">
         <div>
           <div className="rg-col-title">{title}</div>
-          <div className="rg-col-meta">{loading ? <OcLoadingText label="Loading descriptor metadata…">Metadata</OcLoadingText> : error ? "unavailable" : registryFileMeta(file)}</div>
+          <div className="rg-col-meta">{loading ? <OcLoadingText label={t("dashboard.registry.loadingMetadata")}>{t("dashboard.registry.metadata")}</OcLoadingText> : error ? t("dashboard.registry.unavailable") : registryFileMeta(file, t)}</div>
         </div>
       </header>
       <div className="rg-detail-body">
@@ -270,30 +275,30 @@ function RegistryJsonColumn({ onOpenFiles, target }: { onOpenFiles: (target: Fil
             detail={error}
             onRetry={() => setReloadTick((value) => value + 1)}
             retrying={loading}
-            title="Descriptor unavailable"
+            title={t("dashboard.registry.descriptorUnavailable")}
           />
         ) : <div className="rg-error">{error}</div> : null}
-        {!error && loading ? <OcLoadingRows label="Loading descriptor…" /> : null}
+        {!error && loading ? <OcLoadingRows label={t("dashboard.registry.loadingDescriptor")} /> : null}
         {!error && !loading && file?.kind === "binary" ? (
-          <div className="rg-empty">Binary registry files cannot be rendered as JSON.</div>
+          <div className="rg-empty">{t("dashboard.registry.binaryDescriptor")}</div>
         ) : null}
         {!error && !loading && file?.truncated ? (
-          <div className="rg-error">The descriptor exceeds the safe Registry preview limit.</div>
+          <div className="rg-error">{t("dashboard.registry.truncatedDescriptor")}</div>
         ) : null}
         {!error && !loading && file?.kind === "text" && !file.truncated ? (
           <>
             {target.interfaceItem ? (
               <OcButton className="self-start" onClick={() => setShowRaw((current) => !current)} size="sm" variant="ghost">
-                {showRaw ? "Hide raw JSON" : "Show raw JSON"}
+                {t(showRaw ? "dashboard.registry.hideRawJson" : "dashboard.registry.showRawJson")}
               </OcButton>
             ) : null}
             {!target.interfaceItem || showRaw ? (
               <>
                 <div className="rg-detail-title">
-                  <span>Registry descriptor</span>
+                  <span>{t("dashboard.registry.descriptorTitle")}</span>
                   <strong>{file.path}</strong>
                 </div>
-                <JsonPanel text={body} copyLabel="Copy descriptor JSON" />
+                <JsonPanel text={body} copyLabel={t("dashboard.registry.copyDescriptor")} />
               </>
             ) : null}
           </>
@@ -310,6 +315,7 @@ function RegistryInterfaceColumn({ accessProfile, activePath, onContextMenu, onS
   onSelect: (item: InterfaceCatalogItem) => void;
   query: string;
 }) {
+  const t = useTranslate();
   const projectionGeneration = useProjectionStructureGeneration();
   const [items, setItems] = useState<InterfaceCatalogItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -353,8 +359,8 @@ function RegistryInterfaceColumn({ accessProfile, activePath, onContextMenu, onS
   }, [accessProfile, projectionGeneration, reloadTick]);
 
   const filteredItems = useMemo(() => {
-    return items.filter((item) => registryFilterMatches(interfaceSearchText(item), query, localFilter));
-  }, [items, localFilter, query]);
+    return items.filter((item) => registryFilterMatches(interfaceSearchText(item, t), query, localFilter));
+  }, [items, localFilter, query, t]);
   const rowHeight = 68;
   const virtualRows = useFixedVirtualRange({ count: filteredItems.length, itemSize: rowHeight });
   const activeIndex = filteredItems.findIndex((item) => item.path === activePath);
@@ -397,20 +403,20 @@ function RegistryInterfaceColumn({ accessProfile, activePath, onContextMenu, onS
     <section aria-busy={loading} className="rg-col min-w-[360px] flex-[0_0_max(360px,var(--rg-col-w))]">
       <header className="rg-col-head">
         <div>
-          <div className="rg-col-title">Interfaces</div>
+          <div className="rg-col-title">{t("dashboard.registry.interfaces")}</div>
           <div className="rg-col-meta">
             {loading
-              ? items.length ? "refreshing" : "loading"
+              ? items.length ? t("dashboard.registry.refreshing") : t("dashboard.registry.loading")
               : issue?.kind === "fatal" && !items.length
-                ? "unavailable"
-                : `${filteredItems.length} registered${issue ? " · incomplete" : ""}`}
+                ? t("dashboard.registry.unavailable")
+                : `${t("dashboard.registry.registeredCount", { count: filteredItems.length })}${issue ? t("dashboard.registry.incompleteSuffix") : ""}`}
           </div>
         </div>
         <input
-          aria-label="Filter interfaces"
+          aria-label={t("dashboard.registry.filterInterfaces")}
           className="rg-col-filter"
           onChange={(event) => setLocalFilter(event.currentTarget.value)}
-          placeholder="filter"
+          placeholder={t("dashboard.registry.filter")}
           spellCheck={false}
           value={localFilter}
         />
@@ -420,7 +426,7 @@ function RegistryInterfaceColumn({ accessProfile, activePath, onContextMenu, onS
           detail={issue.message}
           onRetry={() => setReloadTick((value) => value + 1)}
           retrying={loading}
-          title={issue.kind === "fatal" ? "Interfaces could not be refreshed" : "Some interface facts could not be loaded"}
+          title={t(issue.kind === "fatal" ? "dashboard.registry.interfacesRefreshFailed" : "dashboard.registry.partialInterfaceFacts")}
         />
       ) : null}
       <div className="rg-col-body" onScroll={virtualRows.onScroll} ref={virtualRows.setScrollRef}>
@@ -429,19 +435,19 @@ function RegistryInterfaceColumn({ accessProfile, activePath, onContextMenu, onS
             detail={issue.message}
             onRetry={() => setReloadTick((value) => value + 1)}
             retrying={loading}
-            title="Interfaces unavailable"
+            title={t("dashboard.registry.interfacesUnavailable")}
           />
         ) : null}
-        {loading && !items.length ? <OcLoadingRows label="Loading registered interfaces…" /> : null}
-        {!loading && issue?.kind !== "fatal" && !items.length ? <div className="rg-empty">No interfaces are registered.</div> : null}
-        {!loading && items.length > 0 && !filteredItems.length ? <div className="rg-empty">No interfaces match this filter.</div> : null}
+        {loading && !items.length ? <OcLoadingRows label={t("dashboard.registry.loadingInterfaces")} /> : null}
+        {!loading && issue?.kind !== "fatal" && !items.length ? <div className="rg-empty">{t("dashboard.registry.noInterfaces")}</div> : null}
+        {!loading && items.length > 0 && !filteredItems.length ? <div className="rg-empty">{t("dashboard.registry.noInterfaceMatch")}</div> : null}
         {filteredItems.length ? (
           <div style={{ height: virtualRows.totalSize, position: "relative" }}>
             <div style={{ position: "absolute", top: virtualRows.start * rowHeight, width: "100%" }}>
               {filteredItems.slice(virtualRows.start, virtualRows.end).map((item, offset) => {
                 const rowIndex = virtualRows.start + offset;
                 const active = item.path === activePath;
-                const readiness = interfaceArtifactHandInFact(item.record);
+                const readiness = interfaceArtifactHandInFact(item.record, t);
                 return (
                   <button
                     className={`flex w-full items-center gap-2.5 border-0 border-b border-token-border/60 px-3 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-token-focus-border ${active ? "bg-token-list-active-selection-background" : "bg-transparent hover:bg-token-list-hover-background focus-visible:bg-token-list-hover-background"}`}
@@ -464,14 +470,14 @@ function RegistryInterfaceColumn({ accessProfile, activePath, onContextMenu, onS
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="truncate text-xs font-medium text-token-foreground">{interfaceProductName(item)}</span>
-                      <span className="truncate text-[10px] text-token-text-secondary">{interfaceClassification(item.record)}</span>
+                      <span className="truncate text-[10px] text-token-text-secondary">{interfaceClassification(item.record, t)}</span>
                       <span className="truncate font-mono text-[9px] text-token-description-foreground">{item.id}</span>
                     </span>
                     <span className="flex max-w-28 shrink-0 flex-col items-end gap-1 text-[9px] text-token-description-foreground">
                       <OcStatus detail={readiness.detail} label={readiness.label} tone={readiness.tone === "ready" ? "success" : readiness.tone === "error" ? "danger" : "neutral"} />
-                      <span>{item.bindingsProjected
-                        ? item.bindings.length ? `${item.bindings.length} ${item.bindings.length === 1 ? "binding" : "bindings"}` : "No bindings"
-                        : "Bindings unavailable"}</span>
+                      <span>{item.bindingsProjected && item.bindings.length
+                        ? t(item.bindings.length === 1 ? "dashboard.registry.bindingCount_one" : "dashboard.registry.bindingCount_other", { count: item.bindings.length })
+                        : t(item.bindingsProjected ? "dashboard.registry.noBindings" : "dashboard.registry.bindingsUnavailable")}</span>
                     </span>
                   </button>
                 );
@@ -485,9 +491,10 @@ function RegistryInterfaceColumn({ accessProfile, activePath, onContextMenu, onS
 }
 
 function InterfaceDescriptorOverview({ item, onOpenFiles }: { item: InterfaceCatalogItem; onOpenFiles: () => void }) {
+  const t = useTranslate();
   const record = item.record;
   const description = interfaceDescription(item);
-  const handIn = interfaceArtifactHandInFact(record);
+  const handIn = interfaceArtifactHandInFact(record, t);
   return (
     <div className="mb-4 flex flex-col gap-4">
       <div className="flex items-start gap-3">
@@ -497,42 +504,42 @@ function InterfaceDescriptorOverview({ item, onOpenFiles }: { item: InterfaceCat
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <strong className="truncate text-sm font-medium text-token-foreground">{interfaceProductName(item)}</strong>
-            <span className="shrink-0 rounded-full bg-token-foreground/5 px-2 py-0.5 text-[10px] text-token-text-secondary">Registered</span>
+            <span className="shrink-0 rounded-full bg-token-foreground/5 px-2 py-0.5 text-[10px] text-token-text-secondary">{t("dashboard.registry.registered")}</span>
           </div>
           {description ? <p className="mt-1 text-xs leading-4 text-token-text-secondary">{description}</p> : null}
         </div>
       </div>
       <div className="overflow-hidden rounded-lg border border-token-border/70">
-        <InterfaceFactRow label="Exact interface" value={item.id} mono />
-        <InterfaceFactRow label="Classification" value={interfaceClassification(record)} />
-        <InterfaceFactRow label="Source" value={interfaceSourceNames(record).join(", ") || "Not declared"} />
-        {item.applications.length ? <InterfaceFactRow label="Applications" value={item.applications.map((application) => `${application.name} · ${registryDisplayName(application.category)}`).join(", ")} /> : null}
-        <InterfaceFactRow label="Available in" value={item.availabilityProjected
-          ? item.availableIn.length ? item.availableIn.join(", ") : "No Octopus OS project policy currently admits this exact id"
-          : "Project availability projection unavailable"} />
-        <InterfaceFactRow label="Artifact hand-in" value={handIn.detail} />
-        <InterfaceFactRow label="Bindings" value={item.bindingsProjected
-          ? item.bindings.length ? `${item.bindings.length} exact checkpoint ${item.bindings.length === 1 ? "binding" : "bindings"}` : "No run checkpoint currently binds this interface"
-          : "Binding projection unavailable"} />
+        <InterfaceFactRow label={t("dashboard.registry.exactInterface")} value={item.id} mono />
+        <InterfaceFactRow label={t("dashboard.registry.classification")} value={interfaceClassification(record, t)} />
+        <InterfaceFactRow label={t("dashboard.registry.source")} value={interfaceSourceNames(record).join(", ") || t("dashboard.registry.notDeclared")} />
+        {item.applications.length ? <InterfaceFactRow label={t("dashboard.registry.applications")} value={item.applications.map((application) => `${application.name} · ${registryDisplayName(application.category)}`).join(", ")} /> : null}
+        <InterfaceFactRow label={t("dashboard.registry.availableIn")} value={item.availabilityProjected
+          ? item.availableIn.length ? item.availableIn.join(", ") : t("dashboard.registry.noProjectAdmits")
+          : t("dashboard.registry.projectAvailabilityUnavailable")} />
+        <InterfaceFactRow label={t("dashboard.registry.artifactHandIn")} value={handIn.detail} />
+        <InterfaceFactRow label={t("dashboard.registry.bindings")} value={item.bindingsProjected
+          ? item.bindings.length ? t(item.bindings.length === 1 ? "dashboard.registry.exactBindingCount_one" : "dashboard.registry.exactBindingCount_other", { count: item.bindings.length }) : t("dashboard.registry.noBindingCheckpoint")
+          : t("dashboard.registry.bindingProjectionUnavailable")} />
       </div>
       {item.bindings.length ? (
         <section className="flex flex-col gap-2">
-          <div className="text-[10px] font-medium uppercase tracking-wide text-token-description-foreground">Exact bindings</div>
+          <div className="text-[10px] font-medium uppercase tracking-wide text-token-description-foreground">{t("dashboard.registry.exactBindings")}</div>
           <div className="overflow-hidden rounded-lg border border-token-border/70">
             {item.bindings.slice(0, 20).map((binding, index) => (
               <div className="border-b border-token-border/60 px-3 py-2 last:border-b-0" key={`${binding.run_id}:${binding.checkpoint_id}:${binding.direction}:${index}`}>
                 <div className="flex items-center justify-between gap-2 text-[10px] text-token-text-primary">
-                  <span className="truncate">{registryDisplayName(binding.direction || "binding")} · {registryDisplayName(binding.status || "projected")}</span>
-                  <span className="shrink-0 font-mono text-token-description-foreground">{binding.checkpoint_id || "checkpoint"}</span>
+                  <span className="truncate">{registryDisplayName(binding.direction || t("dashboard.registry.bindingFallback"))} · {binding.status ? statusText(binding.status, t) : t("dashboard.registry.projectedFallback")}</span>
+                  <span className="shrink-0 font-mono text-token-description-foreground">{binding.checkpoint_id || t("dashboard.registry.checkpointFallback")}</span>
                 </div>
-                <div className="mt-0.5 truncate font-mono text-[9px] text-token-description-foreground">{binding.run_id || "unknown run"}</div>
+                <div className="mt-0.5 truncate font-mono text-[9px] text-token-description-foreground">{binding.run_id || t("dashboard.registry.unknownRun")}</div>
               </div>
             ))}
-            {item.bindings.length > 20 ? <div className="px-3 py-2 text-[9px] text-token-description-foreground">+{item.bindings.length - 20} more bindings</div> : null}
+            {item.bindings.length > 20 ? <div className="px-3 py-2 text-[9px] text-token-description-foreground">{t("dashboard.registry.moreBindings", { count: item.bindings.length - 20 })}</div> : null}
           </div>
         </section>
       ) : null}
-      <OcButton className="self-start" onClick={onOpenFiles} size="sm" variant="secondary">Open in Files</OcButton>
+      <OcButton className="self-start" onClick={onOpenFiles} size="sm" variant="secondary">{t("dashboard.registry.openInFiles")}</OcButton>
     </div>
   );
 }
@@ -554,6 +561,7 @@ function RegistryDirectoryColumn({ activePath, frame, index, onFileContextMenu, 
   onSelect: (entry: OctopusOsFileEntry) => void;
   query: string;
 }) {
+  const t = useTranslate();
   const transport = window.octopusTransport;
   const [entries, setEntries] = useState<OctopusOsFileEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -635,14 +643,14 @@ function RegistryDirectoryColumn({ activePath, frame, index, onFileContextMenu, 
     event.preventDefault();
     focusEntry(target);
   };
-  const title = root ? "Registry" : registryDisplayName(frame.path.split("/").at(-1) ?? frame.path);
+  const title = root ? t("dashboard.registry.title") : registryDisplayName(frame.path.split("/").at(-1) ?? frame.path);
   const meta = loading
-    ? "loading"
+    ? t("dashboard.registry.loading")
     : error
-      ? "unavailable"
+      ? t("dashboard.registry.unavailable")
       : root
-        ? `${sortedEntries.length} sections`
-        : `${sortedEntries.length} ${sortedEntries.length === 1 ? "item" : "items"}`;
+        ? t("dashboard.registry.sectionCount", { count: sortedEntries.length })
+        : t(sortedEntries.length === 1 ? "dashboard.registry.itemCount_one" : "dashboard.registry.itemCount_other", { count: sortedEntries.length });
 
   return (
     <section className={`rg-col${root ? " rg-col-root" : ""}`}>
@@ -656,10 +664,10 @@ function RegistryDirectoryColumn({ activePath, frame, index, onFileContextMenu, 
               <div className="rg-col-meta">{meta}</div>
             </div>
             <input
-              aria-label={`Filter ${title}`}
+              aria-label={t("dashboard.registry.filterNamed", { name: title })}
               className="rg-col-filter"
               onChange={(event) => setLocalFilter(event.currentTarget.value)}
-              placeholder="filter"
+              placeholder={t("dashboard.registry.filter")}
               spellCheck={false}
               value={localFilter}
             />
@@ -668,7 +676,7 @@ function RegistryDirectoryColumn({ activePath, frame, index, onFileContextMenu, 
       </header>
       <div className="rg-col-body" ref={virtualRows.setScrollRef} onScroll={virtualRows.onScroll}>
         {error ? <div className="rg-error">{error}</div> : null}
-        {!error && !loading && sortedEntries.length === 0 ? <div className="rg-empty">No registry entries</div> : null}
+        {!error && !loading && sortedEntries.length === 0 ? <div className="rg-empty">{t("dashboard.registry.noEntries")}</div> : null}
         {sortedEntries.length ? (
           <div style={{ height: virtualRows.totalSize, position: "relative" }}>
             <div style={{ position: "absolute", top: virtualRows.start * rowHeight, width: "100%" }}>
@@ -689,8 +697,8 @@ function RegistryDirectoryColumn({ activePath, frame, index, onFileContextMenu, 
                       title={entry.path}
                       type="button"
                     >
-                      <span className="rg-root-row-label">{registryDisplayName(entry.name)}</span>
-                      <span className="rg-root-row-sub">{registrySectionDescription(entry.name)}</span>
+                      <span className="rg-root-row-label">{registrySectionLabel(entry.name, t)}</span>
+                      <span className="rg-root-row-sub">{registrySectionDescription(entry.name, t)}</span>
                     </button>
                   );
                 }
@@ -824,13 +832,13 @@ function interfaceSourceNames(record: InterfaceCatalogRecord): string[] {
   return arrayValue(record.source_names).map(stringValue).filter(Boolean);
 }
 
-function interfaceClassification(record: InterfaceCatalogRecord): string {
+function interfaceClassification(record: InterfaceCatalogRecord, t: Translate): string {
   return [
     stringValue(record.interface_type),
     stringValue(record.role),
     stringValue(record.direction),
     stringValue(record.mode),
-  ].filter(Boolean).map(registryDisplayName).join(" · ") || "Interface";
+  ].filter(Boolean).map(registryDisplayName).join(" · ") || t("dashboard.registry.interfaceFallback");
 }
 
 function interfaceGlyph(item: InterfaceCatalogItem): Parameters<typeof Glyph>[0]["name"] {
@@ -842,7 +850,7 @@ function interfaceGlyph(item: InterfaceCatalogItem): Parameters<typeof Glyph>[0]
   return "interfaces";
 }
 
-function interfaceArtifactHandInFact(record: InterfaceCatalogRecord): {
+function interfaceArtifactHandInFact(record: InterfaceCatalogRecord, t: Translate): {
   detail: string;
   label: string;
   tone: "ready" | "error" | "muted";
@@ -850,8 +858,8 @@ function interfaceArtifactHandInFact(record: InterfaceCatalogRecord): {
   const status = stringValue(record.artifact_transfer_protocol_status).toLocaleLowerCase();
   if (!status) {
     return {
-      detail: "No artifact transfer readiness fact is projected for this interface",
-      label: "Not projected",
+      detail: t("dashboard.registry.noHandInFact"),
+      label: t("dashboard.registry.notProjected"),
       tone: "muted",
     };
   }
@@ -860,20 +868,20 @@ function interfaceArtifactHandInFact(record: InterfaceCatalogRecord): {
   if (status === "ready") {
     const count = readyTargets || targetCount;
     return {
-      detail: count ? `Ready · ${count} ${count === 1 ? "target" : "targets"}` : "Ready",
-      label: count ? `${count} ready ${count === 1 ? "target" : "targets"}` : "Ready",
+      detail: count ? t(count === 1 ? "dashboard.registry.readyDetail_one" : "dashboard.registry.readyDetail_other", { count }) : t("dashboard.registry.ready"),
+      label: count ? t(count === 1 ? "dashboard.registry.readyLabel_one" : "dashboard.registry.readyLabel_other", { count }) : t("dashboard.registry.ready"),
       tone: "ready",
     };
   }
   if (status === "not_declared") {
     return {
-      detail: "Artifact hand-in is not declared for this interface",
-      label: "Not declared",
+      detail: t("dashboard.registry.handInNotDeclared"),
+      label: t("dashboard.registry.notDeclared"),
       tone: "muted",
     };
   }
   const reason = stringValue(record.artifact_transfer_target_reason);
-  const label = registryDisplayName(status);
+  const label = statusText(status, t);
   return {
     detail: `${label}${reason ? ` · ${reason}` : ""}`,
     label,
@@ -881,13 +889,13 @@ function interfaceArtifactHandInFact(record: InterfaceCatalogRecord): {
   };
 }
 
-function interfaceSearchText(item: InterfaceCatalogItem): string {
+function interfaceSearchText(item: InterfaceCatalogItem, t: Translate): string {
   return [
     item.id,
     interfaceProductName(item),
     interfaceDescription(item),
-    interfaceClassification(item.record),
-    interfaceArtifactHandInFact(item.record).detail,
+    interfaceClassification(item.record, t),
+    interfaceArtifactHandInFact(item.record, t).detail,
     ...interfaceSourceNames(item.record),
     ...item.applications.flatMap((application) => [application.id, application.name, application.category]),
     ...item.availableIn,
@@ -932,17 +940,32 @@ function registryDisplayName(value: string): string {
   return words ? `${words[0].toUpperCase()}${words.slice(1)}` : value;
 }
 
-function registrySectionDescription(sectionName: string): string {
-  if (sectionName === "ee_template") return "Execution environment templates";
-  if (sectionName === "worker_environment_kind") return "Worker environment drivers";
-  if (sectionName === "interface") return "Ways Octopus receives, sends, thinks, and acts";
-  return `${registryDisplayName(sectionName)} packages`;
+const REGISTRY_SECTION_KEYS: Record<string, { name: MessageKey }> = {
+  artifact: { name: "dashboard.registry.section.artifact" },
+  ee_template: { name: "dashboard.registry.section.eeTemplate" },
+  interface: { name: "dashboard.registry.section.interface" },
+  mark: { name: "dashboard.registry.section.mark" },
+  tool: { name: "dashboard.registry.section.tool" },
+  verifier: { name: "dashboard.registry.section.verifier" },
+  worker_environment_kind: { name: "dashboard.registry.section.workerEnvironmentKind" },
+};
+
+function registrySectionLabel(sectionName: string, t: Translate): string {
+  const known = REGISTRY_SECTION_KEYS[sectionName];
+  return known ? t(known.name) : registryDisplayName(sectionName);
 }
 
-function registryFileMeta(file: OctopusOsFile | null): string {
-  if (!file) return "unavailable";
-  const extension = file.name.includes(".") ? file.name.split(".").at(-1)?.toUpperCase() : "File";
-  return [file.kind === "text" ? extension : "Binary", formatBytes(file.size)].filter(Boolean).join(" · ");
+function registrySectionDescription(sectionName: string, t: Translate): string {
+  if (sectionName === "ee_template") return t("dashboard.registry.eeTemplates");
+  if (sectionName === "worker_environment_kind") return t("dashboard.registry.workerEnvironmentDrivers");
+  if (sectionName === "interface") return t("dashboard.registry.interfaceSection");
+  return t("dashboard.registry.sectionPackages", { name: registrySectionLabel(sectionName, t) });
+}
+
+function registryFileMeta(file: OctopusOsFile | null, t: Translate): string {
+  if (!file) return t("dashboard.registry.unavailable");
+  const extension = file.name.includes(".") ? file.name.split(".").at(-1)?.toUpperCase() : t("dashboard.registry.fileFallback");
+  return [file.kind === "text" ? extension : t("dashboard.registry.binary"), formatBytes(file.size)].filter(Boolean).join(" · ");
 }
 
 function formatRegistryFile(file: OctopusOsFile | null): string {
@@ -967,6 +990,7 @@ function RegistryPartialFailure({ detail, onRetry, retrying, title }: {
   retrying: boolean;
   title: string;
 }) {
+  const t = useTranslate();
   return (
     <div className="m-3 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-token-border bg-token-main-surface-secondary p-3" role="alert">
       <div className="min-w-0 flex-1">
@@ -974,7 +998,7 @@ function RegistryPartialFailure({ detail, onRetry, retrying, title }: {
         <div className="mt-1 break-words text-[10px] leading-4 text-token-text-secondary">{detail}</div>
       </div>
       <OcButton disabled={retrying} onClick={onRetry} size="xs" variant="secondary">
-        {retrying ? "Retrying…" : "Retry"}
+        {retrying ? t("dashboard.registry.retrying") : t("common.retry")}
       </OcButton>
     </div>
   );
@@ -986,6 +1010,7 @@ function RegistryFailureState({ detail, onRetry, retrying, title }: {
   retrying: boolean;
   title: string;
 }) {
+  const t = useTranslate();
   return (
     <div className="flex min-h-40 flex-col items-center justify-center gap-3 px-5 py-8 text-center" role="alert">
       <Glyph className="text-token-input-placeholder-foreground" name="warning" size={22} />
@@ -994,7 +1019,7 @@ function RegistryFailureState({ detail, onRetry, retrying, title }: {
         <span className="break-words text-[10px] leading-4 text-token-text-secondary">{detail}</span>
       </div>
       <OcButton disabled={retrying} leadingIcon="retry" onClick={onRetry} size="sm" variant="secondary">
-        {retrying ? "Retrying…" : "Retry"}
+        {retrying ? t("dashboard.registry.retrying") : t("common.retry")}
       </OcButton>
     </div>
   );

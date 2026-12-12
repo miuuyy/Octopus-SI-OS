@@ -8,7 +8,9 @@ import { SettingsHeading } from "./SettingsHeading";
 
 import { FactRow, ProviderCard, useDeclaredProviders } from "./SettingsProviderState";
 import { settingsTargetProps } from "./settingsCatalog";
+import { useTranslate } from "../../i18n/I18nProvider";
 export function ConnectionsSection() {
+  const t = useTranslate();
   const providerState = useDeclaredProviders();
   const [info, setInfo] = useState<OctopusAppInfo | null>(null);
   const [defaults, setDefaults] = useState<OctopusTransportDefaults | null>(null);
@@ -55,16 +57,16 @@ export function ConnectionsSection() {
   return (
     <section className="settings-section">
       <SettingsHeading
-        description="Connection preferences and facts projected from the desktop and registry."
-        title="Connections"
+        description={t("settings.connections.description")}
+        title={t("settings.section.connections")}
       />
 
-      <OcGroup {...settingsTargetProps("connections.endpoint")} title="Connection" description="The endpoint used by chat artifact submission from this client.">
+      <OcGroup {...settingsTargetProps("connections.endpoint")} title={t("settings.connections.connectionGroup")} description={t("settings.connections.connectionGroupDescription")}>
         <OcCard>
           <div className="settings-endpoint-editor">
             <OcTextField
               error={endpointError || undefined}
-              label="Runtime endpoint"
+              label={t("settings.connections.runtimeEndpoint")}
               onChange={(event) => {
                 setEndpoint(event.currentTarget.value);
                 setSaveState("idle");
@@ -75,49 +77,49 @@ export function ConnectionsSection() {
               value={endpoint}
             />
             <div className="settings-endpoint-actions">
-              {saveState === "saved" ? <OcStatus label="Saved" tone="success" /> : null}
-              {saveState === "checking" ? <OcStatus label="Validating" tone="muted" /> : null}
+              {saveState === "saved" ? <OcStatus label={t("settings.connections.saved")} tone="success" /> : null}
+              {saveState === "checking" ? <OcStatus label={t("settings.connections.validating")} tone="muted" /> : null}
               <OcButton
                 disabled={saveState === "checking" || endpoint.trim() === savedEndpoint}
                 onClick={() => void persistEndpoint()}
                 variant="primary"
               >
-                Save endpoint
+                {t("settings.connections.saveEndpoint")}
               </OcButton>
             </div>
           </div>
         </OcCard>
       </OcGroup>
 
-      <OcGroup {...settingsTargetProps("connections.facts")} title="Application facts" description="Read-only facts reported by the current desktop process.">
+      <OcGroup {...settingsTargetProps("connections.facts")} title={t("settings.connections.factsGroup")} description={t("settings.connections.factsGroupDescription")}>
         <OcCard>
-          <FactRow label="Application" value={info?.name ?? "Not reported in this environment"} />
-          <FactRow label="Version" value={info ? `${info.version}${info.isPackaged ? "" : " · development"}` : "Not reported"} />
-          <FactRow label="Platform" value={info?.platform ?? "Not reported"} />
-          <FactRow label="Octopus home" mono value={defaults?.octopusHome || "Not resolved"} />
-          <FactRow label="Active registry" mono value={defaults?.registryRoot || providerState.registryRoot || "Not resolved"} />
-          <FactRow label="Runtime state" mono value={defaults?.stateRoot || "Not resolved"} />
-          <FactRow label="Movement ledger" mono value={defaults?.ledgerPath || "Not resolved"} />
-          <FactRow label="Source checkout" mono value={defaults?.repoRoot || providerState.repoRoot || "Not resolved"} />
-          <FactRow label="Desktop default endpoint" mono value={defaults?.endpoint || "Not reported"} />
+          <FactRow label={t("settings.connections.application")} value={info?.name ?? t("settings.connections.notReportedEnvironment")} />
+          <FactRow label={t("settings.connections.version")} value={info ? (info.isPackaged ? info.version : t("settings.connections.versionDevelopment", { version: info.version })) : t("settings.connections.notReported")} />
+          <FactRow label={t("settings.connections.platform")} value={info?.platform ?? t("settings.connections.notReported")} />
+          <FactRow label={t("settings.connections.octopusHome")} mono value={defaults?.octopusHome || t("settings.connections.notResolved")} />
+          <FactRow label={t("settings.connections.activeRegistry")} mono value={defaults?.registryRoot || providerState.registryRoot || t("settings.connections.notResolved")} />
+          <FactRow label={t("settings.connections.runtimeState")} mono value={defaults?.stateRoot || t("settings.connections.notResolved")} />
+          <FactRow label={t("settings.connections.movementLedger")} mono value={defaults?.ledgerPath || t("settings.connections.notResolved")} />
+          <FactRow label={t("settings.connections.sourceCheckout")} mono value={defaults?.repoRoot || providerState.repoRoot || t("settings.connections.notResolved")} />
+          <FactRow label={t("settings.connections.desktopEndpoint")} mono value={defaults?.endpoint || t("settings.connections.notReported")} />
         </OcCard>
       </OcGroup>
 
       <OcGroup
         {...settingsTargetProps("connections.providers")}
-        title="Declared provider interfaces"
-        description="Registry descriptors exposed to this client. These values are not editable overrides."
+        title={t("settings.connections.providersGroup")}
+        description={t("settings.connections.providersGroupDescription")}
       >
         <div className="settings-provider-grid">
           {providerState.providers.map((provider) => <ProviderCard key={provider.id} provider={provider} />)}
-          {providerState.loading && !providerState.providers.length ? <OcLoadingRows label="Reading provider descriptors…" /> : null}
+          {providerState.loading && !providerState.providers.length ? <OcLoadingRows label={t("settings.connections.readingProviders")} /> : null}
           {!providerState.loading && providerState.providers.length === 0 ? (
             <OcEmptyState
               className="min-h-0 py-6"
               detail={providerState.error || undefined}
               glyph={providerState.error ? "warning" : undefined}
               size="compact"
-              title={providerState.error ? "Provider interfaces unavailable" : "No provider interfaces are declared."}
+              title={providerState.error ? t("settings.connections.providersUnavailable") : t("settings.connections.noProviders")}
               tone={providerState.error ? "danger" : "neutral"}
             />
           ) : null}

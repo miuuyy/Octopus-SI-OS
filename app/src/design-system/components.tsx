@@ -23,6 +23,7 @@ import { Glyph, type GlyphName } from "../components/IconGlyphs";
 import { OctopusSpinner } from "../components/navigation/OctopusSpinner";
 import { ShellTooltip } from "../components/shell/ShellTooltip";
 import "./oc-menu.css";
+import { useTranslate } from "../i18n/I18nProvider";
 
 export type OcTone = "neutral" | "accent" | "success" | "warning" | "danger" | "muted";
 export type OcControlVariant = "primary" | "secondary" | "ghost" | "outline";
@@ -1247,6 +1248,8 @@ export function OcExpandableList<T>({
   resetKey,
   visibleItemLimit,
 }: OcExpandableListProps<T>) {
+  const t = useTranslate();
+
   const initialLimit = Math.max(0, Math.floor(visibleItemLimit));
   const batch = Math.max(1, Math.floor(batchSize ?? (items.length || 1)));
   const [expansion, setExpansion] = useState({ key: resetKey, page: 0 });
@@ -1268,10 +1271,12 @@ export function OcExpandableList<T>({
   const names = hiddenItems.slice(0, 2).map(getItemLabel).filter(Boolean);
   const remaining = Math.max(hiddenItems.length - names.length, 0);
   const disclosureLabel = isExpanded
-    ? "Show less"
+    ? t("common.disclosure.showLess")
     : names.length
-      ? `See ${names.join(", ")}${remaining ? `, and ${remaining} more` : ""}`
-      : `Show ${hiddenItems.length} more`;
+      ? remaining
+        ? t("common.disclosure.seeAndMore", { names: names.join(", "), count: remaining })
+        : t("common.disclosure.see", { names: names.join(", ") })
+      : t("common.disclosure.showMore", { count: hiddenItems.length });
   return (
     <>
       {children(visibleItems)}

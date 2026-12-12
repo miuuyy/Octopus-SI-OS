@@ -1,4 +1,24 @@
 const assert = require('node:assert/strict');
+let englishCatalogCache = null;
+function englishCatalogModule() {
+  if (englishCatalogCache) return englishCatalogCache;
+  const filename = path.join(app, "src/i18n/catalog.ts");
+  const output = ts.transpileModule(fs.readFileSync(filename, "utf8"), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const module = { exports: {} };
+  new Function("exports", "require", "module", output)(module.exports, require, module);
+  englishCatalogCache = module.exports;
+  return englishCatalogCache;
+}
+function englishI18nStub() {
+  const format = (key, params) => {
+    const template = englishCatalogModule().catalogs.en[key];
+    if (!template) return key;
+    if (!params) return template;
+    return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+  };
+  return { useTranslate: () => format, useI18n: () => ({ locale: "en", t: format }) };
+}
+
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const { test } = require('node:test');
 const ts = require('typescript'), React = require('react');
@@ -94,12 +114,16 @@ test('Agent choice waits for catalogs, retains explicit choice, and validates ad
 
 test('Composer exposes models only for a selected Agent or an existing run', () => {
   const module = { exports: {} }, noop = () => null, primitives = new Proxy({}, { get: () => noop });
+
   const mocks = {
     './ProviderModelPicker': { ProviderModelPicker: () => React.createElement('button', { 'data-model-picker': true }, 'Model') },
     './useLocalDictation': { useLocalDictation: () => ({}) }, '../../clientPreferences': { useClientPreferences: () => ({}) },
     '../../clientActions': { clientCommands: [], subscribeClientCommands: noop },
   };
-  Function('module', 'exports', 'require', compile(fs.readFileSync(path.join(app, 'src/components/chat/ChatComposer.tsx'), 'utf8')))(module, module.exports, id => id === 'react' || id === 'react/jsx-runtime' ? require(id) : mocks[id] ?? primitives);
+  Function('module', 'exports', 'require', compile(fs.readFileSync(path.join(app, 'src/components/chat/ChatComposer.tsx'), 'utf8')))(module, module.exports, id => id === 'react' || id === 'react/jsx-runtime' ? require(id)
+    : id.endsWith('i18n/I18nProvider') ? englishI18nStub()
+    : id.endsWith('i18n/catalog') ? englishCatalogModule()
+    : mocks[id] ?? primitives);
   const props = { text: '', attachments: [], providerInterfaces: [], providerInterfacesLoaded: false, fileInputRef: { current: null }, onTextChange: noop, onSubmit: noop };
   const rendersPicker = patch => renderToStaticMarkup(React.createElement(module.exports.ChatComposer, { ...props, ...patch })).includes('data-model-picker');
   assert.equal(rendersPicker({}), false); assert.equal(rendersPicker({ workerInterfaceId: 'stale-worker' }), false);

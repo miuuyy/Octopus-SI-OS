@@ -19,6 +19,9 @@ import {
   OcSelect,
   OcTextField,
 } from "../../design-system/components";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/catalog";
+import { driverLabel } from "../../driverCopy";
 import { AgentPresetLogo } from "./AgentPresetLogo";
 import { Glyph } from "../IconGlyphs";
 import {
@@ -49,22 +52,23 @@ type Props = {
   onSubmit: (value: ClientAgentPresetInput) => void;
 };
 
-const AGENT_PRESET_ICON_LABELS: Readonly<Record<ClientAgentPresetIcon, string>> = {
-  default: "Default",
-  strict: "Strict",
-  calm: "Calm",
-  curious: "Curious",
-  glasses: "Glasses",
-  goggles: "Engineering goggles",
-  visor: "Visor",
-  eyepiece: "Eyepiece",
-  headphones: "Headphones",
-  headset: "Operator headset",
-  headband: "Headband",
-  hardhat: "Hard hat",
+const AGENT_PRESET_ICON_LABELS: Readonly<Record<ClientAgentPresetIcon, MessageKey>> = {
+  default: "agent.presetDialog.iconDefault",
+  strict: "agent.presetDialog.iconStrict",
+  calm: "agent.presetDialog.iconCalm",
+  curious: "agent.presetDialog.iconCurious",
+  glasses: "agent.presetDialog.iconGlasses",
+  goggles: "agent.presetDialog.iconGoggles",
+  visor: "agent.presetDialog.iconVisor",
+  eyepiece: "agent.presetDialog.iconEyepiece",
+  headphones: "agent.presetDialog.iconHeadphones",
+  headset: "agent.presetDialog.iconHeadset",
+  headband: "agent.presetDialog.iconHeadband",
+  hardhat: "agent.presetDialog.iconHardHat",
 };
 
 export function AgentPresetDialog({ busy = false, contexts, initialProjectEeId, open, preset, presets, projects, providers, readOnly = false, modelsLoading = false, modelError = "", onRefreshModels, onCancel, onDelete, onSubmit }: Props) {
+  const t = useTranslate();
   const inputRef = useRef<HTMLInputElement>(null);
   const initializedDialogRef = useRef("");
   const [name, setName] = useState("");
@@ -107,7 +111,7 @@ export function AgentPresetDialog({ busy = false, contexts, initialProjectEeId, 
   const unavailableApplications = selectedWorker?.unavailableApplications.filter((application) => application.category !== "artifact") ?? [];
   const unavailableContextArtifacts = selectedWorker?.unavailableApplications.filter((application) => application.category === "artifact") ?? [];
   const drivers = selectedWorker?.drivers ?? [];
-  const invalidReason = modelsLoading ? "Refreshing available models…" : modelError || declaredSelectedProvider?.modelCatalogError || unavailableModels || validateSelection({
+  const invalidReason = modelsLoading ? t("agent.presetDialog.refreshingModels") : modelError || declaredSelectedProvider?.modelCatalogError || unavailableModels || validateSelection({
     applicationIds,
     context: selectedContext,
     contexts,
@@ -119,7 +123,7 @@ export function AgentPresetDialog({ busy = false, contexts, initialProjectEeId, 
     reasoningEffort,
     serviceTier,
     worker: selectedWorker,
-  });
+  }, t);
   useEffect(() => {
     if (open && !readOnly) void onRefreshModels();
   }, [open, readOnly, onRefreshModels]);
@@ -216,17 +220,17 @@ export function AgentPresetDialog({ busy = false, contexts, initialProjectEeId, 
         <OcDialogHeader
           className="p-0 pb-3"
           description={readOnly
-            ? "This Lab Agent is projected fixture data. Agent authoring is available only in the live Octopus OS."
+            ? t("agent.presetDialog.readOnlyDescription")
             : preset
-            ? "Changes become defaults for future tasks. Existing runs keep their original configuration."
-            : "Configure a reusable Agent for future tasks. Creating an Agent does not create a run."}
+            ? t("agent.presetDialog.editDescription")
+            : t("agent.presetDialog.createDescription")}
           onClose={onCancel}
-          title={readOnly && preset ? preset.name : preset ? `Edit ${preset.name}` : "Create agent"}
+          title={readOnly && preset ? preset.name : preset ? t("agent.presetDialog.editTitle", { name: preset.name }) : t("agent.presetDialog.createAgent")}
           titleId="octopus-agent-preset-title"
         />
         <div className="vertical-scroll-fade-mask -mr-2 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-2 [&>*]:shrink-0">
           <section className="flex w-full flex-col gap-2">
-            <label className="text-base text-token-foreground" htmlFor="octopus-agent-name">Agent name</label>
+            <label className="text-base text-token-foreground" htmlFor="octopus-agent-name">{t("agent.presetDialog.nameLabel")}</label>
             <div className="flex items-center gap-2.5">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-token-foreground/[0.035]">
                 <AgentPresetLogo color={selectedProject?.color} icon={icon} size={34} />
@@ -236,10 +240,10 @@ export function AgentPresetDialog({ busy = false, contexts, initialProjectEeId, 
                 disabled={busy || readOnly}
                 id="octopus-agent-name"
                 inputRef={inputRef}
-                label="Agent name"
+                label={t("agent.presetDialog.nameLabel")}
                 maxLength={80}
                 onChange={(event) => setName(event.currentTarget.value)}
-                placeholder="Research partner"
+                placeholder={t("agent.presetDialog.namePlaceholder")}
                 value={name}
               />
             </div>
@@ -248,14 +252,14 @@ export function AgentPresetDialog({ busy = false, contexts, initialProjectEeId, 
           <section className="flex flex-col gap-2">
             <OcSelect
               disabled={busy || readOnly || Boolean(preset)}
-              label="Project"
+              label={t("agent.presetDialog.projectLabel")}
               onChange={chooseProject}
               options={projectContexts.map((context) => ({
                 value: context.eeId,
-                label: context.isOsRoot ? "No project" : projectNameById.get(context.eeId) || context.displayName || context.goal || context.eeId,
+                label: context.isOsRoot ? t("agent.presetDialog.noProject") : projectNameById.get(context.eeId) || context.displayName || context.goal || context.eeId,
                 description: context.goal || context.templateName || context.eeId,
               }))}
-              placeholder="Choose a project"
+              placeholder={t("agent.presetDialog.chooseProject")}
               showLabel
               stretch
               value={projectEeId}
@@ -264,22 +268,22 @@ export function AgentPresetDialog({ busy = false, contexts, initialProjectEeId, 
 
           <section className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-3">
-              <span className="text-base text-token-foreground">Icon</span>
+              <span className="text-base text-token-foreground">{t("agent.presetDialog.iconLabel")}</span>
               <span className="truncate text-xs text-token-description-foreground">
-                {selectedProject ? `${selectedProject.name} color` : "Project color"}
+                {selectedProject ? t("agent.presetDialog.projectColor", { name: selectedProject.name }) : t("agent.presetDialog.projectColorDefault")}
               </span>
             </div>
-            <div className="grid grid-cols-6 gap-1.5" role="radiogroup" aria-label="Agent icon">
+            <div className="grid grid-cols-6 gap-1.5" role="radiogroup" aria-label={t("agent.presetDialog.iconGroupAria")}>
               {AGENT_PRESET_ICONS.map((option) => (
                 <button
                   aria-checked={icon === option}
-                  aria-label={AGENT_PRESET_ICON_LABELS[option]}
+                  aria-label={t(AGENT_PRESET_ICON_LABELS[option])}
                   className={`no-drag cursor-interaction flex h-12 min-w-0 items-center justify-center rounded-xl border outline-none focus-visible:ring-2 focus-visible:ring-token-focus-border ${icon === option ? "border-token-foreground/55 bg-token-list-hover-background" : "border-transparent hover:bg-token-list-hover-background"}`}
                   disabled={busy || readOnly}
                   key={option}
                   onClick={() => setIcon(option)}
                   role="radio"
-                  title={AGENT_PRESET_ICON_LABELS[option]}
+                  title={t(AGENT_PRESET_ICON_LABELS[option])}
                   type="button"
                 >
                   <AgentPresetLogo color={selectedProject?.color} icon={option} size={32} />
@@ -291,66 +295,66 @@ export function AgentPresetDialog({ busy = false, contexts, initialProjectEeId, 
           <section className="grid grid-cols-2 gap-3">
             <OcSelect
               disabled={busy || readOnly || modelsLoading}
-              label="Model"
+              label={t("agent.presetDialog.modelLabel")}
               onChange={chooseModel}
               options={providerOptions}
-              placeholder="Choose a model"
+              placeholder={t("agent.presetDialog.chooseModel")}
               showLabel
               stretch
               value={providerModel ? JSON.stringify([providerInterfaceId, providerModel]) : ""}
             />
             <OcSelect
               disabled={busy || readOnly || reasoningOptions.length <= 1}
-              label="Reasoning"
+              label={t("agent.presetDialog.reasoningLabel")}
               onChange={setReasoningEffort}
-              options={reasoningOptions.map((effort) => ({ value: effort, label: reasoningLabel(effort) }))}
-              placeholder={reasoningOptions.length ? "Choose reasoning" : "Provider default"}
+              options={reasoningOptions.map((effort) => ({ value: effort, label: reasoningLabel(effort, t) }))}
+              placeholder={reasoningOptions.length ? t("agent.presetDialog.chooseReasoning") : t("agent.presetDialog.providerDefault")}
               showLabel
               stretch
               value={reasoningEffort}
             />
-            <OcSelect disabled={busy || readOnly || !selectedProvider || !providerModel} label="Speed"
+            <OcSelect disabled={busy || readOnly || !selectedProvider || !providerModel} label={t("agent.presetDialog.speedLabel")}
               onChange={setServiceTier} showLabel stretch value={serviceTier}
-              placeholder="Choose speed"
+              placeholder={t("agent.presetDialog.chooseSpeed")}
               options={selectedProvider ? providerServiceTiers(selectedProvider, providerModel).map((tier) => ({ value: tier.id, label: tier.name })) : []} />
           </section>
 
           <AgentChoiceDisclosure
-            description="Connectors and tools offered to each new task."
-            empty="This Agent template exposes no applications in the selected project."
-            items={applicationChoiceItems(applications, unavailableApplications)}
+            description={t("agent.presetDialog.applicationsDescription")}
+            empty={t("agent.presetDialog.applicationsEmpty")}
+            items={applicationChoiceItems(applications, unavailableApplications, t)}
             open={openChoiceSection === "applications"}
             readOnly={busy || readOnly}
             selectedIds={applicationIds}
-            title="Applications"
+            title={t("agent.presetDialog.applicationsTitle")}
             onOpenChange={() => setOpenChoiceSection((current) => current === "applications" ? null : "applications")}
             onToggle={(id) => setApplicationIds((current) => toggleId(current, id))}
           />
 
           <AgentChoiceDisclosure
-            description="Artifact bindings for skills, memory, and prepared context."
-            empty="No skill, memory, or context artifact packages are available to this Agent template."
-            items={applicationChoiceItems(contextArtifacts, unavailableContextArtifacts)}
+            description={t("agent.presetDialog.knowledgeDescription")}
+            empty={t("agent.presetDialog.knowledgeEmpty")}
+            items={applicationChoiceItems(contextArtifacts, unavailableContextArtifacts, t)}
             open={openChoiceSection === "context"}
             readOnly={busy || readOnly}
             selectedIds={applicationIds}
-            title="Knowledge & memory"
+            title={t("agent.presetDialog.knowledgeTitle")}
             onOpenChange={() => setOpenChoiceSection((current) => current === "context" ? null : "context")}
             onToggle={(id) => setApplicationIds((current) => toggleId(current, id))}
           />
 
           <AgentChoiceDisclosure
-            description="Execution surfaces prepared only when a task creates its real run."
-            empty="This Agent template exposes no Worker Environments in the selected project."
+            description={t("agent.presetDialog.environmentsDescription")}
+            empty={t("agent.presetDialog.environmentsEmpty")}
             items={drivers.map((driver) => ({
               id: driver.name,
-              label: displayName(driver.name),
-              description: driver.capabilities.join(" · ") || `${driver.toolIds.length} tools`,
+              label: driverLabel(driver.name, t),
+              description: driver.capabilities.join(" · ") || t(driver.toolIds.length === 1 ? "agent.presetDialog.toolCount_one" : "agent.presetDialog.toolCount_other", { count: driver.toolIds.length }),
             }))}
             open={openChoiceSection === "environments"}
             readOnly={busy || readOnly}
             selectedIds={driverNames}
-            title="Worker Environments"
+            title={t("agent.presetDialog.environmentsTitle")}
             onOpenChange={() => setOpenChoiceSection((current) => current === "environments" ? null : "environments")}
             onToggle={(id) => setDriverNames((current) => toggleId(current, id))}
           />
@@ -358,8 +362,7 @@ export function AgentPresetDialog({ busy = false, contexts, initialProjectEeId, 
           <aside className="flex items-start gap-2.5 rounded-xl bg-token-foreground/[0.035] p-3">
             <Glyph className="mt-0.5 shrink-0 text-token-description-foreground" name="lightbulb" size={17} />
             <p className="m-0 text-sm leading-5 text-token-description-foreground">
-              These defaults are applied only when a new task starts. Applications, context, and Worker Environments can still be removed before sending.
-              {" "}Choose Project access or Full access separately for each task in its composer.
+              {t("agent.presetDialog.defaultsNote")}
             </p>
           </aside>
 
@@ -368,22 +371,22 @@ export function AgentPresetDialog({ busy = false, contexts, initialProjectEeId, 
         <OcDialogFooter
           className="mt-3 min-h-0 border-token-border/40 px-0 pb-0 pt-4"
           leading={!readOnly && preset ? deleteConfirm ? (
-            <span className="text-token-error-foreground">Delete this agent? Existing runs stay intact.</span>
+            <span className="text-token-error-foreground">{t("agent.presetDialog.deletePrompt")}</span>
           ) : (
-            <OcButton disabled={busy} leadingIcon="trash" onClick={() => setDeleteConfirm(true)} tone="danger" variant="ghost">Delete agent</OcButton>
+            <OcButton disabled={busy} leadingIcon="trash" onClick={() => setDeleteConfirm(true)} tone="danger" variant="ghost">{t("agent.presetDialog.deleteAgent")}</OcButton>
           ) : undefined}
         >
           {readOnly ? (
-            <OcButton onClick={onCancel} variant="primary">Close</OcButton>
+            <OcButton onClick={onCancel} variant="primary">{t("agent.presetDialog.close")}</OcButton>
           ) : deleteConfirm && preset ? (
             <>
-              <OcButton disabled={busy} onClick={() => setDeleteConfirm(false)} variant="ghost">Cancel</OcButton>
-              <OcButton disabled={busy} onClick={() => onDelete(preset.id)} tone="danger" variant="secondary">Delete</OcButton>
+              <OcButton disabled={busy} onClick={() => setDeleteConfirm(false)} variant="ghost">{t("agent.presetDialog.cancel")}</OcButton>
+              <OcButton disabled={busy} onClick={() => onDelete(preset.id)} tone="danger" variant="secondary">{t("agent.presetDialog.delete")}</OcButton>
             </>
           ) : (
             <>
-              <OcButton disabled={busy} onClick={onCancel} variant="ghost">Cancel</OcButton>
-              <OcButton disabled={busy || Boolean(invalidReason)} type="submit" variant="primary">{preset ? "Save" : "Create agent"}</OcButton>
+              <OcButton disabled={busy} onClick={onCancel} variant="ghost">{t("agent.presetDialog.cancel")}</OcButton>
+              <OcButton disabled={busy || Boolean(invalidReason)} type="submit" variant="primary">{preset ? t("agent.presetDialog.save") : t("agent.presetDialog.createAgent")}</OcButton>
             </>
           )}
         </OcDialogFooter>
@@ -410,6 +413,7 @@ function AgentChoiceDisclosure({ description, empty, items, open, readOnly, sele
   onOpenChange: () => void;
   onToggle: (id: string) => void;
 }) {
+  const t = useTranslate();
   const choosableItems = items.filter((item) => !item.unavailable || selectedIds.includes(item.id));
   const selectedCount = items.filter((item) => selectedIds.includes(item.id)).length;
   return (
@@ -425,7 +429,7 @@ function AgentChoiceDisclosure({ description, empty, items, open, readOnly, sele
           <span className="mt-0.5 block truncate text-xs leading-4 text-token-description-foreground">{description}</span>
         </span>
         <span className="shrink-0 text-sm text-token-description-foreground">
-          {choosableItems.length ? `${selectedCount} of ${choosableItems.length}` : "None"}
+          {choosableItems.length ? t("agent.presetDialog.selectedOfTotal", { selected: selectedCount, total: choosableItems.length }) : t("agent.presetDialog.none")}
         </span>
         <Glyph className={`shrink-0 transition-transform duration-basic ${open ? "rotate-180" : ""}`} name="chevronDown" size={15} />
       </button>
@@ -504,25 +508,25 @@ function validateSelection(input: {
   reasoningEffort: string;
   serviceTier?: string;
   worker: ChatWorkerChoice | null;
-}): string {
-  if (!input.name.trim()) return "Enter an agent name.";
-  if (!input.context) return "The selected project is not available in the current Octopus OS scope.";
-  if (!input.worker) return "The selected Project has no reusable worker template.";
+}, t: Translate): string {
+  if (!input.name.trim()) return t("agent.presetDialog.validationName");
+  if (!input.context) return t("agent.presetDialog.validationProject");
+  if (!input.worker) return t("agent.presetDialog.validationWorker");
   if (
     !input.provider
     || !input.worker.providerInterfaceIds.includes(input.providerInterfaceId)
     || !input.providerModel
     || !providerModels(input.provider).some((model) => model.model === input.providerModel)
-  ) return "Choose a model interface allowed by this Agent template.";
-  if (!providerServiceTierAvailable(input.provider, input.providerModel, input.serviceTier ?? "")) return `Model '${input.providerModel}' does not advertise service tier '${input.serviceTier}'. Choose an available speed.`;
+  ) return t("agent.presetDialog.validationModel");
+  if (!providerServiceTierAvailable(input.provider, input.providerModel, input.serviceTier ?? "")) return t("agent.presetDialog.validationServiceTier", { model: input.providerModel, tier: input.serviceTier ?? "" });
   const efforts = providerReasoningEfforts(input.provider, input.providerModel);
-  if (efforts.length ? !efforts.includes(input.reasoningEffort) : Boolean(input.reasoningEffort)) return "The selected reasoning level is no longer supported by this model.";
+  if (efforts.length ? !efforts.includes(input.reasoningEffort) : Boolean(input.reasoningEffort)) return t("agent.presetDialog.validationReasoning");
   const applicationIds = new Set(input.worker.applications.map((application) => application.id));
   const missingApplication = input.applicationIds.find((id) => !applicationIds.has(id));
-  if (missingApplication) return `Application '${missingApplication}' is no longer available to this Agent template.`;
+  if (missingApplication) return t("agent.presetDialog.validationApplication", { name: missingApplication });
   const driverNames = new Set(input.worker.drivers.map((driver) => driver.name));
   const missingDriver = input.driverNames.find((name) => !driverNames.has(name));
-  if (missingDriver) return `Worker Environment '${missingDriver}' is no longer available to this Agent template.`;
+  if (missingDriver) return t("agent.presetDialog.validationDriver", { name: missingDriver });
   try {
     executionContextTaskCapabilities(
       input.contexts,
@@ -544,12 +548,13 @@ function toggleId(values: readonly string[], id: string): string[] {
 function applicationChoiceItems(
   available: readonly ChatApplicationChoice[],
   unavailable: readonly ChatUnavailableApplicationChoice[],
+  t: Translate,
 ): AgentChoiceOption[] {
   return [
     ...available.map((application) => ({
       id: application.id,
       label: application.name,
-      description: application.description || applicationBindingSummary(application),
+      description: application.description || applicationBindingSummary(application, t),
     })),
     ...unavailable.map((application) => ({
       id: application.id,
@@ -560,14 +565,14 @@ function applicationChoiceItems(
   ];
 }
 
-function applicationBindingSummary(application: ChatApplicationChoice): string {
+function applicationBindingSummary(application: ChatApplicationChoice, t: Translate): string {
   const bindings = application.artifactBindings.length;
   const interfaces = application.interfaces.length;
   const tools = application.taskCapabilities.tools.length;
   return [
-    bindings ? `${bindings} artifact ${bindings === 1 ? "binding" : "bindings"}` : "",
-    interfaces ? `${interfaces} ${interfaces === 1 ? "interface" : "interfaces"}` : "",
-    tools ? `${tools} ${tools === 1 ? "tool" : "tools"}` : "",
+    bindings ? t(bindings === 1 ? "agent.presetDialog.bindingCount_one" : "agent.presetDialog.bindingCount_other", { count: bindings }) : "",
+    interfaces ? t(interfaces === 1 ? "agent.presetDialog.interfaceCount_one" : "agent.presetDialog.interfaceCount_other", { count: interfaces }) : "",
+    tools ? t(tools === 1 ? "agent.presetDialog.toolCount_one" : "agent.presetDialog.toolCount_other", { count: tools }) : "",
   ].filter(Boolean).join(" · ") || application.id;
 }
 
@@ -576,7 +581,7 @@ function displayName(value: string): string {
   return words ? words[0].toLocaleUpperCase() + words.slice(1) : value;
 }
 
-function reasoningLabel(value: string): string {
+function reasoningLabel(value: string, t: Translate): string {
   const normalized = displayName(value);
-  return normalized === "Xhigh" ? "Extra high" : normalized;
+  return normalized === "Xhigh" ? t("agent.presetDialog.reasoningExtraHigh") : normalized;
 }

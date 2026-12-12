@@ -6,6 +6,7 @@ import type {
 } from "../electron";
 import { OcIconButton, OcSegmented } from "../design-system/components";
 import { hasCodexUsageBridge, readCodexUsage } from "../usageClient";
+import { useTranslate, type Translate } from "../i18n/I18nProvider";
 import { OctopusLoadingState } from "./OctopusLoadingLogo";
 import "./UsageView.css";
 
@@ -46,11 +47,7 @@ type DailyPoint = UsageTotals & {
 type Point = { x: number; y: number };
 type CurveSegment = { from: Point; c1: Point; c2: Point; to: Point };
 
-const WINDOW_OPTIONS: Array<{ value: UsageWindowValue; label: string }> = [
-  { value: "7", label: "7 days" },
-  { value: "30", label: "30 days" },
-  { value: "90", label: "90 days" },
-];
+const WINDOW_VALUES: UsageWindowValue[] = ["7", "30", "90"];
 
 const EMPTY_TOTALS: UsageTotals = {
   totalTokens: 0,
@@ -71,6 +68,7 @@ const VIEW_HEIGHT = 236;
 const PLOT_TOP = 8;
 
 export function UsageView({ query }: { query: string }) {
+  const t = useTranslate();
   const [windowValue, setWindowValue] = useState<UsageWindowValue>("30");
   const windowDays = Number(windowValue) as OctopusCodexUsageWindowDays;
   const [metric, setMetric] = useState<UsageMetric>("cost");
@@ -81,7 +79,7 @@ export function UsageView({ query }: { query: string }) {
   useEffect(() => {
     let cancelled = false;
     if (!hasCodexUsageBridge()) {
-      setState({ loading: false, snapshot: null, error: "Usage reads local Codex transcripts in the Octopus desktop app." });
+      setState({ loading: false, snapshot: null, error: t("usage.usage.bridgeUnavailable") });
       return () => { cancelled = true; };
     }
     setState((previous) => ({ ...previous, loading: true, error: "" }));
@@ -104,7 +102,7 @@ export function UsageView({ query }: { query: string }) {
     return () => { cancelled = true; };
   }, [refreshGeneration, windowDays]);
 
-  const model = useMemo(() => buildUsageModel(state.snapshot), [state.snapshot]);
+  const model = useMemo(() => buildUsageModel(state.snapshot, t), [state.snapshot, t]);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const modelRows = useMemo(
     () => model.models.filter((row) => row.label.toLocaleLowerCase().includes(normalizedQuery)),
@@ -120,20 +118,24 @@ export function UsageView({ query }: { query: string }) {
   const pricedShare = model.totals.totalTokens === 0 ? 0 : model.totals.pricedTokens / model.totals.totalTokens;
   const unpricedShare = model.totals.totalTokens === 0 ? 0 : model.totals.unpricedTokens / model.totals.totalTokens;
   const rawInputCost = model.totals.costUsd + model.totals.cacheSavingsUsd;
+  const windowOptions = WINDOW_VALUES.map((value) => ({
+    value,
+    label: t("usage.usage.windowDays", { count: value }),
+  }));
 
   return (
     <section className="usage-view">
       <header className="usage-header">
         <div>
-          <h1>Usage</h1>
-          <p>{formatWindow(state.snapshot, windowDays)}</p>
+          <h1>{t("usage.usage.title")}</h1>
+          <p>{formatWindow(state.snapshot, windowDays, t)}</p>
         </div>
         <div className="usage-header-actions">
           <OcSegmented
             className="usage-control-group"
-            label="Usage time range"
+            label={t("usage.usage.timeRange")}
             onChange={setWindowValue}
-            options={WINDOW_OPTIONS}
+            options={windowOptions}
             size="sm"
             value={windowValue}
           />
@@ -141,7 +143,7 @@ export function UsageView({ query }: { query: string }) {
             className={`usage-refresh${state.loading ? " is-loading" : ""}`}
             disabled={state.loading || !hasCodexUsageBridge()}
             glyph="refresh"
-            label="Refresh usage"
+            label={t("usage.usage.refresh")}
             onClick={() => setRefreshGeneration((generation) => generation + 1)}
             size="sm"
             variant="ghost"
@@ -152,23 +154,23 @@ export function UsageView({ query }: { query: string }) {
       {state.error ? <UsageNotice tone="error">{state.error}</UsageNotice> : null}
       {state.snapshot?.source.status === "partial" ? (
         <UsageNotice tone="warning">
-          Some transcript records could not be read. Totals include every valid record found in this scan.
+          {t("usage.usage.partialRecords")}
         </UsageNotice>
       ) : null}
       {state.snapshot?.source.status === "missing" ? (
-        <UsageNotice tone="neutral">No local Codex session directory was found.</UsageNotice>
+        <UsageNotice tone="neutral">{t("usage.usage.missingSource")}</UsageNotice>
       ) : null}
       {state.snapshot?.source.status === "failed" ? (
-        <UsageNotice tone="error">{state.snapshot.source.message || "The local Codex session directory could not be scanned."}</UsageNotice>
+        <UsageNotice tone="error">{state.snapshot.source.message || t("usage.usage.scanFailed")}</UsageNotice>
       ) : null}
 
       {state.loading && !state.snapshot ? (
-        <OctopusLoadingState className="usage-loading" label="Scanning local Codex transcripts" />
+        <OctopusLoadingState className="usage-loading" label={t("usage.usage.scanning")} />
       ) : (
         <>
           <section className="usage-feature-grid">
             <div className="usage-summary">
-              <div className="usage-kicker">{metric === "cost" ? "Raw API-equivalent cost" : "Processed tokens"}</div>
+              <div className="usage-kicker">{metric === "cost" ? t("usage.usage.rawCost") : t("usage.usage.processedTokens")}</div>
               <strong className="usage-headline">
                 {metric === "cost"
                   ? model.hasPricedUsage ? `${formatUsd(model.totals.costUsd)}*` : "—"
@@ -176,8 +178,8 @@ export function UsageView({ query }: { query: string }) {
               </strong>
               <p>
                 {metric === "cost"
-                  ? "* estimated from public API rates, not your subscription bill"
-                  : `${formatCount(state.snapshot?.source.distinctSessions ?? 0)} local Codex sessions`}
+                  ? t("usage.usage.estimatedNote")
+                  : t("usage.usage.localSessions", { count: formatCount(state.snapshot?.source.distinctSessions ?? 0) })}
               </p>
               <div className="usage-provider-row">
                 <div className="usage-provider-heading">
@@ -187,21 +189,21 @@ export function UsageView({ query }: { query: string }) {
                 <div className="usage-provider-track"><span style={{ width: `${Math.max(0, Math.min(100, pricedShare * 100))}%` }} /></div>
                 <small>
                   {metric === "cost"
-                    ? `${formatPercent(pricedShare)} model-priced · ${formatTokens(model.totals.totalTokens)} tokens`
-                    : `${formatPercent(cachedShare)} of observed input read from cache`}
+                    ? t("usage.usage.modelPriced", { percent: formatPercent(pricedShare), tokens: formatTokens(model.totals.totalTokens) })
+                    : t("usage.usage.cachedInputShare", { percent: formatPercent(cachedShare) })}
                 </small>
               </div>
             </div>
 
             <div className="usage-chart-section">
               <div className="usage-section-heading">
-                <h2>Daily {metric === "cost" ? "cost" : "processed tokens"}</h2>
+                <h2>{metric === "cost" ? t("usage.usage.dailyCost") : t("usage.usage.dailyTokens")}</h2>
                 <div className="usage-chart-controls">
                   <OcSegmented
                     className="usage-control-group is-compact"
-                    label="Chart metric"
+                    label={t("usage.usage.chartMetric")}
                     onChange={setMetric}
-                    options={[{ value: "cost", label: "Cost" }, { value: "tokens", label: "Tokens" }]}
+                    options={[{ value: "cost", label: t("usage.usage.cost") }, { value: "tokens", label: t("usage.usage.tokens") }]}
                     value={metric}
                   />
                   <span className="usage-legend"><OpenAIMark />Codex</span>
@@ -213,28 +215,28 @@ export function UsageView({ query }: { query: string }) {
 
           <section className="usage-metric-strip">
             <UsageMetricCell
-              detail={`${formatTokens(activeDays === 0 ? 0 : model.totals.totalTokens / activeDays)} per active day`}
-              label="Processed tokens"
+              detail={t("usage.usage.perActiveDay", { value: formatTokens(activeDays === 0 ? 0 : model.totals.totalTokens / activeDays) })}
+              label={t("usage.usage.processedTokens")}
               value={formatTokens(model.totals.totalTokens)}
             />
             <UsageMetricCell
-              detail={`${formatPercent(cachedShare)} of observed input`}
-              label="Cached input"
+              detail={t("usage.usage.observedInputShare", { percent: formatPercent(cachedShare) })}
+              label={t("usage.usage.cachedInput")}
               value={formatTokens(model.totals.cachedInputTokens)}
             />
             <UsageMetricCell
-              detail={`${formatTokens(model.totals.cacheCreationTokens)} cache writes`}
-              label="Uncached input"
+              detail={t("usage.usage.cacheWrites", { tokens: formatTokens(model.totals.cacheCreationTokens) })}
+              label={t("usage.usage.uncachedInput")}
               value={formatTokens(model.totals.uncachedInputTokens)}
             />
             <UsageMetricCell
-              detail={`includes ${formatTokens(model.totals.reasoningTokens)} reasoning`}
-              label="Output"
+              detail={t("usage.usage.outputReasoning", { tokens: formatTokens(model.totals.reasoningTokens) })}
+              label={t("usage.usage.output")}
               value={formatTokens(model.totals.outputTokens)}
             />
             <UsageMetricCell
-              detail={rawInputCost > 0 ? `${(model.totals.cacheSavingsUsd / rawInputCost * 100).toFixed(1)}% of full input cost` : "vs full input rates"}
-              label="Cache savings"
+              detail={rawInputCost > 0 ? t("usage.usage.cacheSavingsDetail", { percent: (model.totals.cacheSavingsUsd / rawInputCost * 100).toFixed(1) }) : t("usage.usage.vsFullRates")}
+              label={t("usage.usage.cacheSavings")}
               value={model.hasPricedUsage ? formatUsd(model.totals.cacheSavingsUsd) : "—"}
             />
           </section>
@@ -242,12 +244,12 @@ export function UsageView({ query }: { query: string }) {
           <section className="usage-detail-grid">
             <div className="usage-breakdown">
               <div className="usage-section-heading">
-                <h2>Breakdown</h2>
+                <h2>{t("usage.usage.breakdown")}</h2>
                 <OcSegmented
                   className="usage-control-group is-compact"
-                  label="Usage breakdown"
+                  label={t("usage.usage.usageBreakdown")}
                   onChange={setBreakdown}
-                  options={[{ value: "model", label: "Model" }, { value: "day", label: "Day" }]}
+                  options={[{ value: "model", label: t("usage.usage.model") }, { value: "day", label: t("usage.usage.day") }]}
                   value={breakdown}
                 />
               </div>
@@ -259,17 +261,17 @@ export function UsageView({ query }: { query: string }) {
             </div>
 
             <aside className="usage-quality">
-              <h2>Cost quality</h2>
+              <h2>{t("usage.usage.costQuality")}</h2>
               <dl>
-                <QualityRow label="Model priced" value={formatPercent(pricedShare)} />
-                <QualityRow label="Unpriced" value={formatPercent(unpricedShare)} />
-                <QualityRow label="Cache savings" value={model.hasPricedUsage ? formatUsd(model.totals.cacheSavingsUsd) : "—"} />
-                <QualityRow label="Pricing" value={formatPricingStatus(state.snapshot)} />
+                <QualityRow label={t("usage.usage.modelPricedLabel")} value={formatPercent(pricedShare)} />
+                <QualityRow label={t("usage.usage.unpriced")} value={formatPercent(unpricedShare)} />
+                <QualityRow label={t("usage.usage.cacheSavings")} value={model.hasPricedUsage ? formatUsd(model.totals.cacheSavingsUsd) : "—"} />
+                <QualityRow label={t("usage.usage.pricing")} value={formatPricingStatus(state.snapshot, t)} />
               </dl>
               <div className="usage-source-detail">
-                <span>Local source</span>
-                <b>{formatCount((state.snapshot?.source.scannedFiles ?? 0) + (state.snapshot?.source.cachedFiles ?? 0))} files</b>
-                <small>{state.snapshot ? `${state.snapshot.scanDurationMs.toLocaleString()} ms · ${state.snapshot.source.path}` : "Waiting for desktop source"}</small>
+                <span>{t("usage.usage.localSource")}</span>
+                <b>{t("usage.usage.filesCount", { count: formatCount((state.snapshot?.source.scannedFiles ?? 0) + (state.snapshot?.source.cachedFiles ?? 0)) })}</b>
+                <small>{state.snapshot ? `${state.snapshot.scanDurationMs.toLocaleString()} ms · ${state.snapshot.source.path}` : t("usage.usage.waitingForSource")}</small>
               </div>
             </aside>
           </section>
@@ -298,15 +300,16 @@ function QualityRow({ label, value }: { label: string; value: string }) {
 }
 
 function ModelTable({ rows, totalCost }: { rows: UsageRow[]; totalCost: number }) {
+  const t = useTranslate();
   return (
     <table className="usage-table">
-      <thead><tr><th scope="col">Model</th><th scope="col">Cost</th><th scope="col">Share</th><th scope="col">Tokens</th></tr></thead>
+      <thead><tr><th scope="col">{t("usage.usage.model")}</th><th scope="col">{t("usage.usage.cost")}</th><th scope="col">{t("usage.usage.share")}</th><th scope="col">{t("usage.usage.tokens")}</th></tr></thead>
       <tbody>
         {rows.length === 0 ? <EmptyTableRow /> : rows.map((row) => (
           <tr key={row.id}>
             <td><span className="usage-model-name"><OpenAIMark />{row.label}</span></td>
             <td>{row.priced ? formatUsd(row.costUsd) : "—"}</td>
-            <td>{row.priced && totalCost > 0 ? formatPercent(row.costUsd / totalCost) : "Unpriced"}</td>
+            <td>{row.priced && totalCost > 0 ? formatPercent(row.costUsd / totalCost) : t("usage.usage.unpriced")}</td>
             <td>{formatTokens(row.totalTokens)}</td>
           </tr>
         ))}
@@ -316,9 +319,10 @@ function ModelTable({ rows, totalCost }: { rows: UsageRow[]; totalCost: number }
 }
 
 function DayTable({ rows }: { rows: DailyPoint[] }) {
+  const t = useTranslate();
   return (
     <table className="usage-table">
-      <thead><tr><th scope="col">Day</th><th scope="col">Cost</th><th scope="col">Cached input</th><th scope="col">Tokens</th></tr></thead>
+      <thead><tr><th scope="col">{t("usage.usage.day")}</th><th scope="col">{t("usage.usage.cost")}</th><th scope="col">{t("usage.usage.cachedInput")}</th><th scope="col">{t("usage.usage.tokens")}</th></tr></thead>
       <tbody>
         {rows.length === 0 ? <EmptyTableRow /> : rows.map((row) => (
           <tr key={row.day}>
@@ -334,10 +338,12 @@ function DayTable({ rows }: { rows: DailyPoint[] }) {
 }
 
 function EmptyTableRow() {
-  return <tr><td className="usage-empty-row" colSpan={4}>No matching activity in this window.</td></tr>;
+  const t = useTranslate();
+  return <tr><td className="usage-empty-row" colSpan={4}>{t("usage.usage.emptyActivity")}</td></tr>;
 }
 
 function UsageChart({ daily, metric }: { daily: DailyPoint[]; metric: UsageMetric }) {
+  const t = useTranslate();
   const plotRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const chart = useMemo(() => buildChart(daily, metric), [daily, metric]);
@@ -357,7 +363,7 @@ function UsageChart({ daily, metric }: { daily: DailyPoint[]; metric: UsageMetri
         {chart.ticks.map((tick) => <span key={tick} style={{ top: `${chart.toY(tick) / VIEW_HEIGHT * 100}%` }}>{tick === 0 ? "0" : format(tick)}</span>)}
       </div>
       <div
-        aria-label={`Daily Codex ${metric === "cost" ? "API-equivalent cost" : "processed tokens"}`}
+        aria-label={metric === "cost" ? t("usage.usage.chartAriaCost") : t("usage.usage.chartAriaTokens")}
         className="usage-chart-plot"
         onBlur={() => setActiveIndex(null)}
         onKeyDown={(event) => {
@@ -408,10 +414,10 @@ function OpenAIMark() {
   );
 }
 
-function buildUsageModel(snapshot: OctopusCodexUsageSnapshot | null) {
+function buildUsageModel(snapshot: OctopusCodexUsageSnapshot | null, t: Translate) {
   const buckets = snapshot?.buckets ?? [];
   const totals = buckets.reduce((sum, bucket) => addBucket(sum, bucket), { ...EMPTY_TOTALS });
-  const models = groupRows(buckets, (bucket) => bucket.model || "Unknown model");
+  const models = groupRows(buckets, (bucket) => bucket.model || t("usage.usage.unknownModel"));
   const days = snapshot ? enumerateDays(snapshot.sinceDay, snapshot.untilDay) : [];
   const byDay = new Map<string, UsageTotals>();
   for (const bucket of buckets) byDay.set(bucket.day, addBucket(byDay.get(bucket.day) ?? { ...EMPTY_TOTALS }, bucket));
@@ -531,15 +537,15 @@ function enumerateDays(sinceDay: string, untilDay: string): string[] {
   return days;
 }
 
-function formatWindow(snapshot: OctopusCodexUsageSnapshot | null, windowDays: number): string {
-  if (!snapshot) return `Last ${windowDays} days`;
-  return `${formatDayShort(snapshot.sinceDay)} to ${formatDayShort(snapshot.untilDay)}`;
+function formatWindow(snapshot: OctopusCodexUsageSnapshot | null, windowDays: number, t: Translate): string {
+  if (!snapshot) return t("usage.usage.lastDays", { count: windowDays });
+  return t("usage.usage.dateRange", { start: formatDayShort(snapshot.sinceDay), end: formatDayShort(snapshot.untilDay) });
 }
 
-function formatPricingStatus(snapshot: OctopusCodexUsageSnapshot | null): string {
-  if (!snapshot) return "Unavailable";
-  if (snapshot.pricing.status === "unavailable") return "Unavailable";
-  return snapshot.pricing.status === "fresh" ? "Current" : "Cached";
+function formatPricingStatus(snapshot: OctopusCodexUsageSnapshot | null, t: Translate): string {
+  if (!snapshot) return t("usage.usage.unavailable");
+  if (snapshot.pricing.status === "unavailable") return t("usage.usage.unavailable");
+  return snapshot.pricing.status === "fresh" ? t("usage.usage.pricingCurrent") : t("usage.usage.pricingCached");
 }
 
 function formatDayShort(day: string): string {

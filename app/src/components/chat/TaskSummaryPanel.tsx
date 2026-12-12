@@ -20,6 +20,7 @@ import {
 } from "./subagentActivity";
 import { collectTaskSources, type TaskSourceRow } from "./taskSourcesPane";
 import type { ChatRenderMessage } from "./types";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 
 type Props = {
   active?: boolean;
@@ -61,14 +62,15 @@ export function TaskSummaryPanel({
   onRevealMessage,
   onShowAllSources,
 }: Props) {
+  const t = useTranslate();
   const openArtifactFiles = useOpenArtifactFiles();
   const plan = useMemo(() => [...messages].reverse().find((message) => message.eventKind === "plan" && message.text.trim()), [messages]);
   const outputs = useMemo(() => messages.flatMap((message): OutputRow[] => {
     const resource = artifactEndResourceFromMessage(message);
     return resource ? [{ message, resource }] : [];
   }), [messages]);
-  const backgroundProcesses = useMemo(() => collectBackgroundProcesses(messages), [messages]);
-  const subagents = useMemo(() => collectSubagents(messages), [messages]);
+  const backgroundProcesses = useMemo(() => collectBackgroundProcesses(messages, t), [messages, t]);
+  const subagents = useMemo(() => collectSubagents(messages, t), [messages, t]);
   const sources = useMemo(() => collectTaskSources(messages), [messages]);
   const workerEnvironments = runProjection?.workerEnvironments.length
     ? runProjection.workerEnvironments
@@ -76,13 +78,13 @@ export function TaskSummaryPanel({
       ? [runProjection.workerEnvironment]
       : [];
   const visibleSources = sources.slice(0, 3);
-  const planTitle = plan ? taskSummaryPlanTitle(plan) : "";
+  const planTitle = plan ? taskSummaryPlanTitle(plan, t) : "";
 
   return (
     <div className="task-summary-shell">
       <div className="task-summary-scroll">
         <div className="task-summary-content">
-        <section className="task-summary-section" aria-label="Environments">
+        <section className="task-summary-section" aria-label={t("chat.taskSummary.environmentsAria")}>
           <div className="task-summary-section-body">
             {workerEnvironments.length ? (
               <TaskEnvironmentSummary
@@ -91,12 +93,12 @@ export function TaskSummaryPanel({
                 surfaces={surfaces}
               />
             ) : null}
-            {!workerEnvironments.length ? <p className="task-environment-empty">{runProjection ? "No environments attached to this task" : "Environment information unavailable"}</p> : null}
+            {!workerEnvironments.length ? <p className="task-environment-empty">{runProjection ? t("chat.taskSummary.noEnvironments") : t("chat.taskSummary.environmentInfoUnavailable")}</p> : null}
           </div>
         </section>
 
         {outputs.length ? (
-          <SummarySection count={String(outputs.length)} title="Outputs">
+          <SummarySection count={String(outputs.length)} title={t("chat.taskSummary.outputs")}>
             <div className="task-summary-list">
               {outputs.map(({ message, resource }) => (
                 <div className="task-summary-artifact-row" key={message.id}>
@@ -104,11 +106,11 @@ export function TaskSummaryPanel({
                     <span className="task-summary-row-leading"><Glyph name={message.error ? "warning" : "artifact"} size={16} /></span>
                     <span className="task-summary-row-copy">
                       <span className="task-summary-row-title">{resource.filename}</span>
-                      <span className="task-summary-row-meta">{formatTime(message.createdAtMs)}</span>
+                      <span className="task-summary-row-meta">{formatTime(message.createdAtMs, t)}</span>
                     </span>
                     <Glyph className="task-summary-row-chevron" name="chevronDown" size={13} />
                   </button>
-                  <OcIconButton className="task-summary-artifact-action" glyph="artifact" label="Open artifact" onClick={() => openArtifactFiles(resource.reference)} size="xs" variant="ghost" />
+                  <OcIconButton className="task-summary-artifact-action" glyph="artifact" label={t("chat.taskSummary.openArtifact")} onClick={() => openArtifactFiles(resource.reference)} size="xs" variant="ghost" />
                 </div>
               ))}
             </div>
@@ -116,7 +118,7 @@ export function TaskSummaryPanel({
         ) : null}
 
         {plan ? (
-          <SummarySection title="Plan">
+          <SummarySection title={t("chat.taskSummary.plan")}>
             <button className="task-summary-row task-summary-plan" onClick={() => onRevealMessage(plan.id)} type="button">
               <span className="task-summary-row-leading"><Glyph name="taskPlan" size={16} /></span>
               <span className="task-summary-plan-title" title={plan.text}>{planTitle}</span>
@@ -125,7 +127,7 @@ export function TaskSummaryPanel({
         ) : null}
 
         {subagents.length ? (
-          <SummarySection count={String(subagents.length)} title="Related agents">
+          <SummarySection count={String(subagents.length)} title={t("chat.taskSummary.relatedAgents")}>
             <SubagentSummary items={subagents} />
             <div className="task-summary-list task-summary-related-agents">
               {subagents.map((item) => (
@@ -142,7 +144,7 @@ export function TaskSummaryPanel({
         ) : null}
 
         {backgroundProcesses.length ? (
-          <SummarySection count={String(backgroundProcesses.length)} title="Background processes">
+          <SummarySection count={String(backgroundProcesses.length)} title={t("chat.taskSummary.backgroundProcesses")}>
             <div className="task-summary-list">
               {backgroundProcesses.map((item) => (
                 <button className="task-summary-row" key={item.id} onClick={() => onRevealMessage(item.messageId)} type="button">
@@ -161,7 +163,7 @@ export function TaskSummaryPanel({
         ) : null}
 
         {sources.length ? (
-          <SummarySection count={String(sources.length)} title="Sources">
+          <SummarySection count={String(sources.length)} title={t("chat.taskSummary.sources")}>
             <div className="task-summary-list">
               {visibleSources.map((source) => (
                 <ArtifactSourceRow key={source.id} onOpen={openArtifactFiles} source={source} />
@@ -228,6 +230,7 @@ function SummarySection({ children, count, title }: { children: React.ReactNode;
 }
 
 function SubagentSummary({ items }: { items: SubagentSummaryRow[] }) {
+  const t = useTranslate();
   const active = items.filter((item) => item.state === "working");
   const done = items.filter((item) => item.state === "done");
   const observed = items.filter((item) => item.state === "observed");
@@ -241,24 +244,25 @@ function SubagentSummary({ items }: { items: SubagentSummaryRow[] }) {
         ))}
       </span>
       <span className="task-summary-subagent-counts">
-        {active.length ? <span>{active.length} working</span> : null}
-        {done.length ? <span>{done.length} finished</span> : null}
-        {observed.length ? <span>{observed.length} observed</span> : null}
+        {active.length ? <span>{t("chat.taskSummary.workingCount", { count: active.length })}</span> : null}
+        {done.length ? <span>{t("chat.taskSummary.finishedCount", { count: done.length })}</span> : null}
+        {observed.length ? <span>{t("chat.taskSummary.observedCount", { count: observed.length })}</span> : null}
       </span>
     </div>
   );
 }
 
 function ViewAllButton({ onClick }: { onClick: () => void }) {
+  const t = useTranslate();
   return (
     <button className="task-summary-row task-summary-show-all" onClick={onClick} type="button">
       <span className="task-summary-row-leading"><Glyph name="viewAll" size={16} /></span>
-      <span className="task-summary-plan-title">View all</span>
+      <span className="task-summary-plan-title">{t("chat.taskSummary.viewAll")}</span>
     </button>
   );
 }
 
-function collectBackgroundProcesses(messages: ChatRenderMessage[]): BackgroundProcessRow[] {
+function collectBackgroundProcesses(messages: ChatRenderMessage[], t: Translate): BackgroundProcessRow[] {
   const rows = new Map<string, BackgroundProcessRow>();
   for (const message of messages) {
     const kind = message.eventKind ?? "";
@@ -266,7 +270,7 @@ function collectBackgroundProcesses(messages: ChatRenderMessage[]): BackgroundPr
     const data = record(message.eventData);
     const processId = stringValue(data.process_id) || stringValue(data.processId);
     if (!processId) continue;
-    const command = stringValue(data.command) || firstLine(message.text) || "Background process";
+    const command = stringValue(data.command) || firstLine(message.text) || t("chat.taskSummary.backgroundProcess");
     const status = stringValue(data.status) || stringValue(data.lifecycle) || "projected";
     rows.set(`process:${processId}`, {
       active: backgroundStatusActive(status),
@@ -274,13 +278,13 @@ function collectBackgroundProcesses(messages: ChatRenderMessage[]): BackgroundPr
       id: `process:${processId}`,
       label: command,
       messageId: message.id,
-      meta: readableStatus(status),
+      meta: readableStatus(status, t),
     });
   }
   return [...rows.values()].sort((left, right) => Number(right.active) - Number(left.active));
 }
 
-function collectSubagents(messages: ChatRenderMessage[]): SubagentSummaryRow[] {
+function collectSubagents(messages: ChatRenderMessage[], t: Translate): SubagentSummaryRow[] {
   const rows = new Map<string, SubagentSummaryRow>();
   const update = (id: string, state: SubagentSummaryRow["state"], messageId: string, status: string, displayName = "Agent") => {
     const previous = rows.get(id);
@@ -303,7 +307,7 @@ function collectSubagents(messages: ChatRenderMessage[]): SubagentSummaryRow[] {
           : status === "pendingInit" || status === "running"
             ? "working"
             : "observed";
-        update(agentThreadId, state, message.id, readableStatus(status || "observed"));
+        update(agentThreadId, state, message.id, readableStatus(status || "observed", t));
       }
       continue;
     }
@@ -313,7 +317,7 @@ function collectSubagents(messages: ChatRenderMessage[]): SubagentSummaryRow[] {
       subagent.agentThreadId,
       subagent.displayStatus === "interrupted" ? "done" : "working",
       message.id,
-      readableStatus(subagent.displayStatus),
+      readableStatus(subagent.displayStatus, t),
       subagent.displayName,
     );
   }
@@ -332,8 +336,8 @@ function readableClassifier(value: string): string {
   return value.trim().split(/[._\s-]+/).filter(Boolean).map((segment) => `${segment[0]?.toLocaleUpperCase() ?? ""}${segment.slice(1)}`).join(" ");
 }
 
-function readableStatus(value: string): string {
-  return readableClassifier(value) || "Projected";
+function readableStatus(value: string, t: Translate): string {
+  return readableClassifier(value) || t("chat.taskSummary.projected");
 }
 
 function identityHue(value: string): number {
@@ -354,15 +358,15 @@ function firstLine(value: string): string {
   return value.trim().split(/\r?\n/, 1)[0]?.slice(0, 180) ?? "";
 }
 
-function taskSummaryPlanTitle(message: ChatRenderMessage): string {
+function taskSummaryPlanTitle(message: ChatRenderMessage, t: Translate): string {
   const data = record(message.eventData);
   return stringValue(data.title)
     || stringValue(data.plan_title)
     || firstLine(message.text)
-    || "Plan";
+    || t("chat.taskSummary.plan");
 }
 
-function formatTime(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return "Projected output";
+function formatTime(value: number, t: Translate): string {
+  if (!Number.isFinite(value) || value <= 0) return t("chat.taskSummary.projectedOutput");
   return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(value);
 }

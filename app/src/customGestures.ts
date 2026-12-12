@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { FingerCurls } from "./airHandEngine";
 import { clientCommands, dispatchClientCommand, type ClientCommandId } from "./clientActions";
 import type { OctopusClientAccessProfile } from "./electron";
+import type { Translate } from "./i18n/I18nProvider";
 import { subscribeGestureState } from "./gestureRecognition";
 import { clientDialogOwnsCommands } from "./keyboardShortcuts";
 
@@ -106,9 +107,10 @@ export function curlDistance(left: FingerCurls, right: FingerCurls): number {
   return Math.sqrt(sum);
 }
 
-export function customGestureCommandLabel(command: ClientCommandId | "none"): string {
-  if (command === "none") return "No action";
-  return clientCommands.find((candidate) => candidate.id === command)?.label ?? command;
+export function customGestureCommandLabel(command: ClientCommandId | "none", t: Translate): string {
+  if (command === "none") return t("settings.gestures.noAction");
+  const match = clientCommands.find((candidate) => candidate.id === command);
+  return match ? t(match.labelKey) : command;
 }
 
 function bestMatch(gestures: CustomGesture[], curls: FingerCurls): { gesture: CustomGesture; distance: number } | null {

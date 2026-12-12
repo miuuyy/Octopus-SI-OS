@@ -8,11 +8,13 @@ import { OcButton, OcMenuItem, OcSettingsRow } from "../../design-system/compone
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { Glyph } from "../IconGlyphs";
 import { ShellTooltip } from "../shell/ShellTooltip";
+import { useTranslate } from "../../i18n/I18nProvider";
 import "./dictationRecordings.css";
 
 type PlaybackState = { id: string; status: "loading" | "playing" };
 
 export function DictationRecordings({ recordingId = "", onShowAll }: { recordingId?: string; onShowAll?: () => void }) {
+  const t = useTranslate();
   const preferences = useClientPreferences();
   const [state, setState] = useState<OctopusDictationRecordingState | null>(null);
   const [error, setError] = useState("");
@@ -127,8 +129,8 @@ export function DictationRecordings({ recordingId = "", onShowAll }: { recording
 
   const entries = recordingId ? state?.recordings.filter((entry) => entry.id === recordingId) : state?.recordings.slice(0, 20);
   return <div className="dictation-recordings">
-    <OcSettingsRow label="Recent recordings" description="Your last 20 recordings are saved on this device" control={null} />
-    {recordingId ? <OcButton onClick={onShowAll} size="sm" variant="ghost">Show all recordings</OcButton> : null}
+    <OcSettingsRow label={t("chat.recordings.recent")} description={t("chat.recordings.savedNote")} control={null} />
+    {recordingId ? <OcButton onClick={onShowAll} size="sm" variant="ghost">{t("chat.recordings.showAll")}</OcButton> : null}
     {error ? <p className="dictation-recordings-error" role="status">{error}</p> : null}
     {entries?.map((entry) => <DictationRecordingRow key={entry.id} entry={entry} selected={entry.id === recordingId}
       disabled={action !== null} transcribing={action?.id === entry.id && action.type === "transcribe"}
@@ -149,6 +151,7 @@ function DictationRecordingRow({ entry, selected, disabled, transcribing, playba
   onTogglePlayback: () => void;
   onCopy: () => Promise<boolean>; onAction: (type: "transcribe" | "download" | "delete") => void;
 }) {
+  const t = useTranslate();
   const trigger = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -159,25 +162,25 @@ function DictationRecordingRow({ entry, selected, disabled, transcribing, playba
   const loadingPlayback = playbackStatus === "loading";
   const canPlay = entry.byteLength > 0 && (entry.status as string) !== "recording";
   const playbackLabel = playing
-    ? `Stop playing recording from ${timestamp}`
-    : `Play recording from ${timestamp}`;
+    ? t("chat.recordings.stopFrom", { time: timestamp })
+    : t("chat.recordings.playFrom", { time: timestamp });
   return <OcSettingsRow className="dictation-recording-row"
-    label={<span className={`dictation-recording-text${selected ? " is-selected" : ""}`}>{entry.text || "Recording saved"}</span>}
+    label={<span className={`dictation-recording-text${selected ? " is-selected" : ""}`}>{entry.text || t("chat.recordings.savedFallback")}</span>}
     description={<time className="tabular-nums" dateTime={new Date(entry.createdAtMs).toISOString()}>{timestamp}</time>}
     control={<>
       {canPlay ? <ShellTooltip label={playbackLabel}><OcButton aria-busy={loadingPlayback || undefined} aria-label={playbackLabel} aria-pressed={playing} className="dictation-recording-playback" disabled={disabled} onClick={onTogglePlayback} size="sm" variant="ghost"><Glyph name={playing ? "stop" : "play"} size={14} /></OcButton></ShellTooltip> : null}
-      {entry.text ? <ShellTooltip label="Copy dictation"><OcButton aria-label="Copy dictation" disabled={disabled} onClick={() => void onCopy().then((success) => {
+      {entry.text ? <ShellTooltip label={t("chat.recordings.copy")}><OcButton aria-label={t("chat.recordings.copy")} disabled={disabled} onClick={() => void onCopy().then((success) => {
         if (!success) return;
         setCopied(true);
         if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
         copyTimer.current = window.setTimeout(() => setCopied(false), 1_200);
       })} size="sm" variant="ghost"><Glyph name={copied ? "check" : "copy"} size={16} /></OcButton></ShellTooltip> : null}
-      {!entry.text && entry.byteLength > 0 ? <OcButton aria-label="Retry transcription" disabled={disabled} onClick={() => onAction("transcribe")} size="sm">{transcribing ? "Transcribing…" : "Retry"}</OcButton> : null}
-      {selected && entry.byteLength > 0 ? <OcButton disabled={disabled} onClick={() => onAction("download")} size="sm">Download audio</OcButton> : null}
-      <ShellTooltip label="Recording actions"><button aria-label="Recording actions" aria-haspopup="menu" aria-expanded={menuOpen} className="dictation-recording-actions" disabled={disabled} onClick={() => setMenuOpen(true)} ref={trigger} type="button"><Glyph name="more" size={16} /></button></ShellTooltip>
+      {!entry.text && entry.byteLength > 0 ? <OcButton aria-label={t("chat.recordings.retryTranscription")} disabled={disabled} onClick={() => onAction("transcribe")} size="sm">{transcribing ? t("chat.recordings.transcribing") : t("common.retry")}</OcButton> : null}
+      {selected && entry.byteLength > 0 ? <OcButton disabled={disabled} onClick={() => onAction("download")} size="sm">{t("chat.recordings.downloadAudio")}</OcButton> : null}
+      <ShellTooltip label={t("chat.recordings.actions")}><button aria-label={t("chat.recordings.actions")} aria-haspopup="menu" aria-expanded={menuOpen} className="dictation-recording-actions" disabled={disabled} onClick={() => setMenuOpen(true)} ref={trigger} type="button"><Glyph name="more" size={16} /></button></ShellTooltip>
       <OcDropdown align="end" anchorRef={trigger} contentWidth="menu" open={menuOpen} onOpenChange={setMenuOpen}>
-        {entry.byteLength > 0 ? <OcMenuItem label="Download recording" leadingIcon="download" onClick={() => { setMenuOpen(false); onAction("download"); }} role="menuitem" /> : null}
-        <OcMenuItem label="Delete recording" leadingIcon="trash" onClick={() => { setMenuOpen(false); onAction("delete"); }} role="menuitem" />
+        {entry.byteLength > 0 ? <OcMenuItem label={t("chat.recordings.download")} leadingIcon="download" onClick={() => { setMenuOpen(false); onAction("download"); }} role="menuitem" /> : null}
+        <OcMenuItem label={t("chat.recordings.delete")} leadingIcon="trash" onClick={() => { setMenuOpen(false); onAction("delete"); }} role="menuitem" />
       </OcDropdown>
     </>} />;
 }

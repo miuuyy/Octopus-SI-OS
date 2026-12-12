@@ -9,6 +9,7 @@ import type {
   OctopusWorkerEnvironmentFilePreview,
 } from "../../electron";
 import { formatProjectionError } from "../../projectionClient";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { clientDialogOwnsCommands, isPrimaryModifier } from "../../keyboardShortcuts";
 import { copyText } from "../../runtimeFormat";
 import { appToast } from "../../toasts";
@@ -54,6 +55,7 @@ export function FilesSurface({ active, environment, onOpenFile, surface }: {
   onOpenFile: (filePath: string, permanent?: boolean, surface?: WorkerEnvironmentSurfaceProjection) => void;
   surface?: WorkerEnvironmentSurfaceProjection;
 }) {
+  const t = useTranslate();
   if (surface && isDirectFilesystemSurface(surface)) {
     return <LiveFilesSurface active={active} environment={environment} onOpenFile={onOpenFile} surface={surface} />;
   }
@@ -61,9 +63,9 @@ export function FilesSurface({ active, environment, onOpenFile, surface }: {
     return (
       <div className="flex h-full min-h-0 w-full flex-col bg-token-main-surface-primary">
         <LiveSurfaceEmpty
-          detail="Files appear when this room projects a bounded filesystem."
+          detail={t("workerEnv.files.emptyDetail")}
           glyph="folder"
-          title="No files yet"
+          title={t("workerEnv.files.emptyTitle")}
         />
       </div>
     );
@@ -77,6 +79,7 @@ function LiveFilesSurface({ active, environment, onOpenFile, surface }: {
   onOpenFile: (filePath: string, permanent?: boolean, surface?: WorkerEnvironmentSurfaceProjection) => void;
   surface: WorkerEnvironmentSurfaceProjection;
 }) {
+  const t = useTranslate();
   const [directories, setDirectories] = useState<Record<string, OctopusWorkerEnvironmentFileEntry[]>>({});
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState<Set<string>>(() => new Set());
@@ -306,13 +309,13 @@ function LiveFilesSurface({ active, environment, onOpenFile, surface }: {
         <OctopusFilterField
           inputId={filterInputId}
           inputRef={searchInputRef}
-          label="Filter files"
+          label={t("workerEnv.files.filterLabel")}
           onQueryChange={setQuery}
-          placeholder="Filter files…"
+          placeholder={t("workerEnv.files.filterPlaceholder")}
           searchQuery={query}
           trailing={(
             <button
-              aria-label="Refresh files"
+              aria-label={t("workerEnv.files.refreshAria")}
               className="flex size-7 shrink-0 cursor-interaction items-center justify-center rounded-lg text-token-input-placeholder-foreground outline-none hover:text-token-foreground"
               onClick={() => void refresh()}
               type="button"
@@ -330,17 +333,17 @@ function LiveFilesSurface({ active, environment, onOpenFile, surface }: {
               className="ms-2 cursor-interaction text-token-text-secondary underline-offset-2 hover:underline"
               onClick={() => void refresh()}
               type="button"
-            >Retry</button>
+            >{t("common.retry")}</button>
           </div>
         ) : searching ? (
           indexState === "indexing" && !searchTreePaths.length ? (
-            <OctopusPanelNote>Searching files…</OctopusPanelNote>
+            <OctopusPanelNote>{t("workerEnv.files.searching")}</OctopusPanelNote>
           ) : !searchTreePaths.length ? (
-            <OctopusPanelNote>No matching files</OctopusPanelNote>
+            <OctopusPanelNote>{t("workerEnv.files.noMatchingFiles")}</OctopusPanelNote>
           ) : (
             <div className="flex h-full min-h-0 flex-col">
               {indexState === "bounded" || indexState === "error" ? (
-                <OctopusPanelNote>{indexState === "bounded" ? `Showing the first ${indexedEntries} indexed entries` : "Workspace index failed"}</OctopusPanelNote>
+                <OctopusPanelNote>{indexState === "bounded" ? t("workerEnv.files.indexedEntries", { count: indexedEntries }) : t("workerEnv.files.indexFailed")}</OctopusPanelNote>
               ) : null}
               <div className="min-h-0 flex-1">
                 <OctopusFileTree
@@ -358,9 +361,9 @@ function LiveFilesSurface({ active, environment, onOpenFile, surface }: {
             </div>
           )
         ) : rootLoading && !treePaths.length ? (
-          <OcLoadingRows label="Loading directory entries…" />
+          <OcLoadingRows label={t("workerEnv.files.loadingEntries")} />
         ) : !treePaths.length ? (
-          <OctopusPanelNote>No files in this folder</OctopusPanelNote>
+          <OctopusPanelNote>{t("workerEnv.files.noFilesInFolder")}</OctopusPanelNote>
         ) : (
           <OctopusFileTree
             initialExpandedPaths={[...expanded]}
@@ -383,6 +386,7 @@ function ProjectedFilesSurface({ onOpenFile, surface }: {
   onOpenFile: (filePath: string, permanent?: boolean, surface?: WorkerEnvironmentSurfaceProjection) => void;
   surface: WorkerEnvironmentSurfaceProjection;
 }) {
+  const t = useTranslate();
   const entries = fixtureFileEntries(surface);
   const filterInputId = useId();
   const [query, setQuery] = useState("");
@@ -401,15 +405,15 @@ function ProjectedFilesSurface({ onOpenFile, surface }: {
         <FilesRootIdentity surface={surface} />
         <OctopusFilterField
           inputId={filterInputId}
-          label="Filter files"
+          label={t("workerEnv.files.filterLabel")}
           onQueryChange={setQuery}
-          placeholder="Filter files…"
+          placeholder={t("workerEnv.files.filterPlaceholder")}
           searchQuery={query}
         />
       </div>
       <div className="min-h-0 flex-1">
         {!matchedPaths.length ? (
-          <OctopusPanelNote>{entries.length ? "No matching files" : "No files in this folder"}</OctopusPanelNote>
+          <OctopusPanelNote>{entries.length ? t("workerEnv.files.noMatchingFiles") : t("workerEnv.files.noFilesInFolder")}</OctopusPanelNote>
         ) : (
           <OctopusFileTree
             flattenEmptyDirectories={Boolean(normalizedQuery)}
@@ -430,7 +434,8 @@ function ProjectedFilesSurface({ onOpenFile, surface }: {
 }
 
 function FilesRootIdentity({ surface }: { surface: WorkerEnvironmentSurfaceProjection }) {
-  const label = surface.label.trim() || "Files";
+  const t = useTranslate();
+  const label = surface.label.trim() || t("workerEnv.files.label");
   const root = surface.root.trim();
   return (
     <div className="flex min-w-0 items-center gap-1.5 px-1 pb-1.5 text-xs text-token-text-secondary">
@@ -447,6 +452,7 @@ export function FilePreviewSurface({ active, environment, path, surface }: {
   path: string;
   surface?: WorkerEnvironmentSurfaceProjection;
 }) {
+  const t = useTranslate();
   const appearance = useAppearance();
   const projectedFile = surface && (surface.mode === "fixture" || surface.mode === "evidence")
     ? fixtureFileEntries(surface).find((entry) => entry.kind === "file" && entry.path === path) ?? null
@@ -480,7 +486,7 @@ export function FilePreviewSurface({ active, environment, path, surface }: {
     if (!transport?.readWorkerEnvironmentFile) {
       setLiveFile(null);
       setLiveState("error");
-      setLiveError("Direct filesystem viewing is available only in the Octopus desktop client.");
+      setLiveError(t("workerEnv.files.directUnavailable"));
       return;
     }
     let cancelled = false;
@@ -537,7 +543,7 @@ export function FilePreviewSurface({ active, environment, path, surface }: {
     const transport = window.octopusTransport;
     if (!transport?.readWorkerEnvironmentFilePreview) {
       setBinaryPreviewState("error");
-      setBinaryPreviewError("Binary preview is available only in the Octopus desktop client.");
+      setBinaryPreviewError(t("workerEnv.files.binaryRequiresDesktop"));
       return;
     }
     let cancelled = false;
@@ -592,7 +598,7 @@ export function FilePreviewSurface({ active, environment, path, surface }: {
     if (!direct || !surface) return;
     const transport = window.octopusTransport;
     if (!transport?.performWorkerEnvironmentFileSystemAction) {
-      appToast.warning("File system actions are available only in the Octopus desktop client.");
+      appToast.warning(t("workerEnv.files.actionsRequireDesktop"));
       return;
     }
     try {
@@ -606,7 +612,7 @@ export function FilePreviewSurface({ active, environment, path, surface }: {
       if (outcome.action !== action) throw new Error("File system action receipt does not match the requested action.");
       if (action === "resolve") {
         if (!await copyText(outcome.absolutePath)) throw new Error("Clipboard access is unavailable.");
-        appToast.success("File path copied");
+        appToast.success(t("workerEnv.files.pathCopied"));
       }
     } catch (failure) {
       appToast.warning(formatProjectionError(failure));
@@ -639,7 +645,7 @@ export function FilePreviewSurface({ active, environment, path, surface }: {
     const transport = window.octopusTransport;
     if (!transport?.writeWorkerEnvironmentFile) {
       setSaveState("error");
-      setSaveError("Manual file editing is available only in the Octopus desktop client.");
+      setSaveError(t("workerEnv.files.manualEditRequiresDesktop"));
       return;
     }
     setSaveState("saving");
@@ -667,7 +673,7 @@ export function FilePreviewSurface({ active, environment, path, surface }: {
         surfaceId: surface.id,
         workerEnvironmentId: environment.id,
       });
-      appToast.success("File saved outside Octopus evidence");
+      appToast.success(t("workerEnv.files.savedOutsideEvidence"));
     } catch (failure) {
       const message = formatProjectionError(failure);
       setSaveState("error");
@@ -680,7 +686,7 @@ export function FilePreviewSurface({ active, environment, path, surface }: {
     <>
     <div className="we-file-preview">
       <header className="we-file-preview-toolbar">
-        <nav aria-label="File path" className="we-file-preview-breadcrumb" title={path}>
+        <nav aria-label={t("workerEnv.files.pathAria")} className="we-file-preview-breadcrumb" title={path}>
           <ol>
             {pathParts.map((part, index) => (
               <li key={`${index}:${part}`}>
@@ -691,25 +697,25 @@ export function FilePreviewSurface({ active, environment, path, surface }: {
           </ol>
         </nav>
         {direct ? (
-          <div aria-label="File actions" className="we-file-preview-actions" role="group">
-            {editable && !editMode ? <FileActionButton glyph="edit" label="Edit file manually" onClick={beginManualEdit} /> : null}
+          <div aria-label={t("workerEnv.files.actionsAria")} className="we-file-preview-actions" role="group">
+            {editable && !editMode ? <FileActionButton glyph="edit" label={t("workerEnv.files.editManually")} onClick={beginManualEdit} /> : null}
             {editMode ? (
               <span className="we-file-edit-actions">
-                {saveState === "error" ? <small title={saveError}>Save failed</small> : editDraft !== liveFile?.text ? <small>Unsaved</small> : null}
-                <OcButton disabled={saveState === "saving"} onClick={cancelManualEdit} size="sm" variant="secondary">Cancel</OcButton>
-                <OcButton disabled={saveState === "saving" || editDraft === liveFile?.text} onClick={() => void saveManualEdit()} size="sm" variant="primary">{saveState === "saving" ? "Saving…" : "Save"}</OcButton>
+                {saveState === "error" ? <small title={saveError}>{t("workerEnv.files.saveFailed")}</small> : editDraft !== liveFile?.text ? <small>{t("workerEnv.files.unsaved")}</small> : null}
+                <OcButton disabled={saveState === "saving"} onClick={cancelManualEdit} size="sm" variant="secondary">{t("common.cancel")}</OcButton>
+                <OcButton disabled={saveState === "saving" || editDraft === liveFile?.text} onClick={() => void saveManualEdit()} size="sm" variant="primary">{saveState === "saving" ? t("workerEnv.files.saving") : t("common.save")}</OcButton>
               </span>
             ) : null}
-            <FileActionButton glyph="copy" label="Copy absolute path" onClick={() => void performFileSystemAction("resolve")} />
-            <FileActionButton glyph="folderOpen" label="Reveal in file manager" onClick={() => void performFileSystemAction("reveal")} />
-            <FileActionButton glyph="openExternal" label="Open in default app" onClick={() => void performFileSystemAction("open")} />
+            <FileActionButton glyph="copy" label={t("workerEnv.files.copyAbsolutePath")} onClick={() => void performFileSystemAction("resolve")} />
+            <FileActionButton glyph="folderOpen" label={t("workerEnv.files.revealInFileManager")} onClick={() => void performFileSystemAction("reveal")} />
+            <FileActionButton glyph="openExternal" label={t("workerEnv.files.openInDefaultApp")} onClick={() => void performFileSystemAction("open")} />
           </div>
         ) : null}
       </header>
       <div className="we-file-preview-content">
         {editMode ? (
           <textarea
-            aria-label={`Edit ${path}`}
+            aria-label={t("workerEnv.files.editPathAria", { path })}
             autoFocus
             className="we-file-text-editor"
             onChange={(event) => {
@@ -733,30 +739,30 @@ export function FilePreviewSurface({ active, environment, path, surface }: {
             value={editDraft}
           />
         ) : liveState === "loading" ? (
-          <div className="we-file-preview-state"><OcLoadingText label="Reading projected file…" /></div>
+          <div className="we-file-preview-state"><OcLoadingText label={t("workerEnv.files.readingFile")} /></div>
         ) : liveState === "error" ? (
           <div className="we-file-preview-state is-error">{liveError}</div>
         ) : binaryPreviewState === "loading" ? (
-          <div className="we-file-preview-state"><OcLoadingText label="Loading bounded binary preview…" /></div>
+          <div className="we-file-preview-state"><OcLoadingText label={t("workerEnv.files.loadingBinaryPreview")} /></div>
         ) : binaryPreviewState === "error" ? (
           <div className="we-file-unsupported" role="alert">
-            <strong>Preview could not be loaded</strong>
+            <strong>{t("workerEnv.files.previewFailed")}</strong>
             <small>{binaryPreviewError}</small>
-            <OcButton onClick={() => setBinaryPreviewGeneration((generation) => generation + 1)} size="sm" variant="secondary">Retry</OcButton>
+            <OcButton onClick={() => setBinaryPreviewGeneration((generation) => generation + 1)} size="sm" variant="secondary">{t("common.retry")}</OcButton>
           </div>
         ) : binaryPreview?.mimeType === "application/pdf" ? (
-          <object aria-label={`PDF preview of ${binaryPreview.name}`} className="we-file-binary-preview is-pdf" data={binaryPreview.url} type={binaryPreview.mimeType}>
-            <div className="we-file-unsupported"><strong>PDF preview unavailable</strong><small>{formatFileSize(binaryPreview.size)} · read only</small></div>
+          <object aria-label={t("workerEnv.files.pdfPreviewAria", { name: binaryPreview.name })} className="we-file-binary-preview is-pdf" data={binaryPreview.url} type={binaryPreview.mimeType}>
+            <div className="we-file-unsupported"><strong>{t("workerEnv.files.pdfUnavailable")}</strong><small>{t("workerEnv.files.readOnlyMeta", { size: formatFileSize(binaryPreview.size) })}</small></div>
           </object>
         ) : binaryPreview ? (
           <div className="we-file-binary-preview is-image">
             <img alt={binaryPreview.name} src={binaryPreview.url} />
           </div>
         ) : liveFile?.kind === "binary" ? (
-          <div className="we-file-unsupported"><strong>Binary preview unavailable</strong><small>{formatFileSize(liveFile.size)} · read only</small></div>
+          <div className="we-file-unsupported"><strong>{t("workerEnv.files.binaryUnavailable")}</strong><small>{t("workerEnv.files.readOnlyMeta", { size: formatFileSize(liveFile.size) })}</small></div>
         ) : file ? (
           <article className="we-file-document">
-            {liveFile?.truncated ? <div className="we-file-truncated-note">Showing a bounded text preview of {formatFileSize(liveFile.size)}</div> : null}
+            {liveFile?.truncated ? <div className="we-file-truncated-note">{t("workerEnv.files.boundedTextPreview", { size: formatFileSize(liveFile.size) })}</div> : null}
             <CodeFile
               className="we-file-code"
               file={{ contents: file.text || " ", name: path }}
@@ -764,7 +770,7 @@ export function FilePreviewSurface({ active, environment, path, surface }: {
             />
           </article>
         ) : (
-          <div className="we-file-preview-state">This file has no projected text snapshot.</div>
+          <div className="we-file-preview-state">{t("workerEnv.files.noSnapshot")}</div>
         )}
       </div>
     </div>
@@ -788,6 +794,7 @@ function ManualFileEditWarning({ onCancel, onContinue, open }: {
   onContinue: () => void;
   open: boolean;
 }) {
+  const t = useTranslate();
   return (
     <OcDialog
       ariaLabelledBy="we-manual-file-edit-title"
@@ -799,13 +806,13 @@ function ManualFileEditWarning({ onCancel, onContinue, open }: {
         <div className="we-manual-control-dialog__icon"><Glyph name="file" size={20} /></div>
         <OcDialogHeader
           className="we-manual-control-dialog__copy p-0"
-          description="The file changes on disk immediately when you save. This operator action is not recorded as an Octopus artifact, movement, mark, or model action."
-          title="Edit this room file manually?"
+          description={t("workerEnv.files.manualEditDescription")}
+          title={t("workerEnv.files.manualEditTitle")}
           titleId="we-manual-file-edit-title"
         />
         <OcDialogFooter className="we-manual-control-dialog__actions">
-          <OcButton onClick={onCancel} variant="secondary">Cancel</OcButton>
-          <OcButton onClick={onContinue} variant="primary">Continue manually</OcButton>
+          <OcButton onClick={onCancel} variant="secondary">{t("common.cancel")}</OcButton>
+          <OcButton onClick={onContinue} variant="primary">{t("workerEnv.files.continueManually")}</OcButton>
         </OcDialogFooter>
     </OcDialog>
   );

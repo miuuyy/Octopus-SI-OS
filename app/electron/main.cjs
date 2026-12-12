@@ -2228,6 +2228,22 @@ function createWindow(inheritedAccessToken = "", options = {}) {
       ] } : {}),
     },
   });
+  if (isMac) {
+    let repaintTimer;
+    const nudgeRepaint = () => {
+      clearTimeout(repaintTimer);
+      repaintTimer = setTimeout(() => {
+        if (win.isDestroyed()) return;
+        win.webContents.invalidate();
+      }, 180);
+    };
+    win.on("moved", nudgeRepaint);
+    screen.on("display-metrics-changed", nudgeRepaint);
+    win.on("closed", () => {
+      clearTimeout(repaintTimer);
+      screen.removeListener("display-metrics-changed", nudgeRepaint);
+    });
+  }
   win.webContents.on("will-attach-webview", (event, _preferences, _params, details) => {
     if (!details?.webContents || !getNativeBrowserSurface().validatePreparedGuest(win.webContents, details.webContents)) event.preventDefault();
   });
@@ -4586,7 +4602,9 @@ ipcMain.handle("octopus:projection-read", async (_event, token, request) => {
   getClientAccessController().requireSession(token, [profile]);
   if (profile === "live") scheduleNativeDesktopPresentations();
   if (profile === "live" && request.method === "projection.operator.os.local_packages") {
-    const catalog = await getClientProviderMetadata().setupCatalog(result);
+    const catalog = await getClientProviderMetadata().setupCatalog(result, {
+      locale: typeof request?.params?.locale === "string" ? request.params.locale : "",
+    });
     getClientAccessController().requireSession(token, [profile]);
     return catalog;
   }

@@ -4,55 +4,60 @@ import { useClientPreferences, useSetClientPreferences, type ClientPreferences, 
 import { OcButton, OcCard, OcGroup, OcSelect, OcSettingsRow, OcStatus, OcSwitch, type OcTone } from "../../design-system/components";
 import { useAppErrorToast } from "../../toasts";
 import { SettingsHeading } from "./SettingsHeading";
+import { useTranslate } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/catalog";
 
 export function MarkActivitySettingsRow() {
+  const t = useTranslate();
   const preferences = useClientPreferences();
   const setClientPreferences = useSetClientPreferences();
   return (
     <OcSettingsRow {...settingsTargetProps("notifications.mark-activity")}
       control={(
         <OcSelect<ClientPreferences["markNotifications"]>
-          label="Inbox notifications"
+          label={t("settings.notifications.inboxNotifications")}
           onChange={(markNotifications) => setClientPreferences({ markNotifications })}
           options={[
-            { value: "never", label: "Never" },
-            { value: "unfocused", label: "Only when unfocused" },
-            { value: "always", label: "Always" },
+            { value: "never", label: t("settings.notifications.inboxNever") },
+            { value: "unfocused", label: t("settings.notifications.inboxOnlyUnfocused") },
+            { value: "always", label: t("settings.notifications.inboxAlways") },
           ]}
           value={preferences.markNotifications}
         />
       )}
       description={window.octopusTransport?.platform === "win32"
-        ? "Show new Inbox activity in Windows. Manage delivery in Settings > System > Notifications."
-        : "Notify about new messages, requests, and marks selected in Inbox."}
-      label="Inbox notifications"
+        ? t("settings.notifications.inboxNotificationsWindowsDescription")
+        : t("settings.notifications.inboxNotificationsDescription")}
+      label={t("settings.notifications.inboxNotifications")}
     />
   );
 }
 
 export function NotificationSoundSettingsRow() {
+  const t = useTranslate();
   const preferences = useClientPreferences();
   const setClientPreferences = useSetClientPreferences();
   return (
     <OcSettingsRow {...settingsTargetProps("notifications.sound")}
       control={(
         <OcSelect<NotificationSound>
-          label="Notification sound"
+          label={t("settings.notifications.notificationSound")}
           onChange={(notificationSound) => setClientPreferences({ notificationSound })}
           options={[
-            { value: "system", label: "System default" },
-            { value: "silent", label: "Silent" },
+            { value: "system", label: t("settings.notifications.soundSystemDefault") },
+            { value: "silent", label: t("settings.notifications.soundSilent") },
           ]}
           value={preferences.notificationSound}
         />
       )}
-      description="The sound played with desktop notifications."
-      label="Sound"
+      description={t("settings.notifications.soundDescription")}
+      label={t("settings.notifications.sound")}
     />
   );
 }
 
 export function NotificationsSection() {
+  const t = useTranslate();
   const preferences = useClientPreferences();
   const setClientPreferences = useSetClientPreferences();
   const [permission, setPermission] = useState<NotificationPermission | "unsupported" | "native">(readNotificationPermission);
@@ -81,77 +86,77 @@ export function NotificationsSection() {
   return (
     <section className="settings-section">
       <SettingsHeading
-        description="When the desktop can notify you about run and interface activity."
-        title="Notifications"
+        description={t("settings.notifications.description")}
+        title={t("settings.notifications.title")}
       />
 
-      <OcGroup title="Runs" description="Notifications that follow chat work on this device.">
+      <OcGroup title={t("settings.notifications.runsGroup")} description={t("settings.notifications.runsGroupDescription")}>
         <OcCard>
           <MarkActivitySettingsRow />
           <OcSettingsRow {...settingsTargetProps("notifications.operator-input")}
             control={(
               <OcSwitch
                 checked={preferences.notifyOperatorInputRequired}
-                label="Operator input required"
+                label={t("settings.notifications.operatorInput")}
                 onCheckedChange={(notifyOperatorInputRequired) => setClientPreferences({ notifyOperatorInputRequired })}
               />
             )}
-            description="Notify when a run pauses on an operator request."
-            label="Operator input required"
+            description={t("settings.notifications.operatorInputDescription")}
+            label={t("settings.notifications.operatorInput")}
           />
           <OcSettingsRow {...settingsTargetProps("notifications.blocked")}
             control={(
               <OcSwitch
                 checked={preferences.notifyBlockedOrDeliveryFailed}
-                label="Blocked or delivery failed"
+                label={t("settings.notifications.blocked")}
                 onCheckedChange={(notifyBlockedOrDeliveryFailed) => setClientPreferences({ notifyBlockedOrDeliveryFailed })}
               />
             )}
-            description="Notify when an artifact hand-in is rejected or a run reports a blocked checkpoint."
-            label="Blocked or delivery failed"
+            description={t("settings.notifications.blockedDescription")}
+            label={t("settings.notifications.blocked")}
           />
         </OcCard>
       </OcGroup>
 
-      <OcGroup title="System" description="Environment and Home voice events.">
+      <OcGroup title={t("settings.notifications.systemGroup")} description={t("settings.notifications.systemGroupDescription")}>
         <OcCard>
           <OcSettingsRow {...settingsTargetProps("notifications.worker-environment")}
             control={(
               <OcSwitch
                 checked={preferences.notifyWorkerEnvironmentDisconnected}
-                label="Worker Environment disconnected"
+                label={t("settings.notifications.workerEnvironment")}
                 onCheckedChange={(notifyWorkerEnvironmentDisconnected) => setClientPreferences({ notifyWorkerEnvironmentDisconnected })}
               />
             )}
-            description="Notify when an attached Worker Environment stops being projected."
-            label="Worker Environment disconnected"
+            description={t("settings.notifications.workerEnvironmentDescription")}
+            label={t("settings.notifications.workerEnvironment")}
           />
           <OcSettingsRow {...settingsTargetProps("notifications.home-voice")}
             control={(
               <OcSwitch
                 checked={preferences.notifyVoiceSession}
-                label="Home voice"
+                label={t("settings.notifications.homeVoice")}
                 onCheckedChange={(notifyVoiceSession) => setClientPreferences({ notifyVoiceSession })}
               />
             )}
-            description="Notify when Home voice ends while the window is unfocused."
-            label="Home voice"
+            description={t("settings.notifications.homeVoiceDescription")}
+            label={t("settings.notifications.homeVoice")}
           />
           <NotificationSoundSettingsRow />
           <OcSettingsRow {...settingsTargetProps("notifications.permission")}
             control={(
               <div className="settings-inline-actions">
                 <OcStatus
-                  label={notificationPermissionLabel(permission)}
+                  label={t(notificationPermissionLabel(permission))}
                   tone={notificationPermissionTone(permission)}
                 />
                 {permission === "default" ? (
-                  <OcButton onClick={() => void requestNotificationPermission()}>Allow</OcButton>
+                  <OcButton onClick={() => void requestNotificationPermission()}>{t("settings.notifications.allow")}</OcButton>
                 ) : null}
               </div>
             )}
-            description={notificationPermissionDescription(permission)}
-            label="System permission"
+            description={t(notificationPermissionDescription(permission))}
+            label={t("settings.notifications.systemPermission")}
           />
         </OcCard>
       </OcGroup>
@@ -164,12 +169,12 @@ function readNotificationPermission(): NotificationPermission | "unsupported" | 
   return "Notification" in window ? Notification.permission : "unsupported";
 }
 
-function notificationPermissionLabel(permission: NotificationPermission | "unsupported" | "native"): string {
-  if (permission === "native") return "Managed by Windows";
-  if (permission === "granted") return "Allowed";
-  if (permission === "denied") return "Denied by system";
-  if (permission === "default") return "Not requested";
-  return "Unavailable";
+function notificationPermissionLabel(permission: NotificationPermission | "unsupported" | "native"): MessageKey {
+  if (permission === "native") return "settings.notifications.permissionManagedByWindows";
+  if (permission === "granted") return "settings.notifications.permissionAllowed";
+  if (permission === "denied") return "settings.notifications.permissionDenied";
+  if (permission === "default") return "settings.notifications.permissionNotRequested";
+  return "settings.notifications.permissionUnavailable";
 }
 
 function notificationPermissionTone(permission: NotificationPermission | "unsupported" | "native"): OcTone {
@@ -178,10 +183,10 @@ function notificationPermissionTone(permission: NotificationPermission | "unsupp
   return "muted";
 }
 
-function notificationPermissionDescription(permission: NotificationPermission | "unsupported" | "native"): string {
-  if (permission === "native") return "To change delivery or silence alerts, open Windows Settings > System > Notifications.";
-  if (permission === "granted") return "The desktop is allowed to display notifications.";
-  if (permission === "denied") return "macOS or the browser has denied notification permission.";
-  if (permission === "default") return "Permission has not been requested from this environment yet.";
-  return "This environment does not expose the Notification API.";
+function notificationPermissionDescription(permission: NotificationPermission | "unsupported" | "native"): MessageKey {
+  if (permission === "native") return "settings.notifications.permissionNativeDetail";
+  if (permission === "granted") return "settings.notifications.permissionGrantedDetail";
+  if (permission === "denied") return "settings.notifications.permissionDeniedDetail";
+  if (permission === "default") return "settings.notifications.permissionNotRequestedDetail";
+  return "settings.notifications.permissionUnavailableDetail";
 }

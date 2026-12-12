@@ -11,10 +11,22 @@
     "description": "Starts ordinary runs at a chosen time, on an interval, or after a quiet period in selected runs.",
     "developer": "Octopus",
     "category": "connector",
-    "icon": "scheduled"
+    "icon": "scheduled",
+    "localized": {
+      "zh-Hans": {
+        "name": "触发器",
+        "description": "按指定时间、固定间隔，或在一段运行安静之后，发起普通的运行。"
+      }
+    }
   },
   "members": [
-    { "registry_kind": "interface", "owner": "world_cron", "primary": true }
+    {
+      "registry_kind": "interface",
+      "owner": "world_cron",
+      "primary": true
+    }
   ],
-  "required_packages": ["world_operator_chat"]
+  "required_packages": [
+    "world_operator_chat"
+  ]
 }

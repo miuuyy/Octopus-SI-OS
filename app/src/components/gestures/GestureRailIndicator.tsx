@@ -7,11 +7,13 @@ import { useGestureShortcutPreferences, useSetGestureShortcutPreferences } from 
 import { Glyph } from "../IconGlyphs";
 import { ShellTooltip } from "../shell/ShellTooltip";
 import { claimGesturePreview, GestureLiveStatus, gesturePreviewNote, gestureRecognitionLabel } from "./GestureLivePreview";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function GestureRailIndicator({ accessProfile, onOpenSettings }: {
   accessProfile: OctopusClientAccessProfile;
   onOpenSettings: () => void;
 }) {
+  const t = useTranslate();
   const preferences = useGestureShortcutPreferences(accessProfile);
   const setPreferences = useSetGestureShortcutPreferences(accessProfile);
   const { phase } = useGestureDevices();
@@ -20,12 +22,12 @@ export function GestureRailIndicator({ accessProfile, onOpenSettings }: {
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   useEffect(() => canvas ? claimGesturePreview(canvas) : undefined, [canvas]);
   if (!preferences.enabled) return null;
-  const label = gestureRecognitionLabel(phase);
+  const label = gestureRecognitionLabel(phase, t);
   return (
     <div className="navigation-rail-item" data-gesture-phase={phase}>
-      <ShellTooltip asChild disabled={open} label={`Gesture control · ${label}`}>
+      <ShellTooltip asChild disabled={open} label={t("settings.gestures.railTooltip", { state: label })}>
         <button
-          aria-label={`Gesture control, ${label}`}
+          aria-label={t("settings.gestures.railButton", { state: label })}
           className="app-titlebar-action no-drag"
           onClick={() => setOpen(!open)}
           ref={trigger}
@@ -35,18 +37,18 @@ export function GestureRailIndicator({ accessProfile, onOpenSettings }: {
         </button>
       </ShellTooltip>
       <span aria-hidden="true" className="navigation-rail-gesture-state" />
-      <OcDropdown align="end" anchorRef={trigger} aria-label="Gesture control" className="gesture-rail-menu" contentWidth="sidebar" onOpenChange={setOpen} open={open} side="bottom" sideOffset={6}>
+      <OcDropdown align="end" anchorRef={trigger} aria-label={t("settings.gestures.control")} className="gesture-rail-menu" contentWidth="sidebar" onOpenChange={setOpen} open={open} side="bottom" sideOffset={6}>
         <div className="gesture-rail-menu__head">
-          <span>Gesture control</span>
+          <span>{t("settings.gestures.control")}</span>
           <OcStatus label={label} tone={gesturePhaseTone(phase)} />
         </div>
         <div className="gesture-preview-menu">
           <canvas ref={setCanvas} />
-          <GestureLiveStatus cameraLive={phase === "running"} idleNote={gesturePreviewNote(true, phase !== "denied", phase)} mappings={preferences.mappings} />
+          <GestureLiveStatus cameraLive={phase === "running"} idleNote={gesturePreviewNote(true, phase !== "denied", phase, t)} mappings={preferences.mappings} />
         </div>
         <div className="account-menu-separator" role="separator" />
-        <OcMenuItem label="Gesture settings" leadingIcon="settings" onClick={() => { setOpen(false); onOpenSettings(); }} role="menuitem" />
-        <OcMenuItem label="Turn off gesture control" leadingIcon="close" onClick={() => { setOpen(false); setPreferences({ enabled: false }); }} role="menuitem" />
+        <OcMenuItem label={t("settings.gestures.gestureSettings")} leadingIcon="settings" onClick={() => { setOpen(false); onOpenSettings(); }} role="menuitem" />
+        <OcMenuItem label={t("settings.gestures.turnOff")} leadingIcon="close" onClick={() => { setOpen(false); setPreferences({ enabled: false }); }} role="menuitem" />
       </OcDropdown>
     </div>
   );

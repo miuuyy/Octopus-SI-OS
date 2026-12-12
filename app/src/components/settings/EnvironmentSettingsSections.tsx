@@ -4,13 +4,15 @@ import { OcCard, OcGroup, OcSelect, OcSettingsRow, OcStatus, OcSwitch } from "..
 import type { OctopusClientAccessProfile } from "../../electron";
 import { SettingsHeading } from "./SettingsHeading";
 import { GestureManager } from "./GestureManager";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function GesturesSection({ accessProfile }: { accessProfile: OctopusClientAccessProfile }) {
+  const t = useTranslate();
   return (
     <section {...settingsTargetProps("gestures.controls")} className="settings-section">
       <SettingsHeading
-        description="Move through Octopus with your hands. Video is processed on this device and never leaves it."
-        title="Gestures"
+        description={t("settings.gestures.description")}
+        title={t("settings.section.gestures")}
       />
       <GestureManager accessProfile={accessProfile} />
     </section>
@@ -18,69 +20,70 @@ export function GesturesSection({ accessProfile }: { accessProfile: OctopusClien
 }
 
 export function WorkerEnvironmentSettingsSection() {
+  const t = useTranslate();
   const preferences = useClientPreferences();
   const setClientPreferences = useSetClientPreferences();
   return (
     <section className="settings-section">
       <SettingsHeading
-        description="How projected browser, review, desktop, and custom surfaces open in the shared Worker Environment viewer."
-        title="Worker Environments"
+        description={t("settings.workerEnv.description")}
+        title={t("settings.section.workerEnvironments")}
       />
 
-      <OcGroup title="Viewer" description="Local tab and preview behavior; Worker Environment lifecycle remains projected read-only state.">
+      <OcGroup title={t("settings.workerEnv.viewerGroup")} description={t("settings.workerEnv.viewerGroupDescription")}>
         <OcCard>
           <OcSettingsRow {...settingsTargetProps("worker-environments.default")}
             control={(
               <OcSelect<WorkerEnvironmentDefaultPanel>
-                label="Default surface"
+                label={t("settings.workerEnv.defaultSurface")}
                 onChange={(workerEnvironmentDefaultPanel) => setClientPreferences({ workerEnvironmentDefaultPanel })}
                 options={[
-                  { value: "auto", label: "Best available" },
-                  { value: "browser", label: "Browser" },
-                  { value: "changes", label: "Changes" },
+                  { value: "auto", label: t("settings.workerEnv.bestAvailable") },
+                  { value: "browser", label: t("settings.workerEnv.browser") },
+                  { value: "changes", label: t("settings.workerEnv.changes") },
                 ]}
                 value={preferences.workerEnvironmentDefaultPanel}
               />
             )}
-            description="Used only when no saved layout or explicit deep-link request selects a tab."
-            label="Default surface"
+            description={t("settings.workerEnv.defaultSurfaceDescription")}
+            label={t("settings.workerEnv.defaultSurface")}
           />
           <OcSettingsRow {...settingsTargetProps("worker-environments.restore")}
             control={(
               <OcSwitch
                 checked={preferences.restoreWorkerEnvironmentLayouts}
-                label="Restore tabs and layout"
+                label={t("settings.workerEnv.restore")}
                 onCheckedChange={(restoreWorkerEnvironmentLayouts) => setClientPreferences({ restoreWorkerEnvironmentLayouts })}
               />
             )}
-            description="Remember open tabs, active tab, preview state, ordering, and PR split size per Worker Environment."
-            label="Restore tabs and layout"
+            description={t("settings.workerEnv.restoreDescription")}
+            label={t("settings.workerEnv.restore")}
           />
           <OcSettingsRow {...settingsTargetProps("worker-environments.preview")}
             control={(
               <OcSwitch
                 checked={preferences.previewWorkerEnvironmentFiles}
-                label="Preview files on single click"
+                label={t("settings.workerEnv.filePreviewSwitch")}
                 onCheckedChange={(previewWorkerEnvironmentFiles) => setClientPreferences({ previewWorkerEnvironmentFiles })}
               />
             )}
-            description="Single click reuses one italic preview tab; double click pins a permanent file tab."
-            label="File preview tabs"
+            description={t("settings.workerEnv.filePreviewDescription")}
+            label={t("settings.workerEnv.filePreview")}
           />
         </OcCard>
       </OcGroup>
 
-      <OcGroup title="Safety" description="Live controls remain gated by the exact projected surface descriptor.">
+      <OcGroup title={t("settings.workerEnv.safetyGroup")} description={t("settings.workerEnv.safetyGroupDescription")}>
         <OcCard>
           <OcSettingsRow {...settingsTargetProps("worker-environments.browser-control")}
-            control={<OcStatus label="Always ask" tone="success" />}
-            description="Interactive CDP control requires a deliberate confirmation each time a live browser surface is opened."
-            label="Manual browser control"
+            control={<OcStatus label={t("settings.workerEnv.alwaysAsk")} tone="success" />}
+            description={t("settings.workerEnv.manualBrowserControlDescription")}
+            label={t("settings.workerEnv.manualBrowserControl")}
           />
           <OcSettingsRow {...settingsTargetProps("worker-environments.direct-viewers")}
-            control={<OcStatus label="Descriptor bounded" tone="success" />}
-            description="Filesystem reads, terminal sockets, and desktop viewers resolve only from the selected Worker Environment surface."
-            label="Direct viewers"
+            control={<OcStatus label={t("settings.workerEnv.descriptorBounded")} tone="success" />}
+            description={t("settings.workerEnv.directViewersDescription")}
+            label={t("settings.workerEnv.directViewers")}
           />
         </OcCard>
       </OcGroup>

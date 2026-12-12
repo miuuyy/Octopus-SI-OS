@@ -7,6 +7,7 @@ import {
   OcEmptyState,
   OcSearchField,
 } from "../../design-system/components";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 type LicenseEntry = {
   name: string;
@@ -16,6 +17,7 @@ type LicenseEntry = {
 };
 
 export function OpenSourceLicensesDialog({ onClose, open }: { onClose: () => void; open: boolean }) {
+  const t = useTranslate();
   const searchRef = useRef<HTMLInputElement>(null);
   const [entries, setEntries] = useState<LicenseEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -63,24 +65,24 @@ export function OpenSourceLicensesDialog({ onClose, open }: { onClose: () => voi
       panelClassName="h-[min(720px,calc(100vh-3rem))] w-[min(980px,calc(100vw-3rem))] max-w-none"
     >
       <OcDialogHeader
-        closeLabel="Close open-source licenses"
-        description="Production dependencies bundled into the Octopus desktop renderer"
+        closeLabel={t("settings.licenses.close")}
+        description={t("settings.licenses.description")}
         onClose={onClose}
-        title="Open-source licenses"
+        title={t("settings.licenses.title")}
         titleId="open-source-licenses-title"
       />
         <OcSearchField
           className="mx-4 shrink-0"
           id="open-source-licenses-search"
           inputRef={searchRef}
-          label="Search open-source licenses"
+          label={t("settings.licenses.search")}
           onChange={setQuery}
-          placeholder="Search packages or licenses"
+          placeholder={t("settings.licenses.searchPlaceholder")}
           trailing={<span className="shrink-0 text-xs tabular-nums text-token-description-foreground">{filtered.length}</span>}
           value={query}
         />
         <div className="mt-3 grid min-h-0 flex-1 grid-cols-[minmax(220px,0.34fr)_minmax(0,1fr)] border-t border-token-border">
-          <nav aria-label="Bundled dependencies" className="min-h-0 overflow-y-auto border-r border-token-border p-2">
+          <nav aria-label={t("settings.licenses.bundled")} className="min-h-0 overflow-y-auto border-r border-token-border p-2">
             {filtered.map((entry) => {
               const key = licenseKey(entry);
               return (
@@ -97,12 +99,12 @@ export function OpenSourceLicensesDialog({ onClose, open }: { onClose: () => voi
               );
             })}
             {!loading && !loadError && filtered.length === 0 ? (
-              <OcEmptyState className="min-h-0 py-6" size="compact" title="No matching dependencies" />
+              <OcEmptyState className="min-h-0 py-6" size="compact" title={t("settings.licenses.noMatches")} />
             ) : null}
           </nav>
           <main className="min-h-0 overflow-y-auto p-5">
-            {loading ? <OcEmptyState className="h-full min-h-0" size="compact" title="Loading dependency notices…" /> : null}
-            {loadError ? <OcEmptyState className="h-full min-h-0" detail={loadError} glyph="warning" size="compact" title="Dependency inventory unavailable" tone="danger" /> : null}
+            {loading ? <OcEmptyState className="h-full min-h-0" size="compact" title={t("settings.licenses.loading")} /> : null}
+            {loadError ? <OcEmptyState className="h-full min-h-0" detail={loadError} glyph="warning" size="compact" title={t("settings.licenses.unavailable")} tone="danger" /> : null}
             {selected ? (
               <article>
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -113,14 +115,14 @@ export function OpenSourceLicensesDialog({ onClose, open }: { onClose: () => voi
                 {selected.notice ? (
                   <pre className="mt-5 whitespace-pre-wrap break-words font-mono text-xs leading-5 text-token-text-secondary">{selected.notice}</pre>
                 ) : (
-                  <p className="mt-5 text-sm text-token-description-foreground">This package declares {selected.license}, but its installed package does not include a root LICENSE or NOTICE file.</p>
+                  <p className="mt-5 text-sm text-token-description-foreground">{t("settings.licenses.noNoticeFile", { license: selected.license })}</p>
                 )}
               </article>
             ) : null}
           </main>
         </div>
-        <OcDialogFooter leading="Generated from the production dependency graph at build time">
-          <OcButton onClick={onClose} size="sm" variant="secondary">Done</OcButton>
+        <OcDialogFooter leading={t("settings.licenses.footer")}>
+          <OcButton onClick={onClose} size="sm" variant="secondary">{t("common.done")}</OcButton>
         </OcDialogFooter>
     </OcDialog>
   );

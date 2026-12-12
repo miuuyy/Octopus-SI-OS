@@ -1,3 +1,5 @@
+import type { MessageKey } from "../../i18n/catalog";
+import type { Translate } from "../../i18n/I18nProvider";
 import type { HTMLAttributes } from "react";
 import type { OctopusClientAccessProfile } from "../../electron";
 import type { GlyphName } from "../IconGlyphs";
@@ -27,6 +29,8 @@ export type SettingsDestination = {
   sectionId: SettingsSectionId;
   label: string;
   description: string;
+  labelKey: MessageKey;
+  descriptionKey: MessageKey;
   kind: SettingsDestinationKind;
   terms?: readonly string[];
   profile?: OctopusClientAccessProfile;
@@ -36,6 +40,7 @@ export type SettingsDestination = {
 export type SettingsSectionDefinition = {
   id: SettingsSectionId;
   label: string;
+  labelKey: MessageKey;
   glyph: GlyphName;
   group: SettingsSectionGroup;
   profile?: OctopusClientAccessProfile;
@@ -53,23 +58,107 @@ export type SettingsTargetAttributes = HTMLAttributes<HTMLElement> & {
 
 export const SETTINGS_SECTION_GROUPS: readonly SettingsSectionGroup[] = ["Personal", "Interaction", "Octopus", "Test"];
 
+/** Rail group ids stay English data; their headings come from the catalog. */
+export const SETTINGS_SECTION_GROUP_LABELS: Record<SettingsSectionGroup, MessageKey> = {
+  Personal: "settings.group.personal",
+  Interaction: "settings.group.interaction",
+  Octopus: "settings.group.octopus",
+  Test: "settings.group.test",
+};
+
 export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
-  { id: "general", label: "General", glyph: "settings", group: "Personal" },
-  { id: "account", label: "Account", glyph: "user", group: "Personal", profile: "live" },
-  { id: "appearance", label: "Appearance", glyph: "sun", group: "Personal" },
-  { id: "voice-audio", label: "Voice", glyph: "microphone", group: "Interaction" },
-  { id: "computer-use", label: "Computer use", glyph: "desktop", group: "Interaction", profile: "live" },
-  { id: "gestures", label: "Gestures", glyph: "hand", group: "Interaction" },
-  { id: "shortcuts", label: "Keyboard shortcuts", glyph: "keyboard", group: "Interaction" },
-  { id: "access", label: "Access & Privacy", glyph: "dataControls", group: "Octopus" },
-  { id: "extensions", label: "Extensions", glyph: "widgets", group: "Octopus" },
-  { id: "experiments", label: "Experiments", glyph: "flask", group: "Octopus" },
-  { id: "connections", label: "Connections", glyph: "interfaces", group: "Octopus", profile: "live" },
-  { id: "surfaces", label: "Surfaces", glyph: "descriptor", group: "Octopus" },
-  { id: "worker-environments", label: "Worker Environments", glyph: "ee", group: "Octopus" },
-  { id: "about", label: "About & Diagnostics", glyph: "bug", group: "Octopus" },
-  { id: "test-lab", label: "Test Lab", glyph: "flask", group: "Test", profile: "lab" },
+  { id: "general", label: "General", labelKey: "settings.section.general", glyph: "settings", group: "Personal" },
+  { id: "account", label: "Account", labelKey: "settings.section.account", glyph: "user", group: "Personal", profile: "live" },
+  { id: "appearance", label: "Appearance", labelKey: "settings.section.appearance", glyph: "sun", group: "Personal" },
+  { id: "voice-audio", label: "Voice", labelKey: "settings.section.voice", glyph: "microphone", group: "Interaction" },
+  { id: "computer-use", label: "Computer use", labelKey: "settings.section.computerUse", glyph: "desktop", group: "Interaction", profile: "live" },
+  { id: "gestures", label: "Gestures", labelKey: "settings.section.gestures", glyph: "hand", group: "Interaction" },
+  { id: "shortcuts", label: "Keyboard shortcuts", labelKey: "settings.section.shortcuts", glyph: "keyboard", group: "Interaction" },
+  { id: "access", label: "Access & Privacy", labelKey: "settings.section.access", glyph: "dataControls", group: "Octopus" },
+  { id: "extensions", label: "Extensions", labelKey: "settings.section.extensions", glyph: "widgets", group: "Octopus" },
+  { id: "experiments", label: "Experiments", labelKey: "settings.section.experiments", glyph: "flask", group: "Octopus" },
+  { id: "connections", label: "Connections", labelKey: "settings.section.connections", glyph: "interfaces", group: "Octopus", profile: "live" },
+  { id: "surfaces", label: "Surfaces", labelKey: "settings.section.surfaces", glyph: "descriptor", group: "Octopus" },
+  { id: "worker-environments", label: "Worker Environments", labelKey: "settings.section.workerEnvironments", glyph: "ee", group: "Octopus" },
+  { id: "about", label: "About & Diagnostics", labelKey: "settings.section.about", glyph: "bug", group: "Octopus" },
+  { id: "test-lab", label: "Test Lab", labelKey: "settings.section.testLab", glyph: "flask", group: "Test", profile: "lab" },
 ];
+
+const SEARCH_COPY: Record<string, { labelKey: MessageKey; descriptionKey: MessageKey }> = {
+  "account.identity": { labelKey: "settings.search.account.identity.label", descriptionKey: "settings.search.account.identity.description" },
+  "account.workspace": { labelKey: "settings.search.account.workspace.label", descriptionKey: "settings.search.account.workspace.description" },
+  "account.usage": { labelKey: "settings.search.account.usage.label", descriptionKey: "settings.search.account.usage.description" },
+  "account.logout": { labelKey: "settings.account.logOutOfChatgpt", descriptionKey: "settings.search.account.logout.description" },
+  "general.first-surface": { labelKey: "settings.search.general.first-surface.label", descriptionKey: "settings.search.general.first-surface.description" },
+  "general.language": { labelKey: "settings.general.language", descriptionKey: "settings.search.general.language.description" },
+  "general.internal-runs": { labelKey: "settings.general.internalRuns", descriptionKey: "settings.search.general.internal-runs.description" },
+  "general.task-pane-width": { labelKey: "settings.general.taskPaneWidth", descriptionKey: "settings.search.general.task-pane-width.description" },
+  "general.send-shortcut": { labelKey: "settings.general.sendShortcut", descriptionKey: "settings.general.sendShortcutDescription" },
+  "general.spell-check": { labelKey: "settings.general.spellCheck", descriptionKey: "settings.search.general.spell-check.description" },
+  "general.active-reply": { labelKey: "settings.general.activeReplyLabel", descriptionKey: "settings.search.general.active-reply.description" },
+  "general.work-mode": { labelKey: "settings.general.workMode", descriptionKey: "settings.search.general.work-mode.description" },
+  "general.provider": { labelKey: "settings.general.provider", descriptionKey: "settings.search.general.provider.description" },
+  "general.on-launch": { labelKey: "settings.general.onLaunch", descriptionKey: "settings.search.general.on-launch.description" },
+  "general.open-at-login": { labelKey: "settings.general.openAtLogin", descriptionKey: "settings.search.general.open-at-login.description" },
+  "general.keep-awake": { labelKey: "settings.general.keepAwake", descriptionKey: "settings.search.general.keep-awake.description" },
+  "general.export-setup": { labelKey: "settings.search.general.export-setup.label", descriptionKey: "settings.search.general.export-setup.description" },
+  "notifications.mark-activity": { labelKey: "settings.notifications.inboxNotifications", descriptionKey: "settings.notifications.inboxNotificationsDescription" },
+  "notifications.sound": { labelKey: "settings.notifications.notificationSound", descriptionKey: "settings.search.notifications.sound.description" },
+  "appearance.theme": { labelKey: "settings.appearance.themeGroup", descriptionKey: "settings.search.appearance.theme.description" },
+  "appearance.preferences": { labelKey: "settings.search.appearance.preferences.label", descriptionKey: "settings.search.appearance.preferences.description" },
+  "appearance.transfer": { labelKey: "settings.search.appearance.transfer.label", descriptionKey: "settings.search.appearance.transfer.description" },
+  "voice.microphone": { labelKey: "settings.voice.microphone", descriptionKey: "settings.search.voice.microphone.description" },
+  "voice.speaker": { labelKey: "settings.voice.speaker", descriptionKey: "settings.search.voice.speaker.description" },
+  "voice.agent-voice": { labelKey: "settings.voice.agentVoice", descriptionKey: "settings.search.voice.agent-voice.description" },
+  "voice.transcription-provider": { labelKey: "settings.voice.transcriptionProvider", descriptionKey: "settings.search.voice.transcription-provider.description" },
+  "voice.toggle-dictation": { labelKey: "settings.voice.toggleDictation", descriptionKey: "settings.search.voice.toggle-dictation.description" },
+  "voice.global-dictation": { labelKey: "settings.voice.globalDictation", descriptionKey: "settings.search.voice.global-dictation.description" },
+  "voice.hold-dictate": { labelKey: "settings.voice.holdToDictate", descriptionKey: "settings.search.voice.hold-dictate.description" },
+  "voice.dictionary": { labelKey: "settings.voice.dictionary", descriptionKey: "settings.search.voice.dictionary.description" },
+  "voice.floating-call": { labelKey: "settings.voice.floatingCall", descriptionKey: "settings.search.voice.floating-call.description" },
+  "voice.incoming-audio": { labelKey: "settings.voice.incomingAudio", descriptionKey: "settings.search.voice.incoming-audio.description" },
+  "voice.recordings": { labelKey: "settings.search.voice.recordings.label", descriptionKey: "settings.search.voice.recordings.description" },
+  "experiments.list": { labelKey: "settings.section.experiments", descriptionKey: "settings.search.experiments.list.description" },
+  "gestures.controls": { labelKey: "settings.search.gestures.controls.label", descriptionKey: "settings.search.gestures.controls.description" },
+  "shortcuts.bindings": { labelKey: "settings.search.shortcuts.bindings.label", descriptionKey: "settings.search.shortcuts.bindings.description" },
+  "shortcuts.search-keys": { labelKey: "settings.shortcuts.searchByKeystroke", descriptionKey: "settings.search.shortcuts.search-keys.description" },
+  "access.administrator": { labelKey: "settings.search.access.administrator.label", descriptionKey: "settings.search.access.administrator.description" },
+  "access.touch-id": { labelKey: "settings.access.touchId", descriptionKey: "settings.search.access.touch-id.description" },
+  "access.test": { labelKey: "settings.search.access.test.label", descriptionKey: "settings.search.access.test.description" },
+  "access.camera": { labelKey: "settings.access.camera", descriptionKey: "settings.search.access.camera.description" },
+  "access.microphone": { labelKey: "settings.voice.microphone", descriptionKey: "settings.search.access.microphone.description" },
+  "access.browser-permissions": { labelKey: "settings.permissions.browserGroup", descriptionKey: "settings.search.access.browser-permissions.description" },
+  "computer-use.setup": { labelKey: "settings.section.computerUse", descriptionKey: "settings.search.computer-use.setup.description" },
+  "access.application-permissions": { labelKey: "settings.permissions.appGroup", descriptionKey: "settings.search.access.application-permissions.description" },
+  "access.clear": { labelKey: "settings.access.clearLocalData", descriptionKey: "settings.search.access.clear.description" },
+  "access.export": { labelKey: "settings.access.exportLocalSettings", descriptionKey: "settings.search.access.export.description" },
+  "access.import": { labelKey: "settings.access.importLocalSettings", descriptionKey: "settings.search.access.import.description" },
+  "extensions.catalog": { labelKey: "settings.search.extensions.catalog.label", descriptionKey: "settings.search.extensions.catalog.description" },
+  "extensions.sources": { labelKey: "settings.search.extensions.sources.label", descriptionKey: "settings.search.extensions.sources.description" },
+  "extensions.install": { labelKey: "settings.search.extensions.install.label", descriptionKey: "settings.search.extensions.install.description" },
+  "connections.endpoint": { labelKey: "settings.connections.runtimeEndpoint", descriptionKey: "settings.search.connections.endpoint.description" },
+  "connections.providers": { labelKey: "settings.connections.providersGroup", descriptionKey: "settings.search.connections.providers.description" },
+  "connections.facts": { labelKey: "settings.connections.factsGroup", descriptionKey: "settings.search.connections.facts.description" },
+  "surfaces.sidebar": { labelKey: "settings.search.surfaces.sidebar.label", descriptionKey: "settings.search.surfaces.sidebar.description" },
+  "surfaces.registry": { labelKey: "settings.surfaces.registryGroup", descriptionKey: "settings.search.surfaces.registry.description" },
+  "surfaces.transport": { labelKey: "settings.surfaces.transportGroup", descriptionKey: "settings.search.surfaces.transport.description" },
+  "worker-environments.default": { labelKey: "settings.workerEnv.defaultSurface", descriptionKey: "settings.search.worker-environments.default.description" },
+  "worker-environments.restore": { labelKey: "settings.workerEnv.restore", descriptionKey: "settings.search.worker-environments.restore.description" },
+  "worker-environments.preview": { labelKey: "settings.workerEnv.filePreview", descriptionKey: "settings.search.worker-environments.preview.description" },
+  "worker-environments.browser-control": { labelKey: "settings.workerEnv.manualBrowserControl", descriptionKey: "settings.search.worker-environments.browser-control.description" },
+  "worker-environments.direct-viewers": { labelKey: "settings.workerEnv.directViewers", descriptionKey: "settings.search.worker-environments.direct-viewers.description" },
+  "about.update-channel": { labelKey: "settings.about.updateChannel", descriptionKey: "settings.search.about.update-channel.description" },
+  "about.licenses": { labelKey: "settings.licenses.title", descriptionKey: "settings.search.about.licenses.description" },
+  "about.diagnostics": { labelKey: "settings.about.diagnosticsReport", descriptionKey: "settings.search.about.diagnostics.description" },
+  "about.logs": { labelKey: "settings.about.logs", descriptionKey: "settings.search.about.logs.description" },
+  "about.welcome": { labelKey: "settings.about.welcomeWindow", descriptionKey: "settings.search.about.welcome.description" },
+  "test.fixtures": { labelKey: "settings.testLab.projectionFixtures", descriptionKey: "settings.search.test.fixtures.description" },
+  "test.widgets": { labelKey: "settings.testLab.widgetDocuments", descriptionKey: "settings.search.test.widgets.description" },
+  "test.voice": { labelKey: "settings.testLab.voiceActivity", descriptionKey: "settings.search.test.voice.description" },
+  "test.channel": { labelKey: "settings.testLab.labChannel", descriptionKey: "settings.search.test.channel.description" },
+  "test.worker-environments": { labelKey: "settings.testLab.workerEnvironmentFixtures", descriptionKey: "settings.search.test.worker-environments.description" },
+  "test.reset": { labelKey: "settings.testLab.resetTestState", descriptionKey: "settings.search.test.reset.description" },
+};
 
 export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   destination("account.identity", "account", "ChatGPT account", "Review the native account email and subscription plan.", "destination", ["identity", "email", "subscription", "plan"], "live"),
@@ -77,6 +166,7 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   destination("account.usage", "account", "Usage limits", "Review remaining account limits, credits, and reset times.", "destination", ["rate limits", "weekly", "5-hour", "credits"], "live"),
   destination("account.logout", "account", "Log out of ChatGPT", "Sign out of the shared native account and require sign-in to continue.", "action", ["sign out", "sign in", "login", "add account"], "live"),
   destination("general.first-surface", "general", "First surface", "Choose the launch destination in Octopus.", "setting", ["launch", "startup", "open"]),
+  destination("general.language", "general", "Language", "Choose the language used for the Octopus interface.", "setting", ["language", "locale", "english", "chinese"]),
   destination("general.internal-runs", "general", "Internal runs", "Include read-only runs that have no exact client interface.", "setting", ["show internal runs"]),
   destination("general.task-pane-width", "general", "Task pane width", "Set the default width of the secondary task pane.", "setting", ["split", "resize"]),
   destination("general.send-shortcut", "general", "Send shortcut", "Choose when Enter sends a prompt or inserts a new line.", "setting", ["composer", "enter"]),
@@ -167,7 +257,7 @@ export function availableSettingsSections(profile: OctopusClientAccessProfile): 
     && (section.profile === undefined || section.profile === profile));
 }
 
-export function searchSettings(query: string, profile: OctopusClientAccessProfile): SettingsSearchResult[] {
+export function searchSettings(query: string, profile: OctopusClientAccessProfile, t: Translate): SettingsSearchResult[] {
   const normalizedQuery = normalize(query);
   if (!normalizedQuery) return [];
   const tokens = normalizedQuery.split(" ").filter(Boolean);
@@ -176,9 +266,12 @@ export function searchSettings(query: string, profile: OctopusClientAccessProfil
     if (destination.profile && destination.profile !== profile) return [];
     const section = SECTION_BY_ID.get(destination.sectionId);
     if (!section || (section.profile && section.profile !== profile)) return [];
-    const label = normalize(destination.label);
-    const sectionLabel = normalize(section.label);
-    const body = normalize([destination.label, destination.description, section.label, ...(destination.terms ?? [])].join(" "));
+    const labelText = t(destination.labelKey);
+    const descriptionText = t(destination.descriptionKey);
+    const sectionText = t(section.labelKey);
+    const label = normalize(labelText);
+    const sectionLabel = normalize(sectionText);
+    const body = normalize([labelText, descriptionText, sectionText, ...(destination.terms ?? [])].join(" "));
     if (!tokens.every((token) => body.includes(token))) return [];
     const score = (label === normalizedQuery ? 1_000 : 0)
       + (label.startsWith(normalizedQuery) ? 500 : 0)
@@ -188,7 +281,7 @@ export function searchSettings(query: string, profile: OctopusClientAccessProfil
     return [{ destination, section, score }];
   }).sort((left, right) => right.score - left.score
     || sectionOrder(left.section.id) - sectionOrder(right.section.id)
-    || left.destination.label.localeCompare(right.destination.label));
+    || t(left.destination.labelKey).localeCompare(t(right.destination.labelKey)));
 }
 
 export function settingsDestination(id: string): SettingsDestination {
@@ -220,7 +313,8 @@ function destination(
   profile?: OctopusClientAccessProfile,
   targetId?: string,
 ): SettingsDestination {
-  return { id, sectionId, label, description, kind, terms, profile, targetId };
+  const copy = SEARCH_COPY[id];
+  return { id, sectionId, label, description, labelKey: copy.labelKey, descriptionKey: copy.descriptionKey, kind, terms, profile, targetId };
 }
 
 function normalize(value: string): string {

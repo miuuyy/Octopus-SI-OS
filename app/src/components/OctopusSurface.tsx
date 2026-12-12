@@ -3,6 +3,8 @@ import { FileTree, useFileTree } from "@pierre/trees/react";
 import type { FileTree as FileTreeModel } from "@pierre/trees";
 import { OcStatus } from "../design-system/components";
 import { Glyph, type GlyphName } from "./IconGlyphs";
+import { useTranslate } from "../i18n/I18nProvider";
+import { statusText } from "../statusText";
 import "./octopus-surface.css";
 
 export function OctopusEmptyState({ actions, className = "", contentClassName = "", description, icon, title }: {
@@ -320,6 +322,7 @@ export function OctopusSurfaceShell({ children, glyph, status, statusTone = "mut
   subtitle?: string;
   title: string;
 }) {
+  const t = useTranslate();
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-token-main-surface-primary">
       <header className="flex shrink-0 items-center gap-2.5 border-b border-token-border px-3 py-2.5">
@@ -331,7 +334,7 @@ export function OctopusSurfaceShell({ children, glyph, status, statusTone = "mut
           {subtitle ? <span className="truncate text-xs text-token-text-secondary">{subtitle}</span> : null}
         </span>
         {status ? (
-          <OcStatus className="shrink-0" label={status} tone={statusTone === "active" ? "success" : statusTone === "error" ? "danger" : "neutral"} />
+          <OcStatus className="shrink-0" label={statusText(status, t)} tone={statusTone === "active" ? "success" : statusTone === "error" ? "danger" : "neutral"} />
         ) : null}
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">

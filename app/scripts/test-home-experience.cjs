@@ -45,6 +45,25 @@ const controls = {
   OcSelect: ({ value, onChange, label, options, ...props }) => React.createElement("select", { ...props, value, "aria-label": label, onChange: e => onChange(e.target.value) }, options.map(o => React.createElement("option", { value: o.value, key: o.value }, o.label))),
   OcSegmented: ({ label, options, onChange, value }) => React.createElement("div", { "aria-label": label }, options.map(o => React.createElement("button", { key: o.value, "aria-pressed": value === o.value, onClick: () => onChange(o.value) }, o.label))),
 };
+let cachedCatalog = null;
+function englishCatalogModule() {
+  if (cachedCatalog) return cachedCatalog;
+  const filename = path.join(__dirname, "../src/i18n/catalog.ts");
+  const compiled = ts.transpileModule(fs.readFileSync(filename, "utf8"), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const module = { exports: {} };
+  Function("exports", "require", "module", compiled)(module.exports, require, module);
+  cachedCatalog = module.exports;
+  return cachedCatalog;
+}
+function i18nProviderStub() {
+  const format = (key, params) => {
+    const template = englishCatalogModule().catalogs.en[key];
+    if (!template) return key;
+    if (!params) return template;
+    return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+  };
+  return { useTranslate: () => format, useI18n: () => ({ locale: "en", t: format }) };
+}
 function loader(mocks = {}) {
   const cache = new Map();
   function load(filename) {
@@ -56,6 +75,8 @@ function loader(mocks = {}) {
     const compiled = ts.transpileModule(source, { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
     const localRequire = createRequire(filename);
     Function("module", "exports", "require", compiled)(module, module.exports, id => {
+      if (id.endsWith("i18n/I18nProvider")) return i18nProviderStub();
+      if (id.endsWith("i18n/catalog")) return englishCatalogModule();
       if (id in mocks) return mocks[id];
       if (id.endsWith(".css") || id.includes("icon-glyphs")) return {};
       if (id.endsWith("design-system/components")) return controls;

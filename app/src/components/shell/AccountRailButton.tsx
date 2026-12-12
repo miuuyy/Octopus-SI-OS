@@ -12,6 +12,7 @@ import { MessageTooltip } from "../chat/MessageTooltip";
 import { useChatgptAccount } from "../../account/useChatgptAccount";
 import { useChatgptUsage } from "../../account/useChatgptUsage";
 import { accountPlanLabel, accountRemainingLabel, accountUsageGroups } from "../../account/chatgptUsageModel";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { activeChatgptSession, chatgptWorkspaceLabel } from "../../account/chatgptWorkspaces";
 import "../account/account.css";
 
@@ -32,6 +33,7 @@ export function AccountRailButton({
   onOpenSettings: (section?: string) => void;
   onSwitchProfile?: (request: OctopusClientProfileSwitchRequest) => void;
 }) {
+  const t = useTranslate();
   const state = useChatgptAccount(accessProfile === "live");
   const { account } = state;
   const trigger = useRef<HTMLButtonElement>(null);
@@ -75,7 +77,7 @@ export function AccountRailButton({
       : state.loading && !account ? "Checking ChatGPT…" : account?.signedIn
         ? `ChatGPT${account.planType ? ` ${accountPlanLabel(account.planType)}` : ""}${account.workspaceName ? ` · ${account.workspaceName}` : ""}`
         : account ? "ChatGPT disconnected" : "ChatGPT unavailable";
-  const usageWindow = usage.value ? accountUsageGroups(usage.value)[0]?.windows.find((row) => row.reported && row.remaining !== null) : undefined;
+  const usageWindow = usage.value ? accountUsageGroups(usage.value, t)[0]?.windows.find((row) => row.reported && row.remaining !== null) : undefined;
   const openSettings = (section?: string) => { openingSettings.current = true; trigger.current?.focus(); onOpenSettings(section); };
   const accountBusy = state.action !== "idle" || state.loading;
   async function switchWorkspace(sessionId: string, accountId: string) {
@@ -133,7 +135,7 @@ export function AccountRailButton({
             <OcMenuItem disabled={accountBusy} label="Add account" leadingIcon="plus" onClick={addAccount} role="menuitem" />
             <div className="account-menu-separator" role="separator" />
             <OcMenuItem label="Usage" leadingIcon="usage" onClick={() => openSettings("account")} role="menuitem"
-              trailing={usageWindow ? <span className="whitespace-nowrap text-token-description-foreground">{accountRemainingLabel(usageWindow.remaining)}</span> : undefined} />
+              trailing={usageWindow ? <span className="whitespace-nowrap text-token-description-foreground">{accountRemainingLabel(usageWindow.remaining, t)}</span> : undefined} />
           </>
         ) : null}
         {canSwitchProfiles ? (

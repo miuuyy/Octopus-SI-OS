@@ -1,3 +1,5 @@
+import type { MessageKey } from "../../i18n/catalog";
+import type { Translate } from "../../i18n/I18nProvider";
 import type { ChatRenderMessage, ChatToolPresentationDescriptor, ChatToolPresentationIndex } from "./types";
 import catalogRows from "./toolActivityPresentationCatalog.json";
 
@@ -39,6 +41,7 @@ export type DynamicToolGlyph = "edit" | "folder" | "read" | "search" | "terminal
 export function dynamicToolPresentation(
   message: ChatRenderMessage | undefined,
   descriptors: ChatToolPresentationIndex,
+  t?: Translate,
 ): DynamicToolPresentation {
   const data = record(message?.eventData);
   const rawToolId = text(data.tool) || text(data.name);
@@ -58,7 +61,7 @@ export function dynamicToolPresentation(
   const path = targetKind === "file" && family !== "web" ? target : "";
   const queryValue = presentationTarget(firstArgument(argumentsValue, descriptor.queryArguments));
   const query = family === "web" ? webSearchQueryLabel(queryValue) : queryValue;
-  const operation = nativeRunOperationPresentation(message);
+  const operation = nativeRunOperationPresentation(message, t);
   const calledOperation = text(argumentsValue.method) === "tools/call"
     ? text(record(argumentsValue.params).name)
     : text(argumentsValue.method);
@@ -84,19 +87,20 @@ export function dynamicToolPresentation(
   };
 }
 
-export function dynamicToolOperationLabel(presentation: DynamicToolPresentation): string {
-  if (presentation.surface === "browser") return "Used the browser";
+export function dynamicToolOperationLabel(presentation: DynamicToolPresentation, t?: Translate): string {
+  if (presentation.surface === "browser") return say(t, "chat.tool.usedBrowser", "Used the browser");
   if (presentation.operation) return presentation.operation.label;
   if (presentation.operationLabel) return presentation.operationLabel;
   const displayToolId = baseDynamicToolId(presentation.exactToolId);
   const fallback = displayToolId.split(".").filter(Boolean).at(-1) ?? displayToolId;
   if (presentation.family === "tool" && displayToolId.includes(".")) return humanize(displayToolId);
-  return presentation.label || humanize(fallback || "tool");
+  if (presentation.label) return presentation.label;
+  return fallback ? humanize(fallback) : say(t, "chat.tool.fallback", "Tool");
 }
 
-export function dynamicToolSummary(presentation: DynamicToolPresentation): string {
-  if (presentation.family === "web") return webSearchActivityLabel(presentation.query, false);
-  const label = dynamicToolOperationLabel(presentation);
+export function dynamicToolSummary(presentation: DynamicToolPresentation, t?: Translate): string {
+  if (presentation.family === "web") return dynamicToolWebSummary(presentation.query, t);
+  const label = dynamicToolOperationLabel(presentation, t);
   return presentation.surface === "browser" ? label : [label, presentation.target].filter(Boolean).join(" · ");
 }
 
@@ -134,7 +138,7 @@ export function dynamicToolReadLabel(presentation: DynamicToolPresentation, acti
   return [active ? "Reading" : "Read", artifacts ? "artifact" : "", presentation.pathLabel || (artifacts ? "(target unavailable)" : "files")].filter(Boolean).join(" ");
 }
 
-export function nativeRunOperationPresentation(message: ChatRenderMessage | undefined): NativeRunOperationPresentation | null {
+export function nativeRunOperationPresentation(message: ChatRenderMessage | undefined, t?: Translate): NativeRunOperationPresentation | null {
   const data = record(message?.eventData);
   if (data.namespace !== "formed_interfaces") return null;
   const argumentsValue = record(data.arguments);
@@ -147,11 +151,12 @@ export function nativeRunOperationPresentation(message: ChatRenderMessage | unde
     text(record(body.error).message) || text(body.error),
   ].filter(Boolean))].join("\n");
   const peers = message?.relatedRuns?.map((run) => run.title).join(", ") || "";
+  const say = (key: MessageKey, english: string) => t ? t(key) : english;
   if (data.tool === "create_run") {
     const created = record(body.created);
-    return { label: active ? "Creating task" : failed ? "Task creation failed" : "Created task",
+    return { label: active ? say("chat.tool.creatingTask", "Creating task") : failed ? say("chat.tool.taskCreateFailed", "Task creation failed") : say("chat.tool.createdTask", "Created task"),
       target: peers || text(created.run_id),
-      details: [["Task", peers || text(created.run_id)], ["Message", text(argumentsValue.text)], ["Error", error]] };
+      details: [[say("chat.tool.detailTask", "Task"), peers || text(created.run_id)], [say("chat.tool.detailMessage", "Message"), text(argumentsValue.text)], [say("chat.tool.detailError", "Error"), error]] };
   }
   if (data.tool === "list_runs") {
     const peerSummaries = [
@@ -167,53 +172,53 @@ export function nativeRunOperationPresentation(message: ChatRenderMessage | unde
       .filter(Boolean)
       .slice(0, 8)
       .join("\n");
-    return { label: active ? "Checking connected tasks" : failed ? "Task lookup failed" : "Checked connected tasks",
+    return { label: active ? say("chat.tool.checkingTasks", "Checking connected tasks") : failed ? say("chat.tool.taskLookupFailed", "Task lookup failed") : say("chat.tool.checkedTasks", "Checked connected tasks"),
       target: peers,
-      details: [["Tasks", peerSummaries || peers], ["Interfaces", stringArray(body.declared_peer_interfaces).join("\n")], ["Error", error]] };
+      details: [[say("chat.tool.detailTasks", "Tasks"), peerSummaries || peers], [say("chat.tool.detailInterfaces", "Interfaces"), stringArray(body.declared_peer_interfaces).join("\n")], [say("chat.tool.detailError", "Error"), error]] };
   }
   if (["followup_task", "send_message", "interrupt_run"].includes(text(data.tool))) {
     const target = text(argumentsValue.interface) || text(body.interface);
     const interrupt = data.tool === "interrupt_run";
-    return { label: active ? (interrupt ? "Requesting stop" : "Sending message")
-      : failed ? (interrupt ? "Stop request failed" : "Message failed")
-      : body.admitted === true ? (interrupt ? "Requested stop" : "Sent message") : "Message delivery unconfirmed",
+    return { label: active ? (interrupt ? say("chat.tool.requestingStop", "Requesting stop") : say("chat.tool.sendingMessage", "Sending message"))
+      : failed ? (interrupt ? say("chat.tool.stopFailed", "Stop request failed") : say("chat.tool.messageFailed", "Message failed"))
+      : body.admitted === true ? (interrupt ? say("chat.tool.requestedStop", "Requested stop") : say("chat.tool.sentMessage", "Sent message")) : say("chat.tool.deliveryUnconfirmed", "Message delivery unconfirmed"),
       target: peers || target,
-      details: [["To", peers || target], ["Interface", target], ["Message", text(argumentsValue.text)],
-        ["Delivery", body.admitted === true ? "Accepted" : body.admitted === false ? "Refused" : "Unconfirmed"], ["Error", error]] };
+      details: [[say("chat.tool.detailTo", "To"), peers || target], [say("chat.tool.detailInterface", "Interface"), target], [say("chat.tool.detailMessage", "Message"), text(argumentsValue.text)],
+        [say("chat.tool.detailDelivery", "Delivery"), body.admitted === true ? say("chat.tool.accepted", "Accepted") : body.admitted === false ? say("chat.tool.refused", "Refused") : say("chat.tool.unconfirmed", "Unconfirmed")], [say("chat.tool.detailError", "Error"), error]] };
   }
   if (data.tool === "wait_for_runs") {
-    return { label: active ? "Waiting for replies" : failed ? "Wait failed" : "Waited for replies", target: peers,
-      details: [["From", peers], ["Result", body.timed_out === true ? "No replies before timeout"
-        : Array.isArray(body.notifications) ? `${body.notifications.length} replies received` : ""], ["Error", error]] };
+    return { label: active ? say("chat.tool.waitingForReplies", "Waiting for replies") : failed ? say("chat.tool.waitFailed", "Wait failed") : say("chat.tool.waitedForReplies", "Waited for replies"), target: peers,
+      details: [[say("chat.tool.detailFrom", "From"), peers], [say("chat.tool.detailResult", "Result"), body.timed_out === true ? say("chat.tool.noRepliesBeforeTimeout", "No replies before timeout")
+        : Array.isArray(body.notifications) ? (t ? t("chat.tool.repliesReceived", { count: body.notifications.length }) : `${body.notifications.length} replies received`) : ""], [say("chat.tool.detailError", "Error"), error]] };
   }
   if (data.tool === "run_list") {
     const run = record(body.source_run);
     const target = text(run.run_id);
     return {
-      label: active ? "Inspecting run" : failed ? "Run inspection failed" : target ? "Inspected run" : "Inspect run",
+      label: active ? say("chat.tool.inspectingRun", "Inspecting run") : failed ? say("chat.tool.runInspectFailed", "Run inspection failed") : target ? say("chat.tool.inspectedRun", "Inspected run") : say("chat.tool.inspectRun", "Inspect run"),
       target,
       details: [
-        ["Run", target],
-        ["Recorded status", humanize(text(run.recorded_status))],
-        ["Provider activity", humanize(text(run.provider_activity))],
-        ["Peer interfaces", stringArray(body.declared_peer_interfaces).join("\n")],
-        ["Error", error],
+        [say("chat.tool.detailRun", "Run"), target],
+        [say("chat.tool.detailRecordedStatus", "Recorded status"), humanize(text(run.recorded_status))],
+        [say("chat.tool.detailProviderActivity", "Provider activity"), humanize(text(run.provider_activity))],
+        [say("chat.tool.detailPeerInterfaces", "Peer interfaces"), stringArray(body.declared_peer_interfaces).join("\n")],
+        [say("chat.tool.detailError", "Error"), error],
       ],
     };
   }
   if (data.tool === "run_continue") {
     const target = text(argumentsValue.interface) || text(body.interface);
     return {
-      label: active ? "Requesting run continuation" : failed ? "Continuation request failed"
-        : body.admitted === true ? "Requested run continuation" : "Run continuation request",
+      label: active ? say("chat.tool.requestingContinuation", "Requesting run continuation") : failed ? say("chat.tool.continuationFailed", "Continuation request failed")
+        : body.admitted === true ? say("chat.tool.requestedContinuation", "Requested run continuation") : say("chat.tool.continuationRequest", "Run continuation request"),
       target,
       details: [
-        ["Interface", target],
-        ["Message", text(argumentsValue.text)],
-        ["Admission", body.admitted === true ? "Accepted" : body.admitted === false ? "Refused" : ""],
-        ["Recipient action", body.recipient_action_confirmed === true ? "Confirmed" : body.recipient_action_confirmed === false ? "Not confirmed" : ""],
-        ["Work", body.work_completed === true ? "Completed" : body.work_completed === false ? "Not completed" : ""],
-        ["Error", error],
+        [say("chat.tool.detailInterface", "Interface"), target],
+        [say("chat.tool.detailMessage", "Message"), text(argumentsValue.text)],
+        [say("chat.tool.detailAdmission", "Admission"), body.admitted === true ? say("chat.tool.accepted", "Accepted") : body.admitted === false ? say("chat.tool.refused", "Refused") : ""],
+        [say("chat.tool.detailRecipientAction", "Recipient action"), body.recipient_action_confirmed === true ? say("chat.tool.confirmed", "Confirmed") : body.recipient_action_confirmed === false ? say("chat.tool.notConfirmed", "Not confirmed") : ""],
+        [say("chat.tool.detailWork", "Work"), body.work_completed === true ? say("chat.tool.completed", "Completed") : body.work_completed === false ? say("chat.tool.notCompleted", "Not completed") : ""],
+        [say("chat.tool.detailError", "Error"), error],
       ],
     };
   }
@@ -222,6 +227,16 @@ export function nativeRunOperationPresentation(message: ChatRenderMessage | unde
 
 export function webSearchActivityLabel(detail: string, active: boolean): string {
   return `${active ? "Searching the web" : "Searched the web"}${detail ? ` for ${detail}` : ""}`;
+}
+
+/** The web-search half of a dynamic tool summary, localized when a translator is supplied. */
+function dynamicToolWebSummary(detail: string, t?: Translate): string {
+  if (!t) return webSearchActivityLabel(detail, false);
+  return detail ? t("chat.tool.searchedWebFor", { detail }) : t("chat.tool.searchedWeb");
+}
+
+function say(t: Translate | undefined, key: MessageKey, english: string): string {
+  return t ? t(key) : english;
 }
 
 export function webSearchActivityDetail(message: ChatRenderMessage | undefined): string {

@@ -16,6 +16,7 @@ import {
 import { ChangesWorkspace, surfaceHasProjectedChanges } from "./ChangesWorkspace";
 import { workerEnvironmentPanelKind } from "./surfaceRegistry";
 import type { ProjectedAssistantCodeComment } from "../chat/assistantDirectives";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import {
   LiveSurfaceEmpty,
   dataOptionalNumber,
@@ -35,6 +36,7 @@ export function ChangesSurface({ active, assistantCodeComments = [], environment
   run: RunProjection | null;
   surface?: WorkerEnvironmentSurfaceProjection;
 }) {
+  const t = useTranslate();
   if (surface && (
     surfaceHasProjectedChanges(surface)
     || (surface.mode === "direct" && surface.protocol.trim().toLowerCase() === "git.worktree")
@@ -56,9 +58,9 @@ export function ChangesSurface({ active, assistantCodeComments = [], environment
   return (
     <div className="we-changes-shell">
       <LiveSurfaceEmpty
-        detail="Changes in this Worker Environment will appear here when a worktree diff is projected."
+        detail={t("workerEnv.substrate.changesEmptyDetail")}
         illustration={<ChangesEmptyIllustration />}
-        title="No file changes yet"
+        title={t("workerEnv.substrate.changesEmptyTitle")}
       />
     </div>
   );
@@ -91,15 +93,16 @@ function ChangesEmptyIllustration() {
 export { DesktopSurface } from "./DesktopSurface";
 
 export function ConnectionSurface({ surface }: { surface?: WorkerEnvironmentSurfaceProjection }) {
+  const t = useTranslate();
   const [copied, setCopied] = useState(false);
   const address = surface ? dataText(surface.data, "address") || surface.viewerUrl : "";
   const facts = surface ? [
-    ["Transport", dataText(surface.data, "transport") || surface.protocol],
-    ["Workspace", dataText(surface.data, "workspace") || surface.root],
-    ["Persistence", dataText(surface.data, "persistence")],
-    ["Region", dataText(surface.data, "region")],
-    ["Sync", dataText(surface.data, "sync")],
-    ["Health", dataText(surface.data, "health")],
+    [t("workerEnv.substrate.transport"), dataText(surface.data, "transport") || surface.protocol],
+    [t("workerEnv.substrate.workspace"), dataText(surface.data, "workspace") || surface.root],
+    [t("workerEnv.substrate.persistence"), dataText(surface.data, "persistence")],
+    [t("workerEnv.substrate.region"), dataText(surface.data, "region")],
+    [t("workerEnv.substrate.sync"), dataText(surface.data, "sync")],
+    [t("workerEnv.substrate.health"), dataText(surface.data, "health")],
   ].filter((entry): entry is [string, string] => Boolean(entry[1])) : [];
   const events = surface ? dataRecordList(surface.data, "events") : [];
   const capabilities = surface ? dataStringList(surface.data, "capabilities") : [];
@@ -107,9 +110,9 @@ export function ConnectionSurface({ surface }: { surface?: WorkerEnvironmentSurf
   if (!surface || (!address && facts.length === 0 && events.length === 0 && capabilities.length === 0)) {
     return (
       <LiveSurfaceEmpty
-        detail="Connection state appears only when the formed Worker Environment projects its own view address and lifecycle evidence."
+        detail={t("workerEnv.substrate.connectionEmptyDetail")}
         glyph="interfaces"
-        title="Connection descriptor unavailable"
+        title={t("workerEnv.substrate.connectionUnavailableTitle")}
       />
     );
   }
@@ -136,13 +139,13 @@ export function ConnectionSurface({ surface }: { surface?: WorkerEnvironmentSurf
       title={dataText(surface.data, "name") || surface.label}
     >
       {address ? (
-        <OctopusSection title="View address">
+        <OctopusSection title={t("workerEnv.substrate.viewAddress")}>
           <div className="flex min-h-9 items-center justify-between gap-2 px-3 py-1.5 text-sm">
             <code className="min-w-0 truncate font-mono text-xs text-token-foreground" title={address}>{address}</code>
             <span className="flex shrink-0 items-center">
               <OcIconButton
                 glyph={copied ? "check" : "copy"}
-                label={copied ? "Copied" : "Copy view address"}
+                label={copied ? t("workerEnv.substrate.copied") : t("workerEnv.substrate.copyViewAddress")}
                 onClick={() => void copyAddress()}
                 size="sm"
                 variant="ghost"
@@ -150,7 +153,7 @@ export function ConnectionSurface({ surface }: { surface?: WorkerEnvironmentSurf
               {surface.mode === "direct" && isViewerUrl(surface.viewerUrl) ? (
                 <OcIconButton
                   glyph="openExternal"
-                  label="Open view address"
+                  label={t("workerEnv.substrate.openViewAddress")}
                   onClick={() => window.open(surface.viewerUrl, "_blank", "noopener,noreferrer")}
                   size="sm"
                   variant="ghost"
@@ -161,30 +164,31 @@ export function ConnectionSurface({ surface }: { surface?: WorkerEnvironmentSurf
         </OctopusSection>
       ) : null}
       {facts.length ? (
-        <OctopusSection title="Environment">
+        <OctopusSection title={t("workerEnv.substrate.environmentSection")}>
           {facts.map(([label, value]) => <OctopusRow key={label} label={label} value={value} />)}
         </OctopusSection>
       ) : null}
       <OctopusPillRow values={capabilities} />
-      <OctopusSection count={events.length} title="Lifecycle">
+      <OctopusSection count={events.length} title={t("workerEnv.substrate.lifecycleSection")}>
         {events.length ? events.map((event, index) => (
           <div className="flex min-h-9 items-center gap-2.5 border-b border-token-border px-3 py-1.5 text-sm last:border-b-0" key={`${dataText(event, "time")}:${dataText(event, "label")}:${index}`}>
             <span className={`size-1.5 shrink-0 rounded-full ${normalizeStatus(dataText(event, "state")) === "active" ? "bg-token-charts-green" : normalizeStatus(dataText(event, "state")) === "error" ? "bg-token-charts-red" : "bg-token-description-foreground"}`} />
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-token-foreground">{dataText(event, "label") || "Environment event"}</span>
+              <span className="truncate text-token-foreground">{dataText(event, "label") || t("workerEnv.substrate.environmentEvent")}</span>
               {dataText(event, "detail") ? <span className="truncate text-xs text-token-text-secondary">{dataText(event, "detail")}</span> : null}
             </span>
             <span className="shrink-0 text-xs text-token-input-placeholder-foreground">{dataText(event, "time")}</span>
           </div>
-        )) : <div className="px-3 py-2 text-sm text-token-description-foreground">No lifecycle events were projected.</div>}
+        )) : <div className="px-3 py-2 text-sm text-token-description-foreground">{t("workerEnv.substrate.noLifecycleEvents")}</div>}
       </OctopusSection>
     </OctopusSurfaceShell>
   );
 }
 
 export function ContainerSurface({ surface }: { surface?: WorkerEnvironmentSurfaceProjection }) {
+  const t = useTranslate();
   if (!surface || (surface.mode !== "fixture" && surface.mode !== "evidence")) {
-    return <LiveSurfaceEmpty detail="Container state appears only when the Worker Environment projects an admitted runtime snapshot." glyph="ee" title="Container runtime unavailable" />;
+    return <LiveSurfaceEmpty detail={t("workerEnv.substrate.containerEmptyDetail")} glyph="ee" title={t("workerEnv.substrate.containerUnavailableTitle")} />;
   }
   const processes = dataRecordList(surface.data, "processes");
   const ports = dataRecordList(surface.data, "ports");
@@ -194,27 +198,27 @@ export function ContainerSurface({ surface }: { surface?: WorkerEnvironmentSurfa
       glyph="ee"
       status={dataText(surface.data, "state") || surface.status}
       statusTone={surface.data.running === true ? "active" : "muted"}
-      subtitle={dataText(surface.data, "image") || "No image evidence"}
+      subtitle={dataText(surface.data, "image") || t("workerEnv.substrate.noImageEvidence")}
       title={dataText(surface.data, "name") || surface.label}
     >
-      <OctopusSection title="Runtime">
-        <OctopusRow label="Health" value={dataText(surface.data, "health") || (surface.data.running === true ? "Running" : "—")} />
-        <OctopusRow label="Exit code" value={String(dataOptionalNumber(surface.data, "exit_code") ?? "—")} />
-        <OctopusRow label="Uptime" value={dataText(surface.data, "uptime") || "—"} />
-        <OctopusRow label="Network" value={dataText(surface.data, "network") || "—"} />
+      <OctopusSection title={t("workerEnv.substrate.runtimeSection")}>
+        <OctopusRow label={t("workerEnv.substrate.health")} value={dataText(surface.data, "health") || (surface.data.running === true ? t("workerEnv.substrate.running") : "—")} />
+        <OctopusRow label={t("workerEnv.substrate.exitCode")} value={String(dataOptionalNumber(surface.data, "exit_code") ?? "—")} />
+        <OctopusRow label={t("workerEnv.substrate.uptime")} value={dataText(surface.data, "uptime") || "—"} />
+        <OctopusRow label={t("workerEnv.substrate.network")} value={dataText(surface.data, "network") || "—"} />
       </OctopusSection>
-      <OctopusSection count={processes.length} title="Processes">
+      <OctopusSection count={processes.length} title={t("workerEnv.substrate.processesSection")}>
         {processes.length ? processes.map((process, index) => (
           <div className="flex min-h-9 items-center gap-3 border-b border-token-border px-3 py-1.5 text-sm last:border-b-0" key={`${dataText(process, "pid")}:${dataText(process, "command")}:${index}`}>
             <span className="w-12 shrink-0 font-mono text-xs text-token-text-secondary">{dataText(process, "pid") || "—"}</span>
-            <span className="min-w-0 flex-1 truncate font-mono text-xs text-token-foreground" title={dataText(process, "command")}>{dataText(process, "command") || "Unknown process"}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-xs text-token-foreground" title={dataText(process, "command")}>{dataText(process, "command") || t("workerEnv.substrate.unknownProcess")}</span>
             <span className="shrink-0 text-xs text-token-text-secondary">{dataText(process, "cpu") || "—"}</span>
             <span className="shrink-0 text-xs text-token-text-secondary">{dataText(process, "memory") || "—"}</span>
           </div>
-        )) : <div className="px-3 py-2 text-sm text-token-description-foreground">No process snapshot was projected.</div>}
+        )) : <div className="px-3 py-2 text-sm text-token-description-foreground">{t("workerEnv.substrate.noProcessSnapshot")}</div>}
       </OctopusSection>
-      <ContainerEvidenceList items={ports} keyField="port" title="Ports" valueField="service" />
-      <ContainerEvidenceList items={mounts} keyField="target" title="Mounts" valueField="source" />
+      <ContainerEvidenceList items={ports} keyField="port" title={t("workerEnv.substrate.portsSection")} valueField="service" />
+      <ContainerEvidenceList items={mounts} keyField="target" title={t("workerEnv.substrate.mountsSection")} valueField="source" />
     </OctopusSurfaceShell>
   );
 }
@@ -225,18 +229,20 @@ function ContainerEvidenceList({ items, keyField, title, valueField }: {
   title: string;
   valueField: string;
 }) {
+  const t = useTranslate();
   return (
     <OctopusSection count={items.length} title={title}>
       {items.length ? items.map((item, index) => (
         <OctopusRow key={`${dataText(item, keyField)}:${index}`} label={dataText(item, keyField) || "—"} value={dataText(item, valueField) || "—"} />
-      )) : <div className="px-3 py-2 text-sm text-token-description-foreground">None projected</div>}
+      )) : <div className="px-3 py-2 text-sm text-token-description-foreground">{t("workerEnv.substrate.noneProjected")}</div>}
     </OctopusSection>
   );
 }
 
 export function RuntimeSurface({ surface }: { surface?: WorkerEnvironmentSurfaceProjection }) {
+  const t = useTranslate();
   if (!surface || (surface.mode !== "fixture" && surface.mode !== "evidence")) {
-    return <LiveSurfaceEmpty detail="Runtime state appears only when the formed room publishes admitted live-state evidence." glyph="pulse" title="Runtime evidence unavailable" />;
+    return <LiveSurfaceEmpty detail={t("workerEnv.substrate.runtimeEmptyDetail")} glyph="pulse" title={t("workerEnv.substrate.runtimeUnavailableTitle")} />;
   }
   const activeCells = dataStringList(surface.data, "active_cells");
   const pendingCalls = dataRecordList(surface.data, "pending_tool_calls");
@@ -255,17 +261,17 @@ export function RuntimeSurface({ surface }: { surface?: WorkerEnvironmentSurface
       subtitle={surface.protocol || undefined}
       title={surface.label}
     >
-      {error ? <OctopusLogBlock label="Runtime error" tone="error">{error}</OctopusLogBlock> : null}
+      {error ? <OctopusLogBlock label={t("workerEnv.substrate.runtimeErrorLog")} tone="error">{error}</OctopusLogBlock> : null}
       {detail ? <OctopusNoteLine>{detail}</OctopusNoteLine> : null}
       {server ? (
-        <OctopusSection title="Server">
+        <OctopusSection title={t("workerEnv.substrate.serverSection")}>
           {Object.entries(server).map(([key, value]) => (
             <OctopusRow key={key} label={key.replace(/_/g, " ")} value={renderSurfaceData(value)} />
           ))}
         </OctopusSection>
       ) : null}
       {activeCells.length || pendingCalls.length ? (
-        <OctopusSection count={`${activeCells.length} active`} title="Room activity">
+        <OctopusSection count={t("workerEnv.substrate.activeCount", { count: activeCells.length })} title={t("workerEnv.substrate.roomActivitySection")}>
           {activeCells.length ? (
             <div className="flex min-w-0 flex-wrap gap-1.5 border-b border-token-border px-3 py-2 last:border-b-0">
               {activeCells.map((cell) => <code className="rounded-md border border-token-border px-1.5 py-0.5 font-mono text-xs text-token-text-secondary" key={cell}>{cell}</code>)}
@@ -274,23 +280,24 @@ export function RuntimeSurface({ surface }: { surface?: WorkerEnvironmentSurface
           {pendingCalls.map((call, index) => (
             <OctopusRow
               key={`${dataText(call, "id")}:${index}`}
-              label={dataText(call, "tool") || dataText(call, "name") || `Pending call ${index + 1}`}
+              label={dataText(call, "tool") || dataText(call, "name") || t("workerEnv.substrate.pendingCall", { count: index + 1 })}
               value={dataText(call, "status") || "pending"}
             />
           ))}
         </OctopusSection>
       ) : null}
-      {eventLog ? <OctopusLogBlock label="Runtime event log">{eventLog}</OctopusLogBlock> : null}
-      {stderrLog ? <OctopusLogBlock label="Runtime standard error" tone="error">{stderrLog}</OctopusLogBlock> : null}
+      {eventLog ? <OctopusLogBlock label={t("workerEnv.substrate.runtimeEventLog")}>{eventLog}</OctopusLogBlock> : null}
+      {stderrLog ? <OctopusLogBlock label={t("workerEnv.substrate.runtimeStandardError")} tone="error">{stderrLog}</OctopusLogBlock> : null}
       {!server && !activeCells.length && !pendingCalls.length && !eventLog && !stderrLog && !error && !detail ? (
-        <LiveSurfaceEmpty detail="The room is formed, but its current live-state carries no inspectable runtime payload." glyph="pulse" title="No runtime details" />
+        <LiveSurfaceEmpty detail={t("workerEnv.substrate.noRuntimePayloadDetail")} glyph="pulse" title={t("workerEnv.substrate.noRuntimeDetailsTitle")} />
       ) : null}
     </OctopusSurfaceShell>
   );
 }
 
 export function CustomEnvironmentSurface({ surface }: { surface?: WorkerEnvironmentSurfaceProjection }) {
-  if (!surface) return <LiveSurfaceEmpty detail="No surface descriptor was projected." glyph="plugins" title="Surface unavailable" />;
+  const t = useTranslate();
+  if (!surface) return <LiveSurfaceEmpty detail={t("workerEnv.substrate.noSurfaceDescriptorDetail")} glyph="plugins" title={t("workerEnv.substrate.surfaceUnavailableTitle")} />;
   const entries = Object.entries(surface.data);
   return (
     <OctopusSurfaceShell
@@ -301,33 +308,34 @@ export function CustomEnvironmentSurface({ surface }: { surface?: WorkerEnvironm
       title={surface.label}
     >
       {entries.length ? (
-        <OctopusSection title="Projected data">
+        <OctopusSection title={t("workerEnv.substrate.projectedDataSection")}>
           {entries.map(([key, value]) => (
             <OctopusRow key={key} label={key.replace(/_/g, " ")} value={renderSurfaceData(value)} />
           ))}
         </OctopusSection>
       ) : (
-        <LiveSurfaceEmpty detail="This custom surface descriptor carries no native client data." glyph="plugins" title={surface.label} />
+        <LiveSurfaceEmpty detail={t("workerEnv.substrate.customEmptyDetail")} glyph="plugins" title={surface.label} />
       )}
     </OctopusSurfaceShell>
   );
 }
 
 export function EnvironmentOverview({ environment }: { environment: WorkerEnvironmentProjection }) {
+  const t = useTranslate();
   const facts = ([
-    ["Declared kind", environment.kind || "Not projected"],
-    ["Room lifecycle", environment.lifecycle || "Unknown"],
-    ["Current process state", environment.status || "Unknown"],
-    ["Session", environment.session || "No session attached"],
-    ["Door", environment.door],
-    ["Substrate", environment.substrateFamily],
-    ["Transport", environment.transport],
+    [t("workerEnv.substrate.declaredKind"), environment.kind || t("workerEnv.substrate.notProjected")],
+    [t("workerEnv.substrate.roomLifecycle"), environment.lifecycle || t("workerEnv.substrate.unknown")],
+    [t("workerEnv.substrate.currentProcessState"), environment.status || t("workerEnv.substrate.unknown")],
+    [t("workerEnv.substrate.session"), environment.session || t("workerEnv.substrate.noSessionAttached")],
+    [t("workerEnv.substrate.door"), environment.door],
+    [t("workerEnv.substrate.substrate"), environment.substrateFamily],
+    [t("workerEnv.substrate.transport"), environment.transport],
   ] as const).flatMap(([label, value]) => value ? [{ label, value: String(value) }] : []);
   const roots = Array.from(new Map([
     ...(environment.root ? [[environment.root, environment.root] as const] : []),
     ...environment.surfaces.flatMap((surface) => surface.root ? [[
       surface.root,
-      `${surface.root} · ${surface.readOnly ? "Read only" : "Read and write"}`,
+      surface.readOnly ? t("workerEnv.substrate.readOnlySuffix", { root: surface.root }) : t("workerEnv.substrate.readWriteSuffix", { root: surface.root }),
     ] as const] : []),
   ]).values());
   return (
@@ -335,7 +343,7 @@ export function EnvironmentOverview({ environment }: { environment: WorkerEnviro
       <div className="we-overview-content">
         <OcGroup
           description={environment.detail}
-          title={environment.label || "Worker Environment"}
+          title={environment.label || t("workerEnv.substrate.workerEnvironmentTitle")}
         >
           <OcCard className="we-overview-row-group">
             {facts.length ? facts.map(({ label, value }) => (
@@ -344,13 +352,13 @@ export function EnvironmentOverview({ environment }: { environment: WorkerEnviro
                 key={label}
                 label={label}
               />
-            )) : <OcSettingsRow label="No environment details projected" />}
+            )) : <OcSettingsRow label={t("workerEnv.substrate.noEnvironmentDetails")} />}
           </OcCard>
         </OcGroup>
-        <OverviewList items={roots} title="Filesystem access" />
-        <OverviewList items={environment.capabilities} title="Capabilities" />
-        <OverviewList items={environment.tools} title="Tools through the door" />
-        <OverviewList items={environment.surfaces.map((surface) => surface.label)} title="Projected surfaces" />
+        <OverviewList items={roots} title={t("workerEnv.substrate.filesystemAccessSection")} />
+        <OverviewList items={environment.capabilities} title={t("workerEnv.substrate.capabilitiesSection")} />
+        <OverviewList items={environment.tools} title={t("workerEnv.substrate.toolsThroughDoorSection")} />
+        <OverviewList items={environment.surfaces.map((surface) => surface.label)} title={t("workerEnv.substrate.projectedSurfacesSection")} />
       </div>
     </div>
   );
@@ -367,6 +375,7 @@ type WorktreeActivity = {
 };
 
 export function WorktreeSurface({ surface }: { surface?: WorkerEnvironmentSurfaceProjection }) {
+  const t = useTranslate();
   const projection = useMemo(() => parseWorktreeSurface(surface), [surface]);
   const fixture = surface?.mode === "fixture";
   const [fixturePhase, setFixturePhase] = useState<WorktreePhase | null>(projection.phase);
@@ -388,21 +397,21 @@ export function WorktreeSurface({ surface }: { surface?: WorkerEnvironmentSurfac
   }, [fixture, fixturePhase]);
 
   if (!surface) {
-    return <LiveSurfaceEmpty detail="No worktree status surface was projected." glyph="worktree" title="Worktree unavailable" />;
+    return <LiveSurfaceEmpty detail={t("workerEnv.substrate.noWorktreeDetail")} glyph="worktree" title={t("workerEnv.substrate.worktreeUnavailableTitle")} />;
   }
   if (projection.phase == null || fixturePhase == null) {
     return (
       <LiveSurfaceEmpty
-        detail="The projected worktree surface does not contain a supported phase. Expected queued, creating, setting-up, worktree-ready, or failed."
+        detail={t("workerEnv.substrate.unsupportedPhaseDetail")}
         glyph="worktree"
-        title="Worktree state unavailable"
+        title={t("workerEnv.substrate.worktreeStateUnavailableTitle")}
       />
     );
   }
 
   const phase = fixture ? fixturePhase : projection.phase;
-  const activities = worktreeActivities(phase, projection);
-  const phaseLabel = worktreePhaseLabel(phase);
+  const activities = worktreeActivities(phase, projection, t);
+  const phaseLabel = worktreePhaseLabel(phase, t);
   const failed = phase === "failed";
 
   return (
@@ -414,14 +423,14 @@ export function WorktreeSurface({ surface }: { surface?: WorkerEnvironmentSurfac
           </span>
           <div>
             <h2>{projection.label || surface.label}</h2>
-            <p>{projection.description || "Persistent project worktree"}</p>
+            <p>{projection.description || t("workerEnv.substrate.persistentWorktree")}</p>
           </div>
           <span className={`we-worktree-phase is-${failed ? "failed" : phase === "worktree-ready" ? "ready" : "running"}`}>
             <i />{phaseLabel}
           </span>
         </header>
 
-        <div className="we-worktree-activities" aria-label="Worktree setup activity">
+        <div className="we-worktree-activities" aria-label={t("workerEnv.substrate.setupActivityAria")}>
           {activities.map((activity, index) => (
             <WorktreeActivityRow activity={activity} key={activity.id} last={index === activities.length - 1} />
           ))}
@@ -431,8 +440,8 @@ export function WorktreeSurface({ surface }: { surface?: WorkerEnvironmentSurfac
 
         {failed ? (
           <div className="we-worktree-failure" role="alert">
-            <strong>Worktree setup failed</strong>
-            <p>{projection.errorMessage || "The projected state did not include a failure message."}</p>
+            <strong>{t("workerEnv.substrate.setupFailedTitle")}</strong>
+            <p>{projection.errorMessage || t("workerEnv.substrate.noFailureMessage")}</p>
           </div>
         ) : null}
 
@@ -444,14 +453,14 @@ export function WorktreeSurface({ surface }: { surface?: WorkerEnvironmentSurfac
           {fixture ? (
             <div>
               {failed ? (
-                <OcButton leadingIcon="retry" onClick={() => setFixturePhase("queued")} variant="primary">Retry</OcButton>
+                <OcButton leadingIcon="retry" onClick={() => setFixturePhase("queued")} variant="primary">{t("workerEnv.substrate.retry")}</OcButton>
               ) : (
-                <OcButton disabled={phase !== "worktree-ready"} leadingIcon="refresh" onClick={() => setFixturePhase("queued")} variant="secondary">Replay setup</OcButton>
+                <OcButton disabled={phase !== "worktree-ready"} leadingIcon="refresh" onClick={() => setFixturePhase("queued")} variant="secondary">{t("workerEnv.substrate.replaySetup")}</OcButton>
               )}
-              <OcButton disabled={phase !== "worktree-ready"} onClick={() => setFixturePhase("failed")} tone="danger" variant="ghost">Simulate failure</OcButton>
+              <OcButton disabled={phase !== "worktree-ready"} onClick={() => setFixturePhase("failed")} tone="danger" variant="ghost">{t("workerEnv.substrate.simulateFailure")}</OcButton>
             </div>
           ) : failed ? (
-            <small>Repair actions require an explicit projected action target.</small>
+            <small>{t("workerEnv.substrate.repairRequiresTarget")}</small>
           ) : null}
         </footer>
       </div>
@@ -460,26 +469,27 @@ export function WorktreeSurface({ surface }: { surface?: WorkerEnvironmentSurfac
 }
 
 function WorktreeContext({ projection }: { projection: ReturnType<typeof parseWorktreeSurface> }) {
+  const t = useTranslate();
   const repositoryValues = [projection.repository, projection.remoteUrl].filter(Boolean);
   const revisionValues = [
     projection.branch,
-    projection.baseBranch && projection.baseBranch !== projection.branch ? `from ${projection.baseBranch}` : "",
+    projection.baseBranch && projection.baseBranch !== projection.branch ? t("workerEnv.substrate.fromBranch", { branch: projection.baseBranch }) : "",
     projection.headSha ? projection.headSha.slice(0, 12) : "",
   ].filter(Boolean);
   const changeCounts = [
-    projection.stagedCount == null ? "" : `${projection.stagedCount} staged`,
-    projection.unstagedCount == null ? "" : `${projection.unstagedCount} changed`,
-    projection.untrackedCount == null ? "" : `${projection.untrackedCount} untracked`,
+    projection.stagedCount == null ? "" : t("workerEnv.substrate.stagedCount", { count: projection.stagedCount }),
+    projection.unstagedCount == null ? "" : t("workerEnv.substrate.changedCount", { count: projection.unstagedCount }),
+    projection.untrackedCount == null ? "" : t("workerEnv.substrate.untrackedCount", { count: projection.untrackedCount }),
   ].filter(Boolean);
   const rows = [
-    { glyph: "worktree" as GlyphName, label: "Repository", values: repositoryValues },
-    { glyph: "changes" as GlyphName, label: "Revision", values: revisionValues },
-    { glyph: "folder" as GlyphName, label: "Workspace", values: [projection.workspaceRoot].filter(Boolean) },
-    { glyph: "pulse" as GlyphName, label: "Working tree", values: changeCounts },
+    { glyph: "worktree" as GlyphName, label: t("workerEnv.substrate.repository"), values: repositoryValues },
+    { glyph: "changes" as GlyphName, label: t("workerEnv.substrate.revision"), values: revisionValues },
+    { glyph: "folder" as GlyphName, label: t("workerEnv.substrate.workspace"), values: [projection.workspaceRoot].filter(Boolean) },
+    { glyph: "pulse" as GlyphName, label: t("workerEnv.substrate.workingTree"), values: changeCounts },
   ].filter((row) => row.values.length);
   if (!rows.length && !projection.linkedRuns.length) return null;
   return (
-    <section className="we-worktree-context" aria-label="Repository context">
+    <section className="we-worktree-context" aria-label={t("workerEnv.substrate.repositoryContextAria")}>
       {rows.map((row) => (
         <div key={row.label}>
           <span><Glyph name={row.glyph} size={13} /></span>
@@ -490,7 +500,7 @@ function WorktreeContext({ projection }: { projection: ReturnType<typeof parseWo
       {projection.linkedRuns.length ? (
         <div className="we-worktree-linked-runs">
           <span><Glyph name="chat" size={13} /></span>
-          <strong>Linked runs</strong>
+          <strong>{t("workerEnv.substrate.linkedRuns")}</strong>
           <p>{projection.linkedRuns.join(" · ")}</p>
         </div>
       ) : null}
@@ -499,6 +509,7 @@ function WorktreeContext({ projection }: { projection: ReturnType<typeof parseWo
 }
 
 function WorktreeActivityRow({ activity, last }: { activity: WorktreeActivity; last: boolean }) {
+  const t = useTranslate();
   return (
     <article className={`we-worktree-activity is-${activity.status}`}>
       <div className="we-worktree-activity-rail">
@@ -513,11 +524,11 @@ function WorktreeActivityRow({ activity, last }: { activity: WorktreeActivity; l
       <div className="we-worktree-activity-copy">
         <div>
           <strong>{activity.label}</strong>
-          <small>{worktreeActivityStatusLabel(activity.status)}</small>
+          <small>{worktreeActivityStatusLabel(activity.status, t)}</small>
         </div>
         {activity.output ? (
           <details>
-            <summary>View output</summary>
+            <summary>{t("workerEnv.substrate.viewOutput")}</summary>
             <pre>{activity.output}</pre>
           </details>
         ) : null}
@@ -554,7 +565,7 @@ function parseWorktreeSurface(surface?: WorkerEnvironmentSurfaceProjection) {
   };
 }
 
-function worktreeActivities(phase: WorktreePhase, projection: ReturnType<typeof parseWorktreeSurface>): WorktreeActivity[] {
+function worktreeActivities(phase: WorktreePhase, projection: ReturnType<typeof parseWorktreeSurface>, t: Translate): WorktreeActivity[] {
   const rootsReady = Boolean(projection.gitRoot && projection.workspaceRoot);
   const worktreeStatus: WorktreeActivityStatus = phase === "queued" || phase === "creating"
     ? "running"
@@ -571,34 +582,35 @@ function worktreeActivities(phase: WorktreePhase, projection: ReturnType<typeof 
           ? "skipped"
           : "completed";
   return [
-    { id: "worktree", label: "Create worktree", status: worktreeStatus, output: projection.worktreeOutput },
-    { id: "setup", label: "Set up environment", status: setupStatus, output: projection.setupOutput },
+    { id: "worktree", label: t("workerEnv.substrate.createWorktree"), status: worktreeStatus, output: projection.worktreeOutput },
+    { id: "setup", label: t("workerEnv.substrate.setUpEnvironment"), status: setupStatus, output: projection.setupOutput },
   ];
 }
 
-function worktreePhaseLabel(phase: WorktreePhase): string {
-  if (phase === "queued") return "Queued";
-  if (phase === "creating") return "Creating worktree";
-  if (phase === "setting-up") return "Running setup";
-  if (phase === "worktree-ready") return "Ready";
-  return "Failed";
+function worktreePhaseLabel(phase: WorktreePhase, t: Translate): string {
+  if (phase === "queued") return t("workerEnv.substrate.phaseQueued");
+  if (phase === "creating") return t("workerEnv.substrate.phaseCreating");
+  if (phase === "setting-up") return t("workerEnv.substrate.phaseSettingUp");
+  if (phase === "worktree-ready") return t("workerEnv.substrate.phaseReady");
+  return t("workerEnv.substrate.failed");
 }
 
-function worktreeActivityStatusLabel(status: WorktreeActivityStatus): string {
-  if (status === "waiting") return "Waiting";
-  if (status === "running") return "In progress";
-  if (status === "completed") return "Completed";
-  if (status === "skipped") return "Skipped";
-  return "Failed";
+function worktreeActivityStatusLabel(status: WorktreeActivityStatus, t: Translate): string {
+  if (status === "waiting") return t("workerEnv.substrate.statusWaiting");
+  if (status === "running") return t("workerEnv.substrate.statusRunning");
+  if (status === "completed") return t("workerEnv.substrate.statusCompleted");
+  if (status === "skipped") return t("workerEnv.substrate.statusSkipped");
+  return t("workerEnv.substrate.failed");
 }
 
 function OverviewList({ items, title }: { items: string[]; title: string }) {
+  const t = useTranslate();
   return (
     <OcGroup title={title}>
       <OcCard className="we-overview-row-group">
         {items.length
           ? items.map((item) => <OcSettingsRow key={item} label={item} />)
-          : <OcSettingsRow label="None projected" />}
+          : <OcSettingsRow label={t("workerEnv.substrate.noneProjected")} />}
       </OcCard>
     </OcGroup>
   );

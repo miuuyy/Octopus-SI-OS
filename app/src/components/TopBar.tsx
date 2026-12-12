@@ -3,6 +3,8 @@ import { OcButton, OcIconButton, OcMenuItem, OcMenuSectionLabel, OcSearchField, 
 import { OcDropdown } from "../design-system/OcDropdown";
 import type { OctopusClientAccessProfile } from "../electron";
 import { formatKeyboardShortcut, useKeyboardShortcuts } from "../keyboardShortcuts";
+import { useTranslate } from "../i18n/I18nProvider";
+import type { MessageKey } from "../i18n/catalog";
 import {
   enabledFilterCount,
   statusKeys,
@@ -12,6 +14,18 @@ import {
   type DashboardTopologyMode,
   type FilterStatus,
 } from "../uiState";
+
+const STATUS_KEYS: Record<FilterStatus, MessageKey> = {
+  projected: "dashboard.topBar.statusProjected",
+  active: "dashboard.topBar.statusActive",
+  idle: "dashboard.topBar.statusIdle",
+  settled: "dashboard.topBar.statusSettled",
+  done: "dashboard.topBar.statusDone",
+  blocked: "dashboard.topBar.statusBlocked",
+  stale: "dashboard.topBar.statusStale",
+  offline: "dashboard.topBar.statusOffline",
+  unknown: "dashboard.topBar.statusUnknown",
+};
 
 type Props = {
   className?: string;
@@ -56,15 +70,16 @@ export function TopBar({
   searchFocusTick = 0,
   titleInWindowChrome = false,
 }: Props) {
+  const t = useTranslate();
   const dashboardMode = mode === "dashboard";
   const [openMenu, setOpenMenu] = useState<"filters" | null>(null);
   const filterAnchorRef = useRef<HTMLButtonElement>(null);
   const keyboardShortcuts = useKeyboardShortcuts(accessProfile);
   const searchShortcut = keyboardShortcuts.focus_search?.[0];
   const filterSummary = useMemo(() => {
-    if (!dashboardFilters) return "All";
+    if (!dashboardFilters) return t("dashboard.topBar.all");
     const enabled = enabledFilterCount(dashboardFilters);
-    return enabled === statusKeys.length ? "All" : `${enabled}/${statusKeys.length}`;
+    return enabled === statusKeys.length ? t("dashboard.topBar.all") : `${enabled}/${statusKeys.length}`;
   }, [dashboardFilters]);
 
   function toggleStatus(key: FilterStatus) {
@@ -92,7 +107,7 @@ export function TopBar({
             <div className="toolbar-menu topbar-filter-menu">
               <OcButton
                 buttonRef={filterAnchorRef}
-                aria-label={`Filters ${filterSummary}`}
+                aria-label={t("dashboard.topBar.filtersAria", { summary: filterSummary })}
                 className="topbar-filter-button"
                 leadingIcon="filter"
                 meta={filterSummary}
@@ -100,15 +115,15 @@ export function TopBar({
                 selected={openMenu === "filters"}
                 onClick={() => setOpenMenu((current) => current === "filters" ? null : "filters")}
               >
-                Filters
+                {t("dashboard.topBar.filters")}
               </OcButton>
-              <OcDropdown aria-label="Status filters" anchorRef={filterAnchorRef} open={openMenu === "filters" && Boolean(dashboardFilters)} onOpenChange={(open) => setOpenMenu(open ? "filters" : null)} style={{ width: 196 }}>
-                <OcMenuSectionLabel>Status</OcMenuSectionLabel>
+              <OcDropdown aria-label={t("dashboard.topBar.statusFilters")} anchorRef={filterAnchorRef} open={openMenu === "filters" && Boolean(dashboardFilters)} onOpenChange={(open) => setOpenMenu(open ? "filters" : null)} style={{ width: 196 }}>
+                <OcMenuSectionLabel>{t("dashboard.topBar.status")}</OcMenuSectionLabel>
                 {dashboardFilters && statusKeys.map((key) => (
                   <OcMenuItem
                     aria-checked={dashboardFilters.statuses[key]}
                     key={key}
-                    label={statusLabels[key]}
+                    label={t(STATUS_KEYS[key])}
                     onClick={(event) => { event.preventDefault(); toggleStatus(key); }}
                     role="menuitemcheckbox"
                     selected={dashboardFilters.statuses[key]}
@@ -118,16 +133,16 @@ export function TopBar({
             </div>
             <OcSegmented
               className="topology-mode-toggle"
-              label="Topology view mode"
+              label={t("dashboard.topBar.viewMode")}
               value={dashboardTopologyMode}
               options={dashboardScope === "System"
                 ? [
-                  { value: "drilldown", label: "Drilldown" },
-                  { value: "zones", label: "Zones" },
+                  { value: "drilldown", label: t("dashboard.topBar.drilldown") },
+                  { value: "zones", label: t("dashboard.topBar.zones") },
                 ]
                 : [
-                  { value: "drilldown", label: "Instances" },
-                  { value: "zones", label: "Families" },
+                  { value: "drilldown", label: t("dashboard.topBar.instances") },
+                  { value: "zones", label: t("dashboard.topBar.families") },
                 ]}
               onChange={(next) => onDashboardTopologyModeChange?.(next)}
             />
@@ -138,16 +153,16 @@ export function TopBar({
         <div className="topbar-actions">
           <OcSegmented
             className="topbar-scope-toggle"
-            label="Scope"
+            label={t("dashboard.topBar.scope")}
             value={dashboardScope}
             options={[
-              { value: "System", label: "System" },
-              { value: "World", label: "World" },
+              { value: "System", label: t("dashboard.topBar.scopeSystem") },
+              { value: "World", label: t("dashboard.topBar.scopeWorld") },
             ]}
             onChange={(next) => onDashboardScopeChange?.(next)}
           />
           {showFullscreen ? (
-            <OcIconButton aria-pressed={!inspectorOpen} className="topbar-fullscreen-button" glyph={inspectorOpen ? "expand" : "restore"} label={inspectorOpen ? "Hide inspector" : "Show inspector"} onClick={onFullscreen} variant="ghost" />
+            <OcIconButton aria-pressed={!inspectorOpen} className="topbar-fullscreen-button" glyph={inspectorOpen ? "expand" : "restore"} label={inspectorOpen ? t("dashboard.topBar.hideInspector") : t("dashboard.topBar.showInspector")} onClick={onFullscreen} variant="ghost" />
           ) : null}
         </div>
       ) : null}

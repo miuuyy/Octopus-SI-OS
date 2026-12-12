@@ -7,8 +7,10 @@ import { appToast, useAppErrorToast } from "../../toasts";
 import { SettingsHeading } from "./SettingsHeading";
 import { formatKeyboardShortcuts, useKeyboardShortcuts } from "../../keyboardShortcuts";
 import { DictationRecordings } from "../chat/DictationRecordings";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function VoiceAudioSection({ accessProfile, recordingId, onShowAllRecordings }: { accessProfile: OctopusClientAccessProfile; recordingId?: string; onShowAllRecordings?: () => void }) {
+  const t = useTranslate();
   const preferences = useClientPreferences();
   const setClientPreferences = useSetClientPreferences();
   const keyboardShortcuts = useKeyboardShortcuts(accessProfile);
@@ -63,12 +65,12 @@ export function VoiceAudioSection({ accessProfile, recordingId, onShowAllRecordi
   }, [accessProfile]);
 
   const inputOptions = useMemo(
-    () => settingsAudioOptions(audioInputs, preferences.audioInputDeviceId, "System default"),
-    [audioInputs, preferences.audioInputDeviceId],
+    () => settingsAudioOptions(audioInputs, preferences.audioInputDeviceId, t("settings.voice.systemDefault")),
+    [audioInputs, preferences.audioInputDeviceId, t],
   );
   const outputOptions = useMemo(
-    () => settingsAudioOptions(audioOutputs, preferences.audioOutputDeviceId, "System default"),
-    [audioOutputs, preferences.audioOutputDeviceId],
+    () => settingsAudioOptions(audioOutputs, preferences.audioOutputDeviceId, t("settings.voice.systemDefault")),
+    [audioOutputs, preferences.audioOutputDeviceId, t],
   );
 
   function beginDictionaryEntry(id = "") {
@@ -104,88 +106,88 @@ export function VoiceAudioSection({ accessProfile, recordingId, onShowAllRecordi
   return (
     <section className="settings-section">
       <SettingsHeading
-        description="Microphone, dictation, and how calls behave across the app."
-        title="Voice"
+        description={t("settings.voice.description")}
+        title={t("settings.voice.title")}
       />
 
-      <OcGroup title="Devices" description="Capture and playback devices used by voice surfaces.">
+      <OcGroup title={t("settings.voice.devicesGroup")} description={t("settings.voice.devicesGroupDescription")}>
         <OcCard>
           <OcSettingsRow {...settingsTargetProps("voice.microphone")}
             control={(
               <OcSelect<string>
                 disabled={deviceLoading || inputOptions.length === 0}
-                label="Microphone"
+                label={t("settings.voice.microphone")}
                 onChange={(audioInputDeviceId) => setClientPreferences({ audioInputDeviceId })}
                 options={inputOptions}
                 value={preferences.audioInputDeviceId}
               />
             )}
-            description="Used for dictation and Voice."
-            label="Microphone"
+            description={t("settings.voice.microphoneDescription")}
+            label={t("settings.voice.microphone")}
           />
           <OcSettingsRow {...settingsTargetProps("voice.speaker")}
             control={(
               <OcSelect<string>
                 disabled={deviceLoading || outputOptions.length === 0}
-                label="Speaker"
+                label={t("settings.voice.speaker")}
                 onChange={(audioOutputDeviceId) => setClientPreferences({ audioOutputDeviceId })}
                 options={outputOptions}
                 value={preferences.audioOutputDeviceId}
               />
             )}
-            description="Playback device for voice replies and audio artifacts."
-            label="Speaker"
+            description={t("settings.voice.speakerDescription")}
+            label={t("settings.voice.speaker")}
           />
           <OcSettingsRow {...settingsTargetProps("voice.agent-voice")}
-            control={<OcStatus label="Not declared" tone="muted" />}
-            description="A selectable synthesized voice will appear only when the speech interface descriptor declares supported voices."
-            label="Agent voice"
+            control={<OcStatus label={t("settings.voice.notDeclared")} tone="muted" />}
+            description={t("settings.voice.agentVoiceDescription")}
+            label={t("settings.voice.agentVoice")}
           />
         </OcCard>
       </OcGroup>
 
-      <OcGroup title="Dictation">
+      <OcGroup title={t("settings.voice.dictationGroup")}>
         <OcCard>
           <OcSettingsRow {...settingsTargetProps("voice.transcription-provider")}
             control={(
               <OcSelect<DictationProvider>
-                label="Provider"
+                label={t("settings.voice.provider")}
                 onChange={(dictationProvider) => setClientPreferences({ dictationProvider })}
                 options={[{ value: "codex", label: "Codex" }]}
                 value={preferences.dictationProvider}
               />
             )}
-            description="Uses the ChatGPT session already authorized in the local Codex app. Octopus stores no separate speech API key."
-            label="Transcription provider"
+            description={t("settings.voice.transcriptionProviderDescription")}
+            label={t("settings.voice.transcriptionProvider")}
           />
           <OcSettingsRow {...settingsTargetProps("voice.toggle-dictation")}
-            control={<ShortcutKeys keys={formatKeyboardShortcuts(keyboardShortcuts.start_dictation ?? []) || "Unassigned"} />}
-            description="Start or stop dictation in the active composer."
-            label="Toggle dictation"
+            control={<ShortcutKeys keys={formatKeyboardShortcuts(keyboardShortcuts.start_dictation ?? []) || t("settings.voice.unassigned")} />}
+            description={t("settings.voice.toggleDictationDescription")}
+            label={t("settings.voice.toggleDictation")}
           />
           <OcSettingsRow {...settingsTargetProps("voice.global-dictation")}
             control={(
               <OcSwitch
                 checked={preferences.globalQuickDictation}
                 disabled={(keyboardShortcuts.start_dictation ?? []).length === 0}
-                label="Global quick dictation"
+                label={t("settings.voice.globalDictation")}
                 onCheckedChange={(globalQuickDictation) => setClientPreferences({ globalQuickDictation })}
               />
             )}
-            description="Bring Octopus forward, open the active task, and start the existing composer dictation from anywhere."
-            label="Global quick dictation"
-            meta={(keyboardShortcuts.start_dictation ?? []).length ? "Only active while this profile is unlocked." : "Assign Toggle dictation first."}
+            description={t("settings.voice.globalDictationDescription")}
+            label={t("settings.voice.globalDictation")}
+            meta={(keyboardShortcuts.start_dictation ?? []).length ? t("settings.voice.globalDictationUnlocked") : t("settings.voice.globalDictationAssign")}
           />
           <OcSettingsRow {...settingsTargetProps("voice.hold-dictate")}
-            control={<OcStatus label="Composer mic" tone="success" />}
-            description="Press and hold the microphone button to record, then release to insert the transcript. Desktop-wide hold remains unavailable without a native key-up hook."
-            label="Hold to dictate"
+            control={<OcStatus label={t("settings.voice.composerMic")} tone="success" />}
+            description={t("settings.voice.holdToDictateDescription")}
+            label={t("settings.voice.holdToDictate")}
           />
           <OcSettingsRow {...settingsTargetProps("voice.dictionary")}
             control={(
               <div className="settings-inline-actions">
                 {preferences.dictationDictionary.length ? (
-                  <OcStatus label={`${preferences.dictationDictionary.length} ${preferences.dictationDictionary.length === 1 ? "entry" : "entries"}`} tone="neutral" />
+                  <OcStatus label={t(preferences.dictationDictionary.length === 1 ? "settings.voice.entryCount_one" : "settings.voice.entryCount_other", { count: preferences.dictationDictionary.length })} tone="neutral" />
                 ) : null}
                 <OcButton onClick={() => {
                   if (preferences.dictationDictionary.length && !dictionaryExpanded) {
@@ -194,12 +196,12 @@ export function VoiceAudioSection({ accessProfile, recordingId, onShowAllRecordi
                   }
                   beginDictionaryEntry();
                 }}>
-                  {preferences.dictationDictionary.length && !dictionaryExpanded ? "Manage" : "Add entry"}
+                  {preferences.dictationDictionary.length && !dictionaryExpanded ? t("settings.voice.manage") : t("settings.voice.addEntry")}
                 </OcButton>
               </div>
             )}
-            description="Replace recognized words or phrases before they enter the composer."
-            label="Dictation dictionary"
+            description={t("settings.voice.dictionaryDescription")}
+            label={t("settings.voice.dictionary")}
           />
           {dictionaryExpanded ? (
             <div className="mx-3 mb-3 grid gap-1 rounded-xl bg-token-foreground/3 p-1.5">
@@ -207,22 +209,22 @@ export function VoiceAudioSection({ accessProfile, recordingId, onShowAllRecordi
                 <div className="group flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 hover:bg-token-list-hover-background" key={entry.id}>
                   <button className="min-w-0 flex-1 cursor-interaction text-left" onClick={() => beginDictionaryEntry(entry.id)} type="button">
                     <span className="block truncate text-sm text-token-foreground">{entry.replacement}</span>
-                    <span className="mt-0.5 block truncate text-xs text-token-description-foreground">When dictation hears “{entry.phrase}”</span>
+                    <span className="mt-0.5 block truncate text-xs text-token-description-foreground">{t("settings.voice.hearsLine", { phrase: entry.phrase })}</span>
                   </button>
-                  <OcButton onClick={() => beginDictionaryEntry(entry.id)} size="sm">Edit</OcButton>
+                  <OcButton onClick={() => beginDictionaryEntry(entry.id)} size="sm">{t("common.edit")}</OcButton>
                   <OcButton
                     onClick={() => {
                       const previous = preferences.dictationDictionary;
                       setClientPreferences({ dictationDictionary: previous.filter((candidate) => candidate.id !== entry.id) });
                       if (dictionaryDraft?.id === entry.id) setDictionaryDraft(null);
-                      appToast.info(`Removed “${entry.phrase}”`, 8, {
-                        action: { label: "Undo", onSelect: () => setClientPreferences({ dictationDictionary: previous }) },
+                      appToast.info(t("settings.voice.removedToast", { phrase: entry.phrase }), 8, {
+                        action: { label: t("common.undo"), onSelect: () => setClientPreferences({ dictationDictionary: previous }) },
                         dedupeKey: `dictation-dictionary-remove:${entry.id}`,
                       });
                     }}
                     size="sm"
                   >
-                    Remove
+                    {t("common.remove")}
                   </OcButton>
                 </div>
               ))}
@@ -231,43 +233,43 @@ export function VoiceAudioSection({ accessProfile, recordingId, onShowAllRecordi
                   <div className="grid grid-cols-2 gap-2 max-sm:grid-cols-1">
                     <OcTextField
                       autoFocus
-                      label="When dictation hears"
+                      label={t("settings.voice.dictionaryHears")}
                       maxLength={120}
                       onChange={(event) => setDictionaryDraft({ ...dictionaryDraft, phrase: event.currentTarget.value })}
-                      placeholder="spoken phrase"
+                      placeholder={t("settings.voice.dictionaryHearsPlaceholder")}
                       showLabel
                       value={dictionaryDraft.phrase}
                     />
                     <OcTextField
-                      label="Insert"
+                      label={t("settings.voice.insert")}
                       maxLength={120}
                       onChange={(event) => setDictionaryDraft({ ...dictionaryDraft, replacement: event.currentTarget.value })}
-                      placeholder="preferred spelling"
+                      placeholder={t("settings.voice.insertPlaceholder")}
                       showLabel
                       value={dictionaryDraft.replacement}
                     />
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className={`text-xs ${dictionaryDraftDuplicate ? "text-token-error-foreground" : "text-token-description-foreground"}`}>
-                      {dictionaryDraftDuplicate ? "That phrase already has an entry." : "Matching ignores capitalization and respects word boundaries."}
+                      {dictionaryDraftDuplicate ? t("settings.voice.duplicatePhrase") : t("settings.voice.matchingHint")}
                     </span>
                     <div className="settings-inline-actions">
-                      <OcButton onClick={() => setDictionaryDraft(null)} size="sm">Cancel</OcButton>
+                      <OcButton onClick={() => setDictionaryDraft(null)} size="sm">{t("common.cancel")}</OcButton>
                       <OcButton
                         disabled={!dictionaryDraft.phrase.trim() || !dictionaryDraft.replacement.trim() || dictionaryDraftDuplicate}
                         onClick={saveDictionaryEntry}
                         size="sm"
                         variant="primary"
                       >
-                        Save
+                        {t("common.save")}
                       </OcButton>
                     </div>
                   </div>
                 </div>
               ) : (
                 <div className="flex justify-between gap-2 px-2 py-1.5">
-                  <OcButton onClick={() => beginDictionaryEntry()} size="sm">Add entry</OcButton>
-                  <OcButton onClick={() => setDictionaryExpanded(false)} size="sm">Done</OcButton>
+                  <OcButton onClick={() => beginDictionaryEntry()} size="sm">{t("settings.voice.addEntry")}</OcButton>
+                  <OcButton onClick={() => setDictionaryExpanded(false)} size="sm">{t("common.done")}</OcButton>
                 </div>
               )}
             </div>
@@ -280,34 +282,34 @@ export function VoiceAudioSection({ accessProfile, recordingId, onShowAllRecordi
         </OcCard>
       </OcGroup>
 
-      <OcGroup title="Calls" description="How the active call behaves outside Home.">
+      <OcGroup title={t("settings.voice.callsGroup")} description={t("settings.voice.callsGroupDescription")}>
         <OcCard>
           <OcSettingsRow {...settingsTargetProps("voice.floating-call")}
             control={(
               <OcSwitch
                 checked={preferences.floatingCallPuck}
-                label="Floating call widget"
+                label={t("settings.voice.floatingCall")}
                 onCheckedChange={(floatingCallPuck) => setClientPreferences({ floatingCallPuck })}
               />
             )}
-            description="When you leave Home during a call, the call collapses into a small movable widget with the sphere, mute, and end call."
-            label="Floating call widget"
+            description={t("settings.voice.floatingCallDescription")}
+            label={t("settings.voice.floatingCall")}
           />
           <OcSettingsRow {...settingsTargetProps("voice.incoming-audio")}
             control={(
               <OcSelect<"ask" | "play" | "never">
-                label="Incoming audio artifacts"
+                label={t("settings.voice.incomingAudio")}
                 onChange={(incomingAudioArtifactBehavior) => setClientPreferences({ incomingAudioArtifactBehavior })}
                 options={[
-                  { value: "ask", label: "Ask each time" },
-                  { value: "play", label: "Play automatically" },
-                  { value: "never", label: "Never play" },
+                  { value: "ask", label: t("settings.voice.incomingAsk") },
+                  { value: "play", label: t("settings.voice.incomingPlay") },
+                  { value: "never", label: t("settings.voice.incomingNever") },
                 ]}
                 value={preferences.incomingAudioArtifactBehavior}
               />
             )}
-            description="What happens when an audio artifact arrives while a session is open."
-            label="Incoming audio artifacts"
+            description={t("settings.voice.incomingAudioDescription")}
+            label={t("settings.voice.incomingAudio")}
           />
         </OcCard>
       </OcGroup>

@@ -4,6 +4,7 @@ const path = require("node:path");
 const ts = require("typescript");
 const vm = require("node:vm");
 const root = path.resolve(__dirname, "..");
+let catalog = null;
 function load(relative, dependencies = {}) {
   const filename = path.join(root, relative);
   const source = fs.readFileSync(filename, "utf8");
@@ -14,6 +15,11 @@ function load(relative, dependencies = {}) {
   vm.runInThisContext(`(function(require,module,exports){${compiled.outputText}\n})`, { filename })((id) => {
     if (id in dependencies) return dependencies[id];
     if (id.endsWith(".css")) return {};
+    if (id.endsWith("i18n/I18nProvider")) {
+      catalog ??= load("src/i18n/catalog.ts");
+      const t = (key, params) => catalog.formatMessage("en", key, params);
+      return { useTranslate: () => t, useI18n: () => ({ locale: "en", t }) };
+    }
     return require(id);
   }, module, module.exports);
   return module.exports;

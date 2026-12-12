@@ -50,6 +50,8 @@ import { chatProductError } from "../chat/chatProductError";
 import { OctopusLoadingState } from "../OctopusLoadingLogo";
 import "../chat/chat.css";
 import "./voice.css";
+import { useTranslate } from "../../i18n/I18nProvider";
+import type { Translate } from "../../i18n/I18nProvider";
 
 
 type Props = {
@@ -106,6 +108,8 @@ const LAB_INSIGHTS: InsightsWidget = {
   series: [2.1, 2.4, 3.6, 3.1, 4.2, 3.8, 5.1, 6.4],
 };
 export function VoiceView({ accessProfile, activity, builtinWidgetSources, commandsActive = true, homeRunId, installedWidgetIds, installedWidgetsReady, onManageApplications, onViewModeChange, onWidgetsOpenChange, session, surfaces, topology, welcomePhase = null, widgetsOpen, workspace, viewMode }: Props) {
+  const t = useTranslate();
+
   const storageKeys = voiceStorageKeys(accessProfile);
   const [hiddenSurfaceIds, setHiddenSurfaceIds] = useState(() => readStoredStringSet(storageKeys.hiddenSurfaces));
   useEffect(() => {
@@ -492,7 +496,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
   if (!callActive && homeProjectionLoading) {
     return (
       <section className="voice-view is-loading">
-        <OctopusLoadingState className="surface-content-loading-state" label="Opening Home" />
+        <OctopusLoadingState className="surface-content-loading-state" label={t("home.opening")} />
       </section>
     );
   }
@@ -580,7 +584,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
         {session.pendingAudioArtifact ? (
           <motion.aside
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            aria-label="Incoming audio artifact"
+            aria-label={t("home.incomingAudio")}
             className="voice-incoming-audio"
             exit={{ opacity: 0, y: 5, scale: 0.985 }}
             initial={{ opacity: 0, y: 5, scale: 0.985 }}
@@ -589,11 +593,11 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
           >
             <span className="voice-incoming-audio__icon"><Glyph name="volume" size={16} /></span>
             <span className="voice-incoming-audio__copy">
-              <strong>Play incoming audio?</strong>
+              <strong>{t("home.playIncoming")}</strong>
               <small>{session.pendingAudioArtifact.mimeType} · {formatVoiceBytes(session.pendingAudioArtifact.size)}</small>
             </span>
-            <button onClick={() => session.respondToPendingAudioArtifact(false)} type="button">Skip</button>
-            <button className="is-primary" onClick={() => session.respondToPendingAudioArtifact(true)} type="button">Play</button>
+            <button onClick={() => session.respondToPendingAudioArtifact(false)} type="button">{t("home.skip")}</button>
+            <button className="is-primary" onClick={() => session.respondToPendingAudioArtifact(true)} type="button">{t("home.play")}</button>
           </motion.aside>
         ) : null}
       </AnimatePresence>
@@ -636,11 +640,12 @@ function formatVoiceBytes(bytes: number): string {
 }
 
 function HomeResponseFailure({ failure }: { failure: ChatRenderMessage }) {
-  const known = providerFailureCopy(failure.eventData ?? {});
+  const t = useTranslate();
+  const known = providerFailureCopy(failure.eventData ?? {}, t);
   return (
     <div className="home-response-failure" data-ocean-obstacle="" data-voice-placement-obstacle="" role="alert">
-      <strong>{known?.title ?? "Home could not finish this reply"}</strong>
-      <p>{known?.advice ?? (failure.text || failure.label || "Review the failed turn in Home history.")}</p>
+      <strong>{known?.title ?? t("home.replyFailed")}</strong>
+      <p>{known?.advice ?? (failure.text || failure.label || t("home.reviewFailedTurn"))}</p>
     </div>
   );
 }
@@ -650,6 +655,8 @@ function VoiceSessionTitle({ editable, onChange, title }: {
   onChange: (title: string) => void;
   title: string;
 }) {
+  const t = useTranslate();
+
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -683,7 +690,7 @@ function VoiceSessionTitle({ editable, onChange, title }: {
         }}
       >
         <input
-          aria-label="Home title"
+          aria-label={t("home.titleAria")}
           maxLength={96}
           onBlur={commit}
           onChange={(event) => setDraft(event.target.value)}
@@ -707,8 +714,8 @@ function VoiceSessionTitle({ editable, onChange, title }: {
       transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
     >
       {editable ? (
-        <ShellTooltip label="Rename Home">
-          <button aria-label="Rename Home" onClick={() => setEditing(true)} type="button">
+        <ShellTooltip label={t("home.rename")}>
+          <button aria-label={t("home.rename")} onClick={() => setEditing(true)} type="button">
             <span>{title}</span>
             <Glyph className="icon-xs" name="edit" size={16} />
           </button>
@@ -742,6 +749,8 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
   failure: ChatRenderMessage | null;
   turnKey: string;
 }) {
+  const t = useTranslate();
+
   const stageRef = useRef<HTMLElement>(null);
   const composerFooterRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -804,7 +813,7 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
     <motion.section
       animate={{ opacity: 1 }}
       aria-busy={!blockingReason && (working || submitting)}
-      aria-label="Home latest response viewport"
+      aria-label={t("home.responseViewport")}
       className={`home-response-stage${working ? " is-generating is-transient" : ""}${hasResponse ? " has-response" : " is-empty"}${compact ? " is-compact" : " is-expanded"}${scrolled ? " is-scrolled" : ""}${dragOver ? " is-drag-over" : ""}${replyHidden ? " is-call" : ""}`}
       initial={{ opacity: 0 }}
       onDragLeave={dropEnabled ? onDragLeave : undefined}
@@ -815,13 +824,13 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
     >
       <span aria-live="polite" className="sr-only">
         {submitting
-          ? "Sending to Octopus."
+          ? t("home.sending")
           : turnFailed
-            ? "The latest Home turn failed. Review the error banner."
+            ? t("home.turnFailed")
             : working
               ? ""
               : finalVisible
-                ? "Octopus replied."
+                ? t("home.replied")
                 : ""}
       </span>
       <motion.div
@@ -855,8 +864,10 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
                 {datedResponse ? (
                   <header className="home-response-stage__header">
                     <time dateTime={datedResponse.toISOString()}>
-                      {formatResponseDay(datedResponse)}
-                      {" at "}{datedResponse.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                      {t("home.dateAt", {
+                        day: formatResponseDay(datedResponse, t),
+                        time: datedResponse.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+                      })}
                     </time>
                   </header>
                 ) : null}
@@ -875,8 +886,8 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
               </article>
             ) : quiet || loading ? null : (
               <div className="home-response-empty" data-ocean-obstacle="" data-voice-placement-obstacle="" key="empty">
-                <h2>{homeInterfaceReady ? "What would you like to do?" : "Home is not available yet"}</h2>
-                <p>{homeInterfaceReady ? "Talk to Home or send a message." : "The Home connection has not been projected."}</p>
+                <h2>{homeInterfaceReady ? t("home.emptyTitle") : t("home.unavailableTitle")}</h2>
+                <p>{homeInterfaceReady ? t("home.emptyDetail") : t("home.unavailableDetail")}</p>
               </div>
             )}
           </div>
@@ -893,12 +904,12 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
   );
 }
 
-function formatResponseDay(at: Date): string {
+function formatResponseDay(at: Date, t: Translate): string {
   const now = new Date();
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
-  if (at.toDateString() === now.toDateString()) return "Today";
-  if (at.toDateString() === yesterday.toDateString()) return "Yesterday";
+  if (at.toDateString() === now.toDateString()) return t("home.today");
+  if (at.toDateString() === yesterday.toDateString()) return t("home.yesterday");
   return at.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 }
 
@@ -909,9 +920,11 @@ function isCompactHomeResponse(text: string, attachments: ChatAttachmentView[]):
 }
 
 function HomeResponseAttachments({ attachments }: { attachments: ChatAttachmentView[] }) {
+  const t = useTranslate();
+
   return (
-    <section className="home-response-artifacts" aria-label="Evidence and references">
-      <h2><Glyph name="paperclip" size={12} /> Evidence &amp; references</h2>
+    <section className="home-response-artifacts" aria-label={t("home.evidenceAria")}>
+      <h2><Glyph name="paperclip" size={12} /> {t("home.evidence")}</h2>
       <div>
         {attachments.map((attachment) => (
           <article key={attachment.id} title={`${attachment.name}\n${attachment.type || attachment.label}`}>
@@ -949,6 +962,8 @@ function HomeCommandDock({ arriving, awaitingClientResult, callActive, commandsA
   projectedFileSources: readonly ProjectedFileSource[];
   workspace: ChatWorkspace;
 }) {
+  const t = useTranslate();
+
   const [deferredStopAtMs, setDeferredStopAtMs] = useState(0);
   const { interruptActiveTurn, turnOpen } = workspace;
   useEffect(() => {
@@ -1006,7 +1021,7 @@ function HomeCommandDock({ arriving, awaitingClientResult, callActive, commandsA
           onSubmit={workspace.submit}
           onTextChange={workspace.setText}
           onVoiceStart={onVoiceStart}
-          placeholder="Message Home"
+          placeholder={t("home.messagePlaceholder")}
           providerInterfaceId={workspace.providerInterfaceId}
           providerModel={workspace.providerModel}
           providerInterfaces={workspace.providerInterfaces}
@@ -1047,6 +1062,8 @@ function HomeWidgetsControl({ accessProfile, errors, hasHiddenSurfaces, onOpenCh
   surfaceVisible: (surface: AdmittedClientSurfaceDocument) => boolean;
   surfaces: AdmittedClientSurfaceDocument[];
 }) {
+  const t = useTranslate();
+
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1077,15 +1094,15 @@ function HomeWidgetsControl({ accessProfile, errors, hasHiddenSurfaces, onOpenCh
             initial={{ opacity: 0, scale: 0.985, y: 4 }}
             transition={{ duration: 0.15, ease: [0.19, 1, 0.22, 1] }}
           >
-            <OcMenuSurface aria-label="Home widgets" className="home-widgets-menu-surface" role="menu">
-              <OcMenuSectionLabel>Home widgets</OcMenuSectionLabel>
+            <OcMenuSurface aria-label={t("home.widgets")} className="home-widgets-menu-surface" role="menu">
+              <OcMenuSectionLabel>{t("home.widgets")}</OcMenuSectionLabel>
               {errors.map((error, index) => <p className="home-widgets-menu-error" key={index} role="alert">{error}</p>)}
               {surfaces.map((surface) => {
                 const visible = surfaceVisible(surface);
                 return (
                   <OcMenuItem
                     aria-checked={visible}
-                    description={surface.document.target.kind === "voice.window" ? "Window" : "Widget"}
+                    description={surface.document.target.kind === "voice.window" ? t("home.kindWindow") : t("home.kindWidget")}
                     key={homeSurfaceIdentity(surface)}
                     label={surface.document.title}
                     leadingIcon={surface.document.glyph}
@@ -1095,13 +1112,13 @@ function HomeWidgetsControl({ accessProfile, errors, hasHiddenSurfaces, onOpenCh
                   />
                 );
               })}
-              {surfaces.length === 0 ? <span className="home-widgets-menu-empty">No widgets available.</span> : null}
+              {surfaces.length === 0 ? <span className="home-widgets-menu-empty">{t("home.noWidgets")}</span> : null}
               <div aria-hidden="true" className="home-widgets-menu-separator" />
-              {hasHiddenSurfaces ? <OcMenuItem label="Restore all" leadingIcon="viewAll" onClick={onShowAll} role="menuitem" /> : null}
-              <OcMenuItem label="Reset positions" leadingIcon="refresh" onClick={() => {
+              {hasHiddenSurfaces ? <OcMenuItem label={t("home.restoreAll")} leadingIcon="viewAll" onClick={onShowAll} role="menuitem" /> : null}
+              <OcMenuItem label={t("home.resetPositions")} leadingIcon="refresh" onClick={() => {
                 try {
                   const previous = resetVoiceWidgetLayout(accessProfile);
-                  appToast.info("Home widget positions reset", 8, {
+                  appToast.info(t("home.positionsReset"), 8, {
                     action: {
                       label: "Undo",
                       onSelect: () => {

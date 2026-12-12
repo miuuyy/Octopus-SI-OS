@@ -6,6 +6,7 @@ import { OcMenuItem, OcMenuSeparator } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { Glyph } from "../IconGlyphs";
 import { ShellTooltip } from "./ShellTooltip";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function dashboardViews(surfaces: readonly ClientSurfaceDescriptor[], pinnedSurfaceIds: readonly string[]): ClientSurfaceDescriptor[] {
   const pinned = new Map(pinnedSurfaceIds.map((id, index) => [id, index]));
@@ -30,6 +31,7 @@ export function DashboardViewMenu({ activeSurfaceId, pinnedSurfaceIds, surfaces,
   onPinnedSurfaceIdsChange: (surfaceIds: string[]) => void;
   onSelect: (surfaceId: string) => void;
 }) {
+  const t = useTranslate();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const views = useMemo(() => dashboardViews(surfaces, pinnedSurfaceIds), [pinnedSurfaceIds, surfaces]);
@@ -45,18 +47,18 @@ export function DashboardViewMenu({ activeSurfaceId, pinnedSurfaceIds, surfaces,
   ));
 
   return <span className="dashboard-view-menu no-drag" onPointerDown={(event) => event.stopPropagation()}>
-    <ShellTooltip asChild label="Switch Dashboard view" disabled={open}>
+    <ShellTooltip asChild label={t("dashboard.shell.switchView")} disabled={open}>
       <button
         aria-expanded={open}
         aria-haspopup="menu"
-        aria-label="Switch Dashboard view"
+        aria-label={t("dashboard.shell.switchView")}
         className="app-titlebar-action no-drag"
         onClick={() => setOpen(!open)}
         ref={trigger}
         type="button"
       ><Glyph name="chevronDown" size={16} /></button>
     </ShellTooltip>
-    <OcDropdown anchorRef={trigger} aria-label="Dashboard views" contentWidth="menuWide" open={open} onOpenChange={setOpen} sideOffset={6}>
+    <OcDropdown anchorRef={trigger} aria-label={t("dashboard.shell.viewsAria")} contentWidth="menuWide" open={open} onOpenChange={setOpen} sideOffset={6}>
       {views.map((view) => <OcMenuItem
         aria-checked={view.id === activeSurfaceId}
         key={view.id}
@@ -69,7 +71,7 @@ export function DashboardViewMenu({ activeSurfaceId, pinnedSurfaceIds, surfaces,
       {activeView && !isFixedDashboardSurfaceId(activeSurfaceId) ? <>
         <MenuSeparator />
         <OcMenuItem
-          label={`${pinned ? "Unpin" : "Pin"} ${activeView.label}`}
+          label={t(pinned ? "nav.unpin" : "nav.pin", { name: activeView.label })}
           leadingIcon="pin"
           onClick={() => {
             setOpen(false);

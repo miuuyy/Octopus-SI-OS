@@ -21,6 +21,8 @@ import {
   type WorkspaceSetupProject,
   type WorkspaceSetupStep,
 } from "../../onboarding/workspaceSetup";
+import { useTranslate } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/catalog";
 import { setupFolders, type SetupAdditions, type SetupSchedule } from "../../../electron/setupAdditions.mjs";
 import { OcCheckbox } from "../../design-system/components";
 import { Glyph, type GlyphName } from "../IconGlyphs";
@@ -100,31 +102,36 @@ export type WorkspaceSetupFiles = {
   save: (request: { text: string; suggestedName: string }) => Promise<{ saved: false } | { saved: true; name: string }>;
 };
 
-const STEPS: Array<{ id: Exclude<WorkspaceSetupStep, "applying">; tag: string; title: string; body: string }> = [
-  { id: "space", tag: "Your space", title: "How will you use Octopus?", body: "This only prepares a starting structure. You can change every project later." },
-  { id: "projects", tag: "Projects", title: "Name the areas you care about", body: "Projects keep related tasks together. Nest one only when it really belongs inside another." },
-  { id: "capabilities", tag: "Capabilities", title: "Choose what Octopus can use", body: "Included components form the working experience. Recommended additions stay optional." },
-  { id: "review", tag: "Review", title: "Ready to set up", body: "Octopus installs the selected components, creates Home and these projects, then verifies the result." },
+const STEPS: Array<{
+  id: Exclude<WorkspaceSetupStep, "applying">;
+  tagKey: MessageKey;
+  titleKey: MessageKey;
+  bodyKey: MessageKey;
+}> = [
+  { id: "space", tagKey: "setup.step.space.tag", titleKey: "setup.step.space.title", bodyKey: "setup.step.space.body" },
+  { id: "projects", tagKey: "setup.step.projects.tag", titleKey: "setup.step.projects.title", bodyKey: "setup.step.projects.body" },
+  { id: "capabilities", tagKey: "setup.step.capabilities.tag", titleKey: "setup.step.capabilities.title", bodyKey: "setup.step.capabilities.body" },
+  { id: "review", tagKey: "setup.step.review.tag", titleKey: "setup.step.review.title", bodyKey: "setup.step.review.body" },
 ];
 
 const PRESETS: Array<{
   id: WorkspaceSetupPreset;
-  label: string;
-  description: string;
+  labelKey: MessageKey;
+  descriptionKey: MessageKey;
   glyph: GlyphName;
 }> = [
-  { id: "life", label: "Life", description: "Personal plans, study and travel.", glyph: "globe" },
-  { id: "work", label: "Work", description: "A focused home for your active work.", glyph: "briefcase" },
-  { id: "founder", label: "Founder", description: "Life and work, with products nested under Work.", glyph: "rocket" },
-  { id: "custom", label: "Custom", description: "Start with a small tree and shape it yourself.", glyph: "folder" },
+  { id: "life", labelKey: "setup.preset.life.label", descriptionKey: "setup.preset.life.description", glyph: "globe" },
+  { id: "work", labelKey: "setup.preset.work.label", descriptionKey: "setup.preset.work.description", glyph: "briefcase" },
+  { id: "founder", labelKey: "setup.preset.founder.label", descriptionKey: "setup.preset.founder.description", glyph: "rocket" },
+  { id: "custom", labelKey: "setup.preset.custom.label", descriptionKey: "setup.preset.custom.description", glyph: "folder" },
 ];
 
-const KIND_LABELS: Record<WorkspaceSetupCapabilityKind, string> = {
-  application: "Application",
-  driver: "Driver",
-  artifact: "Context",
-  extension: "Extension",
-  pack: "Application Pack",
+const KIND_LABEL_KEYS: Record<WorkspaceSetupCapabilityKind, MessageKey> = {
+  application: "setup.kind.application",
+  driver: "setup.kind.driver",
+  artifact: "setup.kind.context",
+  extension: "setup.kind.extension",
+  pack: "setup.kind.pack",
 };
 
 export function WorkspaceSetupOverlay({
@@ -149,6 +156,7 @@ export function WorkspaceSetupOverlay({
   onRevealPreviousHome,
 }: Props) {
   const activeStep = draft.step === "applying" ? "review" : draft.step;
+  const t = useTranslate();
   const activeIndex = Math.max(0, STEPS.findIndex((step) => step.id === activeStep));
   const step = STEPS[activeIndex];
   const applying = draft.step === "applying";
@@ -291,9 +299,9 @@ export function WorkspaceSetupOverlay({
           <ApplyingStep applyState={applyState} />
         ) : (
           <section className="setup-step">
-            <span className="welcome-tag">{step.tag}</span>
-            <h1 id="welcome-title" className="welcome-title">{step.title}</h1>
-            <p className="welcome-body welcome-body-wide">{step.body}</p>
+            <span className="welcome-tag">{t(step.tagKey)}</span>
+            <h1 id="welcome-title" className="welcome-title">{t(step.titleKey)}</h1>
+            <p className="welcome-body welcome-body-wide">{t(step.bodyKey)}</p>
             {activeStep === "space" ? (
               <>
                 {previousHome ? (
@@ -303,7 +311,7 @@ export function WorkspaceSetupOverlay({
                 <SetupFileAction
                   disabled={catalogLoading || !catalog.length}
                   glyph="file"
-                  label="Import setup…"
+                  label={t("setup.action.import")}
                   notice={fileNotice}
                   onClick={() => void importSetup()}
                 />
@@ -342,7 +350,7 @@ export function WorkspaceSetupOverlay({
                 <SetupFileAction
                   disabled={false}
                   glyph="download"
-                  label="Export setup…"
+                  label={t("setup.action.export")}
                   notice={fileNotice}
                   onClick={() => void exportSetup()}
                 />
@@ -356,7 +364,7 @@ export function WorkspaceSetupOverlay({
         <div className="welcome-footer-side welcome-footer-left">
           {backVisible ? (
             <button className="welcome-back" type="button" onClick={goBack}>
-              {applying ? "Review choices" : "Back"}
+              {applying ? t("setup.action.reviewChoices") : t("setup.action.back")}
             </button>
           ) : null}
         </div>
@@ -372,12 +380,12 @@ export function WorkspaceSetupOverlay({
         <div className="welcome-footer-side welcome-footer-right">
           {!applying ? (
             <button className="welcome-next" type="button" disabled={!canContinue} onClick={continueForward}>
-              {activeStep === "review" ? "Set up Octopus" : "Continue"}
+              {activeStep === "review" ? t("setup.action.setUp") : t("setup.action.continue")}
             </button>
           ) : applyState.state === "failed" ? (
-            <button className="welcome-next" type="button" onClick={() => void onApply(draft)}>Try again</button>
+            <button className="welcome-next" type="button" onClick={() => void onApply(draft)}>{t("setup.action.tryAgain")}</button>
           ) : (
-            <button className="welcome-next" type="button" disabled>Working…</button>
+            <button className="welcome-next" type="button" disabled>{t("setup.action.working")}</button>
           )}
         </div>
       </footer>
@@ -421,6 +429,7 @@ function setupFileMessage(error: unknown): string {
 }
 
 function SpaceStep({ draft, onChange }: { draft: WorkspaceSetupDraft; onChange: (draft: WorkspaceSetupDraft) => void }) {
+  const t = useTranslate();
   return (
     <>
       <div className="setup-presets">
@@ -434,20 +443,20 @@ function SpaceStep({ draft, onChange }: { draft: WorkspaceSetupDraft; onChange: 
             type="button"
           >
             <Glyph name={preset.glyph} size={20} className="welcome-card-glyph" />
-            <span className="welcome-card-title">{preset.label}</span>
-            <span className="welcome-card-copy">{preset.description}</span>
+            <span className="welcome-card-title">{t(preset.labelKey)}</span>
+            <span className="welcome-card-copy">{t(preset.descriptionKey)}</span>
           </button>
         ))}
       </div>
       <div className="setup-fields">
         <SetupField
-          label="Space name"
+          label={t("setup.space.name")}
           maxLength={80}
           onCommit={(spaceName) => onChange({ ...draft, spaceName, updatedAt: new Date().toISOString() })}
           value={draft.spaceName}
         />
         <SetupField
-          label="What is it for?"
+          label={t("setup.space.goal")}
           maxLength={240}
           onCommit={(spaceGoal) => onChange({ ...draft, spaceGoal, updatedAt: new Date().toISOString() })}
           value={draft.spaceGoal}
@@ -458,19 +467,20 @@ function SpaceStep({ draft, onChange }: { draft: WorkspaceSetupDraft; onChange: 
 }
 
 function ProjectsStep({ draft, onChange }: { draft: WorkspaceSetupDraft; onChange: (draft: WorkspaceSetupDraft) => void }) {
+  const t = useTranslate();
   return (
     <div className="setup-list">
       <div className="setup-row setup-row-static">
         <Glyph name="home" size={16} className="setup-row-glyph" />
         <span className="setup-row-name">{draft.spaceName}</span>
-        <span className="setup-row-note">Home lives here</span>
+        <span className="setup-row-note">{t("setup.projects.homeNote")}</span>
       </div>
       {orderedProjects(draft.projects).map(({ project, depth }) => (
         <ProjectRow depth={depth} draft={draft} key={project.key} onChange={onChange} project={project} />
       ))}
       <button className="welcome-pill setup-add" type="button" onClick={() => onChange(addProject(draft))}>
         <Glyph name="plus" size={14} />
-        Add project
+        {t("setup.projects.add")}
       </button>
     </div>
   );
@@ -487,19 +497,20 @@ function ProjectRow({
   project: WorkspaceSetupProject;
   onChange: (draft: WorkspaceSetupDraft) => void;
 }) {
+  const t = useTranslate();
   const descendants = descendantKeys(draft.projects, project.key);
   const parents = draft.projects.filter((candidate) => candidate.key !== project.key && !descendants.has(candidate.key));
   return (
     <div className="setup-row" style={{ marginLeft: 22 * (depth + 1) }}>
       <Glyph name={project.icon as GlyphName} size={16} className="setup-row-glyph" />
       <SetupInlineInput
-        label="Project name"
+        label={t("setup.projects.name")}
         maxLength={80}
         onCommit={(name) => onChange(updateProject(draft, project.key, { name, goal: name }))}
         value={project.name}
       />
       <select
-        aria-label={`Parent for ${project.name}`}
+        aria-label={t("setup.projects.parentFor", { name: project.name })}
         className="setup-select"
         onChange={(event) => onChange(updateProject(draft, project.key, { parentKey: event.target.value === "root" ? null : event.target.value }))}
         value={project.parentKey ?? "root"}
@@ -541,12 +552,13 @@ function CapabilitiesStep({
   storageEstimate: OctopusSetupStorageEstimate | null;
   voiceProvider: OctopusProviderInterface | null;
 }) {
-  if (loading) return <p className="setup-note">Loading available capabilities…</p>;
+  const t = useTranslate();
+  if (loading) return <p className="setup-note">{t("setup.capabilities.loading")}</p>;
   if (!catalog.length) {
     return (
       <div className="setup-list">
-        <InlineError detail={error || "The local package library contains no setup recommendations."} title="Capabilities could not be loaded" />
-        <button className="welcome-pill setup-add" type="button" onClick={onRetry}>Try again</button>
+        <InlineError detail={error || t("setup.capabilities.catalogEmpty")} title={t("setup.capabilities.catalogError")} />
+        <button className="welcome-pill setup-add" type="button" onClick={onRetry}>{t("setup.action.tryAgain")}</button>
       </div>
     );
   }
@@ -565,11 +577,11 @@ function CapabilitiesStep({
   return (
     <div className="setup-list">
       <div className="setup-row setup-row-static">
-        <span className="setup-row-name">Model for Home</span>
+        <span className="setup-row-name">{t("setup.capabilities.modelForHome")}</span>
         <div className="setup-row-controls">
           {providers.length > 1 ? (
             <select
-              aria-label="Provider for Home"
+              aria-label={t("setup.capabilities.providerForHome")}
               className="setup-select"
               onChange={(event) => {
                 const nextProvider = providers.find((entry) => entry.id === event.target.value);
@@ -589,7 +601,7 @@ function CapabilitiesStep({
             </select>
           ) : null}
           <select
-            aria-label="Model for Home"
+            aria-label={t("setup.capabilities.modelForHome")}
             className="setup-select"
             onChange={(event) => {
               const chosen = models.find((entry) => entry.model === event.target.value);
@@ -609,12 +621,12 @@ function CapabilitiesStep({
             }}
             value={draft.providerModel ?? ""}
           >
-            {draft.providerModel ? null : <option value="">Choose a model</option>}
+            {draft.providerModel ? null : <option value="">{t("setup.capabilities.chooseModel")}</option>}
             {models.map((entry) => <option key={entry.model} value={entry.model}>{entry.displayName}</option>)}
           </select>
           {model?.supportedReasoningEfforts.length ? (
             <select
-              aria-label="Reasoning"
+              aria-label={t("setup.capabilities.reasoning")}
               className="setup-select"
               onChange={(event) => onChange({ ...draft, reasoningEffort: event.target.value })}
               value={draft.reasoningEffort ?? ""}
@@ -624,7 +636,7 @@ function CapabilitiesStep({
           ) : null}
           {showSpeedPicker && provider && model ? (
             <select
-              aria-label="Speed for Home"
+              aria-label={t("setup.capabilities.speedForHome")}
               className="setup-select"
               value={draft.serviceTier || "default"}
               onChange={(event) => onChange({ ...draft, serviceTier: event.target.value })}
@@ -637,22 +649,22 @@ function CapabilitiesStep({
       </div>
       {showVoiceChoice ? (
         <div className="setup-row setup-row-static">
-          <span className="setup-row-name">Voice for Home</span>
-          <span className="setup-row-note">Uses {voiceAuthProviderLabel}</span>
+          <span className="setup-row-name">{t("setup.capabilities.voiceForHome")}</span>
+          <span className="setup-row-note">{t("setup.capabilities.usesProvider", { provider: voiceAuthProviderLabel })}</span>
           <div className="setup-row-controls">
             <select
-              aria-label="Voice model for Home"
+              aria-label={t("setup.capabilities.voiceModelForHome")}
               className="setup-select"
               onChange={(event) => onChange({ ...draft, voiceProviderModel: event.target.value })}
               value={draft.voiceProviderModel ?? ""}
             >
-              {draft.voiceProviderModel ? null : <option value="">Choose a voice model</option>}
+              {draft.voiceProviderModel ? null : <option value="">{t("setup.capabilities.chooseVoiceModel")}</option>}
               {voiceModels.map((entry) => <option key={entry.model} value={entry.model}>{entry.displayName}</option>)}
             </select>
           </div>
         </div>
       ) : null}
-      {error ? <InlineError detail={error} title="Some local packages could not be read" /> : null}
+      {error ? <InlineError detail={error} title={t("setup.capabilities.packagesUnreadable")} /> : null}
       {catalog.map((capability) => {
         const selection = selections.get(`${capability.kind}:${capability.id}`);
         const externalDownload = storageEstimate?.providerDownloadById?.[capability.id];
@@ -690,6 +702,7 @@ function CapabilityRow({
   selection: WorkspaceSetupCapability | undefined;
   onChange: (draft: WorkspaceSetupDraft) => void;
 }) {
+  const t = useTranslate();
   const [expanded, setExpanded] = useState(false);
   const projectChoice = checked && capability.projectSelectable && draft.projects.length > 0;
   return (
@@ -700,13 +713,13 @@ function CapabilityRow({
           <span className="setup-row-note">{capability.description}</span>
         </button>
         {capability.included ? (
-          <span className="setup-badge">Included</span>
+          <span className="setup-badge">{t("setup.capabilities.included")}</span>
         ) : (
           <span className="setup-check">
-            {capability.recommended ? "Recommended" : "Add"}
+            {capability.recommended ? t("setup.capabilities.recommended") : t("setup.capabilities.add")}
             <OcCheckbox
               checked={checked}
-              label={`${checked ? "Remove" : "Add"} ${capability.name}`}
+              label={`${checked ? t("setup.capabilities.remove") : t("setup.capabilities.add")} ${capability.name}`}
               onCheckedChange={(selected) => onChange(updateCapability(draft, capability, selected === true))}
             />
           </span>
@@ -722,12 +735,12 @@ function CapabilityRow({
           ))}
           {!capability.components.length ? (
             <p className="setup-detail-copy">
-              {capability.setupDetail || (capability.installed ? (capability.configured ? "Already installed and configured." : "Installed; setup is still required.") : "Available on this device.")}
+              {capability.setupDetail || (capability.installed ? (capability.configured ? t("setup.capabilities.installedConfigured") : t("setup.capabilities.installedNeedsSetup")) : t("setup.capabilities.availableOnDevice"))}
             </p>
           ) : capability.setupDetail ? <p className="setup-detail-copy">{capability.setupDetail}</p> : null}
           {projectChoice ? (
             <div className="setup-detail-projects">
-              <span className="setup-detail-name">Available in projects</span>
+              <span className="setup-detail-name">{t("setup.capabilities.availableInProjects")}</span>
               {draft.projects.map((project) => (
                 <OcCheckbox
                   checked={selection?.projectKeys.includes(project.key) === true}
@@ -768,6 +781,7 @@ function ReviewStep({
   homeRecipe: WorkspaceSetupHomeRecipe | null;
   voiceProvider: OctopusProviderInterface | null;
 }) {
+  const t = useTranslate();
   const intent = compileWorkspaceSetupDraft(draft);
   const names = new Map(catalog.map((capability) => [`${capability.kind}:${capability.id}`, capability.name]));
   const selectedModel = provider?.models.find((entry) => entry.model === draft.providerModel);
@@ -799,12 +813,12 @@ function ReviewStep({
         ))}
       </section>
       <section className="welcome-card setup-review-card" style={{ "--i": 1 } as React.CSSProperties}>
-        <span className="welcome-card-title">Capabilities</span>
+        <span className="welcome-card-title">{t("setup.review.capabilities")}</span>
         {intent.capabilities.map((selection) => (
           <div className="setup-review-line" key={`${selection.kind}:${selection.id}`}>
             <span className="setup-review-name">{names.get(`${selection.kind}:${selection.id}`) ?? selection.id}</span>
             <span className="setup-row-note">
-              {KIND_LABELS[selection.kind]}{selection.projectKeys.length ? ` · ${selection.projectKeys.length} projects` : ""}
+              {t(KIND_LABEL_KEYS[selection.kind])}{selection.projectKeys.length ? t("setup.review.projectsSuffix", { count: selection.projectKeys.length }) : ""}
             </span>
           </div>
         ))}
@@ -813,7 +827,7 @@ function ReviewStep({
           const projects = draft.projects.filter((project) => selected?.projectKeys.includes(project.key)).map((project) => project.name);
           return projects.length ? (
             <div className="setup-review-line" key={preset.id}>
-              <span className="setup-review-name">{preset.name} Agent</span>
+              <span className="setup-review-name">{t("setup.review.agentSuffix", { name: preset.name })}</span>
               <span className="setup-row-note">{projects.join(", ")}</span>
             </div>
           ) : null;
@@ -1021,6 +1035,7 @@ export function WorkspaceSetupProgress({
   onBack?: () => void;
   onSignIn?: () => Promise<void>;
 }) {
+  const t = useTranslate();
   if (isProviderSignInView(applyState)) {
     return <ProviderSignInScreen applyState={applyState} onBack={onBack} onSignIn={onSignIn} />;
   }
@@ -1030,7 +1045,7 @@ export function WorkspaceSetupProgress({
     <footer className="welcome-footer">
       <div className="welcome-footer-side welcome-footer-left" />
       <div className="welcome-footer-side welcome-footer-right">
-        <button className="welcome-next" type="button" disabled>Working…</button>
+        <button className="welcome-next" type="button" disabled>{t("setup.action.working")}</button>
       </div>
     </footer>
   </main>;
@@ -1051,6 +1066,7 @@ function ProviderSignInScreen({
   onBack?: () => void;
   onSignIn?: () => Promise<void>;
 }) {
+  const t = useTranslate();
   const running = applyState.state === "running";
   const failed = applyState.state === "failed";
   const provider = applyState.signInProvider ?? (fallbackProvider ? {
@@ -1104,7 +1120,7 @@ function ProviderSignInScreen({
             </span>
           ) : null}
           <h1 id="welcome-title" className="chatgpt-signin-title">
-            {applyState.label || (provider?.label ? `Sign in to ${provider.label}` : "Sign in to continue")}
+            {applyState.label || (provider?.label ? t("setup.signin.signInTo", { provider: provider.label }) : t("setup.signin.continue"))}
           </h1>
           {!failed && applyState.detail ? (
             <p className="chatgpt-signin-body">{applyState.detail}</p>
@@ -1116,7 +1132,7 @@ function ProviderSignInScreen({
         <div className="chatgpt-signin-actions">
           {running ? (
             <button className="chatgpt-signin-button" type="button" disabled>
-              {applyState.connectingButtonLabel || "Connecting…"}
+              {applyState.connectingButtonLabel || t("setup.signin.connecting")}
             </button>
           ) : (
             <>
@@ -1126,18 +1142,18 @@ function ProviderSignInScreen({
                 disabled={!onSignIn}
                 onClick={() => void onSignIn?.()}
               >
-                {failed ? "Try again" : applyState.signInButtonLabel || "Sign in with ChatGPT"}
+                {failed ? t("setup.action.tryAgain") : applyState.signInButtonLabel || t("setup.signin.signInWithChatgpt")}
               </button>
               {onBack ? (
                 <button className="chatgpt-signin-button is-secondary" type="button" onClick={onBack}>
-                  Review choices
+                  {t("setup.action.reviewChoices")}
                 </button>
               ) : null}
             </>
           )}
         </div>
         {waitingLong && running ? (
-          <p className="chatgpt-signin-body">Still waiting for this step. You can collect diagnostics from Help → Report a Problem.</p>
+          <p className="chatgpt-signin-body">{t("setup.signin.waitingHint")}</p>
         ) : null}
       </section>
     </main>
@@ -1154,6 +1170,7 @@ function SetupHeader() {
 }
 
 function ApplyingStep({ applyState }: { applyState: WorkspaceSetupApplyState }) {
+  const t = useTranslate();
   const failed = applyState.state === "failed";
   const running = applyState.state === "running";
   const shown = useShownPercent(running, applyState.percent);
@@ -1169,21 +1186,21 @@ function ApplyingStep({ applyState }: { applyState: WorkspaceSetupApplyState }) 
       {running ? (
         <span className="setup-loading-logo"><OctopusLoadingLogo /></span>
       ) : (
-        <span className="welcome-tag">{failed ? "Needs attention" : "Account"}</span>
+        <span className="welcome-tag">{failed ? t("setup.applying.needsAttention") : t("setup.applying.account")}</span>
       )}
       <h1 id="welcome-title" className="welcome-title">
-        {failed ? "Setup needs attention" : applyState.label || "Preparing your space"}
+        {failed ? t("setup.applying.setupNeedsAttention") : applyState.label || t("setup.applying.preparing")}
       </h1>
       <p className="welcome-body" data-tone={failed ? "danger" : undefined}>
-        {failed ? applyState.error : applyState.detail || "Your choices are being verified and applied. You can safely reopen Octopus if this window closes."}
+        {failed ? applyState.error : applyState.detail || t("setup.applying.defaultDetail")}
       </p>
       {running ? (
-        <div aria-label={applyState.label || "Applying setup"} className="setup-progress" role="status">
+        <div aria-label={applyState.label || t("setup.applying.aria")} className="setup-progress" role="status">
           <span className="setup-progress-track"><span className="setup-progress-fill" style={{ width: `${shown}%` }} /></span>
           <span className="setup-progress-value">{Math.round(shown)}%</span>
         </div>
       ) : null}
-      {waiting && running ? <p className="mt-4 text-sm text-token-description-foreground">Still waiting for this step. You can collect diagnostics from Help → Report a Problem.</p> : null}
+      {waiting && running ? <p className="mt-4 text-sm text-token-description-foreground">{t("setup.signin.waitingHint")}</p> : null}
     </section>
   );
 }

@@ -7,6 +7,8 @@ import { SystemArtifactTransfers, useArtifactTransferFeed } from "./ArtifactTran
 import { DashboardLabel, DashboardTooltip } from "./DashboardLabel";
 import { useAppErrorToast } from "../toasts";
 import { OctopusLoadingState } from "./OctopusLoadingLogo";
+import { useTranslate, type Translate } from "../i18n/I18nProvider";
+import { statusText } from "../statusText";
 
 // Two scopes, two honest pictures (owner):
 //   System — zone cards, one level at a time (drill into child environments instead of
@@ -112,6 +114,7 @@ type Props = {
 
 
 export const TopologyStage = memo(function TopologyStage({ snapshot, query, scope, viewMode, filters, selected, onSelect }: Props) {
+  const t = useTranslate();
   const zoneMaskPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const artifactTransfers = useArtifactTransferFeed(snapshot.projection);
   useAppErrorToast(artifactTransfers.error);
@@ -454,22 +457,22 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
     if (scope === "World") return snapshot.summaryStats;
     const visibleCount = viewMode === "zones" ? zonedEnvironments.length : visibleEnvironments.length;
     return hasRuntimeRows && visibleCount !== snapshot.environments.length
-      ? [`${visibleCount} / ${snapshot.environments.length} EEs`]
+      ? [t("dashboard.topology.eeVisibleCount", { visible: visibleCount, total: snapshot.environments.length })]
       : snapshot.summaryStats;
-  }, [hasRuntimeRows, scope, snapshot.environments.length, snapshot.summaryStats, viewMode, visibleEnvironments.length, zonedEnvironments.length]);
+  }, [hasRuntimeRows, scope, snapshot.environments.length, snapshot.summaryStats, t, viewMode, visibleEnvironments.length, zonedEnvironments.length]);
   const breadcrumb = useMemo(() => breadcrumbChain(levelId, environmentsById), [levelId, environmentsById]);
 
   if (snapshot.projection.mode === "connecting") {
-    return <OctopusLoadingState className="surface-content-loading-state" label="Loading topology" />;
+    return <OctopusLoadingState className="surface-content-loading-state" label={t("dashboard.topology.loading")} />;
   }
 
   if (scope === "World") {
     return (
-      <section className="topology-shell is-world-scope" aria-label="World projection">
+      <section className="topology-shell is-world-scope" aria-label={t("dashboard.topology.worldProjectionAria")}>
         <div className="stage-title">
           <Glyph name="topology" size={14} />
-          <span>World Projection</span>
-          <em>environments below · world surface above</em>
+          <span>{t("dashboard.topology.worldProjection")}</span>
+          <em>{t("dashboard.topology.worldProjectionDetail")}</em>
         </div>
         <div className="topology-stage is-world">
           {snapshot.environments.length === 0 && registeredWorldInterfaces.length === 0 ? (
@@ -488,9 +491,9 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
         </div>
         <div className="legend-bar">
           <div className="legend-items">
-            <span><i className="dot red" />Run</span>
-            <span><i className="dot blue" />{viewMode === "zones" ? "Interface route set" : "Interface"}</span>
-            <span><i className="line solid" />Interface binding</span>
+            <span><i className="dot red" />{t("dashboard.topology.legendRun")}</span>
+            <span><i className="dot blue" />{t(viewMode === "zones" ? "dashboard.topology.legendRouteSet" : "dashboard.topology.legendInterface")}</span>
+            <span><i className="line solid" />{t("dashboard.topology.legendBinding")}</span>
             <TransferBurstLegend />
           </div>
           <div className="legend-stats">
@@ -502,13 +505,13 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
   }
 
   return (
-    <section className="topology-shell" aria-label="Executional Environments">
+    <section className="topology-shell" aria-label={t("dashboard.topology.environmentsAria")}>
       <div className="stage-title">
         <Glyph name="ee" size={14} />
-        <span>{viewMode === "zones" ? "Runs in EE Zones" : "Run Drilldown"}</span>
+        <span>{t(viewMode === "zones" ? "dashboard.topology.runsInZones" : "dashboard.topology.runDrilldown")}</span>
         {viewMode === "drilldown" && breadcrumb.length > 0 ? (
-          <nav className="stage-breadcrumb" aria-label="Environment breadcrumb">
-            <button type="button" onClick={() => setLevelId("")}>root</button>
+          <nav className="stage-breadcrumb" aria-label={t("dashboard.topology.breadcrumb")}>
+            <button type="button" onClick={() => setLevelId("")}>{t("dashboard.topology.root")}</button>
             {breadcrumb.map((crumb, index) => (
               <span className="stage-breadcrumb-item" key={crumb.id}>
                 <i className="crumb-sep" aria-hidden="true">/</i>
@@ -527,7 +530,7 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
         {snapshot.environments.length === 0 ? (
           <EmptyProjection projectionLabel={snapshot.projection.label} projectionDetail={snapshot.projection.detail} />
         ) : (viewMode === "zones" ? zonedEnvironments.length === 0 : visibleEnvironments.length === 0) ? (
-          <EmptyProjection projectionLabel="No EEs in current view" projectionDetail="Adjust search, status filters, or step up a level in the breadcrumb." />
+          <EmptyProjection projectionLabel={t("dashboard.topology.emptyViewTitle")} projectionDetail={t("dashboard.topology.emptyViewDetail")} />
         ) : (
           <>
             <div
@@ -598,7 +601,7 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
                         key={zone.id}
                       >
                         <button
-                          aria-label={`Open ${zone.name}`}
+                          aria-label={t("dashboard.topology.zoneOpen", { name: zone.name })}
                           className="ee-zone-head"
                           data-topology-interactive="true"
                           onClick={() => onSelect({ kind: "environment", id: zone.id })}
@@ -661,13 +664,13 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
 
       <div className="legend-bar">
         <div className="legend-items">
-          <span><i className="dot green" />Made checkpoint</span>
-          <span><i className="dot gray" />Ephemeral checkpoint</span>
-          <span><i className="diamond amber" />Artifact</span>
-          <span><i className="diamond purple" />Binding</span>
-          <span><i className="dot blue" />Interface</span>
-          <span><i className="dot yellow" />In progress</span>
-          <span><i className="dot red" />Blocked</span>
+          <span><i className="dot green" />{t("dashboard.topology.legendMadeCheckpoint")}</span>
+          <span><i className="dot gray" />{t("dashboard.topology.legendEphemeralCheckpoint")}</span>
+          <span><i className="diamond amber" />{t("dashboard.topology.legendArtifact")}</span>
+          <span><i className="diamond purple" />{t("dashboard.topology.legendBinding")}</span>
+          <span><i className="dot blue" />{t("dashboard.topology.legendInterface")}</span>
+          <span><i className="dot yellow" />{t("dashboard.topology.legendInProgress")}</span>
+          <span><i className="dot red" />{t("dashboard.topology.legendBlocked")}</span>
           <TransferBurstLegend />
         </div>
         <div className="legend-stats">
@@ -679,8 +682,9 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
 });
 
 function TransferBurstLegend() {
-  return <DashboardTooltip text="Repeated traffic is grouped by run and interface pair. The first movement in each direction anchors its burst; newer repeats join that burst. Related steps keep recorded order with a 300 ms pause. Independent paths animate together. Only recent paths animate; full movement history stays in the ledger.">
-    <span>Latest transfer bursts</span>
+  const t = useTranslate();
+  return <DashboardTooltip text={t("dashboard.topology.transferBurstTooltip")}>
+    <span>{t("dashboard.topology.legendLatestBursts")}</span>
   </DashboardTooltip>;
 }
 
@@ -701,6 +705,7 @@ const EnvironmentCard = memo(function EnvironmentCard({
   onEnterChildren: (id: string) => void;
   onSelect: (selection: SelectionRef) => void;
 }) {
+  const t = useTranslate();
   // Expansion is EXPLICIT state per run id — never derived from the selection, so
   // expanding a run can never move anything in a neighbouring zone.
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
@@ -739,20 +744,20 @@ const EnvironmentCard = memo(function EnvironmentCard({
               onEnterChildren(env.id);
             }}
           >
-            {childCount} child env{childCount === 1 ? "" : "s"}
+            {t(childCount === 1 ? "dashboard.topology.childEnvironmentCount_one" : "dashboard.topology.childEnvironmentCount_other", { count: childCount })}
           </button>
         ) : null}
       </div>
 
       <div className="env-goal">
-        <span>Goal</span>
+        <span>{t("dashboard.topology.goal")}</span>
         <p>{env.goal}</p>
       </div>
 
       <div className="env-runs">
         <div className="env-runs-head">
-          <span>Runs</span>
-          <em>{env.runs.length ? `${activeRuns} active / ${env.runs.length} total` : "none projected"}</em>
+          <span>{t("dashboard.topology.runs")}</span>
+          <em>{env.runs.length ? t("dashboard.topology.runActivity", { active: activeRuns, total: env.runs.length }) : t("dashboard.topology.noRuns")}</em>
         </div>
         {env.runs.map((run) => (
           <RunBlock
@@ -775,7 +780,7 @@ const EnvironmentCard = memo(function EnvironmentCard({
             onEnterChildren(env.id);
           }}
         >
-          <span>Child environments</span>
+          <span>{t("dashboard.topology.childEnvironments")}</span>
           <em>{childCount}</em>
           <i>›</i>
         </button>
@@ -795,13 +800,14 @@ const RunNodeCard = memo(function RunNodeCard({
   selected: boolean;
   onSelect: (selection: SelectionRef) => void;
 }) {
+  const t = useTranslate();
   const [showAllCheckpoints, setShowAllCheckpoints] = useState(false);
   const checkpointStrip = run.checkpoints.slice(0, 7);
   const hasMoreCheckpoints = run.checkpoints.length > ZONES_INITIAL_CHECKPOINTS;
   const shownCheckpoints = showAllCheckpoints || !hasMoreCheckpoints
     ? run.checkpoints
     : run.checkpoints.slice(0, ZONES_INITIAL_CHECKPOINTS);
-  const checkpointSummary = checkpointListSummary(shownCheckpoints.length, run.checkpoints.length, hasMoreCheckpoints && !showAllCheckpoints);
+  const checkpointSummary = checkpointListSummary(shownCheckpoints.length, run.checkpoints.length, hasMoreCheckpoints && !showAllCheckpoints, t);
 
   return (
     <article
@@ -820,26 +826,26 @@ const RunNodeCard = memo(function RunNodeCard({
         <span className="env-icon" data-projection-interface={run.worker} data-projection-anchor="worker"><Glyph name="dashboard" size={20} /></span>
         <span className="run-card-title">
           <strong><DashboardLabel text={`${run.worker}.run`} /></strong>
-          <small><i className={`status-dot ${runTone(run)}`} />{run.statusLabel} · <DashboardLabel text={env.name} /></small>
+          <small><i className={`status-dot ${runTone(run)}`} />{statusText(run.status, t)} · <DashboardLabel text={env.name} /></small>
         </span>
       </div>
 
       <div className="run-card-checkpoint-strip" aria-hidden="true">
         {checkpointStrip.map((checkpoint) => (
-          <DashboardTooltip text={`${checkpoint.label} · ${titleCase(checkpoint.status)}`} key={checkpoint.id}><span
+          <DashboardTooltip text={`${checkpoint.label} · ${statusText(checkpoint.status, t)}`} key={checkpoint.id}><span
             className={`checkpoint-dot ${checkpointTone(checkpoint.status) === "green" ? "is-made" : "is-ephemeral"}`}
           /></DashboardTooltip>
         ))}
       </div>
 
       <div className="env-goal">
-        <span>Goal</span>
+        <span>{t("dashboard.topology.goal")}</span>
         <p>{run.goal}</p>
       </div>
 
       <div className="env-runs">
         <div className="env-runs-head">
-          <span>Checkpoints</span>
+          <span>{t("dashboard.topology.checkpoints")}</span>
           <div className="env-runs-head-meta">
             <em>{checkpointSummary}</em>
             {hasMoreCheckpoints ? (
@@ -847,7 +853,7 @@ const RunNodeCard = memo(function RunNodeCard({
                 className={`env-run-chevron ${showAllCheckpoints ? "is-open" : ""}`}
                 type="button"
                 aria-expanded={showAllCheckpoints}
-                aria-label={`${showAllCheckpoints ? "Collapse" : "Show all"} checkpoints`}
+                aria-label={t(showAllCheckpoints ? "dashboard.topology.collapseCheckpoints" : "dashboard.topology.showAllCheckpoints")}
                 onClick={(event) => {
                   event.stopPropagation();
                   setShowAllCheckpoints((current) => !current);
@@ -871,7 +877,7 @@ const RunNodeCard = memo(function RunNodeCard({
             <div className="env-run-row">
               <div className="env-run-main is-static">
                 <i className="status-dot gray" />
-                <strong>No checkpoints yet</strong>
+                <strong>{t("dashboard.topology.noCheckpoints")}</strong>
               </div>
             </div>
           </div>
@@ -891,13 +897,14 @@ function CheckpointAsRunBlock({
   index: number;
   onSelect: (selection: SelectionRef) => void;
 }) {
+  const t = useTranslate();
   return (
     <div className="env-run">
       <div className="env-run-row">
         <div className="env-run-main is-static">
           <i className={`status-dot ${checkpointTone(checkpoint.status)}`} />
-          <strong><DashboardLabel text={checkpoint.label || `Checkpoint ${index + 1}`} /></strong>
-          <em className={`env-status-word is-${checkpointTone(checkpoint.status)}`}>{titleCase(checkpoint.status)}</em>
+          <strong><DashboardLabel text={checkpoint.label || t("dashboard.topology.checkpointNumber", { index: index + 1 })} /></strong>
+          <em className={`env-status-word is-${checkpointTone(checkpoint.status)}`}>{statusText(checkpoint.status, t)}</em>
         </div>
         <CheckpointInterface checkpoint={checkpoint} onSelect={onSelect} />
       </div>
@@ -912,6 +919,7 @@ function CheckpointAsRunBlock({
 // a failed check is a durable movement, so the row names the requirement whose tick did not
 // appear instead of pretending nothing happened.
 function RequiredVerifiedArtifactList({ checkpoint }: { checkpoint: CheckpointRow }) {
+  const t = useTranslate();
   const rows = checkpoint.requiredVerifiedArtifacts;
   if (!rows || rows.length === 0) return null;
   return (
@@ -920,8 +928,8 @@ function RequiredVerifiedArtifactList({ checkpoint }: { checkpoint: CheckpointRo
         <div className="env-checkpoint-required-row" key={`${checkpoint.id}:${row.mark}`}>
           <i className={`status-dot ${requiredVerifiedArtifactTone(row.outcome)}`} />
           <strong><DashboardLabel text={row.mark} /></strong>
-          {row.verifier ? <small>via <DashboardLabel text={row.verifier} /></small> : null}
-          <em className={`env-status-word is-${requiredVerifiedArtifactTone(row.outcome)}`}>{titleCase(row.outcome)}</em>
+          {row.verifier ? <small>{t("dashboard.topology.via")} <DashboardLabel text={row.verifier} /></small> : null}
+          <em className={`env-status-word is-${requiredVerifiedArtifactTone(row.outcome)}`}>{statusText(row.outcome, t)}</em>
         </div>
       ))}
     </div>
@@ -934,9 +942,11 @@ function requiredVerifiedArtifactTone(outcome: "declared" | "closed" | "failed")
   return "gray";
 }
 
-function checkpointListSummary(visibleCount: number, madeCount: number, isTruncated: boolean): string {
-  if (madeCount === 0) return "none yet";
-  return isTruncated ? `${visibleCount} / ${madeCount} checkpoints` : `${madeCount} checkpoints`;
+function checkpointListSummary(visibleCount: number, madeCount: number, isTruncated: boolean, t: Translate): string {
+  if (madeCount === 0) return t("dashboard.topology.checkpointNoneYet");
+  return isTruncated
+    ? t("dashboard.topology.checkpointRange", { visible: visibleCount, total: madeCount })
+    : t(madeCount === 1 ? "dashboard.topology.checkpointCount_one" : "dashboard.topology.checkpointCount_other", { count: madeCount });
 }
 
 function RunBlock({
@@ -952,6 +962,7 @@ function RunBlock({
   onToggle: () => void;
   onSelect: (selection: SelectionRef) => void;
 }) {
+  const t = useTranslate();
   return (
     <div className={`env-run ${active ? "is-active" : ""}`} data-run-id={run.id}>
       <div className="env-run-row">
@@ -965,14 +976,14 @@ function RunBlock({
         >
           <i className={`status-dot ${runTone(run)}`} />
           <strong data-projection-interface={run.worker} data-projection-anchor="worker"><DashboardLabel text={`${run.worker}.run`} /></strong>
-          <em className={`env-status-word is-${runTone(run)}`}>{run.statusLabel}</em>
+          <em className={`env-status-word is-${runTone(run)}`}>{statusText(run.status, t)}</em>
         </button>
         {run.checkpoints.length ? (
           <button
             className={`env-run-chevron ${expanded ? "is-open" : ""}`}
             type="button"
             aria-expanded={expanded}
-            aria-label={`${expanded ? "Collapse" : "Expand"} checkpoints`}
+            aria-label={t(expanded ? "dashboard.topology.collapseCheckpoints" : "dashboard.topology.expandCheckpoints")}
             onClick={(event) => {
               event.stopPropagation();
               onToggle();
@@ -997,19 +1008,20 @@ function RunBlock({
 }
 
 function CheckpointBlock({ checkpoint, index, projectionVisible, onSelect }: { checkpoint: CheckpointRow; index: number; projectionVisible: boolean; onSelect: (selection: SelectionRef) => void }) {
+  const t = useTranslate();
   const artifactCount = checkpoint.artifactBindings ?? dedupeNonEmpty([checkpoint.artifactLabel, checkpoint.tool]).length;
   const interfaceCount = checkpoint.interfaceBindings ?? dedupeNonEmpty([checkpoint.interfaceName]).length;
   return (
     <div className="env-checkpoint">
       <div className="env-checkpoint-head">
         <i className="env-checkpoint-mark" aria-hidden="true" />
-        <strong>{`Checkpoint ${index + 1}`}</strong>
-        <em className={`env-status-word is-${checkpointTone(checkpoint.status)}`}>{titleCase(checkpoint.status)}</em>
+        <strong>{t("dashboard.topology.checkpointNumber", { index: index + 1 })}</strong>
+        <em className={`env-status-word is-${checkpointTone(checkpoint.status)}`}>{statusText(checkpoint.status, t)}</em>
         <CheckpointInterface checkpoint={checkpoint} onSelect={onSelect} visible={projectionVisible} />
       </div>
       <div className="env-checkpoint-chips">
-        <span>Artifact bindings <b>{artifactCount}</b></span>
-        <span>Interface bindings <b>{interfaceCount}</b></span>
+        <span>{t("dashboard.topology.artifactBindings")} <b>{artifactCount}</b></span>
+        <span>{t("dashboard.topology.interfaceBindings")} <b>{interfaceCount}</b></span>
       </div>
       <RequiredVerifiedArtifactList checkpoint={checkpoint} />
     </div>
@@ -1017,14 +1029,15 @@ function CheckpointBlock({ checkpoint, index, projectionVisible, onSelect }: { c
 }
 
 function CheckpointInterface({ checkpoint, onSelect, visible = true }: { checkpoint: CheckpointRow; onSelect: (selection: SelectionRef) => void; visible?: boolean }) {
+  const t = useTranslate();
   if (!checkpoint.interfaceName) return null;
   return (
-    <DashboardTooltip text={`Interface: ${checkpoint.interfaceName}`}><button
+    <DashboardTooltip text={t("dashboard.topology.interfaceTooltip", { name: checkpoint.interfaceName })}><button
       className="env-checkpoint-interface"
       data-projection-interface={visible ? checkpoint.interfaceName : undefined}
       data-projection-checkpoint={checkpoint.id}
       type="button"
-      aria-label={`Open interface ${checkpoint.interfaceName}`}
+      aria-label={t("dashboard.topology.openInterface", { name: checkpoint.interfaceName })}
       onClick={(event) => {
         event.stopPropagation();
         onSelect({ kind: "interface", id: checkpoint.interfaceName! });
@@ -1048,12 +1061,6 @@ function checkpointTone(status: string): string {
   const text = status.toLowerCase();
   if (text === "made") return "green";
   return "gray";
-}
-
-function titleCase(value: string): string {
-  const text = value.trim();
-  if (!text) return "Projected";
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function dedupeNonEmpty(values: Array<string | undefined>): string[] {

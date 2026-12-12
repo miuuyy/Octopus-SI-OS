@@ -1,5 +1,6 @@
 import { lazy, type ComponentType } from "react";
 import type { ClientSurfaceDescriptor, SurfaceChrome } from "../shell/surfaceTypes";
+import type { MessageKey } from "../i18n/catalog";
 
 const MetricsView = lazy(() => import("../components/MetricsView").then((module) => ({ default: module.MetricsView })));
 const UsageView = lazy(() => import("../components/UsageView").then((module) => ({ default: module.UsageView })));
@@ -20,6 +21,7 @@ function UsageExtensionSurface({ query }: BuiltinSurfaceContext) {
 type BuiltinSurfaceContribution = {
   surfaceId: string;
   label: string;
+  labelKey?: MessageKey;
   description: string;
   glyph: ClientSurfaceDescriptor["glyph"];
   order: number;
@@ -33,6 +35,7 @@ const CONTRIBUTIONS = [
   {
     surfaceId: "metrics",
     label: "Metrics",
+    labelKey: "dashboard.metrics.title",
     description: "Read-only activity and distribution lenses.",
     glyph: "metrics",
     order: 45,
@@ -42,6 +45,7 @@ const CONTRIBUTIONS = [
       workspace: "panel",
       titlebarGlyph: "metrics",
       searchPlaceholder: "Search metric rows...",
+      searchPlaceholderKey: "dashboard.metrics.search",
     },
     hostClassName: "is-metrics",
     component: MetricsExtensionSurface,
@@ -80,6 +84,7 @@ export function materializeBuiltinClientExtensionSurface(
   return {
     id: contribution.surfaceId,
     label: contribution.label,
+    labelKey: contribution.labelKey,
     description: contribution.description,
     glyph: contribution.glyph,
     rendererKind: "extension.builtin",

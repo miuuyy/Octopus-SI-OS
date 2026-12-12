@@ -5,6 +5,7 @@ import { OcButton, OcDialog, OcIconButton } from "../../design-system/components
 import { MCP_RESOURCE_ACTION_EVENT, type McpResourceActionDetail } from "../../clientEvents";
 import { copyText } from "../../runtimeFormat";
 import type { ChatRenderMessage } from "./types";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import "./mcp-resource.css";
 
 type Props = {
@@ -47,6 +48,7 @@ const MAX_MEDIA_DATA_LENGTH = 12_000_000;
 const MAX_ACTION_PAYLOAD_LENGTH = 128_000;
 
 export function McpResourceSurface({ message }: Props) {
+  const t = useTranslate();
   const rootRef = useRef<HTMLDivElement>(null);
   const data = record(message.eventData);
   const result = record(data.result);
@@ -76,7 +78,7 @@ export function McpResourceSurface({ message }: Props) {
   const tool = firstString(data.tool, record(data.invocation).tool);
   const status = firstString(data.status, data.state, record(data._event).lifecycle);
   const durationMs = number(data.durationMs ?? data.duration_ms ?? message.latencyMs);
-  const errorMessage = extractError(data, result, status);
+  const errorMessage = extractError(data, result, status, t);
   const active = isActiveStatus(status) || message.eventKind === "mcp_progress" || message.pending === true;
   const rich = Boolean(resourceUri || htmlResource || structuredContent !== undefined || content.length || errorMessage);
   const [expanded, setExpanded] = useState(rich);
@@ -159,14 +161,14 @@ export function McpResourceSurface({ message }: Props) {
           <strong><CadencedShimmerText active={active}>{title}</CadencedShimmerText></strong>
           <small>
             {errorMessage
-              ? "Failed"
+              ? t("chat.mcp.failed")
               : resourceUri
                 ? htmlResource
-                  ? "Interactive resource"
-                  : "Resource reference"
+                  ? t("chat.mcp.interactiveResource")
+                  : t("chat.mcp.resourceReference")
                 : active
-                  ? "Calling"
-                  : humanize(status || "Completed")}
+                  ? t("chat.mcp.calling")
+                  : humanize(status || t("chat.mcp.completed"))}
           </small>
         </span>
         {durationMs > 0 ? <span className="mcp-resource-duration">{formatDuration(durationMs)}</span> : null}
@@ -176,7 +178,7 @@ export function McpResourceSurface({ message }: Props) {
       {expanded ? (
         <div className="mcp-resource-inline">
           <div className="mcp-resource-toolbar">
-            <span>{resourceUri ? "MCP app output" : "MCP tool output"}</span>
+            <span>{resourceUri ? t("chat.mcp.appOutput") : t("chat.mcp.toolOutput")}</span>
             <span className="mcp-resource-toolbar-actions">
               <OcButton
                 onClick={() => setShowRaw((current) => !current)}
@@ -184,12 +186,12 @@ export function McpResourceSurface({ message }: Props) {
                 size="xs"
                 variant="ghost"
               >
-                Raw
+                {t("chat.mcp.raw")}
               </OcButton>
               {rich ? (
                 <OcIconButton
                   glyph="expand"
-                  label="Open MCP output in full view"
+                  label={t("chat.mcp.openInFullView")}
                   onClick={() => setFullView(true)}
                   size="xs"
                   variant="ghost"
@@ -197,16 +199,16 @@ export function McpResourceSurface({ message }: Props) {
               ) : null}
             </span>
           </div>
-          {fullView ? <div className="mcp-resource-inline-placeholder">Open in full view</div> : renderBody(false)}
+          {fullView ? <div className="mcp-resource-inline-placeholder">{t("chat.mcp.openInFullViewPlaceholder")}</div> : renderBody(false)}
         </div>
       ) : null}
 
-      <OcDialog ariaLabel={`${title} MCP output`} backdropClassName="mcp-resource-modal-backdrop" onClose={() => setFullView(false)} open={fullView} panelClassName="mcp-resource-modal" size="editor">
+      <OcDialog ariaLabel={t("chat.mcp.dialogAria", { title })} backdropClassName="mcp-resource-modal-backdrop" onClose={() => setFullView(false)} open={fullView} panelClassName="mcp-resource-modal" size="editor">
         <header className="mcp-resource-modal-header">
           <span className="mcp-resource-summary-icon"><Glyph name="plugins" size={14} /></span>
           <span className="mcp-resource-modal-title">
             <strong>{title}</strong>
-            <small>{resourceUri || "Structured tool output"}</small>
+            <small>{resourceUri || t("chat.mcp.structuredToolOutput")}</small>
           </span>
           <OcButton
             onClick={() => setShowRaw((current) => !current)}
@@ -214,9 +216,9 @@ export function McpResourceSurface({ message }: Props) {
             size="xs"
             variant="ghost"
           >
-            Raw
+            {t("chat.mcp.raw")}
           </OcButton>
-          <OcIconButton glyph="close" label="Close full view" onClick={() => setFullView(false)} size="xs" variant="ghost" />
+          <OcIconButton glyph="close" label={t("chat.mcp.closeFullView")} onClick={() => setFullView(false)} size="xs" variant="ghost" />
         </header>
         <div className="mcp-resource-modal-body">{fullView ? renderBody(true) : null}</div>
       </OcDialog>
@@ -255,7 +257,8 @@ function McpResourceBody({
   structuredContent: unknown;
   tool: string;
 }) {
-  const visibleContent = suppressDuplicatedJsonText(content, structuredContent);
+  const t = useTranslate();
+  const visibleContent = suppressDuplicatedJsonText(content, structuredContent, t);
   const hasVisibleOutput = visibleContent.length > 0 || structuredContent !== undefined;
   const structuredActions = extractStructuredActions(structuredContent);
   return (
@@ -270,23 +273,23 @@ function McpResourceBody({
         />
       ) : null}
 
-      {errorMessage ? <McpState glyph="warning" title="MCP call failed">{errorMessage}</McpState> : null}
+      {errorMessage ? <McpState glyph="warning" title={t("chat.mcp.callFailed")}>{errorMessage}</McpState> : null}
 
       {htmlResource ? (
         <McpHtmlFrame
           full={full}
           html={htmlResource.html}
-          title={`${server || "MCP"} ${tool || "resource"}`}
+          title={t("chat.mcp.frameTitle", { server: server || "MCP", tool: tool || t("chat.mcp.resourceFallback") })}
         />
       ) : resourceUri ? (
-        <McpState glyph="lock" title="Interactive resource unavailable">
-          This movement contains the resource URI but not its HTML bytes. Octopus does not fetch or imitate the app surface.
+        <McpState glyph="lock" title={t("chat.mcp.interactiveUnavailable")}>
+          {t("chat.mcp.interactiveUnavailableDetail")}
         </McpState>
       ) : null}
 
       {visibleContent.length ? (
         <section className="mcp-resource-section">
-          <h4>Content</h4>
+          <h4>{t("chat.mcp.content")}</h4>
           <div className="mcp-content-blocks">
             {visibleContent.slice(0, MAX_COLLECTION_ITEMS).map((block, index) => (
               <McpContentBlock block={block} key={`content:${index}`} />
@@ -298,14 +301,14 @@ function McpResourceBody({
 
       {structuredContent !== undefined ? (
         <section className="mcp-resource-section">
-          <h4>Structured content</h4>
+          <h4>{t("chat.mcp.structuredContent")}</h4>
           <StructuredValue value={structuredContent} />
         </section>
       ) : null}
 
       {structuredActions.length ? (
         <section className="mcp-resource-section">
-          <h4>Suggested actions</h4>
+          <h4>{t("chat.mcp.suggestedActions")}</h4>
           <div className="mcp-resource-actions">
             {structuredActions.map((action) => (
               <OcButton
@@ -325,19 +328,19 @@ function McpResourceBody({
 
       {!errorMessage && !resourceUri && !hasVisibleOutput ? (
         active
-          ? <McpState glyph="pulse" title="Waiting for MCP output">The interface has not emitted result content yet.</McpState>
-          : <McpState glyph="artifact" title="No result content">The MCP tool completed without displayable content.</McpState>
+          ? <McpState glyph="pulse" title={t("chat.mcp.waitingForOutput")}>{t("chat.mcp.waitingForOutputDetail")}</McpState>
+          : <McpState glyph="artifact" title={t("chat.mcp.noResultContent")}>{t("chat.mcp.noResultContentDetail")}</McpState>
       ) : null}
 
       {htmlResource && !actionsAvailable ? (
         <div className="mcp-resource-provenance-warning">
-          Widget actions are disabled because run, interface, or resource provenance is missing.
+          {t("chat.mcp.actionsDisabledProvenance")}
         </div>
       ) : null}
 
       {showRaw ? (
         <section className="mcp-resource-section">
-          <h4>Raw movement payload</h4>
+          <h4>{t("chat.mcp.rawMovementPayload")}</h4>
           <JsonBlock value={data} />
         </section>
       ) : null}
@@ -352,15 +355,16 @@ function ResourceReferenceCard({ htmlAvailable, onCopy, resourceUri, server, too
   server: string;
   tool: string;
 }) {
+  const t = useTranslate();
   return (
     <div className="mcp-resource-reference">
       <span className="mcp-resource-reference-icon"><Glyph name="plugins" size={15} /></span>
       <span className="mcp-resource-reference-copy">
-        <strong>{resourceUri.startsWith("ui://") ? "MCP app resource" : "MCP resource"}</strong>
+        <strong>{resourceUri.startsWith("ui://") ? t("chat.mcp.appResource") : t("chat.mcp.resource")}</strong>
         <code title={resourceUri}>{resourceUri}</code>
-        <small>{[server, tool, htmlAvailable ? "HTML delivered" : "Reference only"].filter(Boolean).join(" · ")}</small>
+        <small>{[server, tool, htmlAvailable ? t("chat.mcp.htmlDelivered") : t("chat.mcp.referenceOnly")].filter(Boolean).join(" · ")}</small>
       </span>
-      <OcIconButton glyph="copy" label="Copy resource URI" onClick={onCopy} size="xs" variant="ghost" />
+      <OcIconButton glyph="copy" label={t("chat.mcp.copyResourceUri")} onClick={onCopy} size="xs" variant="ghost" />
     </div>
   );
 }
@@ -370,6 +374,7 @@ function McpHtmlFrame({ full, html, title }: {
   html: string;
   title: string;
 }) {
+  const t = useTranslate();
   const source = useMemo(() => sandboxDocument(html), [html]);
 
   return (
@@ -383,20 +388,21 @@ function McpHtmlFrame({ full, html, title }: {
       />
       <div className="mcp-html-frame-caption">
         <Glyph name="lock" size={11} />
-        <span>Sandboxed · scripts, network, Electron bridge, host DOM, and automatic actions are disabled</span>
+        <span>{t("chat.mcp.sandboxCaption")}</span>
       </div>
     </div>
   );
 }
 
 function McpContentBlock({ block }: { block: unknown }) {
+  const t = useTranslate();
   const value = record(block);
   const type = text(value.type).toLocaleLowerCase();
   const annotations = record(value.annotations);
   if (type === "text") {
     return (
       <div className="mcp-content-text">
-        <ContentBlockHeading annotations={annotations} label="plaintext" />
+        <ContentBlockHeading annotations={annotations} label={t("chat.mcp.plaintext")} />
         <pre>{text(value.text)}</pre>
       </div>
     );
@@ -407,7 +413,7 @@ function McpContentBlock({ block }: { block: unknown }) {
     if (mimeType.startsWith("image/") && encoded && encoded.length <= MAX_MEDIA_DATA_LENGTH) {
       return (
         <figure className="mcp-content-media">
-          <img alt="MCP result" src={`data:${mimeType};base64,${encoded}`} />
+          <img alt={t("chat.mcp.resultAlt")} src={`data:${mimeType};base64,${encoded}`} />
           <AnnotationLine annotations={annotations} />
         </figure>
       );
@@ -435,31 +441,33 @@ function McpContentBlock({ block }: { block: unknown }) {
 }
 
 function ResourceDescriptorCard({ descriptor, linked = false }: { descriptor: ResourceDescriptor; linked?: boolean }) {
+  const t = useTranslate();
   const content = descriptor.text || descriptor.blob;
   return (
     <article className="mcp-embedded-resource">
       <header>
         <span><Glyph name={linked ? "openExternal" : "artifact"} size={13} /></span>
         <div>
-          <strong>{descriptor.title || descriptor.name || (linked ? "Resource link" : "Embedded resource")}</strong>
+          <strong>{descriptor.title || descriptor.name || (linked ? t("chat.mcp.resourceLink") : t("chat.mcp.embeddedResource"))}</strong>
           {descriptor.description ? <small>{descriptor.description}</small> : null}
         </div>
-        {descriptor.uri ? <OcIconButton glyph="copy" label="Copy resource URI" onClick={() => void copyLocalText(descriptor.uri)} size="xs" variant="ghost" /> : null}
+        {descriptor.uri ? <OcIconButton glyph="copy" label={t("chat.mcp.copyResourceUri")} onClick={() => void copyLocalText(descriptor.uri)} size="xs" variant="ghost" /> : null}
       </header>
       <dl>
-        {descriptor.uri ? <div><dt>URI</dt><dd><code>{descriptor.uri}</code></dd></div> : null}
-        {descriptor.mimeType ? <div><dt>MIME type</dt><dd>{descriptor.mimeType}</dd></div> : null}
-        {descriptor.size > 0 ? <div><dt>Size</dt><dd>{descriptor.size.toLocaleString()} bytes</dd></div> : null}
-        {Object.keys(descriptor.annotations).length ? <div><dt>Annotations</dt><dd>{annotationText(descriptor.annotations)}</dd></div> : null}
+        {descriptor.uri ? <div><dt>{t("chat.mcp.uri")}</dt><dd><code>{descriptor.uri}</code></dd></div> : null}
+        {descriptor.mimeType ? <div><dt>{t("chat.mcp.mimeType")}</dt><dd>{descriptor.mimeType}</dd></div> : null}
+        {descriptor.size > 0 ? <div><dt>{t("chat.mcp.size")}</dt><dd>{t("chat.mcp.bytes", { size: descriptor.size.toLocaleString() })}</dd></div> : null}
+        {Object.keys(descriptor.annotations).length ? <div><dt>{t("chat.mcp.annotations")}</dt><dd>{annotationText(descriptor.annotations)}</dd></div> : null}
       </dl>
       {content ? (
-        <pre className="mcp-embedded-resource-content">{descriptor.blob ? `[base64 blob · ${descriptor.blob.length.toLocaleString()} characters]` : content}</pre>
+        <pre className="mcp-embedded-resource-content">{descriptor.blob ? t("chat.mcp.base64Blob", { characters: descriptor.blob.length.toLocaleString() }) : content}</pre>
       ) : null}
     </article>
   );
 }
 
 function StructuredValue({ value, depth = 0 }: { value: unknown; depth?: number }) {
+  const t = useTranslate();
   if (value == null) return <span className="mcp-structured-null">null</span>;
   if (typeof value === "boolean" || typeof value === "number") return <code className="mcp-structured-scalar">{String(value)}</code>;
   if (typeof value === "string") {
@@ -480,7 +488,7 @@ function StructuredValue({ value, depth = 0 }: { value: unknown; depth?: number 
     );
   }
   const entries = Object.entries(record(value));
-  if (!entries.length) return <span className="mcp-structured-null">Empty object</span>;
+  if (!entries.length) return <span className="mcp-structured-null">{t("chat.mcp.emptyObject")}</span>;
   return (
     <dl className="mcp-structured-object">
       {entries.slice(0, MAX_COLLECTION_ITEMS).map(([name, entry]) => (
@@ -489,7 +497,7 @@ function StructuredValue({ value, depth = 0 }: { value: unknown; depth?: number 
           <dd><StructuredValue depth={depth + 1} value={entry} /></dd>
         </div>
       ))}
-      {entries.length > MAX_COLLECTION_ITEMS ? <div><dt>More</dt><dd><CollectionRemainder count={entries.length - MAX_COLLECTION_ITEMS} /></dd></div> : null}
+      {entries.length > MAX_COLLECTION_ITEMS ? <div><dt>{t("chat.mcp.more")}</dt><dd><CollectionRemainder count={entries.length - MAX_COLLECTION_ITEMS} /></dd></div> : null}
     </dl>
   );
 }
@@ -535,11 +543,13 @@ function McpState({ children, glyph, title }: { children: ReactNode; glyph: Para
 }
 
 function JsonBlock({ value }: { value: unknown }) {
-  return <pre className="mcp-json-block">{safeJson(value)}</pre>;
+  const t = useTranslate();
+  return <pre className="mcp-json-block">{safeJson(value, t)}</pre>;
 }
 
 function CollectionRemainder({ count }: { count: number }) {
-  return <div className="mcp-collection-remainder">{count.toLocaleString()} more {count === 1 ? "item" : "items"}</div>;
+  const t = useTranslate();
+  return <div className="mcp-collection-remainder">{t(count === 1 ? "chat.mcp.moreItems_one" : "chat.mcp.moreItems_other", { count: count.toLocaleString() })}</div>;
 }
 
 function extractHtmlResource(content: unknown[], data: Record<string, unknown>, result: Record<string, unknown>): HtmlResource | null {
@@ -582,26 +592,26 @@ function extractMetaResourceUri(meta: Record<string, unknown>): string {
   );
 }
 
-function extractError(data: Record<string, unknown>, result: Record<string, unknown>, status: string): string {
+function extractError(data: Record<string, unknown>, result: Record<string, unknown>, status: string, t: Translate): string {
   const error = record(data.error ?? result.error);
   const explicit = firstString(error.message, error.error, data.errorMessage, data.error_message);
   if (explicit) return explicit;
   if (result.isError === true || result.is_error === true) {
-    return firstString(result.message, result.error) || "The MCP interface reported an error.";
+    return firstString(result.message, result.error) || t("chat.mcp.interfaceError");
   }
   return ["failed", "error", "cancelled", "canceled"].includes(status.toLocaleLowerCase())
-    ? "The MCP call did not complete successfully."
+    ? t("chat.mcp.callFailedDetail")
     : "";
 }
 
-function suppressDuplicatedJsonText(content: unknown[], structuredContent: unknown): unknown[] {
+function suppressDuplicatedJsonText(content: unknown[], structuredContent: unknown, t: Translate): unknown[] {
   if (structuredContent === undefined || content.length !== 1) return content;
   const block = record(content[0]);
   if (text(block.type).toLocaleLowerCase() !== "text" || Object.keys(record(block.annotations)).length) return content;
   const raw = text(block.text);
   if (!raw || !["{", "["].includes(raw.trim()[0] ?? "")) return content;
   try {
-    return safeJson(JSON.parse(raw)) === safeJson(structuredContent) ? [] : content;
+    return safeJson(JSON.parse(raw), t) === safeJson(structuredContent, t) ? [] : content;
   } catch {
     return content;
   }
@@ -756,11 +766,11 @@ function firstDefined(...values: unknown[]): unknown {
   return values.find((value) => value !== undefined);
 }
 
-function safeJson(value: unknown): string {
+function safeJson(value: unknown, t: Translate): string {
   try {
     return JSON.stringify(value, (_key, entry) => typeof entry === "bigint" ? entry.toString() : entry, 2) ?? "null";
   } catch {
-    return "Unable to display this value.";
+    return t("chat.mcp.unserializable");
   }
 }
 

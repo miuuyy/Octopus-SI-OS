@@ -5,6 +5,8 @@ import { isolateModalLayer, isTopmostModal, restoreModalFocus } from "../design-
 import { searchChatTaskMessages, type ChatRun, type ChatRunMessage } from "../chatRuns";
 import { requestChatMessageReveal } from "../chatMessageReveal";
 import { clientCommands, dispatchClientCommand, type ClientCommandId } from "../clientActions";
+import { useTranslate } from "../i18n/I18nProvider";
+import type { MessageKey } from "../i18n/catalog";
 import { clientExperimentEnabled, recordClientExperimentSignal, recordMenuCommandUse } from "../clientExperiments";
 import { formatKeyboardShortcuts, useKeyboardShortcuts } from "../keyboardShortcuts";
 import { appToast } from "../toasts";
@@ -18,6 +20,7 @@ import {
 } from "../shell/clientWorkspaces";
 import type { ClientSurfaceDescriptor } from "../shell/surfaceTypes";
 import { navigationSectionLabel } from "../shell/navigation";
+import type { Translate } from "../i18n/I18nProvider";
 import { Glyph, type GlyphName } from "./IconGlyphs";
 
 type CommandMenuEntry = {
@@ -105,14 +108,27 @@ const commandPresentation: Partial<Record<ClientCommandId, { glyph: GlyphName; g
 
 const SHORTCUT_COACH_USES = 3;
 
-function coachShortcut(accessProfile: OctopusClientAccessProfile, command: { id: ClientCommandId; label: string }, shortcut: string) {
+function coachShortcut(accessProfile: OctopusClientAccessProfile, command: { id: ClientCommandId; labelKey: MessageKey }, shortcut: string, t: Translate) {
   if (!shortcut || !clientExperimentEnabled(accessProfile, "shortcut_coach")) return;
   if (recordMenuCommandUse(accessProfile, command.id) !== SHORTCUT_COACH_USES) return;
   recordClientExperimentSignal(accessProfile, "shortcut_coach");
-  appToast.info(`${command.label}: ${shortcut}`, 6, { dedupeKey: `shortcut-coach:${command.id}` });
+  appToast.info(`${t(command.labelKey)}: ${shortcut}`, 6, { dedupeKey: `shortcut-coach:${command.id}` });
 }
 
 const groupOrder = ["Suggested", "Task", "Recent", "Surfaces", "Message results", "Recent tasks", "Navigation", "Panels", "Voice", "App"];
+
+const commandGroupKeys: Record<string, MessageKey> = {
+  Suggested: "command.group.suggested",
+  Task: "command.group.task",
+  Recent: "command.group.recent",
+  Surfaces: "command.group.surfaces",
+  "Message results": "command.group.messageResults",
+  "Recent tasks": "command.group.recentTasks",
+  Navigation: "command.group.navigation",
+  Panels: "command.group.panels",
+  Voice: "command.group.voice",
+  App: "command.group.app",
+};
 
 export function CommandMenu({
   accessProfile,
@@ -125,6 +141,7 @@ export function CommandMenu({
   surfaces,
   voiceActive,
 }: Props) {
+  const t = useTranslate();
   const reducedMotion = useShouldReduceMotion();
   const keyboardShortcuts = useKeyboardShortcuts(accessProfile);
   const organization = useClientTaskOrganization(accessProfile);
@@ -241,14 +258,14 @@ export function CommandMenu({
       const presentation = commandPresentation[command.id] ?? { glyph: "settings" as const, group: "App" };
       return [{
         id: `command:${command.id}`,
-        label: command.label,
-        detail: command.detail,
+        label: t(command.labelKey),
+        detail: t(command.detailKey),
         group: presentation.group,
         glyph: presentation.glyph,
         shortcut: formatKeyboardShortcuts(keyboardShortcuts[command.id] ?? []) || undefined,
         run: () => {
           dispatchClientCommand(command.id, "surface");
-          coachShortcut(accessProfile, command, formatKeyboardShortcuts(keyboardShortcuts[command.id] ?? []));
+          coachShortcut(accessProfile, command, formatKeyboardShortcuts(keyboardShortcuts[command.id] ?? []), t);
         },
       }];
     });
@@ -345,7 +362,7 @@ export function CommandMenu({
       }];
     });
     return [...commandEntries, ...recentEntries, ...surfaceEntries, ...messageEntries, ...runEntries];
-  }, [accessProfile, activeSurfaceId, keyboardShortcuts, loadOlderMessageMatches, messageSearch.hasOlder, messageSearch.matches, messageSearch.nextBeforeSeq, messageSearch.taskCount, onOpenRun, onSelectSurface, organization, query, surfaces, visibleChatRuns, voiceActive]);
+  }, [accessProfile, activeSurfaceId, keyboardShortcuts, loadOlderMessageMatches, messageSearch.hasOlder, messageSearch.matches, messageSearch.nextBeforeSeq, messageSearch.taskCount, onOpenRun, onSelectSurface, organization, query, surfaces, t, visibleChatRuns, voiceActive]);
   const filtered = useMemo(() => {
     const needle = normalize(query);
     const candidates = needle
@@ -372,6 +389,9 @@ export function CommandMenu({
     const items = filtered.filter((entry) => entry.group === group);
     return items.length ? [{ group, items }] : [];
   }), [filtered]);
+  const groupLabels = useMemo(() => Object.fromEntries(
+    grouped.map(({ group }) => [group, t(commandGroupKeys[group] ?? "command.group.app")]),
+  ) as Record<string, string>, [grouped, t]);
   const orderedEntries = useMemo(() => grouped.flatMap((group) => group.items), [grouped]);
 
   useEffect(() => {
@@ -451,7 +471,7 @@ export function CommandMenu({
       {open ? (
         <motion.div
           animate={{ opacity: 1 }}
-          aria-label="Command menu"
+          aria-label={t("command.menuTitle")}
           aria-modal="true"
           className="command-menu-overlay fixed inset-0"
           exit={{ opacity: 0 }}
@@ -483,15 +503,15 @@ export function CommandMenu({
                 setSelectedIndex(0);
               }}
               onKeyDown={onKeyDown}
-              placeholder="Search tasks or run a command"
+              placeholder={t("command.menuPlaceholder")}
               ref={inputRef}
               role="combobox"
               value={query}
             />
             <div className="command-menu-list min-h-0 overflow-y-auto" id="octopus-command-menu-list" role="listbox">
               {grouped.map(({ group, items }) => (
-                <section aria-label={group} className="flex flex-col" key={group}>
-                  <div className="pe-2 ps-[calc(var(--spacing)*.75)] pt-2 text-sm text-[var(--color-codex-description,var(--color-text-description))]">{group}</div>
+                <section aria-label={groupLabels[group] ?? group} className="flex flex-col" key={group}>
+                  <div className="pe-2 ps-[calc(var(--spacing)*.75)] pt-2 text-sm text-[var(--color-codex-description,var(--color-text-description))]">{groupLabels[group] ?? group}</div>
                   {items.map((entry) => {
                     flatIndex += 1;
                     const index = flatIndex;

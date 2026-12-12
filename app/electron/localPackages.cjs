@@ -2051,6 +2051,7 @@ function packCatalogRecord(entry, packageById) {
       product_kind: packageRecord?.product_kind ?? "",
       product_id: packageRecord?.product_id ?? "",
       name: packageRecord?.display?.name ?? component.package_id,
+      localized: packageRecord?.display?.localized ?? null,
       available: packageRecord?.available === true,
       installed: packageRecord?.installed === true,
       materialized: packageRecord?.materialized === true,

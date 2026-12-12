@@ -48,6 +48,7 @@ import { requestHomeWelcome } from "../../onboarding/homeWelcome";
 import { chatgptSignInCompleted } from "../../onboarding/chatgptSignIn";
 import { OcButton } from "../../design-system/components";
 import { appToast } from "../../toasts";
+import { resolveInterfaceLocale } from "../../i18n/language";
 import { OctopusLoadingLogo, OctopusLoadingState } from "../OctopusLoadingLogo";
 import {
   WorkspaceSetupOverlay,
@@ -1773,7 +1774,9 @@ async function readGateSnapshot(includeCatalog = true, onSetup?: (setup: Octopus
     readProjection("projection.operator.os.scope"),
   ]);
   const localPackages = includeCatalog && clientSetup?.status !== "complete"
-    ? parseLocalPackagesProjection(await readProjection("projection.operator.os.local_packages"))
+    ? parseLocalPackagesProjection(await readProjection("projection.operator.os.local_packages", {
+      locale: resolveInterfaceLocale(),
+    }))
     : null;
   return {
     workspace: parseWorkspaceProjection(workspaceRaw),

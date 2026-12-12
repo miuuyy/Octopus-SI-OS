@@ -1,5 +1,7 @@
 import type { AdmittedClientSurfaceDocument, ClientSurfaceDocument } from "../../client-surfaces/types";
 import type { WorkerEnvironmentProjection, WorkerEnvironmentSurfaceProjection } from "../../data/topology";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
+import { statusText } from "../../statusText";
 import { Glyph } from "../IconGlyphs";
 import {
   primaryWorkerEnvironmentSurface,
@@ -17,25 +19,26 @@ type Props = {
 };
 
 export function WorkerEnvironmentPreview({ compact = false, environment, onOpen, surfaces = [] }: Props) {
+  const t = useTranslate();
   const projectedSurface = primaryWorkerEnvironmentSurface(environment);
   const projectedDocument = primaryWorkerEnvironmentClientSurface(environment.id, surfaces);
   const preferDocument = Boolean(projectedDocument) && !projectedSurface;
   const surface = preferDocument ? null : projectedSurface;
   const document = preferDocument ? projectedDocument : null;
   const grantedRoot = environment.root.trim();
-  const body = surface ? previewBody(surface) : document ? clientSurfacePreviewBody(document.document) : grantedRoot ? {
-    eyebrow: "Granted root",
+  const body = surface ? previewBody(surface, t) : document ? clientSurfacePreviewBody(document.document, t) : grantedRoot ? {
+    eyebrow: t("workerEnv.preview.grantedRoot"),
     lines: [grantedRoot, ...environment.capabilities.slice(0, 2)],
     title: humanize(environment.kind),
   } : {
-    eyebrow: "No client surface",
+    eyebrow: t("workerEnv.preview.noClientSurface"),
     lines: environment.capabilities.slice(0, 3),
-    title: "Preview unavailable",
+    title: t("workerEnv.preview.unavailableTitle"),
   };
   if (compact) {
     const meta = uniqueStrings([
       surface?.label ?? document?.document.title ?? humanize(environment.kind),
-      surface?.protocol || (document ? `${document.document.render.kind} surface` : environment.transport),
+      surface?.protocol || (document ? t("workerEnv.preview.surfaceKind", { kind: document.document.render.kind }) : environment.transport),
     ]);
     const detail = body.lines[0] || environment.detail || body.eyebrow;
     return (
@@ -46,7 +49,7 @@ export function WorkerEnvironmentPreview({ compact = false, environment, onOpen,
         <span className="we-preview-compact-content">
           <span className="we-preview-compact-heading">
             <strong>{environment.label}</strong>
-            <span className="we-preview-status"><i className={`is-${previewStatus(environment)}`} />{environment.status}</span>
+            <span className="we-preview-status"><i className={`is-${previewStatus(environment)}`} />{statusText(environment.status, t)}</span>
           </span>
           <strong className="we-preview-compact-title">{body.title}</strong>
           {detail ? <span className="we-preview-compact-detail">{detail}</span> : null}
@@ -65,20 +68,20 @@ export function WorkerEnvironmentPreview({ compact = false, environment, onOpen,
             <small>{surface?.label ?? document?.document.title ?? environment.kind}</small>
           </span>
         </span>
-        <span className="we-preview-status"><i className={`is-${previewStatus(environment)}`} />{environment.status}</span>
+        <span className="we-preview-status"><i className={`is-${previewStatus(environment)}`} />{statusText(environment.status, t)}</span>
       </header>
       <div className={`we-preview-canvas is-${surface ? workerEnvironmentPanelKind(surface) : "empty"}`}>
         <span className="we-preview-eyebrow">{body.eyebrow}</span>
         <strong>{body.title}</strong>
         <div className="we-preview-lines">
-          {body.lines.length ? body.lines.map((line, index) => <span key={`${line}:${index}`}>{line}</span>) : <span>No projected evidence</span>}
+          {body.lines.length ? body.lines.map((line, index) => <span key={`${line}:${index}`}>{line}</span>) : <span>{t("workerEnv.preview.noEvidence")}</span>}
         </div>
       </div>
       <footer className="we-preview-footer">
-        <span>{surface?.protocol || (document ? `${document.document.render.kind} client surface` : environment.transport || "descriptor")}</span>
+        <span>{surface?.protocol || (document ? t("workerEnv.preview.clientSurfaceKind", { kind: document.document.render.kind }) : environment.transport || t("workerEnv.preview.descriptor"))}</span>
         {onOpen ? (
           <button onClick={onOpen} type="button">
-            Open
+            {t("workerEnv.preview.open")}
             <Glyph name="chevronDown" size={12} />
           </button>
         ) : null}
@@ -87,52 +90,52 @@ export function WorkerEnvironmentPreview({ compact = false, environment, onOpen,
   );
 }
 
-function clientSurfacePreviewBody(document: ClientSurfaceDocument): { eyebrow: string; lines: string[]; title: string } {
+function clientSurfacePreviewBody(document: ClientSurfaceDocument, t: Translate): { eyebrow: string; lines: string[]; title: string } {
   const lines = Object.entries(document.data ?? {})
     .flatMap(([key, value]) => typeof value === "string" || typeof value === "number" || typeof value === "boolean"
       ? [`${humanize(key)} · ${String(value)}`]
       : [])
     .slice(0, 4);
   return {
-    eyebrow: `${document.render.kind} · revision ${document.revision}`,
+    eyebrow: t("workerEnv.preview.revision", { kind: document.render.kind, revision: document.revision }),
     lines,
     title: document.title,
   };
 }
 
-function previewBody(surface: WorkerEnvironmentSurfaceProjection): { eyebrow: string; lines: string[]; title: string } {
+function previewBody(surface: WorkerEnvironmentSurfaceProjection, t: Translate): { eyebrow: string; lines: string[]; title: string } {
   const kind = workerEnvironmentPanelKind(surface);
   const data = surface.data;
   if (kind === "browser") {
     return {
-      eyebrow: text(data, "url") || surface.viewerUrl || "Browser surface",
+      eyebrow: text(data, "url") || surface.viewerUrl || t("workerEnv.preview.browserSurface"),
       lines: [text(data, "heading"), text(data, "detail") || text(data, "body")].filter(Boolean),
       title: text(data, "title") || surface.label,
     };
   }
   if (kind === "terminal") {
     return {
-      eyebrow: surface.protocol || "Terminal",
+      eyebrow: surface.protocol || t("workerEnv.preview.terminal"),
       lines: stringList(data.lines).slice(-4),
       title: surface.label,
     };
   }
   if (kind === "files") {
     const entries = objectList(data.entries).map((entry) => text(entry, "path")).filter(Boolean);
-    return { eyebrow: surface.root || "Read-only files", lines: entries.slice(0, 4), title: surface.label };
+    return { eyebrow: surface.root || t("workerEnv.preview.readOnlyFiles"), lines: entries.slice(0, 4), title: surface.label };
   }
   if (kind === "changes") {
     const files = stringList(data.files);
     const diffs = objectList(data.diffs).map((entry) => text(entry, "path")).filter(Boolean);
     return {
-      eyebrow: [text(data, "base"), text(data, "branch")].filter(Boolean).join(" → ") || "Projected review",
+      eyebrow: [text(data, "base"), text(data, "branch")].filter(Boolean).join(" → ") || t("workerEnv.preview.projectedReview"),
       lines: [...files, ...diffs].slice(0, 4),
       title: text(data, "title") || surface.label,
     };
   }
   if (kind === "desktop") {
     return {
-      eyebrow: surface.protocol || "Desktop viewer",
+      eyebrow: surface.protocol || t("workerEnv.preview.desktopViewer"),
       lines: [text(data, "detail")].filter(Boolean),
       title: text(data, "title") || surface.label,
     };

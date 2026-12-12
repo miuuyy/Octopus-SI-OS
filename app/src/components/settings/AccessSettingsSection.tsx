@@ -12,8 +12,10 @@ import {
 import { useAppErrorToast } from "../../toasts";
 import { SettingsHeading } from "./SettingsHeading";
 import { SavedPermissionsSection } from "./SavedPermissionsSection";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function AccessSection({ accessProfile }: { accessProfile: OctopusClientAccessProfile }) {
+  const t = useTranslate();
   const [details, setDetails] = useState<OctopusClientAccessDetails | null>(null);
   const [currentAdministratorPassword, setCurrentAdministratorPassword] = useState("");
   const [administratorPassword, setAdministratorPassword] = useState("");
@@ -195,17 +197,17 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
     return (
       <section className="settings-section">
         <SettingsHeading
-          description="Watcher profiles stream a read-only remote Octopus projection with no local runtime, write, or filesystem authority."
-          title="Access & Privacy"
+          description={t("settings.access.watcherDescription")}
+          title={t("settings.section.access")}
         />
-        <OcGroup title="Current profile" description="Lock or switch to Administrator with your password to manage credentials.">
+        <OcGroup title={t("settings.access.currentProfileGroup")} description={t("settings.access.currentProfileLock")}>
           <OcCard>
             <OcSettingsRow {...settingsTargetProps("access.administrator")}
-              control={<OcStatus label="Read-only" tone="success" />}
+              control={<OcStatus label={t("settings.access.readOnly")} tone="success" />}
               description={details?.watcherProfile
-                ? `Connected to ${details.watcherProfile.host}:${details.watcherProfile.port}`
-                : "Observing a remote Octopus streamer."}
-              label={details?.watcherProfile?.name || "Watcher"}
+                ? t("settings.access.connectedTo", { host: details.watcherProfile.host, port: details.watcherProfile.port })
+                : t("settings.access.observingRemote")}
+              label={details?.watcherProfile?.name || t("settings.access.watcher")}
             />
           </OcCard>
         </OcGroup>
@@ -217,19 +219,19 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
     return (
       <section className="settings-section">
         <SettingsHeading
-          description="The Test profile is a local fixture boundary with no runtime, registry, ledger, filesystem, or live endpoint authority."
-          title="Access & Privacy"
+          description={t("settings.access.labDescription")}
+          title={t("settings.section.access")}
         />
-        <OcGroup title="Current profile" description="Only Administrator can change either profile credential.">
+        <OcGroup title={t("settings.access.currentProfileGroup")} description={t("settings.access.onlyAdministrator")}>
           <OcCard>
             <OcSettingsRow {...settingsTargetProps("access.test")}
-              control={<OcStatus label="Isolated" tone="success" />}
-              description="Log out and unlock with the Administrator password to manage access."
-              label="Test"
+              control={<OcStatus label={t("settings.access.isolated")} tone="success" />}
+              description={t("settings.access.logOutToManage")}
+              label={t("settings.access.test")}
             />
           </OcCard>
         </OcGroup>
-        <OcGroup title="Local data" description="Test preferences and drafts remain isolated from Administrator.">
+        <OcGroup title={t("settings.access.localDataGroup")} description={t("settings.access.localDataGroupDescription")}>
           <OcCard>
             <LocalDataRows
               clearState={clearLocalState}
@@ -253,17 +255,17 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
   return (
     <section className="settings-section">
       <SettingsHeading
-        description="Credentials and privacy controls stored only on this device. Administrator controls the isolated Test profile."
-        title="Access & Privacy"
+        description={t("settings.access.description")}
+        title={t("settings.section.access")}
       />
 
       <SavedPermissionsSection />
 
       <OcGroup
-        title="Administrator"
+        title={t("settings.access.administratorGroup")}
         description={administratorManagedByEnvironment
-          ? "Loaded from the production Home .env file. Change it there and restart the client."
-          : "Changing this password revokes every other Administrator session on this device."}
+          ? t("settings.access.administratorManaged")
+          : t("settings.access.administratorChange")}
       >
         <OcCard>
           <div {...settingsTargetProps("access.administrator")} className="settings-access-editor">
@@ -271,7 +273,7 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
               <OcTextField
                 autoComplete="current-password"
                 disabled={administratorManagedByEnvironment}
-                label="Current password"
+                label={t("settings.access.currentPassword")}
                 onChange={(event) => {
                   setCurrentAdministratorPassword(event.currentTarget.value);
                   setAdministratorState("idle");
@@ -284,13 +286,13 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
               <OcTextField
                 autoComplete="new-password"
                 disabled={administratorManagedByEnvironment}
-                label="New password"
+                label={t("settings.access.newPassword")}
                 onChange={(event) => {
                   setAdministratorPassword(event.currentTarget.value);
                   setAdministratorState("idle");
                   setError("");
                 }}
-                placeholder={`At least ${minimumLength} characters`}
+                placeholder={t("settings.access.atLeastCharacters", { count: minimumLength })}
                 showLabel
                 type="password"
                 value={administratorPassword}
@@ -298,8 +300,8 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
               <OcTextField
                 autoComplete="new-password"
                 disabled={administratorManagedByEnvironment}
-                error={administratorConfirmation && administratorConfirmation !== administratorPassword ? "Passwords do not match" : undefined}
-                label="Confirm new password"
+                error={administratorConfirmation && administratorConfirmation !== administratorPassword ? t("settings.access.passwordsDoNotMatch") : undefined}
+                label={t("settings.access.confirmNewPassword")}
                 onChange={(event) => {
                   setAdministratorConfirmation(event.currentTarget.value);
                   setAdministratorState("idle");
@@ -311,9 +313,9 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
               />
             </div>
             <div className="settings-endpoint-actions">
-              {administratorManagedByEnvironment ? <OcStatus label="Managed by .env" tone="neutral" /> : null}
-              {details?.administrator.updatedAt ? <OcStatus label="Previously updated" tone="muted" /> : null}
-              {administratorState === "saved" ? <OcStatus label="Updated" tone="success" /> : null}
+              {administratorManagedByEnvironment ? <OcStatus label={t("settings.access.managedByEnv")} tone="neutral" /> : null}
+              {details?.administrator.updatedAt ? <OcStatus label={t("settings.access.previouslyUpdated")} tone="muted" /> : null}
+              {administratorState === "saved" ? <OcStatus label={t("settings.access.updated")} tone="success" /> : null}
               <OcButton
                 disabled={
                   administratorManagedByEnvironment
@@ -325,7 +327,7 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
                 onClick={() => void saveAdministratorPassword()}
                 variant="primary"
               >
-                Update Administrator password
+                {t("settings.access.updateAdministratorPassword")}
               </OcButton>
             </div>
           </div>
@@ -335,7 +337,7 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
               control={(
                 <div className="settings-inline-actions">
                   <OcStatus
-                    label={!touchId ? "Checking…" : touchId.enrolled ? "Enabled" : touchId.available ? "Off" : "Unavailable"}
+                    label={!touchId ? t("settings.access.checking") : touchId.enrolled ? t("settings.access.enabled") : touchId.available ? t("settings.access.off") : t("settings.access.unavailable")}
                     tone={touchId?.enrolled ? "success" : "muted"}
                   />
                   {touchId?.available ? (
@@ -344,21 +346,21 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
                       onClick={() => void updateTouchId(!touchId.enrolled)}
                       variant="secondary"
                     >
-                      {touchIdBusy ? "Updating…" : touchId.enrolled ? "Turn off" : "Enable"}
+                      {touchIdBusy ? t("settings.access.updating") : touchId.enrolled ? t("settings.access.turnOff") : t("settings.access.enable")}
                     </OcButton>
                   ) : null}
                 </div>
               )}
-              description="Use this Mac's Touch ID after the Administrator password has been configured. The password remains available as fallback."
-              label="Touch ID"
+              description={t("settings.access.touchIdDescription")}
+              label={t("settings.access.touchId")}
             />
           ) : null}
         </OcCard>
       </OcGroup>
 
       <OcGroup
-        title="Test"
-        description="Test opens fixtures and experimental UI only. It cannot read live runtime, registry, ledger, files, endpoints, or installed stable surface data."
+        title={t("settings.access.test")}
+        description={t("settings.access.testGroupDescription")}
       >
         <OcCard>
           <div {...settingsTargetProps("access.test")} className="settings-access-editor">
@@ -366,13 +368,13 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
               <OcTextField
                 autoComplete="new-password"
                 disabled={testManagedByEnvironment}
-                label="New Test password"
+                label={t("settings.access.newTestPassword")}
                 onChange={(event) => {
                   setTestPassword(event.currentTarget.value);
                   setTestState("idle");
                   setError("");
                 }}
-                placeholder={`At least ${minimumLength} characters`}
+                placeholder={t("settings.access.atLeastCharacters", { count: minimumLength })}
                 showLabel
                 type="password"
                 value={testPassword}
@@ -380,8 +382,8 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
               <OcTextField
                 autoComplete="new-password"
                 disabled={testManagedByEnvironment}
-                error={testConfirmation && testConfirmation !== testPassword ? "Passwords do not match" : undefined}
-                label="Confirm Test password"
+                error={testConfirmation && testConfirmation !== testPassword ? t("settings.access.passwordsDoNotMatch") : undefined}
+                label={t("settings.access.confirmTestPassword")}
                 onChange={(event) => {
                   setTestConfirmation(event.currentTarget.value);
                   setTestState("idle");
@@ -393,21 +395,21 @@ export function AccessSection({ accessProfile }: { accessProfile: OctopusClientA
               />
             </div>
             <div className="settings-endpoint-actions">
-              {details?.test.source ? <OcStatus label={`Source: ${details.test.source}`} tone="muted" /> : null}
-              {testState === "saved" ? <OcStatus label="Updated" tone="success" /> : null}
+              {details?.test.source ? <OcStatus label={t("settings.access.source", { name: details.test.source })} tone="muted" /> : null}
+              {testState === "saved" ? <OcStatus label={t("settings.access.updated")} tone="success" /> : null}
               <OcButton
                 disabled={testManagedByEnvironment || testState === "saving" || testPassword.length < minimumLength || testPassword !== testConfirmation}
                 onClick={() => void saveTestPassword()}
                 variant="primary"
               >
-                Update Test password
+                {t("settings.access.updateTestPassword")}
               </OcButton>
             </div>
           </div>
         </OcCard>
       </OcGroup>
 
-      <OcGroup title="Privacy" description="Desktop permissions and locally stored client data.">
+      <OcGroup title={t("settings.access.privacyGroup")} description={t("settings.access.privacyGroupDescription")}>
         <OcCard>
           <PermissionRows />
 
@@ -455,55 +457,56 @@ function LocalDataRows({
   onClear: () => void;
   onExport: () => void;
 }) {
+  const t = useTranslate();
   return (
     <>
       <OcSettingsRow {...settingsTargetProps("access.clear")}
         control={(
           <div className="settings-inline-actions">
-            {clearState === "confirm" ? <OcStatus label="Confirmation required" tone="warning" /> : null}
-            {clearState === "error" ? <OcStatus label="Could not clear" tone="danger" /> : null}
+            {clearState === "confirm" ? <OcStatus label={t("settings.access.confirmationRequired")} tone="warning" /> : null}
+            {clearState === "error" ? <OcStatus label={t("settings.access.couldNotClear")} tone="danger" /> : null}
             <OcButton
               disabled={clearState === "clearing"}
               onClick={onClear}
               tone={clearState === "confirm" ? "danger" : "neutral"}
               variant={clearState === "confirm" ? "primary" : "secondary"}
             >
-              {clearState === "confirm" ? "Confirm clear" : clearState === "clearing" ? "Clearing…" : "Clear data"}
+              {clearState === "confirm" ? t("settings.access.confirmClear") : clearState === "clearing" ? t("settings.access.clearing") : t("settings.access.clearData")}
             </OcButton>
-            {clearState === "confirm" ? <OcButton onClick={onCancelClear} variant="ghost">Cancel</OcButton> : null}
+            {clearState === "confirm" ? <OcButton onClick={onCancelClear} variant="ghost">{t("common.cancel")}</OcButton> : null}
           </div>
         )}
-        description="Removes local preferences, layouts, drafts, and Test fixtures for this profile. Projected runtime evidence is not changed."
-        label="Clear local client data"
+        description={t("settings.access.clearDescription")}
+        label={t("settings.access.clearLocalData")}
       />
       <OcSettingsRow {...settingsTargetProps("access.export")}
         control={(
           <div className="settings-inline-actions">
-            {exportState === "exported" ? <OcStatus label="Exported" tone="success" /> : null}
-            {exportState === "error" ? <OcStatus label="Export failed" tone="danger" /> : null}
-            <OcButton onClick={onExport} variant="secondary">Export</OcButton>
+            {exportState === "exported" ? <OcStatus label={t("settings.access.exported")} tone="success" /> : null}
+            {exportState === "error" ? <OcStatus label={t("settings.access.exportFailed")} tone="danger" /> : null}
+            <OcButton onClick={onExport} variant="secondary">{t("settings.access.export")}</OcButton>
           </div>
         )}
-        description="Exports profile-owned local client settings as a versioned JSON file. Credentials and projection evidence are excluded."
-        label="Export local settings"
+        description={t("settings.access.exportDescription")}
+        label={t("settings.access.exportLocalSettings")}
       />
       <OcSettingsRow {...settingsTargetProps("access.import")}
         control={(
           <div className="settings-inline-actions">
             <input
               accept="application/json,.json"
-              aria-label="Choose settings export"
+              aria-label={t("settings.access.chooseSettingsExport")}
               className="sr-only"
               onChange={onChooseImport}
               ref={importInputRef}
               type="file"
             />
-            {importState === "confirm" ? <OcStatus label={`${importCount} ready`} tone="warning" /> : null}
-            {importState === "error" ? <OcStatus label="Import refused" tone="danger" /> : null}
+            {importState === "confirm" ? <OcStatus label={t("settings.access.readyCount", { count: importCount })} tone="warning" /> : null}
+            {importState === "error" ? <OcStatus label={t("settings.access.importRefused")} tone="danger" /> : null}
             {importState === "confirm" ? (
               <>
-                <OcButton onClick={onApplyImport}>Apply and reload</OcButton>
-                <OcButton onClick={onCancelImport} variant="ghost">Cancel</OcButton>
+                <OcButton onClick={onApplyImport}>{t("settings.access.applyAndReload")}</OcButton>
+                <OcButton onClick={onCancelImport} variant="ghost">{t("common.cancel")}</OcButton>
               </>
             ) : (
               <OcButton
@@ -511,19 +514,20 @@ function LocalDataRows({
                 onClick={() => importInputRef.current?.click()}
                 variant="secondary"
               >
-                {importState === "reading" ? "Reading…" : importState === "importing" ? "Importing…" : "Choose file"}
+                {importState === "reading" ? t("settings.access.reading") : importState === "importing" ? t("settings.access.importing") : t("settings.access.chooseFile")}
               </OcButton>
             )}
           </div>
         )}
-        description="Merges only settings exported for this exact profile, then reloads the client. Unknown namespaces and malformed values are refused."
-        label="Import local settings"
+        description={t("settings.access.importDescription")}
+        label={t("settings.access.importLocalSettings")}
       />
     </>
   );
 }
 
 function PermissionRows() {
+  const t = useTranslate();
   const [camera, setCamera] = useState<{ granted: boolean; status: string } | null>(null);
   const [microphone, setMicrophone] = useState<{ granted: boolean; status: string } | null>(null);
   const [permissionError, setPermissionError] = useState("");
@@ -598,36 +602,36 @@ function PermissionRows() {
         control={(
           <div className="settings-inline-actions">
             <OcStatus
-              label={camera ? (camera.granted ? "Allowed" : camera.status) : windows ? "Not reported" : "Not requested"}
+              label={camera ? (camera.granted ? t("settings.access.allowed") : camera.status) : windows ? t("settings.connections.notReported") : t("settings.access.notRequested")}
               tone={camera?.granted ? "success" : "muted"}
             />
             {!camera?.granted && (windows
-              ? <OcButton onClick={() => void openWindowsSettings("camera")}>Open camera settings</OcButton>
-              : <OcButton onClick={() => void requestCamera()}>Request</OcButton>)}
+              ? <OcButton onClick={() => void openWindowsSettings("camera")}>{t("settings.access.openCameraSettings")}</OcButton>
+              : <OcButton onClick={() => void requestCamera()}>{t("settings.access.request")}</OcButton>)}
           </div>
         )}
-        description="Used by gesture control and camera-based surfaces."
-        label="Camera"
+        description={t("settings.access.cameraDescription")}
+        label={t("settings.access.camera")}
       />
       <OcSettingsRow {...settingsTargetProps("access.microphone")}
         control={(
           <div className="settings-inline-actions">
             <OcStatus
-              label={microphone ? (microphone.granted ? "Allowed" : microphone.status) : windows ? "Not reported" : "Not requested"}
+              label={microphone ? (microphone.granted ? t("settings.access.allowed") : microphone.status) : windows ? t("settings.connections.notReported") : t("settings.access.notRequested")}
               tone={microphone?.granted ? "success" : "muted"}
             />
             {!microphone?.granted && (windows
-              ? <OcButton onClick={() => void openWindowsSettings("microphone")}>Open microphone settings</OcButton>
-              : <OcButton onClick={() => void requestMicrophone()}>Request</OcButton>)}
+              ? <OcButton onClick={() => void openWindowsSettings("microphone")}>{t("settings.access.openMicrophoneSettings")}</OcButton>
+              : <OcButton onClick={() => void requestMicrophone()}>{t("settings.access.request")}</OcButton>)}
           </div>
         )}
-        description="Used by dictation and Voice."
-        label="Microphone"
+        description={t("settings.access.microphoneDescription")}
+        label={t("settings.access.microphone")}
       />
       {windows ? <OcSettingsRow
-        control={<OcButton onClick={() => void openWindowsSettings("notifications")}>Open notification settings</OcButton>}
-        description="Choose whether Windows displays Octopus notifications and plays sounds."
-        label="Windows notifications"
+        control={<OcButton onClick={() => void openWindowsSettings("notifications")}>{t("settings.access.openNotificationSettings")}</OcButton>}
+        description={t("settings.access.windowsNotificationsDescription")}
+        label={t("settings.access.windowsNotifications")}
       /> : null}
     </>
   );

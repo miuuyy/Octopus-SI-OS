@@ -4,10 +4,12 @@ import { Glyph } from "../IconGlyphs";
 import { SettingsHeading } from "./SettingsHeading";
 import { SavedApplicationPermissionsSection } from "./SavedPermissionsSection";
 import { settingsTargetProps } from "./settingsCatalog";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 type ComputerUseStatus = { enabled: boolean; ready: boolean; permissions: Array<{ kind: "screen_capture" | "accessibility"; status: string }> };
 
 export function ComputerUseSettingsSection() {
+  const t = useTranslate();
   const [status, setStatus] = useState<ComputerUseStatus | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,22 +51,22 @@ export function ComputerUseSettingsSection() {
   }
 
   return <section className="settings-section">
-    <SettingsHeading title="Computer use" description="Manage how Octopus uses other applications on your computer." />
-    <OcGroup title="Control">
+    <SettingsHeading title={t("settings.computerUse.title")} description={t("settings.computerUse.description")} />
+    <OcGroup title={t("settings.computerUse.controlGroup")}>
       <OcCard {...settingsTargetProps("computer-use.setup")}>
-        <OcSettingsRow label={<span className="flex items-center gap-3"><Glyph name="desktop" size={20} />Any App</span>}
-          description="Let Octopus use apps on your computer. You choose which apps it can access."
+        <OcSettingsRow label={<span className="flex items-center gap-3"><Glyph name="desktop" size={20} />{t("settings.computerUse.anyApp")}</span>}
+          description={t("settings.computerUse.anyAppDescription")}
           control={<div className="settings-inline-actions">
-            <OcSwitch label="Enable Computer use" checked={status?.enabled ?? false} disabled={busy || !status} onCheckedChange={enabled => void toggle(enabled)} />
+            <OcSwitch label={t("settings.computerUse.enable")} checked={status?.enabled ?? false} disabled={busy || !status} onCheckedChange={enabled => void toggle(enabled)} />
           </div>} />
-        {status?.enabled ? <OcSettingsRow label="macOS permissions" description={status.ready ? "Ready to use apps you approve." : "Allow Screen Recording and Accessibility before starting a task."}
-          control={<OcButton disabled={busy} onClick={() => void setup()} variant="secondary">{busy ? "Opening…" : "Manage"}</OcButton>} /> : null}
+        {status?.enabled ? <OcSettingsRow label={t("settings.computerUse.permissions")} description={status.ready ? t("settings.computerUse.permissionsReady") : t("settings.computerUse.permissionsNeeded")}
+          control={<OcButton disabled={busy} onClick={() => void setup()} variant="secondary">{busy ? t("settings.computerUse.opening") : t("settings.computerUse.manage")}</OcButton>} /> : null}
         {status?.permissions.map(permission => <OcSettingsRow key={permission.kind}
-          label={permission.kind === "screen_capture" ? "Screen Recording" : "Accessibility"}
-          control={<OcStatus label={permission.status === "granted" ? "Allowed" : "Off"} tone={permission.status === "granted" ? "success" : "muted"} />} />)}
+          label={permission.kind === "screen_capture" ? t("settings.computerUse.screenRecording") : t("settings.computerUse.accessibility")}
+          control={<OcStatus label={permission.status === "granted" ? t("settings.computerUse.allowed") : t("settings.computerUse.off")} tone={permission.status === "granted" ? "success" : "muted"} />} />)}
       </OcCard>
-      {error ? <div className="px-3 text-sm text-token-description-foreground" role="alert"><p>Computer use is unavailable.</p><details><summary>Error details</summary><p>{error}</p></details>
-        <OcButton onClick={() => setRevision(value => value + 1)} variant="ghost" size="sm">Try again</OcButton></div> : null}
+      {error ? <div className="px-3 text-sm text-token-description-foreground" role="alert"><p>{t("settings.computerUse.unavailable")}</p><details><summary>{t("settings.computerUse.errorDetails")}</summary><p>{error}</p></details>
+        <OcButton onClick={() => setRevision(value => value + 1)} variant="ghost" size="sm">{t("settings.computerUse.tryAgain")}</OcButton></div> : null}
     </OcGroup>
     <SavedApplicationPermissionsSection />
   </section>;

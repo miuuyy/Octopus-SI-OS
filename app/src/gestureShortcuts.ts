@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import type { GestureInteraction } from "./airHandEngine";
 import { clientCommands, type ClientCommandId } from "./clientActions";
 import type { OctopusClientAccessProfile } from "./electron";
+import type { MessageKey } from "./i18n/catalog";
 
 export type AirHandGestureId = "swipe_left" | "swipe_right" | "two_finger_swipe_left" | "two_finger_swipe_right" | "fist";
 export type GestureEventSource = "camera" | "test";
@@ -19,12 +20,12 @@ export type GestureShortcutPreferences = Readonly<{
   removedBuiltins: readonly AirHandGestureId[];
 }>;
 
-export const airHandGestures: readonly { id: AirHandGestureId; label: string; detail: string }[] = [
-  { id: "swipe_left", label: "Swipe left", detail: "Flick an open hand quickly to the left. Handy for going back without looking for a button." },
-  { id: "swipe_right", label: "Swipe right", detail: "Flick an open hand quickly to the right. Handy for going forward again." },
-  { id: "two_finger_swipe_left", label: "Two-finger swipe left", detail: "Flick two raised fingers to the left to step to the previous tab in the top bar." },
-  { id: "two_finger_swipe_right", label: "Two-finger swipe right", detail: "Flick two raised fingers to the right to step to the next tab in the top bar." },
-  { id: "fist", label: "Fist hold", detail: "Close your hand and hold it still for a moment to run the command you pick here." },
+export const airHandGestures: readonly { id: AirHandGestureId; label: string; detail: string; labelKey: MessageKey; detailKey: MessageKey }[] = [
+  { id: "swipe_left", label: "Swipe left", detail: "Flick an open hand quickly to the left. Handy for going back without looking for a button.", labelKey: "settings.gestures.swipeLeft", detailKey: "settings.gestures.swipeLeftDetail" },
+  { id: "swipe_right", label: "Swipe right", detail: "Flick an open hand quickly to the right. Handy for going forward again.", labelKey: "settings.gestures.swipeRight", detailKey: "settings.gestures.swipeRightDetail" },
+  { id: "two_finger_swipe_left", label: "Two-finger swipe left", detail: "Flick two raised fingers to the left to step to the previous tab in the top bar.", labelKey: "settings.gestures.twoFingerSwipeLeft", detailKey: "settings.gestures.twoFingerSwipeLeftDetail" },
+  { id: "two_finger_swipe_right", label: "Two-finger swipe right", detail: "Flick two raised fingers to the right to step to the next tab in the top bar.", labelKey: "settings.gestures.twoFingerSwipeRight", detailKey: "settings.gestures.twoFingerSwipeRightDetail" },
+  { id: "fist", label: "Fist hold", detail: "Close your hand and hold it still for a moment to run the command you pick here.", labelKey: "settings.gestures.fist", detailKey: "settings.gestures.fistDetail" },
 ];
 
 const DEFAULT_PREFERENCES: GestureShortcutPreferences = Object.freeze({

@@ -10,8 +10,10 @@ import { AccountLogoutDialog } from "../account/AccountLogoutDialog";
 import { AccountSection, AccountUsageSections } from "../account/AccountUsage";
 import { SettingsHeading } from "./SettingsHeading";
 import { settingsTargetProps } from "./settingsCatalog";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function AccountSettingsSection() {
+  const t = useTranslate();
   const state = useChatgptAccount();
   const account = state.account;
   const usage = useChatgptUsage(account);
@@ -24,55 +26,55 @@ export function AccountSettingsSection() {
   }, [identity, loadSessions, sessions, sessionsError, sessionsLoading]);
   const session = activeChatgptSession(sessions);
   const workspace = selectedChatgptWorkspace(session);
-  const status = !account ? "Unavailable"
-    : account.signedIn ? accountPlanLabel(account.planType) : "Signed out";
+  const status = !account ? t("settings.account.unavailable")
+    : account.signedIn ? accountPlanLabel(account.planType) : t("settings.account.signedOut");
   const workspaceName = account?.workspaceName ?? (workspace ? chatgptWorkspaceLabel(workspace) : null);
   async function refresh() {
     const refreshed = await state.refresh?.();
     if (refreshed?.signedIn) await Promise.all([usage.refresh?.(), state.loadSessions?.()]);
   }
   return <section className="settings-section account-settings">
-    <SettingsHeading title="Account" actions={<OcButton disabled={busy || state.loading || usage.loading} onClick={() => void refresh()}>Refresh</OcButton>} />
+    <SettingsHeading title={t("settings.account.title")} actions={<OcButton disabled={busy || state.loading || usage.loading} onClick={() => void refresh()}>{t("settings.account.refresh")}</OcButton>} />
     {state.error ? <div className="account-inline-notice account-error" role="alert"><span>{state.error}</span>
-      <OcButton disabled={busy || state.loading} onClick={() => void state.refresh?.()}>Retry account check</OcButton>
+      <OcButton disabled={busy || state.loading} onClick={() => void state.refresh?.()}>{t("settings.account.retryAccountCheck")}</OcButton>
     </div> : null}
-    <AccountSection title="Account" {...settingsTargetProps("account.identity")}>
+    <AccountSection title={t("settings.account.title")} {...settingsTargetProps("account.identity")}>
       <div className="account-row-list">
-        <OcSettingsRow label="Status" control={<span className="account-value">{state.loading && !account ? <OcLoadingText label="Checking account…">Account status</OcLoadingText> : status}</span>} />
-        <OcSettingsRow label="Email" control={<span className="account-value">{state.loading && !account ? <OcLoadingText label="Loading account email…">Account email address</OcLoadingText> : account?.email ?? "Unavailable"}</span>} />
-        {account?.signedIn ? <OcSettingsRow label="Workspace" control={<span className="account-value">{workspaceName
-          ?? (sessionsLoading ? <OcLoadingText label="Loading workspace…">Workspace name</OcLoadingText> : "Unavailable")}</span>} /> : null}
+        <OcSettingsRow label={t("settings.account.status")} control={<span className="account-value">{state.loading && !account ? <OcLoadingText label={t("settings.account.checkingAccount")}>{t("settings.account.accountStatus")}</OcLoadingText> : status}</span>} />
+        <OcSettingsRow label={t("settings.account.email")} control={<span className="account-value">{state.loading && !account ? <OcLoadingText label={t("settings.account.loadingEmail")}>{t("settings.account.accountEmail")}</OcLoadingText> : account?.email ?? t("settings.account.unavailable")}</span>} />
+        {account?.signedIn ? <OcSettingsRow label={t("settings.account.workspace")} control={<span className="account-value">{workspaceName
+          ?? (sessionsLoading ? <OcLoadingText label={t("settings.account.loadingWorkspace")}>{t("settings.account.workspaceName")}</OcLoadingText> : t("settings.account.unavailable"))}</span>} /> : null}
       </div>
     </AccountSection>
-    {account?.signedIn ? <AccountSection title="Workspaces" description="Octopus uses the selected workspace for new ChatGPT requests and reloads the model list after a switch."
-      actions={state.action === "switching" ? <OcLoadingText label="Switching workspace…" /> : undefined} {...settingsTargetProps("account.workspace")}>
-      {sessionsError ? <div className="account-inline-notice account-error" role="alert"><span>Workspaces are unavailable. {sessionsError}</span>
-        <OcButton disabled={busy || sessionsLoading} onClick={() => void state.loadSessions?.()}>Retry</OcButton>
+    {account?.signedIn ? <AccountSection title={t("settings.account.workspaces")} description={t("settings.account.workspacesDescription")}
+      actions={state.action === "switching" ? <OcLoadingText label={t("settings.account.switchingWorkspace")} /> : undefined} {...settingsTargetProps("account.workspace")}>
+      {sessionsError ? <div className="account-inline-notice account-error" role="alert"><span>{t("settings.account.workspacesUnavailable", { error: sessionsError })}</span>
+        <OcButton disabled={busy || sessionsLoading} onClick={() => void state.loadSessions?.()}>{t("common.retry")}</OcButton>
       </div> : null}
       {session ? <div className="account-row-list">
         {session.workspaces.map((option) => <OcSettingsRow key={option.accountId} label={chatgptWorkspaceLabel(option)}
-          control={option.accountId === session.selectedWorkspaceId ? <span className="account-value">Current</span>
-            : <OcButton disabled={busy || state.loading} onClick={() => void state.switchWorkspace?.(session.sessionId, option.accountId)}>Switch</OcButton>} />)}
-      </div> : sessionsLoading ? <OcLoadingText label="Loading workspaces…">Workspaces</OcLoadingText>
-        : !sessionsError ? <p className="account-section-footer" role="status">No workspaces were reported for this sign-in.</p> : null}
+          control={option.accountId === session.selectedWorkspaceId ? <span className="account-value">{t("settings.account.current")}</span>
+            : <OcButton disabled={busy || state.loading} onClick={() => void state.switchWorkspace?.(session.sessionId, option.accountId)}>{t("settings.account.switch")}</OcButton>} />)}
+      </div> : sessionsLoading ? <OcLoadingText label={t("settings.account.loadingWorkspaces")}>{t("settings.account.workspaces")}</OcLoadingText>
+        : !sessionsError ? <p className="account-section-footer" role="status">{t("settings.account.noWorkspaces")}</p> : null}
     </AccountSection> : null}
     <div {...settingsTargetProps("account.usage")} className="account-usage-sections">
       <AccountUsageSections state={usage} signedIn={Boolean(account?.signedIn)} accountUnavailable={!account && !state.loading} accountLoading={state.loading && !account} />
     </div>
-    <AccountSection title="Sign-in" {...settingsTargetProps("account.logout")}>
+    <AccountSection title={t("settings.account.signIn")} {...settingsTargetProps("account.logout")}>
       {state.signInStatusError ? <div className="account-inline-notice account-error" role="alert"><span>{state.signInStatusError}</span></div> : null}
       {state.action === "waiting" || state.action === "cancelling" ? <div className="account-section-actions">
-        {state.signInStatusError ? <OcButton onClick={() => void state.retrySignInStatus?.()}>Retry sign-in check</OcButton> : null}
-        <OcButton disabled={state.action === "cancelling"} onClick={() => void state.cancel?.()}>Cancel sign-in</OcButton>
+        {state.signInStatusError ? <OcButton onClick={() => void state.retrySignInStatus?.()}>{t("settings.account.retrySignInCheck")}</OcButton> : null}
+        <OcButton disabled={state.action === "cancelling"} onClick={() => void state.cancel?.()}>{t("settings.account.cancelSignIn")}</OcButton>
       </div> : null}
       <div className="account-row-list">
-        {account?.signedIn ? <OcSettingsRow label="Add account" description="Sign in with another ChatGPT account. Codex keeps one sign-in at a time, so the new account replaces this one."
-          control={<OcButton disabled={busy || state.loading || !state.signIn} onClick={() => void state.signIn?.()}>{state.action === "starting" ? "Opening browser…" : "Add account"}</OcButton>} /> : null}
-        <OcSettingsRow label={account?.signedIn ? "Log out of ChatGPT" : "Sign in with ChatGPT"} control={account?.signedIn
-          ? <OcButton disabled={busy || state.loading} onClick={() => setLogoutOpen(true)}>{state.action === "signing-out" ? "Logging out…" : "Log out"}</OcButton>
-          : <OcButton disabled={busy || state.loading || !state.signIn} onClick={() => void state.signIn?.()}>{state.action === "starting" ? "Opening browser…" : "Continue with ChatGPT"}</OcButton>} />
+        {account?.signedIn ? <OcSettingsRow label={t("settings.account.addAccount")} description={t("settings.account.addAccountDescription")}
+          control={<OcButton disabled={busy || state.loading || !state.signIn} onClick={() => void state.signIn?.()}>{state.action === "starting" ? t("settings.account.openingBrowser") : t("settings.account.addAccount")}</OcButton>} /> : null}
+        <OcSettingsRow label={account?.signedIn ? t("settings.account.logOutOfChatgpt") : t("settings.account.signInWithChatgpt")} control={account?.signedIn
+          ? <OcButton disabled={busy || state.loading} onClick={() => setLogoutOpen(true)}>{state.action === "signing-out" ? t("settings.account.loggingOut") : t("settings.account.logOut")}</OcButton>
+          : <OcButton disabled={busy || state.loading || !state.signIn} onClick={() => void state.signIn?.()}>{state.action === "starting" ? t("settings.account.openingBrowser") : t("settings.account.continueWithChatgpt")}</OcButton>} />
       </div>
-      <p className="account-section-footer">This sign-in is shared with Codex on this computer. Adding an account, switching workspaces or logging out here also changes the account your own Codex CLI uses.</p>
+      <p className="account-section-footer">{t("settings.account.sharedSignInNote")}</p>
     </AccountSection>
     <AccountLogoutDialog account={account} open={logoutOpen} busy={busy || state.loading} onClose={() => setLogoutOpen(false)} onConfirm={() => void state.logout?.()} />
   </section>;

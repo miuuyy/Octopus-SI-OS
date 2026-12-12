@@ -584,6 +584,26 @@ test("desktop arrivals are primary only, preference filtered, scoped and never r
   } finally { h.close(); }
 });
 
+let englishCatalog = null;
+function englishCatalogModule() {
+  if (englishCatalog) return englishCatalog;
+  const filename = path.join(__dirname, "../src/i18n/catalog.ts");
+  const output = ts.transpileModule(fs.readFileSync(filename, "utf8"), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const module = { exports: {} };
+  new Function("exports", "require", "module", output)(module.exports, require, module);
+  englishCatalog = module.exports;
+  return englishCatalog;
+}
+function englishI18nStub() {
+  const format = (key, params) => {
+    const template = englishCatalogModule().catalogs.en[key];
+    if (!template) return key;
+    if (!params) return template;
+    return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+  };
+  return { useTranslate: () => format, useI18n: () => ({ locale: "en", t: format }) };
+}
+
 function eventLog(overrides = {}) {
   global.window = storageWindow();
   const host = hookHost(), requests = [];
@@ -593,6 +613,7 @@ function eventLog(overrides = {}) {
   const View = load("src/components/EventLogView.tsx", {
     react: host.react, "../projectionClient": client, "../projectionLive": { useProjectionGeneration: () => generation },
     "../runtimeFormat": {}, "./chat/format": {}, "./IconGlyphs": {}, "./JsonPanel": {}, "./SurfaceCopyButton": {},
+    "../i18n/I18nProvider": englishI18nStub(), "../i18n/catalog": englishCatalogModule(),
     "../toasts": { appToast: { danger() {} } }, "./TopBar": {}, "./projectionResource": resource,
   }).EventLogView;
   const props = { focusedMovement: { id: "movements:3", sequence: 2 }, query: "stale search", onQueryChange(value) { props.query = value; host.update(); }, onClearMovement() { props.focusedMovement = null; host.update(); }, searchFocusTick: 0, title: "Event log", placeholder: "Search", ...overrides };
@@ -630,7 +651,7 @@ test("movement deltas preserve reading state, coalesce writes and retry from the
     assert.equal(lists()[3].params.after_seq, 4);
     lists()[3].resolve(page([6, 5], 7)); await h.settle();
     const showNew = elements(toolbar(), node => node.type === "button" && String(node.props.children).includes("new movements"))[0];
-    assert.equal(showNew.props.children[0], 4); showNew.props.onClick(); h.update();
+    assert.match(String(showNew.props.children), /^4 new movements?/); showNew.props.onClick(); h.update();
     assert.deepEqual(rows().map(row => row.props.row.seq), [6, 5, 4, 3, 2, 1, 0]);
     elements(h.value, node => node.props?.className === "eventlog-body")[0].props.onScroll({ currentTarget: { scrollTop: 100 } }); h.update();
     h.refresh(); lists()[4].resolve(page([7], 8)); await h.settle();

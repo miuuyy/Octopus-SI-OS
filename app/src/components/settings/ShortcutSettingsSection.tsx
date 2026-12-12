@@ -8,8 +8,10 @@ import { SettingsHeading } from "./SettingsHeading";
 import { clientCommands, type ClientCommandId } from "../../clientActions";
 import { defaultKeyboardShortcuts, formatKeyboardShortcut, keyboardShortcutFromEvent, keyboardShortcutOwner, keyboardShortcutReservedReason, useKeyboardShortcuts, useReplaceKeyboardShortcuts, useResetKeyboardShortcuts, useSetKeyboardShortcuts } from "../../keyboardShortcuts";
 import { settingsTargetProps } from "./settingsCatalog";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClientAccessProfile }) {
+  const t = useTranslate();
   const preferences = useClientPreferences();
   const shortcuts = useKeyboardShortcuts(accessProfile);
   const setShortcuts = useSetKeyboardShortcuts(accessProfile);
@@ -33,27 +35,27 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
     return [
       ...clientCommands.map((command) => ({
         id: `command:${command.id}`,
-        action: command.label,
+        action: t(command.labelKey),
         command: command.id as ClientCommandId,
         keys: (shortcuts[command.id] ?? []).map(formatKeyboardShortcut),
-        detail: command.detail,
+        detail: t(command.detailKey),
       })),
-      { id: "surface-index", action: "Jump to surface 1–9", command: null, keys: [formatKeyboardShortcut("Mod+Digit1") + "–9"], detail: "Open a fixed product surface" },
+      { id: "surface-index", action: t("settings.shortcuts.jumpToSurface"), command: null, keys: [formatKeyboardShortcut("Mod+Digit1") + "–9"], detail: t("settings.shortcuts.jumpToSurfaceDetail") },
       ...(window.octopusTransport?.platform === "win32" ? [
-        { id: "menu", action: "Application menu", command: null, keys: ["Alt", "F10"], detail: "Open the Octopus menu" },
-        { id: "focus-cycle", action: "Move between panes", command: null, keys: ["F6", "Shift+F6"], detail: "Move keyboard focus forward or backward" },
-        { id: "switch-tab", action: "Switch tabs", command: null, keys: ["Ctrl+Tab", "Ctrl+Shift+Tab"], detail: "Select the next or previous tab" },
-        { id: "close-tab", action: "Close tab or window", command: null, keys: ["Ctrl+W"], detail: "Close the active tab or the current window" },
-        { id: "fullscreen", action: "Full screen", command: null, keys: ["F11"], detail: "Enter or exit full screen" },
+        { id: "menu", action: t("settings.shortcuts.applicationMenu"), command: null, keys: ["Alt", "F10"], detail: t("settings.shortcuts.applicationMenuDetail") },
+        { id: "focus-cycle", action: t("settings.shortcuts.moveBetweenPanes"), command: null, keys: ["F6", "Shift+F6"], detail: t("settings.shortcuts.moveBetweenPanesDetail") },
+        { id: "switch-tab", action: t("settings.shortcuts.switchTabs"), command: null, keys: ["Ctrl+Tab", "Ctrl+Shift+Tab"], detail: t("settings.shortcuts.switchTabsDetail") },
+        { id: "close-tab", action: t("settings.shortcuts.closeTabWindow"), command: null, keys: ["Ctrl+W"], detail: t("settings.shortcuts.closeTabWindowDetail") },
+        { id: "fullscreen", action: t("settings.shortcuts.fullscreen"), command: null, keys: ["F11"], detail: t("settings.shortcuts.fullscreenDetail") },
       ] : []),
-      { id: "send", action: "Send message", command: null, keys: sendKeys, detail: "Send the current composer message" },
-      { id: "queue", action: "Queue message while replying", command: null,
+      { id: "send", action: t("settings.shortcuts.sendMessage"), command: null, keys: sendKeys, detail: t("settings.shortcuts.sendMessageDetail") },
+      { id: "queue", action: t("settings.shortcuts.queueMessage"), command: null,
         keys: [formatKeyboardShortcut(preferences.sendShortcut === "enter" ? "Mod+Enter" : "Mod+Shift+Enter")],
-        detail: "Queue this message after the current reply; ordinary Send still steers immediately" },
-      { id: "newline", action: "New line in message", command: null, keys: newlineKeys, detail: "Insert a new line in the composer" },
-      { id: "escape", action: "Close settings or dialog", command: null, keys: ["Esc"], detail: "Close the active dialog" },
+        detail: t("settings.shortcuts.queueMessageDetail") },
+      { id: "newline", action: t("settings.shortcuts.newLine"), command: null, keys: newlineKeys, detail: t("settings.shortcuts.newLineDetail") },
+      { id: "escape", action: t("settings.shortcuts.closeSettings"), command: null, keys: ["Esc"], detail: t("settings.shortcuts.closeSettingsDetail") },
     ];
-  }, [preferences.sendShortcut, shortcuts]);
+  }, [preferences.sendShortcut, shortcuts, t]);
   const normalized = query.trim().toLowerCase();
   const displayRows = rows.filter((row) => `${row.action} ${row.detail} ${row.keys.join(" ")} ${row.keys.length ? "" : "unassigned"}`.toLowerCase().includes(normalized));
 
@@ -71,8 +73,8 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
       setShortcutError("");
       if (previous.length) {
         const label = clientCommands.find((candidate) => candidate.id === command)?.label ?? command;
-        appToast.info(`${label} unassigned`, 8, {
-          action: { label: "Undo", onSelect: () => setShortcuts(command, previous) },
+        appToast.info(t("settings.shortcuts.unassignedToast", { name: label }), 8, {
+          action: { label: t("common.undo"), onSelect: () => setShortcuts(command, previous) },
           dedupeKey: `keyboard-shortcut-unassign:${accessProfile}:${command}`,
         });
       }
@@ -99,23 +101,23 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
   return (
     <section {...settingsTargetProps("shortcuts.bindings")} className="settings-section settings-shortcuts-section">
       <div className="flex items-start justify-between gap-4">
-        <SettingsHeading description="Profile-scoped bindings shared by the app shell and command menu." title="Keyboard shortcuts" />
+        <SettingsHeading description={t("settings.shortcuts.description")} title={t("settings.section.shortcuts")} />
         <OcButton onClick={() => {
           const previous = shortcuts;
           resetShortcuts();
           setCapturingCommand(null);
           setShortcutError("");
-          appToast.info("Keyboard shortcuts restored to defaults", 8, {
-            action: { label: "Undo", onSelect: () => replaceShortcuts(previous) },
+          appToast.info(t("settings.shortcuts.restoredAll"), 8, {
+            action: { label: t("common.undo"), onSelect: () => replaceShortcuts(previous) },
             dedupeKey: `keyboard-shortcuts-reset:${accessProfile}`,
           });
-        }} size="sm" variant="secondary">Restore defaults</OcButton>
+        }} size="sm" variant="secondary">{t("settings.shortcuts.restoreDefaults")}</OcButton>
       </div>
       <div className="sticky top-[calc(-1*var(--padding-panel))] z-30 bg-token-main-surface-primary pt-panel pb-2 after:pointer-events-none after:absolute after:top-full after:right-0 after:left-0 after:h-8 after:bg-linear-to-b after:from-token-main-surface-primary after:to-transparent after:content-['']">
         <div>
           <div className="no-drag flex h-token-button-composer items-center gap-2 rounded-lg border border-token-input-border bg-token-input-background/75 px-2.5 py-0 text-base leading-[18px] shadow-sm backdrop-blur-sm">
             <Glyph className="icon-sm text-token-text-secondary" name="search" size={16} />
-            <label className="sr-only" htmlFor="shortcut-search">Search keyboard shortcuts</label>
+            <label className="sr-only" htmlFor="shortcut-search">{t("settings.shortcuts.search")}</label>
             <input
               className="min-w-0 flex-1 bg-transparent text-base leading-[18px] text-token-input-foreground outline-none select-text placeholder:text-token-input-placeholder-foreground [&::placeholder]:select-none"
               id="shortcut-search"
@@ -126,13 +128,13 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
                 const shortcut = capturedShortcut(event);
                 if (shortcut) setQuery(shortcut);
               }}
-              placeholder={searchByKeystroke ? "Press shortcut" : "Search shortcuts"}
+              placeholder={searchByKeystroke ? t("settings.shortcuts.pressShortcut") : t("settings.shortcuts.searchPlaceholder")}
               type="text"
               value={query}
             />
             <div className="flex shrink-0 items-center">
               <button
-                aria-label="Search by keystrokes"
+                aria-label={t("settings.shortcuts.searchByKeystroke")}
                 aria-pressed={searchByKeystroke}
                 className={cx(
                   "border-token-border no-drag cursor-interaction flex aspect-square h-token-button-composer items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-transparent !px-0 py-0 text-base leading-[18px] text-token-text-tertiary select-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 enabled:hover:bg-token-list-hover-background",
@@ -169,12 +171,12 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
                             type="button"
                           >
                             <kbd className="inline-flex !rounded-md !border-0 !bg-current/10 !font-sans !text-xs !text-current !shadow-none !px-2 !py-1 !leading-none !text-sm">
-                              {capturingCommand === row.command ? "Press shortcut" : row.keys.join("  ") || "Unassigned"}
+                              {capturingCommand === row.command ? t("settings.shortcuts.pressShortcut") : row.keys.join("  ") || t("settings.shortcuts.unassigned")}
                             </kbd>
                           </button>
                         ) : (
                           <kbd className="inline-flex !rounded-md !border-0 !bg-current/10 !font-sans !text-xs !text-current !shadow-none !px-2 !py-1 !leading-none !text-sm">
-                            {row.keys.join("  ") || "Unassigned"}
+                            {row.keys.join("  ") || t("settings.shortcuts.unassigned")}
                           </kbd>
                         )}
                       </span>
@@ -182,11 +184,11 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
                         <OcButton onClick={() => {
                           const previous = shortcuts[row.command!] ?? [];
                           setShortcuts(row.command!, defaultKeyboardShortcuts[row.command!] ?? []);
-                          appToast.info(`${row.action} restored to default`, 8, {
-                            action: { label: "Undo", onSelect: () => setShortcuts(row.command!, previous) },
+                          appToast.info(t("settings.shortcuts.restoredOne", { name: row.action }), 8, {
+                            action: { label: t("common.undo"), onSelect: () => setShortcuts(row.command!, previous) },
                             dedupeKey: `keyboard-shortcut-reset:${accessProfile}:${row.command}`,
                           });
-                        }} size="sm" variant="ghost">Reset</OcButton>
+                        }} size="sm" variant="ghost">{t("settings.shortcuts.reset")}</OcButton>
                       ) : null}
                     </div>
                   </div>
@@ -197,7 +199,7 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
               label={<span className="block truncate">{row.action}</span>}
             />
           ))}
-          {displayRows.length === 0 ? <OcEmptyState className="min-h-0 py-6" size="compact" title="No matching shortcuts" /> : null}
+          {displayRows.length === 0 ? <OcEmptyState className="min-h-0 py-6" size="compact" title={t("settings.shortcuts.noMatches")} /> : null}
         </OcCard>
 
       </div>
