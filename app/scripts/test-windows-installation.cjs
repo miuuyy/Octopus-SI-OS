@@ -213,7 +213,7 @@ async function main() {
   const home = path.join(root, homeName);
   try {
     assert.ok(fs.existsSync(path.join(destination, "Octopus.exe")));
-    run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", [
+    run("pwsh.exe", ["-NoProfile", "-NonInteractive", "-Command", [
       "$ErrorActionPreference = 'Stop'",
       "$user = [Security.Principal.WindowsIdentity]::GetCurrent().User",
       "foreach ($relative in @('resources\\app', 'resources\\app\\bin\\octopus.exe', 'resources\\app\\bin\\python\\python.exe')) {",
