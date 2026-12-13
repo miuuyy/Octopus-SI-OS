@@ -33,7 +33,6 @@ _known_sid = _api(_security, "IsWellKnownSid", BOOL, LPVOID, DWORD)
 _create_file = _api(_kernel, "CreateFileW", HANDLE, LPCWSTR, DWORD, DWORD, LPVOID, DWORD, DWORD, HANDLE)
 _get_info = _api(_kernel, "GetFileInformationByHandleEx", BOOL, HANDLE, DWORD, LPVOID, DWORD)
 _set_info = _api(_kernel, "SetFileInformationByHandle", BOOL, HANDLE, DWORD, LPVOID, DWORD)
-_move_file = _api(_kernel, "MoveFileExW", BOOL, LPCWSTR, LPCWSTR, DWORD)
 _flush = _api(_kernel, "FlushFileBuffers", BOOL, HANDLE)
 _TOKEN_QUERY = 8
 _TOKEN_USER = 1
@@ -49,13 +48,15 @@ _OPEN_EXISTING = 3
 _FILE_BASIC_INFO = 0
 _FILE_STANDARD_INFO = 1
 _FILE_DISPOSITION_INFO = 4
-_MOVE_REPLACE_EXISTING = 1
-_MOVE_WRITE_THROUGH = 8
+_FILE_RENAME_INFORMATION_EX = 65
+_FILE_RENAME_REPLACE_IF_EXISTS = 1
+_FILE_RENAME_POSIX_SEMANTICS = 2
 _READ = 0x80000000
 _WRITE = 0x40000000
 _DELETE = 0x10000
 _READ_CONTROL = 0x20000
 _READ_ATTRIBUTES = 0x80
+_SHARE_READ = 1
 _SHARE_READ_WRITE = 3
 _SHARE_DELETE = 4
 _OPEN_REPARSE_POINT = 0x00200000
@@ -73,6 +74,7 @@ _FILE_CREATE = 2
 _nt = ct.WinDLL("ntdll")
 _nt_open = _api(_nt, "NtCreateFile", ct.c_long, LPVOID, DWORD, LPVOID, LPVOID, LPVOID,
                 DWORD, DWORD, DWORD, DWORD, LPVOID, DWORD)
+_nt_set_info = _api(_nt, "NtSetInformationFile", ct.c_long, HANDLE, LPVOID, LPVOID, DWORD, ct.c_int)
 _win_error = _api(_nt, "RtlNtStatusToDosError", DWORD, ct.c_long)
 _sid_text = _api(_security, "ConvertSidToStringSidW", BOOL, LPVOID, LPVOID)
 _security_descriptor = _api(_security, "ConvertStringSecurityDescriptorToSecurityDescriptorW",
@@ -90,6 +92,10 @@ class _UnicodeString(ct.Structure):
 class _ObjectAttributes(ct.Structure):
     _fields_ = [("length", DWORD), ("root", HANDLE), ("name", ct.POINTER(_UnicodeString)),
                 ("flags", DWORD), ("security", LPVOID), ("quality", LPVOID)]
+
+
+class _RenameInfo(ct.Structure):
+    _fields_ = [("flags", DWORD), ("parent", HANDLE), ("length", DWORD), ("name", ct.c_wchar * 1)]
 
 
 class _BasicInfo(ct.Structure):
@@ -227,7 +233,7 @@ def _native_open(path, access, *, directory=False, private=False, create=False, 
     share = _SHARE_READ_WRITE
     if create and not directory:
         flags |= _WRITE_THROUGH
-        share = 0
+        share = _SHARE_READ if access & _DELETE else 0
     elif not directory and access != _DELETE:
         share |= _SHARE_DELETE
     if exclusive:
@@ -298,8 +304,11 @@ def _directory_chain(path, *, private=False, create=False, writable=False, root=
         yield handle
 
 
-def _windows_descriptor(path, *, private=False, create=False, exclusive=False):
-    handle = _native_open(path, _WRITE if create else _READ, private=private, create=create, exclusive=exclusive)
+def _windows_descriptor(path, *, private=False, create=False, exclusive=False, publish=False):
+    access = _WRITE if create else _READ
+    if publish:
+        access |= _DELETE
+    handle = _native_open(path, access, private=private, create=create, exclusive=exclusive)
     try:
         flags = os.O_BINARY | os.O_NOINHERIT | (os.O_WRONLY if create else os.O_RDONLY)
         return msvcrt.open_osfhandle(handle, flags)
@@ -313,6 +322,23 @@ def _flush_directory(handle):
         raise ct.WinError(ct.get_last_error())
 
 
+def _publish(handle, parent, name):
+    if not name or name in (".", "..") or os.path.isreserved(name):
+        raise PermissionError("private publication requires a valid file name")
+    encoded = name.encode("utf-16-le")
+    size = max(ct.sizeof(_RenameInfo), _RenameInfo.name.offset + len(encoded))
+    buffer = ct.create_string_buffer(size)
+    info = _RenameInfo.from_buffer(buffer)
+    info.flags = _FILE_RENAME_REPLACE_IF_EXISTS | _FILE_RENAME_POSIX_SEMANTICS
+    info.parent = parent
+    info.length = len(encoded)
+    ct.memmove(ct.addressof(buffer) + _RenameInfo.name.offset, encoded, len(encoded))
+    status = (ct.c_size_t * 2)()
+    code = _nt_set_info(handle, ct.byref(status), buffer, size, _FILE_RENAME_INFORMATION_EX)
+    if code < 0:
+        raise ct.WinError(_win_error(code))
+
+
 def replace(parent, temporary, path, body, *, root=VAR_DIR):
     if Path(temporary).parent != Path(parent) or Path(path).parent != Path(parent):
         raise PermissionError("private publication must stay inside its declared directory")
@@ -323,7 +349,7 @@ def replace(parent, temporary, path, body, *, root=VAR_DIR):
             pass
         else:
             _close(previous)
-        descriptor = _windows_descriptor(temporary, private=True, create=True)
+        descriptor = _windows_descriptor(temporary, private=True, create=True, publish=True)
         installed = False
         try:
             with os.fdopen(descriptor, "wb") as handle:
@@ -331,9 +357,8 @@ def replace(parent, temporary, path, body, *, root=VAR_DIR):
                 handle.write(body)
                 handle.flush()
                 os.fsync(handle.fileno())
-            if not _move_file(temporary, os.fspath(path), _MOVE_REPLACE_EXISTING | _MOVE_WRITE_THROUGH):
-                raise ct.WinError(ct.get_last_error())
-            installed = True
+                _publish(msvcrt.get_osfhandle(handle.fileno()), directory, Path(path).name)
+                installed = True
             _flush_directory(directory)
         finally:
             if descriptor >= 0:

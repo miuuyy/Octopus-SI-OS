@@ -36,7 +36,10 @@ function verifyTriggers(root, home, options) {
   assert.deepEqual(JSON.parse(run(python, ["-IB", "-c", probe, path.join(clock, "windows_clock.py"), zone], options)), clientTimes);
   const catalog = path.join(root, "local-packages/registry/interface");
   const checks = new Map([
-    [clock, ["test_reclamation.Reclamation.test_binary_staging_preserves_control_bytes_and_rejects_external_links"]],
+    [clock, [
+      "test_reclamation.Reclamation.test_binary_staging_preserves_control_bytes_and_rejects_external_links",
+      "test_reclamation.Reclamation.test_publication_preserves_an_open_reader_snapshot",
+    ]],
     [path.join(home, "registry/interface/world_watch"), [
       "test_world_watch.WorldWatchContractTests.test_one_writer_per_watch_releases_the_lock_on_close",
       "test_world_watch.WorldWatchContractTests.test_file_watch_hold_while_working_and_idempotent_recovery",

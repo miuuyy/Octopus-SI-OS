@@ -39,6 +39,14 @@ class Reclamation(unittest.TestCase):
         self.assertTrue(Path(manifest).is_file())
         self.assertEqual(outside.read_bytes(), data)
 
+    def test_publication_preserves_an_open_reader_snapshot(self):
+        path = str(self.var / 'ledger-cursor.json')
+        self.module.atomic_write_bytes(path, b'{"next_seq":1}')
+        with os.fdopen(self.module._open_read(path, private=True), 'rb') as snapshot:
+            self.module.atomic_write_bytes(path, b'{"next_seq":2}')
+            self.assertEqual(json.load(snapshot), {"next_seq": 1})
+            self.assertEqual(json.loads(Path(path).read_bytes()), {"next_seq": 2})
+
     def test_completed_one_shot_reclaims_and_restarts_without_staging(self):
         self.assertEqual(self.execute(), 7)
         self.assertEqual(self.files(), [])

@@ -37,6 +37,20 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
+def open_snapshot(path, flags):
+    if os.name != "nt":
+        return os.open(path, flags)
+    import _winapi
+    import msvcrt
+    share_read_write_delete = 1 | 2 | 4
+    handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, share_read_write_delete, 0, _winapi.OPEN_EXISTING, 0, 0)
+    try:
+        return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY | os.O_NOINHERIT)
+    except BaseException:
+        _winapi.CloseHandle(handle)
+        raise
+
+
 class FakeRuntime:
     def __init__(self, root):
         self.root = root
@@ -168,10 +182,10 @@ class FakeRuntime:
             if self.process.poll() is not None:
                 raise AssertionError(f"life exited {self.process.returncode}: {''.join(self.stderr)}")
             try:
-                with open(path) as handle:
+                with open(path, "rb", opener=open_snapshot) as handle:
                     if json.load(handle)["next_seq"] >= self.seq:
                         return
-            except (FileNotFoundError, json.JSONDecodeError):
+            except FileNotFoundError:
                 pass
             time.sleep(0.05)
         raise AssertionError(f"cursor did not reach {self.seq}; stderr: {''.join(self.stderr)}")
@@ -196,7 +210,7 @@ class FakeRuntime:
 
     def fired(self):
         try:
-            with open(os.path.join(self.var, "fired.json")) as handle:
+            with open(os.path.join(self.var, "fired.json"), "rb", opener=open_snapshot) as handle:
                 return json.load(handle)
         except FileNotFoundError:
             return None
