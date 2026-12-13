@@ -212,7 +212,7 @@ npm --prefix app run package:windows
 ```
 
 Packaging builds the provider's Codex executable from the pinned upstream
-tag with the Windows Home resolver. It needs Git, rustup, curl and access to
+tag with the Windows Home and thread history path resolver. It needs Git, rustup, curl and access to
 the upstream source and verified V8 archives. The desktop sign-in client
 uses the original release executable. The provider uses the same version,
 with its directory identity checked inside AppContainer. Its networking

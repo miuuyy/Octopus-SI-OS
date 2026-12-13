@@ -215,8 +215,9 @@ The managed Codex executable, its companions and the protocol schemas are
 pinned together in `managed-cli/release.json`. Packaging checks the platform
 archives. At import the provider checks the receipt against that release and
 the installed files against the receipt. The Windows x64 provider uses the same tagged CLI source with a native
-Home resolver. It verifies the volume-relative directory name and file ID
-inside AppContainer. The receipt binds the source tag object, resolver,
+path resolver. It verifies the volume-relative name, object type and file
+ID of the Home, session directories and thread history files inside
+AppContainer. The receipt binds the source tag object, resolver,
 build script and installed bytes. The desktop account client uses the
 original executable from the upstream archive. An explicitly configured
 executable has a separate minimum version and must negotiate the required

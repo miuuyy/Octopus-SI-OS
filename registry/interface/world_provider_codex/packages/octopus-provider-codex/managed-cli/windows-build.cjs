@@ -70,7 +70,42 @@ function build(output) {
     const needle = "let canonical = path.canonicalize().map_err(|err| {";
     if (input.split(needle).length !== 2) throw new Error("Review upstream CODEX_HOME resolution before building");
     fs.copyFileSync(port, path.join(path.dirname(home), "windows_home.rs"), fs.constants.COPYFILE_EXCL);
-    fs.writeFileSync(home, input.replace(needle, "let canonical = windows_home::canonicalize(&path).map_err(|err| {") + "\nmod windows_home;\n");
+    fs.writeFileSync(home, input.replace(needle, "let canonical = windows_home::canonicalize(&path, true).map_err(|err| {") + "\nmod windows_home;\n");
+
+    const resolver = fs.readFileSync(port, "utf8") + [
+      "",
+      "pub(super) async fn canonicalize_async(path: impl AsRef<Path>, directory: bool) -> io::Result<PathBuf> {",
+      "    let owned = path.as_ref().to_path_buf();",
+      "    tokio::task::spawn_blocking(move || canonicalize(&owned, directory))",
+      "        .await.map_err(io::Error::other)?",
+      "}",
+      "",
+    ].join("\n");
+    for (const unit of ["thread-store", "rollout"]) {
+      const directory = path.join(rust, unit, "src");
+      fs.writeFileSync(path.join(directory, "windows_home.rs"), resolver, { flag: "wx" });
+      fs.appendFileSync(path.join(directory, "lib.rs"), "\nmod windows_home;\n");
+    }
+    const resolve = (module, calls, asynchronous) => {
+      const file = path.join(rust, module + ".rs");
+      const engine = asynchronous ? "tokio" : "std";
+      const operation = asynchronous ? "canonicalize_async" : "canonicalize";
+      let contents = fs.readFileSync(file, "utf8");
+      for (const [argument, directory] of calls) {
+        const from = engine + "::fs::canonicalize(" + argument + ")";
+        if (contents.split(from).length !== 2) throw new Error("Review upstream path resolution in " + module);
+        contents = contents.replace(from, "crate::windows_home::" + operation + "(" + argument + ", " + directory + ")");
+      }
+      fs.writeFileSync(file, contents);
+    };
+    resolve("thread-store/src/local/read_thread", [["&resolved_path", false]], false);
+    resolve("thread-store/src/local/helpers", [["&root", true], ["rollout_path", false]], false);
+    resolve("thread-store/src/local/history_revision", [["path", false]], true);
+    resolve("thread-store/src/local/rollout_lineage", [
+      ["rollout_path", false], ["store.config.codex_home.join(subdir)", true], ["&path", false],
+    ], true);
+    resolve("thread-store/src/local/rollout_lineage/ancestor_reads", [["path", false]], true);
+    resolve("rollout/src/list", [["&path", false], ["&active_root", true], ["child_path", false]], true);
 
     const version = workspace.match(/^v8 = "=(\d+\.\d+\.\d+)"$/m)?.[1];
     if (!version) throw new Error("Missing pinned V8 version");
