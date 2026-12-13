@@ -26,7 +26,12 @@ use tokio::io::AsyncBufReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::io::BufReader;
 use tokio::process::Child;
-use tokio::process::ChildStdin;
+#[cfg(not(windows))]
+use tokio::process::{ChildStdin, ChildStdout};
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::NamedPipeServer as ChildStdin;
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::NamedPipeServer as ChildStdout;
 use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
@@ -164,25 +169,11 @@ impl SpawnAppServerClient {
         let label = spawn_label(&config.bin, &config.args);
         let stream_agent_message_deltas = auxiliary.is_some();
 
-        let mut command = build_child_command(&config);
-
-        let mut child = command.spawn().map_err(|err| {
+        let command = build_child_command(&config);
+        let (child, mut stdin, stdout) = spawn_stdio(command).await.map_err(|err| {
             IoError::new(
                 err.kind(),
-                format!("failed to spawn app-server child `{label}`: {err}"),
-            )
-        })?;
-
-        let mut stdin = child.stdin.take().ok_or_else(|| {
-            IoError::new(
-                ErrorKind::BrokenPipe,
-                format!("spawned app-server `{label}` did not expose a piped stdin"),
-            )
-        })?;
-        let stdout = child.stdout.take().ok_or_else(|| {
-            IoError::new(
-                ErrorKind::BrokenPipe,
-                format!("spawned app-server `{label}` did not expose a piped stdout"),
+                format!("failed to spawn app-server child {}: {err}", config.bin),
             )
         })?;
         let mut reader = BufReader::new(stdout).lines();
@@ -713,6 +704,46 @@ pub(crate) fn windows_child(command: &mut Command, temp: &std::path::Path) {
     }
 }
 
+#[cfg(not(windows))]
+pub(crate) async fn spawn_stdio(mut command: Command) -> IoResult<(Child, ChildStdin, ChildStdout)> {
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let stdin = child.stdin.take().ok_or_else(|| IoError::new(ErrorKind::BrokenPipe, "missing child stdin"))?;
+    let stdout = child.stdout.take().ok_or_else(|| IoError::new(ErrorKind::BrokenPipe, "missing child stdout"))?;
+    Ok((child, stdin, stdout))
+}
+
+#[cfg(windows)]
+pub(crate) async fn spawn_stdio(mut command: Command) -> IoResult<(Child, ChildStdin, ChildStdout)> {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+    use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+
+    async fn pipe(inbound: bool) -> IoResult<(NamedPipeServer, Stdio)> {
+        let name = format!(r"\\.\pipe\LOCAL\octopus-provider-{}", uuid::Uuid::new_v4().simple());
+        let server = {
+            let private = octopus_file_storage::windows::PrivateSecurity::new()?;
+            let mut options = ServerOptions::new();
+            options.access_inbound(inbound).access_outbound(!inbound)
+                .reject_remote_clients(true).first_pipe_instance(true).max_instances(1);
+            unsafe {
+                options.create_with_security_attributes_raw(&name, private.attributes().cast_mut().cast())?
+            }
+        };
+        const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
+        let client = OpenOptions::new().read(!inbound).write(inbound).share_mode(0)
+            .security_qos_flags(SECURITY_IDENTIFICATION).open(name)?;
+        server.connect().await?;
+        Ok((server, Stdio::from(client)))
+    }
+
+    let (stdin, read_end) = pipe(false).await
+        .map_err(|e| IoError::new(e.kind(), format!("create child stdin: {e}")))?;
+    let (stdout, write_end) = pipe(true).await
+        .map_err(|e| IoError::new(e.kind(), format!("create child stdout: {e}")))?;
+    let child = command.stdin(read_end).stdout(write_end).spawn()?;
+    Ok((child, stdin, stdout))
+}
+
 fn build_child_command(config: &SpawnConfig) -> Command {
     let mut command = Command::new(&config.bin);
     command
@@ -721,8 +752,6 @@ fn build_child_command(config: &SpawnConfig) -> Command {
             "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
             &config.initialize_params.client_info.name,
         )
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .kill_on_drop(true);
 

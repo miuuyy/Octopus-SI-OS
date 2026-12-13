@@ -525,6 +525,30 @@ impl FileAcl {
     }
 }
 
+fn same_entries(expected: *const ACL, actual: *const ACL) -> io::Result<bool> {
+    let count = unsafe { (*expected).AceCount };
+    if count != unsafe { (*actual).AceCount } {
+        return Ok(false);
+    }
+    for index in 0..u32::from(count) {
+        let mut left = null_mut();
+        let mut right = null_mut();
+        if unsafe { GetAce(expected, index, &mut left) == 0 || GetAce(actual, index, &mut right) == 0 } {
+            return Err(io::Error::last_os_error());
+        }
+        let equal = unsafe {
+            let size = (*left.cast::<ACE_HEADER>()).AceSize;
+            size == (*right.cast::<ACE_HEADER>()).AceSize
+                && std::slice::from_raw_parts(left.cast::<u8>(), usize::from(size))
+                    == std::slice::from_raw_parts(right.cast::<u8>(), usize::from(size))
+        };
+        if !equal {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 pub(crate) fn install_publication_access(
     path: &Path,
     installed: &File,
@@ -539,8 +563,9 @@ pub(crate) fn install_publication_access(
     if unsafe { InitializeAcl(acl, size_of_val(buffer.as_slice()) as u32, ACL_REVISION_DS) } == 0 {
         return Err(io::Error::last_os_error());
     }
+    let protected = previous.is_some() && source.protected;
     let mut changed = source.copy_to(acl, false)?;
-    if !source.protected {
+    if !protected {
         let parent = super::walk(
             path.parent()
                 .ok_or_else(|| super::invalid("publication has no parent"))?,
@@ -550,7 +575,7 @@ pub(crate) fn install_publication_access(
             .map_err(|e| super::operation(path, "read parent ACL", e))?
             .copy_to(acl, true)?;
     }
-    if previous.is_none() && !changed {
+    if previous.is_none() && !changed && !source.protected {
         return Ok(());
     }
     if unsafe { (*acl).AceCount } == 0 {
@@ -573,29 +598,22 @@ pub(crate) fn install_publication_access(
             .map_err(|_| super::invalid("publication access list exceeds Windows limit"))?;
     }
     let handle = super::checked_access(path, installed, READ_CONTROL | WRITE_DAC, super::SHARING)?;
-    let information = DACL_SECURITY_INFORMATION
-        | if source.protected {
-            PROTECTED_DACL_SECURITY_INFORMATION
-        } else {
-            0
-        };
-    let status = unsafe {
-        SetSecurityInfo(
-            handle.as_raw_handle(),
-            SE_FILE_OBJECT,
-            information,
-            null_mut(),
-            null_mut(),
-            acl,
-            null_mut(),
-        )
+    let mut descriptor = SECURITY_DESCRIPTOR::default();
+    let raw = std::ptr::from_mut(&mut descriptor).cast();
+    let control = SE_DACL_AUTO_INHERIT_REQ | SE_DACL_AUTO_INHERITED
+        | if protected { SE_DACL_PROTECTED } else { 0 };
+    let success = unsafe {
+        InitializeSecurityDescriptor(raw, windows_sys::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION) != 0
+            && SetSecurityDescriptorDacl(raw, 1, acl, 0) != 0
+            && SetSecurityDescriptorControl(raw, control, control) != 0
+            && SetKernelObjectSecurity(handle.as_raw_handle(), DACL_SECURITY_INFORMATION, raw) != 0
     };
-    if status != ERROR_SUCCESS {
-        return Err(super::operation(
-            path,
-            "SetSecurityInfo installing publication ACL",
-            io::Error::from_raw_os_error(status as i32),
-        ));
+    if !success {
+        return Err(super::operation(path, "install publication ACL", io::Error::last_os_error()));
+    }
+    let observed = FileAcl::read(&handle)?;
+    if observed.protected != protected || !same_entries(acl, observed.acl)? {
+        return Err(super::invalid("publication did not retain the exact destination access list"));
     }
     if super::identity(installed)? != super::identity(&super::open_regular(path)?)? {
         return Err(super::invalid(

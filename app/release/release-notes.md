@@ -14,7 +14,7 @@ The release includes [SHA-256 checksums](https://github.com/miuuyy/Octopus-SI-OS
 
 ## What's new
 
-- **Windows desktop and CLI.** Run Octopus without WSL. The app includes an integrated task browser, PowerShell terminal, local packages and Codex CLI 0.177.3. Setup can resume from saved choices. File watches and messaging survive runtime restarts.
+- **Windows desktop and CLI.** Run Octopus without WSL. The app includes an integrated task browser, PowerShell terminal, local packages and Codex CLI 0.177.3. Setup can resume from saved choices. File watches and messaging survive runtime restarts. The Windows provider uses an AppContainer build of the pinned Codex source with a Windows-specific Home directory resolver.
 - **Desktop control.** Computer Use asks for permission to work with individual apps. On Windows it uses the foreground desktop. Press Esc to interrupt it. The task browser has separate permissions.
 - **Long-running tasks.** Run reviews show a compact summary by default and let the model request more pages. After a restart, a waiting task can pick up an answer that was already recorded, even if newer runs have filled the recent history. Thanks to @kasselvania for [#53](https://github.com/miuuyy/Octopus-SI-OS/pull/53).
 - **Home and attachments.** A refused follow-up stays available to retry. Attachments stay with the draft until Octopus accepts the message, and Stop stays pending until the turn settles.

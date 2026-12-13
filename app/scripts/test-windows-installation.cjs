@@ -162,6 +162,7 @@ async function boot(installation, home) {
     }
   }
   console.log("Verified the installed browser engine and Windows desktop driver contract");
+  await require("./test-windows-provider-install.cjs").verifyProvider(root, home);
   await verifySetup(root, home, env, load);
   console.log(run(binary, ["doctor"], options).slice(-2000));
   verifyTriggers(root, home, options);

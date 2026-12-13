@@ -198,6 +198,17 @@ of its contents. `allow_windows_registry_read` separately grants the Windows
 `registryRead` capability for loading components that require it. Both grants
 default to absent and a copied descriptor can only narrow them.
 
+An active process can read newly published run records through its existing
+root grant. File publication installs the destination's inherited package
+entries on the pinned file and checks the resulting access list before
+recording success. A replacement keeps the previous file's inheritance
+protection. Ending a root grant removes its inherited access.
+
+The managed Codex provider uses the Windows `registryRead` capability for
+network initialization and private app-local pipes for child input and
+output. The child inherits the two connected ends. Each pipe has a single
+instance and refuses remote clients.
+
 The Windows desktop door uses this same local transport contract as the
 browser. The client hosts the driver for a single Home. The run's grant,
 an active operator session, the app permission and current window identity

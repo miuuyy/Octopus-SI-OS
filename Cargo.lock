@@ -5802,6 +5802,7 @@ dependencies = [
  "tracing-subscriber",
  "uds_windows",
  "url",
+ "uuid",
  "zeroize",
 ]
 
