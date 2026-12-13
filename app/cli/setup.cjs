@@ -31,6 +31,11 @@ async function setupEnvironment(environment, options = {}) {
   const progress = typeof options.onProgress === "function" ? options.onProgress : () => {};
   const noStart = options.noStart === true;
   const prepareRuntime = async () => {
+    if (process.platform === "win32") {
+      progress({ phase: "bootstrapping_home" });
+      await environment.bootstrap({ signal: options.signal });
+      return;
+    }
     if (noStart) {
       if (typeof environment.bootstrap === "function") {
         progress({ phase: "bootstrapping_home" });

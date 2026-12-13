@@ -64,6 +64,10 @@ runtime over Windows named pipes. On Windows, use `--home` or set
 `OCTOPUS_HOME` in PowerShell to change Homes. A Home's `.env` file cannot
 redirect the client to another Home.
 
+On a fresh Windows Home, setup prepares the registry and workspace before
+starting the runtime. With `--no-start` the runtime stays stopped. Setup can
+also attach to a running Home.
+
 For the standalone client build, use an x64 Visual Studio developer
 PowerShell with the MSVC Rust toolchain. From the repository root run
 

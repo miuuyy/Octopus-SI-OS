@@ -1592,8 +1592,6 @@ impl ImportedExecutableVerification {
                 .open(path).map_err(inspect)?
         };
         #[cfg(windows)]
-        let _grants = octopus_file_storage::windows::lock_acl_changes().map_err(inspect)?;
-        #[cfg(windows)]
         let mut file = octopus_file_storage::windows::open_stable_reader(path).map_err(inspect)?;
         #[cfg(windows)]
         let stamp = FileStamp::from_file(&file).map_err(inspect)?;

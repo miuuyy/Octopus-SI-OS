@@ -24,6 +24,10 @@ mod process_authority;
 
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+use octopus_file_storage::windows::publish_staged_directory;
+#[cfg(unix)]
+use std::fs::rename as publish_staged_directory;
 #[cfg(any(windows, test))]
 #[path = "windows/owner_decode.rs"]
 mod windows_owner_decode;
@@ -986,7 +990,7 @@ fn materialize_tool_process_binding(
         std::fs::set_permissions(&temporary, directory_permissions)
             .map_err(|error| format!("tool-process bound artifact stage '{}' permissions cannot be restored: {error}", temporary.display()))?;
         sync_tool_process_owner_directory(&temporary)?;
-        match std::fs::rename(&temporary, &destination) {
+        match publish_staged_directory(&temporary, &destination) {
             Ok(()) => sync_tool_process_owner_directory(parent)?,
             Err(error)
                 if matches!(
@@ -6887,7 +6891,7 @@ fn materialize_private_read_generation(
         if observed != expected_snapshot_hash {
             return Err("tool process private inputs changed during spawn".to_string());
         }
-        match std::fs::rename(&temporary, &published) {
+        match publish_staged_directory(&temporary, &published) {
             Ok(()) => {}
             Err(error)
                 if matches!(

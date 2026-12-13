@@ -11,6 +11,7 @@ use std::ptr::{null, null_mut};
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem as nt;
 use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
     GENERIC_WRITE, INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE,
     RtlNtStatusToDosError, STATUS_NO_MORE_FILES, UNICODE_STRING,
 };
@@ -537,9 +538,31 @@ pub fn open_regular(path: &Path) -> io::Result<File> {
     open_path(path, FILE_GENERIC_READ, Some(false))
 }
 
+fn wait_for_handles<T>(
+    retryable: &[u32],
+    mut attempt: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut delay = Duration::from_millis(2);
+    loop {
+        match attempt() {
+            Err(err) if err.raw_os_error().is_some_and(|code| retryable.contains(&(code as u32)))
+                && Instant::now() < deadline =>
+            {
+                std::thread::sleep(delay.min(deadline.saturating_duration_since(Instant::now())));
+                delay = (delay * 2).min(Duration::from_millis(64));
+            }
+            result => return result,
+        }
+    }
+}
+
 pub fn open_stable_reader(path: &Path) -> io::Result<File> {
     let pinned = open_regular(path)?;
-    checked_access(path, &pinned, FILE_GENERIC_READ, FILE_SHARE_READ)
+    wait_for_handles(&[ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION], || {
+        try_checked_access(path, &pinned, FILE_GENERIC_READ, FILE_SHARE_READ)
+    }).map_err(|error| operation(path, "open stable reader", error))
 }
 
 fn create(
@@ -864,6 +887,22 @@ pub(crate) fn mutable_child(parent: &File, name: &OsStr, directory: bool) -> io:
     )
 }
 
+pub fn publish_staged_directory(source: &Path, destination: &Path) -> io::Result<()> {
+    if source.parent() != destination.parent() || source == destination {
+        return Err(invalid("directory publication needs two distinct siblings"));
+    }
+    let (directory, name) = parent(source)?;
+    let target = destination.file_name().ok_or_else(|| invalid("directory has no target name"))?;
+    let staged = mutable_child(&directory, name, true)?;
+    wait_for_handles(&[ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION], || {
+        rename_at(&staged, &directory, target, false)
+    })?;
+    if identity(&staged)? != identity(&open_child(&directory, target, true)?)? {
+        return Err(invalid("published directory no longer identifies the staged directory"));
+    }
+    Ok(())
+}
+
 pub fn rename(source: &Path, destination: &Path, replace: bool) -> io::Result<()> {
     let (src_parent, src_name) = parent(source)?;
     let src = validate(
@@ -964,6 +1003,11 @@ pub fn remove_file(path: &Path) -> io::Result<()> {
 }
 
 fn checked_access(path: &Path, pinned: &File, access: u32, sharing: u32) -> io::Result<File> {
+    try_checked_access(path, pinned, access, sharing)
+        .map_err(|error| operation(path, &format!("open pinned object with access {access:#x}"), error))
+}
+
+fn try_checked_access(path: &Path, pinned: &File, access: u32, sharing: u32) -> io::Result<File> {
     let path = normalize(path)?;
     let wide: Vec<u16> = r"\\?\"
         .encode_utf16()
@@ -982,14 +1026,7 @@ fn checked_access(path: &Path, pinned: &File, access: u32, sharing: u32) -> io::
         )
     };
     if raw == INVALID_HANDLE_VALUE {
-        let error = io::Error::last_os_error();
-        return Err(io::Error::new(
-            error.kind(),
-            format!(
-                "CreateFileW failed for pinned '{}' with access {access:#x}: {error}",
-                path.display()
-            ),
-        ));
+        return Err(io::Error::last_os_error());
     }
     let file = validate(unsafe { File::from_raw_handle(raw) }, None)?;
     if identity(&file)? != identity(pinned)? {
