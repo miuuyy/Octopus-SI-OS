@@ -235,21 +235,21 @@ staged-file inventory. It does not establish asset provenance or runtime accepta
 
 ## Releases
 
-A release bundles:
+Each [release](https://github.com/miuuyy/Octopus-SI-OS/releases) includes
 
-- macOS desktop app: `Octopus-<version>-macos-<arch>.dmg` and `install.sh`
-- Linux `x86_64` headless CLI: `Octopus-<version>-linux-x64.tar.gz`, `Octopus-<version>-linux-x64.tar.gz.sha256`, and `install-linux.sh`
-- Unified `checksums.txt` covering every release asset
+- `Octopus-<version>-macos-<arch>.dmg` and `install.sh`
+- `Octopus-<version>-windows-x64-setup.exe` and `install.ps1`
+- `Octopus-<version>-linux-x64.tar.gz`, its `.sha256` and `install-linux.sh`
+- `LICENSE`, `THIRD_PARTY_NOTICES.txt` and a unified `checksums.txt`
 
-The version is `version` in `app/package.json`; the packager writes it into
-the bundle, and the release tag is `v<version>`. The packager and release script
-require three numeric components (currently `0.1.1`), not an `-alpha` suffix.
-The Cargo workspace declares the same version.
+Use the same three-part numeric version in the Cargo workspace, `app/package.json`
+and both lockfiles. The release tag is `v<version>`. The Windows workflow pins
+the matching installer's SHA-256 in the downloadable PowerShell script.
+Both desktop bundles carry the project license and notices generated from
+the [client inventory](../app/licenses/README.md) alongside runtime licenses.
 
-The current distribution is **ad-hoc signed, not Apple-notarized**. Packaging
-uses `codesign --sign -` and verifies the signature; no Apple Developer
-certificate, signing secret, or notarization credential is consumed by the
-workflow. Do not describe these builds as Developer ID signed or notarized.
+The Windows installer is unsigned. The macOS app uses an ad-hoc signature
+(`codesign --sign -`) and has no Apple notarization.
 Keep the [Gatekeeper instructions](getting-started.md#install-the-app) with any
 published download. Checksums verify downloaded bytes, not publisher identity.
 
@@ -274,7 +274,7 @@ the matching `.sha256` and `checksums.txt` in `app/build/release-linux/`, and
 extracts the tarball to test `./octopus --version` and distribution resolution
 before finishing.
 
-The script checks the bundle (version, identifier, minimum macOS,
+The macOS release script checks the bundle (version, identifier, minimum macOS,
 architecture, managed Codex receipt, code signature), then builds the disk
 image on an APFS sparse image in which byte-identical files are clones of one
 copy. The bundle carries the same executables in several package owners, and
@@ -284,24 +284,16 @@ verifies the signature inside the image, and writes `app/build/release/` and
 `app/build/release-notes.md` from [app/release](../app/release). Nothing is
 uploaded.
 
-The `release` workflow runs both the `macos` and `linux-headless` jobs on hosted
-runners and merges their verified assets into a unified `checksums.txt` in
-`publish`. **Run workflow**
-is a dry run whose assets stay on the run for seven days. Pushing a tag that
-matches `app/package.json` builds the assets and creates a **draft** GitHub
-release; it becomes public only when a maintainer publishes the draft. Asset
-digests reported by GitHub are checked against `checksums.txt`.
+The [release workflow](../.github/workflows/release.yml) builds macOS,
+Windows x64 and headless Linux on hosted runners. A manual dispatch keeps
+the assets on the run for seven days. A tag matching the app version also
+assembles the release and verifies the unified checksums before creating
+a draft on GitHub.
 
-For a first release, run `quality` on the exact commit, then dispatch `release`
-on `main`. Confirm the macOS job completed the mounted-image comparison and
-asset upload before pushing a matching version tag. The tag run also checks the
-version and creates the draft with the workflow's `contents: write` token; manual
-dispatch never publishes. Review the draft, its release assets (disk image,
-Linux headless CLI tarball and `.sha256`, `install.sh`, `install-linux.sh`,
-and unified `checksums.txt`), and the successful uploaded-digest check before publishing.
-Dispatching requires GitHub Actions write permission; creating or publishing a
-release requires Contents write permission. A credential's actual API result,
-not its description, establishes access.
+Review the `quality` and Windows results for the release commit, the mounted
+macOS image comparison, the Windows installation and boot, the Linux archive
+check and the uploaded asset digests. Check the draft notes and downloads
+before publishing. Publishing requires Contents write permission.
 
 There is no Pages or documentation deployment workflow in this checkout. The
 public documentation is the README and the linked Markdown files on GitHub.

@@ -211,6 +211,9 @@ jobs:
           test -s checksums.txt
           test -s install.sh
           test -s install-linux.sh
+          test -s install.ps1
+          test -s LICENSE
+          test -s THIRD_PARTY_NOTICES.txt
           test -s "Octopus-${GITHUB_REF_NAME#v}-windows-x64-setup.exe"
           sh -n install.sh
           sh -n install-linux.sh
@@ -231,7 +234,7 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" release-assets/release/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Octopus ${GITHUB_REF_NAME#v}" \
+            --title "Octopus OS ${GITHUB_REF_NAME#v}" \
             --notes-file release-assets/release-notes.md \
             --verify-tag \
             --draft

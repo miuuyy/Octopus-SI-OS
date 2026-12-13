@@ -9,8 +9,9 @@ The [terminal client](cli.md) provides chat, tasks, results, and operator
 responses against the same Home without opening this app.
 
 The desktop client is available for **macOS 14 and later**. The
-[Windows x64 validation build](windows.md) includes the desktop and terminal
-clients. The interaction design draws on the ChatGPT desktop app, with a conversation,
+[Windows x64 beta](windows.md) includes the desktop and terminal clients.
+Computer Use and Gesture Mode are in beta on both platforms.
+The interaction design draws on the ChatGPT desktop app, with a conversation,
 voice controls, a sidebar, and work opened beside the conversation. It is an
 Octopus client over Octopus runs, interfaces, and policy. Signing in with
 ChatGPT connects a model provider; it does not make ChatGPT the runtime.

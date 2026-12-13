@@ -1,23 +1,34 @@
-Octopus OS is an agentic OS for long-horizon autonomy. A small Rust kernel keeps goals, permissions, runs, tools and context as durable records. The macOS and Windows apps bring them together in Home, Projects, Agents and Tasks.
+Octopus OS {{version}} brings the desktop app and terminal client to Windows x64. It also fixes cases where Home could stop replying after an interrupted task, a failed write or a long run.
 
-This is an alpha research preview. **Windows support, Computer Use, and Gesture Mode are in beta.** Persisted formats can still change between releases, and an incompatible release asks for a fresh Home.
+**Octopus OS is an alpha research preview. Windows, Computer Use on both desktop platforms, and Gesture Mode are in beta.** Quit Octopus and stop the runtime before upgrading. Keep your existing Home if a change in the on-disk format requires a fresh one.
 
-## What's new in Octopus {{version}}
+## Downloads
 
-- **In-app release checks and updates (macOS):** Packaged macOS builds check GitHub Releases using ETag caching (`304 Not Modified`) with rate-limit-aware backoff, show a dismissible update notification with a link to the release page, and download, verify (SHA-256 + code signature), and apply updates through the standard full-screen update view. Manual checks are available in **Settings → About & Diagnostics** and **Octopus → Check for Updates…**.
-- **Safe Home conflict handling:** Before applying an update (or when opening a Home with incompatible persisted state), Octopus checks for runtime, database, and package compatibility conflicts. If a conflict is detected, you can **Cancel** or **Continue** — continuing preserves your previous Home intact in a sibling backup directory (nothing deleted; ChatGPT sign-in in `~/.codex` stays intact), sets up a fresh Home, and shows the saved previous Home path so you can ask Octopus itself to inspect and migrate what you need.
-- **Setup disk space estimate & optional Antigravity server download:** Workspace setup displays the approximate disk space needed before creating Home and clarifies when external servers download. Google's Antigravity ACP server (~100 MB download, ~310 MB installed) downloads only if you choose an Antigravity model for Home (or connect Antigravity later in Applications); picking Codex skips that download.
-- **Fixes:** Corrected the Welcome screen X link (`@miu21590`) and hardened `install.sh` to keep backup bundle swaps inside the target Applications directory for atomic replacement.
+| Platform | Download | Requirements |
+| --- | --- | --- |
+| macOS | [Octopus for Apple Silicon](https://github.com/miuuyy/Octopus-SI-OS/releases/download/v{{version}}/Octopus-{{version}}-macos-{{architecture}}.dmg) | macOS 14+, Xcode Command Line Tools |
+| Windows (beta) | [Octopus Setup for x64](https://github.com/miuuyy/Octopus-SI-OS/releases/download/v{{version}}/Octopus-{{version}}-windows-x64-setup.exe) | Windows 10 build 19041+, local NTFS storage, Git for Windows for the Codex Pack |
+| Linux | [Headless CLI for x86_64](https://github.com/miuuyy/Octopus-SI-OS/releases/download/v{{version}}/Octopus-{{version}}-linux-x64.tar.gz) | Node.js 24+ and [host prerequisites](https://github.com/miuuyy/Octopus-SI-OS/blob/v{{version}}/docs/linux.md) |
 
-## Downloads for Octopus {{version}}
+The release includes [SHA-256 checksums](https://github.com/miuuyy/Octopus-SI-OS/releases/download/v{{version}}/checksums.txt), the [Octopus license](https://github.com/miuuyy/Octopus-SI-OS/releases/download/v{{version}}/LICENSE) and [third-party notices](https://github.com/miuuyy/Octopus-SI-OS/releases/download/v{{version}}/THIRD_PARTY_NOTICES.txt).
 
-- **macOS desktop app (`Octopus-{{version}}-macos-{{architecture}}.dmg`)** for macOS 14 or later ({{architecture}}), bundling the runtime, local packages, and pinned Codex CLI.
-- **Windows desktop app (beta)** for x64 (`Octopus-{{version}}-windows-x64-setup.exe`), including the terminal client, runtime, local packages and pinned Codex CLI.
-- **Linux headless CLI (`Octopus-{{version}}-linux-x64.tar.gz`)** for Linux `x86_64` (with `Octopus-{{version}}-linux-x64.tar.gz.sha256` and `install-linux.sh`), bundling the release runtime, `octopus-linux-process-authority`, local packages, pinned Codex CLI, and standalone terminal client.
+## What's new
+
+- **Windows desktop and CLI.** Run Octopus without WSL. The app includes an integrated task browser, PowerShell terminal, local packages and Codex CLI 0.177.3. Setup can resume from saved choices. File watches and messaging survive runtime restarts.
+- **Desktop control.** Computer Use asks for permission to work with individual apps. On Windows it uses the foreground desktop. Press Esc to interrupt it. The task browser has separate permissions.
+- **Long-running tasks.** Run reviews show a compact summary by default and let the model request more pages. After a restart, a waiting task can pick up an answer that was already recorded, even if newer runs have filled the recent history. Thanks to @kasselvania for [#53](https://github.com/miuuyy/Octopus-SI-OS/pull/53).
+- **Home and attachments.** A refused follow-up stays available to retry. Attachments stay with the draft until Octopus accepts the message, and Stop stays pending until the turn settles.
+- **macOS and provider fixes.** Verification now handles Xcode.app and mise shims on PATH. Failed writes can recover without blocking future replies. The OpenCodex bridge handles Fake-IP DNS responses from TUN proxies.
+
+## Windows x64 (beta)
+
+Install [Git for Windows](https://gitforwindows.org/) for the Codex Pack. Run the unsigned installer as your regular user. If you prefer PowerShell, download and review [install.ps1](https://github.com/miuuyy/Octopus-SI-OS/releases/download/v{{version}}/install.ps1) and run `.\install.ps1`. It checks the installer's SHA-256 before opening Setup.
+
+Choose a fresh Home on a local NTFS drive and sign in from Octopus. Computer Use requires a standard, unlocked desktop session. It is unavailable to elevated processes, including an elevated Windows Server Administrator. See [Windows setup and platform limits](https://github.com/miuuyy/Octopus-SI-OS/blob/v{{version}}/docs/windows.md).
 
 ## macOS install
 
-In Terminal:
+Run this in Terminal.
 
 ```sh
 curl -fsSL https://github.com/miuuyy/Octopus-SI-OS/releases/download/v{{version}}/install.sh | OCTOPUS_VERSION={{version}} sh
@@ -25,28 +36,20 @@ curl -fsSL https://github.com/miuuyy/Octopus-SI-OS/releases/download/v{{version}
 
 The installer checks the SHA-256 of the disk image against `checksums.txt` and copies `Octopus.app` to `/Applications` (or `~/Applications` when `/Applications` is not writable).
 
-To install by hand, download `Octopus-{{version}}-macos-{{architecture}}.dmg`, drag Octopus to Applications, and before the first launch run:
+To install by hand, download and verify `Octopus-{{version}}-macos-{{architecture}}.dmg`, drag Octopus to Applications, and before the first launch run:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Octopus.app
 ```
 
-This build is ad-hoc signed and not notarized by Apple. Without that command macOS refuses to open it, and the tools Octopus copies into your Home would stay quarantined as well. Do not open Octopus from the disk image itself.
+The macOS build uses an ad-hoc signature and has no Apple notarization. Verify the disk image against the published checksums before clearing quarantine. Open the installed copy in Applications.
 
-## macOS requirements & approximate disk space
+### macOS requirements
 
 - macOS 14 or later.
 - Command Line Tools for Xcode: `xcode-select --install`. Octopus runs `python3` and `git` from them.
 - A ChatGPT account for Sign in with ChatGPT. If Codex CLI is already signed in on this Mac, Octopus uses the same sign-in in `~/.codex`.
-- **Disk space:** ~2.0 GB for `Octopus.app` plus ~1.1 GB for local Home setup (`~/.octopus`), and ~310 MB installed (~100 MB download) for Google's Antigravity ACP server if you keep an Antigravity model for Home (~3.4 GB total with Antigravity, ~3.1 GB with Codex only).
-
-## Windows x64 (beta)
-
-Download `Octopus-{{version}}-windows-x64-setup.exe` and run it as your normal user.
-The installer is unsigned. It includes the desktop app, PowerShell CLI and runtime.
-Use a fresh Home on a local NTFS drive and sign in from Octopus. WSL is unnecessary.
-See [Windows setup and platform limits](https://github.com/miuuyy/Octopus-SI-OS/blob/v{{version}}/docs/windows.md)
-before installing or upgrading.
+- Allow space for the application, its local packages and a separate Home. Selecting an Antigravity model downloads its server during setup.
 
 ## Linux headless CLI (`x86_64`)
 
@@ -82,4 +85,4 @@ sudo sh "<prefix>/linux-process-authority/install-linux.sh" \
 
 See [Linux process isolation & systemd](https://github.com/miuuyy/Octopus-SI-OS/blob/v{{version}}/docs/linux.md) and [Terminal client](https://github.com/miuuyy/Octopus-SI-OS/blob/v{{version}}/docs/cli.md) for headless setup and `systemd` supervision.
 
-Setup, Home location, and diagnostics: [Getting started](https://github.com/miuuyy/Octopus-SI-OS/blob/v{{version}}/docs/getting-started.md). Known problems: [Troubleshooting](https://github.com/miuuyy/Octopus-SI-OS/blob/v{{version}}/TROUBLESHOOTING.md).
+See [Getting started](https://github.com/miuuyy/Octopus-SI-OS/blob/v{{version}}/docs/getting-started.md) for setup and Home locations, or [Troubleshooting](https://github.com/miuuyy/Octopus-SI-OS/blob/v{{version}}/TROUBLESHOOTING.md) for known issues.

@@ -1,8 +1,9 @@
 # Getting started
 
-The research preview runs locally on macOS and through the headless Linux
-[terminal client](cli.md). For the Windows x64 desktop and CLI validation
-build, see [Octopus for Windows](windows.md).
+[Download the latest release](https://github.com/miuuyy/Octopus-SI-OS/releases/latest).
+Choose the macOS disk image for Apple Silicon, the [Windows x64 installer](windows.md)
+or the [Linux x64 headless CLI](linux.md). Windows, Computer Use and Gesture Mode
+are in beta.
 
 On macOS, install a published binary as described below,
 or [build from source](#build-from-source). You finish setup inside the app:
@@ -15,17 +16,10 @@ For the terminal client and its independent build command, see
 
 ## Install the app
 
-The [release workflow](../.github/workflows/release.yml) builds a disk image
-for Apple Silicon, `Octopus-<version>-macos-arm64.dmg`, with `checksums.txt`
-and `install.sh`, the [Windows x64 installer](windows.md), the Linux `x86_64`
-headless CLI tarball and `install-linux.sh`. A version tag creates a **draft**
-release. A maintainer can then publish it on
-[GitHub Releases](https://github.com/miuuyy/Octopus-SI-OS/releases).
-Check that a published release and its assets are available before using the
-installer. A draft or a workflow artifact is not a public release; if none is
-published, the latest-release URL returns 404 and you need the source build below.
+For Windows, follow the [Windows installation guide](windows.md#install).
+It covers the unsigned installer, the optional PowerShell script and Git for Windows.
 
-Requirements:
+### macOS requirements
 
 - macOS 14 or later on Apple Silicon.
 - Command Line Tools for Xcode (`xcode-select --install`). Octopus runs
@@ -37,7 +31,7 @@ Requirements:
   (Google Gemini, Vertex, Claude Code, API-key or OpenAI-compatible endpoints)
   can be added in **Applications**.
 
-Once a release is published, install it from Terminal:
+Install the latest macOS release from Terminal.
 
 ```sh
 curl -fsSL https://github.com/miuuyy/Octopus-SI-OS/releases/latest/download/install.sh | sh

@@ -3,6 +3,7 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { copyTree, copyFile } = require("./copy-macos.cjs");
+const { writeDesktopNotices } = require("./desktop-notices.cjs");
 const { publishClientPresentation, sealClientPresentation } = require("./client-presentation-artifact.cjs");
 const { readGeneratedSourcePaths, assertDeclaredGeneratedOutput } = require("./generated-source-boundary.cjs");
 
@@ -105,6 +106,7 @@ if (fs.existsSync(electronExecutable)) {
 fs.rmSync(path.join(resourcesRoot, "default_app.asar"), { force: true });
 fs.rmSync(bundledAppRoot, { recursive: true, force: true });
 fs.mkdirSync(bundledAppRoot, { recursive: true });
+writeDesktopNotices(bundledAppRoot);
 publishClientPresentation({ sourceRoot: path.join(desktopNativeRoot, "pip"), buildReceipt: pipReceipt, destination: path.join(resourcesRoot, "native-presentation") });
 
 for (const item of ["dist", "electron", "package.json", "schemas", "distribution"]) {

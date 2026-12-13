@@ -8,7 +8,8 @@ The terminal does not need Computer Use to send work or read its results.
 ## Build and open
 
 The distribution targets macOS 14 or later and headless Linux on x86-64 and
-arm64. A Windows x64 validation build is available from source. Use the Node.js and Rust versions listed in
+arm64. The [Windows x64 installer](windows.md) includes the CLI in beta.
+For source builds, use the Node.js and Rust versions listed in
 [Getting started](getting-started.md#prerequisites). On macOS, install the
 Xcode Command Line Tools listed there as well.
 On Linux, install the [C and ALSA build prerequisites](linux.md#build-prerequisites).

@@ -1,16 +1,27 @@
 # Octopus for Windows
 
-The Windows x64 validation build requires Windows 10 build 19041 or later.
-It includes the Electron desktop application,
-the native runtime, a PowerShell-compatible terminal client and local packages.
-It runs without WSL. Use a fresh Home on a local NTFS drive. This build is
-unsigned. It is intended for evaluation before a public Windows release.
+The Windows x64 beta includes the desktop app, the terminal client, the
+runtime and local packages. It runs on Windows 10 build 19041 or later
+without WSL. Use a fresh Home on a local NTFS drive.
 
 ## Install
 
-Download the installer artifact from a successful [Windows build](https://github.com/miuuyy/Octopus-SI-OS/actions/workflows/windows.yml)
-for the revision you want to evaluate, or build it below. Extract the artifact,
-then run `Octopus-<version>-windows-x64-setup.exe` as your normal user.
+Download `Octopus-<version>-windows-x64-setup.exe` from the
+[latest release](https://github.com/miuuyy/Octopus-SI-OS/releases/latest).
+The installer is unsigned. Before upgrading, quit Octopus and run
+`octopus down`. Run the installer as your normal user.
+
+To check the download first, compare its SHA-256 with the matching entry
+in `checksums.txt` from the same release. Alternatively, download and
+review `install.ps1` from that release. If your PowerShell policy allows
+scripts, run `.\install.ps1` to download the matching installer, check
+its SHA-256 and open Setup. To check a file you already have without
+starting Setup, substitute its file name below.
+
+```powershell
+.\install.ps1 -InstallerPath '.\Octopus-<version>-windows-x64-setup.exe' -VerifyOnly
+```
+
 The installer creates a Start menu entry and offers a desktop shortcut and
 an entry in your user PATH. Reopen PowerShell after changing PATH.
 

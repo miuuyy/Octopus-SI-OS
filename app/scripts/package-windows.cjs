@@ -5,6 +5,7 @@ const { spawnSync } = require("node:child_process");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createRuntimePackager, isPackagedExecutable } = require("./runtime-package.cjs");
 const { copyTree, copyFile } = require("./package-copy.cjs");
+const { writeDesktopNotices } = require("./desktop-notices.cjs");
 const { clientRuntime, fetchElectron } = require("../native/runtime.cjs");
 const { publishExecutable } = require("./windows-resources.cjs");
 
@@ -325,6 +326,7 @@ async function packageWindows({ installer = true } = {}) {
     const application = path.join(resources, "app");
     if (fs.existsSync(application) || fs.existsSync(application + ".asar")) throw new Error("Electron runtime contains an unexpected preinstalled application");
     fs.mkdirSync(application);
+    writeDesktopNotices(application);
     for (const name of ["dist", "electron", "package.json", "schemas"]) {
       copyTree(path.join(app, name), path.join(application, name), { recursive: true });
     }

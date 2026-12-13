@@ -13,6 +13,7 @@
   <a href="https://github.com/miuuyy/Octopus-SI-OS/actions/workflows/quality.yml?query=branch%3Amain"><img src="https://github.com/miuuyy/Octopus-SI-OS/actions/workflows/quality.yml/badge.svg?branch=main" alt="Quality checks on main"></a>
   <img src="https://img.shields.io/badge/research%20preview-4A9EFF?style=flat-square" alt="Research preview">
   <img src="https://img.shields.io/badge/macOS%2014%2B-DCEBFA?style=flat-square" alt="macOS 14+">
+  <a href="docs/windows.md"><img src="https://img.shields.io/badge/Windows%20x64-beta-DCEBFA?style=flat-square" alt="Windows x64 beta"></a>
   <img src="https://img.shields.io/badge/Rust%20kernel-DCEBFA?style=flat-square" alt="Rust kernel">
   <a href="LICENSE"><img src="https://img.shields.io/badge/MIT-DCEBFA?style=flat-square" alt="MIT license"></a>
 </p>
@@ -29,7 +30,7 @@ than state held inside a model loop. A small Rust kernel forms grants, admits
 artifact movements, and records them in an append-only ledger. Providers,
 channels, sensors, and tool rooms attach through registry-owned interfaces.
 
-The macOS client brings these together in Home, Projects, Agents, and Tasks.
+The desktop client brings these together in Home, Projects, Agents, and Tasks.
 You can talk by text or voice and grant tools for files, browsers, desktop
 applications, and connected services. Home defaults to Gemini 4 Neon via
 Antigravity, while Codex backs initial sign-in, live voice, and dictation, and
@@ -72,11 +73,11 @@ turns.
 
 ## Get started
 
-Build from source using the steps below, or check
-[GitHub Releases](https://github.com/miuuyy/Octopus-SI-OS/releases) for
-published Apple Silicon disk images. The [getting-started guide](docs/getting-started.md)
-covers the installer, requirements, and the ad-hoc signing / Gatekeeper warning.
-If no binary is published, use the source build.
+[Download Octopus OS](https://github.com/miuuyy/Octopus-SI-OS/releases/latest) for [macOS on Apple Silicon](docs/getting-started.md#install-the-app), [Windows x64](docs/windows.md) or [Linux x64](docs/linux.md). macOS and Windows include the desktop app. Linux ships the headless CLI.
+
+**Windows, Computer Use and Gesture Mode are in beta.** The Windows installer is unsigned. On macOS, read the [Gatekeeper instructions](docs/getting-started.md#install-the-app) before opening the app.
+
+### Build from source on macOS
 
 You need macOS 14+, Swift 6.2+ (Xcode 26 or its Command Line Tools), Node 24, stable Rust, and a ChatGPT account (plus Antigravity if you keep the default Gemini 4 Neon model for Home). Without an account, you can explore the client in its read-only **Test** profile ([client guide](docs/client.md)), and additional providers (Gemini, Vertex, Claude Code, API-key or OpenAI-compatible endpoints) can be configured in **Applications**.
 
@@ -124,7 +125,7 @@ place. Use the [staged self-update procedure](docs/development.md#updating-an-in
 
 For a new task, create an Agent first: choose a Project and a model, review its capabilities, then select it in the task composer.
 
-Model availability and usage limits belong to your provider account. Voice and some applications ask for their own credentials and macOS permissions.
+Model availability and usage limits belong to your provider account. Voice and some applications ask for their own credentials and system permissions.
 
 </details>
 
@@ -226,7 +227,7 @@ The cookbook is [Extending Octopus](docs/contracts/EXTENSION_SURFACES.md).
 <details>
 <summary><b>Desktop client - voice, tasks, and a view into the system</b></summary>
 
-The optional **macOS 14+** client is inspired by the ChatGPT desktop app. It
+The optional **macOS and Windows** client is inspired by the ChatGPT desktop app. It
 brings together Home and voice calls, Projects and Tasks, split panes,
 Applications, Drivers, client Extensions, and experimental gesture controls.
 Topology and Movements expose the architecture behind the conversation.

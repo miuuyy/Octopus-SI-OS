@@ -166,12 +166,27 @@ jobs:
         working-directory: app/build
         run: |
           set -euo pipefail
-          installer="Octopus-$(node -p "require('../package.json').version")-windows-x64-setup.exe"
+          version="$(node -p "require('../package.json').version")"
+          installer="Octopus-$version-windows-x64-setup.exe"
           test -s "$installer"
           mkdir release-windows
           mv "$installer" release-windows/
           cd release-windows
-          sha256sum "$installer" > checksums.txt
+          digest="$(sha256sum "$installer" | cut -d' ' -f1)"
+          sed -e "s/{{version}}/$version/g" -e "s/{{sha256}}/$digest/g" ../../release/install.ps1 > install.ps1
+          sha256sum "$installer" install.ps1 > checksums.txt
+      - name: Check the release script in Windows PowerShell
+        shell: powershell
+        working-directory: app/build/release-windows
+        run: |
+          $installer = Get-Item .\Octopus-*-windows-x64-setup.exe
+          .\install.ps1 -InstallerPath $installer.FullName -VerifyOnly
+          try {
+            .\install.ps1 -InstallerPath "$env:SystemRoot\System32\where.exe" -VerifyOnly
+            throw 'The release script accepted a different executable'
+          } catch {
+            if ($_.Exception.Message -notlike 'SHA-256 mismatch*') { throw }
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: Octopus-windows-x64

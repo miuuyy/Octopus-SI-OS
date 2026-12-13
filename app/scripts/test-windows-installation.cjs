@@ -238,6 +238,10 @@ async function main() {
   const home = path.join(root, homeName);
   try {
     assert.ok(fs.existsSync(path.join(destination, "Octopus.exe")));
+    const app = path.join(destination, "resources", "app");
+    assert.deepEqual(fs.readFileSync(path.join(app, "LICENSE")), fs.readFileSync(path.join(__dirname, "../../LICENSE")));
+    const notices = fs.readFileSync(path.join(app, "THIRD_PARTY_NOTICES.txt"), "utf8");
+    assert.ok(notices.includes("OpenAI Codex") && notices.includes("Cua Driver (Windows)"));
     run("pwsh.exe", ["-NoProfile", "-NonInteractive", "-Command", [
       "$ErrorActionPreference = 'Stop'",
       "$user = [Security.Principal.WindowsIdentity]::GetCurrent().User",
