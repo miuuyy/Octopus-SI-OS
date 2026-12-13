@@ -27,6 +27,8 @@ pub struct ProcessAuthority {
     private_environment_roots: BTreeSet<PathBuf>,
     #[cfg(windows)]
     allow_windows_registry_read: bool,
+    #[cfg(windows)]
+    allow_windows_identity_services: bool,
     sandbox_mode: octopus_descriptors::ProcessSandboxMode,
     readable: BTreeSet<PathBuf>,
     writable: BTreeSet<PathBuf>,
@@ -159,6 +161,8 @@ impl ProcessAuthority {
             private_environment_roots: BTreeSet::new(),
             #[cfg(windows)]
             allow_windows_registry_read: false,
+            #[cfg(windows)]
+            allow_windows_identity_services: false,
             sandbox_mode,
             readable,
             writable,
@@ -298,6 +302,7 @@ impl ProcessAuthority {
                 local_ipc: self.allow_local_ipc,
                 application_launch: self.allow_application_launch,
                 registry_read: self.allow_windows_registry_read,
+                identity_services: self.allow_windows_identity_services,
                 delegate: self.allow_sandbox_delegation,
                 process_signals: self.allow_process_signals,
                 deny_write: self.quiet_deny_write_exact.clone(),
@@ -765,7 +770,7 @@ impl ProcessAuthoritySpecExecution for ProcessAuthoritySpec {
         executable.extend(extra_executable);
         readable_exact.extend(extra_readable_exact);
         #[cfg(not(windows))]
-        if self.allow_windows_registry_read || !self.windows_runtime_libraries.is_empty() {
+        if self.allow_windows_registry_read || self.allow_windows_identity_services || !self.windows_runtime_libraries.is_empty() {
             return Err("Windows process authority requires a Windows host".into());
         }
         let authority = ProcessAuthority::resolve(
@@ -788,6 +793,7 @@ impl ProcessAuthoritySpecExecution for ProcessAuthoritySpec {
         let authority = {
             let mut authority = authority;
             authority.allow_windows_registry_read = self.allow_windows_registry_read;
+            authority.allow_windows_identity_services = self.allow_windows_identity_services;
             if self.allow_sandbox_delegation {
                 authority.delegated_read_slots = self.read_root_slots.iter()
                     .chain(&self.optional_read_root_slots)

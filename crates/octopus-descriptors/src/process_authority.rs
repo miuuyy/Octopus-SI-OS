@@ -95,6 +95,8 @@ pub struct ProcessAuthoritySpec {
     pub allow_process_signals: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_windows_registry_read: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_windows_identity_services: bool,
 }
 
 impl ProcessAuthoritySpec {
@@ -270,6 +272,7 @@ impl ProcessAuthoritySpec {
             && (!self.allow_sandbox_delegation || original.allow_sandbox_delegation)
             && (!self.allow_process_signals || original.allow_process_signals)
             && (!self.allow_windows_registry_read || original.allow_windows_registry_read)
+            && (!self.allow_windows_identity_services || original.allow_windows_identity_services)
     }
 
     pub fn has_argument_paths(&self) -> bool {
@@ -279,6 +282,11 @@ impl ProcessAuthoritySpec {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if self.allow_windows_identity_services
+            && (!self.allow_network || !self.allow_windows_registry_read || self.sandbox_mode != ProcessSandboxMode::Enforced)
+        {
+            return Err("Windows identity services require an enforced network process with registry read access".into());
+        }
         for (field, values) in [
             ("read_root_slots", &self.read_root_slots),
             ("write_root_slots", &self.write_root_slots),
@@ -576,6 +584,29 @@ fn validate_relative_subpath(field: &str, value: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_identity_services_cannot_be_inferred_or_added_by_a_copy() {
+        let base = ProcessAuthoritySpec {
+            allow_network: true,
+            allow_windows_registry_read: true,
+            ..Default::default()
+        };
+        let mut provider = base.clone();
+        provider.allow_windows_identity_services = true;
+        assert!(provider.validate().is_ok());
+        assert!(base.narrows(&provider));
+        assert!(!provider.narrows(&base));
+        assert!(serde_json::to_value(&base).unwrap().get("allow_windows_identity_services").is_none());
+        provider.allow_network = false;
+        assert!(provider.validate().is_err());
+        provider.allow_network = true;
+        provider.allow_windows_registry_read = false;
+        assert!(provider.validate().is_err());
+        provider.allow_windows_registry_read = true;
+        provider.sandbox_mode = ProcessSandboxMode::Disabled;
+        assert!(provider.validate().is_err());
+    }
 
     #[test]
     fn windows_loader_permissions_are_independent_and_require_adjacent_modules() {

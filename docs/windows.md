@@ -216,7 +216,9 @@ tag with the Windows Home resolver. It needs Git, rustup, curl and access to
 the upstream source and verified V8 archives. The desktop sign-in client
 uses the original release executable. The provider uses the same version,
 with its directory identity checked inside AppContainer. Its networking
-runtime requires the Windows registryRead capability.
+runtime declares `registryRead` for network initialization and
+`lpacIdentityServices` for the Windows TLS handshake. Both capabilities
+remain scoped to processes that explicitly request them.
 
 The executable is `app\build\windows-x64\Octopus.exe`. The installer is in
 `app\build`. Set `OCTOPUS_ISCC` to the absolute path of `ISCC.exe` if Inno Setup

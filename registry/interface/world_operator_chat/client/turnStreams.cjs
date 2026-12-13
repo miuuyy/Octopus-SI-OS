@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { LIVE_STREAM_ARTIFACT_LABEL, LIVE_STREAM_MAX_BYTES, LIVE_STREAM_MAX_HEADER_BYTES, LIVE_STREAM_MAX_MANIFEST_BYTES, LIVE_STREAM_SCHEMA_VERSION } = require("./constants.cjs");
 const { watchLedgerChange } = require("./liveCursors.cjs");
-const { absolutePath, contentHashHex, isObject, nonNegativeInteger, positiveInteger, requiredObject, requiredString, requiredTrimmedString } = require("./values.cjs");
+const { contentHashHex, isObject, nonNegativeInteger, positiveInteger, requiredObject, requiredString, requiredTrimmedString } = require("./values.cjs");
 
 async function readOpenOperatorTurnStream(input) {
   const runRoot = input.runRoot;
@@ -47,9 +47,9 @@ async function readOpenOperatorTurnStream(input) {
         contentHashHex(manifest.payload_content_hash, "sealed turn.stream manifest payload_content_hash");
         continue;
       }
-      const bodyPath = absolutePath(manifest.payload_path, "open turn.stream payload_path");
-      const expectedBodyPath = path.join(turnRoot, "turn-stream.body.jsonl");
-      if (bodyPath !== expectedBodyPath) {
+      const bodyPath = path.join(turnRoot, "turn-stream.body.jsonl");
+      if (!path.isAbsolute(bodyPath) || (manifest.payload_path !== bodyPath
+        && manifest.payload_path !== path.toNamespacedPath(bodyPath))) {
         throw new Error("open turn.stream manifest points outside its exact turn directory");
       }
       const changes = [

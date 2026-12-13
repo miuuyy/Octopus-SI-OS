@@ -29,6 +29,7 @@ function windowsAuthority(value, workspace, pythonModules) {
   if (value.executable_root_subpaths?.some(item => item.root_slot === "registry_interface_root"
       && item.relative_path === "world_provider_codex/packages/bin/codex.exe")) {
     value.allow_windows_registry_read = true;
+    if (value.allow_network === true) value.allow_windows_identity_services = true;
   }
   if (value.executable_commands?.includes("python.exe")) {
     if (!Array.isArray(pythonModules) || !pythonModules.some(name => /^python3[0-9]+\.dll$/.test(name))

@@ -37,9 +37,9 @@ pub struct Profile {
 struct Capability(Box<[u32; SECURITY_MAX_SID_SIZE as usize / 4]>);
 
 impl Capability {
-    fn registry_read() -> Result<Self, String> {
+    fn named(capability: &str) -> Result<Self, String> {
         use windows_sys::Win32::Foundation::LocalFree;
-        let name: Vec<_> = "registryRead".encode_utf16().chain([0]).collect();
+        let name: Vec<_> = capability.encode_utf16().chain([0]).collect();
         let mut groups = null_mut();
         let mut group_count = 0;
         let mut sids = null_mut();
@@ -49,13 +49,13 @@ impl Capability {
                 name.as_ptr(), &mut groups, &mut group_count, &mut sids, &mut sid_count,
             )
         })
-        .map_err(|err| format!("cannot resolve Windows registryRead capability: {err}"))?;
+        .map_err(|err| format!("cannot resolve Windows {capability} capability: {err}"))?;
         let mut value = Self(Box::new([0; SECURITY_MAX_SID_SIZE as usize / 4]));
         let result = if sid_count == 1 && !sids.is_null() {
             checked(unsafe { CopySid(SECURITY_MAX_SID_SIZE, value.0.as_mut_ptr().cast(), *sids) })
-                .map_err(|err| format!("cannot copy Windows registryRead capability: {err}"))
+                .map_err(|err| format!("cannot copy Windows {capability} capability: {err}"))
         } else {
-            Err("registryRead did not resolve to one Windows capability".into())
+            Err(format!("{capability} did not resolve to one Windows capability"))
         };
         for (array, count) in [(groups, group_count), (sids, sid_count)] {
             if !array.is_null() {
@@ -89,8 +89,11 @@ impl Capability {
 }
 
 impl Profile {
-    pub fn new(network: bool, registry_read: bool) -> Result<Self, String> {
-        let mut capabilities = if network {
+    pub fn new(policy: &LaunchPolicy) -> Result<Self, String> {
+        if policy.identity_services && (!policy.network || !policy.registry_read) {
+            return Err("Windows identity services require network and registry read access".into());
+        }
+        let mut capabilities = if policy.network {
             vec![
                 Capability::new(WinCapabilityInternetClientSid)?,
                 Capability::new(WinCapabilityInternetClientServerSid)?,
@@ -99,8 +102,11 @@ impl Profile {
         } else {
             vec![]
         };
-        if registry_read {
-            capabilities.push(Capability::registry_read()?);
+        if policy.registry_read {
+            capabilities.push(Capability::named("registryRead")?);
+        }
+        if policy.identity_services {
+            capabilities.push(Capability::named("lpacIdentityServices")?);
         }
         let caps: Vec<_> = capabilities.iter().map(Capability::enabled).collect();
         let name: Vec<_> = format!("Octopus.{}", uuid::Uuid::new_v4().simple())

@@ -195,7 +195,9 @@ An interpreter can declare `windows_runtime_libraries` for individual DLL and
 PYD files adjacent to an executable in `executable_commands`. The launcher
 resolves each file independently. Reading a directory does not grant execution
 of its contents. `allow_windows_registry_read` separately grants the Windows
-`registryRead` capability for loading components that require it. Both grants
+`registryRead` capability for loading components that require it.
+An enforced network process with registry read access can also declare
+`allow_windows_identity_services` to use `lpacIdentityServices`. All three grants
 default to absent and a copied descriptor can only narrow them.
 
 An active process can read newly published run records through its existing
@@ -205,9 +207,10 @@ recording success. A replacement keeps the previous file's inheritance
 protection. Ending a root grant removes its inherited access.
 
 The managed Codex provider uses the Windows `registryRead` capability for
-network initialization and private app-local pipes for child input and
-output. The child inherits the two connected ends. Each pipe has a single
-instance and refuses remote clients.
+network initialization and `lpacIdentityServices` for Windows TLS credentials.
+It uses private app-local pipes for child input and output. The child inherits
+the two connected ends. Each pipe has a single instance and refuses remote
+clients.
 
 The Windows desktop door uses this same local transport contract as the
 browser. The client hosts the driver for a single Home. The run's grant,

@@ -24,13 +24,52 @@ function reader(file) {
   return Number(count);
 }
 
+async function verifyStream(owner, home) {
+  const streams = require(path.join(owner, "interface/world_operator_chat/client/turnStreams.cjs"));
+  const runRoot = path.join(home, "Потоки");
+  const turnRoot = path.join(runRoot, streams.streamIdentityHash(["thread", "turn"]));
+  const body = path.join(turnRoot, "turn-stream.body.jsonl");
+  const manifest = path.join(turnRoot, "turn-stream.artifact.json");
+  fs.mkdirSync(turnRoot, { recursive: true });
+  const header = {
+    type: "header", schema_version: 1, seq: 0, provider_interface: "world_provider_codex",
+    run: "run_home", thread_id: "thread", turn_id: "turn", opened_source_movement_seq: 0, opened_at_unix_ms: 1,
+  };
+  const row = {
+    type: "event", seq: 1, source_movement_seq: 0, recorded_at_unix_ms: 2,
+    label: "agent.message.delta", payload: { text: "Ответ" },
+  };
+  fs.writeFileSync(body, JSON.stringify(header) + "\n" + JSON.stringify(row) + "\n");
+  const read = payload_path => {
+    fs.writeFileSync(manifest, JSON.stringify({ label: "turn.stream", payload_path }));
+    return streams.readOpenOperatorTurnStream({
+      runRoot, runId: header.run, liveContext: { providerInterfaceId: header.provider_interface },
+      cursors: new Map(), limit: 2, waitMs: 500,
+    });
+  };
+  for (const file of [body, path.toNamespacedPath(body)]) {
+    const batch = await read(file);
+    try {
+      assert.deepEqual(batch.events.map(event => event.payload.text), ["Ответ"]);
+    } finally {
+      streams.cancelChanges(batch.changes);
+    }
+  }
+  for (const file of [path.join(runRoot, "turn-stream.body.jsonl"), turnRoot + "\\other\\..\\turn-stream.body.jsonl"]) {
+    await assert.rejects(read("\\\\?\\" + file), /outside its exact turn directory/);
+  }
+  fs.rmSync(runRoot, { recursive: true });
+}
+
 async function verifyProvider(root, home) {
   const owner = path.join(root, "local-packages", "registry");
+  await verifyStream(owner, home);
   const provider = path.join(owner, "interface", "world_provider_codex");
   const bin = path.join(provider, "packages/bin");
   const executable = path.join(bin, "codex.exe");
   const authority = require(path.join(provider, "life.json")).processes[0].authority;
   assert.equal(authority.allow_windows_registry_read, true);
+  assert.equal(authority.allow_windows_identity_services, true);
   assert.ok(require(path.join(bin, "codex-cli-receipt.json")).windows_source);
   const storage = require(path.join(root, "electron/windowsStorage.cjs"));
   const account = path.join(home, "Provider profile");
@@ -41,6 +80,7 @@ async function verifyProvider(root, home) {
     read: [runs], write: [account], execute: [executable, path.join(bin, "codex-code-mode-host.exe")],
     read_exact: [], write_exact: [], execute_exact: [], metadata_parents: [], deny_write: [], directories: [],
     registry_read: authority.allow_windows_registry_read,
+    identity_services: authority.allow_windows_identity_services,
     local_ipc: authority.allow_local_ipc,
     network: authority.allow_network,
     application_launch: false, delegate: false, process_signals: false,

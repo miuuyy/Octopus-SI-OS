@@ -7,7 +7,7 @@ const path = require("node:path");
 const os = require("node:os");
 const vm = require("node:vm");
 const Ajv = require("ajv/dist/2020");
-const { prepareWindowsRegistry } = require("./windows-registry.cjs");
+const { prepareWindowsRegistry, windowsDescriptor } = require("./windows-registry.cjs");
 const { readLocalPackageSourcePackage } = require("../electron/localPackages.cjs");
 
 const repo = path.resolve(__dirname, "../..");
@@ -46,6 +46,23 @@ test("a scheduled task selects only the bindings of its enabled project drivers"
   drivers[1].tools = drivers[1].tools.map(t => ({ ...t, interface: "other" }));
   assert.ok(!select().includes(prelude));
   assert.throws(() => setupTriggerBindings(entry, { contexts: [] }, "root"), /task profile/);
+});
+
+test("Windows TLS credentials require both the managed CLI and a network grant", () => {
+  const prepare = (network, relativePath, slot = "registry_interface_root") => {
+    const sourceLife = read(path.join(source, "interface/world_provider_codex/life.json"));
+    const grant = sourceLife.processes[0].authority;
+    grant.allow_network = network;
+    grant.executable_root_subpaths = [{ root_slot: slot, relative_path: relativePath }];
+    return windowsDescriptor(sourceLife, {
+      kind: "interface", owner: "world_provider_codex", filename: "life.json",
+    }).processes[0].authority;
+  };
+  const managed = "world_provider_codex/packages/bin/codex";
+  assert.equal(prepare(true, managed).allow_windows_identity_services, true);
+  assert.equal(prepare(false, managed).allow_windows_identity_services, undefined);
+  assert.equal(prepare(true, managed, "other_root").allow_windows_identity_services, undefined);
+  assert.equal(prepare(true, "other/packages/bin/codex").allow_windows_identity_services, undefined);
 });
 
 async function stage(appRoot) {

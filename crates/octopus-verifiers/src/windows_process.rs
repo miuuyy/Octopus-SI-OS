@@ -176,6 +176,8 @@ pub(crate) struct LaunchPolicy {
     pub(crate) application_launch: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) registry_read: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) identity_services: bool,
     pub(crate) delegate: bool,
     pub(crate) process_signals: bool,
 }
@@ -272,7 +274,7 @@ pub fn run(verify: fn(&DelegateRequest) -> Result<DelegatedLaunch, String>) -> R
     }
     let _program_handle =
         octopus_file_storage::windows::open_regular(&program).map_err(|err| err.to_string())?;
-    let profile = container::Profile::new(policy.network, policy.registry_read)?;
+    let profile = container::Profile::new(&policy)?;
     let _peer_scopes = peers::register(&policy, profile.sid()).map_err(|e| e.to_string())?;
     let access = access::acquire(&policy, &program, profile.sid())?;
     let outcome = profile.launch(&program, args, &policy, verify, &access);
