@@ -2059,6 +2059,7 @@ impl ProviderOutputHandoff {
         let maximum = self.ctx.required_host_io_limits()?.max_payload_bytes;
         let mut planned = authored.clone();
         let mut known: Option<(String, InterfaceArtifactFile, OrderedArguments, u64)> = None;
+        let mut submitted = None;
         loop {
             if self.ctx.cancel.is_cancelled() {
                 return Err("provider ordered file write was cancelled while it awaited its admitted result".into());
@@ -2178,18 +2179,19 @@ impl ProviderOutputHandoff {
                 manifest
             };
             if progress.pending.is_none() {
-                let verdict = self
-                    .send_authoring_manifest(
-                        &std::fs::read(manifest.manifest_path()).map_err(|e| e.to_string())?,
-                    )
-                    .await?;
-                if let DeliveryVerdict::Refused { reason, detail } = verdict {
-                    if reason != octopus_interfaces::RefusedReason::CheckpointSpent {
-                        return Err(format!(
-                            "writer hand-in refused {}: {detail}",
-                            reason.as_str()
-                        ));
+                let bytes = std::fs::read(manifest.manifest_path()).map_err(|e| e.to_string())?;
+                let hash = ContentHash::of_bytes(&bytes);
+                if submitted != Some(hash) && !progress.admitted_calls.contains(&hash) {
+                    let verdict = self.send_authoring_manifest(&bytes).await?;
+                    if let DeliveryVerdict::Refused { reason, detail } = verdict {
+                        if reason != octopus_interfaces::RefusedReason::CheckpointSpent
+                            || !with_history(&self.ctx, &self.session.writer_history, &self.config,
+                                |history| history.admitted_calls.contains(&hash))?
+                        {
+                            return Err(format!("writer hand-in refused {}: {detail}", reason.as_str()));
+                        }
                     }
+                    submitted = Some(hash);
                 }
             }
             tokio::select! {
