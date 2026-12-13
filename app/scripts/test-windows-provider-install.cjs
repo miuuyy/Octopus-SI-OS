@@ -38,7 +38,9 @@ async function verifyProvider(root, home) {
   const policy = {
     read: [runs], write: [account], execute: [executable, path.join(bin, "codex-code-mode-host.exe")],
     read_exact: [], write_exact: [], execute_exact: [], metadata_parents: [], deny_write: [], directories: [],
-    registry_read: authority.allow_windows_registry_read, local_ipc: true, network: false,
+    registry_read: authority.allow_windows_registry_read,
+    local_ipc: authority.allow_local_ipc,
+    network: authority.allow_network,
     application_launch: false, delegate: false, process_signals: false,
   };
   const child = spawn(path.join(root, "bin/octopus-windows-process-authority.exe"),
