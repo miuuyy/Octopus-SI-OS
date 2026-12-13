@@ -2167,6 +2167,11 @@ impl ProviderOutputHandoff {
                     return Err("writer lost its planned target preimage".into());
                 }
                 let minimum = progress.voided.values().max().copied().unwrap_or(0).checked_add(1).ok_or("writer attempt generation overflow")?;
+                if !progress.voided.is_empty() {
+                    if let Some(previous) = &progress.last_admission {
+                        require_fresh_writer_call(&current_writer, previous)?;
+                    }
+                }
                 let next = next_writer(&current_writer, &self.config, JsonFormat::Compact, minimum)?;
                 let next_record = RunRecord::from_bytes(&next).map_err(|e| e.to_string())?;
                 let generation = target(&next_record, &self.config.provider_interface)?.generation;
