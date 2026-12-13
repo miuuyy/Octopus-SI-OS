@@ -1,6 +1,6 @@
 Octopus OS is an agentic OS for long-horizon autonomy. A small Rust kernel keeps goals, permissions, runs, tools and context as durable records. The macOS and Windows apps bring them together in Home, Projects, Agents and Tasks.
 
-This is an alpha research preview. Windows support is new. Persisted formats can still change between releases, and an incompatible release asks for a fresh Home.
+This is an alpha research preview. **Windows support, Computer Use, and Gesture Mode are in beta.** Persisted formats can still change between releases, and an incompatible release asks for a fresh Home.
 
 ## What's new in Octopus {{version}}
 
@@ -12,7 +12,7 @@ This is an alpha research preview. Windows support is new. Persisted formats can
 ## Downloads for Octopus {{version}}
 
 - **macOS desktop app (`Octopus-{{version}}-macos-{{architecture}}.dmg`)** for macOS 14 or later ({{architecture}}), bundling the runtime, local packages, and pinned Codex CLI.
-- **Windows desktop app (`Octopus-{{version}}-windows-x64-setup.exe`)** for x64, including the terminal client, runtime, local packages and pinned Codex CLI.
+- **Windows desktop app (beta)** for x64 (`Octopus-{{version}}-windows-x64-setup.exe`), including the terminal client, runtime, local packages and pinned Codex CLI.
 - **Linux headless CLI (`Octopus-{{version}}-linux-x64.tar.gz`)** for Linux `x86_64` (with `Octopus-{{version}}-linux-x64.tar.gz.sha256` and `install-linux.sh`), bundling the release runtime, `octopus-linux-process-authority`, local packages, pinned Codex CLI, and standalone terminal client.
 
 ## macOS install
@@ -40,7 +40,7 @@ This build is ad-hoc signed and not notarized by Apple. Without that command mac
 - A ChatGPT account for Sign in with ChatGPT. If Codex CLI is already signed in on this Mac, Octopus uses the same sign-in in `~/.codex`.
 - **Disk space:** ~2.0 GB for `Octopus.app` plus ~1.1 GB for local Home setup (`~/.octopus`), and ~310 MB installed (~100 MB download) for Google's Antigravity ACP server if you keep an Antigravity model for Home (~3.4 GB total with Antigravity, ~3.1 GB with Codex only).
 
-## Windows x64 preview
+## Windows x64 (beta)
 
 Download `Octopus-{{version}}-windows-x64-setup.exe` and run it as your normal user.
 The installer is unsigned. It includes the desktop app, PowerShell CLI and runtime.
