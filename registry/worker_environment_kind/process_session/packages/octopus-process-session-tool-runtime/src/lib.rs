@@ -6682,7 +6682,11 @@ fn remove_tool_process_generation(root: &Path, generation: &Path) -> Result<(), 
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
             let _owner_quiescence = acquire_tool_process_owner_lease(generation)?;
             if completed_output::retains_generation(generation)? { return Ok(()); }
-            std::fs::remove_dir_all(generation).map_err(|error| {
+            #[cfg(windows)]
+            let removal = windows::remove_generation(generation, &_owner_quiescence);
+            #[cfg(unix)]
+            let removal = std::fs::remove_dir_all(generation);
+            removal.map_err(|error| {
                 format!(
                     "tool process generation '{}' cannot be removed: {error}",
                     generation.display()

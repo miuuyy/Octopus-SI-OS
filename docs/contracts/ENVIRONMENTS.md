@@ -206,6 +206,13 @@ entries on the pinned file and checks the resulting access list before
 recording success. A replacement keeps the previous file's inheritance
 protection. Ending a root grant removes its inherited access.
 
+A read-only slot can name a single record. The launcher registers the
+reader against the parent directory's volume and file ID, the exact file
+name and the AppContainer. A replacement carries forward a registered
+read-only grant for that slot before it becomes visible. The reader cannot
+enumerate the parent or open siblings through that grant. Release removes
+the registration and revokes access on both the pinned and current record.
+
 The managed Codex provider uses the Windows `registryRead` capability for
 network initialization and `lpacIdentityServices` for Windows TLS credentials.
 It uses private app-local pipes for child input and output. The child inherits
@@ -251,8 +258,10 @@ before requesting startup. The host creates the tool's private AppContainer
 and installs its file grants before it resumes the launcher and confirms
 startup. The launcher verifies access against the suspended tool's token.
 The host holds the grants outside the generation job, revokes them when the
-launcher exits, and waits for cleanup on shutdown. One generation can have
-only one active launch.
+launcher exits, and waits for cleanup on shutdown. The door receives the
+exit status only after the host has confirmed release of the generation.
+A missing or failed release prevents reuse. One generation can have only
+one active launch.
 
 A Home coordinates file publications by taking byte-range locks on
 `state/publication.lock`. The file stores no state. Volume and file IDs in

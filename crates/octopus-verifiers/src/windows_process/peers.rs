@@ -1,5 +1,5 @@
 use super::job::owned;
-use super::{broker, delegation, pipe, LaunchPolicy};
+use super::{broker, delegation, LaunchPolicy};
 use octopus_file_storage::windows::{self as storage, PrivateSecurity};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -70,6 +70,11 @@ pub(super) fn register_reader(sid: PSID, directory: &File) -> io::Result<OwnedHa
     register_scope(&PrivateSecurity::new()?, &name)
 }
 
+pub(super) fn register_file_reader(sid: PSID, path: &Path) -> io::Result<OwnedHandle> {
+    let name = storage::file_reader_name(&delegation::sid_string(sid)?, path)?;
+    register_scope(&PrivateSecurity::new()?, &name)
+}
+
 pub(super) fn registered_reader(peer: &str, directory: &File) -> io::Result<bool> {
     registered(&reader_name(peer, directory)?)
 }
@@ -111,7 +116,7 @@ pub fn with_running_file<T>(
 fn registered(name: &[u16]) -> io::Result<bool> {
     match owned(unsafe { OpenMutexW(READ_CONTROL, 0, name.as_ptr()) }) {
         Ok(scope) => {
-            pipe::verify_owner(&scope, &PrivateSecurity::new()?)?;
+            storage::verify_kernel_owner(&scope, &PrivateSecurity::new()?)?;
             Ok(true)
         }
         Err(e) if e.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) => Ok(false),

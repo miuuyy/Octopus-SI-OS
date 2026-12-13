@@ -867,7 +867,7 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
                 if Some(digest_file(&prior.file, item.req.algorithm)?.as_str()) != item.req.expected_before {
                     return Err(invalid("batch predecessor changed during installation"));
                 }
-                crate::windows::publish_link(&item.prepared, &item.target.path)?;
+                crate::windows::publish_link(&item.stage_path, &item.prepared, &item.target.path, &prior.file)?;
             }
         }
     }
@@ -1390,7 +1390,8 @@ impl WriteGuard {
         #[cfg(windows)]
         {
             self.verify_before_install(expected_before.unwrap(), algorithm)?;
-            crate::windows::publish_link(&prepared, &target.path)?;
+            let prior = current.as_ref().ok_or_else(|| invalid("publication lost its predecessor"))?;
+            crate::windows::publish_link(&stage, &prepared, &target.path, prior)?;
         }
     }
     crate::sync_ordered(&prepared)?;

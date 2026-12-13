@@ -267,6 +267,65 @@ pub(super) fn try_acquire_tool_process_owner_lease(
     Ok(Some(ToolProcessOwnerLease { _file: file, name }))
 }
 
+pub(super) fn remove_generation(generation: &Path, lease: &ToolProcessOwnerLease) -> io::Result<()> {
+    let root = storage::open_directory(generation.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    let name = generation.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let directory = storage::pin_for_reclamation(&root, name)?;
+    let lock = storage::open_child(&directory, TOOL_PROCESS_OWNER_LOCK_FILE.as_ref(), false)?;
+    if storage::identity(&lock)? != storage::identity(&lease._file)? || storage::links(&lock)? != 1 {
+        return Err(io::Error::other("generation changed after acquiring the owner lease"));
+    }
+    let mut entries = storage::names(&directory, usize::MAX)?;
+    entries.sort_by_key(|name| match name.to_str() {
+        Some(TOOL_PROCESS_OWNER_LOCK_FILE) => 2,
+        Some(TOOL_PROCESS_OWNER_FILE) => 1,
+        _ => 0,
+    });
+    let mut pending = vec![(directory, entries.into_iter())];
+    while let Some((parent, names)) = pending.last_mut() {
+        if let Some(name) = names.next() {
+            let child = storage::pin_for_reclamation(parent, &name)
+                .map_err(|e| io::Error::new(e.kind(), format!("cannot reclaim {name:?}: {e}")))?;
+            if child.metadata()?.is_dir() {
+                let descendants = storage::names(&child, usize::MAX)?;
+                pending.push((child, descendants.into_iter()));
+            } else {
+                storage::unlink_handle(&child)?;
+            }
+        } else {
+            storage::unlink_handle(parent)?;
+            pending.pop();
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn windows_delegation_reclaims_a_quiescent_generation_after_its_last_reader_closes() {
+    let temp = tempfile::tempdir().unwrap();
+    let generation = temp.path().join("a".repeat(64));
+    let nested = generation.join("state/invocations/bound-artifacts/input");
+    std::fs::create_dir_all(&nested).unwrap();
+    let payload = nested.join("payload");
+    std::fs::write(&payload, b"bound").unwrap();
+    std::fs::write(generation.join(TOOL_PROCESS_OWNER_FILE), b"owner").unwrap();
+    let lease = try_acquire_tool_process_owner_lease(&generation).unwrap().unwrap();
+    let other = temp.path().join("b".repeat(64));
+    std::fs::create_dir(&other).unwrap();
+    let other_lease = try_acquire_tool_process_owner_lease(&other).unwrap().unwrap();
+    assert!(remove_generation(&generation, &other_lease).is_err());
+    assert_eq!(std::fs::read(&payload).unwrap(), b"bound");
+    let held = storage::open_stable_reader(&payload).unwrap();
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        drop(held);
+    });
+    remove_generation(&generation, &lease).unwrap();
+    reader.join().unwrap();
+    assert!(!generation.exists());
+    assert!(other.join(TOOL_PROCESS_OWNER_LOCK_FILE).is_file());
+}
+
 pub(super) async fn quiesce_tool_process_owner_generation(
     generation: &Path,
     expected: &ToolProcessOwnerRecord,

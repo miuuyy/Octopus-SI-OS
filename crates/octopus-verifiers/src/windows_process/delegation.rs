@@ -154,6 +154,7 @@ pub(super) struct Attached {
     stderr: usize,
     start: usize,
     ack: usize,
+    release: usize,
 }
 
 fn duplicate(source: HANDLE, handle: usize, target: HANDLE) -> io::Result<HANDLE> {
@@ -190,6 +191,7 @@ pub struct DelegatedProcess {
     handle: OwnedHandle,
     pid: u32,
     start: Mutex<Option<(File, File)>>,
+    release: Mutex<Option<File>>,
 }
 
 impl DelegatedProcess {
@@ -222,10 +224,48 @@ impl DelegatedProcess {
         }
     }
 
+    fn released(&self, blocking: bool) -> io::Result<bool> {
+        use std::sync::TryLockError;
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+
+        drop(self.start.lock().map_err(|_| io::Error::other("tool start lock failed"))?.take());
+        let mut release = if blocking {
+            self.release.lock().map_err(|_| io::Error::other("tool release lock failed"))?
+        } else {
+            match self.release.try_lock() {
+                Ok(guard) => guard,
+                Err(TryLockError::WouldBlock) => return Ok(false),
+                Err(TryLockError::Poisoned(_)) => return Err(io::Error::other("tool release lock failed")),
+            }
+        };
+        let Some(reader) = release.as_mut() else {
+            return Ok(true);
+        };
+        if !blocking {
+            let mut available = 0;
+            checked(unsafe {
+                PeekNamedPipe(reader.as_raw_handle(), null_mut(), 0, null_mut(), &mut available, null_mut())
+            })?;
+            if available == 0 {
+                return Ok(false);
+            }
+        }
+        let mut reply = [0u8; 1];
+        reader.read_exact(&mut reply)?;
+        if reply != [1] {
+            return Err(io::Error::other("host could not release the delegated tool generation"));
+        }
+        *release = None;
+        Ok(true)
+    }
+
     fn status(&self, timeout: u32) -> io::Result<Option<ExitStatus>> {
         let handle = self.handle.as_raw_handle();
         match unsafe { WaitForSingleObject(handle, timeout) } {
             WAIT_OBJECT_0 => {
+                if !self.released(timeout != 0)? {
+                    return Ok(None);
+                }
                 let mut code = 0;
                 checked(unsafe { GetExitCodeProcess(handle, &mut code) })?;
                 Ok(Some(ExitStatus::from_raw(code)))
@@ -263,6 +303,7 @@ impl Delegation {
             grant.stderr,
             grant.start,
             grant.ack,
+            grant.release,
         ];
         if grant.pid == 0
             || values
@@ -279,8 +320,9 @@ impl Delegation {
         let stderr = owned(grant.stderr as HANDLE)?;
         let start = owned(grant.start as HANDLE)?;
         let ack = owned(grant.ack as HANDLE)?;
+        let release = owned(grant.release as HANDLE)?;
         if unsafe { GetProcessId(handle.as_raw_handle()) } != grant.pid
-            || [&stdin, &stdout, &stderr, &start, &ack]
+            || [&stdin, &stdout, &stderr, &start, &ack, &release]
                 .iter()
                 .any(|f| unsafe { GetFileType(f.as_raw_handle()) } != FILE_TYPE_PIPE)
         {
@@ -291,6 +333,7 @@ impl Delegation {
                 handle,
                 pid: grant.pid,
                 start: Mutex::new(Some((start.into(), ack.into()))),
+                release: Mutex::new(Some(release.into())),
             },
             stdin: stdin.into(),
             stdout: stdout.into(),
@@ -600,6 +643,7 @@ impl Authority {
         }
         let (mut signal, start) = broker::channel()?;
         let (ack, mut confirm) = broker::channel()?;
+        let (release, mut released) = broker::channel()?;
         let mut child = command
             .spawn()
             .map_err(|e| io::Error::other(format!("cannot spawn verified launcher: {e}")))?;
@@ -651,6 +695,7 @@ impl Authority {
                 )?,
                 start: transfer.grant(start.as_raw_handle(), None)?,
                 ack: transfer.grant(ack.as_raw_handle(), None)?,
+                release: transfer.grant(release.as_raw_handle(), None)?,
             };
             let observed = child.as_handle().try_clone_to_owned()?;
             std::thread::Builder::new()
@@ -692,15 +737,18 @@ impl Authority {
                     } else {
                         Ok(())
                     };
-                    if let Err(reason) = cleanup.and_then(|()| {
+                    let outcome = cleanup.and_then(|()| {
                         if waited == WAIT_OBJECT_0 { Ok(()) }
                         else { Err("Windows delegated launcher could not be reaped".into()) }
-                    }) {
+                    });
+                    let success = outcome.is_ok();
+                    if let Err(reason) = outcome {
                         if let Ok(mut state) = active.owner.generations.lock() {
                             state.failure.get_or_insert(reason);
                         }
                     }
                     drop(active);
+                    let _ = released.write_all(&[u8::from(success)]);
                 })?;
             transfer.pending.clear();
             Ok(grant)

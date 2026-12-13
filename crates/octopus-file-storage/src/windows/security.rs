@@ -410,6 +410,69 @@ fn verify_private(file: &File, directory: bool, scope: Scope<'_>) -> io::Result<
     Ok(())
 }
 
+pub fn verify_kernel_owner(handle: &OwnedHandle, private: &PrivateSecurity) -> io::Result<()> {
+    let mut owner = null_mut();
+    let mut descriptor = null_mut();
+    let error = unsafe {
+        GetSecurityInfo(
+            handle.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    if error != 0 {
+        return Err(io::Error::from_raw_os_error(error as i32));
+    }
+    let own = !owner.is_null() && unsafe { EqualSid(private.user_sid(), owner) } != 0;
+    unsafe {
+        LocalFree(descriptor);
+    }
+    if !own {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "local kernel object belongs to another user",
+        ));
+    }
+    Ok(())
+}
+
+pub fn file_reader_name(peer: &str, path: &Path) -> io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    let (parent, name) = super::parent(path)?;
+    let (volume, index) = super::identity(&parent)?;
+    let mut digest = blake3::Hasher::new();
+    digest.update(&volume.to_le_bytes());
+    digest.update(&index.to_le_bytes());
+    for unit in name.encode_wide() {
+        digest.update(&unit.to_le_bytes());
+    }
+    Ok(format!(r"Local\Octopus.ProcessAuthority.FileReader.{}.{peer}", digest.finalize())
+        .encode_utf16().chain([0]).collect())
+}
+
+fn registered_file_reader(peer: &str, path: &Path) -> io::Result<bool> {
+    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows_sys::Win32::Storage::FileSystem::READ_CONTROL;
+    use windows_sys::Win32::System::Threading::OpenMutexW;
+    let name = file_reader_name(peer, path)?;
+    let raw = unsafe { OpenMutexW(READ_CONTROL, 0, name.as_ptr()) };
+    if raw.is_null() {
+        let error = io::Error::last_os_error();
+        return match error.raw_os_error() {
+            Some(code) if code == ERROR_FILE_NOT_FOUND as i32 => Ok(false),
+            _ => Err(error),
+        };
+    }
+    let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+    verify_kernel_owner(&handle, &PrivateSecurity::new()?)?;
+    Ok(true)
+}
+
 struct ChangeLock(OwnedHandle);
 
 pub fn lock_acl_changes() -> io::Result<impl Drop> {
@@ -478,6 +541,53 @@ impl FileAcl {
             acl,
             protected: control & SE_DACL_PROTECTED != 0,
         })
+    }
+
+    fn copy_file_readers(
+        &self,
+        path: &Path,
+        destination: *mut ACL,
+        copied: &mut std::collections::BTreeSet<String>,
+    ) -> io::Result<()> {
+        use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+        let mut insert = u32::from(unsafe { (*destination).AceCount });
+        for index in 0..insert {
+            let mut row = null_mut();
+            if unsafe { GetAce(destination, index, &mut row) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if u32::from(unsafe { (*row.cast::<ACE_HEADER>()).AceFlags }) & INHERITED_ACE != 0 {
+                insert = index;
+                break;
+            }
+        }
+        for index in 0..u32::from(unsafe { (*self.acl).AceCount }) {
+            let mut row = null_mut();
+            if unsafe { GetAce(self.acl, index, &mut row) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let header = unsafe { &*row.cast::<ACE_HEADER>() };
+            if u32::from(header.AceType) != ACCESS_ALLOWED_ACE_TYPE || header.AceFlags != 0
+                || usize::from(header.AceSize) < size_of::<ACCESS_ALLOWED_ACE>()
+                || unsafe { (*row.cast::<ACCESS_ALLOWED_ACE>()).Mask } != FILE_GENERIC_READ
+            {
+                continue;
+            }
+            let sid = unsafe { addr_of_mut!((*row.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast() };
+            if !package_sid(sid) {
+                continue;
+            }
+            let peer = User::text(sid)?;
+            if copied.contains(&peer) || !registered_file_reader(&peer, path)? {
+                continue;
+            }
+            if unsafe { AddAce(destination, ACL_REVISION_DS, insert, row, u32::from(header.AceSize)) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            copied.insert(peer);
+            insert += 1;
+        }
+        Ok(())
     }
 
     fn copy_to(&mut self, destination: *mut ACL, parent: bool) -> io::Result<bool> {
@@ -554,8 +664,17 @@ pub(crate) fn install_publication_access(
     installed: &File,
     previous: Option<&File>,
 ) -> io::Result<()> {
-    use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, WRITE_DAC};
     let _lock = lock_acl_changes()?;
+    set_publication_access(path, path, installed, previous)
+}
+
+pub(super) fn set_publication_access(
+    path: &Path,
+    location: &Path,
+    installed: &File,
+    previous: Option<&File>,
+) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, WRITE_DAC};
     let mut source = FileAcl::read(previous.unwrap_or(installed))
         .map_err(|e| super::operation(path, "read predecessor ACL", e))?;
     let mut buffer = vec![0u32; 16383];
@@ -565,6 +684,13 @@ pub(crate) fn install_publication_access(
     }
     let protected = previous.is_some() && source.protected;
     let mut changed = source.copy_to(acl, false)?;
+    let mut copied = std::collections::BTreeSet::new();
+    if previous.is_some() {
+        source.copy_file_readers(path, acl, &mut copied)?;
+    }
+    if location == path {
+        FileAcl::read(installed)?.copy_file_readers(path, acl, &mut copied)?;
+    }
     if !protected {
         let parent = super::walk(
             path.parent()
@@ -597,7 +723,7 @@ pub(crate) fn install_publication_access(
         (*acl).AclSize = u16::try_from(size.AclBytesInUse)
             .map_err(|_| super::invalid("publication access list exceeds Windows limit"))?;
     }
-    let handle = super::checked_access(path, installed, READ_CONTROL | WRITE_DAC, super::SHARING)?;
+    let handle = super::checked_access(location, installed, READ_CONTROL | WRITE_DAC, super::SHARING)?;
     let mut descriptor = SECURITY_DESCRIPTOR::default();
     let raw = std::ptr::from_mut(&mut descriptor).cast();
     let control = SE_DACL_AUTO_INHERIT_REQ | SE_DACL_AUTO_INHERITED
@@ -615,7 +741,7 @@ pub(crate) fn install_publication_access(
     if observed.protected != protected || !same_entries(acl, observed.acl)? {
         return Err(super::invalid("publication did not retain the exact destination access list"));
     }
-    if super::identity(installed)? != super::identity(&super::open_regular(path)?)? {
+    if super::identity(installed)? != super::identity(&super::open_regular(location)?)? {
         return Err(super::invalid(
             "publication changed identity during ACL installation",
         ));

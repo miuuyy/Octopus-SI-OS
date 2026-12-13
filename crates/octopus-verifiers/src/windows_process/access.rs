@@ -170,6 +170,7 @@ pub struct Access {
     applied: Vec<(PathBuf, File, u32)>,
     external: Vec<(PathBuf, File, u32)>,
     registrations: Vec<OwnedHandle>,
+    file_readers: BTreeMap<PathBuf, OwnedHandle>,
 }
 
 impl Access {
@@ -263,9 +264,34 @@ impl Access {
         self.clear()
     }
 
+    fn release_file_reader(&mut self, path: &Path, pinned: &File) -> io::Result<()> {
+        let _lock = storage::lock_acl_changes()?;
+        self.file_readers.remove(path);
+        let security = storage::PrivateSecurity::new()?;
+        match target(path, security.user_sid()) {
+            Ok(Target::Owned(current)) => {
+                if !current.metadata()?.is_file() {
+                    return Err(io::Error::other("file read slot now names a directory"));
+                }
+                if storage::identity(&current)? != storage::identity(pinned)? {
+                    change(&current, self.sid, REVOKE_ACCESS, 0, 0)?;
+                }
+                Ok(())
+            }
+            Ok(Target::External(_)) => Err(io::Error::other("file read slot changed owner")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
     fn clear(&mut self) -> Result<(), String> {
         let mut errors = Vec::new();
         while let Some((path, file, _)) = self.applied.pop() {
+            if self.file_readers.contains_key(&path) {
+                if let Err(error) = self.release_file_reader(&path, &file) {
+                    errors.push(format!("cannot release file reader '{}': {error}", path.display()));
+                }
+            }
             if let Err(error) = change(&file, self.sid, REVOKE_ACCESS, 0, 0) {
                 errors.push(format!(
                     "cannot release '{}' from AppContainer: {error}",
@@ -373,6 +399,7 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
         applied: vec![],
         external: vec![],
         registrations: vec![],
+        file_readers: BTreeMap::new(),
     };
     let security = storage::PrivateSecurity::new().map_err(|e| e.to_string())?;
     for (path, rule) in rules {
@@ -383,6 +410,15 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
                 path.display()
             ));
         }
+        let read_slot = policy.delegate && policy.owner_sid.is_none()
+            && policy.delegated_profile.is_none() && !rule.protected
+            && rule.tree == FILE_GENERIC_READ && rule.object & !FILE_GENERIC_READ == 0
+            && policy.delegated_read_slots.values().any(|root| *root == path);
+        let _binding = if read_slot {
+            Some(storage::lock_acl_changes().map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
         let file = match target(&path, security.user_sid()) {
             Ok(Target::Owned(file)) => file,
             Ok(Target::External(file)) => {
@@ -434,11 +470,13 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
             }
             continue;
         }
-        if directory && policy.delegate && policy.owner_sid.is_none()
-            && rule.tree == FILE_GENERIC_READ && rule.object & !FILE_GENERIC_READ == 0
-            && policy.delegated_read_slots.values().any(|root| *root == path)
-        {
-            granted.registrations.push(super::peers::register_reader(sid, &file).map_err(error)?);
+        if read_slot {
+            if directory {
+                granted.registrations.push(super::peers::register_reader(sid, &file).map_err(error)?);
+            } else {
+                let scope = super::peers::register_file_reader(sid, &path).map_err(error)?;
+                granted.file_readers.insert(path.clone(), scope);
+            }
         }
         if policy.private_environment_roots.contains(&path) {
             let writable = policy.write.contains(&path);

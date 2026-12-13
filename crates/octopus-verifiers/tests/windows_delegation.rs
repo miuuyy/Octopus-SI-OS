@@ -26,6 +26,19 @@ mod probe {
         cwd.parent().unwrap().join("door-state")
     }
 
+    fn record(cwd: &Path) -> std::path::PathBuf {
+        cwd.parent().unwrap().join("records").join("Запись.json")
+    }
+
+    fn read_slot(cwd: &Path, expected: &[u8]) {
+        let file = record(cwd);
+        let exact = octopus_verifiers::process_authority::resolve_process_exact_path(&file).unwrap();
+        assert_eq!(fs::read(&exact).unwrap(), expected);
+        assert!(fs::write(&exact, b"overwrite").is_err());
+        assert!(fs::read(file.with_file_name("unrelated.json")).is_err());
+        assert!(fs::read_dir(file.parent().unwrap()).is_err());
+    }
+
     fn prepare(cwd: &Path, bin: &str, argument: &str, door: bool) -> PreparedProcess {
         let allowed = if door {
             vec![cwd.join("tool.exe")]
@@ -48,10 +61,12 @@ mod probe {
         if door {
             authority.optional_read_root_slots.insert("host_root".into());
             authority.read_root_slots.insert("owner_root".into());
+            authority.read_root_slots.insert("record".into());
         }
         let slots = [
             ("host_root".into(), cwd.parent().unwrap().join("host")),
             ("owner_root".into(), owner.clone()),
+            ("record".into(), record(cwd)),
         ].into();
         let mut resolved = authority.resolve(cwd, &slots, &Default::default(), [cwd.to_owned()], write, allowed, [])
             .unwrap().authority;
@@ -77,6 +92,17 @@ mod probe {
             return Err("incorrect tool identity".into());
         }
         let cwd = env::current_dir().unwrap();
+        let file = record(&cwd);
+        storage::prepare_publication_lock(cwd.parent().unwrap()).unwrap();
+        use octopus_file_storage::publication::{publish, PublicationOutcome};
+        use sha2::{Digest, Sha256};
+        let mut before = hex::encode(Sha256::digest(b"first"));
+        for (id, bytes) in [("second", b"second".as_slice()), ("third", b"third".as_slice())] {
+            let operation = format!("{id}-{}", std::process::id());
+            let receipt = publish(&file, &operation, Some(&before), bytes).unwrap();
+            assert_eq!(receipt.outcome, PublicationOutcome::Applied);
+            before = receipt.after_hash.unwrap();
+        }
         let directory = storage::open_directory(&door_state(&cwd)).unwrap();
         assert!(storage::verify_private_directory_handle(&directory).is_err());
         windows_process::verify_running_directory(&door_state(&cwd)).unwrap();
@@ -135,6 +161,7 @@ mod probe {
         assert_eq!(fs::read(host.join("private")).unwrap(), b"secret");
         assert!(fs::write(host.join("forbidden"), []).is_err());
         verify_volumes(cwd);
+        read_slot(cwd, b"first");
         let mut process = prepare(cwd, "tool.exe", "unverified", false);
         process
             .environment
@@ -155,11 +182,20 @@ mod probe {
         .unwrap();
         let job = ProcessJob::new().unwrap();
         let mut child = delegation.spawn(&job).unwrap();
+        read_slot(cwd, b"third");
         drop(input);
         assert_eq!(storage::open_child(&directory, DECODE.as_ref(), false).unwrap_err().kind(),
             std::io::ErrorKind::NotFound);
         assert_eq!(job.active_processes().unwrap(), 1);
         assert!(child.process.try_wait().unwrap().is_none());
+        if env::args().nth(1).as_deref() == Some("aborted") {
+            job.terminate(1).unwrap();
+            let status = child.process.wait().unwrap();
+            assert!(!status.success());
+            assert_eq!(child.process.try_wait().unwrap(), Some(status));
+            assert!(child.process.resume().is_err());
+            return;
+        }
         child.process.resume().unwrap();
         assert!(child.process.resume().is_err());
         let mut ready = [0; 5];
@@ -175,12 +211,15 @@ mod probe {
         storage::verify_private_directory(&cwd.join("output")).unwrap();
         if interrupt {
             job.terminate(1).unwrap();
-            assert!(!child.process.wait().unwrap().success());
+            let status = child.process.wait().unwrap();
+            assert!(!status.success());
+            assert_eq!(child.process.try_wait().unwrap(), Some(status));
             return;
         }
         child.stdin.write_all(b"payload").unwrap();
         drop(child.stdin);
         let status = child.process.wait().unwrap();
+        assert_eq!(child.process.try_wait().unwrap(), Some(status));
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         child.stdout.read_to_end(&mut stdout).unwrap();
@@ -270,7 +309,11 @@ mod probe {
             fs::copy(&executable, cwd.join(bin)).unwrap();
         }
         env::set_var("OCTOPUS_WINDOWS_PROCESS_AUTHORITY", cwd.join(LAUNCHER));
-        for mode in ["interrupt", "door"] {
+        storage::create_private_directory(record(&cwd).parent().unwrap()).unwrap();
+        fs::write(record(&cwd).with_file_name("unrelated.json"), b"unrelated").unwrap();
+        for mode in ["interrupt", "aborted", "door"] {
+            fs::write(record(&cwd), b"first").unwrap();
+            let prior = storage::open_regular(&record(&cwd)).unwrap();
             let process = prepare(&cwd, "door.exe", mode, true);
             let output = process
                 .command()
@@ -285,6 +328,9 @@ mod probe {
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
+            let current = storage::open_regular(&record(&cwd)).unwrap();
+            assert_ne!(storage::identity(&current).unwrap(), storage::identity(&prior).unwrap());
+            storage::verify_private_file(&current).unwrap();
             storage::verify_private_directory(&cwd.join("output")).unwrap();
             storage::verify_private_file(&storage::open_regular(&cwd.join("output/interrupted")).unwrap()).unwrap();
         }

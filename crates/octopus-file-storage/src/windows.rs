@@ -29,7 +29,7 @@ mod security;
 pub(crate) use security::install_publication_access;
 pub(crate) use security::restricted;
 pub use security::{
-    PrivateSecurity, lock_acl_changes, private_directory_blocks_inheritance,
+    PrivateSecurity, file_reader_name, lock_acl_changes, private_directory_blocks_inheritance, verify_kernel_owner,
     register_private_acl_peer_check, verify_private_directory,
     verify_private_directory_handle, verify_private_file, verify_running_directory, with_running_file,
     verify_private_host_directory, verify_private_host_file,
@@ -677,6 +677,30 @@ pub fn open_regular_rw(path: &Path) -> io::Result<File> {
     open_path(path, FILE_GENERIC_READ | FILE_GENERIC_WRITE, Some(false))
 }
 
+pub fn pin_for_reclamation(parent: &File, name: &OsStr) -> io::Result<File> {
+    let current = validate(inspect_child(parent, name)?, None)?;
+    let directory = current.metadata()?.is_dir();
+    let expected = identity(&current)?;
+    let access = if directory { DELETE | FILE_LIST_DIRECTORY | FILE_TRAVERSE } else { DELETE };
+    let mut wide = valid_name(name)?;
+    let handle = wait_for_handles(&[ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION], || {
+        open_native(
+            Some(parent),
+            &mut wide,
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nt::FILE_OPEN,
+            nt::FILE_WRITE_THROUGH,
+            None,
+        )
+    })?;
+    let pinned = validate(handle, Some(directory))?;
+    if identity(&pinned)? != expected {
+        return Err(invalid("entry changed while waiting to reclaim it"));
+    }
+    Ok(pinned)
+}
+
 pub fn open_child_for_removal(parent: &File, name: &OsStr) -> io::Result<File> {
     validate(
         raw_child(
@@ -920,7 +944,17 @@ pub fn rename(source: &Path, destination: &Path, replace: bool) -> io::Result<()
     rename_at(&src, &dst_parent, dst_name, replace)
 }
 
-pub(crate) fn publish_link(prepared: &File, destination: &Path) -> io::Result<()> {
+pub(crate) fn publish_link(
+    stage: &Path,
+    prepared: &File,
+    destination: &Path,
+    previous: &File,
+) -> io::Result<()> {
+    let _lock = lock_acl_changes()?;
+    if identity(&open_regular(destination)?)? != identity(previous)? {
+        return Err(invalid("publication predecessor changed during access preparation"));
+    }
+    security::set_publication_access(destination, stage, prepared, Some(previous))?;
     let name = destination
         .file_name()
         .ok_or_else(|| invalid("file publication requires a name"))?;
