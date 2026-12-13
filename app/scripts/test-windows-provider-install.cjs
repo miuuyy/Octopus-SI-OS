@@ -92,7 +92,8 @@ async function verifyProvider(root, home) {
     const child = spawn(path.join(root, "bin/octopus-windows-process-authority.exe"),
       [JSON.stringify(policy), executable, "app-server",
         "-c", "project_doc_max_bytes=0", "-c", "features.plugins=false", "-c", "features.shell_snapshot=false",
-        "-c", "skills.include_instructions=false", "-c", 'model_provider="fixture"',
+        "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false",
+        "-c", 'model_provider="fixture"',
         "-c", 'model_providers.fixture={name="Octopus installed provider check",base_url="http://127.0.0.1:1/v1",wire_api="responses",supports_websockets=false}',
       ], {
         windowsHide: true, cwd: account, stdio: ["pipe", "pipe", "inherit"],

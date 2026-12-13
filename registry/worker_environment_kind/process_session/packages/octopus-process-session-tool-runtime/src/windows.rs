@@ -163,14 +163,7 @@ impl ToolJob {
         })
     }
 
-    pub(super) fn spawn(
-        &self,
-        command: &mut tokio::process::Command,
-        delegation: Option<PreparedDelegation>,
-    ) -> io::Result<ToolChild> {
-        let Some(delegation) = delegation else {
-            return command.spawn().map(ToolChild::direct);
-        };
+    pub(super) fn spawn_delegated(&self, delegation: PreparedDelegation) -> io::Result<ToolChild> {
         let carrier = delegation
             .owner_decode
             .map(|(directory, bytes)| {
@@ -544,47 +537,44 @@ fn exact_publications(
 
 pub(super) fn prepare_delegation(
     ctx: &InterfaceLiftContext,
-    mut prepared: process_authority::PreparedProcess,
     source: Source<'_>,
     generation: String,
     generation_dir: &Path,
     formation: Option<&WorkerEnvironmentFormation>,
+    max_bytes: u64,
+) -> Result<PreparedDelegation, ToolProcessInvokeError> {
+    let unavailable = ToolProcessInvokeError::Unavailable;
+    let formation =
+        formation.ok_or_else(|| unavailable("delegation requires a formation".into()))?;
+    let owner_decode = source
+        .owner_decode(ctx, formation, max_bytes)
+        .map_err(unavailable)?;
+    let request = DelegateRequest {
+        tool: match &source {
+            Source::Invoke { descriptor, .. } => descriptor.id.as_str().to_owned(),
+            Source::Release { .. } => String::new(),
+        },
+        movement_seq: source.movement_seq(),
+        generation,
+        owner_decode_hash: owner_decode
+            .as_deref()
+            .map(|bytes| ContentHash::of_bytes(bytes).to_hex()),
+    };
+    let delegation = PreparedDelegation {
+        launch: windows_process::delegate(request).map_err(unavailable)?,
+        owner_decode: owner_decode.map(|bytes| (generation_dir.to_path_buf(), bytes)),
+    };
+    Ok(delegation)
+}
+
+pub(super) fn authorize_direct_publications(
+    prepared: &mut process_authority::PreparedProcess,
+    source: Source<'_>,
     arguments: Option<&serde_json::Value>,
     durable: Option<&Path>,
     max_bytes: u64,
-) -> Result<
-    (
-        process_authority::PreparedProcess,
-        Option<PreparedDelegation>,
-    ),
-    ToolProcessInvokeError,
-> {
+) -> Result<(), ToolProcessInvokeError> {
     let unavailable = ToolProcessInvokeError::Unavailable;
-    let restricted =
-        windows_process::restricted_parent().map_err(|error| unavailable(error.to_string()))?;
-    if restricted {
-        let formation =
-            formation.ok_or_else(|| unavailable("delegation requires a formation".into()))?;
-        let owner_decode = source
-            .owner_decode(ctx, formation, max_bytes)
-            .map_err(unavailable)?;
-        let request = DelegateRequest {
-            tool: match &source {
-                Source::Invoke { descriptor, .. } => descriptor.id.as_str().to_owned(),
-                Source::Release { .. } => String::new(),
-            },
-            movement_seq: source.movement_seq(),
-            generation,
-            owner_decode_hash: owner_decode
-                .as_deref()
-                .map(|bytes| ContentHash::of_bytes(bytes).to_hex()),
-        };
-        let delegation = PreparedDelegation {
-            launch: windows_process::delegate(request, &mut prepared).map_err(unavailable)?,
-            owner_decode: owner_decode.map(|bytes| (generation_dir.to_path_buf(), bytes)),
-        };
-        return Ok((prepared, Some(delegation)));
-    }
     if prepared.executable != prepared.program
         && let Source::Invoke {
             descriptor,
@@ -609,7 +599,7 @@ pub(super) fn prepare_delegation(
             .authorize_publications(publications)
             .map_err(unavailable)?;
     }
-    Ok((prepared, None))
+    Ok(())
 }
 
 mod roots;

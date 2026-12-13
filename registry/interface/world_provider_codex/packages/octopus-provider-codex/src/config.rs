@@ -367,6 +367,7 @@ default_mode_request_user_input = true
 
 [skills]
 include_instructions = false
+bundled.enabled = false
 
 [tools.experimental_request_user_input]
 enabled = true
@@ -1419,10 +1420,8 @@ mod tests {
             cfg.contains("web_search = \"disabled\""),
             "curated config must pin web_search disabled: {cfg}"
         );
-        assert!(
-            cfg.contains("include_instructions = false"),
-            "curated config must pin skills.include_instructions off: {cfg}"
-        );
+        assert_eq!(isolated["skills"]["include_instructions"].as_bool(), Some(false));
+        assert_eq!(isolated["skills"]["bundled"]["enabled"].as_bool(), Some(false));
         assert!(
             cfg.contains("include_apps_instructions = false"),
             "curated config must pin apps instructions off: {cfg}"
@@ -1524,6 +1523,7 @@ mod tests {
             let config = std::fs::read_to_string(home.join(CODEX_CONFIG_FILE_NAME)).unwrap();
             let values: toml::Table = toml::from_str(&config).unwrap();
             assert_eq!(values["cli_auth_credentials_store"].as_str(), Some("ephemeral"));
+            assert_eq!(values["skills"]["bundled"]["enabled"].as_bool(), Some(false));
         }
         std::fs::write(a.join(CODEX_AUTH_FILE_NAME), b"unrelated").unwrap();
         assert!(prepare("a").is_err());

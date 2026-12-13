@@ -80,35 +80,17 @@ fn windows_git_pointer_requires_authority_over_the_common_root() {
     );
 }
 
-fn check_unproven_delegation(work: &Path, enabled: bool) {
+fn check_unproven_delegation(enabled: bool) {
     use octopus_verifiers::windows_process::{DelegateRequest, ProcessJob, delegate};
 
     eprintln!("AppContainer probe: checking unproven delegation (granted={enabled})");
-    let probe = std::env::current_exe().unwrap();
-    let mut prepared = ProcessAuthority::resolve(
-        [],
-        [],
-        [],
-        [],
-        [],
-        [],
-        false,
-        false,
-        false,
-        false,
-        false,
-        ProcessSandboxMode::Enforced,
-    )
-    .unwrap()
-    .prepare(probe.to_str().unwrap(), &[], work, None, work)
-    .unwrap();
     let request = DelegateRequest {
         tool: "probe".into(),
         movement_seq: 1,
         generation: "0".repeat(64),
         owner_decode_hash: None,
     };
-    let delegation = delegate(request, &mut prepared).unwrap();
+    let delegation = delegate(request).unwrap();
     let job = ProcessJob::new().unwrap();
     let error = delegation
         .spawn(&job)
@@ -143,7 +125,6 @@ fn windows_process_enforces_exact_roots() {
         let denied = open_local_pipe(&outside.join("test.sock"), LocalPipeMode::Bind).unwrap_err();
         assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);
         check_unproven_delegation(
-            &writable,
             std::env::var("PROBE_DELEGATION").unwrap() == "yes",
         );
         eprintln!("AppContainer probe: unproven delegation refused");

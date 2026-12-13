@@ -125,14 +125,10 @@ impl PreparedProcess {
 
 pub struct Delegation(DelegateRequest);
 
-pub fn delegate(
-    request: DelegateRequest,
-    prepared: &mut PreparedProcess,
-) -> Result<Delegation, String> {
+pub fn delegate(request: DelegateRequest) -> Result<Delegation, String> {
     if !super::restricted_parent().map_err(|e| e.to_string())? {
         return Err("Windows delegated tool request requires a confined parent".into());
     }
-    prepared.windows_policy()?;
     super::bind_private_acl_peers().map_err(|e| e.to_string())?;
     Ok(Delegation(request))
 }

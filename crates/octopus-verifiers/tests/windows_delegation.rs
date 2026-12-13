@@ -47,8 +47,6 @@ mod probe {
         };
         let write = if door {
             vec![door_state(cwd)]
-        } else if argument == "unverified" {
-            vec![cwd.to_owned()]
         } else {
             vec![cwd.join("output")]
         };
@@ -62,11 +60,14 @@ mod probe {
             authority.optional_read_root_slots.insert("host_root".into());
             authority.read_root_slots.insert("owner_root".into());
             authority.read_root_slots.insert("record".into());
+        } else {
+            authority.read_root_slots.insert("registry_artifact_root".into());
         }
         let slots = [
             ("host_root".into(), cwd.parent().unwrap().join("host")),
             ("owner_root".into(), owner.clone()),
             ("record".into(), record(cwd)),
+            ("registry_artifact_root".into(), cwd.parent().unwrap().join("artifact")),
         ].into();
         let mut resolved = authority.resolve(cwd, &slots, &Default::default(), [cwd.to_owned()], write, allowed, [])
             .unwrap().authority;
@@ -162,10 +163,9 @@ mod probe {
         assert!(fs::write(host.join("forbidden"), []).is_err());
         verify_volumes(cwd);
         read_slot(cwd, b"first");
-        let mut process = prepare(cwd, "tool.exe", "unverified", false);
-        process
-            .environment
-            .insert("UNVERIFIED_INPUT".into(), "denied".into());
+        let coordinate = cwd.parent().unwrap().join("artifact");
+        assert!(octopus_file_storage::canonicalize(&coordinate).is_err());
+        env::set_var("UNVERIFIED_INPUT", "denied");
         let directory = storage::open_directory(&door_state(cwd)).unwrap();
         let mut input = storage::create_private_temporary_child(&directory, DECODE.as_ref()).unwrap();
         input.write_all(b"decoded call").unwrap();
@@ -177,7 +177,6 @@ mod probe {
                 generation: (if interrupt { "b" } else { "a" }).repeat(64),
                 owner_decode_hash: Some(octopus_ledger::ContentHash::of_bytes(b"decoded call").to_hex()),
             },
-            &mut process,
         )
         .unwrap();
         let job = ProcessJob::new().unwrap();
@@ -208,6 +207,7 @@ mod probe {
             );
         }
         assert_eq!(&ready, b"ready");
+        assert!(fs::read(coordinate.join("memory")).is_err());
         storage::verify_private_directory(&cwd.join("output")).unwrap();
         if interrupt {
             job.terminate(1).unwrap();
@@ -236,6 +236,9 @@ mod probe {
     fn tool() {
         assert!(windows_process::restricted_parent().unwrap());
         verify_volumes(&env::current_dir().unwrap());
+        let artifact = env::current_dir().unwrap().parent().unwrap().join("artifact");
+        assert_eq!(fs::read(artifact.join("memory")).unwrap(), b"only the tool can read this");
+        assert!(fs::write(artifact.join("extra"), []).is_err());
         assert!(env::var_os("LOCALAPPDATA").is_some_and(|path| Path::new(&path).is_absolute()));
         if env::args().nth(1).as_deref() == Some("interrupt") {
             fs::write("output/interrupted", b"partial").unwrap();
@@ -294,6 +297,9 @@ mod probe {
         let cwd = fixture.path().canonicalize().unwrap().join("Windows room Ω");
         storage::create_private_directory(&cwd).unwrap();
         storage::create_private_directory(&door_state(&cwd)).unwrap();
+        let artifact = cwd.parent().unwrap().join("artifact");
+        storage::create_private_directory(&artifact).unwrap();
+        fs::write(artifact.join("memory"), b"only the tool can read this").unwrap();
         let host = cwd.parent().unwrap().join("host");
         storage::create_private_directory(&host).unwrap();
         fs::write(host.join("private"), b"secret").unwrap();

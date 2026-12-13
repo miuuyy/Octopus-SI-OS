@@ -249,7 +249,11 @@ A confined door with sandbox delegation can request a tool by its movement
 sequence, tool id and process generation. The host reads the delivery and its
 artifact from the ledger, checks the grant and forms the worker environment and
 process authority again. It resolves the executable, arguments, environment
-and working directory itself. The executable must also match a file held open
+and working directory itself. A confined door passes the tool identity,
+source movement, generation and any owner decoding evidence. It does not
+open the tool's read roots to construct a second launch policy. For example,
+a memory tool can read the configured artifact directory while the door
+knows only its location. The executable must also match a file held open
 from the door's execution grant. The host starts the verified launcher
 suspended and attaches it to the door's and generation's jobs. The door
 receives the standard streams, a handle for waiting and reading the exit

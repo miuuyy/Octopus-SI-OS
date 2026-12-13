@@ -2308,6 +2308,22 @@ struct PreparedToolLaunch {
 }
 
 impl PreparedToolLaunch {
+    fn command(&self) -> tokio::process::Command {
+        let mut command = tokio::process::Command::from(self.prepared.command());
+        command.env_clear();
+        #[cfg(unix)]
+        command.envs(&self.prepared.environment).envs(&self.environment);
+        #[cfg(windows)]
+        command.envs(&self.environment).envs(&self.prepared.environment);
+        command
+            .current_dir(&self.cwd)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        command
+    }
+
     fn resolve(
         ctx: &InterfaceLiftContext,
         declaration: &ToolProcessDeclaration,
@@ -2598,44 +2614,50 @@ impl ToolProcessClient {
             .map_err(ToolProcessInvokeError::Unavailable)?;
         let durable_var = materialize_tool_process_durable_dir(ctx, formation)
             .map_err(ToolProcessInvokeError::Unavailable)?;
-        let PreparedToolLaunch { prepared, environment, cwd, host_io_limits } =
-            PreparedToolLaunch::resolve(
-                ctx, declaration, arguments, worker_environment_kind, environment, execution,
-                &generation_dir, materialized, durable_var.as_deref(),
-            )?;
-        #[cfg(windows)]
-        let (prepared, delegation) = windows::prepare_delegation(
-            ctx, prepared, source, process_key, &generation_dir, formation, arguments, durable_var.as_deref(),
-            host_io_limits.max_payload_bytes,
-        )?;
-        let executable = prepared.executable.clone();
-        let sandbox_profile = prepared.sandbox_profile.clone();
-        let mut command = tokio::process::Command::from(prepared.command());
+        let executable = execution.executable.clone();
+        let resolve = || PreparedToolLaunch::resolve(
+            ctx, declaration, arguments, worker_environment_kind, environment, execution,
+            &generation_dir, materialized, durable_var.as_deref(),
+        );
         #[cfg(unix)]
-        command.process_group(0);
-        #[cfg(unix)]
-        configure_tool_process_owner_lease(&mut command, &owner_lease);
-        #[cfg(windows)]
-        let owner = {
-            use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
-            command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
-            windows::ToolJob::new(owner_lease, prepared.allows_process_signals() && prepared.allows_sandbox_delegation())?
+        let (launch, host_io_limits, sandbox_profile) = {
+            let direct = resolve()?;
+            let mut command = direct.command();
+            command.process_group(0);
+            configure_tool_process_owner_lease(&mut command, &owner_lease);
+            (command.spawn(), direct.host_io_limits, direct.prepared.sandbox_profile)
         };
-        command.env_clear();
-        #[cfg(unix)]
-        command.envs(prepared.environment).envs(environment);
         #[cfg(windows)]
-        command.envs(environment).envs(prepared.environment);
-        command
-            .current_dir(&cwd)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        let launch = command.spawn();
-        #[cfg(windows)]
-        let launch = owner.spawn(&mut command, delegation);
+        let (owner, launch, host_io_limits, sandbox_profile) = {
+            use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+            if octopus_verifiers::windows_process::restricted_parent()
+                .map_err(|e| ToolProcessInvokeError::Unavailable(e.to_string()))?
+            {
+                let limits = ctx.required_host_io_limits().map_err(ToolProcessInvokeError::Unavailable)?;
+                let delegation = windows::prepare_delegation(
+                    ctx, source, process_key, &generation_dir, formation, limits.max_payload_bytes,
+                )?;
+                let authority = &declaration.authority;
+                let owner = windows::ToolJob::new(
+                    owner_lease, authority.allow_process_signals && authority.allow_sandbox_delegation,
+                )?;
+                let child = owner.spawn_delegated(delegation);
+                (owner, child, limits, None)
+            } else {
+                let mut direct = resolve()?;
+                windows::authorize_direct_publications(
+                    &mut direct.prepared, source, arguments, durable_var.as_deref(),
+                    direct.host_io_limits.max_payload_bytes,
+                )?;
+                let owner = windows::ToolJob::new(
+                    owner_lease, direct.prepared.allows_process_signals() && direct.prepared.allows_sandbox_delegation(),
+                )?;
+                let mut command = direct.command();
+                command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+                let child = command.spawn().map(windows::ToolChild::direct);
+                (owner, child, direct.host_io_limits, direct.prepared.sandbox_profile)
+            }
+        };
         let mut child = launch.map_err(|error| {
             ToolProcessInvokeError::Unavailable(format!(
                 "tool process '{}' failed to spawn: {error}",
