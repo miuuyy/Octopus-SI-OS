@@ -237,6 +237,31 @@ fn validate_input_rows(
 }
 
 impl ProviderHandoffSession {
+    pub fn provider_inputs_before(
+        &self,
+        ctx: &InterfaceLiftContext,
+        run: &RunId,
+        before: u64,
+        turn_input: Option<&ArtifactRef>,
+    ) -> Result<Vec<(u64, ArtifactRef)>, String> {
+        self.validate_context(ctx)?;
+        let mut index = self.index()?;
+        index.catch_up()?;
+        if before > index.next_seq {
+            return Err("provider reader advanced beyond its recovery evidence".into());
+        }
+        let mut sources = index.coordinate_outbounds.iter()
+            .filter(|(coordinate, _)| coordinate.run == run.as_str())
+            .flat_map(|(_, sources)| sources)
+            .filter(|source| source.seq < before)
+            .collect::<Vec<_>>();
+        sources.sort_unstable_by_key(|source| std::cmp::Reverse(source.seq));
+        Ok(sources.into_iter()
+            .take_while(|source| Some(&source.artifact) != turn_input)
+            .map(|source| (source.seq, source.artifact.clone()))
+            .collect())
+    }
+
     pub fn completed_source_candidates(
         &self,
         ctx: &InterfaceLiftContext,

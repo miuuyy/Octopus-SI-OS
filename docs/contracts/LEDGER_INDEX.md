@@ -175,6 +175,13 @@ therefore does not determine how many complete grants must be in memory.
 Other recovery readers validate their selected referenced grant content without copying
 unused authority into every historical movement.
 
+When a provider restarts while waiting for a result, its reader may already
+have passed the matching input. Recovery looks up inputs for that run before
+the reader's saved position, stopping at the original turn input when present.
+It checks the call identity and replays the admitted movement before delivering
+the result. A Stop already processing a result keeps its recorded sequence.
+The ordinary reader handles inputs at or beyond the saved position.
+
 ## Caches over the JSON on disk
 
 The ledger is one truth surface. The descriptor and run JSON on disk is the
