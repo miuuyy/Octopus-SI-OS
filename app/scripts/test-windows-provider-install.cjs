@@ -72,7 +72,7 @@ async function verifyProvider(root, home) {
   assert.equal(authority.allow_windows_identity_services, true);
   assert.ok(require(path.join(bin, "codex-cli-receipt.json")).windows_source);
   const storage = require(path.join(root, "electron/windowsStorage.cjs"));
-  const account = path.join(home, "Provider profile");
+  const account = path.join(home, "Профиль Windows");
   const runs = path.join(home, "Records");
   storage.privateDirectorySync(account);
   storage.privateDirectorySync(runs);
@@ -85,35 +85,62 @@ async function verifyProvider(root, home) {
     network: authority.allow_network,
     application_launch: false, delegate: false, process_signals: false,
   };
-  const child = spawn(path.join(root, "bin/octopus-windows-process-authority.exe"),
-    [JSON.stringify(policy), executable, "app-server"], {
-      windowsHide: true, cwd: account, stdio: ["pipe", "pipe", "inherit"],
-      env: { ...process.env, CODEX_HOME: account, TEMP: account, TMP: account },
-    });
-  const exit = once(child, "exit");
-  const lines = createInterface({ input: child.stdout });
-  const watchdog = setTimeout(() => child.kill(), 60000);
-  const record = path.join(runs, "record.json");
-  try {
-    child.stdin.write(JSON.stringify({
-      id: 1, method: "initialize", params: {
+
+  const temporary = path.join(account, "tmp");
+  fs.mkdirSync(temporary);
+  async function withServer(check) {
+    const child = spawn(path.join(root, "bin/octopus-windows-process-authority.exe"),
+      [JSON.stringify(policy), executable, "app-server",
+        "-c", "project_doc_max_bytes=0", "-c", "features.plugins=false", "-c", "features.shell_snapshot=false",
+        "-c", "skills.include_instructions=false", "-c", 'model_provider="fixture"',
+        "-c", 'model_providers.fixture={name="Octopus installed provider check",base_url="http://127.0.0.1:1/v1",wire_api="responses",supports_websockets=false}',
+      ], {
+        windowsHide: true, cwd: account, stdio: ["pipe", "pipe", "inherit"],
+        env: {
+          SystemRoot: process.env.SystemRoot, PATH: process.env.PATH, LOCALAPPDATA: process.env.LOCALAPPDATA,
+          USERPROFILE: account, CODEX_HOME: account, TEMP: temporary, TMP: temporary,
+        },
+      });
+    const exit = once(child, "exit");
+    const lines = createInterface({ input: child.stdout });
+    const replies = lines[Symbol.asyncIterator]();
+    const watchdog = setTimeout(() => child.kill(), 90000);
+    let sequence = 0;
+    async function request(method, params) {
+      const id = ++sequence;
+      child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
+      for (;;) {
+        const { value, done } = await replies.next();
+        assert.equal(done, false, "Codex closed output during " + method);
+        const response = JSON.parse(value);
+        if (response.id !== id) continue;
+        if (response.error) throw new Error(method + ": " + response.error.message);
+        return response.result;
+      }
+    }
+    try {
+      const initialized = await request("initialize", {
         clientInfo: { name: "octopus", title: "Octopus", version: require(path.join(root, "package.json")).version },
         capabilities: { experimentalApi: true },
-      },
-    }) + "\n");
-    let initialized = false;
-    for await (const line of lines) {
-      const response = JSON.parse(line);
-      if (response.id !== 1) continue;
-      assert.ok(response.result?.userAgent, "The isolated Codex app server must initialize");
-      const opened = fs.statSync(response.result.codexHome, { bigint: true });
+      });
+      assert.ok(initialized.userAgent, "The isolated Codex app server must initialize");
+      const opened = fs.statSync(initialized.codexHome, { bigint: true });
       const expected = fs.statSync(account, { bigint: true });
       assert.ok(opened.isDirectory() && opened.dev === expected.dev && opened.ino === expected.ino);
-      initialized = true;
-      break;
+      child.stdin.write(JSON.stringify({ method: "initialized", params: {} }) + "\n");
+      return await check(request);
+    } finally {
+      child.stdin.end();
+      const [code] = await exit.finally(() => clearTimeout(watchdog));
+      lines.close();
+      assert.equal(code, 0, "The isolated Codex app server did not exit cleanly");
     }
-    assert.ok(initialized, "Codex closed its output before initialization");
-    child.stdin.write(JSON.stringify({ method: "initialized", params: {} }) + "\n");
+  }
+  const record = path.join(runs, "record.json");
+
+  const options = { sandbox: "read-only", approvalPolicy: "never" };
+  const message = "Проверка сохраненной истории";
+  const threadId = await withServer(async request => {
     const publisher = require(path.join(root, "electron/packageStorage.cjs")).createPackageStoragePublisher(owner, root, home);
     let expectedBeforeHash = null;
     for (const content of ["{}", '{"version":2}']) {
@@ -122,13 +149,26 @@ async function verifyProvider(root, home) {
       assert.equal(reader(record), 1);
       expectedBeforeHash = createHash("sha256").update(content).digest("hex");
     }
-  } finally {
-    child.stdin.end();
-    const [code] = await exit.finally(() => clearTimeout(watchdog));
-    assert.equal(code, 0, "The isolated Codex app server did not exit cleanly");
-  }
+    const { thread } = await request("thread/start", { cwd: account, ephemeral: false, ...options });
+    assert.ok(thread.id);
+    await request("thread/inject_items", { threadId: thread.id, items: [
+      { type: "message", role: "user", content: [{ type: "input_text", text: message }] },
+    ] });
+    return thread.id;
+  });
   assert.equal(reader(record), 0, "The process retained access after shutdown");
-  console.log("The installed Codex provider initialized in AppContainer. New and replaced records followed the reader lifetime.");
+  await withServer(async request => {
+    const resumed = await request("thread/resume", { threadId, excludeTurns: true, ...options });
+    assert.equal(resumed.thread.id, threadId);
+    const loaded = await request("thread/read", { threadId, includeTurns: true });
+    assert.equal(loaded.thread.id, threadId);
+    const history = fs.realpathSync.native(loaded.thread.path);
+    const sessions = fs.realpathSync.native(path.join(account, "sessions"));
+    assert.ok(history.startsWith(sessions + path.sep), "Codex opened history outside its assigned profile");
+    assert.ok(fs.readFileSync(history, "utf8").includes(message), "Codex did not retain the recorded input");
+  });
+  assert.equal(reader(record), 0, "The resumed provider retained access after shutdown");
+  console.log("The installed provider reopened saved history in a new AppContainer and released its run records.");
 }
 
 module.exports = { verifyProvider };

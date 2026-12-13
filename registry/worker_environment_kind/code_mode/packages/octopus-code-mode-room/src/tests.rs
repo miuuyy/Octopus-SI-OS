@@ -2695,12 +2695,6 @@ fn routed_frontiers_use_actual_runtime_and_file_write(case: FrontierCase) -> Pin
     assert_eq!(second["body"]["output_retained"], true);
     assert!(super::continuation::prepared_call_for_output(&durable, &first_call, &formation).is_err());
     let rows = admission.deliveries.lock().unwrap().clone();
-    assert_eq!(
-        rows.iter()
-            .filter(|d| d.to.as_str() == "world_operator_test")
-            .count(),
-        1
-    );
     assert!(
         rows.iter()
             .filter(|d| d.from.as_str() == DOOR && d.to.as_str() == "world_provider_test")
@@ -2759,6 +2753,17 @@ fn routed_frontiers_use_actual_runtime_and_file_write(case: FrontierCase) -> Pin
     let settled = Box::pin(wait_until_completed(&admission, &room, &handoff, &formation, &kind, &root, &json!(cell), 401)).await;
     assert_eq!(settled.texts(), ["42"], "the cell's output was lost or repeated across its waits");
     assert!(settled.emissions.is_empty(), "a settled cell emitted another nested call");
+    {
+        let rows = admission.deliveries.lock().unwrap();
+        let mut notifications = rows.iter().filter(|d| d.to.as_str() == "world_operator_test");
+        let delivery = notifications.next().expect("the completed cell lost its operator notification");
+        assert!(notifications.next().is_none(), "a continuation repeated its operator notification");
+        assert_eq!(delivery.from.as_str(), DOOR);
+        assert_eq!(delivery.file.read_manifest().unwrap().label, "code_mode.notification");
+        let notification: Value = serde_json::from_slice(&delivery.file.read_payload_bytes().unwrap()).unwrap();
+        assert_eq!(notification["cell_id"], cell);
+        assert_eq!(notification["text"], "two exact doors");
+    }
     for order in 0..2 {
     let source = envelope(
         &root,
