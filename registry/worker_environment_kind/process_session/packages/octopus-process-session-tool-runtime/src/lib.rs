@@ -349,6 +349,16 @@ pub enum ToolProcessBrokerResult {
     },
 }
 
+impl ToolProcessBrokerResult {
+    fn generation_failure(error: String, interrupted_recovery: bool) -> Self {
+        if interrupted_recovery {
+            Self::Unavailable { error }
+        } else {
+            Self::InvocationRefused { error }
+        }
+    }
+}
+
 enum ToolProcessBrokerInvocation {
     Outcome(ToolProcessBrokerResult),
     Completed(Option<ToolProcessPrimaryInput>),
@@ -3659,11 +3669,10 @@ impl ToolProcessBrokerHost {
             let mut state = stale.lock().await;
             if let Err(error) = state.shutdown(ctx, terminalize_formation).await {
                 return ToolProcessBrokerInvocation::Outcome(
-                    ToolProcessBrokerResult::Unavailable {
-                        error: format!(
-                            "stale tool-process formation could not be released: {error}"
-                        ),
-                    },
+                    ToolProcessBrokerResult::generation_failure(
+                        format!("stale tool-process formation could not be released: {error}"),
+                        interrupted_recovery,
+                    ),
                 );
             }
         }
@@ -3679,7 +3688,7 @@ impl ToolProcessBrokerHost {
             Ok(active) => active,
             Err(error) => {
                 return ToolProcessBrokerInvocation::Outcome(
-                    ToolProcessBrokerResult::Unavailable { error },
+                    ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
                 );
             }
         };
@@ -3687,23 +3696,23 @@ impl ToolProcessBrokerHost {
             Ok(root) => root,
             Err(error) => {
                 return ToolProcessBrokerInvocation::Outcome(
-                    ToolProcessBrokerResult::Unavailable { error },
+                    ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
                 );
             }
         };
         if let Err(error) =
             quiesce_orphaned_generation_owners(&generation_root, &active_generations).await
         {
-            return ToolProcessBrokerInvocation::Outcome(ToolProcessBrokerResult::Unavailable {
-                error,
-            });
+            return ToolProcessBrokerInvocation::Outcome(
+                ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
+            );
         }
         if let Err(error) =
             reconcile_tool_process_generations(&generation_root, &active_generations)
         {
-            return ToolProcessBrokerInvocation::Outcome(ToolProcessBrokerResult::Unavailable {
-                error,
-            });
+            return ToolProcessBrokerInvocation::Outcome(
+                ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
+            );
         }
         let mut primary_input = None;
         let result = shard.lock().await.invoke(
@@ -4472,12 +4481,12 @@ impl ToolProcessBrokerState {
                 .release_processes(ctx, stale, Some(source_movement_seq), false)
                 .await
             {
-                return ToolProcessBrokerResult::Unavailable { error };
+                return ToolProcessBrokerResult::generation_failure(error, interrupted_recovery);
             }
         }
         if !self.processes.contains_key(&process_key) {
             if let Err(error) = quiesce_orphaned_generation_owner(ctx, &process_key).await {
-                return ToolProcessBrokerResult::Unavailable { error };
+                return ToolProcessBrokerResult::generation_failure(error, interrupted_recovery);
             }
             let arguments_for_spawn = effective_declaration
                 .authority
@@ -9504,6 +9513,14 @@ fn validate_private_read_handle(handle: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tool_process_private_boundary_tests {
     include!("../tests/support/windows_delegation.rs");
+
+    #[test]
+    fn generation_cleanup_reports_refusal_only_before_a_fresh_invocation() {
+        use super::ToolProcessBrokerResult;
+        let failure = |recovery| ToolProcessBrokerResult::generation_failure("generation busy".into(), recovery);
+        assert!(matches!(failure(false), ToolProcessBrokerResult::InvocationRefused { error } if error == "generation busy"));
+        assert!(matches!(failure(true), ToolProcessBrokerResult::Unavailable { error } if error == "generation busy"));
+    }
 
     mod contract_update_tests {
         include!("../tests/support/contract_update.rs");

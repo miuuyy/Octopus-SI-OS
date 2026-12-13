@@ -1007,6 +1007,20 @@ fn next_writer(before: &[u8], config: &RunAuthoringConfig, format: JsonFormat, m
     format.encode(&next)
 }
 
+fn require_fresh_writer_call(before: &[u8], previous: &(CheckpointId, u64)) -> Result<(), String> {
+    let record = RunRecord::from_bytes(before).map_err(|e| e.to_string())?;
+    let (id, epoch) = previous;
+    if record.active_checkpoints.contains(id)
+        && record.checkpoint(id).is_some_and(|cp| cp.epoch.0 == *epoch)
+    {
+        return Err(format!(
+            "writer Run {} already admitted the call at checkpoint {id} in epoch {epoch} and has no new call checkpoint",
+            record.id
+        ));
+    }
+    Ok(())
+}
+
 fn preserves_writer_execution(before: &[u8], after: &[u8], provider: &InterfaceId) -> Result<bool, String> {
     let before = RunRecord::from_bytes(before).map_err(|error| error.to_string())?;
     let after = RunRecord::from_bytes(after).map_err(|error| error.to_string())?;
@@ -1285,6 +1299,7 @@ pub(super) struct WriterHistory {
     current: Vec<u8>,
     pending: Option<(String, OrderedArguments, Movement)>,
     admitted_calls: BTreeSet<ContentHash>,
+    last_admission: Option<(CheckpointId, u64)>,
     completed: BTreeMap<String, (u64, bool)>,
     applied_calls: BTreeMap<String, u64>,
     result_calls: BTreeMap<u64, ArtifactRef>,
@@ -1337,6 +1352,7 @@ fn with_history<T>(
             current: binding.initial_bytes()?,
             pending: None,
             admitted_calls: BTreeSet::new(),
+            last_admission: None,
             completed: BTreeMap::new(),
             applied_calls: BTreeMap::new(),
             result_calls: BTreeMap::new(),
@@ -1522,6 +1538,7 @@ fn with_history<T>(
                     "writer call differs from its exact admitted checkpoint or grant".into(),
                 );
             }
+            current.last_admission = Some((cp.id.clone(), runtime.epoch));
             current.pending = Some((
                 call.correlation_id
                     .ok_or("writer call correlation absent")?,
@@ -2182,6 +2199,12 @@ impl ProviderOutputHandoff {
                 let bytes = std::fs::read(manifest.manifest_path()).map_err(|e| e.to_string())?;
                 let hash = ContentHash::of_bytes(&bytes);
                 if submitted != Some(hash) && !progress.admitted_calls.contains(&hash) {
+                    if !progress.voided.is_empty() {
+                        if let Some(previous) = &progress.last_admission {
+                            let (_, _, args, _) = known.as_ref().ok_or("missing ordered writer preimage")?;
+                            require_fresh_writer_call(args.writes[0].before(maximum)?.as_bytes(), previous)?;
+                        }
+                    }
                     let verdict = self.send_authoring_manifest(&bytes).await?;
                     if let DeliveryVerdict::Refused { reason, detail } = verdict {
                         if reason != octopus_interfaces::RefusedReason::CheckpointSpent

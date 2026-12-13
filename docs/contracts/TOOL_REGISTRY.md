@@ -160,7 +160,10 @@ its diagnostic in the error message; the bounded details keep the full
 evidence. A call the door refuses before it invokes the tool process — a tool
 outside the grant, an unavailable or foreign descriptor, arguments its schema
 rejects, a formation the call cannot have — fails as `tool_invocation_refused`,
-which proves the tool had no effect. A failure after the process was invoked
+which proves the tool had no effect. This includes failure to release an
+older generation before a fresh call reaches the tool. On interrupted
+recovery the same failure leaves the earlier effect indeterminate.
+A failure after the process was invoked
 is `tool_process_failure`, and an unknown outcome is
 `tool_effect_indeterminate`. A call re-delivered after a restart may have run
 before it, so its refusal stays `tool_process_failure`.
