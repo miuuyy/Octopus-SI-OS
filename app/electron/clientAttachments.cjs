@@ -175,7 +175,7 @@ function createClientAttachmentStagingStore({ root }) {
   const ready = new Map();
   const consumed = new WeakMap();
 
-  async function begin(owner, request) {
+  async function begin(owner, request, { draft = false } = {}) {
     sweepExpired();
     const ownerId = requiredString(owner, "attachment stage owner");
     const name = boundedString(request?.name, "attachment.name", 255);
@@ -191,6 +191,7 @@ function createClientAttachmentStagingStore({ root }) {
     const partialPath = path.join(stageRoot, `${id}.partial`);
     const handle = await fs.promises.open(partialPath, "wx", 0o600);
     entries.set(id, {
+      draft,
       bytes: 0,
       acceptedBytes: 0,
       failure: null,
@@ -243,7 +244,7 @@ function createClientAttachmentStagingStore({ root }) {
       lastModified: Math.trunc(initial.mtimeMs),
       size: initial.size,
     };
-    const stage = await begin(owner, expected);
+    const stage = await begin(owner, expected, { draft: true });
     let handle;
     try {
       handle = await fs.promises.open(source, "r");
@@ -270,7 +271,7 @@ function createClientAttachmentStagingStore({ root }) {
 
   async function stageBytes(owner, request, bytes) {
     if (!Buffer.isBuffer(bytes)) throw new Error("Attachment stage bytes must be a Buffer.");
-    const stage = await begin(owner, { ...request, size: bytes.byteLength });
+    const stage = await begin(owner, { ...request, size: bytes.byteLength }, { draft: true });
     try {
       for (let offset = 0; offset < bytes.byteLength; offset += MAX_STAGE_CHUNK_BYTES) {
         await append(owner, { id: stage.id, bytes: bytes.subarray(offset, Math.min(bytes.byteLength, offset + MAX_STAGE_CHUNK_BYTES)) });
@@ -316,7 +317,7 @@ function createClientAttachmentStagingStore({ root }) {
         size: entry.size,
         type: entry.type,
       };
-      ready.set(id, { ...staged, expiresAt: Date.now() + ATTACHMENT_STAGE_TTL_MS, ownerId: entry.ownerId });
+      ready.set(id, { ...staged, draft: entry.draft, expiresAt: Date.now() + ATTACHMENT_STAGE_TTL_MS, ownerId: entry.ownerId });
       return {
         contentHash: digest,
         id,
@@ -444,9 +445,11 @@ function createClientAttachmentStagingStore({ root }) {
     if (!claim || claim.entry.ownerId !== requiredString(owner, "attachment stage owner") || ready.has(claim.id)) {
       throw new Error("Consumed attachment cannot be restored to this draft.");
     }
+    if (!claim.entry.draft) return false;
     claim.entry.expiresAt = Date.now() + ATTACHMENT_STAGE_TTL_MS;
     ready.set(claim.id, claim.entry);
     consumed.delete(attachment);
+    return true;
   }
 
   async function discard(input) {

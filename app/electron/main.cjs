@@ -5153,16 +5153,26 @@ ipcMain.handle("octopus:runtime-status", async (_event, token, request) => {
   };
 });
 
-function retainChatAttachmentsAfterStorageFailure(token, attachments, error) {
-  if (error?.code !== "ENOSPC" && error?.code !== "EDQUOT" && error?.code !== "home_storage_blocked") return;
-  for (const attachment of attachments) getClientAttachmentStagingStore().restore(token, attachment);
-  attachments.length = 0;
+async function finishChatAttachments(token, attachments, admitted) {
+  if (!attachments.length) return;
+  const store = getClientAttachmentStagingStore();
+  const restore = !admitted && getClientAccessController().status(token).profile === "live";
+  const cleanup = await Promise.allSettled(attachments.map(async (attachment) => {
+    if (restore && store.restore(token, attachment)) return;
+    await store.discard(attachment);
+  }));
+  const failures = cleanup.filter((result) => result.status === "rejected")
+    .map((result) => operatorChatSubmitDiagnostic(result.reason));
+  if (failures.length) {
+    await appendClientLog("warning", "operator_chat.attachment_cleanup_failed", { failures }).catch(() => undefined);
+  }
 }
 
 ipcMain.handle("octopus:submit-chat-turn", async (_event, token, request) => {
   let profile = "unknown";
-  let stagedAttachments = [];
+  const stagedAttachments = [];
   let submissionStarted = false;
+  let admitted = false;
   try {
     ({ profile } = getClientAccessController().requireSession(token));
     if (profile === "lab") {
@@ -5244,10 +5254,10 @@ ipcMain.handle("octopus:submit-chat-turn", async (_event, token, request) => {
         attachments: stagedAttachments,
       },
     );
+    admitted = Number.isSafeInteger(result.messageVerdict?.admitted?.seq);
     return operatorChatSubmitSuccess(result);
   } catch (error) {
     if (profile === "live") runtimeHost?.recordStorageFailure(error);
-    retainChatAttachmentsAfterStorageFailure(token, stagedAttachments, error);
     await appendClientLog("error", "operator_chat.submit_failed", {
       profile,
       runId: stringValue(request?.runId),
@@ -5256,18 +5266,7 @@ ipcMain.handle("octopus:submit-chat-turn", async (_event, token, request) => {
     }).catch(() => undefined);
     return operatorChatSubmitFailure(error, { submissionStarted });
   } finally {
-    const cleanup = await Promise.allSettled(stagedAttachments.map((attachment) => (
-      getClientAttachmentStagingStore().discard(attachment)
-    )));
-    const cleanupFailures = cleanup
-      .filter((result) => result.status === "rejected")
-      .map((result) => operatorChatSubmitDiagnostic(result.reason));
-    if (cleanupFailures.length) {
-      await appendClientLog("warning", "operator_chat.attachment_cleanup_failed", {
-        profile,
-        failures: cleanupFailures,
-      }).catch(() => undefined);
-    }
+    await finishChatAttachments(token, stagedAttachments, admitted);
   }
 });
 
@@ -5306,6 +5305,7 @@ ipcMain.handle("octopus:submit-operator-turn-control", async (_event, token, req
 ipcMain.handle("octopus:submit-chat-steer", async (_event, token, request) => {
   let profile = "unknown";
   let submissionStarted = false;
+  let admitted = false;
   const stagedAttachments = [];
   try {
     ({ profile } = getClientAccessController().requireSession(token));
@@ -5370,6 +5370,7 @@ ipcMain.handle("octopus:submit-chat-steer", async (_event, token, request) => {
       text: request?.text,
       attachments: stagedAttachments,
     });
+    admitted = Number.isSafeInteger(result.messageVerdict?.admitted?.seq);
     return operatorChatSubmitSuccess({
       interfaceId: result.chatInterfaceId,
       runId: result.runId,
@@ -5382,7 +5383,6 @@ ipcMain.handle("octopus:submit-chat-steer", async (_event, token, request) => {
     });
   } catch (error) {
     if (profile === "live") runtimeHost?.recordStorageFailure(error);
-    retainChatAttachmentsAfterStorageFailure(token, stagedAttachments, error);
     await appendClientLog("error", "operator_chat.steer_failed", {
       profile,
       runId: stringValue(request?.runId),
@@ -5391,7 +5391,7 @@ ipcMain.handle("octopus:submit-chat-steer", async (_event, token, request) => {
     }).catch(() => undefined);
     return operatorChatSubmitFailure(error, { submissionStarted });
   } finally {
-    await Promise.allSettled(stagedAttachments.map((attachment) => getClientAttachmentStagingStore().discard(attachment)));
+    await finishChatAttachments(token, stagedAttachments, admitted);
   }
 });
 

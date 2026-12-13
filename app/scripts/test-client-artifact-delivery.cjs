@@ -151,45 +151,71 @@ test('durable attachment recovery preserves the client stage until payload bindi
   assert.equal(await fs.readFile(sourcePath, 'utf8'), 'selected file');
 });
 
-test('steering binds owned attachments and cleans up partially consumed selections', async () => {
+test('turn and steering keep the selected bytes through refusal and release them on admission', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'octopus-draft-attachments-'));
+  const store = createClientAttachmentStagingStore({ root: () => root });
+  t.after(async () => { await store.abortAll(); await fs.rm(root, { recursive: true, force: true }); });
   const source = await fs.readFile(path.join(__dirname, '../electron/main.cjs'), 'utf8');
-  const start = source.indexOf('ipcMain.handle("octopus:submit-chat-steer",');
-  const end = source.indexOf('\nipcMain.handle(', start + 1);
+  const start = source.indexOf('async function finishChatAttachments(');
+  const end = source.indexOf('\nipcMain.handle("octopus:update-chat-pins"', start);
   assert.ok(start >= 0 && end > start);
-  let handler, submitted = 0;
-  const discarded = [], consumed = { payloadPath: '/owned-stage' };
+  const handlers = new Map();
+  let submitted = 0;
   const binding = { id: 'selected', content: Array(32).fill(1) };
+  const session = () => ({ profile: 'live' });
   const dependencies = {
-    ipcMain: { handle: (_name, callback) => { handler = callback; } },
-    getClientAccessController: () => ({ requireSession: () => ({ profile: 'live' }) }),
+    ipcMain: { handle: (name, callback) => handlers.set(name, callback) },
+    getClientAccessController: () => ({ requireSession: session, status: session }),
     ensureRuntimeHost: () => ({ assertStorageWritable: async () => {} }), runtimeHost: null,
-    retainChatAttachmentsAfterStorageFailure: () => {},
     ...require('../electron/operatorChatSubmitResult.cjs'), appendClientLog: async () => {}, stringValue: String,
-    prepareLiveProjectionRead: async () => {}, resolveOctopusHome: () => '/fixture', path,
-    getClientAttachmentStagingStore: () => ({ consume: async (_owner, stage) => { if (stage === 'bad') throw new Error('invalid stage'); return consumed; }, discard: async value => { discarded.push(value); } }),
-    resolveInstallationRoot: () => '/installation', payloadArtifactBindings: value => value,
-    prepareContentAddressedPayloadBindings: async input => { assert.deepEqual(input.attachments, [consumed]); await input.revalidate(); return [binding]; },
+    prepareLiveProjectionRead: async () => {}, resolveOctopusHome: () => root, path,
+    getClientAttachmentStagingStore: () => store, resolveInstallationRoot: () => root,
+    prepareContentAddressedPayloadBindings: async input => {
+      await input.revalidate();
+      assert.equal(await fs.readFile(input.attachments[0].payloadPath, 'utf8'), 'original');
+      return [binding];
+    },
     loadOperatorChatClient: async () => ({ submitOperatorTurn: async (options, request) => {
       submitted++;
+      assert.deepEqual(await options.preparePayloadArtifactBindings({ payloadArtifactBindings: [] }), [binding]);
+      assert.equal(request.reasoningEffort, 'high');
       if (request.text === 'busy') throw Object.assign(new Error('internal call metadata'), {
         code: 'operator_input_revision_deferred', deliveryState: 'not_sent',
       });
-      assert.deepEqual(await options.preparePayloadArtifactBindings({ payloadArtifactBindings: [] }), [binding]);
-      assert.equal(request.reasoningEffort, 'high');
-      return { chatInterfaceId: 'exact-client', messageId: 'exact-message', attachmentCount: 1 };
+      if (request.text === 'full') throw Object.assign(new Error('write failed'), { code: 'ENOSPC' });
+      const messageVerdict = request.text === 'refuse' ? { refused: { reason: 'busy' } } : { admitted: { seq: 0 } };
+      return { chatInterfaceId: 'exact-client', messageId: 'exact-message', attachmentCount: 1, messageVerdict };
     } }),
   };
   Function(...Object.keys(dependencies), source.slice(start, end))(...Object.values(dependencies));
-  const rejected = await handler({}, 'owner', { attachments: [{ stage: 'good' }, { stage: 'bad' }] });
-  assert.equal(rejected.error.deliveryState, 'not_sent');
-  assert.doesNotMatch(rejected.error.message, /invalid stage/);
-  assert.deepEqual(discarded, [consumed]); assert.equal(submitted, 0);
-  assert.equal((await handler({}, 'owner', { attachments: [{ stage: 'good' }], reasoningEffort: 'high' })).value.attachmentCount, 1);
-  assert.deepEqual(discarded, [consumed, consumed]); assert.equal(submitted, 1);
-  const blocked = await handler({}, 'owner', { text: 'busy' });
-  assert.equal(blocked.error.code, 'operator_input_revision_deferred');
-  assert.equal(blocked.error.deliveryState, 'not_sent');
-  assert.doesNotMatch(blocked.error.message, /internal call metadata/);
+  const metadata = { name: 'file.txt', label: 'operator.file', type: 'text/plain', lastModified: 0 };
+  const file = path.join(root, 'file.txt');
+  for (const kind of ['turn', 'steer']) {
+    await fs.writeFile(file, 'original');
+    const stage = await store.stageFile('owner', metadata, file);
+    await fs.writeFile(file, 'changed');
+    const send = (text, extra = []) => handlers.get('octopus:submit-chat-' + kind)({}, 'owner',
+      { attachments: [{ stage }, ...extra], text, reasoningEffort: 'high' });
+    const before = submitted;
+    const rejected = await send('partial', [{ stage: { id: 'missing' } }]);
+    assert.equal(rejected.error.deliveryState, 'not_sent');
+    assert.doesNotMatch(rejected.error.message, /unavailable/);
+    assert.equal(submitted, before);
+    const upload = await store.begin('owner', { ...metadata, size: 1 });
+    await store.append('owner', { id: upload.id, bytes: Buffer.from('x') });
+    const transient = await store.finalize('owner', upload);
+    const blocked = await send('busy', [{ stage: transient }]);
+    assert.equal(blocked.error.code, 'operator_input_revision_deferred');
+    assert.equal(blocked.error.deliveryState, 'not_sent');
+    assert.doesNotMatch(blocked.error.message, /internal call metadata/);
+    await assert.rejects(store.consume('owner', transient), /unavailable/);
+    assert.equal((await send('full')).error.code, 'home_storage_blocked');
+    const refused = await send('refuse');
+    assert.equal((refused.value.messageVerdict ?? refused.value.verdict).refused.reason, 'busy');
+    assert.equal((await send('retry')).value.attachmentCount, 1);
+    await assert.rejects(store.consume('owner', stage), /unavailable/);
+    assert.deepEqual(await fs.readdir(path.join(root, 'attachment-staging')), []);
+  }
 });
 
 test('artifact polling and exact hand-in lookup do not wait for unrelated policy or catalog projection', { timeout: 3000 }, async t => {

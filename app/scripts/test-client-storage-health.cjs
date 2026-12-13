@@ -127,20 +127,16 @@ test("turn and steering IPC preserve storage refusal and uncertain delivery with
     && error.code === "operator_input_revision_deferred");
 });
 
-test("disk-full refusal retains the attachment's original owned stage and bytes", async (t) => {
+test("a restored draft attachment keeps its original owner, handle and bytes", async (t) => {
   const nativeFs = require("node:fs/promises");
   const root = await nativeFs.mkdtemp("/tmp/octopus-draft-");
   const store = require("../electron/clientAttachments.cjs").createClientAttachmentStagingStore({ root: () => root });
   t.after(async () => { await store.abortAll(); await nativeFs.rm(root, { recursive: true, force: true }); });
   const handle = await store.stageBytes("owner", { name: "draft.txt", label: "operator.file", type: "text/plain", lastModified: 0 }, Buffer.from("original draft bytes"));
-  const attachment = await store.consume("owner", handle), attachments = [attachment];
+  const attachment = await store.consume("owner", handle);
   assert.throws(() => store.restore("another-owner", attachment), /cannot be restored/);
-  const source = fs.readFileSync(path.resolve(__dirname, "../electron/main.cjs"), "utf8");
-  const start = source.indexOf("function retainChatAttachmentsAfterStorageFailure(");
-  const end = source.indexOf('\nipcMain.handle("octopus:submit-chat-turn"', start);
-  const retain = Function("getClientAttachmentStagingStore", `${source.slice(start, end)}; return retainChatAttachmentsAfterStorageFailure;`)(() => store);
-  retain("owner", attachments, Object.assign(new Error("write failed"), { code: "ENOSPC" }));
-  assert.equal(attachments.length, 0);
+  assert.equal(store.restore("owner", attachment), true);
+  assert.throws(() => store.restore("owner", attachment), /cannot be restored/);
   const restored = await store.consume("owner", handle);
   assert.equal(await nativeFs.readFile(restored.payloadPath, "utf8"), "original draft bytes");
   await store.discard(restored);
