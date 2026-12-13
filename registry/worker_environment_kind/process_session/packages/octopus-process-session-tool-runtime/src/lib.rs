@@ -3599,7 +3599,28 @@ struct WorkerEnvironmentReleaseContract {
 }
 
 impl ToolProcessBrokerHost {
+    #[cfg(test)]
     pub(crate) async fn invoke(
+        &self,
+        ctx: &InterfaceLiftContext,
+        tool: String,
+        arguments: serde_json::Value,
+        envelope: ToolProcessEnvelope,
+        interrupted_recovery: bool,
+    ) -> ToolProcessBrokerInvocation {
+        let mut formed_formation = None;
+        self.invoke_with_formation(
+            ctx,
+            tool,
+            arguments,
+            envelope,
+            interrupted_recovery,
+            &mut formed_formation,
+        )
+        .await
+    }
+
+    pub(crate) async fn invoke_with_formation(
         &self,
         ctx: &InterfaceLiftContext,
         tool: String,
@@ -8719,7 +8740,7 @@ async fn execute_tool_invocation(
     });
     let mut formed_formation = None;
     match host
-        .invoke(
+        .invoke_with_formation(
             ctx,
             target.tool.clone(),
             call.arguments,

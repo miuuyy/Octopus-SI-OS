@@ -681,7 +681,7 @@ fn trusted_invocation(
     let owner = trusted_owner(ctx, &descriptor.descriptor)?;
     roots::trusted_door_context(ctx, &owner.worker_environment_kind)?;
     let (key, formed) = routing
-        .resolve_process_key(ctx, &call.tool, &call.arguments, &captured, &owner)
+        .resolve_process_key(ctx, &call.tool, &call.arguments, &captured, &owner, &mut None)
         .map_err(|error| format!("delegated process authority refused: {error:?}"))?;
     if owner_pin.is_some() {
         let slots = captured
