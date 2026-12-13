@@ -230,6 +230,13 @@ impl CodexTurnControlBroker {
         matches!(*self.state.borrow(), CodexTurnControlTarget::RecoveredPending { .. })
     }
 
+    pub(crate) fn recovered_pending_continuity(&self) -> Option<CodexContinuityState> {
+        match &*self.state.borrow() {
+            CodexTurnControlTarget::RecoveredPending { continuity, .. } => Some(continuity.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) async fn prepare_recovered_result(&self) -> Result<(), String> {
         let gate = match self.state.borrow().clone() {
             CodexTurnControlTarget::RecoveredPending { effect_gate, .. } => Some(effect_gate),

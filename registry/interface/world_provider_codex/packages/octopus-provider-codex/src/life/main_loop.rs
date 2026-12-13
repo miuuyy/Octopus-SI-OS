@@ -79,8 +79,8 @@ pub(crate) async fn codex_life(
         reader.next_seq(),
     )
     .await?;
-    Box::pin(restore_completed_provider_sources(&ctx, &descriptor, &handoff_session, &runtime_auth, &mut driver,
-        &active_controls, &interrupted_effects, reader.next_seq())).await?;
+    let committed_awaited_results = Box::pin(restore_completed_provider_sources(&ctx, &descriptor, &handoff_session,
+        &runtime_auth, &mut driver, &active_controls, &interrupted_effects, reader.next_seq())).await?;
     let mut control_task =
         tokio_util::task::AbortOnDropHandle::new(tokio::spawn(Box::pin(control_reader_life(
             ctx.clone(), descriptor.clone(), handoff_session.clone(), active_controls.clone(),
@@ -91,6 +91,57 @@ pub(crate) async fn codex_life(
     for (run, source) in restored_controls {
         if let Err(error) = fence_control_reader(&control_fence_tx, &run, source).await {
             return flatten_control_task(control_task.await).and(Err(error));
+        }
+    }
+    // The main reader will not read these results again: deliver each to its restored control now.
+    for (run, turn) in committed_awaited_results {
+        let Some(broker) = active_control(&active_controls, &run).await else { continue };
+        let driven = tokio::select! {
+            result = &mut control_task => {
+                let result = flatten_control_task(result);
+                finish_active_controls(&active_controls).await;
+                shutdown_driver(&ctx, &mut driver).await?;
+                return result;
+            }
+            _ = ctx.cancel.cancelled() => {
+                finish_active_controls(&active_controls).await;
+                control_task.abort();
+                let _ = control_task.await;
+                shutdown_driver(&ctx, &mut driver).await?;
+                return Ok(());
+            }
+            result = drive_turn_with_retries(
+                CodexTurnScope {
+                    ctx: &ctx,
+                    descriptor: &descriptor,
+                    handoff_session: &handoff_session,
+                    runtime_auth: &runtime_auth,
+                    run: &run,
+                    control: &broker,
+                    interrupted_effects: &interrupted_effects,
+                },
+                &mut driver,
+                turn,
+            ) => result,
+        };
+        if let Err(error) = driven {
+            // The failure is already recorded against the result. Keep this life serving other runs
+            // instead of failing every restart on the same committed movement.
+            tracing::warn!(interface = ctx.interface.as_str(), run = run.as_str(), error = %error,
+                "committed awaited result could not be delivered to its restored control");
+            broker.finish();
+            remove_control_if_same(&active_controls, &run, &broker).await;
+            continue;
+        }
+        if broker.is_finished() || broker.is_recovered_pending() {
+            if let Err(error) = fence_control_reader(&control_fence_tx, &run, broker.source_movement_seq()).await {
+                finish_active_controls(&active_controls).await;
+                control_task.abort();
+                let _ = control_task.await;
+                shutdown_driver(&ctx, &mut driver).await?;
+                return Err(error);
+            }
+            if broker.is_finished() { remove_control_if_same(&active_controls, &run, &broker).await; }
         }
     }
 
