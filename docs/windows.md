@@ -211,6 +211,13 @@ npm --prefix app ci --ignore-scripts
 npm --prefix app run package:windows
 ```
 
+Packaging builds the provider's Codex executable from the pinned upstream
+tag with the Windows Home resolver. It needs Git, rustup, curl and access to
+the upstream source and verified V8 archives. The desktop sign-in client
+uses the original release executable. The provider uses the same version,
+with its directory identity checked inside AppContainer. Its networking
+runtime requires the Windows registryRead capability.
+
 The executable is `app\build\windows-x64\Octopus.exe`. The installer is in
 `app\build`. Set `OCTOPUS_ISCC` to the absolute path of `ISCC.exe` if Inno Setup
 is outside its default installation directory. For an unpacked build, use

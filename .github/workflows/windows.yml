@@ -102,7 +102,44 @@ jobs:
             }
             throw 'Windows contract checks failed'
           }
+  provider:
+    name: Windows managed Codex provider
+    runs-on: windows-2025
+    timeout-minutes: 180
+    concurrency:
+      group: windows-provider-source
+      cancel-in-progress: false
+    env:
+      PROVIDER: registry/interface/world_provider_codex/packages/octopus-provider-codex/managed-cli
+    steps:
+      - run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.3
+      - uses: actions/cache@v5
+        id: provider
+        with:
+          path: ${{ runner.temp }}/managed-provider
+          key: codex-windows-x64-${{ hashFiles('registry/interface/world_provider_codex/packages/octopus-provider-codex/managed-cli/windows*', 'registry/interface/world_provider_codex/packages/octopus-provider-codex/managed-cli/release.json') }}
+      - name: Build the pinned provider for Windows AppContainer
+        if: steps.provider.outputs.cache-hit != 'true'
+        run: node "$env:PROVIDER/windows-build.cjs" build "$env:RUNNER_TEMP/managed-provider"
+      - name: Verify the source pin and executable
+        run: node "$env:PROVIDER/windows-build.cjs" verify "$env:RUNNER_TEMP/managed-provider"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: managed-codex-windows-x64
+          path: ${{ runner.temp }}/managed-provider/
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 1
   desktop:
+    needs: provider
     name: Windows x64 desktop and CLI
     concurrency:
       group: windows-installer-${{ github.workflow }}-${{ github.ref }}
@@ -155,7 +192,13 @@ jobs:
           $env:Path.Split(';') | Where-Object { $_ -and $_ -notin $originalPath -and (Test-Path -LiteralPath $_) } | Select-Object -Unique >> $env:GITHUB_PATH
       - name: Install locked desktop dependencies
         run: npm --prefix app ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: managed-codex-windows-x64
+          path: ${{ runner.temp }}/managed-provider/
       - name: Compile desktop, providers, runtime and installer
+        env:
+          OCTOPUS_WINDOWS_CODEX_BUILD: ${{ runner.temp }}/managed-provider
         id: package
         run: npm --prefix app run package:windows
       - name: Install, boot a temporary Home and uninstall

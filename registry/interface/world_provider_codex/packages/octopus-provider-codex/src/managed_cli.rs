@@ -12,6 +12,7 @@ pub const MANAGED_CLI_RECEIPT: &str = "codex-cli-receipt.json";
 
 #[derive(Deserialize)]
 struct ManagedRelease {
+    source_tag_object: String,
     tag: String,
     version: String,
     schemas: BTreeMap<String, String>,
@@ -87,6 +88,24 @@ pub struct ManagedCliReceipt {
     pub legal: BTreeMap<String, String>,
     pub signing: Option<ManagedCliSigning>,
     pub companions: BTreeMap<String, ManagedCliCompanion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_source: Option<WindowsSource>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WindowsSource {
+    tag_object: String,
+    windows_home_sha256: String,
+    build_sha256: String,
+}
+
+fn windows_source() -> Option<WindowsSource> {
+    cfg!(all(windows, target_arch = "x86_64")).then(|| WindowsSource {
+        tag_object: RELEASE.source_tag_object.clone(),
+        windows_home_sha256: hex::encode(Sha256::digest(include_bytes!("../managed-cli/windows_home.rs"))),
+        build_sha256: hex::encode(Sha256::digest(include_bytes!("../managed-cli/windows-build.cjs"))),
+    })
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -141,6 +160,7 @@ pub fn verify_managed_cli(binary: &Path) -> Result<ManagedCliReceipt, String> {
     }
     let platform = platform_release().map_err(|error| fail(&error))?;
     if receipt.schema_version != 2
+        || receipt.windows_source != windows_source()
         || receipt.executable != BINARY
         || binary.file_name() != Some(std::ffi::OsStr::new(BINARY))
         || receipt.schema_baseline != format!("rust-v{}", receipt.version)

@@ -19,7 +19,7 @@ function writeDesktopNotices(destination) {
     }),
   ];
   for (const [title, folder, files] of [
-    ["OpenAI Codex", codex, ["NOTICE", "LICENSE"]],
+    ["OpenAI Codex\nOctopus modifies CODEX_HOME resolution in the Windows x64 provider build for AppContainer.", codex, ["NOTICE", "LICENSE"]],
     ["Cua Driver (Windows)", cua, ["Cua-Driver.md", "Cua-Driver-Notices.md"]],
   ]) {
     const texts = files.map(file => fs.readFileSync(path.join(repo, folder, file), "utf8").trim());

@@ -211,7 +211,13 @@ async function buildWindowsRuntime({ outputRoot, mode }) {
   }
   const binaries = pack.sharedBinaries(references);
   pack.copyBundledBinaries(binaries);
-  pack.bundleManagedCodex(registries);
+  const prepared = process.env.OCTOPUS_WINDOWS_CODEX_BUILD;
+  const windowsBuild = prepared || path.join(outputRoot, ".provider-build");
+  if (prepared && !path.isAbsolute(prepared)) throw new Error("Expected an absolute Windows Codex build directory");
+  if (!prepared) require(path.join(provider, "managed-cli/windows-build.cjs")).build(windowsBuild);
+  verifyStaticRuntime([path.join(windowsBuild, "codex.exe")]);
+  pack.bundleManagedCodex(registries, windowsBuild);
+  if (!prepared) fs.rmSync(windowsBuild, { recursive: true });
   pack.captureProviderSigningInputs(registries);
   if (mode === "desktop") await installDesktopDriver(outputRoot);
   if (mode === "cli") {

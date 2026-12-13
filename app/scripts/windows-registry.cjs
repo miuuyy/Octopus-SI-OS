@@ -26,6 +26,10 @@ function commands(list, optional) {
 function windowsAuthority(value, workspace, pythonModules) {
   if (value.executable_commands) value.executable_commands = commands(value.executable_commands, false);
   if (value.optional_executable_commands) value.optional_executable_commands = commands(value.optional_executable_commands, true);
+  if (value.executable_root_subpaths?.some(item => item.root_slot === "registry_interface_root"
+      && item.relative_path === "world_provider_codex/packages/bin/codex.exe")) {
+    value.allow_windows_registry_read = true;
+  }
   if (value.executable_commands?.includes("python.exe")) {
     if (!Array.isArray(pythonModules) || !pythonModules.some(name => /^python3[0-9]+\.dll$/.test(name))
         || !pythonModules.every(name => /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.(dll|pyd)$/.test(name))) {

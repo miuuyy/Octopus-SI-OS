@@ -42,7 +42,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
   const managedCodexDistribution = require(path.join(managedCodexRoot, "bootstrap.cjs"));
   const openCodexLifeBinary = "octopus-provider-opencodex-life";
 
-  function bundleManagedCodex(registries) {
+  function bundleManagedCodex(registries, windowsBuild) {
     const sharedBin = path.join(bundledAppRoot, "bin");
     run(process.execPath, [path.join(managedCodexRoot, "bootstrap.cjs"), "materialize", "--destination", sharedBin], appRoot);
     const roots = [sharedBin];
@@ -50,7 +50,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
       const owner = path.join(registry, "interface", "world_provider_codex");
       if (!fs.existsSync(owner)) continue;
       const destination = path.join(owner, "packages", "bin");
-      managedCodexDistribution.copyInstallation(sharedBin, destination);
+      managedCodexDistribution.copyInstallation(sharedBin, destination, windowsBuild);
       roots.push(destination);
     }
     return roots;

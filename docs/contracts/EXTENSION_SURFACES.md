@@ -214,8 +214,13 @@ text. What Codex adds that cannot be turned off is listed in the descriptor's
 The managed Codex executable, its companions and the protocol schemas are
 pinned together in `managed-cli/release.json`. Packaging checks the platform
 archives. At import the provider checks the receipt against that release and
-the installed files against the receipt. An explicitly configured executable
-has a separate minimum version and must negotiate the required features.
+the installed files against the receipt. The Windows x64 provider uses the same tagged CLI source with a native
+Home resolver. It verifies the volume-relative directory name and file ID
+inside AppContainer. The receipt binds the source tag object, resolver,
+build script and installed bytes. The desktop account client uses the
+original executable from the upstream archive. An explicitly configured
+executable has a separate minimum version and must negotiate the required
+features.
 
 For native Codex and ChatGPT turns, reasoning and tool activity stream as they
 arrive. Assistant text is published from completed items. A final answer or a
