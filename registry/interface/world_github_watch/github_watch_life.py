@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """GitHub polling sensor over the declared interface life protocol."""
-import fcntl
 import importlib.util
 import json
 import os
@@ -10,13 +9,14 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+
 from github_api import API, PollError, validate_config
 from github_watch import Watcher
 
 
 def load_boundary(path):
     path = Path(path)
-    sys.path.insert(0, str(path.parent))
     spec = importlib.util.spec_from_file_location("github_watch_boundary", path)
     boundary = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(boundary)
@@ -26,12 +26,11 @@ def load_boundary(path):
 def main():
     if len(sys.argv) != 1:
         raise ValueError("github watch life takes no arguments")
-    os.umask(0o077)
+    if os.name != "nt":
+        os.umask(0o077)
     b = load_boundary(Path(__file__).resolve().with_name("github_watch_boundary.py"))
     b.private_directory(b.VAR_DIR)
-    lock = os.open(str(Path(b.VAR_DIR) / "watch.lock"),
-                   os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    lock = b.open_lock()
     c = validate_config(json.loads(b.stable_read(
         Path(os.environ["OCTOPUS_INTERFACE_DIR"]) / "github-watch.json", 65536, "github watch config")))
     watcher = Watcher(c, b)

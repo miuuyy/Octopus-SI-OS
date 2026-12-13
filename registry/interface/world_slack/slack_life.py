@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import base64
 import hashlib
+import importlib.util
+from pathlib import Path
 import json
 import os
 import re
@@ -11,6 +13,8 @@ import sys
 import threading
 import time
 import urllib.parse
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from octopus_content_hash import octopus_content_hash
 from octopus_operation_catalog import RequestError
@@ -43,6 +47,15 @@ from slack_wire import SlackWireError
 from slack_wire import WebSocket
 
 
+if os.name == "nt":
+    _owner = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _spec = importlib.util.spec_from_file_location(
+        "windows_storage", os.path.join(_owner, "world_cron", "windows_storage.py")
+    )
+    _windows = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_windows)
+
+
 INTERFACE_ID = os.environ["OCTOPUS_INTERFACE_ID"]
 INTERFACE_DIR = os.environ["OCTOPUS_INTERFACE_DIR"]
 VAR_DIR = os.environ["OCTOPUS_VAR_DIR"]
@@ -61,7 +74,8 @@ CALLBACK_DIR = os.path.join(VAR_DIR, "callback-handles")
 STATE_PATH = os.path.join(VAR_DIR, "slack-state.json")
 CONFIG_MAX_BYTES = 1024 * 1024
 
-os.umask(0o077)
+if os.name != "nt":
+    os.umask(0o077)
 
 
 class ArtifactDeliveryRefused(RuntimeError):
@@ -71,6 +85,8 @@ class ArtifactDeliveryRefused(RuntimeError):
 
 
 def ensure_private_directory(path):
+    if os.name == "nt":
+        return _windows.private_directory(path)
     path = os.path.abspath(path)
     os.makedirs(path, mode=0o700, exist_ok=True)
     current = os.lstat(path)
@@ -104,6 +120,8 @@ def open_private_read(path):
     if not isinstance(path, str) or not os.path.isabs(path):
         raise PermissionError("Slack private file path must be absolute")
     path = os.path.abspath(path)
+    if os.name == "nt":
+        return os.fdopen(_windows.open_read(path, private=True), "rb")
     before = os.lstat(path)
     if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
         raise PermissionError(f"Slack private path is not a regular file: {path}")
@@ -205,6 +223,8 @@ def atomic_bytes(path, payload):
     parent = os.path.dirname(path)
     ensure_private_directory(parent)
     temporary = os.path.join(parent, f".{os.path.basename(path)}.{os.getpid()}.{time.time_ns()}.tmp")
+    if os.name == "nt":
+        return _windows.replace(parent, temporary, path, payload)
     descriptor = None
     try:
         descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -325,7 +345,7 @@ def materialized_artifact_id(manifest_path, config):
 def find_admitted_arrival_seq(artifact_id, config):
     artifact_id = require_string(artifact_id, "Slack arrival artifact id")
     try:
-        uri = f"file:{urllib.parse.quote(os.path.abspath(LEDGER_INDEX_SQLITE))}?mode=ro"
+        uri = Path(LEDGER_INDEX_SQLITE).absolute().as_uri() + "?mode=ro"
         connection = sqlite3.connect(uri, uri=True, timeout=0.25)
         try:
             if connection.execute("SELECT value FROM index_meta WHERE key = 'schema_version'").fetchone() != ("4",):
@@ -855,6 +875,8 @@ def content_hexdigest(content):
 
 
 def read_bounded_regular(path, maximum, name):
+    if os.name == "nt":
+        return _windows.read_bounded(path, maximum, name, Path(path).is_relative_to(VAR_DIR))
     descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     try:
         opened = os.fstat(descriptor)
@@ -877,6 +899,8 @@ def read_bounded_regular(path, maximum, name):
 
 
 def open_regular_file_stable(path, name):
+    if os.name == "nt":
+        return os.fdopen(_windows.open_read(path), "rb")
     descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     try:
         opened = os.fstat(descriptor)
@@ -944,7 +968,7 @@ def require_outbound_runtime(movement):
 
 
 def read_index(next_seq, limit):
-    uri = f"file:{urllib.parse.quote(os.path.abspath(LEDGER_INDEX_SQLITE))}?mode=ro"
+    uri = Path(LEDGER_INDEX_SQLITE).absolute().as_uri() + "?mode=ro"
     connection = sqlite3.connect(uri, uri=True, timeout=0.25)
     try:
         schema = connection.execute("SELECT value FROM index_meta WHERE key = 'schema_version'").fetchone()

@@ -31,7 +31,7 @@ class Contract(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
         self.interface, self.var, self.blobs = [root / n for n in ("interface", "var", "blobs")]
-        for path in (self.interface, self.var, self.blobs):
+        for path in (self.interface, self.blobs):
             path.mkdir(mode=0o700)
         self.ledger = root / "movements.jsonl"
         self.ledger.write_bytes(b"")

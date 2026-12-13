@@ -16,7 +16,7 @@ const run = (program, args, options = {}) => execFileSync(program, args, {
   timeout: 240000, windowsHide: true, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], ...options,
 });
 
-function verifyClock(root, home, options) {
+function verifyTriggers(root, home, options) {
   const python = path.join(root, "bin/python/python.exe");
   const clock = path.join(home, "registry/interface/world_cron");
   const { parseCronActivationDocument } = require(path.join(root, "electron/projection/cronActivation.cjs"));
@@ -34,9 +34,31 @@ function verifyClock(root, home, options) {
     "print(json.dumps([datetime(2026,m,1,12,tzinfo=timezone.utc).astimezone(zone).strftime('%H:%M') for m in (1,7)]))",
   ].join("\n");
   assert.deepEqual(JSON.parse(run(python, ["-IB", "-c", probe, path.join(clock, "windows_clock.py"), zone], options)), clientTimes);
-  run(python, ["-IB", "-c", "import sys,unittest;sys.path.insert(0,sys.argv.pop(1));unittest.main(module=None)",
-    path.join(clock, "tests"), "test_reclamation.Reclamation.test_binary_staging_preserves_control_bytes_and_rejects_external_links"], options);
-  console.log("Verified trigger time zones and private staging with the installed Python interpreter");
+  const catalog = path.join(root, "local-packages/registry/interface");
+  const checks = new Map([
+    [clock, ["test_reclamation.Reclamation.test_binary_staging_preserves_control_bytes_and_rejects_external_links"]],
+    [path.join(home, "registry/interface/world_watch"), [
+      "test_world_watch.WorldWatchContractTests.test_one_writer_per_watch_releases_the_lock_on_close",
+      "test_world_watch.WorldWatchContractTests.test_file_watch_hold_while_working_and_idempotent_recovery",
+      "test_world_watch.WorldWatchContractTests.test_webhook_hmac_validation_queuing_and_delivery",
+    ]],
+    [path.join(catalog, "world_github_watch"), [
+      "test_contract.Contract.test_uncertain_delivery_recovers_from_ledger_without_resend",
+      "test_reclamation.Reclamation.test_completion_commits_before_unlink_and_reclaims_pair",
+    ]],
+    [path.join(catalog, "world_quiet_watch"), ["test_contract.Contract.test_prepared_restart_verifies_bytes_and_recovers_admission"]],
+    [path.join(catalog, "world_legacy_watch"), ["test_legacy_watch.LegacyWatchLifeTest.test_an_admission_recorded_before_a_crash_is_not_handed_again"]],
+    [path.join(catalog, "world_email"), ["test_email_contract.EmailLifeTests.test_empty_poll_refreshes_observation_without_advancing_cursor"]],
+    [path.join(catalog, "world_telegram"), ["test_telegram_contract.LifeTests.test_admitted_private_message_becomes_one_world_event"]],
+    [path.join(catalog, "world_slack"), ["test_slack_contract.SlackLifeTests.test_admitted_message_becomes_one_slack_event"]],
+  ]);
+  for (const [owner, tests] of checks) {
+    const life = JSON.parse(fs.readFileSync(path.join(owner, "life.json"), "utf8")).processes[0];
+    assert.ok(life.required_files.includes("registry/interface/world_cron/windows_storage.py"), path.basename(owner));
+    run(python, ["-IB", "-c", "import sys,unittest;sys.path.insert(0,sys.argv.pop(1));unittest.main(module=None)",
+      path.join(owner, "tests"), ...tests], options);
+  }
+  console.log("Verified trigger time zones, private storage and event delivery with the installed Python interpreter");
 }
 
 async function verifySetup(root, home, env, load) {
@@ -139,7 +161,7 @@ async function boot(installation, home) {
   console.log("Verified the installed browser engine and Windows desktop driver contract");
   await verifySetup(root, home, env, load);
   console.log(run(binary, ["doctor"], options).slice(-2000));
-  verifyClock(root, home, options);
+  verifyTriggers(root, home, options);
   await exerciseRuntime(load, binary, home, options, "First launch");
   await exerciseRuntime(load, binary, home, options, "Restart");
 }

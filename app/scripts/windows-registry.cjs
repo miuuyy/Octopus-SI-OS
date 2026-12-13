@@ -52,6 +52,16 @@ function windowsAuthority(value, workspace, pythonModules) {
   }
 }
 
+const storageDrivers = new Map([
+  ["world_email", "email_life.py"],
+  ["world_slack", "slack_life.py"],
+  ["world_telegram", "telegram_life.py"],
+  ["world_quiet_watch", "quiet_watch_life.py"],
+  ["world_legacy_watch", "legacy_watch_life.py"],
+  ["world_watch", "world_watch_life.py"],
+  ["world_github_watch", "github_watch_life.py"],
+]);
+
 function windowsPythonLife(process) {
   const authority = process.authority;
   if (!authority.executable_commands?.includes("python.exe")) throw new Error("Python life requires declared interpreter authority");
@@ -60,8 +70,13 @@ function windowsPythonLife(process) {
     libraries.push({ executable: "python.exe", relative_path: "." });
   }
   process.args = ["-IB", ...(process.args ?? [])];
-  if (!authority.read_root_slots?.includes("timezone_database_root")) return;
   const owner = "registry/interface/world_cron/";
+  const requiresStorage = [...storageDrivers].some(([folder, file]) =>
+    process.required_files?.includes("registry/interface/" + folder + "/" + file));
+  if (requiresStorage || process.required_files?.includes(owner + "cron_life.py")) {
+    process.required_files.push(owner + "windows_storage.py");
+  }
+  if (!authority.read_root_slots?.includes("timezone_database_root")) return;
   if (!process.required_files?.includes(owner + "cron_life.py") || process.doctor) {
     throw new Error("Unknown Python clock contract in Windows distribution");
   }
@@ -146,6 +161,12 @@ function prepareWindowsRegistry({ registry, baselineRegistry, localPackages, dis
     }
   }
   const omitted = materializeWindowsDesktop({ registry, localPackages });
+  for (const name of storageDrivers.keys()) {
+    const filename = path.join(localPackages, "packages", name + ".json");
+    const definition = read(filename);
+    definition.required_packages = unique([...(definition.required_packages ?? []), "world_cron"]);
+    write(filename, definition);
+  }
   const codexFile = path.join(localPackages, "packs", "codex.json");
   const pack = read(codexFile);
   pack.description = "Antigravity and Codex providers, voice, working context, browser, Windows applications, files, PowerShell and Git worktrees.";

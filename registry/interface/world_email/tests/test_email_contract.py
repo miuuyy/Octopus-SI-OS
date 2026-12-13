@@ -339,7 +339,7 @@ class EmailLifeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
-        for name in ("blobs", "var", "hand-in"):
+        for name in ("blobs", "hand-in"):
             (root / name).mkdir()
         (root / "leaf.pem").write_text(PEM["LEAF_CERT"], encoding="utf-8")
         (root / "leaf.key").write_text(PEM["LEAF_KEY"], encoding="utf-8")

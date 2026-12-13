@@ -63,8 +63,9 @@ run. The sensor never creates or edits runs.
   `hmac_sha256` / `bearer` / `header` verification, bounded body & pending
   queue, `202 Accepted` only after durable staging).
 - Credentials never live in `probe.json`: `source.auth` references either a
-  `0600` file inside `OCTOPUS_VAR_DIR` (`token_file`) or an explicit inherited
-  environment variable (`env`).
+  private file inside `OCTOPUS_VAR_DIR` (`token_file`) or an explicitly inherited
+  environment variable (`env`). Use mode 0600 on Unix. On Windows use a
+  file owned by the account running Octopus with a private access control list.
 - Every emitted artifact sets `"untrusted_external_data": true` and clips large
   values to a bounded preview.
 - Pending arrivals are stored durably in `watch.sqlite3` and reclaimed from

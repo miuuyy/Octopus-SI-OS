@@ -446,6 +446,12 @@ with predicates and optional recovery, or `always`, plus optional
 `watch.event` (or the configured `label`) marked `untrusted_external_data: true`
 to every run whose checkpoint pins the folder.
 
+On Windows, copy the installed template's `life.json` when creating a
+trigger. It declares the bundled Python interpreter and its required
+files, including `world_cron/windows_storage.py`. This module handles
+Windows file ownership, locking, publication and cleanup. The sensor
+keeps its own state and decides when to deliver an event.
+
 ## Add a worker
 
 1. Copy a `system_worker_<name>/` folder.

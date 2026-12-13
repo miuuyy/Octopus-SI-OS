@@ -69,7 +69,6 @@ class WorldWatchContractTests(unittest.TestCase):
         self.var_dir = self.root / "var"
         self.runs_dir = self.root / "runs"
         self.iface_dir = self.root / "world_watch_demo"
-        self.var_dir.mkdir(mode=0o700)
         self.runs_dir.mkdir()
         self.iface_dir.mkdir()
         self.movements = self.root / "movements.jsonl"
@@ -90,6 +89,7 @@ class WorldWatchContractTests(unittest.TestCase):
             "OCTOPUS_ROOT_SLOTS_JSON": json.dumps({"run_records_root": str(self.runs_dir)}),
         }
         self.boundary = load_boundary_with_env(self.env)
+        self.boundary.private_directory(str(self.var_dir))
         self.runtime = FakeRuntime(self.boundary)
         self.boundary.hand = self.runtime.hand
 
@@ -119,6 +119,15 @@ class WorldWatchContractTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         return server, f"http://127.0.0.1:{server.server_port}/status"
+
+    def test_one_writer_per_watch_releases_the_lock_on_close(self):
+        first = self.boundary.open_lock()
+        try:
+            with self.assertRaises(OSError):
+                self.boundary.open_lock()
+        finally:
+            os.close(first)
+        os.close(self.boundary.open_lock())
 
     def test_validate_config_fails_closed(self):
         base = {
@@ -163,8 +172,7 @@ class WorldWatchContractTests(unittest.TestCase):
 
     def test_http_on_change_etag_auth_and_reclaim(self):
         token_path = self.var_dir / "api.token"
-        token_path.write_text("secret-token-123\n", encoding="utf-8")
-        os.chmod(token_path, 0o600)
+        self.boundary.atomic_bytes(token_path, b"secret-token-123\n")
         state = {"status": 200, "body": json.dumps({"release": {"tag": "v1.0"}}), "etag": '"e1"', "requests": []}
         server, url = self._start_http_server(state)
         try:
@@ -347,8 +355,7 @@ class WorldWatchContractTests(unittest.TestCase):
 
     def test_webhook_hmac_validation_queuing_and_delivery(self):
         secret_path = self.var_dir / "hook.secret"
-        secret_path.write_text("top-secret-key\n", encoding="utf-8")
-        os.chmod(secret_path, 0o600)
+        self.boundary.atomic_bytes(secret_path, b"top-secret-key\n")
         cfg = validate_config(
             {
                 "enabled": True,

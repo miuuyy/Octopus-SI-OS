@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import datetime
+import importlib.util
 import json
 import os
 import re
@@ -9,7 +10,18 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+
 from octopus_content_hash import octopus_content_hash
+
+
+if os.name == "nt":
+    _owner = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _spec = importlib.util.spec_from_file_location(
+        "windows_storage", os.path.join(_owner, "world_cron", "windows_storage.py")
+    )
+    _windows = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_windows)
 
 
 INTERFACE_ID = os.environ["OCTOPUS_INTERFACE_ID"]
@@ -128,6 +140,8 @@ IO_LIMITS = load_io_limits()
 
 
 def private_directory(path):
+    if os.name == "nt":
+        return _windows.private_directory(path)
     os.makedirs(path, mode=0o700, exist_ok=True)
     state = os.lstat(path)
     if stat.S_ISLNK(state.st_mode) or not stat.S_ISDIR(state.st_mode):
@@ -140,6 +154,8 @@ def private_directory(path):
 
 
 def stable_read(path, maximum, name, private=False):
+    if os.name == "nt":
+        return _windows.read_bounded(path, maximum, name, private)
     before = os.lstat(path)
     if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
         raise PermissionError(f"{name} is not a regular file: {path}")
@@ -177,6 +193,8 @@ def sync_directory(path):
 def atomic_bytes(path, value):
     private_directory(os.path.dirname(path))
     temporary = f"{path}.{os.getpid()}.{time.time_ns()}.tmp"
+    if os.name == "nt":
+        return _windows.replace(os.path.dirname(path), temporary, path, value)
     descriptor = os.open(
         temporary,
         os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
@@ -339,7 +357,8 @@ def open_ledger():
     before = os.lstat(MOVEMENTS_JSONL)
     if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
         raise PermissionError("the movement ledger is not a regular file")
-    descriptor = os.open(MOVEMENTS_JSONL, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    descriptor = (_windows.open_read(MOVEMENTS_JSONL) if os.name == "nt"
+                  else os.open(MOVEMENTS_JSONL, os.O_RDONLY | os.O_NOFOLLOW))
     opened = os.fstat(descriptor)
     if not stat.S_ISREG(opened.st_mode) or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
         os.close(descriptor)
@@ -819,7 +838,8 @@ def follow(cursor, watch, armed_at, state):
 
 
 def main():
-    os.umask(0o077)
+    if os.name != "nt":
+        os.umask(0o077)
     for path in (VAR_DIR, PAYLOADS_DIR):
         private_directory(path)
     watch = load_watch()

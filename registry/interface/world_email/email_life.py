@@ -2,6 +2,8 @@
 import base64
 import datetime
 import hashlib
+import importlib.util
+from pathlib import Path
 import json
 import mimetypes
 import os
@@ -11,7 +13,8 @@ import stat
 import sys
 import threading
 import time
-import urllib.parse
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from octopus_content_hash import octopus_content_hash
 
@@ -25,6 +28,15 @@ from octopus_operation_catalog import RequestError
 from octopus_operation_catalog import answer
 from octopus_operation_catalog import load_catalog
 from octopus_operation_catalog import parse_request
+
+
+if os.name == "nt":
+    _owner = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _spec = importlib.util.spec_from_file_location(
+        "windows_storage", os.path.join(_owner, "world_cron", "windows_storage.py")
+    )
+    _windows = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_windows)
 
 
 INTERFACE_ID = os.environ["OCTOPUS_INTERFACE_ID"]
@@ -106,6 +118,8 @@ def sanitize(value):
 
 
 def ensure_private_directory(path):
+    if os.name == "nt":
+        return _windows.private_directory(path)
     os.makedirs(path, mode=0o700, exist_ok=True)
     current = os.lstat(path)
     if stat.S_ISLNK(current.st_mode) or not stat.S_ISDIR(current.st_mode):
@@ -123,6 +137,8 @@ def prepare_directories():
 
 
 def read_bounded(path, maximum, name):
+    if os.name == "nt":
+        return _windows.read_bounded(path, maximum, name, Path(path).is_relative_to(VAR_DIR))
     descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     try:
         opened = os.fstat(descriptor)
@@ -142,9 +158,11 @@ def read_bounded(path, maximum, name):
             os.close(descriptor)
 
 
-def atomic_bytes(path, payload):
+def atomic_bytes(path, payload, *, root=VAR_DIR):
     parent = os.path.dirname(path)
     temporary = os.path.join(parent, f".{os.path.basename(path)}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp")
+    if os.name == "nt":
+        return _windows.replace(parent, temporary, path, payload, root=root)
     descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         with os.fdopen(descriptor, "wb") as handle:
@@ -309,7 +327,7 @@ def hand_json(label, value, stem):
 
 
 def open_index():
-    uri = f"file:{urllib.parse.quote(os.path.abspath(LEDGER_INDEX_SQLITE))}?mode=ro"
+    uri = Path(LEDGER_INDEX_SQLITE).absolute().as_uri() + "?mode=ro"
     connection = sqlite3.connect(uri, uri=True, timeout=0.25)
     try:
         if connection.execute("SELECT value FROM index_meta WHERE key = 'schema_version'").fetchone() != (LEDGER_INDEX_SCHEMA,):
@@ -555,6 +573,8 @@ class AttachmentStore:
         self.root = root
 
     def ensure(self):
+        if os.name == "nt":
+            return _windows.private_directory(self.root, root=os.path.dirname(self.root))
         os.makedirs(self.root, mode=0o700, exist_ok=True)
         current = os.lstat(self.root)
         if stat.S_ISLNK(current.st_mode) or not stat.S_ISDIR(current.st_mode):
@@ -562,7 +582,10 @@ class AttachmentStore:
 
     def put(self, data, filename, digest):
         directory = os.path.join(self.root, digest)
-        os.makedirs(directory, mode=0o700, exist_ok=True)
+        if os.name == "nt":
+            _windows.private_directory(directory, root=self.root)
+        else:
+            os.makedirs(directory, mode=0o700, exist_ok=True)
         path = os.path.join(directory, filename)
         try:
             current = os.lstat(path)
@@ -570,7 +593,7 @@ class AttachmentStore:
                 return path
         except FileNotFoundError:
             pass
-        atomic_bytes(path, data)
+        atomic_bytes(path, data, root=self.root)
         return path
 
     def read(self, requested, maximum):
@@ -1134,7 +1157,8 @@ CONFIG = None
 
 def main():
     global CONFIG
-    os.umask(0o077)
+    if os.name != "nt":
+        os.umask(0o077)
     prepare_directories()
     CONFIG = load_config()
     load_operations()

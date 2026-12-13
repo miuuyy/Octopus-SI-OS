@@ -10,7 +10,6 @@ import math
 import os
 import re
 import socket
-import sqlite3
 import threading
 import time
 import urllib.error
@@ -811,14 +810,33 @@ class WebhookServer:
                 self.end_headers()
                 self.wfile.write(raw)
 
+            def _reject_request(self, code, error):
+                self._send_json(code, {"accepted": False, "error": error})
+                self.wfile.flush()
+                try:
+                    self.connection.shutdown(socket.SHUT_WR)
+                    deadline = time.monotonic() + 0.25
+                    remaining = 64 * 1024
+                    while remaining > 0:
+                        timeout = deadline - time.monotonic()
+                        if timeout <= 0:
+                            break
+                        self.connection.settimeout(timeout)
+                        chunk = self.rfile.read1(min(remaining, 8192))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
+                except (TimeoutError, ConnectionError):
+                    pass
+
             def _handle(self, method):
                 src = owner.c["source"]
                 req_path = urllib.parse.urlsplit(self.path).path
                 if req_path != src["path"]:
-                    self._send_json(404, {"accepted": False, "error": "not_found"})
+                    self._reject_request(404, "not_found")
                     return
                 if method not in src["methods"]:
-                    self._send_json(405, {"accepted": False, "error": "method_not_allowed"})
+                    self._reject_request(405, "method_not_allowed")
                     return
                 limit = owner.c["max_response_bytes"]
                 if method == "GET":
@@ -826,18 +844,18 @@ class WebhookServer:
                 else:
                     length_hdr = self.headers.get("Content-Length")
                     if length_hdr is None:
-                        self._send_json(411, {"accepted": False, "error": "length_required"})
+                        self._reject_request(411, "length_required")
                         return
                     try:
                         length = int(length_hdr)
                     except ValueError:
-                        self._send_json(400, {"accepted": False, "error": "invalid_content_length"})
+                        self._reject_request(400, "invalid_content_length")
                         return
                     if length < 0:
-                        self._send_json(400, {"accepted": False, "error": "invalid_content_length"})
+                        self._reject_request(400, "invalid_content_length")
                         return
                     if length > limit:
-                        self._send_json(413, {"accepted": False, "error": "payload_too_large"})
+                        self._reject_request(413, "payload_too_large")
                         return
                     raw_body = self.rfile.read(length) if length > 0 else b""
                     if len(raw_body) != length:
@@ -910,10 +928,7 @@ class Watcher:
         boundary.private_directory(boundary.VAR_DIR)
         boundary.private_directory(boundary.PAYLOADS_DIR)
         self.path = Path(boundary.VAR_DIR) / "watch.sqlite3"
-        if os.path.lexists(self.path):
-            boundary.stable_read(self.path, 128 * 1024 * 1024, "watch database", private=True)
-        self.db = sqlite3.connect(str(self.path), check_same_thread=False)
-        os.chmod(self.path, 0o600)
+        self.db = boundary.open_database(self.path, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=DELETE")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("CREATE TABLE IF NOT EXISTS records (name TEXT PRIMARY KEY, value TEXT NOT NULL)")

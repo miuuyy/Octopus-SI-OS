@@ -195,8 +195,7 @@ class SlackLifeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
-        for name in ("blobs", "var"):
-            (root / name).mkdir()
+        (root / "blobs").mkdir()
         self.environment = mock.patch.dict(
             os.environ,
             {

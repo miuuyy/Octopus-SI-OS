@@ -158,6 +158,18 @@ To check scheduled work, run `octopus status --json` and inspect
 `interfaceFailures`. Each enabled trigger runs the packaged Python interpreter
 with its declared Windows dependencies.
 
+World Watch can observe a local file, poll an HTTP endpoint, or receive
+webhooks. For a local file, grant read access to its parent directory and
+use an absolute path on a local drive. Keep the configuration and the
+watched file separate. With `hold_while_working` enabled, the trigger
+holds a change until the task is idle.
+
+Windows installs the shared storage helper from `world_cron` with the
+watch and messaging packages that need it. Each uses its own private
+directory. Credentials such as `github.token` must belong to the Windows
+account running Octopus. Keep them in that interface's private directory
+and out of shared folders.
+
 ## Platform scope
 
 - The browser uses the standard Electron engine. Desktop Session uses the

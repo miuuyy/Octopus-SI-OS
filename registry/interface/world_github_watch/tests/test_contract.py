@@ -39,7 +39,7 @@ def snapshot(*events):
 class Contract(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name) / "private"
         env = dict(OCTOPUS_INTERFACE_ID="world_github_watch", OCTOPUS_VAR_DIR=str(self.root),
                    OCTOPUS_INTERFACE_DIR=str(HERE), OCTOPUS_MOVEMENTS_JSONL=str(self.root / "movements"),
                    OCTOPUS_BLOBS_DIR=str(self.root / "blobs"),

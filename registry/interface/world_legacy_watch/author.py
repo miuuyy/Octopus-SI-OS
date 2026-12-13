@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import datetime
+import importlib.util
 import json
 import os
 import re
@@ -33,9 +34,16 @@ KIT_FILES = {
     SENSOR_ID: ["interface.json", "life.json", "legacy_watch_life.py", "octopus_content_hash.py", "watch.json"],
     RELAY_WORKER_ID: ["interface.json", "policy.json"],
 }
-APP_BIN = os.path.join("Contents", "Resources", "app", "bin")
-PLANNER_NAME = "octopus-operator-chat-topology"
-RUNTIME_NAME = "octopus"
+if os.name == "nt":
+    _spec = importlib.util.spec_from_file_location(
+        "windows_storage", os.path.join(KIT_INTERFACES, "world_cron", "windows_storage.py")
+    )
+    _windows = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_windows)
+
+APP_BIN = os.path.join("resources", "app", "bin") if os.name == "nt" else os.path.join("Contents", "Resources", "app", "bin")
+PLANNER_NAME = "octopus-operator-chat-topology.exe" if os.name == "nt" else "octopus-operator-chat-topology"
+RUNTIME_NAME = "octopus.exe" if os.name == "nt" else "octopus"
 APPLICATION_CATEGORIES = ("connector", "plugin", "artifact")
 HOST_FILESYSTEM_ROOT = "host_filesystem_root"
 WORKSPACE_ROOT = "workspace_root"
@@ -104,6 +112,8 @@ def pretty(value):
 
 
 def sync_directory(path):
+    if os.name == "nt":
+        return _windows.sync_directory(path)
     descriptor = os.open(path, os.O_RDONLY)
     try:
         os.fsync(descriptor)
@@ -117,12 +127,13 @@ def temporary_beside(path):
 
 def write_temporary(path, content, mode):
     temporary = temporary_beside(path)
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
+    descriptor = os.open(temporary, getattr(os, "O_BINARY", 0) | os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
     with os.fdopen(descriptor, "wb") as handle:
         handle.write(content)
         handle.flush()
         os.fsync(handle.fileno())
-    os.chmod(temporary, mode)
+    if os.name != "nt":
+        os.chmod(temporary, mode)
     return temporary
 
 
@@ -778,11 +789,13 @@ def install_folder(layout, area, interface_id, armed, undo):
     os.mkdir(staging, 0o755)
     for name in KIT_FILES[interface_id]:
         shutil.copyfile(os.path.join(KIT_INTERFACES, interface_id, name), os.path.join(staging, name))
-        os.chmod(os.path.join(staging, name), 0o644)
+        if os.name != "nt":
+            os.chmod(os.path.join(staging, name), 0o644)
     if armed is not None:
         with open(os.path.join(staging, ARMED_FILE), "wb") as handle:
             handle.write(armed)
-        os.chmod(os.path.join(staging, ARMED_FILE), 0o644)
+        if os.name != "nt":
+            os.chmod(os.path.join(staging, ARMED_FILE), 0o644)
     sync_directory(staging)
     if os.path.lexists(target):
         retired = os.path.join(area, f"old-{interface_id}")
@@ -970,7 +983,7 @@ def bundled_binaries(arguments):
     app = os.path.abspath(arguments.app) if arguments.app else None
     binaries = []
     for flag, given, name in (("--planner", arguments.planner, PLANNER_NAME), ("--runtime", arguments.runtime, RUNTIME_NAME)):
-        require(given or app, f"name the installed Octopus.app with --app, or pass {flag}")
+        require(given or app, f"name the Octopus installation directory with --app, or pass {flag}")
         path = os.path.abspath(given) if given else os.path.join(app, APP_BIN, name)
         require(os.path.isfile(path) and os.access(path, os.X_OK), f"{flag} is not an executable file: {path}")
         binaries.append(path)
@@ -1149,7 +1162,7 @@ def main():
     parser.add_argument("--title", default=DEFAULT_TITLE)
     parser.add_argument("--replace", action="store_true", help="replace the kit's folders, keeping the receiving task with its arming and fired state; a new receiving task is armed from now")
     parser.add_argument("--rearm", action="store_true", help="replace the kit's folders, arm from now and clear the fired state")
-    parser.add_argument("--app", help="the installed Octopus.app whose bundled planner and runtime are used, e.g. /Applications/Octopus.app")
+    parser.add_argument("--app", help="the Octopus installation directory containing the bundled planner and runtime")
     parser.add_argument("--planner", help="the task topology planner; overrides the one in --app")
     parser.add_argument("--runtime", help="the octopus binary whose project-ee-policies forms the root EE policy; overrides the one in --app")
     parser.add_argument("--project-access", action="store_true", help="give the woken task the root task profile's own door slots instead of the whole machine")
