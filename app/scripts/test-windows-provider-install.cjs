@@ -11,15 +11,17 @@ const { createInterface } = require("node:readline");
 function reader(file) {
   const program = [
     "$ErrorActionPreference='Stop'",
-    "$acl=Get-Acl -LiteralPath $env:OCTOPUS_CHECK_RECORD",
+    "$acl=[IO.File]::GetAccessControl($env:OCTOPUS_CHECK_RECORD,[Security.AccessControl.AccessControlSections]::Access)",
     "$rules=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -like 'S-1-15-2-*' })",
     "if($acl.AreAccessRulesProtected){throw 'A new run cannot inherit access from its root'}",
     "foreach($rule in $rules){if(!$rule.IsInherited -or $rule.AccessControlType -ne 'Allow' -or [int]$rule.FileSystemRights -ne 0x120089){throw 'Unexpected run record access'}}",
     "[Console]::Write($rules.Count)",
   ].join("\n");
-  return Number(execFileSync(path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"),
+  const count = execFileSync(path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"),
     ["-NoProfile", "-NonInteractive", "-Command", program],
-    { env: { ...process.env, OCTOPUS_CHECK_RECORD: file }, windowsHide: true, encoding: "utf8" }));
+    { env: { ...process.env, OCTOPUS_CHECK_RECORD: file }, windowsHide: true, encoding: "utf8" }).trim();
+  assert.match(count, /^\d+$/);
+  return Number(count);
 }
 
 async function verifyProvider(root, home) {
