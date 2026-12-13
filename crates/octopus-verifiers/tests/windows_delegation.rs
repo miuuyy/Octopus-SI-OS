@@ -72,7 +72,7 @@ mod probe {
         assert!(env::var_os(storage::LOCAL_VOLUMES).is_none());
         if request.tool != "probe"
             || request.movement_seq != 42
-            || request.generation != "a".repeat(64)
+            || (request.generation != "a".repeat(64) && request.generation != "b".repeat(64))
         {
             return Err("incorrect tool identity".into());
         }
@@ -101,7 +101,7 @@ mod probe {
         assert!(storage::open_child_for_removal(&directory, DECODE.as_ref()).is_err());
         assert!(storage::open_regular_rw(&door_state(&cwd).join(DECODE)).is_err());
         Ok(DelegatedLaunch {
-            prepared: prepare(&cwd, "tool.exe", "verified", false),
+            prepared: prepare(&cwd, "tool.exe", if request.generation == "b".repeat(64) { "interrupt" } else { "verified" }, false),
             cwd,
             environment: Default::default(),
             publications: vec![],
@@ -142,11 +142,12 @@ mod probe {
         let directory = storage::open_directory(&door_state(cwd)).unwrap();
         let mut input = storage::create_private_temporary_child(&directory, DECODE.as_ref()).unwrap();
         input.write_all(b"decoded call").unwrap();
+        let interrupt = env::args().nth(1).as_deref() == Some("interrupt");
         let delegation = windows_process::delegate(
             DelegateRequest {
                 tool: "probe".into(),
                 movement_seq: 42,
-                generation: "a".repeat(64),
+                generation: (if interrupt { "b" } else { "a" }).repeat(64),
                 owner_decode_hash: Some(octopus_ledger::ContentHash::of_bytes(b"decoded call").to_hex()),
             },
             &mut process,
@@ -172,6 +173,11 @@ mod probe {
         }
         assert_eq!(&ready, b"ready");
         storage::verify_private_directory(&cwd.join("output")).unwrap();
+        if interrupt {
+            job.terminate(1).unwrap();
+            assert!(!child.process.wait().unwrap().success());
+            return;
+        }
         child.stdin.write_all(b"payload").unwrap();
         drop(child.stdin);
         let status = child.process.wait().unwrap();
@@ -192,6 +198,13 @@ mod probe {
         assert!(windows_process::restricted_parent().unwrap());
         verify_volumes(&env::current_dir().unwrap());
         assert!(env::var_os("LOCALAPPDATA").is_some_and(|path| Path::new(&path).is_absolute()));
+        if env::args().nth(1).as_deref() == Some("interrupt") {
+            fs::write("output/interrupted", b"partial").unwrap();
+            std::io::stdout().write_all(b"ready").unwrap();
+            std::io::stdout().flush().unwrap();
+            let _ = std::io::stdin().read_exact(&mut [0]);
+            panic!("interrupted tool unexpectedly returned");
+        }
         assert_eq!(env::args().nth(1).unwrap(), "verified");
         assert!(env::var_os("UNVERIFIED_INPUT").is_none());
         windows_process::bind_private_acl_peers().unwrap();
@@ -257,20 +270,24 @@ mod probe {
             fs::copy(&executable, cwd.join(bin)).unwrap();
         }
         env::set_var("OCTOPUS_WINDOWS_PROCESS_AUTHORITY", cwd.join(LAUNCHER));
-        let process = prepare(&cwd, "door.exe", "door", true);
-        let output = process
-            .command()
-            .env_clear()
-            .envs(&process.environment)
-            .env("Octopus_Windows_Local_Volumes", "invalid")
-            .current_dir(&cwd)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        for mode in ["interrupt", "door"] {
+            let process = prepare(&cwd, "door.exe", mode, true);
+            let output = process
+                .command()
+                .env_clear()
+                .envs(&process.environment)
+                .env("Octopus_Windows_Local_Volumes", "invalid")
+                .current_dir(&cwd)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            storage::verify_private_directory(&cwd.join("output")).unwrap();
+            storage::verify_private_file(&storage::open_regular(&cwd.join("output/interrupted")).unwrap()).unwrap();
+        }
         assert_eq!(fs::read(cwd.join("output/result")).unwrap(), b"payload");
         storage::verify_private_directory(&door_state(&cwd)).unwrap();
         storage::verify_private_directory(&owner).unwrap();

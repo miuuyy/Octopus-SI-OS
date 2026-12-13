@@ -11,7 +11,7 @@ use windows_sys::Win32::Foundation::{
     DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Isolation::{
-    CreateAppContainerProfile, DeleteAppContainerProfile,
+    CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::*;
 use windows_sys::Win32::System::Console::{
@@ -89,7 +89,15 @@ impl Capability {
 }
 
 impl Profile {
-    pub fn new(policy: &LaunchPolicy) -> Result<Self, String> {
+    pub(super) fn create(policy: &LaunchPolicy, id: uuid::Uuid) -> Result<Self, String> {
+        Self::resolve(policy, id, true)
+    }
+
+    pub(super) fn attached(policy: &LaunchPolicy, id: uuid::Uuid) -> Result<Self, String> {
+        Self::resolve(policy, id, false)
+    }
+
+    fn resolve(policy: &LaunchPolicy, id: uuid::Uuid, create: bool) -> Result<Self, String> {
         if policy.identity_services && (!policy.network || !policy.registry_read) {
             return Err("Windows identity services require network and registry read access".into());
         }
@@ -109,11 +117,18 @@ impl Profile {
             capabilities.push(Capability::named("lpacIdentityServices")?);
         }
         let caps: Vec<_> = capabilities.iter().map(Capability::enabled).collect();
-        let name: Vec<_> = format!("Octopus.{}", uuid::Uuid::new_v4().simple())
+        let name: Vec<_> = format!("Octopus.{}", id.simple())
             .encode_utf16()
             .chain([0])
             .collect();
         let mut sid: PSID = null_mut();
+        if !create {
+            let status = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
+            if status < 0 || sid.is_null() {
+                return Err(format!("cannot resolve delegated Windows AppContainer ({status:#x})"));
+            }
+            return Ok(Self { name, sid, capabilities, live: false });
+        }
         let status = unsafe {
             CreateAppContainerProfile(
                 name.as_ptr(),
@@ -338,7 +353,7 @@ impl Profile {
                 .map_err(stage("start publication broker"))?;
         }
         broker
-            .start(&process, policy, delegation)
+            .start(&process, policy, delegation.clone())
             .map_err(stage("start local pipe broker"))?;
         let previous = unsafe { ResumeThread(thread.as_raw_handle()) };
         if previous == u32::MAX {
@@ -366,6 +381,9 @@ impl Profile {
             while job.active_processes()? != 0 {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
+        }
+        if let Some(host) = delegation {
+            host.drain()?;
         }
         if matches!(status, 0xc0000008 | 0xc0000142) {
             let reason = if status == 0xc0000008 {

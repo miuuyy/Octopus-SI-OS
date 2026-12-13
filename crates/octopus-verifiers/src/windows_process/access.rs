@@ -250,7 +250,7 @@ impl Access {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     format!(
-                        "AppContainer does not have the declared access to externally owned '{}'",
+                        "AppContainer does not have the declared access to '{}'",
                         path.display()
                     ),
                 ));
@@ -325,7 +325,7 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
     if !policy.directories.is_subset(&policy.write) {
         return Err("Windows directory preparation exceeds writable roots".to_string());
     }
-    for path in &policy.directories {
+    for path in policy.directories.iter().filter(|_| policy.delegated_profile.is_none()) {
         ensure_directory(path)
             .map_err(|err| format!("cannot prepare writable root '{}': {err}", path.display()))?;
     }
@@ -427,6 +427,13 @@ pub fn acquire(policy: &LaunchPolicy, program: &Path, sid: PSID) -> Result<Acces
                 path.display()
             )
         };
+        if policy.delegated_profile.is_some() {
+            let mask = rule.tree | rule.object;
+            if mask != 0 {
+                granted.external.push((path, file, mask));
+            }
+            continue;
+        }
         if directory && policy.delegate && policy.owner_sid.is_none()
             && rule.tree == FILE_GENERIC_READ && rule.object & !FILE_GENERIC_READ == 0
             && policy.delegated_read_slots.values().any(|root| *root == path)

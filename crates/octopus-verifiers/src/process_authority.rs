@@ -287,6 +287,7 @@ impl ProcessAuthority {
             let mut policy = LaunchPolicy {
                 publications: Vec::new(),
                 owner_sid: None,
+                delegated_profile: None,
                 delegated_read_slots: self.delegated_read_slots.clone(),
                 private_environment_roots: self.private_environment_roots.clone(),
                 connect: BTreeSet::new(),

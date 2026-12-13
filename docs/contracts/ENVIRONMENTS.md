@@ -238,6 +238,22 @@ file through that directory handle. Only inherited permissions from the
 registered directory may cover the file, which must have a single link.
 Other read roots and local host registrations do not qualify.
 
+A confined door with sandbox delegation can request a tool by its movement
+sequence, tool id and process generation. The host reads the delivery and its
+artifact from the ledger, checks the grant and forms the worker environment and
+process authority again. It resolves the executable, arguments, environment
+and working directory itself. The executable must also match a file held open
+from the door's execution grant. The host starts the verified launcher
+suspended and attaches it to the door's and generation's jobs. The door
+receives the standard streams, a handle for waiting and reading the exit
+status, and a single opportunity to request startup. It records the owner
+before requesting startup. The host creates the tool's private AppContainer
+and installs its file grants before it resumes the launcher and confirms
+startup. The launcher verifies access against the suspended tool's token.
+The host holds the grants outside the generation job, revokes them when the
+launcher exits, and waits for cleanup on shutdown. One generation can have
+only one active launch.
+
 A Home coordinates file publications by taking byte-range locks on
 `state/publication.lock`. The file stores no state. Volume and file IDs in
 Windows directory preimages travel as unsigned decimal strings so readers

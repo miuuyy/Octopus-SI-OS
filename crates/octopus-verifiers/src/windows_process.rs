@@ -156,6 +156,8 @@ pub(crate) struct LaunchPolicy {
     pub(crate) publications: Vec<octopus_file_storage::windows::publication::AuthorizedFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) owner_sid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) delegated_profile: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) delegated_read_slots: BTreeMap<String, PathBuf>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -274,8 +276,14 @@ pub fn run(verify: fn(&DelegateRequest) -> Result<DelegatedLaunch, String>) -> R
     }
     let _program_handle =
         octopus_file_storage::windows::open_regular(&program).map_err(|err| err.to_string())?;
-    let profile = container::Profile::new(&policy)?;
-    let _peer_scopes = peers::register(&policy, profile.sid()).map_err(|e| e.to_string())?;
+    let profile = match (&policy.owner_sid, &policy.delegated_profile) {
+        (None, None) => container::Profile::create(&policy, uuid::Uuid::new_v4())?,
+        (Some(_), Some(id)) => {
+            let id = uuid::Uuid::parse_str(id).map_err(|_| "invalid delegated AppContainer profile")?;
+            container::Profile::attached(&policy, id)?
+        }
+        _ => return Err("a delegated Windows profile requires its verified owner".into()),
+    };
     let access = access::acquire(&policy, &program, profile.sid())?;
     let outcome = profile.launch(&program, args, &policy, verify, &access);
     access.release()?;

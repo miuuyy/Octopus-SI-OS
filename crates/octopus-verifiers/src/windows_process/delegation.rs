@@ -379,9 +379,18 @@ struct Authority {
     launcher: File,
     allowed: BTreeMap<PathBuf, File>,
     readable_slots: BTreeMap<String, PathBuf>,
-    generations: Mutex<BTreeSet<String>>,
+    generations: Mutex<Generations>,
+    released: std::sync::Condvar,
 }
 
+#[derive(Default)]
+struct Generations {
+    active: BTreeSet<String>,
+    closing: bool,
+    failure: Option<String>,
+}
+
+#[derive(Clone)]
 pub(super) struct Host(Arc<Authority>);
 
 struct Generation {
@@ -392,7 +401,8 @@ struct Generation {
 impl Drop for Generation {
     fn drop(&mut self) {
         if let Ok(mut generations) = self.owner.generations.lock() {
-            generations.remove(&self.key);
+            generations.active.remove(&self.key);
+            self.owner.released.notify_all();
         }
     }
 }
@@ -434,7 +444,21 @@ impl Host {
             allowed,
             readable_slots,
             generations: Mutex::default(),
+            released: std::sync::Condvar::new(),
         })))
+    }
+
+    pub(super) fn drain(&self) -> io::Result<()> {
+        let failed = |_| io::Error::other("Windows generation owner failed");
+        let mut state = self.0.generations.lock().map_err(failed)?;
+        state.closing = true;
+        while !state.active.is_empty() {
+            state = self.0.released.wait(state).map_err(failed)?;
+        }
+        match state.failure.take() {
+            Some(reason) => Err(io::Error::other(reason)),
+            None => Ok(()),
+        }
     }
 
     pub(super) fn accept(&self, door: &OwnedHandle, attach: Attach) -> io::Result<Attached> {
@@ -452,14 +476,15 @@ impl Host {
         {
             return Err(io::Error::other("invalid Windows tool generation"));
         }
-        if !self
-            .0
-            .generations
-            .lock()
-            .map_err(|_| io::Error::other("Windows generation owner failed"))?
-            .insert(key.clone())
         {
-            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+            let mut state = self.0.generations.lock()
+                .map_err(|_| io::Error::other("Windows generation owner failed"))?;
+            if state.closing || state.failure.is_some() {
+                return Err(io::Error::other("Windows generation owner is closing or failed"));
+            }
+            if !state.active.insert(key.clone()) {
+                return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+            }
         }
         let active = Generation {
             owner: Arc::clone(&self.0),
@@ -505,7 +530,7 @@ impl Authority {
             return Err(io::Error::other("verified tool image has changed"));
         }
         let mut policy = prepared.windows_policy().map_err(io::Error::other)?;
-        if policy.owner_sid.is_some() {
+        if policy.owner_sid.is_some() || policy.delegated_profile.is_some() {
             return Err(io::Error::other(
                 "delegated tool already has an owning AppContainer",
             ));
@@ -547,11 +572,15 @@ impl Authority {
                 }
             }
         }
+        let profile_id = uuid::Uuid::new_v4();
         policy.owner_sid = Some(self.owner.clone());
+        policy.delegated_profile = Some(profile_id.to_string());
         policy.publications = launch.publications;
         prepared.args[0] = serde_json::to_string(&policy)
             .map_err(io::Error::other)?
             .into();
+        policy.delegated_profile = None;
+        let executable = prepared.executable.clone();
         let mut command = prepared.command();
         command
             .env_clear()
@@ -627,11 +656,18 @@ impl Authority {
             std::thread::Builder::new()
                 .name("octopus-delegated-tool".into())
                 .spawn(move || {
+                    let mut grants = None;
                     let mut byte = [0u8; 1];
                     let result = signal.read_exact(&mut byte).and_then(|()| {
                         if byte != [1] {
                             return Err(io::Error::other("invalid delegated start request"));
                         }
+                        let profile = super::container::Profile::create(&policy, profile_id)
+                            .map_err(io::Error::other)?;
+                        let scopes = super::peers::register(&policy, profile.sid())?;
+                        let access = super::access::acquire(&policy, &executable, profile.sid())
+                            .map_err(io::Error::other)?;
+                        grants = Some((access, scopes, profile));
                         super::job::resume_primary(&observed)
                     });
                     let started = match result {
@@ -648,7 +684,22 @@ impl Authority {
                     if !started {
                         unsafe { TerminateProcess(observed.as_raw_handle(), 1) };
                     }
-                    unsafe { WaitForSingleObject(observed.as_raw_handle(), INFINITE) };
+                    let waited = unsafe { WaitForSingleObject(observed.as_raw_handle(), INFINITE) };
+                    let cleanup = if let Some((access, scopes, profile)) = grants {
+                        let result = access.release();
+                        drop(scopes);
+                        result.and(profile.remove())
+                    } else {
+                        Ok(())
+                    };
+                    if let Err(reason) = cleanup.and_then(|()| {
+                        if waited == WAIT_OBJECT_0 { Ok(()) }
+                        else { Err("Windows delegated launcher could not be reaped".into()) }
+                    }) {
+                        if let Ok(mut state) = active.owner.generations.lock() {
+                            state.failure.get_or_insert(reason);
+                        }
+                    }
                     drop(active);
                 })?;
             transfer.pending.clear();
