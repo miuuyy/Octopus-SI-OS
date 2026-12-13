@@ -64,7 +64,7 @@ def verify(request):
 
 if __name__ == "__main__":
     try:
-        verify(json.load(sys.stdin))
+        verify(json.load(sys.stdin.buffer))
         result = {"passed": True, "details": {"contract": "memory_experience"}}
     except (AssertionError, KeyError, TypeError, ValueError, OSError) as error:
         result = {"passed": False, "details": {"contract": "memory_experience", "error": str(error)}}

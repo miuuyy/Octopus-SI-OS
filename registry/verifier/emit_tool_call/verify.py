@@ -15,7 +15,7 @@ def find_call(value, tool, interface):
 
 
 def main():
-    request = json.load(sys.stdin)
+    request = json.load(sys.stdin.buffer)
     params = request.get("params") if isinstance(request.get("params"), dict) else {}
     runtime = request.get("metadata", {}).get("runtime", {})
     tool = params.get("tool") or "artifact.send"

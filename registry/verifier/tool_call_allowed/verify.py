@@ -111,7 +111,7 @@ def metadata_matches(params, payload, metadata):
 
 def main():
     try:
-        request_utf8 = sys.stdin.read()
+        request_utf8 = sys.stdin.buffer.read().decode("utf-8")
         request = json.loads(request_utf8)
     except Exception as error:
         fail("request_json_invalid", error=str(error))

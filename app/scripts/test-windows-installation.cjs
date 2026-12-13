@@ -18,6 +18,18 @@ const run = (program, args, options = {}) => execFileSync(program, args, {
 
 function verifyTriggers(root, home, options) {
   const python = path.join(root, "bin/python/python.exe");
+  const payload = path.join(home, "Проверка 日本語.json");
+  fs.writeFileSync(payload, JSON.stringify({ message: "Привет" }), { flag: "wx" });
+  try {
+    const verifier = path.join(root, "local-packages/registry/verifier/payload_json_valid/verify.py");
+    const result = run(python, ["-IB", verifier], {
+      ...options, input: JSON.stringify({ payload_path: path.toNamespacedPath(payload) }),
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    assert.equal(JSON.parse(result).passed, true, "A verifier must read UTF-8 paths from a Windows pipe");
+  } finally {
+    fs.unlinkSync(payload);
+  }
   const clock = path.join(home, "registry/interface/world_cron");
   const { parseCronActivationDocument } = require(path.join(root, "electron/projection/cronActivation.cjs"));
   const activation = require(path.join(clock, "activation.json"));
@@ -57,6 +69,7 @@ function verifyTriggers(root, home, options) {
   ]);
   for (const [owner, tests] of checks) {
     const life = JSON.parse(fs.readFileSync(path.join(owner, "life.json"), "utf8")).processes[0];
+    assert.deepEqual(life.args.slice(0, 2), ["-IB", "-Xutf8"]);
     assert.ok(life.required_files.includes("registry/interface/world_cron/windows_storage.py"), path.basename(owner));
     run(python, ["-IB", "-c", "import sys,unittest;sys.path.insert(0,sys.argv.pop(1));unittest.main(module=None)",
       path.join(owner, "tests"), ...tests], options);

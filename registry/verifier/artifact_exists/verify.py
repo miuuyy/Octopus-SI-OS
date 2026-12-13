@@ -5,7 +5,7 @@ import sys
 
 
 def main():
-    request = json.load(sys.stdin)
+    request = json.load(sys.stdin.buffer)
     path = request.get("payload_path")
     passed = isinstance(path, str) and os.path.isfile(path)
     print(json.dumps({

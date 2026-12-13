@@ -74,7 +74,7 @@ function windowsPythonLife(process) {
   if (!libraries.some(item => item.executable === "python.exe" && item.relative_path === ".")) {
     libraries.push({ executable: "python.exe", relative_path: "." });
   }
-  process.args = ["-IB", ...(process.args ?? [])];
+  process.args = ["-IB", "-Xutf8", ...(process.args ?? [])];
   const owner = "registry/interface/world_cron/";
   const requiresStorage = [...storageDrivers].some(([folder, file]) =>
     process.required_files?.includes("registry/interface/" + folder + "/" + file));
@@ -88,7 +88,7 @@ function windowsPythonLife(process) {
   authority.read_root_slots = authority.read_root_slots.filter(name => name !== "timezone_database_root");
   process.required_files.push(owner + "windows_clock.py");
   process.doctor = {
-    args: ["-IB", "-c", "import os,runpy;runpy.run_path(os.path.join(os.path.dirname(os.environ['OCTOPUS_INTERFACE_DIR']),'world_cron','windows_clock.py'),run_name='__main__')"],
+    args: ["-IB", "-Xutf8", "-c", "import os,runpy;runpy.run_path(os.path.join(os.path.dirname(os.environ['OCTOPUS_INTERFACE_DIR']),'world_cron','windows_clock.py'),run_name='__main__')"],
     timeout_ms: 10000,
   };
 }
