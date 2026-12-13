@@ -54,6 +54,17 @@ function build(output) {
     if (git(["rev-parse", ref]) !== identity.tag_object) throw new Error("Unexpected upstream Codex tag");
     git(["checkout", "--quiet", "--detach", ref]);
     const rust = path.join(source, "codex-rs");
+
+    const workspace = fs.readFileSync(path.join(rust, "Cargo.toml"), "utf8");
+    if (!workspace.includes('[workspace.package]\nversion = "' + release.version + '"\n')) {
+      throw new Error("The upstream workspace version differs from its release tag");
+    }
+    const lock = path.join(rust, "Cargo.lock");
+    const packages = fs.readFileSync(lock, "utf8").split("[[package]]\n");
+    fs.writeFileSync(lock, packages.map(entry => {
+      if (/^source = /m.test(entry)) return entry;
+      return entry.replace(/^version = "0\.0\.0"$/m, 'version = "' + release.version + '"');
+    }).join("[[package]]\n"));
     const home = path.join(rust, "utils/home-dir/src/lib.rs");
     const input = fs.readFileSync(home, "utf8");
     const needle = "let canonical = path.canonicalize().map_err(|err| {";
@@ -61,7 +72,7 @@ function build(output) {
     fs.copyFileSync(port, path.join(path.dirname(home), "windows_home.rs"), fs.constants.COPYFILE_EXCL);
     fs.writeFileSync(home, input.replace(needle, "let canonical = windows_home::canonicalize(&path).map_err(|err| {") + "\nmod windows_home;\n");
 
-    const version = fs.readFileSync(path.join(rust, "Cargo.toml"), "utf8").match(/^v8 = "=(\d+\.\d+\.\d+)"$/m)?.[1];
+    const version = workspace.match(/^v8 = "=(\d+\.\d+\.\d+)"$/m)?.[1];
     if (!version) throw new Error("Missing pinned V8 version");
     const trusted = path.join(source, "third_party/v8/rusty_v8_" + version.replaceAll(".", "_") + "_release_manifests.sha256");
     const download = (manifest, name) => {
