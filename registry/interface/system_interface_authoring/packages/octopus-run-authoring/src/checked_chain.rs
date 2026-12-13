@@ -1436,18 +1436,17 @@ pub(crate) fn validate_verified_input_transition(reader: &mut impl CheckedRunEvi
 
 pub fn validate_checked_owner_transition(transition: &CheckedRunTransition) -> Result<(), String> {
     if transition.foreign { return foreign_edit::validate(&transition.before, &transition.after); }
-    let record = RunRecord::from_bytes(&transition.before).map_err(|e| e.to_string())?;
-    if record.ee != RunRecord::from_bytes(&transition.after).map_err(|e| e.to_string())?.ee {
-        return Err("a run's own writer cannot change its placement".into());
-    }
-    if record.interface_state.get(&transition.writer.owner).is_some_and(|state| state.contains_key(RUN_AUTHORING_BINDING)) {
-        validate_declared_provider_writer(&record, &transition.writer)?;
-        validate_declared_provider_writer(&RunRecord::from_bytes(&transition.after).map_err(|e| e.to_string())?, &transition.writer)?;
-        return validate_checked_provider_transition(transition);
-    }
-    let owner = &transition.writer.owner;
     let before = RunRecord::from_bytes(&transition.before).map_err(|e| e.to_string())?;
     let after = RunRecord::from_bytes(&transition.after).map_err(|e| e.to_string())?;
+    if before.ee != after.ee {
+        return Err("a run's own writer cannot change its placement".into());
+    }
+    let owner = &transition.writer.owner;
+    if before.interface_state.get(owner).is_some_and(|state| state.contains_key(RUN_AUTHORING_BINDING)) {
+        validate_declared_provider_writer(&before, &transition.writer)?;
+        validate_declared_provider_writer(&after, &transition.writer)?;
+        return validate_checked_provider_transition(transition);
+    }
     let detached = owner_writer_binding(&before, owner)?;
     if detached != owner_writer_binding(&after, owner)? { return Err("checked owner changed its exact writer Run".into()); }
     let owner_frontier = |state: &BTreeMap<String, serde_json::Value>| {
@@ -1506,30 +1505,65 @@ pub fn validate_checked_owner_transition(transition: &CheckedRunTransition) -> R
         if !output_ids.insert(output.artifact.id.clone()) || output.admission_seq >= transition.call.seq.0
             || output.source_movement_seq >= output.admission_seq { return Err("checked owner generated artifact has invalid identity or timing".into()); }
     }
-    let without_outputs = |bindings: &[ArtifactBinding]| bindings.iter().filter(|binding|!output_ids.contains(&binding.id)).cloned().collect::<Vec<_>>();
     let before_frontier = owner_frontier(before.interface_state.get(owner).ok_or("checked owner state absent")?)?;
     let returns = before_frontier.iter().filter_map(|id| before.checkpoint(&CheckpointId::new(id)))
         .filter(|cp| cp.inbound_interface() == Some(&transition.writer.door)
             && cp.outbound_interfaces().collect::<Vec<_>>() == [owner]).collect::<Vec<_>>();
     let original = if let Some(binding) = &detached {
-        without_outputs(&binding.role_artifact_bindings)
+        &binding.role_artifact_bindings
     } else {
         let [first] = returns.as_slice() else { return Err("checked owner has no unique original authoring return".into()); };
-        without_outputs(&first.artifact_bindings)
+        &first.artifact_bindings
     };
     if role_bindings.iter().any(|role| !original.iter().any(|binding| binding.id == role.id && binding.access.read)) {
         return Err("checked owner role grant differs from its original admitted bindings".into());
     }
     let mut context_inputs = Vec::new();
+    let mut classified = BTreeSet::new();
+    let mut pinned = role_bindings.iter().map(|binding| binding.id.clone()).collect::<BTreeSet<_>>();
+    let mut carried = BTreeSet::new();
+    let source = metadata.runtime().and_then(|runtime| {
+        let checkpoint = before.checkpoint(&runtime.checkpoint)?;
+        (runtime.run == before.id && runtime.ee == before.ee && runtime.worker == before.worker
+            && runtime.epoch == checkpoint.epoch.0 && runtime.interface == transition.writer.door
+            && before.active_checkpoints.contains(&checkpoint.id)
+            && checkpoint.outbound_interfaces().any(|target| target == owner)).then_some(checkpoint)
+    });
     for (provider, state) in &before.interface_state {
         let Some(value) = state.get(RUN_AUTHORING_BINDING) else { continue; };
         let topology: BoundRunAuthoringTopology = serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
         topology.validate_identity(&before, provider)?;
-        for template in topology.checkpoints.iter().filter(|template| template.role == RunAuthoringCheckpointRole::OwnerInput
-            && template.include_context && template.owner_authoring.as_ref() == Some(&transition.writer)) {
-            context_inputs.push((template.clone(), provider_context_bindings(&before, provider)?));
+        let mut inputs = topology.checkpoints.iter().filter(|template|
+            template.role == RunAuthoringCheckpointRole::OwnerInput
+                && template.owner_authoring.as_ref() == Some(&transition.writer)).peekable();
+        if inputs.peek().is_none() { continue; }
+        for template in inputs {
+            pinned.extend(template.static_artifact_bindings.iter().cloned());
+            if template.include_context {
+                context_inputs.push((template.clone(), provider_context_bindings(&before, provider)?));
+            }
+        }
+        validate_payload_artifact_selection(&topology.payload_artifact_bindings)?;
+        classified.extend(topology.payload_artifact_bindings.iter().map(|reference| reference.id.clone()));
+        let Some(source) = source else { continue; };
+        if !before_owned.contains(source.id.as_str()) && !topology.checkpoints.iter().any(|template| {
+            template.role == RunAuthoringCheckpointRole::ProviderToolOutput
+                && checkpoint_record_matches_template(source, template, &before.id)
+        }) { continue; }
+        let payload = topology.payload_artifact_bindings.iter().map(|reference| &reference.id).collect::<BTreeSet<_>>();
+        for binding in &source.artifact_bindings {
+            if payload.contains(&binding.id) && binding.access == octopus_policy::ArtifactAccess::read_only()
+                && metadata.grant.artifact_access.get(binding.id.as_str()).is_some_and(|access| access.read)
+            {
+                carried.insert(binding.id.clone());
+            }
         }
     }
+    classified.retain(|id| !pinned.contains(id));
+    let fixed = |bindings: &[ArtifactBinding]| bindings.iter()
+        .filter(|binding| pinned.contains(&binding.id) || (!output_ids.contains(&binding.id) && !classified.contains(&binding.id)))
+        .cloned().collect::<Vec<_>>();
+    let original = fixed(original);
     for (record, ids, publishing) in [(&before,&before_owned,false),(&after,&after_owned,true)] {
         let raw = raw_ids(record)?;
         if !raw.is_subset(ids) { return Err("checked owner does not own its raw output checkpoints".into()); }
@@ -1545,7 +1579,20 @@ pub fn validate_checked_owner_transition(transition: &CheckedRunTransition) -> R
                 }
                 continue;
             }
-            if bindings.iter().any(|binding|!binding.access.read || (output_ids.contains(&binding.id) && binding.access != octopus_policy::ArtifactAccess::read_only())) || without_outputs(bindings) != original {
+            let retained = before_owned.contains(id);
+            if publishing && retained {
+                let prior = before.checkpoint(&checkpoint.id).ok_or("checked owner lost its retained checkpoint")?;
+                if !bindings.iter().filter(|item| classified.contains(&item.id))
+                    .eq(prior.artifact_bindings.iter().filter(|item| classified.contains(&item.id))) {
+                    return Err("checked owner changed a retained checkpoint's payload".into());
+                }
+            }
+            if fixed(bindings) != original || bindings.iter().any(|binding| {
+                let payload = classified.contains(&binding.id);
+                !binding.access.read
+                    || ((payload || output_ids.contains(&binding.id)) && binding.access != octopus_policy::ArtifactAccess::read_only())
+                    || (publishing && !retained && payload && !carried.contains(&binding.id))
+            }) {
                 return Err("checked owner changed its exact role, prelude or topology bindings".into());
             }
         }

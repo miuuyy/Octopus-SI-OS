@@ -8,6 +8,77 @@
     use octopus_ledger_index::LedgerSqliteIndex;
 
     #[test]
+    fn owner_payload_follows_the_admitted_source_while_older_returns_keep_their_reads() {
+        use serde_json::json;
+        let writer = CheckedRunWriter {
+            owner: "system_owner".into(), source: "system_owner".into(), door: "system_write".into(),
+            tool: "file.write".into(), call_label: "tool.call".into(), result_label: "file.write.result".into(),
+        };
+        let policy = |name: &str| json!({"interface":name,"config":{"artifact_policy":{"mode":"all"}}});
+        let make = |name: &str, from: &str, to: &str, extras: &[&str]| {
+            let mut reads = vec![json!({"id":"role"}),json!({"id":"prelude"}),json!({"id":"topology"})];
+            reads.extend(extras.iter().map(|id| json!({"id":id})));
+            json!({"id":name,"run":"run_test","trace":"t","epoch":0,"interface_binding":policy(from),
+                "outbound_interface_bindings":[policy(to)],"artifact_bindings":reads,"required_verified_artifacts":[]})
+        };
+        let file = |id: &str| ArtifactRef { id: id.into(), content: ContentHash::of_bytes(id.as_bytes()) };
+        let check = |sent: &[&str], previously: &[&str], next: &[&str], grant: &[&str], change: &str| {
+            let snapshot = |suffix: &str, reads: &[&str]| {
+                let output = format!("emit_{suffix}");
+                let result = format!("return_{suffix}");
+                let source = make("call","world_test","system_owner",sent);
+                json!({"id":"run_test","trace":"t","ee":"ee_test","worker":"system_worker","status":"idle",
+                    "active_checkpoints":["call","pending",output,result],
+                    "checkpoints":[source,make("pending","system_nested","system_owner",&["old"]),
+                        make(&output,"system_owner","system_nested",reads),make(&result,"system_write","system_owner",reads)],
+                    "interface_state":{
+                        "system_owner":{"owned_checkpoint_ids":[output,result,"pending"],"frontier_checkpoint_ids":[output,result]},
+                        "world_test":{"run_authoring_binding":{"schema_version":2,"run":"run_test","worker":"system_worker",
+                            "provider_interface":"world_test","authoring_source_interface":"system_author",
+                            "payload_artifact_bindings":[file("old"),file("current")],
+                            "checkpoints":[{"name":"call","role":"provider_tool_output","interface_binding":policy("world_test"),
+                                "outbound_interface_bindings":[policy("system_owner")],"include_context":false,"required_verified_artifacts":[]},
+                                {"name":"reply","role":"owner_input","owner_authoring":writer,"include_context":false,
+                                "interface_binding":policy("system_owner"),"outbound_interface_bindings":[policy("world_test")],
+                                "static_artifact_bindings":["prelude","topology"],"required_verified_artifacts":[]}]}}
+                    }})
+            };
+            let mut rights = GrantProjection { role_artifacts: vec!["role".into()], ..Default::default() };
+            for name in ["role","prelude","topology"].into_iter().chain(grant.iter().copied()) {
+                rights.artifact_access.insert(name.into(), Default::default());
+            }
+            let metadata = InvocationMetadata::new(rights).with_runtime(RuntimeInvocationMetadata {
+                run:"run_test".into(), ee:"ee_test".into(), worker:"system_worker".into(), checkpoint:"call".into(),
+                interface:writer.door.clone(), epoch:0, run_record_hash:None,
+            });
+            let call = Movement {
+                seq:Seq(12), lamport:octopus_ledger::Lamport(13), recorded_at_unix_ms:0, kind:MovementKind::InterfaceOutbound,
+                trace:octopus_ledger::TraceId("t".into()), from:Endpoint::Interface(writer.owner.clone()),
+                to:Endpoint::Interface(writer.door.clone()),artifact:None,invocation_metadata:Some(metadata.into()),
+            };
+            let mut after = snapshot("b",next);
+            let rows = &mut after["checkpoints"];
+            match change {
+                "permission" => rows[3]["artifact_bindings"][3]["access"] = json!({"read":true,"change":true}),
+                "prelude" => rows[3]["artifact_bindings"][1]["id"] = json!("other"),
+                "retained" => rows[1]["artifact_bindings"][3]["id"] = json!("current"),
+                _ => {}
+            }
+            validate_checked_owner_transition(&CheckedRunTransition {
+                writer:writer.clone(), before:serde_json::to_vec(&snapshot("a",previously)).unwrap(),
+                after:serde_json::to_vec(&after).unwrap(), result:call.clone(),call, foreign:false,capability_payload:None,
+            })
+        };
+        let current = &["current"];
+        check(current,&[],current,current,"").unwrap();
+        check(current,&["old"],current,current,"").unwrap();
+        check(&[],current,&[],&[],"").unwrap();
+        assert!(check(current,&[],&["old"],current,"").is_err());
+        assert!(check(current,&[],current,&[],"").is_err());
+        for change in ["prelude","retained","permission"] { assert!(check(current,&[],current,current,change).is_err()); }
+    }
+
+    #[test]
     fn reconciled_result_input_keeps_its_place_before_its_outputs() {
         let entry = |label: &str, seq: u64| SessionContextArtifact {
             label: label.into(),

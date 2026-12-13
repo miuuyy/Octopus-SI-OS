@@ -2162,8 +2162,13 @@ fn routed_frontiers_use_actual_runtime_and_file_write(case: FrontierCase) -> Pin
             run["checkpoints"].as_array_mut().unwrap().insert(0,observer);
             run["active_checkpoints"].as_array_mut().unwrap().insert(0,json!("00-observer"));
         }
+        let owned = run["interface_state"][DOOR]["owned_checkpoint_ids"].as_array().unwrap().clone();
         for checkpoint in run["checkpoints"].as_array_mut().unwrap() {
+            let prior_owner = owned.contains(&checkpoint["id"]);
             let bindings = checkpoint["artifact_bindings"].as_array_mut().unwrap();
+            if matches!(case, FrontierCase::InterleavedResult) && prior_owner {
+                bindings.retain(|binding| binding["id"] != input_ref.id.as_str());
+            }
             bindings.splice(0..0, roles.iter().map(|role| json!({"id":role.id})));
         }
         if matches!(case, FrontierCase::DetachedResult | FrontierCase::DetachedFailure | FrontierCase::InterleavedResult | FrontierCase::UnsubmittedResult | FrontierCase::RefusedFailure | FrontierCase::RefusedFailurePretty | FrontierCase::AdvancedFailure) {
