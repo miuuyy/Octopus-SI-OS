@@ -3,7 +3,12 @@ name: release
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Retry draft assembly from a failed tag run ID. Leave empty to build without publishing."
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -14,6 +19,7 @@ concurrency:
 
 jobs:
   macos:
+    if: inputs.source_run_id == ''
     runs-on: macos-15
     timeout-minutes: 300
     env:
@@ -105,6 +111,7 @@ jobs:
           retention-days: 7
 
   linux-headless:
+    if: inputs.source_run_id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -158,39 +165,81 @@ jobs:
           retention-days: 7
 
   windows:
+    if: inputs.source_run_id == ''
     uses: ./.github/workflows/windows.yml
 
   publish:
     needs: [macos, linux-headless, windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      ${{ !cancelled() && (
+        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+         needs.macos.result == 'success' && needs.linux-headless.result == 'success' && needs.windows.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.source_run_id != '')
+      ) }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
+      - name: Resolve the tag and verify build provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          commit="$GITHUB_SHA"
+          if [ -n "$SOURCE_RUN" ]; then
+            [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ ]]
+            run="repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN"
+            gh api "$run" > source.json
+            jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .head_repository.full_name == $repo and .event == "push" and
+              .path == ".github/workflows/release.yml" and .conclusion == "failure"
+            ' source.json
+            gh api "$run/jobs?per_page=100" | jq -e '
+              .total_count == (.jobs | length) and
+              ([.jobs[] | select(.name == "publish") | .conclusion] == ["failure"]) and
+              ([.jobs[] | select(.name != "publish")] | length >= 3 and all(.conclusion == "success"))
+            '
+            tag="$(jq -r .head_branch source.json)"
+            commit="$(jq -r .head_sha source.json)"
+          fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)" = "$commit"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "Publishing the verified builds of $tag at $commit"
+
       - name: Download macOS release assets
         uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run_id || github.run_id }}
           name: octopus-macos
           path: release-assets/macos
 
       - name: Download Linux headless release assets
         uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run_id || github.run_id }}
           name: octopus-linux-x64
           path: release-assets/linux
 
       - name: Download the tested Windows installer
         uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run_id || github.run_id }}
           name: Octopus-windows-x64
           path: release-assets/windows
 
       - name: Assemble and verify per-platform checksums
         run: |
-          set -eu
-          (cd release-assets/macos/release && sha256sum -c checksums.txt)
-          (cd release-assets/linux && sha256sum -c checksums.txt && sha256sum -c Octopus-*-linux-*.tar.gz.sha256)
-          (cd release-assets/windows && sha256sum -c checksums.txt)
+          set -euo pipefail
+          (cd release-assets/macos/release && sha256sum --strict -c checksums.txt)
+          (cd release-assets/linux && sha256sum --strict -c checksums.txt && sha256sum --strict -c Octopus-*-linux-*.tar.gz.sha256)
+          (cd release-assets/windows && sha256sum --strict -c checksums.txt)
           mkdir -p release-assets/release
           for file in release-assets/macos/release/* release-assets/linux/* release-assets/windows/*; do
             base="$(basename "$file")"
@@ -202,6 +251,7 @@ jobs:
             cp -p "$file" "release-assets/release/$base"
           done
           cat release-assets/macos/release/checksums.txt release-assets/linux/checksums.txt release-assets/windows/checksums.txt \
+            | sed -E 's/^([[:xdigit:]]{64}) \*/\1  /' \
             | LC_ALL=C sort -k2,2 > release-assets/release/checksums.txt
           cp -p release-assets/macos/release-notes.md release-assets/release-notes.md
 
@@ -214,27 +264,30 @@ jobs:
           test -s install.ps1
           test -s LICENSE
           test -s THIRD_PARTY_NOTICES.txt
-          test -s "Octopus-${GITHUB_REF_NAME#v}-windows-x64-setup.exe"
+          test -s "Octopus-${RELEASE_TAG#v}-macos-arm64.dmg"
+          test -s "Octopus-${RELEASE_TAG#v}-linux-x64.tar.gz"
+          test -s "Octopus-${RELEASE_TAG#v}-linux-x64.tar.gz.sha256"
+          test -s "Octopus-${RELEASE_TAG#v}-windows-x64-setup.exe"
           sh -n install.sh
           sh -n install-linux.sh
-          sha256sum -c checksums.txt
+          sha256sum --strict -c checksums.txt
           for file in *; do
             [ "$file" = checksums.txt ] && continue
-            awk -v asset="$file" '$2 == asset { found = 1 } END { exit found ? 0 : 1 }' checksums.txt \
-              || { echo "checksums.txt has no entry for $file" >&2; exit 1; }
+            awk -v asset="$file" '$2 == asset { found++ } END { exit found == 1 ? 0 : 1 }' checksums.txt \
+              || { echo "Expected exactly one checksum for $file" >&2; exit 1; }
           done
 
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists; delete it or publish a new tag" >&2
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; delete it or publish a new tag" >&2
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" release-assets/release/* \
+          gh release create "$RELEASE_TAG" release-assets/release/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Octopus OS ${GITHUB_REF_NAME#v}" \
+            --title "Octopus OS ${RELEASE_TAG#v}" \
             --notes-file release-assets/release-notes.md \
             --verify-tag \
             --draft
@@ -244,7 +297,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         working-directory: release-assets/release
         run: |
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets \
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '.assets[] | [.name, .digest] | @tsv' > uploaded.tsv
           test "$(wc -l < uploaded.tsv)" -eq "$(ls -1 | grep -vc '^uploaded.tsv$')"
           while IFS="$(printf '\t')" read -r name digest; do

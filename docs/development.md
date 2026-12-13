@@ -285,10 +285,16 @@ verifies the signature inside the image, and writes `app/build/release/` and
 uploaded.
 
 The [release workflow](../.github/workflows/release.yml) builds macOS,
-Windows x64 and headless Linux on hosted runners. A manual dispatch keeps
-the assets on the run for seven days. A tag matching the app version also
-assembles the release and verifies the unified checksums before creating
+Windows x64 and headless Linux on hosted runners. A manual dispatch with no
+inputs builds without publishing. The artifacts are retained for seven days.
+A tag matching the app version assembles the release and verifies the unified checksums before creating
 a draft on GitHub.
+
+If the build jobs succeeded but draft assembly failed before creating a
+release, dispatch the workflow on `main` with the original tag run ID in
+`source_run_id`. GitHub checks the source workflow, job results and tag
+commit before retrieving the original artifacts. The draft uses the notes
+and binaries from that run. Existing releases are never overwritten.
 
 Review the `quality` and Windows results for the release commit, the mounted
 macOS image comparison, the Windows installation and boot, the Linux archive
