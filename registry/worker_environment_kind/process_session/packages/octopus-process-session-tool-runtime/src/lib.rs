@@ -3606,6 +3606,7 @@ impl ToolProcessBrokerHost {
         arguments: serde_json::Value,
         envelope: ToolProcessEnvelope,
         interrupted_recovery: bool,
+        formed_formation: &mut Option<WorkerEnvironmentFormation>,
     ) -> ToolProcessBrokerInvocation {
         if ctx.interface != self.owner.door_interface {
             return ToolProcessBrokerInvocation::Outcome(
@@ -3639,7 +3640,14 @@ impl ToolProcessBrokerHost {
         }
         let initial_process_key = {
             let mut routing = self.routing.lock().await;
-            match routing.resolve_process_key(ctx, &tool, &arguments, &envelope, &self.owner) {
+            match routing.resolve_process_key(
+                ctx,
+                &tool,
+                &arguments,
+                &envelope,
+                &self.owner,
+                formed_formation,
+            ) {
                 Ok((key, _)) => key,
                 Err(result) => return ToolProcessBrokerInvocation::Outcome(result),
             }
@@ -3656,14 +3664,28 @@ impl ToolProcessBrokerHost {
                 }
             };
             let guard = gate.read_owned().await;
+            let mut current_formation = None;
             let current = {
                 let mut routing = self.routing.lock().await;
-                match routing.resolve_process_key(ctx, &tool, &arguments, &envelope, &self.owner) {
+                match routing.resolve_process_key(
+                    ctx,
+                    &tool,
+                    &arguments,
+                    &envelope,
+                    &self.owner,
+                    &mut current_formation,
+                ) {
                     Ok((key, _)) => key,
-                    Err(result) => return ToolProcessBrokerInvocation::Outcome(result),
+                    Err(result) => {
+                        if current_formation.is_some() {
+                            *formed_formation = current_formation;
+                        }
+                        return ToolProcessBrokerInvocation::Outcome(result);
+                    }
                 }
             };
             if current.formation_id.as_ref() != Some(id) {
+                *formed_formation = None;
                 return ToolProcessBrokerInvocation::Outcome(
                     ToolProcessBrokerResult::Unavailable {
                         error: format!(
@@ -3672,6 +3694,9 @@ impl ToolProcessBrokerHost {
                         ),
                     },
                 );
+            }
+            if current_formation.is_some() {
+                *formed_formation = current_formation;
             }
             (current, Some(guard))
         } else {
@@ -4192,6 +4217,7 @@ impl ToolProcessBrokerState {
         arguments: &serde_json::Value,
         envelope: &ToolProcessEnvelope,
         owner: &ToolDoorOwner,
+        formed_formation: &mut Option<WorkerEnvironmentFormation>,
     ) -> Result<(ToolProcessKey, FormedToolWorkerEnvironment), ToolProcessBrokerResult> {
         require_tool_in_invocation_grant(envelope, tool)
             .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
@@ -4209,8 +4235,6 @@ impl ToolProcessBrokerState {
             })?;
         let descriptor = cached.descriptor;
         require_owned_worker_environment_kind(&descriptor, owner)
-            .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
-        self.validate_arguments(&descriptor, arguments)
             .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
         let (hashes, process_bins) = self
             .granted_tool_descriptor_pins(ctx, &tool_root, envelope, &owner.worker_environment_kind)
@@ -4240,6 +4264,9 @@ impl ToolProcessBrokerState {
             }
         })?;
         require_owned_formation(&formed, owner)
+            .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
+        *formed_formation = Some(formed.formation.clone());
+        self.validate_arguments(&descriptor, arguments)
             .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
         let formation = &formed.formation;
         let ee_root_slot_allowance = envelope
@@ -8646,6 +8673,29 @@ async fn execute_worker_environment_release(
     }
 }
 
+fn prepare_failure_output<'a>(
+    ctx: &InterfaceLiftContext,
+    host: &'a ToolProcessBrokerHost,
+    movement: Movement,
+    envelope: InterfaceInvocationEnvelope,
+    formation: Option<WorkerEnvironmentFormation>,
+) -> Result<Option<(&'a ToolDoorOutputCallback, ToolDoorOutputSource)>, String> {
+    let Some(callback) = host.output_callback.as_ref() else {
+        return Ok(None);
+    };
+    if let Some(formation) = formation.as_ref() {
+        materialize_tool_process_durable_dir(ctx, Some(formation))?;
+    }
+    Ok(Some((
+        callback,
+        ToolDoorOutputSource {
+            movement,
+            envelope,
+            formation,
+        },
+    )))
+}
+
 async fn execute_tool_invocation(
     ctx: &InterfaceLiftContext,
     host: &ToolProcessBrokerHost,
@@ -8661,19 +8711,13 @@ async fn execute_tool_invocation(
     {
         captured.owner_target = Some(target.clone());
     }
-    let failure_output = match host.output_callback.as_ref() {
-        Some(callback) => Some((callback, ToolDoorOutputSource {
-            movement: ctx.source_movement(&envelope)?.clone(),
-            envelope: envelope.clone(),
-            formation: None,
-        })),
-        None => None,
-    };
+    let source_movement = ctx.source_movement(&envelope)?.clone();
     captured.output_source = Some(ToolDoorOutputSource {
-        movement: ctx.source_movement(&envelope)?.clone(),
+        movement: source_movement.clone(),
         envelope: envelope.clone(),
         formation: None,
     });
+    let mut formed_formation = None;
     match host
         .invoke(
             ctx,
@@ -8681,6 +8725,7 @@ async fn execute_tool_invocation(
             call.arguments,
             captured,
             interrupted_recovery,
+            &mut formed_formation,
         )
         .await
     {
@@ -8698,6 +8743,8 @@ async fn execute_tool_invocation(
         ToolProcessBrokerInvocation::Outcome(ToolProcessBrokerResult::InvocationRefused {
             error,
         }) => {
+            let failure_output =
+                prepare_failure_output(ctx, host, source_movement, envelope, formed_formation)?;
             hand_tool_failure(
                 ctx,
                 source_movement_seq,
@@ -8712,6 +8759,8 @@ async fn execute_tool_invocation(
         ToolProcessBrokerInvocation::Outcome(ToolProcessBrokerResult::CapabilityFailed {
             error,
         }) => {
+            let failure_output =
+                prepare_failure_output(ctx, host, source_movement, envelope, formed_formation)?;
             hand_tool_failure(
                 ctx,
                 source_movement_seq,
@@ -8724,6 +8773,8 @@ async fn execute_tool_invocation(
             .await
         }
         ToolProcessBrokerInvocation::Outcome(ToolProcessBrokerResult::Unavailable { error }) => {
+            let failure_output =
+                prepare_failure_output(ctx, host, source_movement, envelope, formed_formation)?;
             hand_tool_effect_indeterminate(
                 ctx,
                 source_movement_seq,
@@ -8734,6 +8785,8 @@ async fn execute_tool_invocation(
             .await
         }
         ToolProcessBrokerInvocation::InterruptedEffectUnknown => {
+            let failure_output =
+                prepare_failure_output(ctx, host, source_movement, envelope, formed_formation)?;
             hand_tool_effect_indeterminate(ctx, source_movement_seq, Some(&target), None, failure_output).await
         }
     }
