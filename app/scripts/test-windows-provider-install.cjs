@@ -160,6 +160,11 @@ async function verifyProvider(root, home) {
   await withServer(async request => {
     const resumed = await request("thread/resume", { threadId, excludeTurns: true, ...options });
     assert.equal(resumed.thread.id, threadId);
+    const metadata = await request("thread/read", { threadId, includeTurns: false });
+    assert.equal(metadata.thread.id, threadId);
+    if (resumed.thread.path && metadata.thread.path) {
+      assert.equal(resumed.thread.path, metadata.thread.path, "The provider requires the same history path on resume and read");
+    }
     const loaded = await request("thread/read", { threadId, includeTurns: true });
     assert.equal(loaded.thread.id, threadId);
     const history = fs.realpathSync.native(loaded.thread.path);

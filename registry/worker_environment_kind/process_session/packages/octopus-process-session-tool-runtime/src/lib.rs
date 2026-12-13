@@ -4313,7 +4313,7 @@ impl ToolProcessBrokerState {
             .reconcile(ctx, &tool_root, Some(source_movement_seq))
             .await
         {
-            return ToolProcessBrokerResult::Unavailable { error };
+            return ToolProcessBrokerResult::generation_failure(error, interrupted_recovery);
         }
         let cached_descriptor = match self.load_effective_tool_descriptor(ctx, &tool_root, &tool) {
             Ok(Some(cached)) => cached,
