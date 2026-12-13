@@ -1,3 +1,4 @@
+const { operatorChatSubmitSuccess, operatorChatSubmitFailure } = require("../electron/operatorChatSubmitResult.cjs");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { test, after } = require("node:test");
@@ -187,12 +188,12 @@ function fakeHost() {
       host.recoverNextTurn = false;
       const seq = recovered ? host.messages[runId].find((row) => row.id === request.messageId).movement_seq : host.append(runId, "user", request.text, { id: request.messageId });
       if (!recovered) Object.assign(host.run(runId), { turn_open: true, turn_state: "working" });
-      return { runId, chatInterfaceId: `chat.${runId}`, messageVerdict: { admitted: { seq } }, outboundCursor: null, messageRecovered: recovered };
+      return operatorChatSubmitSuccess({ runId, chatInterfaceId: `chat.${runId}`, messageVerdict: { admitted: { seq } }, outboundCursor: null, messageRecovered: recovered });
     },
     submitChatSteer: async (request) => {
       host.steers.push(structuredClone(request));
       const seq = host.append(request.runId, "user", request.text, { id: request.messageId, event_kind: "steering" });
-      return { runId: request.runId, messageVerdict: { admitted: { seq } } };
+      return operatorChatSubmitSuccess({ runId: request.runId, verdict: { admitted: { seq } } });
     },
     submitOperatorTurnControl: async (request) => { host.controls.push(structuredClone(request)); return { accepted: true }; },
   };
@@ -468,6 +469,27 @@ for (const profile of ["live", "lab"]) {
     await until(() => !view.current.busy, "the reply never closed the turn");
   });
 
+  test("a deferred steer restores its draft without leaving an uncertain delivery (" + profile + ")", async () => {
+    const host = fakeHost();
+    const view = await openTask(host, profile);
+    await type(view, "Start");
+    void view.current.submit();
+    await until(() => host.turns.length === 1, "first message was not delivered");
+    host.changed("runs");
+    await until(() => view.current.canSteer, "turn did not become steerable");
+    host.transport.submitChatSteer = async () => operatorChatSubmitFailure({
+      code: "operator_input_revision_deferred", deliveryState: "not_sent",
+    });
+    await type(view, "Change the totals");
+    await view.current.steerCurrentTurn();
+    await until(() => view.current.error?.includes("wasn't sent") && view.current.text === "Change the totals",
+      "a refused steer lost its draft or delivery status");
+    assert.deepEqual(view.current.queuedTurns, []);
+    host.reply("run-1", "Done.");
+    await until(() => !view.current.busy, "reply did not settle");
+    assert.equal(host.turns.length, 1);
+  });
+
   test(`a delivery whose confirmation was lost is reconciled from the task history and never sent twice (${profile})`, { timeout: 15_000 }, async () => {
     const host = fakeHost();
     const view = await openTask(host, profile);
@@ -553,7 +575,9 @@ for (const profile of ["live", "lab"]) {
     await until(() => view.current.turnOpen, "turn never opened");
     await view.current.interruptActiveTurn();
     assert.deepEqual(host.controls.map((request) => [request.runId, request.action, request.interfaceId]), [["run-1", "stop", "chat.run-1"]]);
-    assert.equal(view.current.turnControlPending, false, "Stop remains available after hand-in while the provider acknowledgement is pending");
+    await until(() => view.current.turnControlPending, "Stop must stay pending until the turn settles");
+    await view.current.interruptActiveTurn();
+    assert.equal(host.controls.length, 1);
     host.append("run-1", "assistant", "", control("run-1", "stop", host.controls[0].controlId));
     Object.assign(host.run("run-1"), { turn_open: false, turn_state: "idle" });
     host.changed("ledger");
@@ -623,7 +647,9 @@ for (const profile of ["live", "lab"]) {
     void view.current.submit();
     await until(() => view.current.turnOpen, "turn never opened");
     await view.current.interruptActiveTurn();
-    assert.equal(view.current.turnControlPending, false, "Stop remains available after hand-in while the provider acknowledgement is pending");
+    await until(() => view.current.turnControlPending, "Stop must stay pending until the turn settles");
+    await view.current.interruptActiveTurn();
+    assert.equal(host.controls.length, 1);
     const refusal = control("run-1", "stop", host.controls[0].controlId);
     host.append("run-1", "assistant", "Provider busy", { ...refusal, event_data: { ...refusal.event_data, status: "failed", detail: { error: "provider busy" } } });
     await until(() => !view.current.turnControlPending && view.current.error === "Stop failed. provider busy", "the refused stop was not reported");
@@ -780,7 +806,9 @@ for (const profile of ["live", "lab"]) {
     void view.current.submit();
     await until(() => view.current.turnOpen, "turn never opened");
     await view.current.interruptActiveTurn();
-    assert.equal(view.current.turnControlPending, false, "Stop remains available after hand-in while the provider acknowledgement is pending");
+    await until(() => view.current.turnControlPending, "Stop must stay pending until the turn settles");
+    await view.current.interruptActiveTurn();
+    assert.equal(host.controls.length, 1);
     host.reply("run-1", "Totals added.");
     await until(() => !view.current.busy && !view.current.turnOpen && !view.current.turnControlPending, () => `the reply did not release the stop: ${JSON.stringify({ busy: view.current.busy, open: view.current.turnOpen, pending: view.current.turnControlPending })}`);
   });

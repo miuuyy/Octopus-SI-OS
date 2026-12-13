@@ -1,3 +1,4 @@
+const { operatorChatSubmitSuccess } = require("../electron/operatorChatSubmitResult.cjs");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { test, after } = require("node:test");
@@ -239,7 +240,7 @@ function fakeHost() {
       const runId = request.runId || "run-new";
       if (!request.runId) { host.runs.push(runRow(runId, { title: request.text })); host.messages[runId] = []; host.changed("runs"); await settle(2); }
       const seq = host.append(runId, "user", request.text, { id: request.messageId });
-      return { runId, chatInterfaceId: `chat.${runId}`, messageVerdict: { admitted: { seq } }, outboundCursor: null, messageRecovered: false };
+      return operatorChatSubmitSuccess({ runId, chatInterfaceId: `chat.${runId}`, messageVerdict: { admitted: { seq } }, outboundCursor: null, messageRecovered: false });
     },
     windowState: async () => ({ fullScreen: false, nativeControlInset: 0 }),
     windowZoomFactor: () => 1,

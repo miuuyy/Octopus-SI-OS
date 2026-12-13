@@ -1,3 +1,4 @@
+const { operatorChatSubmitSuccess } = require("../electron/operatorChatSubmitResult.cjs");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { test, after } = require("node:test");
@@ -596,7 +597,7 @@ function workspaceHost() {
       host.turns.push(structuredClone(request));
       const seq = host.append("user", request.text, { id: request.messageId });
       if (host.replyOnSubmit) host.append("assistant", "Already answered.");
-      return { runId: "run-1", chatInterfaceId: "chat.run-1", messageVerdict: { admitted: { seq } }, outboundCursor: null, messageRecovered: false };
+      return operatorChatSubmitSuccess({ runId: "run-1", chatInterfaceId: "chat.run-1", messageVerdict: { admitted: { seq } }, outboundCursor: null, messageRecovered: false });
     },
     submitOperatorTurnControl: async () => ({ accepted: true }),
   };

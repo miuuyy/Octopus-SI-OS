@@ -1,3 +1,4 @@
+import type { OperatorChatSubmitResult } from "./operatorChatSubmitResult";
 import type { ClientBrowserRequest, ClientBrowserState } from "./clientBrowser";
 import type {
   ClientExtensionActionOutcome,
@@ -285,10 +286,10 @@ declare global {
       refreshProviderModels(request: OctopusProviderModelsRefreshRequest): Promise<OctopusProviderModelsRefreshResponse>;
       requestComposerPrediction(request: { runId: string }): Promise<{ id: string; text: string | null; runId: string } | null>;
       requestTaskTitle(request: { runId: string }): Promise<{ title: string; runId: string } | null>;
-      submitChatTurn(request: OctopusChatTurnRequest): Promise<OctopusChatTurnResponse>;
+      submitChatTurn(request: OctopusChatTurnRequest): Promise<OperatorChatSubmitResult<OctopusChatTurnResponse>>;
       readOperatorChatArtifacts(request: OctopusOperatorChatArtifactsRequest): Promise<OctopusOperatorChatArtifactsResponse>;
       submitOperatorTurnControl(request: OctopusOperatorTurnControlRequest): Promise<OctopusOperatorTurnControlResponse>;
-      submitChatSteer(request: OctopusChatSteerRequest): Promise<OctopusChatSteerResponse>;
+      submitChatSteer(request: OctopusChatSteerRequest): Promise<OperatorChatSubmitResult<OctopusChatSteerResponse>>;
       updateChatPins(request: OctopusChatPinsRequest): Promise<OctopusChatPinsResponse>;
       transcribeDictation(request: OctopusDictationRequest): Promise<OctopusDictationResponse>;
       startDictationStream(request: { attemptId: string; sampleRateHz: number }): Promise<OctopusDictationLocalResult<null>>;

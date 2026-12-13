@@ -1,35 +1,7 @@
 const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 
-const OPERATOR_CHAT_SUBMIT_RESULT = "octopus.operator-chat.submit.v1";
-const OPERATOR_CHAT_SUBMIT_ERROR_MESSAGE = "Couldn't send your message. Try again.";
 const CLIENT_EXTENSION_ACTION_RESULT = "octopus.client-extension.action.v1";
 const CLIENT_EXTENSION_ACTION_ERROR_MESSAGE = "Octopus couldn't complete the repair. Try again.";
-
-function unwrapOperatorChatSubmitResult(result) {
-  if (result?.contract === OPERATOR_CHAT_SUBMIT_RESULT && result.ok === true) {
-    return result.value;
-  }
-  const message = result?.contract === OPERATOR_CHAT_SUBMIT_RESULT
-    && result.ok === false
-    && typeof result.error?.message === "string"
-    && result.error.message.trim()
-    ? result.error.message
-    : OPERATOR_CHAT_SUBMIT_ERROR_MESSAGE;
-  const error = new Error(message);
-  error.name = "OctopusChatSubmitError";
-  error.code = result?.contract === OPERATOR_CHAT_SUBMIT_RESULT
-    && result.ok === false
-    && typeof result.error?.code === "string"
-    ? result.error.code
-    : "message_send_failed";
-  error.retryable = result?.contract === OPERATOR_CHAT_SUBMIT_RESULT
-    && result.ok === false
-    && result.error?.retryable === true;
-  error.deliveryState = result?.contract === OPERATOR_CHAT_SUBMIT_RESULT
-    && result.ok === false
-    && result.error?.deliveryState === "not_sent" ? "not_sent" : "unknown";
-  throw error;
-}
 
 function unwrapClientExtensionActionResult(result) {
   if (result?.contract === CLIENT_EXTENSION_ACTION_RESULT && result.ok === true) {
@@ -779,8 +751,8 @@ contextBridge.exposeInMainWorld("octopusTransport", {
   requestTaskTitle(request) {
     return invokeAccess("octopus:task-title", request);
   },
-  async submitChatTurn(request) {
-    return unwrapOperatorChatSubmitResult(await invokeAccess("octopus:submit-chat-turn", request));
+  submitChatTurn(request) {
+    return invokeAccess("octopus:submit-chat-turn", request);
   },
   readOperatorChatArtifacts(request) {
     return invokeAccess("octopus:operator-chat-artifacts-read", request);
@@ -788,8 +760,8 @@ contextBridge.exposeInMainWorld("octopusTransport", {
   submitOperatorTurnControl(request) {
     return invokeAccess("octopus:submit-operator-turn-control", request);
   },
-  async submitChatSteer(request) {
-    return unwrapOperatorChatSubmitResult(await invokeAccess("octopus:submit-chat-steer", request));
+  submitChatSteer(request) {
+    return invokeAccess("octopus:submit-chat-steer", request);
   },
   updateChatPins(request) {
     return invokeAccess("octopus:update-chat-pins", request);

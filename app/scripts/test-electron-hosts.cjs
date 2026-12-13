@@ -20,8 +20,8 @@ const {
   OPERATOR_CHAT_SUBMIT_ERROR_MESSAGE,
   operatorChatSubmitFailure,
   operatorChatSubmitSuccess,
-  unwrapOperatorChatSubmitResult,
 } = require("../electron/operatorChatSubmitResult.cjs");
+const { unwrapOperatorChatSubmitResult } = require("../src/operatorChatSubmitResult.ts");
 const {
   isOperatorChatClientInterfaceCandidate,
 } = require("../electron/operatorChatClientContract.cjs");

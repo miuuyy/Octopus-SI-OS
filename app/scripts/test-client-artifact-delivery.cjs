@@ -164,23 +164,32 @@ test('steering binds owned attachments and cleans up partially consumed selectio
     getClientAccessController: () => ({ requireSession: () => ({ profile: 'live' }) }),
     ensureRuntimeHost: () => ({ assertStorageWritable: async () => {} }), runtimeHost: null,
     retainChatAttachmentsAfterStorageFailure: () => {},
-    ...require('../electron/operatorChatSubmitResult.cjs'),
+    ...require('../electron/operatorChatSubmitResult.cjs'), appendClientLog: async () => {}, stringValue: String,
     prepareLiveProjectionRead: async () => {}, resolveOctopusHome: () => '/fixture', path,
     getClientAttachmentStagingStore: () => ({ consume: async (_owner, stage) => { if (stage === 'bad') throw new Error('invalid stage'); return consumed; }, discard: async value => { discarded.push(value); } }),
     resolveInstallationRoot: () => '/installation', payloadArtifactBindings: value => value,
     prepareContentAddressedPayloadBindings: async input => { assert.deepEqual(input.attachments, [consumed]); await input.revalidate(); return [binding]; },
     loadOperatorChatClient: async () => ({ submitOperatorTurn: async (options, request) => {
       submitted++;
+      if (request.text === 'busy') throw Object.assign(new Error('internal call metadata'), {
+        code: 'operator_input_revision_deferred', deliveryState: 'not_sent',
+      });
       assert.deepEqual(await options.preparePayloadArtifactBindings({ payloadArtifactBindings: [] }), [binding]);
       assert.equal(request.reasoningEffort, 'high');
       return { chatInterfaceId: 'exact-client', messageId: 'exact-message', attachmentCount: 1 };
     } }),
   };
   Function(...Object.keys(dependencies), source.slice(start, end))(...Object.values(dependencies));
-  await assert.rejects(handler({}, 'owner', { attachments: [{ stage: 'good' }, { stage: 'bad' }] }), /invalid stage/);
+  const rejected = await handler({}, 'owner', { attachments: [{ stage: 'good' }, { stage: 'bad' }] });
+  assert.equal(rejected.error.deliveryState, 'not_sent');
+  assert.doesNotMatch(rejected.error.message, /invalid stage/);
   assert.deepEqual(discarded, [consumed]); assert.equal(submitted, 0);
   assert.equal((await handler({}, 'owner', { attachments: [{ stage: 'good' }], reasoningEffort: 'high' })).value.attachmentCount, 1);
   assert.deepEqual(discarded, [consumed, consumed]); assert.equal(submitted, 1);
+  const blocked = await handler({}, 'owner', { text: 'busy' });
+  assert.equal(blocked.error.code, 'operator_input_revision_deferred');
+  assert.equal(blocked.error.deliveryState, 'not_sent');
+  assert.doesNotMatch(blocked.error.message, /internal call metadata/);
 });
 
 test('artifact polling and exact hand-in lookup do not wait for unrelated policy or catalog projection', { timeout: 3000 }, async t => {

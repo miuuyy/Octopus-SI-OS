@@ -118,15 +118,17 @@ test("actual Stop and Resume retain unknown identity, release known rejection, f
       assert.equal(Boolean(hook.state().pendingTurnControl), !known);
       if (!known) {
         assert.equal(hook.state().pendingTurnControl.controlId, "control_fixed");
-        await hook[action](); assert.equal(calls, action === "stop" ? 2 : 1);
-        assert.equal(hook.state().pendingTurnControl.controlId, "control_fixed", "retry preserves the admitted operation identity");
+        await hook[action](); assert.equal(calls, 1);
+        assert.equal(hook.state().pendingTurnControl.controlId, "control_fixed", "unconfirmed control keeps its original identity");
       }
       assert.equal(hook.state().reads, 0);
     }
     const disconnected = create(async () => { throw new Error("IPC disconnected"); });
     await disconnected[action](); assert.ok(disconnected.state().pendingTurnControl);
-    const accepted = create(async () => ({ verdict: { admitted: { seq: 1 } } }));
+    let sent = 0;
+    const accepted = create(async () => ({ verdict: { admitted: { seq: ++sent } } }));
     await accepted[action](); assert.equal(accepted.state().reads, 2); assert.ok(accepted.state().pendingTurnControl);
+    await accepted[action](); assert.equal(sent, 1);
     let resolve; const switched = create(() => new Promise((done) => { resolve = done; }));
     const pending = switched[action](); switched.switchHome(); resolve({deliveryError:{stage:"not-sent",message:"old"}}); await pending;
     assert.deepEqual(switched.state(), {pendingTurnControl:null,error:"",reads:0});
@@ -140,7 +142,7 @@ test("actual Stop and Resume retain unknown identity, release known rejection, f
   let calls=0;
   const multiple=create(async()=>{calls++;return{deliveryError:{stage:"outcome-unknown",message:"lost"}}});
   await multiple.stop(); multiple.select("b"); await multiple.stop(); multiple.select("r"); await multiple.stop();
-  assert.equal(calls,3); assert.deepEqual(Object.keys(multiple.all()),["r","b"]);
+  assert.equal(calls,2); assert.deepEqual(Object.keys(multiple.all()),["r","b"]);
   let pauseDone;
   const preparing=create(async()=>{assert.fail("old Home must not submit")},{queued:[{runKey:"r"}],pause:()=>new Promise(resolve=>pauseDone=resolve)});
   const resumed=preparing.resume(); await preparing.resume(); preparing.switchHome(); pauseDone(); await resumed;

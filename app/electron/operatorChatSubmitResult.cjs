@@ -11,48 +11,25 @@ function operatorChatSubmitSuccess(value) {
 }
 
 function operatorChatSubmitFailure(error, { submissionStarted = true } = {}) {
+  const deferred = error?.code === "operator_input_revision_deferred" && error.deliveryState === "not_sent";
   const contractMismatch = error?.code === "operator_chat_client_contract_mismatch";
   const storageBlocked = nativeStorageFailure(error) || error?.code === "home_storage_blocked";
   return {
     contract: OPERATOR_CHAT_SUBMIT_RESULT,
     ok: false,
     error: {
-      code: storageBlocked ? "home_storage_blocked" : contractMismatch ? "chat_package_repair_required" : "message_send_failed",
+      code: storageBlocked ? "home_storage_blocked" : contractMismatch ? "chat_package_repair_required"
+        : deferred ? "operator_input_revision_deferred" : "message_send_failed",
       message: storageBlocked
         ? nativeStorageFailure(error) ? STORAGE_BLOCKED_MESSAGE : error.message
         : contractMismatch
         ? "Octopus Home chat package needs repair before sending."
+        : deferred ? "Your message wasn't sent. Wait for the current work to finish, then try again."
         : OPERATOR_CHAT_SUBMIT_ERROR_MESSAGE,
       retryable: !contractMismatch && !storageBlocked,
       deliveryState: !submissionStarted || error?.deliveryState === "not_sent" ? "not_sent" : "unknown",
     },
   };
-}
-
-function unwrapOperatorChatSubmitResult(result) {
-  if (result?.contract === OPERATOR_CHAT_SUBMIT_RESULT && result.ok === true) {
-    return result.value;
-  }
-  const message = result?.contract === OPERATOR_CHAT_SUBMIT_RESULT
-    && result.ok === false
-    && typeof result.error?.message === "string"
-    && result.error.message.trim()
-    ? result.error.message
-    : OPERATOR_CHAT_SUBMIT_ERROR_MESSAGE;
-  const error = new Error(message);
-  error.name = "OctopusChatSubmitError";
-  error.code = result?.contract === OPERATOR_CHAT_SUBMIT_RESULT
-    && result.ok === false
-    && typeof result.error?.code === "string"
-    ? result.error.code
-    : "message_send_failed";
-  error.retryable = result?.contract === OPERATOR_CHAT_SUBMIT_RESULT
-    && result.ok === false
-    && result.error?.retryable === true;
-  error.deliveryState = result?.contract === OPERATOR_CHAT_SUBMIT_RESULT
-    && result.ok === false
-    && result.error?.deliveryState === "not_sent" ? "not_sent" : "unknown";
-  throw error;
 }
 
 function operatorChatSubmitDiagnostic(error) {
@@ -69,5 +46,4 @@ module.exports = {
   operatorChatSubmitDiagnostic,
   operatorChatSubmitFailure,
   operatorChatSubmitSuccess,
-  unwrapOperatorChatSubmitResult,
 };

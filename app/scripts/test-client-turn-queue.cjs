@@ -47,7 +47,8 @@ function workspaceActions(names, bindings) {
 }
 const taskAccess = load("src/components/chat/taskAccess.ts");
 const { ClientTurnQueue, indexedQueuePersistence, queueNamespace, queueHead, queueDispatchCandidates, queueSubmissionFailureStatus, queueTurnReady, visibleQueueTurns, pendingQueueSteering } = load("src/components/chat/clientTurnQueue.ts", { "./chatTurnControl": load("src/components/chat/chatTurnControl.ts") });
-const { operatorChatSubmitFailure, unwrapOperatorChatSubmitResult } = require("../electron/operatorChatSubmitResult.cjs");
+const { operatorChatSubmitFailure } = require("../electron/operatorChatSubmitResult.cjs");
+const { unwrapOperatorChatSubmitResult } = load("src/operatorChatSubmitResult.ts");
 for (const submissionStarted of [false, true]) {
   const response = operatorChatSubmitFailure({ code: "operator_chat_client_contract_mismatch" }, { submissionStarted });
   assert.throws(() => unwrapOperatorChatSubmitResult(response), error => {

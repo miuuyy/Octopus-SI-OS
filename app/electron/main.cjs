@@ -5309,7 +5309,10 @@ ipcMain.handle("octopus:submit-chat-steer", async (_event, token, request) => {
   const stagedAttachments = [];
   try {
     ({ profile } = getClientAccessController().requireSession(token));
-    if (profile === "lab") return operatorChatSubmitSuccess(await getProjectionStore("lab").submitChatSteer(request));
+    if (profile === "lab") {
+      submissionStarted = true;
+      return operatorChatSubmitSuccess(await getProjectionStore("lab").submitChatSteer(request));
+    }
     await ensureRuntimeHost().assertStorageWritable();
     await prepareLiveProjectionRead();
     const octopusHome = resolveOctopusHome();
@@ -5380,7 +5383,12 @@ ipcMain.handle("octopus:submit-chat-steer", async (_event, token, request) => {
   } catch (error) {
     if (profile === "live") runtimeHost?.recordStorageFailure(error);
     retainChatAttachmentsAfterStorageFailure(token, stagedAttachments, error);
-    if (error?.code !== "home_storage_blocked" && error?.code !== "ENOSPC" && error?.code !== "EDQUOT") throw error;
+    await appendClientLog("error", "operator_chat.steer_failed", {
+      profile,
+      runId: stringValue(request?.runId),
+      surface: stringValue(request?.clientSurfaceRole),
+      diagnostic: operatorChatSubmitDiagnostic(error),
+    }).catch(() => undefined);
     return operatorChatSubmitFailure(error, { submissionStarted });
   } finally {
     await Promise.allSettled(stagedAttachments.map((attachment) => getClientAttachmentStagingStore().discard(attachment)));
