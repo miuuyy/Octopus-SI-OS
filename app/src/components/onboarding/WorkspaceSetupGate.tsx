@@ -49,6 +49,8 @@ import { chatgptSignInCompleted } from "../../onboarding/chatgptSignIn";
 import { OcButton } from "../../design-system/components";
 import { appToast } from "../../toasts";
 import { resolveInterfaceLocale } from "../../i18n/language";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/catalog";
 import { OctopusLoadingLogo, OctopusLoadingState } from "../OctopusLoadingLogo";
 import {
   WorkspaceSetupOverlay,
@@ -199,15 +201,16 @@ function providerSignInPresentation(
 function awaitingSignInState(
   provider: OctopusProviderInterface | null,
   providerId: string,
+  t: Translate,
 ): WorkspaceSetupApplyState {
   const signInProvider = providerSignInPresentation(provider, providerId);
   if (provider?.accountAuthKind === "client_connection") {
     const name = signInProvider.label || providerId;
     return {
       state: "awaiting_sign_in",
-      label: `Sign in to ${name}`,
-      detail: provider.connectionSummary || `Continue in your browser to connect ${name} before Octopus creates Home.`,
-      signInButtonLabel: `Continue with ${name}`,
+      label: t("setup.signin.signInTo", { provider: name }),
+      detail: provider.connectionSummary || t("onboarding.setupGate.connectInBrowser", { provider: name }),
+      signInButtonLabel: t("onboarding.setupGate.continueWithProvider", { provider: name }),
       signInProvider,
       percent: null,
       error: "",
@@ -215,9 +218,9 @@ function awaitingSignInState(
   }
   return {
     state: "awaiting_sign_in",
-    label: "Sign in to ChatGPT",
-    detail: "Continue with your ChatGPT account before Octopus creates Home. No API key is needed.",
-    signInButtonLabel: "Continue with ChatGPT",
+    label: t("onboarding.signin.title"),
+    detail: t("onboarding.setupGate.chatgptSignInDetail"),
+    signInButtonLabel: t("onboarding.signin.continue"),
     signInProvider,
     percent: null,
     error: "",
@@ -228,23 +231,24 @@ function connectingSignInState(
   setup: OctopusClientSetupState,
   provider: OctopusProviderInterface | null,
   providerId: string,
+  t: Translate,
 ): WorkspaceSetupApplyState {
   const signInProvider = providerSignInPresentation(provider, providerId);
   if (provider?.accountAuthKind === "client_connection") {
     const name = signInProvider.label || providerId;
     return {
-      ...savedSetupProgress(setup),
-      label: `Sign in to ${name}`,
-      detail: "Continue signing in with your browser",
-      connectingButtonLabel: "Opening browser…",
+      ...savedSetupProgress(setup, t),
+      label: t("setup.signin.signInTo", { provider: name }),
+      detail: t("onboarding.signin.waiting"),
+      connectingButtonLabel: t("onboarding.signin.openingBrowser"),
       signInProvider,
     };
   }
   return {
-    ...savedSetupProgress(setup),
-    label: "Sign in to ChatGPT",
-    detail: "Continue signing in with your browser",
-    connectingButtonLabel: "Opening browser…",
+    ...savedSetupProgress(setup, t),
+    label: t("onboarding.signin.title"),
+    detail: t("onboarding.signin.waiting"),
+    connectingButtonLabel: t("onboarding.signin.openingBrowser"),
     signInProvider,
   };
 }
@@ -265,32 +269,32 @@ async function isProviderReadyForAutoVerify(
   return chatgptSignInCompleted();
 }
 
-async function setupFailureMessage(operationId: string, error: unknown): Promise<string> {
+async function setupFailureMessage(operationId: string, error: unknown, t: Translate): Promise<string> {
   if (error instanceof ProductSetupError) return error.productMessage;
   const message = error instanceof Error ? error.message : String(error);
   const setup = await readClientSetup(operationId).catch(() => null);
   const failure = setup?.lastError;
   const cause = failure?.message && message.includes(failure.message) ? failure : null;
-  const component = cause ? {
-    packages: "installing local packages",
-    extensions: "setting up extensions",
-    provider: "checking your provider connection",
-    workspace: "configuring Home and projects",
-  }[cause.step] : "finishing setup";
-  const label = "Octopus stopped while " + component + ".";
+  const componentKey: MessageKey = cause ? ({
+    packages: "onboarding.setupGate.stoppedComponentPackages",
+    extensions: "onboarding.setupGate.stoppedComponentExtensions",
+    provider: "onboarding.setupGate.stoppedComponentProvider",
+    workspace: "onboarding.setupGate.stoppedComponentWorkspace",
+  } as const)[cause.step] : "onboarding.setupGate.stoppedComponentFinishing";
+  const causeText = t(componentKey);
   if (/changed while it was read|changed during receipt verification/i.test(message)) {
-    return label + " A local file changed during setup. Wait for file updates to finish, then try again.";
+    return t("onboarding.setupGate.stoppedFileChanged", { cause: causeText });
   }
   if (/ENOSPC|not enough space|disk (?:is )?full/i.test(message)) {
-    return label + " Free up space on the drive that holds Home, then try again.";
+    return t("onboarding.setupGate.stoppedDiskFull", { cause: causeText });
   }
   if (/Windows private access check failed|private storage grants access/i.test(message)) {
-    return label + " Windows file permissions prevent Octopus from using this Home. Check that you own the folder and its files.";
+    return t("onboarding.setupGate.stoppedWindowsPermissions", { cause: causeText });
   }
   if (/EACCES|access is denied|permission denied/i.test(message)) {
-    return label + " The system denied access to a required file. Check file permissions, then try again.";
+    return t("onboarding.setupGate.stoppedAccessDenied", { cause: causeText });
   }
-  return label + " Try again to continue. If this keeps happening, check the Octopus client log in Home.";
+  return t("onboarding.setupGate.stoppedDefault", { cause: causeText });
 }
 
 function canCancelClientSetup(setup: OctopusClientSetupState | null | undefined): boolean {
@@ -317,6 +321,7 @@ export function WorkspaceSetupGate({ accessProfile, runtimeHome, children }: Pro
 }
 
 function WorkspaceHomeGate({ runtimeHome, children }: Pick<Props, "runtimeHome" | "children">) {
+  const t = useTranslate();
   useChatgptAccount(false, runtimeHome);
   const structureGeneration = useProjectionStructureGeneration();
   const [snapshot, setSnapshot] = useState<GateSnapshot | null>(null);
@@ -334,20 +339,20 @@ function WorkspaceHomeGate({ runtimeHome, children }: Pick<Props, "runtimeHome" 
       setError("");
     }, (failure) => {
       if (!active) return;
-      setSnapshot((current) => current && shellGateSnapshot(current) ? current : null);
+      setSnapshot((current) => current && shellGateSnapshot(current, t) ? current : null);
       setError(failure instanceof Error ? failure.message : String(failure));
       setFailedReads((value) => value + 1);
     });
     return () => { active = false; };
   }, [structureGeneration, retry]);
-  const shellMounted = snapshot !== null && shellGateSnapshot(snapshot);
+  const shellMounted = snapshot !== null && shellGateSnapshot(snapshot, t);
   useEffect(() => {
     if (!error || !shellMounted) return;
-    issue.current = appToast.danger(`Workspace could not be checked: ${error}`, 0, {
-      action: { label: "Try again", onSelect: () => setRetry((value) => value + 1) },
+    issue.current = appToast.danger(t("onboarding.setupGate.workspaceCheckToast", { detail: error }), 0, {
+      action: { label: t("setup.action.tryAgain"), onSelect: () => setRetry((value) => value + 1) },
       dedupeKey: `workspace-gate:${runtimeHome}`,
     });
-  }, [error, failedReads, runtimeHome, shellMounted]);
+  }, [error, failedReads, runtimeHome, shellMounted, t]);
   useEffect(() => {
     if (!error || !shellMounted) return;
     return () => {
@@ -355,13 +360,13 @@ function WorkspaceHomeGate({ runtimeHome, children }: Pick<Props, "runtimeHome" 
       issue.current = null;
     };
   }, [error, runtimeHome, shellMounted]);
-  if (error && !shellMounted) return <GateState title="Workspace could not be checked" detail={error} tone="danger"
-    action={<OcButton onClick={() => setRetry((value) => value + 1)}>Try again</OcButton>} />;
+  if (error && !shellMounted) return <GateState title={t("onboarding.setupGate.workspaceCheckTitle")} detail={error} tone="danger"
+    action={<OcButton onClick={() => setRetry((value) => value + 1)}>{t("setup.action.tryAgain")}</OcButton>} />;
   if (!snapshot) return setup?.status === "in_progress"
-    ? <WorkspaceSetupProgress applyState={savedSetupProgress(setup)} />
+    ? <WorkspaceSetupProgress applyState={savedSetupProgress(setup, t)} />
     : <OpeningState />;
   if (snapshot.clientSetup?.status === "complete") {
-    const matrix = completedSetupMatrix(snapshot, null);
+    const matrix = completedSetupMatrix(snapshot, null, t);
     if (matrix.mode === "shell") {
       welcomeAfterSetup(setupShown);
       return <>{children}</>;
@@ -390,12 +395,13 @@ function WorkspaceAccountSetupGate({ runtimeHome, children, setup, setupShown }:
 }
 
 function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown }: Omit<Props, "runtimeHome"> & { initialSetup: OctopusClientSetupState | null; setupShown: RefObject<boolean> }) {
+  const t = useTranslate();
   const extensions = useClientExtensions(accessProfile);
   const structureGeneration = useProjectionStructureGeneration();
   const [snapshot, setSnapshot] = useState<GateSnapshot | null>(null);
   const [snapshotError, setSnapshotError] = useState("");
   const [loading, setLoading] = useState(accessProfile === "live");
-  const [draftState, setDraftState] = useState<DraftState>(loadDraft);
+  const [draftState, setDraftState] = useState<DraftState>(() => loadDraft(t));
   const [applyState, setApplyState] = useState<WorkspaceSetupApplyState>(APPLY_IDLE);
   const [storageEstimate, setStorageEstimate] = useState<OctopusSetupStorageEstimate | null>(null);
   const [previousHome, setPreviousHome] = useState<OctopusPreviousHomeRecord | null>(null);
@@ -418,7 +424,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
       if (sequence === refreshSequence.current) {
         console.error("Workspace setup projection could not be read", error);
         const message = error instanceof Error ? error.message : String(error);
-        setSnapshotError(message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "") || "Octopus could not verify the current workspace state.");
+        setSnapshotError(message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "") || t("onboarding.setupGate.verifyStateFailed"));
         setLoading(false);
       }
       throw error;
@@ -430,7 +436,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
       setLoading(false);
     }
     return next;
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (accessProfile !== "live") return;
@@ -456,40 +462,40 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
         return {
           ...current,
           state: "running",
-          detail: progress.detail || current.detail || "Continue signing in with your browser",
-          connectingButtonLabel: progress.detail ? "Connecting…" : (current.connectingButtonLabel || "Opening browser…"),
+          detail: progress.detail || current.detail || t("onboarding.signin.waiting"),
+          connectingButtonLabel: progress.detail ? t("setup.signin.connecting") : (current.connectingButtonLabel || t("onboarding.signin.openingBrowser")),
           percent: Math.min(progress.percent, 99),
           error: "",
         };
       }
       return {
         state: "running",
-        label: progress.phase === "sealed" ? "Opening Home" : clientSetupProgressLabel(progress.step, progress.phase),
-        detail: progress.detail || (progress.phase === "sealed" ? "Checking that the prepared workspace is ready to open." : clientSetupProgressDetail(progress.step)),
+        label: progress.phase === "sealed" ? t("home.opening") : clientSetupProgressLabel(progress.step, progress.phase, t),
+        detail: progress.detail || (progress.phase === "sealed" ? t("onboarding.setupGate.checkingPreparedWorkspace") : clientSetupProgressDetail(progress.step, t)),
         percent: Math.min(progress.percent, 99),
         error: "",
       };
     });
-  }), []);
+  }), [t]);
 
   const catalogResult = useMemo<CatalogResult>(() => {
     if (!snapshot?.localPackages || extensions.loading) return { catalog: [], pack: null, error: "", warning: "" };
     try {
-      return buildCatalog(snapshot.localPackages, extensions, snapshot.clientSetup);
+      return buildCatalog(snapshot.localPackages, extensions, snapshot.clientSetup, t);
     } catch (error) {
       console.error("Workspace setup catalog was refused", error);
       return {
         catalog: [],
         pack: null,
-        error: "The local setup catalog could not be verified.",
+        error: t("onboarding.setupGate.catalogUnverified"),
         warning: "",
       };
     }
-  }, [extensions, snapshot]);
+  }, [extensions, snapshot, t]);
 
   const matrix = useMemo(() => (
-    snapshot ? resolveGateMatrix(snapshot, draftState.draft, catalogResult, extensions) : null
-  ), [catalogResult, draftState.draft, extensions, snapshot]);
+    snapshot ? resolveGateMatrix(snapshot, draftState.draft, catalogResult, extensions, t) : null
+  ), [catalogResult, draftState.draft, extensions, snapshot, t]);
 
   const changeDraft = useCallback((draft: WorkspaceSetupDraft) => {
     if (inFlight.current) return;
@@ -499,9 +505,9 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
       if (saved.step !== "applying") setApplyState(APPLY_IDLE);
     } catch (error) {
       console.error("Workspace setup choices could not be saved", error);
-      setDraftState({ draft: null, error: "Saved setup choices could not be verified." });
+      setDraftState({ draft: null, error: t("onboarding.setupGate.savedChoicesUnverified") });
     }
-  }, []);
+  }, [t]);
 
   const apply = useCallback((draft: WorkspaceSetupDraft): Promise<void> => {
     if (inFlight.current) return inFlight.current;
@@ -512,13 +518,13 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
       setDraftState({ draft: persisted, error: "" });
     } catch (error) {
       console.error("Workspace setup could not persist its resume point", error);
-      setDraftState({ draft: null, error: "Setup could not save a safe resume point." });
+      setDraftState({ draft: null, error: t("onboarding.setupGate.resumePointFailed") });
       return Promise.resolve();
     }
     setApplyState({
       state: "running",
-      label: "Resuming setup",
-      detail: "Your saved choices are being verified before Octopus continues.",
+      label: t("onboarding.setupGate.resuming"),
+      detail: t("onboarding.setupGate.resumingDetail"),
       percent: 0,
       error: "",
     });
@@ -527,6 +533,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
       extensions: extensionsRef,
       refresh,
       setApplyState,
+      t,
     }).then((complete) => {
       if (!complete) return;
       setDraftState({ draft: clearCompletedWorkspaceSetupDraft(persisted), error: "" });
@@ -538,10 +545,10 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
       }).catch(() => {});
       setApplyState({
         state: "failed",
-        label: "Setup needs attention",
+        label: t("setup.applying.setupNeedsAttention"),
         detail: "",
         percent: null,
-        error: await setupFailureMessage(persisted.operationId, error),
+        error: await setupFailureMessage(persisted.operationId, error, t),
       });
     }).finally(() => {
       activeOperationId.current = "";
@@ -550,7 +557,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
     activeOperationId.current = persisted.operationId;
     inFlight.current = operation;
     return operation;
-  }, [refresh]);
+  }, [refresh, t]);
 
   const resumeCurrent = useCallback((
     setup: OctopusClientSetupState,
@@ -561,8 +568,8 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
     const providerId = setup.plan?.provider?.interface_id ?? "";
     const initialProvider = resolvePackSetupProvider(catalogResult.pack, providerId);
     setApplyState(allowSignIn
-      ? connectingSignInState(setup, initialProvider, providerId)
-      : savedSetupProgress(setup));
+      ? connectingSignInState(setup, initialProvider, providerId, t)
+      : savedSetupProgress(setup, t));
     activeOperationId.current = setup.operationId;
     let resumedDraft: WorkspaceSetupDraft | null = null;
     let resolvedProvider: OctopusProviderInterface | null = initialProvider;
@@ -588,15 +595,15 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
     }).then(async (completed) => {
       if (completed.status === "in_progress") {
         await refresh(false);
-        setApplyState(awaitingSignInState(resolvedProvider, providerId));
+        setApplyState(awaitingSignInState(resolvedProvider, providerId, t));
         return;
       }
       await refresh(false, (proven) => proveCompletedClientSetup(completed, proven));
-      setDraftState(resumedDraft ? { draft: clearCompletedWorkspaceSetupDraft(resumedDraft), error: "" } : loadDraft());
+      setDraftState(resumedDraft ? { draft: clearCompletedWorkspaceSetupDraft(resumedDraft), error: "" } : loadDraft(t));
       setApplyState({
         state: "running",
-        label: "Workspace verified",
-        detail: "Home, projects, local capabilities, and sign-in are ready.",
+        label: t("onboarding.setupGate.workspaceVerified"),
+        detail: t("onboarding.setupGate.workspaceReadyDetail"),
         percent: 100,
         error: "",
       });
@@ -607,18 +614,18 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
         message: error instanceof Error ? error.message : String(error),
       }).catch(() => {});
       const signInProvider = allowSignIn ? providerSignInPresentation(resolvedProvider, providerId) : undefined;
-      const providerName = signInProvider?.label || "Provider";
+      const providerName = signInProvider?.label || t("onboarding.setupGate.providerFallback");
       setApplyState({
         state: "failed",
-        label: signInProvider ? `Sign in to ${providerName}` : "Setup needs attention",
+        label: signInProvider ? t("setup.signin.signInTo", { provider: providerName }) : t("setup.applying.setupNeedsAttention"),
         detail: "",
         percent: null,
         ...(signInProvider ? { signInProvider } : {}),
         error: error instanceof ProductSetupError
           ? error.productMessage
           : signInProvider
-            ? `${providerName} sign-in did not complete. Your choices are saved, so it is safe to try again.`
-            : await setupFailureMessage(setup.operationId, error),
+            ? t("onboarding.setupGate.signInIncomplete", { provider: providerName })
+            : await setupFailureMessage(setup.operationId, error, t),
       });
     }).finally(() => {
       activeOperationId.current = "";
@@ -626,7 +633,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
     });
     inFlight.current = operation;
     return operation;
-  }, [catalogResult.pack, draftState.draft, refresh]);
+  }, [catalogResult.pack, draftState.draft, refresh, t]);
 
   const reviewChoices = useCallback((): Promise<void> => {
     if (inFlight.current) return inFlight.current;
@@ -656,14 +663,14 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
         state: "failed",
         error: error instanceof ProductSetupError
           ? error.productMessage
-          : "Octopus could not return to setup choices right now. Try again.",
+          : t("onboarding.setupGate.couldNotReturnToChoices"),
       }));
     }).finally(() => {
       inFlight.current = null;
     });
     inFlight.current = operation;
     return operation;
-  }, [draftState.draft, refresh, snapshot?.clientSetup]);
+  }, [draftState.draft, refresh, snapshot?.clientSetup, t]);
 
   useEffect(() => {
     const draft = draftState.draft;
@@ -715,22 +722,22 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
     ) {
       setApplyState({
         state: "failed",
-        label: "Setup needs attention",
+        label: t("setup.applying.setupNeedsAttention"),
         detail: "",
         percent: null,
         error: catalogResult.error,
       });
     }
-  }, [applyState.state, catalogResult.error, draftState.draft?.step, extensions.loading]);
+  }, [applyState.state, catalogResult.error, draftState.draft?.step, extensions.loading, t]);
 
   if (accessProfile !== "live") return <>{children}</>;
 
   if (draftState.error && snapshot !== null && !snapshot.clientSetup) {
     return (
       <GateState
-        action={<OcButton onClick={() => resetDraft(setDraftState, setApplyState)}>Start setup again</OcButton>}
-        detail="The saved setup draft is malformed or incomplete. Reset only these unfinished setup choices to continue."
-        title="Setup choices could not be opened"
+        action={<OcButton onClick={() => resetDraft(setDraftState, setApplyState)}>{t("onboarding.setupGate.startSetupAgain")}</OcButton>}
+        detail={t("onboarding.setupGate.draftMalformedDetail")}
+        title={t("onboarding.setupGate.setupChoicesNotOpenedTitle")}
         tone="danger"
       />
     );
@@ -739,9 +746,9 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
   if (snapshotError) {
     return (
       <GateState
-        action={<OcButton onClick={() => void refresh(true).catch(() => {})}>Try again</OcButton>}
+        action={<OcButton onClick={() => void refresh(true).catch(() => {})}>{t("setup.action.tryAgain")}</OcButton>}
         detail={snapshotError}
-        title="Workspace could not be checked"
+        title={t("onboarding.setupGate.workspaceCheckTitle")}
         tone="danger"
       />
     );
@@ -749,7 +756,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
 
   if (loading || !snapshot) {
     return initialSetup?.status === "in_progress"
-      ? <WorkspaceSetupProgress applyState={applyState.state === "idle" ? savedSetupProgress(initialSetup) : applyState} />
+      ? <WorkspaceSetupProgress applyState={applyState.state === "idle" ? savedSetupProgress(initialSetup, t) : applyState} />
       : <OpeningState />;
   }
 
@@ -774,8 +781,8 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
       <GateState
         action={applyState.state === "failed" && snapshot.clientSetup ? (
           <div className="flex items-center justify-center gap-2">
-            <OcButton onClick={() => void resumeCurrent(snapshot.clientSetup!)}>Try again</OcButton>
-            {allowReviewChoices ? <OcButton variant="secondary" onClick={() => void reviewChoices()}>Review choices</OcButton> : null}
+            <OcButton onClick={() => void resumeCurrent(snapshot.clientSetup!)}>{t("setup.action.tryAgain")}</OcButton>
+            {allowReviewChoices ? <OcButton variant="secondary" onClick={() => void reviewChoices()}>{t("setup.action.reviewChoices")}</OcButton> : null}
           </div>
         ) : undefined}
         detail={applyState.error || applyState.detail || matrix.detail}
@@ -788,7 +795,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
     if (matrix.recovery === "discard_draft") {
       return (
         <GateState
-          action={<OcButton onClick={() => resetApplyingDraft(setDraftState, setApplyState)}>Continue with existing setup</OcButton>}
+          action={<OcButton onClick={() => resetApplyingDraft(setDraftState, setApplyState)}>{t("onboarding.setupGate.continueWithExistingSetup")}</OcButton>}
           detail={matrix.detail}
           title={matrix.title}
           tone="danger"
@@ -807,7 +814,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
   const draft = draftState.draft ?? createDefaultWorkspaceSetupDraft();
   return (
     <WorkspaceSetupOverlay
-      applyState={applyState.state === "idle" && snapshot.clientSetup?.status === "in_progress" ? savedSetupProgress(snapshot.clientSetup) : applyState}
+      applyState={applyState.state === "idle" && snapshot.clientSetup?.status === "in_progress" ? savedSetupProgress(snapshot.clientSetup, t) : applyState}
       catalog={catalogResult.catalog}
       catalogError={catalogResult.error || catalogResult.warning}
       catalogLoading={extensions.loading}
@@ -835,11 +842,11 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
           const signInProvider = fallbackId ? providerSignInPresentation(fallbackProvider, fallbackId) : undefined;
           setApplyState({
             state: "failed",
-            label: signInProvider?.label ? `Sign in to ${signInProvider.label}` : "Sign-in could not start",
+            label: signInProvider?.label ? t("setup.signin.signInTo", { provider: signInProvider.label }) : t("onboarding.setupGate.signInCouldNotStart"),
             detail: "",
             ...(signInProvider ? { signInProvider } : {}),
             percent: null,
-            error: "Octopus could not reopen the prepared setup. Your choices are saved; try again.",
+            error: t("onboarding.setupGate.reopenPreparedFailed"),
           });
         }
       }}
@@ -859,6 +866,7 @@ async function performApply({
   extensions,
   refresh,
   setApplyState,
+  t,
 }: {
   draft: WorkspaceSetupDraft;
   extensions: { current: ClientExtensionRegistryState };
@@ -867,6 +875,7 @@ async function performApply({
     beforePublish?: (next: GateSnapshot) => void,
   ) => Promise<GateSnapshot>;
   setApplyState: (state: WorkspaceSetupApplyState) => void;
+  t: Translate;
 }): Promise<boolean> {
   const current = await refresh();
   assertApplyBoundary(current, draft.operationId);
@@ -891,14 +900,14 @@ async function performApply({
   }
   if (finished.status === "in_progress") {
     await refresh(false);
-    setApplyState(awaitingSignInState(selectedProvider, plan.provider.interface_id));
+    setApplyState(awaitingSignInState(selectedProvider, plan.provider.interface_id, t));
     return false;
   }
   await refresh(false, (proven) => proveCompletedClientSetup(finished, proven, draft));
   setApplyState({
     state: "running",
-    label: "Workspace verified",
-    detail: "Home, projects, local capabilities, and sign-in are ready.",
+    label: t("onboarding.setupGate.workspaceVerified"),
+    detail: t("onboarding.setupGate.workspaceReadyDetail"),
     percent: 100,
     error: "",
   });
@@ -1055,12 +1064,12 @@ function proveCompletedClientSetup(
   }
 }
 
-function shellGateSnapshot(snapshot: GateSnapshot): boolean {
-  return snapshot.clientSetup?.status === "complete" && completedSetupMatrix(snapshot, null).mode === "shell";
+function shellGateSnapshot(snapshot: GateSnapshot, t: Translate): boolean {
+  return snapshot.clientSetup?.status === "complete" && completedSetupMatrix(snapshot, null, t).mode === "shell";
 }
 
-function completedSetupMatrix(snapshot: GateSnapshot, draft: WorkspaceSetupDraft | null): GateMatrix {
-  const failure = workspaceFailure(snapshot);
+function completedSetupMatrix(snapshot: GateSnapshot, draft: WorkspaceSetupDraft | null, t: Translate): GateMatrix {
+  const failure = workspaceFailure(snapshot, t);
   if (failure) return failure;
   const setup = snapshot.clientSetup!;
   const receipt = snapshot.workspace.receipt;
@@ -1074,43 +1083,43 @@ function completedSetupMatrix(snapshot: GateSnapshot, draft: WorkspaceSetupDraft
   ) {
     return {
       mode: "blocked",
-      title: "Completed setup does not match Home",
-      detail: "The aggregate setup receipt and the visible workspace disagree, so Octopus will not guess which one is current.",
+      title: t("onboarding.setupGate.completedMismatchHomeTitle"),
+      detail: t("onboarding.setupGate.completedMismatchHomeDetail"),
     };
   }
   if (draft?.step === "applying") {
     if (draft.operationId !== setup.operationId) {
       return {
         mode: "blocked",
-        title: "Another workspace is already configured",
-        detail: "The unfinished choices belong to a different setup and were not applied.",
+        title: t("onboarding.setupGate.anotherWorkspaceConfiguredTitle"),
+        detail: t("onboarding.setupGate.anotherWorkspaceChoicesDetail"),
         recovery: "discard_draft",
       };
     }
     if (!workspaceProjectMappingsMatchScope(receipt, snapshot.scope) || !sameProjectKeys(receipt, draft)) {
       return {
         mode: "blocked",
-        title: "Completed setup does not match the reviewed projects",
-        detail: "The initial project tree differs from the choices being applied, so Octopus did not open the workspace.",
+        title: t("onboarding.setupGate.completedMismatchProjectsTitle"),
+        detail: t("onboarding.setupGate.completedMismatchProjectsDetail"),
       };
     }
   }
   return { mode: "shell", title: "", detail: "" };
 }
 
-function workspaceFailure(snapshot: GateSnapshot): GateMatrix | null {
+function workspaceFailure(snapshot: GateSnapshot, t: Translate): GateMatrix | null {
   if (snapshot.workspace.status === "degraded") {
     return {
       mode: "blocked",
-      title: "Workspace setup needs repair",
-      detail: snapshot.workspace.errors.join("\n") || "The saved workspace setup could not be verified.",
+      title: t("onboarding.setupGate.workspaceSetupRepairTitle"),
+      detail: snapshot.workspace.errors.join("\n") || t("onboarding.setupGate.savedWorkspaceUnverified"),
     };
   }
   if (snapshot.scope.status === "invalid") {
     return {
       mode: "blocked",
-      title: "Home and projects need attention",
-      detail: snapshot.scope.errors.join("\n") || "The current workspace does not form one valid Octopus OS scope.",
+      title: t("onboarding.setupGate.homeProjectsAttentionTitle"),
+      detail: snapshot.scope.errors.join("\n") || t("onboarding.setupGate.invalidWorkspaceScope"),
     };
   }
   return null;
@@ -1121,70 +1130,71 @@ function resolveGateMatrix(
   draft: WorkspaceSetupDraft | null,
   catalogResult: CatalogResult,
   extensions: ClientExtensionRegistryState,
+  t: Translate,
 ): GateMatrix {
   const setup = snapshot.clientSetup;
   if (setup?.status === "in_progress") {
     if (draft && draft.operationId !== setup.operationId) {
       return {
         mode: "blocked",
-        title: "Another setup is already in progress",
-        detail: "Octopus kept the earlier setup plan and will not mix it with different saved choices.",
+        title: t("onboarding.setupGate.anotherSetupInProgressTitle"),
+        detail: t("onboarding.setupGate.anotherSetupInProgressDetail"),
         recovery: "discard_draft",
       };
     }
     if (snapshot.workspace.status === "configured" && snapshot.workspace.receipt?.operationId !== setup.operationId) {
       return {
         mode: "blocked",
-        title: "Setup proof does not match Home",
-        detail: "The unfinished setup and the configured Home belong to different operations.",
+        title: t("onboarding.setupGate.setupProofMismatchTitle"),
+        detail: t("onboarding.setupGate.setupProofMismatchDetail"),
       };
     }
     if (draft?.step === "applying") {
-      const mismatch = savedDraftMismatch(setup, draft, snapshot, catalogResult, extensions);
+      const mismatch = savedDraftMismatch(setup, draft, snapshot, catalogResult, extensions, t);
       if (mismatch) return mismatch;
     }
-    return { mode: "resume", title: "Finishing setup", detail: "Octopus is continuing from the last verified step." };
+    return { mode: "resume", title: t("onboarding.setupGate.finishingSetupTitle"), detail: t("onboarding.setupGate.finishingSetupDetail") };
   }
-  const failure = workspaceFailure(snapshot);
+  const failure = workspaceFailure(snapshot, t);
   if (failure) return failure;
-  if (setup?.status === "complete") return completedSetupMatrix(snapshot, draft);
+  if (setup?.status === "complete") return completedSetupMatrix(snapshot, draft, t);
   if (snapshot.workspace.status === "configured") {
     const receipt = snapshot.workspace.receipt;
     if (!receipt || !workspaceIdentityMatchesScope(receipt, snapshot.scope)) {
       return {
         mode: "blocked",
-        title: "Workspace proof does not match Home",
-        detail: "The configured receipt and the visible Home identity disagree. Octopus will not open a different workspace silently.",
+        title: t("onboarding.setupGate.workspaceProofMismatchTitle"),
+        detail: t("onboarding.setupGate.workspaceProofMismatchDetail"),
       };
     }
     if (draft?.step === "applying" && receipt.operationId !== draft.operationId) {
       return {
         mode: "blocked",
-        title: "Another workspace is already configured",
-        detail: "The unfinished setup draft belongs to a different operation and was not applied.",
+        title: t("onboarding.setupGate.anotherWorkspaceConfiguredTitle"),
+        detail: t("onboarding.setupGate.anotherWorkspaceDraftDetail"),
       };
     }
     if (draft?.step === "applying") return { mode: "setup", title: "", detail: "" };
     return {
       mode: "blocked",
-      title: "Workspace verification is incomplete",
-      detail: "Home exists, but Octopus has no complete setup receipt for its local capabilities and provider account.",
+      title: t("onboarding.setupGate.workspaceVerificationIncompleteTitle"),
+      detail: t("onboarding.setupGate.workspaceVerificationIncompleteDetail"),
     };
   }
   if (snapshot.scope.status === "ready") {
     return {
       mode: "blocked",
-      title: "Home has no setup receipt",
+      title: t("onboarding.setupGate.homeNoReceiptTitle"),
       detail: draft?.step === "applying"
-        ? "The visible Home cannot be merged with the saved setup choices without durable proof."
-        : "Octopus found Home data without the durable setup proof required to open the workspace.",
+        ? t("onboarding.setupGate.homeNoReceiptApplyingDetail")
+        : t("onboarding.setupGate.homeNoReceiptDetail"),
     };
   }
   if (snapshot.scope.status === "unbound") return { mode: "setup", title: "", detail: "" };
   return {
     mode: "blocked",
-    title: "Home is not ready",
-    detail: "Octopus found workspace data without a valid Home surface. Check the state again after local recovery finishes.",
+    title: t("onboarding.setupGate.homeNotReadyTitle"),
+    detail: t("onboarding.setupGate.homeNotReadyDetail"),
   };
 }
 
@@ -1194,19 +1204,20 @@ function savedDraftMismatch(
   snapshot: GateSnapshot,
   catalogResult: CatalogResult,
   extensions: ClientExtensionRegistryState,
+  t: Translate,
 ): GateMatrix | null {
   if (extensions.loading) {
     return {
       mode: "resume",
-      title: "Checking saved choices",
-      detail: "Octopus is verifying the saved setup choices against the setup already on this device.",
+      title: t("onboarding.setupGate.checkingSavedChoicesTitle"),
+      detail: t("onboarding.setupGate.checkingSavedChoicesDetail"),
     };
   }
   if (catalogResult.error || !catalogResult.pack) {
     return {
       mode: "blocked",
-      title: "Saved setup choices could not be checked",
-      detail: catalogResult.error || "The local setup catalog is unavailable, so Octopus did not discard or resume the saved choices.",
+      title: t("onboarding.setupGate.savedChoicesCheckFailedTitle"),
+      detail: catalogResult.error || t("onboarding.setupGate.catalogUnavailableDetail"),
       recovery: "discard_draft",
     };
   }
@@ -1216,10 +1227,10 @@ function savedDraftMismatch(
   } catch (error) {
     return {
       mode: "blocked",
-      title: "Saved setup choices changed",
+      title: t("onboarding.setupGate.savedChoicesChangedTitle"),
       detail: error instanceof ProductSetupError
         ? error.productMessage
-        : "The saved choices no longer match the immutable setup on this device. Octopus did not replace either version.",
+        : t("onboarding.setupGate.savedChoicesChangedDetail"),
       recovery: "discard_draft",
     };
   }
@@ -1229,6 +1240,7 @@ function buildCatalog(
   localPackages: LocalPackagesProjection,
   extensions: ClientExtensionRegistryState,
   setup: OctopusClientSetupState | null,
+  t: Translate,
 ): CatalogResult {
   const pack = requireWorkspacePack(localPackages);
   const extensionById = new Map(extensions.extensions.map((extension) => [extension.manifest.id, extension]));
@@ -1272,7 +1284,7 @@ function buildCatalog(
     projectSelectable: false,
     permissions: pack.components.map((component) => component.reason),
     components,
-    setupDetail: providerStatusText(providerStatus, setup),
+    setupDetail: providerStatusText(providerStatus, setup, t),
   }];
 
   for (const component of pack.components.filter((candidate) => (
@@ -1317,7 +1329,7 @@ function buildCatalog(
     pack,
     error: "",
     warning: providerCatalogWarnings.join(" ") || (localPackages.errors.length || extensions.errors.length
-      ? "Some optional local capability records could not be verified."
+      ? t("onboarding.setupGate.optionalCapabilitiesUnverified")
       : ""),
   };
 }
@@ -1532,16 +1544,17 @@ function findProviderCredentialStatus(
 function providerStatusText(
   status: ClientExtensionActionStatus | null,
   setup: OctopusClientSetupState | null,
+  t: Translate,
 ): string {
   if (setup?.status === "complete" && setup.plan.provider.required_state === "account_readable") {
-    return "Provider account access was verified during setup.";
+    return t("onboarding.setupGate.providerVerified");
   }
-  if (!status) return "Provider sign-in details are not available yet.";
-  if (status.state === "configured") return "Sign-in details are present and will be verified with the provider during setup.";
-  if (status.state === "repair_available") return "Existing sign-in details can be repaired by the optional addition; otherwise Octopus will open the normal provider sign-in during Apply.";
-  if (status.state === "sign_in_required") return "Octopus will open the provider sign-in during Apply before Home becomes available.";
-  if (status.state === "waiting_for_interface") return "Provider sign-in will be checked after its interface is installed.";
-  return "Provider sign-in status is currently unavailable.";
+  if (!status) return t("onboarding.setupGate.providerSignInUnavailable");
+  if (status.state === "configured") return t("onboarding.setupGate.providerSignInPresent");
+  if (status.state === "repair_available") return t("onboarding.setupGate.providerSignInRepairAvailable");
+  if (status.state === "sign_in_required") return t("onboarding.setupGate.providerSignInWillOpen");
+  if (status.state === "waiting_for_interface") return t("onboarding.setupGate.providerSignInAfterInterface");
+  return t("onboarding.setupGate.providerSignInUnavailableNow");
 }
 
 function requireWorkspacePack(localPackages: LocalPackagesProjection | null): WorkspacePack {
@@ -1564,14 +1577,14 @@ function capabilityKind(kind: PackComponent["productKind"]): WorkspaceSetupCapab
   return kind;
 }
 
-function savedSetupProgress(setup: OctopusClientSetupState): WorkspaceSetupApplyState {
+function savedSetupProgress(setup: OctopusClientSetupState, t: Translate): WorkspaceSetupApplyState {
   const pending = setup.steps.findIndex((step) => step.state === "pending");
   const index = pending < 0 ? setup.steps.length : pending;
   const step = setup.steps[index]?.step;
   return {
     state: "running",
-    label: step ? clientSetupProgressLabel(step, "verifying") : "Verifying setup",
-    detail: step ? clientSetupProgressDetail(step) : "Checking the completed steps before opening Home.",
+    label: step ? clientSetupProgressLabel(step, "verifying", t) : t("onboarding.setupGate.verifyingSetup"),
+    detail: step ? clientSetupProgressDetail(step, t) : t("onboarding.setupGate.checkingCompletedSteps"),
     percent: Math.round(index * 90 / setup.steps.length),
     error: "",
   };
@@ -1580,19 +1593,20 @@ function savedSetupProgress(setup: OctopusClientSetupState): WorkspaceSetupApply
 function clientSetupProgressLabel(
   step: OctopusClientSetupProgress["step"],
   phase: OctopusClientSetupProgress["phase"],
+  t: Translate,
 ): string {
-  if (phase === "sealed") return "Workspace verified";
-  if (step === "packages") return phase === "verifying" ? "Checking local components" : "Installing local components";
-  if (step === "extensions") return phase === "verifying" ? "Checking client additions" : "Applying client additions";
-  if (step === "provider") return phase === "verifying" ? "Checking provider sign-in" : "Finishing provider sign-in";
-  return phase === "verifying" ? "Checking Home and projects" : "Creating Home and projects";
+  if (phase === "sealed") return t("onboarding.setupGate.workspaceVerified");
+  if (step === "packages") return phase === "verifying" ? t("onboarding.setupGate.checkingLocalComponents") : t("onboarding.setupGate.installingLocalComponents");
+  if (step === "extensions") return phase === "verifying" ? t("onboarding.setupGate.checkingClientAdditions") : t("onboarding.setupGate.applyingClientAdditions");
+  if (step === "provider") return phase === "verifying" ? t("onboarding.setupGate.checkingProviderSignIn") : t("onboarding.setupGate.finishingProviderSignIn");
+  return phase === "verifying" ? t("onboarding.setupGate.checkingHomeProjects") : t("onboarding.setupGate.creatingHomeProjects");
 }
 
-function clientSetupProgressDetail(step: OctopusClientSetupProgress["step"]): string {
-  if (step === "packages") return "Verifying and installing the selected local capabilities.";
-  if (step === "extensions") return "Applying the selected additions to the Octopus client.";
-  if (step === "provider") return "Confirming the account and opening the normal provider sign-in only when it is needed.";
-  return "Publishing Home, the project tree, and new-task defaults.";
+function clientSetupProgressDetail(step: OctopusClientSetupProgress["step"], t: Translate): string {
+  if (step === "packages") return t("onboarding.setupGate.verifyingLocalCapabilities");
+  if (step === "extensions") return t("onboarding.setupGate.applyingClientAdditionsDetail");
+  if (step === "provider") return t("onboarding.setupGate.confirmingProviderAccount");
+  return t("onboarding.setupGate.publishingHomeProjects");
 }
 
 function BlockedHomeConflictGate({
@@ -1604,6 +1618,7 @@ function BlockedHomeConflictGate({
   detail: string;
   onRetry: () => void;
 }) {
+  const t = useTranslate();
   const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState<{ currentHome: string; proposedArchivePath: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1637,7 +1652,7 @@ function BlockedHomeConflictGate({
     try {
       if (window.octopusTransport?.copyText) await window.octopusTransport.copyText(value);
       else await navigator.clipboard.writeText(value);
-      appToast.success("Previous Home path copied.");
+      appToast.success(t("onboarding.setupGate.previousHomeCopied"));
     } catch (error) {
       appToast.danger(error instanceof Error ? error.message : String(error));
     }
@@ -1654,10 +1669,10 @@ function BlockedHomeConflictGate({
         </header>
         <div className="welcome-stage setup-stage">
           <section className="welcome-centered app-update-conflict">
-            <span className="welcome-tag">Home conflict</span>
-            <h1 id="welcome-title" className="welcome-title">Start a fresh Home?</h1>
+            <span className="welcome-tag">{t("onboarding.setupGate.homeConflictTag")}</span>
+            <h1 id="welcome-title" className="welcome-title">{t("onboarding.setupGate.startFreshHomeTitle")}</h1>
             <p className="welcome-body">
-              Cancel leaves your current Home untouched. Continue moves your existing Home safely aside (nothing is deleted) and restarts Octopus into fresh setup.
+              {t("onboarding.setupGate.startFreshHomeBody")}
             </p>
             <div className="app-update-conflict-grid">
               <div className="welcome-card app-update-conflict-card">
@@ -1665,7 +1680,7 @@ function BlockedHomeConflictGate({
                 <p className="app-update-conflict-hint">{detail}</p>
               </div>
               <div className="welcome-card app-update-conflict-card">
-                <span className="welcome-card-title">Your previous Home will be saved at</span>
+                <span className="welcome-card-title">{t("onboarding.setupGate.previousHomeSavedAt")}</span>
                 <div className="app-update-path-row">
                   <code className="app-update-path-code">{preview.proposedArchivePath}</code>
                   <button
@@ -1673,11 +1688,11 @@ function BlockedHomeConflictGate({
                     onClick={() => void copyPath(preview.proposedArchivePath)}
                     type="button"
                   >
-                    Copy path
+                    {t("onboarding.setupGate.copyPath")}
                   </button>
                 </div>
                 <p className="app-update-conflict-hint">
-                  Your ChatGPT sign-in stays intact. Once the new Home opens, paste this path into Home chat and ask Octopus itself to inspect your previous Home and migrate what you need.
+                  {t("onboarding.setupGate.freshHomeSignInHint")}
                 </p>
               </div>
             </div>
@@ -1686,13 +1701,13 @@ function BlockedHomeConflictGate({
         <footer className="welcome-footer" data-hidden="false">
           <div className="welcome-footer-side welcome-footer-left">
             <button className="welcome-back" disabled={busy} onClick={() => setConfirming(false)} type="button">
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
           <div className="welcome-step-count" aria-hidden="true" />
           <div className="welcome-footer-side welcome-footer-right">
             <button className="welcome-next" disabled={busy} onClick={() => void confirmFreshHome()} type="button">
-              {busy ? "Archiving…" : "Continue"}
+              {busy ? t("onboarding.setupGate.archiving") : t("setup.action.continue")}
             </button>
           </div>
         </footer>
@@ -1704,10 +1719,10 @@ function BlockedHomeConflictGate({
     <GateState
       action={(
         <div className="flex items-center justify-center gap-2">
-          <OcButton onClick={onRetry}>Check again</OcButton>
+          <OcButton onClick={onRetry}>{t("onboarding.setupGate.checkAgain")}</OcButton>
           {canArchive ? (
             <OcButton disabled={busy} onClick={() => void openConfirm()} variant="secondary">
-              Start fresh Home…
+              {t("onboarding.setupGate.startFreshHomeAction")}
             </OcButton>
           ) : null}
         </div>
@@ -1730,12 +1745,13 @@ function GateState({
   title: string;
   tone?: "neutral" | "danger";
 }) {
+  const t = useTranslate();
   return (
     <main className="welcome" aria-labelledby="welcome-title">
       <div className="welcome-stage">
         <section className="welcome-centered">
           {tone === "danger" ? (
-            <span className="welcome-tag">Needs attention</span>
+            <span className="welcome-tag">{t("setup.applying.needsAttention")}</span>
           ) : (
             <span className="setup-loading-logo"><OctopusLoadingLogo /></span>
           )}
@@ -1749,19 +1765,20 @@ function GateState({
 }
 
 function OpeningState() {
+  const t = useTranslate();
   return (
     <main className="welcome flex min-h-0 items-center justify-center bg-token-main-surface-primary text-token-foreground">
-      <OctopusLoadingState className="app-loading-state" label="Opening Octopus" />
+      <OctopusLoadingState className="app-loading-state" label={t("onboarding.setupGate.openingOctopus")} />
     </main>
   );
 }
 
-function loadDraft(): DraftState {
+function loadDraft(t: Translate): DraftState {
   try {
     return { draft: readWorkspaceSetupDraft(), error: "" };
   } catch (error) {
     console.error("Saved workspace setup draft was refused", error);
-    return { draft: null, error: "Saved setup choices could not be verified." };
+    return { draft: null, error: t("onboarding.setupGate.savedChoicesUnverified") };
   }
 }
 

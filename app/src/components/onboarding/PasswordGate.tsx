@@ -160,8 +160,8 @@ export function PasswordGate({ mode, onDone, onLaunchingChange }: Props) {
       </div>
 
       {canWatch && watchProfiles.length > 0 ? (
-        <div className="welcome-watcher-list" role="region" aria-label="Saved watcher profiles">
-          <span className="welcome-watcher-list-label">Watch remote Octopus</span>
+        <div className="welcome-watcher-list" role="region" aria-label={t("onboarding.passwordGate.savedProfilesAria")}>
+          <span className="welcome-watcher-list-label">{t("onboarding.passwordGate.watchRemote")}</span>
           <div className="welcome-watcher-items">
             {watchProfiles.map((profile) => (
               <div className="welcome-watcher-item" key={profile.id}>
@@ -173,11 +173,11 @@ export function PasswordGate({ mode, onDone, onLaunchingChange }: Props) {
                 >
                   <span className="welcome-watcher-name">{profile.name}</span>
                   <span className="welcome-watcher-meta">
-                    {connectingWatchId === profile.id ? "Connecting…" : `${profile.host}:${profile.port}`}
+                    {connectingWatchId === profile.id ? t("onboarding.passwordGate.connecting") : `${profile.host}:${profile.port}`}
                   </span>
                 </button>
                 <button
-                  aria-label={`Remove watcher ${profile.name}`}
+                  aria-label={t("onboarding.passwordGate.removeWatcher", { name: profile.name })}
                   className="welcome-watcher-remove"
                   disabled={busy || launching}
                   onClick={() => void deleteWatcher(profile.id)}
@@ -213,7 +213,7 @@ export function PasswordGate({ mode, onDone, onLaunchingChange }: Props) {
           }}
           type="button"
         >
-          {watchProfiles.length > 0 ? "Add another watcher" : "Watch a remote Octopus"}
+          {watchProfiles.length > 0 ? t("onboarding.passwordGate.addAnotherWatcher") : t("onboarding.passwordGate.watchRemoteOctopus")}
         </button>
       ) : null}
     </div>
@@ -250,9 +250,10 @@ type WatcherFormProps = {
 };
 
 export function WatcherProfileDialog({ onJoin, onBack }: Pick<WatcherFormProps, "onJoin" | "onBack">) {
+  const t = useTranslate();
   const [busy, setBusy] = useState(false);
   return (
-    <OcDialog open busy={busy} onClose={onBack} ariaLabel="Add watcher profile" size="narrow">
+    <OcDialog open busy={busy} onClose={onBack} ariaLabel={t("onboarding.passwordGate.addWatcherProfile")} size="narrow">
       <div className="watcher-profile-dialog">
         <WatcherProfileForm onJoin={onJoin} onBack={onBack} onBusyChange={setBusy} />
       </div>
@@ -261,6 +262,7 @@ export function WatcherProfileDialog({ onJoin, onBack }: Pick<WatcherFormProps, 
 }
 
 function WatcherProfileForm({ onJoin, onBack, disabled = false, onBusyChange }: WatcherFormProps) {
+  const t = useTranslate();
   const [busy, setBusy] = useState(false);
   const [watchName, setWatchName] = useState("");
   const [watchHost, setWatchHost] = useState("");
@@ -298,24 +300,23 @@ function WatcherProfileForm({ onJoin, onBack, disabled = false, onBusyChange }: 
 
   return (
     <div className="welcome-lock-form welcome-watcher-form">
-      <span className="welcome-tag">Watcher · Read-only</span>
+      <span className="welcome-tag">{t("onboarding.passwordGate.watcherTag")}</span>
       <h1 id="welcome-title" className="welcome-title">
-        Add watcher profile
+        {t("onboarding.passwordGate.addWatcherProfile")}
       </h1>
       <p className="welcome-body">
-        Start the Octopus Streamer on the remote machine and enter its connection details below. Make sure that
-        machine is reachable from this device (same network, VPN/Tailscale, or SSH tunnel).
+        {t("onboarding.passwordGate.watcherBody")}
       </p>
 
       <div className="welcome-watcher-fields">
         <div className="welcome-lock-row welcome-watcher-field">
           <input
-            aria-label="Profile name"
+            aria-label={t("onboarding.passwordGate.profileNameAria")}
             autoFocus
             className="welcome-lock-input"
             onChange={(event) => setWatchName(event.target.value)}
             onKeyDown={onWatcherKeyDown}
-            placeholder="Profile name (e.g. Ubuntu Server)"
+            placeholder={t("onboarding.passwordGate.profileNamePlaceholder")}
             spellCheck={false}
             type="text"
             value={watchName}
@@ -325,11 +326,11 @@ function WatcherProfileForm({ onJoin, onBack, disabled = false, onBusyChange }: 
         <div className="welcome-watcher-host-row">
           <div className="welcome-lock-row welcome-watcher-field welcome-watcher-host">
             <input
-              aria-label="Host or IP address"
+              aria-label={t("onboarding.passwordGate.hostAria")}
               className="welcome-lock-input"
               onChange={(event) => setWatchHost(event.target.value)}
               onKeyDown={onWatcherKeyDown}
-              placeholder="Host / IP (e.g. 127.0.0.1)"
+              placeholder={t("onboarding.passwordGate.hostPlaceholder")}
               spellCheck={false}
               type="text"
               value={watchHost}
@@ -337,7 +338,7 @@ function WatcherProfileForm({ onJoin, onBack, disabled = false, onBusyChange }: 
           </div>
           <div className="welcome-lock-row welcome-watcher-field welcome-watcher-port">
             <input
-              aria-label="Port"
+              aria-label={t("onboarding.passwordGate.portAria")}
               className="welcome-lock-input"
               inputMode="numeric"
               onChange={(event) => setWatchPort(event.target.value)}
@@ -352,18 +353,18 @@ function WatcherProfileForm({ onJoin, onBack, disabled = false, onBusyChange }: 
 
         <div className="welcome-lock-row welcome-watcher-field">
           <input
-            aria-label="Access key (optional)"
+            aria-label={t("onboarding.passwordGate.accessKey")}
             autoComplete="off"
             className="welcome-lock-input"
             onChange={(event) => setWatchKey(event.target.value)}
             onKeyDown={onWatcherKeyDown}
-            placeholder="Access key (optional)"
+            placeholder={t("onboarding.passwordGate.accessKey")}
             spellCheck={false}
             type={showWatchKey ? "text" : "password"}
             value={watchKey}
           />
           <button
-            aria-label={showWatchKey ? "Hide access key" : "Show access key"}
+            aria-label={showWatchKey ? t("onboarding.passwordGate.hideAccessKey") : t("onboarding.passwordGate.showAccessKey")}
             className="welcome-lock-eye"
             onClick={() => setShowWatchKey((current) => !current)}
             tabIndex={-1}
@@ -381,7 +382,7 @@ function WatcherProfileForm({ onJoin, onBack, disabled = false, onBusyChange }: 
           onClick={() => void submitAddWatcher()}
           type="button"
         >
-          {busy ? "Connecting…" : "Connect & Watch"}
+          {busy ? t("onboarding.passwordGate.connecting") : t("onboarding.passwordGate.connectWatch")}
         </button>
         <button
           className="welcome-lock-forgot"
@@ -389,7 +390,7 @@ function WatcherProfileForm({ onJoin, onBack, disabled = false, onBusyChange }: 
           onClick={onBack}
           type="button"
         >
-          Back
+          {t("onboarding.passwordGate.back")}
         </button>
       </div>
     </div>

@@ -22,7 +22,7 @@ import {
   type WorkspaceSetupProject,
   type WorkspaceSetupStep,
 } from "../../onboarding/workspaceSetup";
-import { useTranslate } from "../../i18n/I18nProvider";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/catalog";
 import { setupFolders, type SetupAdditions, type SetupSchedule } from "../../../electron/setupAdditions.mjs";
 import { OcCheckbox } from "../../design-system/components";
@@ -198,9 +198,9 @@ export function WorkspaceSetupOverlay({
       const picked = await setupFiles.open();
       if (!picked.opened) return;
       onChange(draftFromSetupFile(parseSetupFile(picked.text), draft, catalog, availableProviders, undefined, undefined, voiceProvider));
-      setFileNotice({ tone: "info", text: `Imported ${picked.name}. Check each step before setting up.` });
+      setFileNotice({ tone: "info", text: t("onboarding.setupOverlay.importedFile", { name: picked.name }) });
     } catch (error) {
-      setFileNotice({ tone: "error", text: setupFileMessage(error) });
+      setFileNotice({ tone: "error", text: setupFileMessage(error, t) });
     }
   }
 
@@ -209,9 +209,9 @@ export function WorkspaceSetupOverlay({
     try {
       const file = setupFileFromDraft(draft);
       const saved = await setupFiles.save({ text: serializeSetupFile(file), suggestedName: setupFileName(file) });
-      if (saved.saved) setFileNotice({ tone: "info", text: `Saved ${saved.name}.` });
+      if (saved.saved) setFileNotice({ tone: "info", text: t("onboarding.setupOverlay.savedFile", { name: saved.name }) });
     } catch (error) {
-      setFileNotice({ tone: "error", text: setupFileMessage(error) });
+      setFileNotice({ tone: "error", text: setupFileMessage(error, t) });
     }
   }
 
@@ -424,9 +424,9 @@ function SetupFileAction({
   );
 }
 
-function setupFileMessage(error: unknown): string {
+function setupFileMessage(error: unknown, t: Translate): string {
   const message = error instanceof Error ? error.message : String(error);
-  return message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "") || "Octopus could not read or write the setup file.";
+  return message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "") || t("onboarding.setupOverlay.fileReadWriteFailed");
 }
 
 function SpaceStep({ draft, onChange }: { draft: WorkspaceSetupDraft; onChange: (draft: WorkspaceSetupDraft) => void }) {
@@ -479,7 +479,7 @@ function ProjectsStep({ draft, onChange }: { draft: WorkspaceSetupDraft; onChang
       {orderedProjects(draft.projects).map(({ project, depth }) => (
         <ProjectRow depth={depth} draft={draft} key={project.key} onChange={onChange} project={project} />
       ))}
-      <button className="welcome-pill setup-add" type="button" onClick={() => onChange(addProject(draft))}>
+      <button className="welcome-pill setup-add" type="button" onClick={() => onChange(addProject(draft, t))}>
         <Glyph name="plus" size={14} />
         {t("setup.projects.add")}
       </button>
@@ -516,10 +516,10 @@ function ProjectRow({
         onChange={(event) => onChange(updateProject(draft, project.key, { parentKey: event.target.value === "root" ? null : event.target.value }))}
         value={project.parentKey ?? "root"}
       >
-        <option value="root">In {draft.spaceName}</option>
-        {parents.map((candidate) => <option key={candidate.key} value={candidate.key}>In {candidate.name}</option>)}
+        <option value="root">{t("onboarding.setupOverlay.projectPlaceIn", { name: draft.spaceName })}</option>
+        {parents.map((candidate) => <option key={candidate.key} value={candidate.key}>{t("onboarding.setupOverlay.projectPlaceIn", { name: candidate.name })}</option>)}
       </select>
-      <button aria-label={`Remove ${project.name}`} className="setup-remove" onClick={() => onChange(removeProject(draft, project.key))} type="button">
+      <button aria-label={t("onboarding.setupOverlay.removeProjectAria", { name: project.name })} className="setup-remove" onClick={() => onChange(removeProject(draft, project.key))} type="button">
         <Glyph name="trash" size={14} />
       </button>
     </div>
@@ -642,7 +642,7 @@ function CapabilitiesStep({
               value={draft.serviceTier || "default"}
               onChange={(event) => onChange({ ...draft, serviceTier: event.target.value })}
             >
-              {providerServiceTierAvailable(provider, model.model, draft.serviceTier ?? "default") ? null : <option value={draft.serviceTier} disabled>{draft.serviceTier} · unavailable</option>}
+              {providerServiceTierAvailable(provider, model.model, draft.serviceTier ?? "default") ? null : <option value={draft.serviceTier} disabled>{t("onboarding.setupOverlay.serviceTierUnavailable", { tier: draft.serviceTier ?? "default" })}</option>}
               {serviceTiers.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}
             </select>
           ) : null}
@@ -671,8 +671,13 @@ function CapabilitiesStep({
         const externalDownload = storageEstimate?.providerDownloadById?.[capability.id];
         const providerNote = externalDownload
           ? provider?.id === capability.id
-            ? `Downloads its server (~${formatStorageBytes(externalDownload.downloadBytes)} download, ~${formatStorageBytes(externalDownload.installedBytes)} installed) when connecting for Home.`
-            : `Only its lightweight descriptor is installed. Its server (~${formatStorageBytes(externalDownload.installedBytes)}) downloads only if you choose it for Home or connect it later in Applications.`
+            ? t("onboarding.setupOverlay.downloadsServerWhenConnecting", {
+                download: formatStorageBytes(externalDownload.downloadBytes),
+                installed: formatStorageBytes(externalDownload.installedBytes),
+              })
+            : t("onboarding.setupOverlay.lightweightDescriptorInstalled", {
+                size: formatStorageBytes(externalDownload.installedBytes),
+              })
           : undefined;
         return (
           <CapabilityRow
@@ -797,11 +802,9 @@ function ReviewStep({
     <div className="setup-review">
       {fullAccess ? (
         <section className="welcome-card setup-review-card setup-access-review" style={{ "--i": 0 } as React.CSSProperties}>
-          <span className="welcome-card-title">Full access to this PC</span>
+          <span className="welcome-card-title">{t("onboarding.setupOverlay.fullAccessTitle")}</span>
           <p className="welcome-card-copy">
-            Home and new tasks use Full access by default. They can run commands and change files across local drives
-            within your Windows permissions. Choosing a project folder sets the working directory without limiting access.
-            To limit a task, select Project access before starting it.
+            {t("onboarding.setupOverlay.fullAccessBody")}
           </p>
         </section>
       ) : null}
@@ -809,12 +812,12 @@ function ReviewStep({
         <span className="welcome-card-title">{intent.root.name}</span>
         <div className="setup-review-line">
           <Glyph name="home" size={14} className="setup-row-glyph" />
-          Home · {modelSummary}
+          {t("onboarding.setupOverlay.homeReviewLine", { model: modelSummary })}
         </div>
         {showVoiceLine ? (
           <div className="setup-review-line">
             <Glyph name="microphone" size={14} className="setup-row-glyph" />
-            Voice · {voiceAuthProviderLabel} · {voiceModelLabel}
+            {t("onboarding.setupOverlay.voiceReviewLine", { provider: voiceAuthProviderLabel, model: voiceModelLabel })}
           </div>
         ) : null}
         {orderedProjects(draft.projects).map(({ project, depth }) => (
@@ -912,20 +915,25 @@ function computeSetupDiskEstimate(
 }
 
 function SetupStorageBanner({ estimate }: { estimate: SetupDiskEstimate }) {
-  const details = [`Local Home ~${formatStorageBytes(estimate.localBytes)}`];
+  const t = useTranslate();
+  const details = [t("onboarding.setupOverlay.storageLocalHome", { size: formatStorageBytes(estimate.localBytes) })];
   if (estimate.externalInstalledBytes > 0) {
     details.push(
-      `${estimate.externalProviderLabel} server ~${formatStorageBytes(estimate.externalInstalledBytes)} (~${formatStorageBytes(estimate.externalDownloadBytes)} download)`,
+      t("onboarding.setupOverlay.storageProviderServer", {
+        provider: estimate.externalProviderLabel,
+        installed: formatStorageBytes(estimate.externalInstalledBytes),
+        download: formatStorageBytes(estimate.externalDownloadBytes),
+      }),
     );
   } else if (estimate.skippedDownloadProviders.length > 0) {
-    details.push(`No ${estimate.skippedDownloadProviders.join(" / ")} server download`);
+    details.push(t("onboarding.setupOverlay.storageNoServerDownload", { providers: estimate.skippedDownloadProviders.join(" / ") }));
   }
   if (estimate.availableBytes !== null) {
-    details.push(`${formatStorageBytes(estimate.availableBytes)} available`);
+    details.push(t("onboarding.setupOverlay.storageAvailable", { size: formatStorageBytes(estimate.availableBytes) }));
   }
   return (
     <div className="setup-row setup-row-static setup-storage-summary" data-low-space={estimate.lowSpace || undefined}>
-      <span className="setup-row-name">Estimated disk space</span>
+      <span className="setup-row-name">{t("onboarding.setupOverlay.storageEstimated")}</span>
       <span className="setup-row-note">{details.join(" · ")}</span>
       <span className="setup-badge">{`~${formatStorageBytes(estimate.totalBytes)}`}</span>
     </div>
@@ -933,39 +941,45 @@ function SetupStorageBanner({ estimate }: { estimate: SetupDiskEstimate }) {
 }
 
 function StorageReviewCard({ estimate }: { estimate: SetupDiskEstimate }) {
+  const t = useTranslate();
   return (
     <section
       className="welcome-card setup-review-card setup-storage-review"
       data-low-space={estimate.lowSpace || undefined}
       style={{ "--i": 3 } as React.CSSProperties}
     >
-      <span className="welcome-card-title">Disk space</span>
+      <span className="welcome-card-title">{t("onboarding.setupOverlay.diskSpace")}</span>
       <div className="setup-review-line">
-        <span className="setup-review-name">Approximate setup size</span>
+        <span className="setup-review-name">{t("onboarding.setupOverlay.approximateSetupSize")}</span>
         <span className="setup-row-note">~{formatStorageBytes(estimate.totalBytes)}</span>
       </div>
       <div className="setup-review-line">
-        <span className="setup-review-name">Local Home &amp; components</span>
+        <span className="setup-review-name">{t("onboarding.setupOverlay.localHomeComponents")}</span>
         <span className="setup-row-note">~{formatStorageBytes(estimate.localBytes)}</span>
       </div>
       {estimate.externalInstalledBytes > 0 ? (
         <div className="setup-review-line">
-          <span className="setup-review-name">{estimate.externalProviderLabel} server</span>
+          <span className="setup-review-name">{t("onboarding.setupOverlay.providerServer", { provider: estimate.externalProviderLabel })}</span>
           <span className="setup-row-note">
-            ~{formatStorageBytes(estimate.externalInstalledBytes)} installed (~{formatStorageBytes(estimate.externalDownloadBytes)} download)
+            {t("onboarding.setupOverlay.providerServerInstalled", {
+              installed: formatStorageBytes(estimate.externalInstalledBytes),
+              download: formatStorageBytes(estimate.externalDownloadBytes),
+            })}
           </span>
         </div>
       ) : estimate.skippedDownloadProviders.length > 0 ? (
         <div className="setup-review-line">
-          <span className="setup-review-name">{estimate.skippedDownloadProviders.join(" / ")} server</span>
-          <span className="setup-row-note">Not downloaded unless selected</span>
+          <span className="setup-review-name">{t("onboarding.setupOverlay.providerServer", { provider: estimate.skippedDownloadProviders.join(" / ") })}</span>
+          <span className="setup-row-note">{t("onboarding.setupOverlay.notDownloadedUnlessSelected")}</span>
         </div>
       ) : null}
       {estimate.availableBytes !== null ? (
         <div className="setup-review-line">
-          <span className="setup-review-name">Available on volume</span>
+          <span className="setup-review-name">{t("onboarding.setupOverlay.availableOnVolume")}</span>
           <span className="setup-row-note" data-tone={estimate.lowSpace ? "danger" : undefined}>
-            {formatStorageBytes(estimate.availableBytes)}{estimate.lowSpace ? " · space is low" : ""}
+            {estimate.lowSpace
+              ? t("onboarding.setupOverlay.availableLowSpace", { size: formatStorageBytes(estimate.availableBytes) })
+              : formatStorageBytes(estimate.availableBytes)}
           </span>
         </div>
       ) : null}
@@ -980,43 +994,45 @@ function PreviousHomeSetupNotice({
   onReveal?: () => void;
   record: OctopusPreviousHomeRecord;
 }) {
+  const t = useTranslate();
   return (
     <section className="welcome-card setup-review-card setup-previous-home-card" role="status">
-      <span className="welcome-card-title">Previous Home preserved</span>
+      <span className="welcome-card-title">{t("onboarding.setupOverlay.previousHomePreserved")}</span>
       <div className="setup-review-line">
         <code className="app-update-path-code">{record.previousHome}</code>
         {onReveal ? (
           <button className="welcome-pill" onClick={onReveal} type="button">
-            Open folder
+            {t("onboarding.setupOverlay.openFolder")}
           </button>
         ) : null}
       </div>
       <p className="setup-detail-copy">
-        After fresh setup finishes, paste this path into Home and ask Octopus to help migrate your projects, notes, or custom files.
+        {t("onboarding.setupOverlay.previousHomeMigration")}
       </p>
     </section>
   );
 }
 
 function AdditionsReview({ draft }: { draft: WorkspaceSetupDraft }) {
+  const t = useTranslate();
   const additions = draft.additions ?? {};
   const projects = new Map(draft.projects.map((project) => [project.key, project.name]));
   const place = (key: string | null) => key === null ? draft.spaceName : projects.get(key) ?? "";
   const folders = setupFolders(additions, draft.projects);
   const rows = [
-    ...(additions.triggers ?? []).map((trigger) => ({ key: `trigger:${trigger.id}`, name: trigger.id, note: `Trigger · ${scheduleLabel(trigger.schedule)} · ${place(trigger.project_key)}` })),
-    ...(additions.agents ?? []).map((agent) => ({ key: `agent:${agent.id}`, name: agent.name, note: `Agent · ${place(agent.project_key)}` })),
-    ...(additions.skills ?? []).map((skill) => ({ key: `skill:${skill.id}`, name: skill.title, note: "Skill" })),
-    ...(additions.artifacts ?? []).map((artifact) => ({ key: `artifact:${artifact.id}`, name: artifact.id, note: "Attached artifact" })),
+    ...(additions.triggers ?? []).map((trigger) => ({ key: `trigger:${trigger.id}`, name: trigger.id, note: t("onboarding.setupOverlay.additionTrigger", { schedule: scheduleLabel(trigger.schedule, t), place: place(trigger.project_key) }) })),
+    ...(additions.agents ?? []).map((agent) => ({ key: `agent:${agent.id}`, name: agent.name, note: t("onboarding.setupOverlay.additionAgent", { place: place(agent.project_key) }) })),
+    ...(additions.skills ?? []).map((skill) => ({ key: `skill:${skill.id}`, name: skill.title, note: t("onboarding.setupOverlay.additionSkill") })),
+    ...(additions.artifacts ?? []).map((artifact) => ({ key: `artifact:${artifact.id}`, name: artifact.id, note: t("onboarding.setupOverlay.additionArtifact") })),
     ...folders.map((folder) => {
       const files = (additions.files ?? []).filter((file) => closestFolder(folders, file.path) === folder).length;
-      return { key: `folder:${folder}`, name: folder, note: files ? `Folder · ${files} files` : "Folder" };
+      return { key: `folder:${folder}`, name: folder, note: files ? t("onboarding.setupOverlay.additionFolderFiles", { count: files }) : t("onboarding.setupOverlay.additionFolder") };
     }),
   ];
   if (!rows.length) return null;
   return (
     <section className="welcome-card setup-review-card" style={{ "--i": 2 } as React.CSSProperties}>
-      <span className="welcome-card-title">This setup also creates</span>
+      <span className="welcome-card-title">{t("onboarding.setupOverlay.additionsTitle")}</span>
       {rows.map((row) => (
         <div className="setup-review-line" key={row.key}>
           <span className="setup-review-name">{row.name}</span>
@@ -1031,11 +1047,15 @@ function closestFolder(folders: readonly string[], file: string): string {
   return folders.filter((folder) => file.startsWith(`${folder}/`)).sort((left, right) => right.length - left.length)[0] ?? "";
 }
 
-function scheduleLabel(schedule: SetupSchedule): string {
+function scheduleLabel(schedule: SetupSchedule, t: Translate): string {
   if ("cron" in schedule) return schedule.cron;
   const seconds = "interval_seconds" in schedule ? schedule.interval_seconds : schedule.once_after_seconds;
-  const length = seconds % 3600 === 0 ? `${seconds / 3600} h` : `${Math.round(seconds / 60)} min`;
-  return "interval_seconds" in schedule ? `every ${length}` : `once, ${length} after setup`;
+  const length = seconds % 3600 === 0
+    ? t("onboarding.setupOverlay.durationHours", { hours: seconds / 3600 })
+    : t("onboarding.setupOverlay.durationMinutes", { minutes: Math.round(seconds / 60) });
+  return "interval_seconds" in schedule
+    ? t("onboarding.setupOverlay.scheduleEvery", { length })
+    : t("onboarding.setupOverlay.scheduleOnceAfterSetup", { length });
 }
 
 export function WorkspaceSetupProgress({
@@ -1307,16 +1327,17 @@ function orderedProjects(projects: readonly WorkspaceSetupProject[]): Array<{ pr
   return ordered;
 }
 
-function addProject(draft: WorkspaceSetupDraft): WorkspaceSetupDraft {
+function addProject(draft: WorkspaceSetupDraft, t: Translate): WorkspaceSetupDraft {
   const key = `project-${crypto.randomUUID()}`;
   const number = draft.projects.length + 1;
+  const name = t("onboarding.setupOverlay.defaultProjectName", { number });
   return {
     ...draft,
     projects: [...draft.projects, {
       key,
       parentKey: null,
-      name: `Project ${number}`,
-      goal: `Project ${number}`,
+      name,
+      goal: name,
       icon: "folder",
       color: "violet",
     }],

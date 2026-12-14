@@ -3,6 +3,8 @@ import { OctopusDotCloud } from "./OctopusDotCloud";
 import { MorphVideoDotCloud } from "./MorphVideoDotCloud";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import { readWelcomeProgress, saveWelcomeProgress } from "../../onboarding/onboardingStorage";
+import { useTranslate } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/catalog";
 
 type Props = {
   visitCount: number;
@@ -13,23 +15,23 @@ type StepKind = "hero" | "manifesto" | "primitives" | "preview";
 
 type Step = {
   kind: StepKind;
-  cta: string;
+  ctaKey: MessageKey;
 };
 
 const welcomeSteps: Step[] = [
-  { kind: "hero", cta: "Get started" },
-  { kind: "preview", cta: "Agree & continue" },
-  { kind: "manifesto", cta: "Continue" },
-  { kind: "primitives", cta: "Continue" },
+  { kind: "hero", ctaKey: "onboarding.welcome.ctaGetStarted" },
+  { kind: "preview", ctaKey: "onboarding.welcome.ctaAgreeContinue" },
+  { kind: "manifesto", ctaKey: "onboarding.welcome.ctaContinue" },
+  { kind: "primitives", ctaKey: "onboarding.welcome.ctaContinue" },
 ];
 
-const primitives: Array<{ glyph: GlyphName; name: string; copy: string }> = [
-  { glyph: "interfaces", name: "Interfaces", copy: "Declared ports for providers, channels, sensors, workers, and tool rooms." },
-  { glyph: "ee", name: "Worker environments", copy: "Where tools act: a workspace, browser, desktop, or container." },
-  { glyph: "sites", name: "Artifacts", copy: "Data crossing an interface: a message, file reference, tool call, or result." },
-  { glyph: "binding", name: "Policy & bindings", copy: "What a run may use, which interfaces it can reach, and what context it can read." },
-  { glyph: "topology", name: "Goals & runs", copy: "Environments hold goals and permissions. Runs record work and pending checkpoints." },
-  { glyph: "descriptor", name: "Descriptors", copy: "JSON that declares capabilities and connects them to the system." },
+const primitives: Array<{ glyph: GlyphName; nameKey: MessageKey; copyKey: MessageKey }> = [
+  { glyph: "interfaces", nameKey: "onboarding.welcome.primitiveInterfacesName", copyKey: "onboarding.welcome.primitiveInterfacesCopy" },
+  { glyph: "ee", nameKey: "onboarding.welcome.primitiveWorkerEnvironmentsName", copyKey: "onboarding.welcome.primitiveWorkerEnvironmentsCopy" },
+  { glyph: "sites", nameKey: "onboarding.welcome.primitiveArtifactsName", copyKey: "onboarding.welcome.primitiveArtifactsCopy" },
+  { glyph: "binding", nameKey: "onboarding.welcome.primitivePolicyBindingsName", copyKey: "onboarding.welcome.primitivePolicyBindingsCopy" },
+  { glyph: "topology", nameKey: "onboarding.welcome.primitiveGoalsRunsName", copyKey: "onboarding.welcome.primitiveGoalsRunsCopy" },
+  { glyph: "descriptor", nameKey: "onboarding.welcome.primitiveDescriptorsName", copyKey: "onboarding.welcome.primitiveDescriptorsCopy" },
 ];
 
 const HERO_SRC = "./octopus-providers.png";
@@ -37,52 +39,45 @@ const GITHUB_URL = "https://github.com/miuuyy/Octopus-SI-OS";
 const X_URL = "https://x.com/miu21590";
 const DOCS_URL = "https://github.com/miuuyy/Octopus-SI-OS#readme";
 
-type IdeaTheme = { heading: string; body: string; src: string };
+type IdeaTheme = { headingKey: MessageKey; bodyKey: MessageKey; src: string };
 
 const SHELL_MARK_SRC = "./mark-shell.png";
 const SHELL_MARK_VIDEO_SRC = "./mark-shell.mp4";
 
 const IDEA_THEMES: IdeaTheme[] = [
   {
-    heading: "Connected through interfaces",
-    body:
-      "System is everything Octopus can act on. World is everything outside it. They meet at declared interfaces: a model provider, a microphone, a chat channel. Each exchanges artifacts through the same boundary. Adding a connection means installing its descriptor and driver code, then granting access to it. The kernel stays the same.",
+    headingKey: "onboarding.welcome.idea1Heading",
+    bodyKey: "onboarding.welcome.idea1Body",
     src: "./onboarding/artifact-protocol.png",
   },
   {
-    heading: "Add the software you need",
-    body:
-      "Install the base once, then choose applications and drivers for your work. Capabilities are declared in JSON, with executable code where needed. If a piece is missing, an authorized coding worker can build it and register it through ordinary file tools. Later runs can use that capability when their bindings and permissions allow it.",
+    headingKey: "onboarding.welcome.idea2Heading",
+    bodyKey: "onboarding.welcome.idea2Body",
     src: "./onboarding/descriptor-evolution.png",
   },
   {
-    heading: "Work can wait and continue",
-    body:
-      "A run records work inside an environment with a goal and permissions. It can wait at a checkpoint and continue when the required input arrives. Tools act in worker environments: a workspace, a browser, a desktop, or a container. The run's progress and pending requirements remain on disk while it waits.",
+    headingKey: "onboarding.welcome.idea3Heading",
+    bodyKey: "onboarding.welcome.idea3Body",
     src: "./onboarding/worker-environment.png",
   },
   {
-    heading: "Check the result",
-    body:
-      "A checkpoint can require an artifact to pass a check before work continues. The verifier performs that check; the runtime records a mark when it passes. For example, a build check can establish that a build succeeded. The mark links the result to its evidence and proves only what that verifier checked.",
+    headingKey: "onboarding.welcome.idea4Heading",
+    bodyKey: "onboarding.welcome.idea4Body",
     src: "./onboarding/verified-mark.png",
   },
   {
-    heading: "Permissions follow the work",
-    body:
-      "Each run has a specific grant: the intersection of its worker's maximum permissions, its environment hierarchy, and its authored bindings. Octopus recomputes that grant whenever an artifact arrives. The model sees the tools and context available to it; the runtime and tool rooms enforce the boundaries. Inner environments can only narrow the permissions around them.",
+    headingKey: "onboarding.welcome.idea5Heading",
+    bodyKey: "onboarding.welcome.idea5Body",
     src: "./onboarding/policy-formation.png",
   },
   {
-    heading: "A record you can inspect",
-    body:
-      "Messages, tool calls, results, and memory cross interfaces as artifacts. A manifest identifies the content and where it lives. The ledger records the movements, including refusals and failed checks. You can trace what reached a run, which boundary it crossed, and what evidence supports a result.",
+    headingKey: "onboarding.welcome.idea6Heading",
+    bodyKey: "onboarding.welcome.idea6Body",
     src: "./onboarding/artifact-ledger.png",
   },
   {
-    heading: "One place for your work",
-    body:
-      "Use Home for an ongoing conversation by text or voice. Organize work into Projects, configure Agents, and give them Tasks. Applications connect providers, services, and context; Drivers provide the places where tools act. Dashboard shows the underlying environments, runs, and movements. Your configuration and work records stay in your local Home directory.",
+    headingKey: "onboarding.welcome.idea7Heading",
+    bodyKey: "onboarding.welcome.idea7Body",
     src: SHELL_MARK_SRC,
   },
 ];
@@ -90,6 +85,7 @@ const IDEA_THEMES: IdeaTheme[] = [
 const IDEA_SRCS = IDEA_THEMES.map((theme) => theme.src);
 
 export function WelcomeOverlay({ visitCount, onComplete }: Props) {
+  const t = useTranslate();
   const [savedProgress] = useState(readWelcomeProgress);
   const [stepIndex, setStepIndex] = useState(savedProgress.step);
   const [heroAssembled, setHeroAssembled] = useState(savedProgress.heroSeen);
@@ -151,7 +147,7 @@ export function WelcomeOverlay({ visitCount, onComplete }: Props) {
         </div>
         {!isLast ? (
           <button className="welcome-skip" type="button" onClick={onComplete}>
-            Skip
+            {t("onboarding.welcome.skip")}
           </button>
         ) : (
           <span className="welcome-skip welcome-skip-spacer" aria-hidden="true" />
@@ -177,7 +173,7 @@ export function WelcomeOverlay({ visitCount, onComplete }: Props) {
         <div className="welcome-footer-side welcome-footer-left">
           {!isFirst ? (
             <button className="welcome-back" type="button" onClick={back}>
-              Back
+              {t("onboarding.welcome.back")}
             </button>
           ) : null}
         </div>
@@ -188,7 +184,7 @@ export function WelcomeOverlay({ visitCount, onComplete }: Props) {
         </div>
         <div className="welcome-footer-side welcome-footer-right">
           <button className="welcome-next" type="button" onClick={advance}>
-            {step.cta}
+            {t(step.ctaKey)}
           </button>
         </div>
       </footer>
@@ -207,6 +203,7 @@ function HeroStage({
   replayKey: number;
   skipReveal: boolean;
 }) {
+  const t = useTranslate();
   return (
     <div className="welcome-hero-stage">
       <div className="welcome-hero-bg">
@@ -214,12 +211,12 @@ function HeroStage({
         <div className="welcome-hero-veil" aria-hidden="true" />
       </div>
       <div className={`welcome-hero-copy${assembled ? " is-in" : ""}`}>
-        <span className="welcome-tag">Research Preview</span>
+        <span className="welcome-tag">{t("onboarding.welcome.tagResearchPreview")}</span>
         <h1 id="welcome-title" className="welcome-title welcome-title-hero">
-          Welcome to Octopus&nbsp;OS
+          {t("onboarding.welcome.titleWelcome")}
         </h1>
         <p className="welcome-body welcome-hero-body">
-          An operating system for agents. Talk to it, give it work, and choose the applications and tools it can use.
+          {t("onboarding.welcome.heroBody")}
         </p>
       </div>
     </div>
@@ -227,6 +224,7 @@ function HeroStage({
 }
 
 function IdeaStep() {
+  const t = useTranslate();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const progressRef = useRef(0);
   const sectionIndexRef = useRef(0);
@@ -284,14 +282,14 @@ function IdeaStep() {
   return (
     <section className="welcome-idea">
       <div className="welcome-idea-left">
-        <span className="welcome-tag">The idea</span>
+        <span className="welcome-tag">{t("onboarding.welcome.tagTheIdea")}</span>
         <div className="welcome-idea-scroll" ref={scrollRef} onScroll={computeProgress}>
           {IDEA_THEMES.map((theme, i) => (
-            <div className="welcome-idea-section" key={theme.heading}>
+            <div className="welcome-idea-section" key={theme.headingKey}>
               <h2 className="welcome-idea-heading" {...(i === 0 ? { id: "welcome-title" } : {})}>
-                {theme.heading}
+                {t(theme.headingKey)}
               </h2>
-              <p className="welcome-body">{theme.body}</p>
+              <p className="welcome-body">{t(theme.bodyKey)}</p>
             </div>
           ))}
         </div>
@@ -312,26 +310,27 @@ function IdeaStep() {
 }
 
 function PrimitivesStep() {
+  const t = useTranslate();
   return (
     <section className="welcome-primitives">
-      <span className="welcome-tag">How it works</span>
+      <span className="welcome-tag">{t("onboarding.welcome.tagHowItWorks")}</span>
       <h1 id="welcome-title" className="welcome-title">
-        A few primitives, composed
+        {t("onboarding.welcome.primitivesTitle")}
       </h1>
       <p className="welcome-body welcome-body-wide">
-        A small kernel connects these primitives. Applications and drivers provide the capabilities you use.
+        {t("onboarding.welcome.primitivesBody")}
       </p>
       <div className="welcome-grid">
         {primitives.map((item, index) => (
-          <article className="welcome-card" key={item.name} style={{ "--i": index } as React.CSSProperties}>
+          <article className="welcome-card" key={item.nameKey} style={{ "--i": index } as React.CSSProperties}>
             <Glyph name={item.glyph} size={20} className="welcome-card-glyph" />
-            <h2 className="welcome-card-title">{item.name}</h2>
-            <p className="welcome-card-copy">{item.copy}</p>
+            <h2 className="welcome-card-title">{t(item.nameKey)}</h2>
+            <p className="welcome-card-copy">{t(item.copyKey)}</p>
           </article>
         ))}
       </div>
       <a className="welcome-textlink" href={DOCS_URL} target="_blank" rel="noreferrer">
-        Read the documentation
+        {t("onboarding.welcome.readDocs")}
         <Glyph name="chevronDown" size={14} className="welcome-textlink-arrow" />
       </a>
     </section>
@@ -339,26 +338,26 @@ function PrimitivesStep() {
 }
 
 function PreviewStep() {
+  const t = useTranslate();
   return (
     <section className="welcome-centered">
-      <span className="welcome-tag">Before you start</span>
+      <span className="welcome-tag">{t("onboarding.welcome.tagBeforeYouStart")}</span>
       <h1 id="welcome-title" className="welcome-title">
-        This is a research preview
+        {t("onboarding.welcome.previewTitle")}
       </h1>
       <p className="welcome-body">
-        Octopus is early and moving fast. Expect rough edges, breaking changes, and ideas still finding their shape. It
-        runs locally, with your own ChatGPT account.
+        {t("onboarding.welcome.previewBody")}
       </p>
       <div className="welcome-support">
-        <span className="welcome-support-label">Follow along or support the project</span>
+        <span className="welcome-support-label">{t("onboarding.welcome.supportLabel")}</span>
         <div className="welcome-support-links">
           <a className="welcome-pill" href={GITHUB_URL} target="_blank" rel="noreferrer">
             <GitHubIcon />
-            Star on GitHub
+            {t("onboarding.welcome.starOnGithub")}
           </a>
           <a className="welcome-pill" href={X_URL} target="_blank" rel="noreferrer">
             <XIcon />
-            Follow on X
+            {t("onboarding.welcome.followOnX")}
           </a>
         </div>
       </div>
