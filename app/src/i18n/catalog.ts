@@ -3700,6 +3700,7 @@ const en = {
   "shell.account.leaveWatcher": "Leave watcher",
   "shell.account.lock": "Lock Octopus",
   "shell.pane.closeTab": "Close {title} tab",
+  "shell.search.label": "Search {title}",
 
   "account.usage.individualUsage": "{amount} {unit} used",
   "account.usage.individualUsageAmount": "{used} of {limit}",
@@ -7480,6 +7481,7 @@ const zhHans: Record<MessageKey, string> = {
   "shell.account.leaveWatcher": "退出监视",
   "shell.account.lock": "锁定 Octopus",
   "shell.pane.closeTab": "关闭 {title} 标签页",
+  "shell.search.label": "搜索 {title}",
 
   "account.usage.individualUsage": "{amount} {unit} 已使用",
   "account.usage.individualUsageAmount": "{used} / {limit}",

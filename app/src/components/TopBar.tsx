@@ -187,7 +187,8 @@ function SurfaceSearchBox({
   searchFocusTick = 0,
   title,
 }: SurfaceSearchBoxProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
+
+  const t = useTranslate();  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (searchFocusTick > 0) inputRef.current?.focus();
@@ -197,7 +198,7 @@ function SurfaceSearchBox({
     <OcSearchField
       className="surface-search-field"
       inputRef={inputRef}
-      label={`Search ${title}`}
+      label={t("shell.search.label", { title })}
       onChange={onQueryChange}
       placeholder={placeholder}
       trailing={shortcut ? <span className="shrink-0 text-xs text-token-input-placeholder-foreground">{shortcut}</span> : undefined}
