@@ -675,6 +675,11 @@ function exactRecord(value: unknown, allowed: readonly string[], label: string, 
   return record;
 }
 
+export function windowsSetupHasFullAccess(recipe: WorkspaceSetupHomeRecipe | null): boolean {
+  return typeof window !== "undefined" && window.octopusTransport?.platform === "win32"
+    && Object.values(recipe?.door_host_slots ?? {}).some(slots => slots?.host_filesystem_root === "/");
+}
+
 function homeDoorHostSlots(value: unknown): Record<string, Record<string, string>> {
   if (value === undefined) return {};
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Workspace Home folder access must be an object");
@@ -684,8 +689,9 @@ function homeDoorHostSlots(value: unknown): Record<string, Record<string, string
     return [door, Object.fromEntries(Object.entries(slots).map(([slot, root]) => {
       requiredId(slot, "Workspace Home folder-access slot");
       const windows = typeof window !== "undefined" && window.octopusTransport?.platform === "win32";
+      const wholeHost = slot === "host_filesystem_root" && root === "/";
       if (typeof root !== "string" || root.includes("\0") || root.trim() !== root
-        || (windows ? root !== "/" && !/^[A-Za-z]:[\\/]/.test(root) : !root.startsWith("/"))) {
+        || (windows ? !wholeHost && !/^[A-Za-z]:[\\/]/.test(root) : !root.startsWith("/"))) {
         throw new Error(`Workspace Home folder access '${door}.${slot}' requires an absolute path`);
       }
       return [slot, root];

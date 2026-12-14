@@ -216,20 +216,6 @@ async function snapshotApplicationPackageDirectory(interfaceRoot, interfaceId, s
       changedLabel: `${sourceKind} application package changed while it was inspected`,
       useVerifiedCache: !options.fresh,
     });
-    const after = await fs.lstat(entryPath, { bigint: true });
-    if (
-      after.isSymbolicLink()
-      || !after.isFile()
-      || content.size !== Number(before.size)
-      || before.dev !== after.dev
-      || before.ino !== after.ino
-      || before.size !== after.size
-      || before.mode !== after.mode
-      || before.mtimeNs !== after.mtimeNs
-      || before.ctimeNs !== after.ctimeNs
-    ) {
-      throw new Error(`${sourceKind} application package changed while it was inspected: ${entryPath}`);
-    }
     return {
       relative_path: relativePath,
       path: entryPath,

@@ -11,7 +11,7 @@ use windows_sys::Win32::Foundation::{
     DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Isolation::{
-    CreateAppContainerProfile, DeleteAppContainerProfile,
+    CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::*;
 use windows_sys::Win32::System::Console::{
@@ -37,6 +37,39 @@ pub struct Profile {
 struct Capability(Box<[u32; SECURITY_MAX_SID_SIZE as usize / 4]>);
 
 impl Capability {
+    fn named(capability: &str) -> Result<Self, String> {
+        use windows_sys::Win32::Foundation::LocalFree;
+        let name: Vec<_> = capability.encode_utf16().chain([0]).collect();
+        let mut groups = null_mut();
+        let mut group_count = 0;
+        let mut sids = null_mut();
+        let mut sid_count = 0;
+        checked(unsafe {
+            DeriveCapabilitySidsFromName(
+                name.as_ptr(), &mut groups, &mut group_count, &mut sids, &mut sid_count,
+            )
+        })
+        .map_err(|err| format!("cannot resolve Windows {capability} capability: {err}"))?;
+        let mut value = Self(Box::new([0; SECURITY_MAX_SID_SIZE as usize / 4]));
+        let result = if sid_count == 1 && !sids.is_null() {
+            checked(unsafe { CopySid(SECURITY_MAX_SID_SIZE, value.0.as_mut_ptr().cast(), *sids) })
+                .map_err(|err| format!("cannot copy Windows {capability} capability: {err}"))
+        } else {
+            Err(format!("{capability} did not resolve to one Windows capability"))
+        };
+        for (array, count) in [(groups, group_count), (sids, sid_count)] {
+            if !array.is_null() {
+                unsafe {
+                    for index in 0..count {
+                        LocalFree(*array.add(index as usize));
+                    }
+                    LocalFree(array.cast());
+                }
+            }
+        }
+        result.map(|()| value)
+    }
+
     fn new(kind: WELL_KNOWN_SID_TYPE) -> Result<Self, String> {
         let mut value = Self(Box::new([0; SECURITY_MAX_SID_SIZE as usize / 4]));
         let mut size = SECURITY_MAX_SID_SIZE;
@@ -56,8 +89,19 @@ impl Capability {
 }
 
 impl Profile {
-    pub fn new(network: bool) -> Result<Self, String> {
-        let capabilities = if network {
+    pub(super) fn create(policy: &LaunchPolicy, id: uuid::Uuid) -> Result<Self, String> {
+        Self::resolve(policy, id, true)
+    }
+
+    pub(super) fn attached(policy: &LaunchPolicy, id: uuid::Uuid) -> Result<Self, String> {
+        Self::resolve(policy, id, false)
+    }
+
+    fn resolve(policy: &LaunchPolicy, id: uuid::Uuid, create: bool) -> Result<Self, String> {
+        if policy.identity_services && (!policy.network || !policy.registry_read) {
+            return Err("Windows identity services require network and registry read access".into());
+        }
+        let mut capabilities = if policy.network {
             vec![
                 Capability::new(WinCapabilityInternetClientSid)?,
                 Capability::new(WinCapabilityInternetClientServerSid)?,
@@ -66,12 +110,25 @@ impl Profile {
         } else {
             vec![]
         };
+        if policy.registry_read {
+            capabilities.push(Capability::named("registryRead")?);
+        }
+        if policy.identity_services {
+            capabilities.push(Capability::named("lpacIdentityServices")?);
+        }
         let caps: Vec<_> = capabilities.iter().map(Capability::enabled).collect();
-        let name: Vec<_> = format!("Octopus.{}", uuid::Uuid::new_v4().simple())
+        let name: Vec<_> = format!("Octopus.{}", id.simple())
             .encode_utf16()
             .chain([0])
             .collect();
         let mut sid: PSID = null_mut();
+        if !create {
+            let status = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
+            if status < 0 || sid.is_null() {
+                return Err(format!("cannot resolve delegated Windows AppContainer ({status:#x})"));
+            }
+            return Ok(Self { name, sid, capabilities, live: false });
+        }
         let status = unsafe {
             CreateAppContainerProfile(
                 name.as_ptr(),
@@ -157,6 +214,7 @@ impl Profile {
             CapabilityCount: caps.len() as u32,
             Reserved: 0,
         };
+        let stop = super::ProcessStop::take().map_err(stage("bind launch stop event"))?;
         let program_wide: Vec<_> = program.as_os_str().encode_wide().chain([0]).collect();
         let stdin = inherit_stdio(STD_INPUT_HANDLE).map_err(stage("DuplicateHandle(stdin)"))?;
         let stdout = inherit_stdio(STD_OUTPUT_HANDLE).map_err(stage("DuplicateHandle(stdout)"))?;
@@ -295,7 +353,7 @@ impl Profile {
                 .map_err(stage("start publication broker"))?;
         }
         broker
-            .start(&process, policy, delegation)
+            .start(&process, policy, delegation.clone())
             .map_err(stage("start local pipe broker"))?;
         let previous = unsafe { ResumeThread(thread.as_raw_handle()) };
         if previous == u32::MAX {
@@ -307,6 +365,11 @@ impl Profile {
             ));
         }
         drop(thread);
+        if let Some(stop) = stop {
+            if stop.wait(&process).map_err(stage("wait for launch stop"))? {
+                job.terminate(1)?;
+            }
+        }
         if unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) } != WAIT_OBJECT_0 {
             return Err(stage("WaitForSingleObject")(io::Error::last_os_error()));
         }
@@ -318,6 +381,9 @@ impl Profile {
             while job.active_processes()? != 0 {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
+        }
+        if let Some(host) = delegation {
+            host.drain()?;
         }
         if matches!(status, 0xc0000008 | 0xc0000142) {
             let reason = if status == 0xc0000008 {

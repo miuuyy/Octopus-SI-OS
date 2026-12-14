@@ -65,8 +65,9 @@ arming alone never resets a completed/refused notice. For email the retained
 cursor prevents replaying already-consumed letters; a new identity gives an
 independent watch.
 
-Private `OCTOPUS_VAR_DIR` contains mode-0600 files in mode-0700 directories:
-`ledger-cursor.json`, `fired.json` and content-addressed `payloads/`.
+The private directory `OCTOPUS_VAR_DIR` holds `ledger-cursor.json`, `fired.json`
+and content-addressed `payloads/`. Unix uses file mode 0600 and directory
+mode 0700. Windows checks file ownership and access control lists.
 Prepared payload and manifest hashes are verified before restart replay.
 `prepared` is durable before hand-in. Admission writes `admitted` with the
 ledger sequence; restart verifies that exact arrival and stays spent.

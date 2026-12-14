@@ -5,7 +5,7 @@ import sys
 
 
 def main():
-    request = json.load(sys.stdin)
+    request = json.load(sys.stdin.buffer)
     text = request.get("payload_utf8")
     matched = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text or "", re.DOTALL)
     fields = {}

@@ -19,6 +19,69 @@ use windows_sys::Win32::System::Threading::{
 #[derive(Debug)]
 pub struct ProcessJob(pub(super) OwnedHandle);
 
+pub struct ProcessStop(OwnedHandle);
+
+impl ProcessStop {
+    const VARIABLE: &'static str = "OCTOPUS_WINDOWS_LAUNCH_STOP";
+
+    fn name(id: uuid::Uuid) -> Vec<u16> {
+        format!(r"Local\Octopus.Launch.Stop.{id}").encode_utf16().chain([0]).collect()
+    }
+
+    pub fn prepare(command: &mut std::process::Command) -> io::Result<Option<Self>> {
+        use windows_sys::Win32::System::Threading::CreateEventW;
+        command.env_remove(Self::VARIABLE);
+        if std::path::Path::new(command.get_program()).file_name()
+            != Some(std::ffi::OsStr::new(super::AUTHORITY_BINARY))
+        {
+            return Ok(None);
+        }
+        let security = octopus_file_storage::windows::PrivateSecurity::new()?;
+        let id = uuid::Uuid::new_v4();
+        let name = Self::name(id);
+        let (raw, error) = unsafe {
+            SetLastError(0);
+            let handle = CreateEventW(security.attributes(), 1, 0, name.as_ptr());
+            (handle, GetLastError())
+        };
+        let handle = owned(raw)?;
+        if error == ERROR_ALREADY_EXISTS {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        command.env(Self::VARIABLE, id.to_string());
+        Ok(Some(Self(handle)))
+    }
+
+    pub fn request(&self) -> io::Result<()> {
+        use windows_sys::Win32::System::Threading::SetEvent;
+        checked(unsafe { SetEvent(self.0.as_raw_handle()) })
+    }
+
+    pub(super) fn take() -> io::Result<Option<Self>> {
+        use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
+        use windows_sys::Win32::System::Threading::OpenEventW;
+        let Some(value) = std::env::var_os(Self::VARIABLE) else {
+            return Ok(None);
+        };
+        std::env::remove_var(Self::VARIABLE);
+        let id = value.to_str().and_then(|s| uuid::Uuid::parse_str(s).ok())
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        let name = Self::name(id);
+        owned(unsafe { OpenEventW(SYNCHRONIZE, 0, name.as_ptr()) }).map(Self).map(Some)
+    }
+
+    pub(super) fn wait(&self, process: &OwnedHandle) -> io::Result<bool> {
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Threading::{WaitForMultipleObjects, INFINITE};
+        let handles = [process.as_raw_handle(), self.0.as_raw_handle()];
+        match unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) } {
+            WAIT_OBJECT_0 => Ok(false),
+            value if value == WAIT_OBJECT_0 + 1 => Ok(true),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+}
+
 pub(super) fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {
         Err(io::Error::last_os_error())

@@ -35,6 +35,7 @@ export type WorkspaceTaskSourcesPaneTarget = {
 
 export type WorkspaceLauncherPaneTarget = {
   kind: "launcher";
+  browserOnly?: true;
   runId: string;
   source?: Pick<WorkspaceTerminalPaneTarget, "kind" | "cwd">
     | Pick<WorkspaceWorkerEnvironmentPaneTarget, "kind" | "target">;

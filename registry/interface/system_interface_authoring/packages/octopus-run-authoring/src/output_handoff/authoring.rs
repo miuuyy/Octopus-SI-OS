@@ -103,6 +103,7 @@ impl ProviderOutputHandoff {
             );
         }
         let mut next_topology = self.bound_topology.clone();
+        let mut mandatory_role_artifacts = current_mandatory_role_artifacts(&record, &self.config)?;
         for binding in bindings {
             if binding.interface.as_str().is_empty() || binding.interface == self.config.provider_interface
                 || binding.artifact_label.is_empty() || binding.artifact_label.trim() != binding.artifact_label {
@@ -119,6 +120,11 @@ impl ProviderOutputHandoff {
                 checkpoint.role == RunAuthoringCheckpointRole::ProviderInterfaceOutput
                     && checkpoint.outbound_interface_bindings == [outbound.clone()]
             }) { continue; }
+            if self.config.writer_run.is_none() {
+                for artifact in &binding.artifact_bindings {
+                    append_artifact(&mut mandatory_role_artifacts, artifact.clone());
+                }
+            }
             let identity = serde_json::to_vec(binding).map_err(|error| error.to_string())?;
             next_topology.checkpoints.push(RunAuthoringCheckpoint {
                 name: format!("outgoing_{}", ContentHash::of_bytes(&identity).to_hex()),
@@ -189,12 +195,6 @@ impl ProviderOutputHandoff {
                 ));
             }
         };
-        let mut mandatory_role_artifacts = current_mandatory_role_artifacts(&record, &self.config)?;
-        for binding in bindings {
-            for artifact in &binding.artifact_bindings {
-                append_artifact(&mut mandatory_role_artifacts, artifact.clone());
-            }
-        }
         let previous_context_generation = optional_u64(provider_state, "context_generation")?;
         let authoring_generation = optional_u64(provider_state, "authoring_generation")?;
         let generation = authoring_generation.checked_add(1).ok_or_else(|| {
@@ -269,11 +269,6 @@ impl ProviderOutputHandoff {
                 next_frontier.push(materialize_checkpoint(template,&id,&record.id,&mandatory_role_bindings));
             }
         }
-        let standing_role_artifacts = if self.config.writer_run.is_some() {
-            current_mandatory_role_artifacts(&record, &self.config)?
-        } else {
-            mandatory_role_artifacts.clone()
-        };
         for (id, checkpoint) in standing_routes::materialize_standing_routes(
             &next_config.checkpoints,
             &self.config.provider_interface,
@@ -281,7 +276,7 @@ impl ProviderOutputHandoff {
             &next_frontier,
             &batch_prefix,
             &record.id,
-            &standing_role_artifacts,
+            &mandatory_role_artifacts,
         )? {
             next_frontier_ids.push(id);
             next_frontier.push(checkpoint);

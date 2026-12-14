@@ -137,6 +137,16 @@ function syncFile(file) {
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
+async function syncExecutable(file) {
+  for (let attempt = 0; ; attempt++) {
+    try { return syncFile(file); }
+    catch (error) {
+      if (!WINDOWS || error.code !== "EBUSY" || attempt === 7) throw error;
+      await new Promise(resolve => setTimeout(resolve, 25 * 2 ** attempt));
+    }
+  }
+}
+
 function versionOrder(left, right) {
   if (!VERSION.test(left) || !VERSION.test(right)) throw new Error("Invalid managed Codex version");
   const a = left.split(".").map(BigInt), b = right.split(".").map(BigInt);
@@ -151,7 +161,7 @@ function sameSchemas(left, right) {
 }
 
 function validateReceipt(receipt) {
-  if (!fields(receipt, ["schema_version", "version", "release_url", "archive_sha256", "executable", "executable_sha256", "executable_bytes", "schema_baseline", "schemas", "legal", "signing", "companions"])
+  if (!fields(receipt, ["schema_version", "version", "release_url", "archive_sha256", "executable", "executable_sha256", "executable_bytes", "schema_baseline", "schemas", "legal", "signing", "companions"], ["windows_source"])
       || receipt.schema_version !== 2 || typeof receipt.version !== "string" || !VERSION.test(receipt.version) || receipt.executable !== BINARY
       || receipt.schema_baseline !== `rust-v${receipt.version}`
       || receipt.release_url !== `https://github.com/openai/codex/releases/tag/rust-v${receipt.version}`
@@ -186,6 +196,13 @@ function verifiedBinary(file, receipt) {
 function verifyInstallation(root) {
   const receipt = readJson(path.join(root, RECEIPT));
   validateReceipt(receipt);
+  if (receipt.windows_source) {
+    const source = require("./windows-build.cjs").sourceIdentity();
+    if (!WINDOWS || !fields(receipt.windows_source, Object.keys(source))
+        || Object.keys(source).some(key => receipt.windows_source[key] !== source[key])) {
+      throw new Error("Windows provider build differs from its declared source");
+    }
+  }
   for (const executable of executableReceipts(receipt)) {
     if (!verifiedBinary(path.join(root, executable.executable), executable)) {
       throw new Error(`Managed Codex installation differs from its receipt: ${executable.executable} in ${root}`);
@@ -287,7 +304,7 @@ function verifySchema(binary, manifest, stage) {
   }
 }
 
-function recoverPending(root, manifest, asset) {
+async function recoverPending(root, manifest, asset) {
   const pendingFile = path.join(root, PENDING);
   if (!fs.existsSync(pendingFile)) return;
   const pending = readJson(pendingFile);
@@ -320,7 +337,7 @@ function recoverPending(root, manifest, asset) {
   for (const { source, shipped } of attribution) if (source !== shipped) fs.renameSync(source, shipped);
   for (const { binary, staged, installed } of executables) {
     if (!installed) fs.renameSync(staged, binary);
-    if (WINDOWS) syncFile(binary);
+    if (WINDOWS) await syncExecutable(binary);
   }
   atomicJson(path.join(root, RECEIPT), pending.receipt);
   verifyInstallation(root);
@@ -337,7 +354,7 @@ async function materialize({ destination, platform = `${process.platform}-${proc
   const lock = path.join(destination, LOCK), fd = acquireLock(lock, manifest.version);
   let stage;
   try {
-    recoverPending(destination, manifest, asset);
+    await recoverPending(destination, manifest, asset);
     const receiptPath = path.join(destination, RECEIPT);
     if (fs.existsSync(receiptPath)) {
       const existing = verifyInstallation(destination);
@@ -368,7 +385,7 @@ async function materialize({ destination, platform = `${process.platform}-${proc
         throw new Error("Official Codex archive did not contain a bounded regular executable");
       }
       if (!WINDOWS) fs.chmodSync(candidate, 0o755);
-      syncFile(candidate);
+      await syncExecutable(candidate);
       return { archive_sha256: asset.archive_sha256, executable: name, executable_sha256: digest(candidate),
         executable_bytes: fs.statSync(candidate).size, signing: null };
     };
@@ -382,7 +399,7 @@ async function materialize({ destination, platform = `${process.platform}-${proc
       legalFile(path.join(stage, "upstream", name), evidence.sha256);
       syncFile(path.join(stage, "upstream", name));
     }
-    syncFile(candidate);
+    await syncExecutable(candidate);
     if (!WINDOWS) {
       syncFile(path.join(stage, "upstream"));
       syncFile(stage);
@@ -393,7 +410,7 @@ async function materialize({ destination, platform = `${process.platform}-${proc
       legal: Object.fromEntries(Object.entries(manifest.legal).map(([name, evidence]) => [name, evidence.sha256])), signing: null,
     };
     atomicJson(path.join(destination, PENDING), { candidate: path.posix.join(path.basename(stage), BINARY), receipt });
-    recoverPending(destination, manifest, asset);
+    await recoverPending(destination, manifest, asset);
     return receipt;
   } finally {
     fs.closeSync(fd); fs.unlinkSync(lock);
@@ -401,14 +418,23 @@ async function materialize({ destination, platform = `${process.platform}-${proc
   }
 }
 
-function copyInstallation(source, destination) {
+function copyInstallation(source, destination, windowsBuild) {
   const receipt = verifyInstallation(source);
   fs.mkdirSync(destination, { recursive: true });
+  if (windowsBuild) {
+    if (!WINDOWS || receipt.signing || receipt.windows_source) throw new Error("Expected the original Windows distribution");
+    const provider = require("./windows-build.cjs");
+    const evidence = provider.verify(windowsBuild);
+    receipt.windows_source = provider.sourceIdentity();
+    receipt.executable_bytes = evidence.executable_bytes;
+    receipt.executable_sha256 = evidence.executable_sha256;
+  }
   for (const { executable } of executableReceipts(receipt)) {
-    fs.copyFileSync(path.join(source, executable), path.join(destination, executable), WINDOWS ? 0 : fs.constants.COPYFILE_FICLONE);
+    const from = windowsBuild && executable === BINARY ? windowsBuild : source;
+    fs.copyFileSync(path.join(from, executable), path.join(destination, executable), WINDOWS ? 0 : fs.constants.COPYFILE_FICLONE);
     if (!WINDOWS) fs.chmodSync(path.join(destination, executable), 0o755);
   }
-  fs.copyFileSync(path.join(source, RECEIPT), path.join(destination, RECEIPT));
+  atomicJson(path.join(destination, RECEIPT), receipt);
   for (const name of Object.keys(readJson(path.join(source, RECEIPT)).legal)) fs.copyFileSync(path.join(source, name), path.join(destination, name));
   return verifyInstallation(destination);
 }

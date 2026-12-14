@@ -5,7 +5,8 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { SUPPORTED_TARGETS, hostTarget, resolveCliTarget, takeTargetArgument } = require("./cli-target.cjs");
 const { planTree, copyEntries, copyTree, copyFile } = require("./package-copy.cjs");
-const { absolute, argumentPath, bundleRoot, environmentKeys } = require("../cli/paths.cjs");
+const { absolute, argumentPath, bundleRoot } = require("../cli/paths.cjs");
+const { environmentKeys } = require("../electron/clientEnvironment.cjs");
 const { splitPaths, Draft, InputDecoder } = require("../cli/terminal.cjs");
 
 test("Windows console paths preserve backslashes, Unicode, quotes and drive identity", () => {

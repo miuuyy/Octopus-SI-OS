@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Boundary helpers for the world watch life: private files, declared
 stdin/stdout arrival protocol, pinning-run hold checks, and ledger lookup."""
+import importlib.util
 import json
 import os
 import re
@@ -80,8 +81,43 @@ def load_io_limits():
 
 IO_LIMITS = load_io_limits()
 
+if os.name == "nt":
+    _owner = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _spec = importlib.util.spec_from_file_location(
+        "windows_storage", os.path.join(_owner, "world_cron", "windows_storage.py")
+    )
+    _windows = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_windows)
+
+
+def open_lock():
+    path = os.path.join(VAR_DIR, "watch.lock")
+    if os.name == "nt":
+        return _windows.open_lock(path)
+    import fcntl
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def open_database(path, *, check_same_thread):
+    if os.path.lexists(path):
+        stable_read(path, 128 * 1024 * 1024, "watch database", private=True)
+    if os.name == "nt":
+        return _windows.open_database(path, check_same_thread=check_same_thread)
+    import sqlite3
+    connection = sqlite3.connect(path, check_same_thread=check_same_thread)
+    os.chmod(path, 0o600)
+    return connection
+
 
 def private_directory(path):
+    if os.name == "nt":
+        return _windows.private_directory(path)
     os.makedirs(path, mode=0o700, exist_ok=True)
     state = os.lstat(path)
     if stat.S_ISLNK(state.st_mode) or not stat.S_ISDIR(state.st_mode):
@@ -94,6 +130,8 @@ def private_directory(path):
 
 
 def stable_read(path, maximum, name, private=False):
+    if os.name == "nt":
+        return _windows.read_bounded(path, maximum, name, private)
     before = os.lstat(path)
     if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
         raise PermissionError(f"{name} is not a regular file: {path}")
@@ -141,6 +179,8 @@ def sync_directory(path):
 def atomic_bytes(path, value):
     private_directory(os.path.dirname(path))
     temporary = f"{path}.{os.getpid()}.{time.time_ns()}.tmp"
+    if os.name == "nt":
+        return _windows.replace(os.path.dirname(path), temporary, path, value)
     descriptor = os.open(
         temporary,
         os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
@@ -183,7 +223,8 @@ def open_ledger():
     before = os.lstat(MOVEMENTS_JSONL)
     if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
         raise PermissionError("the movement ledger is not a regular file")
-    descriptor = os.open(MOVEMENTS_JSONL, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    descriptor = (_windows.open_read(MOVEMENTS_JSONL) if os.name == "nt"
+                  else os.open(MOVEMENTS_JSONL, os.O_RDONLY | os.O_NOFOLLOW))
     opened = os.fstat(descriptor)
     if not stat.S_ISREG(opened.st_mode) or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
         os.close(descriptor)
@@ -365,6 +406,8 @@ def reclaim_staging_pairs(manifest_hashes, protected_hashes):
     for digest in protected_hashes:
         protected.update(staging_pair(digest))
     paths = {path for pair in pairs if not protected.intersection(pair) for path in pair}
+    if os.name == "nt":
+        return _windows.reclaim(paths)
     directory = os.open(PAYLOADS_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         names = [os.path.basename(path) for path in paths]

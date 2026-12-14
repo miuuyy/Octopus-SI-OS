@@ -301,6 +301,7 @@ pub(crate) fn retain_context_access(
     content: String,
     previous: &serde_json::Value,
     provider: &str,
+    prior_selection: Option<&[ArtifactBindingSeed]>,
 ) -> Result<String, String> {
     let before = RunRecord::from_bytes(&serde_json::to_vec(previous).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
@@ -312,6 +313,19 @@ pub(crate) fn retain_context_access(
     let mut next: BoundRunAuthoringTopology =
         serde_json::from_value(after.interface_state[&provider]["run_authoring_binding"].clone())
             .map_err(|e| e.to_string())?;
+    let mut implicit = BTreeSet::new();
+    if let Some(profile) = prior_selection {
+        let explicit = profile.iter().map(|seed| seed.id.as_str())
+            .chain(old.payload_artifact_bindings.iter().map(|payload| payload.id.as_str()))
+            .collect::<BTreeSet<_>>();
+        implicit.extend(old.checkpoints.iter()
+            .filter(|cp| cp.role == BoundCheckpointRole::Stable && cp.include_context)
+            .flat_map(|cp| &cp.static_artifact_bindings)
+            .filter(|id| !explicit.contains(id.as_str())));
+        if implicit.is_empty() {
+            return Ok(content);
+        }
+    }
     let roles = match &next.writer_run {
         Some(writer) => writer.role_artifact_bindings.clone(),
         None => {
@@ -338,17 +352,32 @@ pub(crate) fn retain_context_access(
     };
     let mut retained = BTreeMap::new();
     for template in &mut next.checkpoints {
-        let Some(prior) = old.checkpoints.iter().find(|prior| {
+        let tool = template.role == BoundCheckpointRole::ProviderToolOutput;
+        if prior_selection.is_some() && !tool
+            && !(template.role == BoundCheckpointRole::Stable && template.include_context) {
+            continue;
+        }
+        let mut predecessors = old.checkpoints.iter().filter(|prior| {
             prior.role == template.role
                 && prior.interface_binding == template.interface_binding
                 && prior.outbound_interface_bindings == template.outbound_interface_bindings
-                && prior.required_verified_artifacts == template.required_verified_artifacts
-        }) else {
-            continue;
-        };
-        template.include_context = prior.include_context;
-        template.name = prior.name.clone();
-        let matches = |cp: &&octopus_run_record::CheckpointRecord| {
+                && (prior.required_verified_artifacts == template.required_verified_artifacts
+                    || prior_selection.is_some() && tool)
+        });
+        let Some(prior) = predecessors.next() else { continue; };
+        if prior_selection.is_some() {
+            if predecessors.next().is_some() {
+                return Err(format!("ambiguous retained context for '{}'", template.name));
+            }
+            if !prior.static_artifact_bindings.iter().any(|id| implicit.contains(id)
+                && !template.static_artifact_bindings.contains(id)) {
+                continue;
+            }
+        } else {
+            template.include_context = prior.include_context;
+            template.name = prior.name.clone();
+        }
+        let matches = |cp: &octopus_run_record::CheckpointRecord, template: &crate::BoundCheckpointTemplate| {
             cp.interface_binding.as_ref() == Some(&template.interface_binding)
                 && cp.outbound_interface_bindings == template.outbound_interface_bindings
                 && cp.required_verified_artifacts == template.required_verified_artifacts
@@ -357,13 +386,13 @@ pub(crate) fn retain_context_access(
             .checkpoints
             .iter()
             .filter(|cp| before.active_checkpoints.contains(&cp.id))
-            .filter(matches)
+            .filter(|cp| matches(cp, prior))
             .collect::<Vec<_>>();
         let next_rows = after
             .checkpoints
             .iter()
             .filter(|cp| after.active_checkpoints.contains(&cp.id))
-            .filter(matches)
+            .filter(|cp| matches(cp, template))
             .collect::<Vec<_>>();
         if prior_rows.len() > 1 || next_rows.len() > 1 {
             return Err("retained context has ambiguous active checkpoints".into());
@@ -373,11 +402,11 @@ pub(crate) fn retain_context_access(
                 // Preserve ordering together with its persisted checkpoint. A rearmed
                 // output has no prior row and must keep its newly composed ordering.
                 let mut ids = prior.static_artifact_bindings.iter()
-                    .filter(|id| template.static_artifact_bindings.contains(id))
+                    .filter(|id| template.static_artifact_bindings.contains(id) || implicit.contains(id))
                     .cloned().collect::<Vec<_>>();
                 append_static_bindings(&mut ids, &template.static_artifact_bindings);
                 template.static_artifact_bindings = ids;
-                retained.insert(next_row.id.clone(), prior_row.artifact_bindings.clone());
+                retained.insert(next_row.id.clone(), (&prior_row.artifact_bindings, template.static_artifact_bindings.as_slice()));
             }
         }
         if template.role == BoundCheckpointRole::OwnerInput {
@@ -395,7 +424,7 @@ pub(crate) fn retain_context_access(
                     if let Some(row) = before.checkpoints.iter().find(|cp| {
                         cp.id.as_str() == id && before.active_checkpoints.contains(&cp.id)
                     }) {
-                        retained.insert(row.id.clone(), row.artifact_bindings.clone());
+                        retained.insert(row.id.clone(), (&row.artifact_bindings, &[]));
                     }
                 }
             }
@@ -406,7 +435,7 @@ pub(crate) fn retain_context_access(
         .as_array_mut()
         .ok_or("retained context has no checkpoints")?
     {
-        let Some(bindings) = retained
+        let Some((bindings, required)) = retained
             .iter()
             .find(|(id, _)| row["id"].as_str() == Some(id.as_str()))
             .map(|(_, bindings)| bindings)
@@ -427,7 +456,8 @@ pub(crate) fn retain_context_access(
             bindings
                 .iter()
                 .filter(|binding| {
-                    !is_role(binding) && requested.iter().any(|next| next.id == binding.id)
+                    !is_role(binding) && (requested.iter().any(|next| next.id == binding.id)
+                        || implicit.contains(&binding.id) && required.contains(&binding.id))
                 })
                 .cloned(),
         );

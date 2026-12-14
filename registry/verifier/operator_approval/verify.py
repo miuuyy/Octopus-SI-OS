@@ -110,7 +110,7 @@ def _permission_choice_error(params, body, label):
 
 def main():
     try:
-        request = json.load(sys.stdin)
+        request = json.load(sys.stdin.buffer)
     except Exception as exc:
         print(json.dumps(_fail(f"admission request is not valid JSON: {exc}")))
         return

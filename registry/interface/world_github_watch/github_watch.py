@@ -1,8 +1,6 @@
 """Durable resource watermarks and outbox; only ledger admission commits a poll."""
 import datetime as dt
 import json
-import os
-import sqlite3
 import time
 from pathlib import Path
 
@@ -21,10 +19,7 @@ class Watcher:
         boundary.private_directory(boundary.VAR_DIR)
         boundary.private_directory(boundary.PAYLOADS_DIR)
         self.path = Path(boundary.VAR_DIR) / "watch.sqlite3"
-        if os.path.lexists(self.path):
-            boundary.stable_read(self.path, 128 * 1024 * 1024, "watch database", private=True)
-        self.db = sqlite3.connect(str(self.path))
-        os.chmod(self.path, 0o600)
+        self.db = boundary.open_database(self.path, check_same_thread=True)
         self.db.execute("PRAGMA journal_mode=DELETE")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("CREATE TABLE IF NOT EXISTS records (name TEXT PRIMARY KEY, value TEXT NOT NULL)")

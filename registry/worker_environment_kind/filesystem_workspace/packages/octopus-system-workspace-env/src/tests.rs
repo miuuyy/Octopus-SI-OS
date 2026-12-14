@@ -976,19 +976,162 @@ fn windows_room_powershell_respects_unmodified_command_text_and_exact_argv() {
     })
     .unwrap();
     let parse = |args| super::workspace_exec::command_argv("workspace.exec", &args, &config);
-    let script = r#"Write-Output "Привет, $env:USERNAME""#;
-    assert_eq!(
-        parse(json!({"command":script})).unwrap(),
-        ["powershell.exe", "-NoLogo", "-NoProfile", "-Command", script]
-    );
-    assert_eq!(
-        parse(json!({"command":script, "shell":"pwsh.exe"})).unwrap(),
-        ["pwsh.exe", "-NoLogo", "-NoProfile", "-Command", script]
-    );
+    let script = r#"$text = [IO.File]::ReadAllText('имя.txt'); [Console]::Write("Привет, $text"); [Console]::Error.Write('ошибка'); exit 37"#;
+    let argv = parse(json!({"command":script})).unwrap();
+    let alternate = parse(json!({"command":script, "shell":"pwsh.exe"})).unwrap();
+    assert_eq!(argv[0], "powershell.exe");
+    assert_eq!(alternate[0], "pwsh.exe");
+    assert_eq!(argv[1..], alternate[1..]);
+    let bytes = BASE64_STANDARD.decode(argv.last().unwrap()).unwrap();
+    let words = bytes
+        .chunks_exact(2)
+        .map(|p| u16::from_le_bytes([p[0], p[1]]))
+        .collect::<Vec<_>>();
+    assert!(String::from_utf16(&words).unwrap().ends_with(script));
+    #[cfg(windows)]
+    {
+        let project = tempfile::Builder::new()
+            .prefix("Проект ")
+            .tempdir()
+            .unwrap();
+        std::fs::write(project.path().join("имя.txt"), "Иван 🌍").unwrap();
+        let root = AbsPath::new(Path::new("/")).unwrap();
+        let sandbox = ProjectedSandbox::from_parts(
+            vec![root.clone()],
+            vec![],
+            vec![root],
+            NetworkCeiling::Full,
+        );
+        let output = octopus_workspace_substrate::run_sandboxed_in_room(
+            &sandbox,
+            octopus_descriptors::ProcessSandboxMode::Enforced,
+            &AbsPath::new(project.path()).unwrap(),
+            argv,
+            std::time::Duration::from_secs(20),
+            4096,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(
+            output.exit_code,
+            37,
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, "Привет, Иван 🌍".as_bytes());
+        assert_eq!(output.stderr, "ошибка".as_bytes());
+    }
     assert!(parse(json!({"command":script, "login":true})).is_err());
     assert!(parse(json!({"command":script, "shell":"cmd"})).is_err());
     assert_eq!(
-        parse(json!({"command":["tool.exe", "a b", "$x"]})).unwrap(),
-        ["tool.exe", "a b", "$x"]
+        parse(json!({"command":["tool.exe", "a b", "$x", "путь \"🌍\"\\"]})).unwrap(),
+        ["tool.exe", "a b", "$x", "путь \"🌍\"\\"]
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_room_filesystem_limits_host_access_to_bound_operation_paths() {
+    use octopus_workspace_substrate::windows_fs::narrow_invocation;
+
+    let temp = tempfile::tempdir().unwrap();
+    let base = AbsPath::new(&temp.path().canonicalize().unwrap()).unwrap();
+    let workspace = base.as_path().join("Рабочая папка");
+    std::fs::create_dir(&workspace).unwrap();
+    let outside = base.as_path().join("файл 🌍.txt");
+    std::fs::write(&outside, "text").unwrap();
+    let selected = AbsPath::new(&outside).unwrap().as_str().to_string();
+    let check = |id: &str, folder: &Path, host: bool, args: serde_json::Value| {
+        let descriptor = load_tool_descriptor_from_dir(&registry_root().join("tool"), id)
+            .unwrap()
+            .unwrap();
+        let mut process = descriptor.process;
+        let mut bindings = BTreeMap::from([("workspace_root".into(), folder.to_owned())]);
+        if host {
+            bindings.insert("host_filesystem_root".into(), PathBuf::from("/"));
+        }
+        narrow_invocation(
+            &process.bin,
+            &mut process.authority,
+            &mut process.coordinate_root_slots,
+            &bindings,
+            &BTreeMap::new(),
+            &descriptor.handler_config,
+            &args,
+        )?;
+        Ok::<_, String>(process)
+    };
+    let write = |path: &Path| json!({"path":path, "content":"ok"});
+    let read = check(
+        "workspace.read_file",
+        &workspace,
+        true,
+        json!({"path":outside}),
+    )
+    .unwrap();
+    assert!(
+        !read
+            .authority
+            .optional_read_root_slots
+            .contains("host_filesystem_root")
+    );
+    assert_eq!(read.authority.read_paths, [selected.clone()].into());
+    assert!(read.authority.write_paths.is_empty());
+    let drive = workspace.ancestors().last().unwrap();
+    let exact = check("workspace.write_file", drive, true, write(&outside)).unwrap();
+    assert!(exact.coordinate_root_slots.contains("workspace_root"));
+    assert!(exact.authority.write_root_slots.is_empty());
+    assert_eq!(exact.authority.write_paths, [selected].into());
+    assert!(check("workspace.write_file", &workspace, false, write(&outside)).is_err());
+    assert!(
+        check(
+            "workspace.write_file",
+            &workspace,
+            true,
+            write(&base.as_path().join("new"))
+        )
+        .is_err()
+    );
+    assert!(
+        check(
+            "workspace.write_file",
+            &workspace,
+            true,
+            write(Path::new("sub/new"))
+        )
+        .is_ok()
+    );
+    assert!(check("workspace.list_dir", drive, true, json!({})).is_err());
+    for bad in [r"..\outside", r"\relative", r"D:relative"] {
+        assert!(check("workspace.list_dir", &workspace, true, json!({"path":bad})).is_err());
+    }
+    std::fs::create_dir(base.as_path().join("outside")).unwrap();
+    assert!(
+        std::process::Command::new("cmd.exe")
+            .current_dir(&workspace)
+            .args(["/d", "/c", "mklink", "/J", "jump", r"..\outside"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        check(
+            "workspace.list_dir",
+            &workspace,
+            true,
+            json!({"path":"jump"})
+        )
+        .is_err()
+    );
+    assert!(
+        check(
+            "workspace.list_dir",
+            &workspace.join("jump"),
+            true,
+            json!({})
+        )
+        .is_err()
+    );
+    std::fs::remove_dir(workspace.join("jump")).unwrap();
 }

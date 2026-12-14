@@ -5,7 +5,11 @@
     "private_read_subpaths": [
       {
         "path": "secrets/browser-native-host.auth",
-        "optional": true
+        "optional": true,
+        "connect": {
+          "root_slot": "browser_native_host_root",
+          "relative_path": "engine.sock"
+        }
       }
     ],
     "authority": {

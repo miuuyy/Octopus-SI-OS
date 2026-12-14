@@ -5,12 +5,15 @@ import json
 import math
 import mimetypes
 import os
+import sys
 import re
 import shutil
 import stat
 import threading
 import time
 import urllib.parse
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 import telegram_boundary as boundary
 from octopus_operation_catalog import RequestError

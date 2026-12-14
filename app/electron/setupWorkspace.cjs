@@ -201,6 +201,27 @@ function setupAgents(catalog, additions, eeIdFor) {
   });
 }
 
+function setupTriggerBindings(entry, contexts, rootEeId) {
+  const ee = entry.ee_id ?? rootEeId;
+  const project = contexts.contexts.find(row => row.ee_id === ee);
+  const worker = project?.workers.find(row => row.id === entry.task.worker_interface_id);
+  if (!worker) throw new Error(`Cannot resolve the task profile for trigger '${entry.interface_id}'.`);
+  const bindings = new Map(worker.context_artifact_bindings.map(binding => [binding.id, binding]));
+  const selected = new Set(entry.task.selected_worker_environment_kinds);
+  const drivers = worker.drivers.filter(driver => selected.has(driver.name));
+  const doors = new Set(drivers.flatMap(driver => driver.door_interfaces));
+  const tools = drivers.flatMap(driver => driver.tools);
+  return entry.task.context_artifact_bindings.filter(binding => {
+    const prelude = bindings.get(binding.id)?.prelude;
+    if (!prelude) return true;
+    if (!prelude.owners.some(owner => doors.has(owner))) return false;
+    if (!prelude.tools.length || prelude.tools.some(role => !role.interface || !role.tool)) {
+      throw new Error(`Context artifact '${binding.id}' has no valid declared tool roles.`);
+    }
+    return prelude.tools.some(role => tools.some(tool => tool.interface === role.interface && tool.tool === role.tool));
+  });
+}
+
 function createSetupAdditions(options) {
   const { registryRoot, octopusHomeRoot } = options;
 
@@ -278,6 +299,13 @@ function createSetupAdditions(options) {
           setupAgentRequest({ scope, contexts, operationId: receipt.operation_id, agent, projectEeId, artifactId: bound.artifactId }),
           { commitClientAuthoring: options.commitClientAuthoring, chatContexts: contexts });
       }
+      if (bound.triggers.length) {
+        options.invalidate();
+        const contexts = await options.readContexts();
+        for (const entry of bound.triggers) {
+          entry.task.context_artifact_bindings = setupTriggerBindings(entry, contexts, receipt.root_ee_id);
+        }
+      }
       await armSetupTriggers(registryRoot, octopusHomeRoot, bound.triggers, {
         commitClientAuthoring: options.commitClientAuthoring,
         planTriggerTask: setupTriggerTaskPlanner(options.planSurface, {
@@ -291,4 +319,4 @@ function createSetupAdditions(options) {
   };
 }
 
-module.exports = { SETUP_FILE_MAX_BYTES, createSetupAdditions, createSetupFolders, readSetupFile };
+module.exports = { SETUP_FILE_MAX_BYTES, createSetupAdditions, createSetupFolders, readSetupFile, setupTriggerBindings };

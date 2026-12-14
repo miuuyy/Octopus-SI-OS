@@ -136,6 +136,33 @@ pub(super) mod relative {
 }
 
 #[test]
+fn windows_publication_waits_for_open_handles_and_never_replaces_an_existing_generation() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("staging");
+    let target = temp.path().join("published");
+    std::fs::create_dir(&source).unwrap();
+    let input = source.join("input");
+    std::fs::write(&input, b"value").unwrap();
+    let hold = |file: File| std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(90));
+        drop(file);
+    });
+    let writer = hold(windows::open_regular_rw(&input).unwrap());
+    let reader = windows::open_stable_reader(&input).unwrap();
+    writer.join().unwrap();
+    let expected = windows::identity(&reader).unwrap();
+    let observed = hold(reader);
+    windows::publish_staged_directory(&source, &target).unwrap();
+    observed.join().unwrap();
+    let file = windows::open_regular(&target.join("input")).unwrap();
+    assert_eq!(windows::identity(&file).unwrap(), expected);
+    std::fs::create_dir(&source).unwrap();
+    assert!(windows::publish_staged_directory(&source, &target).is_err());
+    assert!(source.is_dir());
+    assert_eq!(std::fs::read(target.join("input")).unwrap(), b"value");
+}
+
+#[test]
 fn windows_publication_retains_evidence_through_reclamation() {
     let temp = tempfile::tempdir().unwrap();
     let root = windows::normalize(temp.path()).unwrap();

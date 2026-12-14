@@ -404,3 +404,75 @@ async fn selected_home_terminal_source_retains_exact_context() {
         current.len(), continuity.context_generation);
     assert_eq!(std::fs::read(path).unwrap(), before);
 }
+
+#[tokio::test]
+#[ignore = "requires an explicitly selected cloned Home whose restored control awaits a result its main reader already committed"]
+async fn selected_home_restored_wait_receives_its_committed_result() {
+    let home = PathBuf::from(std::env::var("OCTOPUS_REPLAY_HOME").unwrap());
+    let provider = InterfaceId::new(std::env::var("OCTOPUS_REPLAY_PROVIDER").unwrap());
+    let run = RunId::new(std::env::var("OCTOPUS_REPLAY_RUN").unwrap());
+    let expected: u64 = std::env::var("OCTOPUS_REPLAY_RESULT").unwrap().parse().unwrap();
+    let dir = home.join("registry/interface").join(provider.as_str());
+    let descriptor: InterfaceDescriptor = serde_json::from_slice(&std::fs::read(dir.join("interface.json")).unwrap()).unwrap();
+    let life: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("life.json")).unwrap()).unwrap();
+    let (arrivals, receiver) = tokio::sync::mpsc::channel(1); drop(receiver);
+    let ctx = InterfaceLiftContext::unprivileged(provider.clone(),dir,Some(descriptor.clone()),home.join("interfaces").join(provider.as_str()),
+        home.join("ledger/movements.jsonl"),home.join("ledger/blobs"),home.join("ledger/ledger-index.sqlite"),
+        // File writes name the live run-record path; replay with that identity under a sandbox that denies writes there.
+        BTreeMap::from([("run_records_root".into(),std::env::var_os("OCTOPUS_REPLAY_RUNS").map_or(home.join("state/runs"), PathBuf::from)),("interface_hand_in_root".into(),home.join("interface-hand-in"))]),arrivals,Default::default())
+        .with_host_io_limits(serde_json::from_value(life["processes"][0]["io_limits"].clone()).unwrap()).unwrap();
+    let committed_before = LedgerTailReader::open(&ctx).unwrap().next_seq();
+    let session = ProviderHandoffSession::new(&ctx).unwrap();
+    session.prepare_recovery().unwrap();
+    let candidates = session.completed_source_candidates(&ctx).unwrap();
+    assert_eq!(candidates.iter().map(|(candidate, _)| candidate).collect::<Vec<_>>(), [&run], "replay only a Home whose sole completed source is the selected run");
+    let interrupted = InterruptedEffectArbiter::new(ctx.clone());
+    let journal = interrupted.journal(&run).await.unwrap();
+    let deferred = load_deferred_provider_turns(&ctx, &descriptor).unwrap();
+    eprintln!("main reader commits before {committed_before}; completed source {:?}; Stop journal {:?}; reconciled {}; deferred turns {:?}",
+        candidates[0].1, journal.as_ref().map(|journal| (journal.control_source_movement_seq, serde_json::to_value(&journal.phase).unwrap())),
+        interrupted.reconciled(&run).await.unwrap(), deferred.keys().collect::<Vec<_>>());
+    let unused = tempfile::tempdir().unwrap();
+    let auth = CodexRuntimeAuth {
+        manager: crate::config::auth_manager_from_provider_home(unused.path().to_path_buf()).await,
+        provider_home: unused.path().join("codex-home"), auth_store_home: unused.path().to_path_buf(),
+        activation_secrets_home: unused.path().to_path_buf(),
+        connection_mode: validate_provider_descriptor_contract(&descriptor, ProviderLifeExpectation::OpenCodex).unwrap(),
+    };
+    let active_controls: ActiveTurnControls = Arc::new(tokio::sync::Mutex::new(BTreeMap::new()));
+    let mut driver = None;
+    let awaited = tokio::time::timeout(std::time::Duration::from_secs(300), restore_completed_provider_sources(
+        &ctx, &descriptor, &session, &auth, &mut driver, &active_controls, &interrupted, committed_before,
+    )).await.unwrap().unwrap();
+    assert!(driver.is_none(), "restore must not need a native transport here");
+    let broker = active_control(&active_controls, &run).await.expect("restored control for the selected run");
+    eprintln!("restored control: recovered_pending={} interrupted_pending={} finished={}; committed results to deliver {:?}",
+        broker.is_recovered_pending(), broker.has_interrupted_pending(), broker.is_finished(),
+        awaited.iter().map(|(run, turn)| (run.as_str(), turn.seq)).collect::<Vec<_>>());
+    let [(awaited_run, turn)] = awaited.as_slice() else {
+        panic!("restored control for run {run} waits for an exact result its main reader committed at {expected} (< {committed_before}), and startup delivers nothing to it");
+    };
+    assert_eq!((awaited_run, turn.seq), (&run, expected));
+
+    // Offline continuation of the turn driver's resolving path for that result: no native transport is needed.
+    let continuity = interrupted.durable_continuity(&run).await.unwrap().expect("Stop journal awaits the result");
+    let pinned = ctx.pinned_run_record_bytes(&turn.envelope).unwrap();
+    let handoff = wait_for_provider_handoff(&ctx, &descriptor, &session, &run, &turn.envelope, turn.seq, &pinned).await.unwrap();
+    let (recovery, outcomes) = handoff.recover_source_with_outcomes().await.unwrap();
+    assert_eq!(recovery, ProviderSourceRecovery::Process); assert!(outcomes.is_empty());
+    assert!(handoff.completed_input_artifact_source(&turn.envelope.artifact).await.unwrap().is_none());
+    assert!(interrupted.begin_result(&run, turn.seq, &turn.envelope).await.unwrap());
+    let journal = interrupted.journal(&run).await.unwrap().unwrap();
+    let labels = codex_context_output_labels(&descriptor).unwrap();
+    let current = checked_interrupt_revision(&ctx, &run, &continuity, &handoff.current_session_context_artifacts().await,
+        &labels, None, Some(&journal.acknowledgement)).unwrap();
+    assert!(exact_interrupted_result_source(&turn.envelope, &current).unwrap());
+    let output = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(output.path().join("emitted")).unwrap(); std::fs::create_dir_all(output.path().join("streams")).unwrap();
+    let emissions = crate::handler::stopped_result::materialize_pending_interrupted(&descriptor, &current, &turn.envelope, turn.seq,
+        &output.path().join("emitted"), &output.path().join("streams"), handoff.input_changes_context().await,
+        handoff.context_generation().await.unwrap()).unwrap().expect("the Stop journal closes from the exact result without native work");
+    let closure = emissions.last().unwrap().artifact.read_manifest().unwrap();
+    assert_eq!(closure.label, TURN_INTERRUPTED_RESULT_LABEL);
+    eprintln!("result {} resolves the Stop journal: {} emissions ending in {}", turn.seq, emissions.len(), closure.label);
+}

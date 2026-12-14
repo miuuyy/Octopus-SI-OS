@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { writeJsonFileAtomicallySync } = require("./atomicJsonFile.cjs");
-const { absoluteHostPath, nativeWindowsStorage, privateDirectorySync } = require("./windowsStorage.cjs");
+const { absoluteHostPath, readPrivateFileSync, privateDirectorySync } = require("./windowsStorage.cjs");
 const { windowsCodexHome } = require("./hostPlatform.cjs");
 
 function absolute(value, name) {
@@ -14,32 +14,14 @@ function absolute(value, name) {
 }
 
 function readSelection(file) {
-  let fd;
-  try { fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0)); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
-  try {
-    if (process.platform === "win32") {
-      const native = nativeWindowsStorage();
-      native.assertPrivate(path.dirname(file));
-      native.assertPrivate(file);
-      const opened = fs.fstatSync(fd, { bigint: true });
-      const named = fs.lstatSync(file, { bigint: true });
-      if (!named.isFile() || named.dev !== opened.dev || named.ino !== opened.ino) {
-        throw new Error("Client launch selection changed while opening");
-      }
-    }
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size > 16384 || stat.nlink !== 1
-        || process.platform !== "win32" && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)) {
-      throw new Error("Client launch selection must be an owned private file");
-    }
-    const value = JSON.parse(fs.readFileSync(fd, "utf8"));
-    if (!value || value.schema_version !== 1 || Object.keys(value).length !== 3
-        || value.home !== absolute(value.home, "Saved Home") || value.codex_home !== absolute(value.codex_home, "Saved Codex Home")) {
-      throw new Error("Client launch selection is malformed");
-    }
-    return { home: value.home, codexHome: value.codex_home };
-  } finally { fs.closeSync(fd); }
+  const source = readPrivateFileSync(file, "Client launch selection", 16384);
+  if (source === null) return null;
+  const value = JSON.parse(source);
+  if (!value || value.schema_version !== 1 || Object.keys(value).length !== 3
+      || value.home !== absolute(value.home, "Saved Home") || value.codex_home !== absolute(value.codex_home, "Saved Codex Home")) {
+    throw new Error("Client launch selection is malformed");
+  }
+  return { home: value.home, codexHome: value.codex_home };
 }
 
 function resolveClientLaunchSelection({ selectionPath, userRoot, env }) {

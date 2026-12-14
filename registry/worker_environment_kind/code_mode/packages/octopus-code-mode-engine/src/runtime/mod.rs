@@ -19,7 +19,6 @@ use crate::enabled_tool_metadata;
 use serde_json::Value as JsonValue;
 use tokio::sync::mpsc;
 
-pub use persistent::PersistentContextConfig;
 pub(crate) use persistent::PersistentRuntime;
 pub(crate) use persistent::RuntimeTerminationHandle;
 

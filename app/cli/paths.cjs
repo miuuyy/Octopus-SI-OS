@@ -37,20 +37,4 @@ function bundleRoot(root, platform = process.platform) {
   return root.endsWith(".app") ? path.join(root, "Contents", "Resources", "app") : root;
 }
 
-function environmentKeys(input, platform = process.platform) {
-  if (platform !== "win32") return { ...input };
-  return Object.fromEntries(Object.entries(input).map(([key, value]) => [key.toUpperCase(), value]));
-}
-
-function clientProcessEnvironment(environment, inherited = process.env) {
-  const env = { ...environmentKeys(inherited), ...environment.launchEnv };
-  if (process.platform === "win32") {
-    delete env.CODEX_HOME;
-    delete env.OCTOPUS_MACHINE_CODEX_HOME;
-  }
-  delete env.OCTOPUS_CLIENT_ADMIN_SECRET;
-  delete env.OCTOPUS_CLIENT_LAB_SECRET;
-  return env;
-}
-
-module.exports = { absolute, argumentPath, bundleRoot, environmentKeys, clientProcessEnvironment };
+module.exports = { absolute, argumentPath, bundleRoot };

@@ -3,9 +3,9 @@ import { resolveClientBrowserAddress, type ClientBrowserRequest, type ClientBrow
 import { OcIconButton } from "../../design-system/components";
 import { appToast } from "../../toasts";
 
-export function ClientBrowserTab({ id, active, addressRef }: { id: string; active: boolean; addressRef?: Ref<HTMLInputElement> }) {
+export function ClientBrowserTab({ id, active, addressRef, initialUrl }: { id: string; active: boolean; addressRef?: Ref<HTMLInputElement>; initialUrl: string }) {
   const [state, setState] = useState<ClientBrowserState | null>(null);
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState(initialUrl);
   const editingAddress = useRef(false);
   const viewport = useRef<HTMLDivElement>(null);
   const action = async (request: ClientBrowserRequest) => {

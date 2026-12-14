@@ -214,8 +214,14 @@ text. What Codex adds that cannot be turned off is listed in the descriptor's
 The managed Codex executable, its companions and the protocol schemas are
 pinned together in `managed-cli/release.json`. Packaging checks the platform
 archives. At import the provider checks the receipt against that release and
-the installed files against the receipt. An explicitly configured executable
-has a separate minimum version and must negotiate the required features.
+the installed files against the receipt. The Windows x64 provider uses the same tagged CLI source with a native
+path resolver. It verifies the volume-relative name, object type and file
+ID of the Home, session directories and thread history files inside
+AppContainer. The receipt binds the source tag object, resolver,
+build script and installed bytes. The desktop account client uses the
+original executable from the upstream archive. An explicitly configured
+executable has a separate minimum version and must negotiate the required
+features.
 
 For native Codex and ChatGPT turns, reasoning and tool activity stream as they
 arrive. Assistant text is published from completed items. A final answer or a
@@ -326,8 +332,13 @@ With `{"page":{}}` it lists visible runs in ascending ID order, one row per
 run other than the caller. Pass the returned `next_page` as `page` until it is
 null. The page accepts an exact `run_id`, exact `ee_id`, observed `phase` or
 exclusive movement sequence `after_seq`. Each page is a live observation.
-Keep the first page's `observed_through_seq` for the next review so changes
-during pagination remain eligible.
+For a review across multiple pages, keep the first page's
+`observed_through_seq` and finish the entire review before using it as the
+next `after_seq`. If any page fails or has a null boundary, keep the previous
+review's boundary. The response reports `ledger_readable` and counts of any
+record or descriptor read errors. This keeps a partially observed run
+eligible on retry. Large lists of routes, pending calls or external inputs
+show the total and omitted counts alongside the entries that fit.
 
 Connected routes appear in `peer_interfaces`. Discovery of other active runs
 requires the configured file read tool in the grant. A filter cannot expand
@@ -354,8 +365,21 @@ repeat the preview with the same creation key and `preview_read.pointer` under
 `/authored`, `/run_contract`, `/files` or `/validation`. Each page contains
 up to 4096 bytes of JSON text. Continue with its next byte offset and content
 hash. A change to the selected value invalidates the continuation.
-Current-run previews return a future-contract hash, counts and write proofs;
-successful amendments return the checked readback hash, counts and stage
+A completed `create_run` reports the run identity, checkpoint counts and
+the hash of the authored record. The write summary identifies the tool,
+correlation and file count. The exact write result stays in the ledger.
+Before accepting a delivery result after a restart, the provider checks the
+retained write receipt against the original call and its planned files.
+`revise_run` also reports the path and resulting hash for each proposed file.
+Check `installed` separately from `seed_admitted`. A run can be installed
+even when the assignment is refused. Admission alone never establishes
+completion of the work.
+
+When `amend_current_run` changes the profile, a retained route keeps its
+existing static context and access, including bindings supplied outside the
+profile. Removing an explicit selection still removes that selection.
+Current-run previews return a future-contract hash, counts and write proofs.
+Successful amendments return the checked readback hash, counts and stage
 receipts. The readback validates the full record without returning its private
 interface state.
 
@@ -427,6 +451,12 @@ with predicates and optional recovery, or `always`, plus optional
 `notify_on_error` and `hold_while_working`). When the condition holds it sends
 `watch.event` (or the configured `label`) marked `untrusted_external_data: true`
 to every run whose checkpoint pins the folder.
+
+On Windows, copy the installed template's `life.json` when creating a
+trigger. It declares the bundled Python interpreter and its required
+files, including `world_cron/windows_storage.py`. This module handles
+Windows file ownership, locking, publication and cleanup. The sensor
+keeps its own state and decides when to deliver an event.
 
 ## Add a worker
 

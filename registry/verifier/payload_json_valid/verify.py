@@ -5,7 +5,7 @@ import sys
 
 def verify():
     try:
-        path = json.load(sys.stdin).get("payload_path")
+        path = json.load(sys.stdin.buffer).get("payload_path")
         with open(path, "rb") as payload:
             json.load(payload)
     except (OSError, TypeError, AttributeError):

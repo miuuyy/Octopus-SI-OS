@@ -26,7 +26,7 @@ def text_surface(raw):
 
 
 def main():
-    request = json.load(sys.stdin)
+    request = json.load(sys.stdin.buffer)
     params = request.get("params") if isinstance(request.get("params"), dict) else {}
     expected = params.get("expected_text") or params.get("text")
     source = "text"

@@ -89,11 +89,20 @@ python3 /Applications/Octopus.app/Contents/Resources/app/local-packages/registry
   --home ~/.octopus --app /Applications/Octopus.app
 ```
 
+On Windows, use the bundled Python interpreter and supply the installation
+directory and your Home path in PowerShell.
+
+```powershell
+$app = Join-Path $env:LOCALAPPDATA "Programs\Octopus"
+$bundle = Join-Path $app "resources\app"
+& "$bundle\bin\python\python.exe" -IB "$bundle\local-packages\registry\interface\world_legacy_watch\author.py" --home $env:OCTOPUS_HOME --app $app
+```
+
 6. The trigger fires once; run `author.py` with `--rearm` to arm it again.
 
 ### Flags
 
-- `--app <Octopus.app>`: where the bundled task planner and `octopus` come
+- `--app <installation directory>`: where the bundled task planner and `octopus` come
   from (its `project-ee-policies` forms the root EE policy the way the client
   does). `--planner <path>` and `--runtime <path>` override each one. Without
   them `author.py` refuses.

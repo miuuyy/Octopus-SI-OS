@@ -8,7 +8,8 @@ The terminal does not need Computer Use to send work or read its results.
 ## Build and open
 
 The distribution targets macOS 14 or later and headless Linux on x86-64 and
-arm64. A Windows x64 validation build is available from source. Use the Node.js and Rust versions listed in
+arm64. The [Windows x64 installer](windows.md) includes the CLI in beta.
+For source builds, use the Node.js and Rust versions listed in
 [Getting started](getting-started.md#prerequisites). On macOS, install the
 Xcode Command Line Tools listed there as well.
 On Linux, install the [C and ALSA build prerequisites](linux.md#build-prerequisites).
@@ -59,7 +60,13 @@ octopus tasks
 Use a local directory for Home. The default is `$HOME\.octopus`. A Windows
 Home has its own Codex sign-in. Selecting a different Home changes which
 account files the client uses. The terminal and desktop reach the same local
-runtime over Windows named pipes.
+runtime over Windows named pipes. On Windows, use `--home` or set
+`OCTOPUS_HOME` in PowerShell to change Homes. A Home's `.env` file cannot
+redirect the client to another Home.
+
+On a fresh Windows Home, setup prepares the registry and workspace before
+starting the runtime. With `--no-start` the runtime stays stopped. Setup can
+also attach to a running Home.
 
 For the standalone client build, use an x64 Visual Studio developer
 PowerShell with the MSVC Rust toolchain. From the repository root run
@@ -98,6 +105,11 @@ your browser. Once configured, normal startup opens Home. Setup can also be
 started explicitly with `./octopus setup`. An explicit `--service-tier <id>`
 selects a tier from the model catalogue and preserves it in Home and setup
 Agent presets.
+
+Only one client can run setup for a Home at a time. If you started setup
+in the desktop app and selected desktop extensions or workspace additions,
+finish that plan in the app. Once setup is complete, the CLI can use the
+same Home.
 
 Source changes do not automatically update packages already installed in a
 Home. Use matching built client/package versions. Package proof errors must

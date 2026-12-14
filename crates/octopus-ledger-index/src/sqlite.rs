@@ -617,6 +617,46 @@ fn publish_progress(
 }
 
 impl LedgerSqliteReader {
+    pub fn open_contiguous_prefix(
+        path: &Path,
+        snapshot_len: u64,
+    ) -> Result<(Self, LedgerIndexProgress), SqliteIndexError> {
+        let (reader, progress) = Self::open_contiguous_snapshot(path)?;
+        if progress.durable_end_offset <= snapshot_len {
+            return Ok((reader, progress));
+        }
+        let range = |seq| {
+            reader.movement_row_range(seq)?.ok_or_else(|| {
+                SqliteIndexError::InconsistentSnapshot {
+                    message: format!("indexed prefix is missing movement {seq}"),
+                }
+            })
+        };
+        let mut lower = 0;
+        let mut upper = progress.watermark;
+        while lower < upper {
+            let seq = lower + (upper - lower) / 2;
+            if range(seq)?.end_offset <= snapshot_len {
+                lower = seq + 1;
+            } else {
+                upper = seq;
+            }
+        }
+        let boundary = if lower == 0 { 0 } else { range(lower - 1)?.end_offset };
+        if boundary != snapshot_len || range(lower)?.start_offset != boundary {
+            return Err(SqliteIndexError::InconsistentSnapshot {
+                message: format!("ledger byte {snapshot_len} is not an indexed row boundary"),
+            });
+        }
+        Ok((
+            reader,
+            LedgerIndexProgress {
+                watermark: lower,
+                durable_end_offset: boundary,
+            },
+        ))
+    }
+
     pub fn open_contiguous_snapshot(
         path: &Path,
     ) -> Result<(Self, LedgerIndexProgress), SqliteIndexError> {
@@ -1413,6 +1453,29 @@ mod tests {
             .unwrap();
         assert_eq!(by_artifact.len(), 1);
         assert_eq!(by_artifact[0].to_id, "world_operator_chat");
+    }
+
+    #[test]
+    fn observation_prefix_keeps_the_earlier_ledger_boundary_when_indexing_overtakes_it() {
+        let log = OffsetLog { inner: seed_log(), end_offset: 300 };
+        let (_dir, path) = temp_db();
+        let mut writer = LedgerSqliteIndex::open(&path).unwrap();
+        writer.ingest_from(&log).unwrap();
+        for (bytes, rows) in [(0, 0), (100, 1), (200, 2), (300, 3), (401, 3)] {
+            let (reader, prefix) = LedgerSqliteReader::open_contiguous_prefix(&path, bytes).unwrap();
+            assert_eq!(prefix.watermark, rows);
+            assert_eq!(prefix.durable_end_offset, rows * 100);
+            let tail = reader
+                .tail_movement_rows_touching_run("run_alpha", 0, prefix.watermark, 512)
+                .unwrap().unwrap();
+            assert_eq!(tail.len() as u64, rows);
+            assert!(tail.iter().all(|row| row.end_offset <= bytes));
+        }
+        assert!(LedgerSqliteReader::open_contiguous_prefix(&path, 199).is_err());
+        let (pinned, _) = LedgerSqliteReader::open_contiguous_prefix(&path, 200).unwrap();
+        writer.conn.execute("UPDATE movements SET start_offset=201 WHERE seq=2", []).unwrap();
+        assert_eq!(pinned.movement_row_range(2).unwrap().unwrap().start_offset, 200);
+        assert!(LedgerSqliteReader::open_contiguous_prefix(&path, 200).is_err());
     }
 
     #[test]

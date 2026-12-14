@@ -20,6 +20,10 @@ fn indeterminate_writer_requires_exact_failure_and_unadvanced_readback() {
     })).unwrap();
     let before = record("result_0");
     let after = record("result_1");
+    let used = (CheckpointId::new("result_0"), 0);
+    assert!(require_fresh_writer_call(&before, &used).is_err());
+    assert!(require_fresh_writer_call(&after, &used).is_ok());
+    assert!(require_fresh_writer_call(&before, &(used.0, 1)).is_ok());
     let args = OrderedArguments { ordered:true, writes:vec![
         OrderedEntry::prepare(PathBuf::from("/runs/writer.json"), &before, &after, Some(JsonFormat::Compact)).unwrap(),
         OrderedEntry::Content(OrderedContentEntry {path:PathBuf::from("/runs/target.json"), content:"after".into(), expected_before_content:"before".into(), expected_before_hash:ContentHash::of_bytes(b"before").to_hex()})

@@ -6,6 +6,7 @@ const { createRequire } = require("node:module");
 const { test } = require("node:test");
 const { MINIMUM_WRITABLE_BYTES, blockedStorageHealth, STORAGE_BLOCKED_MESSAGE } = require("../electron/storageHealth.cjs");
 const { operatorChatSubmitFailure, operatorChatSubmitSuccess } = require("../electron/operatorChatSubmitResult.cjs");
+const { unwrapOperatorChatSubmitResult } = require("../src/operatorChatSubmitResult.ts");
 
 function load(file, mocks) {
   const filename = path.resolve(__dirname, "../electron", file), module = { exports: {} }, nativeRequire = createRequire(filename);
@@ -107,9 +108,10 @@ test("turn and steering IPC preserve storage refusal and uncertain delivery with
   load("preload.cjs", { electron: { contextBridge: { exposeInMainWorld: (_name, value) => { api = value; } },
     ipcRenderer: { invoke: async () => reply }, webFrame: {}, webUtils: {},
   } });
+  const submit = async method => unwrapOperatorChatSubmitResult(structuredClone(await api[method]({})));
   for (const code of ["ENOSPC", "EDQUOT", "home_storage_blocked"]) for (const submissionStarted of [false, true]) {
     reply = operatorChatSubmitFailure(Object.assign(new Error(STORAGE_BLOCKED_MESSAGE), { code }), { submissionStarted });
-    for (const method of ["submitChatTurn", "submitChatSteer"]) await assert.rejects(api[method]({}), (error) => {
+    for (const method of ["submitChatTurn", "submitChatSteer"]) await assert.rejects(submit(method), (error) => {
       assert.equal(error.code, "home_storage_blocked");
       assert.equal(error.message, STORAGE_BLOCKED_MESSAGE);
       assert.equal(error.retryable, false);
@@ -119,23 +121,22 @@ test("turn and steering IPC preserve storage refusal and uncertain delivery with
   }
   assert.equal(operatorChatSubmitFailure(new Error("ENOSPC disk full")).error.code, "message_send_failed");
   reply = operatorChatSubmitSuccess({ runId: "run-1" });
-  assert.equal((await api.submitChatSteer({})).runId, "run-1");
+  assert.equal((await submit("submitChatSteer")).runId, "run-1");
+  reply = operatorChatSubmitFailure({ code: "operator_input_revision_deferred", deliveryState: "not_sent" });
+  await assert.rejects(submit("submitChatSteer"), error => error.deliveryState === "not_sent"
+    && error.code === "operator_input_revision_deferred");
 });
 
-test("disk-full refusal retains the attachment's original owned stage and bytes", async (t) => {
+test("a restored draft attachment keeps its original owner, handle and bytes", async (t) => {
   const nativeFs = require("node:fs/promises");
   const root = await nativeFs.mkdtemp("/tmp/octopus-draft-");
   const store = require("../electron/clientAttachments.cjs").createClientAttachmentStagingStore({ root: () => root });
   t.after(async () => { await store.abortAll(); await nativeFs.rm(root, { recursive: true, force: true }); });
   const handle = await store.stageBytes("owner", { name: "draft.txt", label: "operator.file", type: "text/plain", lastModified: 0 }, Buffer.from("original draft bytes"));
-  const attachment = await store.consume("owner", handle), attachments = [attachment];
+  const attachment = await store.consume("owner", handle);
   assert.throws(() => store.restore("another-owner", attachment), /cannot be restored/);
-  const source = fs.readFileSync(path.resolve(__dirname, "../electron/main.cjs"), "utf8");
-  const start = source.indexOf("function retainChatAttachmentsAfterStorageFailure(");
-  const end = source.indexOf('\nipcMain.handle("octopus:submit-chat-turn"', start);
-  const retain = Function("getClientAttachmentStagingStore", `${source.slice(start, end)}; return retainChatAttachmentsAfterStorageFailure;`)(() => store);
-  retain("owner", attachments, Object.assign(new Error("write failed"), { code: "ENOSPC" }));
-  assert.equal(attachments.length, 0);
+  assert.equal(store.restore("owner", attachment), true);
+  assert.throws(() => store.restore("owner", attachment), /cannot be restored/);
   const restored = await store.consume("owner", handle);
   assert.equal(await nativeFs.readFile(restored.payloadPath, "utf8"), "original draft bytes");
   await store.discard(restored);

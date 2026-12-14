@@ -12,10 +12,14 @@ const sha256 = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex"
 function clientRuntime() {
   const pin = JSON.parse(fs.readFileSync(path.join(__dirname, "runtime.json"), "utf8"));
   const archives = pin?.electron_archive_sha256;
+  const cua = pin?.windows_x64?.cua_driver;
   if (pin?.schema_version !== 1 || !exactVersion.test(pin.electron) || !exactVersion.test(pin.node) || !digest.test(pin.node_headers_sha256 ?? "")
     || !archives || Object.keys(archives).sort().join(",") !== "darwin-arm64,darwin-x64,win32-x64" || !Object.values(archives).every((value) => digest.test(value))
     || !digest.test(pin.windows_x64?.node_archive_sha256 ?? "") || !exactVersion.test(pin.windows_x64?.python ?? "")
     || !digest.test(pin.windows_x64?.python_archive_sha256 ?? "")
+    || !exactVersion.test(cua?.version ?? "") || !digest.test(cua?.archive_sha256 ?? "")
+    || Object.keys(cua?.files ?? {}).sort().join(",") !== "cua-driver-uia.exe,cua-driver.exe"
+    || !Object.values(cua.files).every(value => digest.test(value))
     || !/^\d{4}\.\d+$/.test(pin.windows_x64?.tzdata ?? "") || !digest.test(pin.windows_x64?.tzdata_archive_sha256 ?? "")
     || !exactVersion.test(pin.windows_x64?.cldr ?? "") || !digest.test(pin.windows_x64?.cldr_archive_sha256 ?? "")) {
     throw new Error("app/native/runtime.json is not a valid client runtime pin");

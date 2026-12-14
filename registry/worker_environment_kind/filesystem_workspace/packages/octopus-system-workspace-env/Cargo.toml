@@ -31,6 +31,7 @@ tracing = "0.1.44"
 octopus-applypatch = { path = "../octopus-applypatch" }
 octopus-descriptors = { path = "../../../../../crates/octopus-descriptors" }
 octopus-file-search = { path = "../octopus-file-search" }
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
 octopus-file-system = { path = "../../../process_session/packages/octopus-file-system" }
 octopus-interfaces = { path = "../../../../../crates/octopus-interfaces" }
 octopus-tool-door-runtime = { package = "octopus-process-session-tool-runtime", path = "../../../process_session/packages/octopus-process-session-tool-runtime" }

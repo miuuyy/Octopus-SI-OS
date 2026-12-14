@@ -3,6 +3,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 const { cloneFiles } = require("./copy-macos.cjs");
+const { noticeFiles } = require("./desktop-notices.cjs");
 
 const appRoot = path.resolve(__dirname, "..");
 const repoRoot = path.dirname(appRoot);
@@ -26,6 +27,11 @@ function main(argv) {
   fs.copyFileSync(path.join(releaseSources, "install.sh"), installer);
   fs.chmodSync(installer, 0o755);
   const assets = [image, installer];
+  for (const file of noticeFiles) {
+    const target = path.join(options.output, file);
+    fs.copyFileSync(path.join(options.bundle, "Contents", "Resources", "app", file), target);
+    assets.push(target);
+  }
   writeChecksums(options.output, assets);
   const notes = renderNotes(options.output, version, architecture);
   for (const asset of assets) console.log(`${path.basename(asset)}\t${fs.statSync(asset).size}`);

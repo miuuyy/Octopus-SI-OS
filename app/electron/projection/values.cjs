@@ -1,6 +1,6 @@
 const hostPlatform = require("../hostPlatform.cjs");
-const { moveFile, syncDirectory } = require("../windowsStorage.cjs");
-module.exports = { arrayValue, atomicWriteJson, capSetStrings, contentHashHex, createJsonFile, dedupeRows, descriptorIdentity, endpointId, exactObjectKeys, filterByString, groupRowsBy, interfaceActivationRefs, interfaceArtifactTransferProjection, interfaceBindingArtifactNames, interfaceBindingId, isAdmittedInterfaceArtifactMovement, isEeInstanceJsonPath, isPathInside, isPlainRecord, isRunRecordJsonPath, isSortedUniqueStrings, isStringPathMap, ledgerArtifactId, ledgerArtifactLabel, limitRows, mapConcurrentOrdered, numberValue, objectOrEmpty, requiredAbsolutePath, requiredApplicationOperationId, requiredArtifactBindingId, requiredBoolean, requiredContentHash, requiredContractToken, requiredDigest, requiredLocalPackageId, requiredSafeRegistryId, requiredSafeToolId, requiredString, rowTimeMs, safeInterfacePathSegment, streamFragmentValue, stringValue, syncDirectory, timestampOf, topologyArtifactRow, unixSocketReadiness, validJsonPointer, validWorkerEnvironmentFormation, validateAuthoredInterfaceBinding };
+const { absoluteHostPath, moveFile, syncDirectory } = require("../windowsStorage.cjs");
+module.exports = { arrayValue, atomicWriteJson, capSetStrings, contentHashHex, createJsonFile, dedupeRows, descriptorIdentity, endpointId, exactObjectKeys, filterByString, groupRowsBy, interfaceActivationRefs, interfaceArtifactTransferProjection, interfaceBindingArtifactNames, interfaceBindingId, isAdmittedInterfaceArtifactMovement, isEeInstanceJsonPath, isPathInside, isPlainRecord, isRunRecordJsonPath, isSortedUniqueStrings, isStringPathMap, ledgerArtifactId, ledgerArtifactLabel, limitRows, mapConcurrentOrdered, numberValue, objectOrEmpty, requiredAbsolutePath, requiredApplicationOperationId, requiredArtifactBindingId, requiredBoolean, requiredContentHash, requiredContractToken, requiredDigest, requiredLocalPackageId, requiredSafeRegistryId, requiredSafeToolId, requiredString, rowTimeMs, safeInterfacePathSegment, streamFragmentValue, stringValue, syncDirectory, timestampOf, topologyArtifactRow, unixSocketReadiness, validHostSlotPath, validJsonPointer, validWorkerEnvironmentFormation, validateAuthoredInterfaceBinding };
 
 const fsSync = require("node:fs");
 const fs = require("node:fs/promises");
@@ -212,6 +212,10 @@ function isRunRecordJsonPath(file) {
 
 function isEeInstanceJsonPath(file) {
   return path.extname(file) === ".json" && path.basename(path.dirname(file)) === "ee_instances";
+}
+
+function validHostSlotPath(slot, root) {
+  return (slot === "host_filesystem_root" && root === "/") || absoluteHostPath(root);
 }
 
 function isStringPathMap(value) {

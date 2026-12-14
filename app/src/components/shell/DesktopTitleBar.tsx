@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type Ref } from "react";
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type Ref } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useShouldReduceMotion } from "../../appearance";
 import { Glyph, type GlyphName } from "../IconGlyphs";
@@ -10,9 +10,12 @@ import {
   TITLEBAR_END_INSET_PX,
   TITLEBAR_SAFE_LEFT_GAP_PX,
   TITLEBAR_TRAY_RIGHT_OFFSET_PX,
+  windowsTitlebarLayout,
 } from "../../shell/shellMetrics";
 import { ShellTooltip } from "./ShellTooltip";
 import { useTranslate } from "../../i18n/I18nProvider";
+
+export const WindowsMenuHost = createContext<((host: HTMLDivElement | null) => void) | null>(null);
 
 type Props = {
   accessProfile: OctopusClientAccessProfile;
@@ -101,8 +104,8 @@ export function DesktopTitleBar({
   const reduceMotion = useShouldReduceMotion();
   const isElectron = Boolean(window.octopusTransport);
   const windows = window.octopusTransport?.platform === "win32";
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [menuError, setMenuError] = useState("");
+  const Tools = windows ? WindowsTitlebarTools : Fragment;
+  const menuHost = useContext(WindowsMenuHost);
   const [uncontrolledFullScreen, setUncontrolledFullScreen] = useState(false);
   const [uncontrolledNativeInset, setUncontrolledNativeInset] = useState(isElectron && !windows ? NATIVE_CONTROL_INSET_DEFAULT_PX : 0);
   const fullScreen = controlledFullScreen ?? uncontrolledFullScreen;
@@ -166,15 +169,24 @@ export function DesktopTitleBar({
         ? Math.ceil(systemTrayRef.current.getBoundingClientRect().width) + TITLEBAR_TRAY_RIGHT_OFFSET_PX
         : 0;
       setTrayWidth((previous) => (previous === nextTrayWidth ? previous : nextTrayWidth));
-      const left = Math.ceil(controlsRect.right - headerRect.left) + TITLEBAR_CLUSTER_GAP_PX;
+      const left = (windows
+        ? Math.ceil(controlsRect.width) + TITLEBAR_SAFE_LEFT_GAP_PX
+        : Math.ceil(controlsRect.right - headerRect.left)) + TITLEBAR_CLUSTER_GAP_PX;
       const right = Math.ceil(paneActionsRect.width + nextTrayWidth + TITLEBAR_END_INSET_PX);
       if (windows) {
         const dockWidth = header.querySelector<HTMLElement>("[data-app-navigation-rail]")?.scrollWidth ?? 0;
-        const minimumDragSpace = 42;
-        const stacked = !fullScreen && left + right + dockWidth + minimumDragSpace > headerRect.width;
-        header.toggleAttribute("data-stacked-tools", stacked);
-        if (stacked) header.style.setProperty("--windows-action-width", Math.ceil(paneActionsRect.width) + "px");
-        else header.style.removeProperty("--windows-action-width");
+        const layout = windowsTitlebarLayout({
+          captionWidth: header.querySelector<HTMLElement>(".app-titlebar-drag-region")?.clientWidth ?? headerRect.width,
+          viewportWidth: document.documentElement.clientWidth,
+          controls: left,
+          tray: nextTrayWidth,
+          navigation: dockWidth,
+          actions: Math.ceil(paneActionsRect.width),
+          fullScreen,
+        });
+        header.toggleAttribute("data-tool-strip", layout.strip);
+        header.toggleAttribute("data-lower-controls", layout.lowerControls);
+        header.style.setProperty("--windows-strip-left", layout.stripLeft + "px");
       }
       onSlotWidthsChange({ left, right });
     };
@@ -185,6 +197,8 @@ export function DesktopTitleBar({
       observer.observe(headerRef.current);
       const navigation = headerRef.current.querySelector<HTMLElement>("[data-app-navigation-rail]");
       if (navigation) observer.observe(navigation);
+      const caption = headerRef.current.querySelector<HTMLElement>(".app-titlebar-drag-region");
+      if (windows && caption) observer.observe(caption);
     }
     observer.observe(controls);
     observer.observe(paneActions);
@@ -207,6 +221,14 @@ export function DesktopTitleBar({
     windows,
   ]);
 
+  const sidebarButton = !systemOverlayOpen && sidebarAvailable ? <TitlebarButton
+    buttonRef={sidebarToggleRef}
+    glyph={sidebarOpen ? "sidebarOpen" : "sidebarClosed"}
+    label={`${sidebarOpen ? "Hide" : "Show"} sidebar`}
+    onClick={onToggleSidebar}
+    shortcut={formatKeyboardShortcuts(shortcuts.toggle_sidebar ?? [])}
+  /> : null;
+
   return (
     <header
       aria-label="Window navigation"
@@ -219,36 +241,7 @@ export function DesktopTitleBar({
     >
       {!fullScreen ? <div aria-hidden="true" className="app-titlebar-drag-region" /> : null}
       <div className="app-titlebar-controls no-drag" ref={controlsRef}>
-        {windows ? (
-          <ShellTooltip asChild label="Octopus menu" shortcut="Alt">
-            <button
-              aria-label="Octopus menu"
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              className="app-titlebar-action windows-menu-button"
-              type="button"
-              onClick={(event) => {
-                const transport = window.octopusTransport;
-                if (menuOpen) return;
-                if (!transport?.showWindowsMenu) {
-                  setMenuError("The application menu is unavailable.");
-                  return;
-                }
-                const anchor = event.currentTarget.getBoundingClientRect();
-                setMenuOpen(true);
-                setMenuError("");
-                void transport.showWindowsMenu({ x: Math.round(anchor.left), y: Math.ceil(anchor.bottom) })
-                  .catch((error) => setMenuError(error instanceof Error ? error.message : String(error)))
-                  .finally(() => setMenuOpen(false));
-              }}
-            >
-              <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeLinecap="round">
-                <path d="M2 3.5h12M2 8h12M2 12.5h12" />
-              </svg>
-            </button>
-          </ShellTooltip>
-        ) : null}
-        {menuError ? <button type="button" aria-live="assertive" className="windows-menu-error" onClick={() => setMenuError("")}>{menuError}</button> : null}
+        {windows ? sidebarButton : null}
         {!systemOverlayOpen && !homeIsDesktop ? (
           <span className="app-titlebar-history">
             <TitlebarButton
@@ -268,90 +261,143 @@ export function DesktopTitleBar({
             />
           </span>
         ) : null}
-        {!systemOverlayOpen && sidebarAvailable ? <TitlebarButton
-          buttonRef={sidebarToggleRef}
-          glyph={sidebarOpen ? "sidebarOpen" : "sidebarClosed"}
-          label={`${sidebarOpen ? "Hide" : "Show"} sidebar`}
-          onClick={onToggleSidebar}
-          shortcut={formatKeyboardShortcuts(shortcuts.toggle_sidebar ?? [])}
-        /> : null}
+        {!windows ? sidebarButton : null}
+        {windows && !fullScreen ? <div className="windows-menu-host" ref={menuHost} /> : null}
       </div>
-      <AnimatePresence initial={false}>
-        {dock ? (
-          <motion.div
-            animate={{ opacity: 1, y: 0 }}
-            className="app-titlebar-dock-slot"
-            exit={{ opacity: 0, y: -4 }}
-            initial={{ opacity: 0, y: -4 }}
-            key="top-dock"
-            transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-          >
-            {dock}
-          </motion.div>
+      <Tools>
+        <AnimatePresence initial={false}>
+          {dock ? (
+            <motion.div
+              animate={{ opacity: 1, y: 0 }}
+              className="app-titlebar-dock-slot"
+              exit={{ opacity: 0, y: -4 }}
+              initial={{ opacity: 0, y: -4 }}
+              key="top-dock"
+              transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            >
+              {dock}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+        {context ? (
+          <div className={`app-titlebar-surface-context-slot${surfaceContextRedundant && !contextTransfer ? " is-redundant" : ""}`}>
+            <span
+              className={`app-titlebar-surface-context${contextTransfer ? " is-transferable no-drag" : ""}`}
+              onPointerDown={contextTransfer}
+            >
+              {context.glyph ? <Glyph className="icon-xs shrink-0" name={context.glyph} size={15} /> : null}
+              <span title={context.title}>{context.title}</span>
+              {surfaceContextAccessory}
+            </span>
+          </div>
         ) : null}
-      </AnimatePresence>
-      {context ? (
-        <div className={`app-titlebar-surface-context-slot${surfaceContextRedundant && !contextTransfer ? " is-redundant" : ""}`}>
-          <span
-            className={`app-titlebar-surface-context${contextTransfer ? " is-transferable no-drag" : ""}`}
-            onPointerDown={contextTransfer}
-          >
-            {context.glyph ? <Glyph className="icon-xs shrink-0" name={context.glyph} size={15} /> : null}
-            <span title={context.title}>{context.title}</span>
-            {surfaceContextAccessory}
-          </span>
-        </div>
-      ) : null}
-      {!systemOverlayOpen && !primaryPaneBlocked && surfaceTitle ? (
-        <div className="app-titlebar-surface-title-inline">
-          <button
-            aria-label={onSurfaceTitleClick ? `Close ${surfaceTitle}` : surfaceTitle}
-            className="app-titlebar-surface-title no-drag"
-            onClick={onSurfaceTitleClick}
-            type="button"
-          >
-            {onSurfaceTitleClick ? <Glyph className="icon-2xs" name="chevronUp" size={12} /> : null}
-            <span>{surfaceTitle}</span>
-          </button>
-        </div>
-      ) : null}
-      <div
-        className="app-titlebar-pane-actions no-drag"
-        data-pane-role="primary"
-        hidden={systemOverlayOpen || primaryPaneBlocked}
-        inert={contentDisabled || systemOverlayOpen || primaryPaneBlocked}
-        ref={paneActionsRef}
-        style={{ right: windows ? "var(--windows-actions-right)" : trayWidth + TITLEBAR_END_INSET_PX }}
-      >
-        <div className="workspace-pane-header-actions no-drag" ref={onPrimaryActionsHostChange} />
-        {(systemOverlayOpen ? [] : surfaceActions).map((surfaceAction) => (
-          <TitlebarButton
-            actionId={surfaceAction.actionId}
-            badge={surfaceAction.badge}
-            glyph={surfaceAction.glyph}
-            key={surfaceAction.label}
-            label={surfaceAction.label}
-            onClick={surfaceAction.onClick}
-            open={surfaceAction.pressed}
-            surfaceAction
-          />
-        ))}
-        {!systemOverlayOpen ? (
-          <TitlebarButton
-            glyph="splitPane"
-            label={secondaryPaneOpen ? t("shell.pane.closeSecondary") : t("shell.pane.openSecondary")}
-            onClick={onToggleSecondaryPane}
-            open={secondaryPaneOpen}
-            shortcut={formatKeyboardShortcuts(shortcuts.toggle_split ?? [])}
-          />
+        {!systemOverlayOpen && !primaryPaneBlocked && surfaceTitle ? (
+          <div className="app-titlebar-surface-title-inline">
+            <button
+              aria-label={onSurfaceTitleClick ? `Close ${surfaceTitle}` : surfaceTitle}
+              className="app-titlebar-surface-title no-drag"
+              onClick={onSurfaceTitleClick}
+              type="button"
+            >
+              {onSurfaceTitleClick ? <Glyph className="icon-2xs" name="chevronUp" size={12} /> : null}
+              <span>{surfaceTitle}</span>
+            </button>
+          </div>
         ) : null}
-      </div>
-      {systemTray ? (
-        <div className="app-titlebar-system-tray no-drag" ref={systemTrayRef}>
-          {systemTray}
+        <div
+          className="app-titlebar-pane-actions no-drag"
+          data-pane-role="primary"
+          hidden={systemOverlayOpen || primaryPaneBlocked}
+          inert={contentDisabled || systemOverlayOpen || primaryPaneBlocked}
+          ref={paneActionsRef}
+          style={{ right: windows ? "var(--windows-actions-right)" : trayWidth + TITLEBAR_END_INSET_PX }}
+        >
+          <div className="workspace-pane-header-actions no-drag" ref={onPrimaryActionsHostChange} />
+          {(systemOverlayOpen ? [] : surfaceActions).map((surfaceAction) => (
+            <TitlebarButton
+              actionId={surfaceAction.actionId}
+              badge={surfaceAction.badge}
+              glyph={surfaceAction.glyph}
+              key={surfaceAction.label}
+              label={surfaceAction.label}
+              onClick={surfaceAction.onClick}
+              open={surfaceAction.pressed}
+              surfaceAction
+            />
+          ))}
+          {!systemOverlayOpen ? (
+            <TitlebarButton
+              glyph="splitPane"
+              label={secondaryPaneOpen ? t("shell.pane.closeSecondary") : t("shell.pane.openSecondary")}
+              onClick={onToggleSecondaryPane}
+              open={secondaryPaneOpen}
+              shortcut={formatKeyboardShortcuts(shortcuts.toggle_split ?? [])}
+            />
+          ) : null}
         </div>
-      ) : null}
+        {systemTray ? (
+          <div className="app-titlebar-system-tray no-drag" ref={systemTrayRef}>
+            {systemTray}
+          </div>
+        ) : null}
+      </Tools>
     </header>
+  );
+}
+
+function WindowsTitlebarTools({ children }: { children: ReactNode }) {
+  const t = useTranslate();
+  const row = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ previous: false, next: false });
+
+  useLayoutEffect(() => {
+    const container = row.current;
+    const scroll = viewport.current;
+    const content = track.current;
+    if (!container || !scroll || !content) return;
+    const update = () => {
+      const overflow = content.scrollWidth > container.clientWidth && container.clientWidth > 0;
+      const previous = overflow && scroll.scrollLeft > 0.5;
+      const next = overflow && scroll.scrollLeft + scroll.clientWidth < scroll.scrollWidth - 0.5;
+      setEdges(old => old.previous === previous && old.next === next ? old : { previous, next });
+    };
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      if (scroll.scrollWidth <= scroll.clientWidth) return;
+      event.preventDefault();
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? scroll.clientWidth
+        : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 28 : 1;
+      scroll.scrollLeft += event.deltaY * unit;
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(container);
+    observer.observe(scroll);
+    observer.observe(content);
+    scroll.addEventListener("scroll", update);
+    scroll.addEventListener("wheel", wheel, { passive: false });
+    update();
+    return () => {
+      observer.disconnect();
+      scroll.removeEventListener("scroll", update);
+      scroll.removeEventListener("wheel", wheel);
+    };
+  }, []);
+
+  const page = (direction: number) => {
+    const scroll = viewport.current;
+    if (scroll) scroll.scrollBy({ left: direction * Math.max(28, scroll.clientWidth - 28) });
+  };
+  const overflow = edges.previous || edges.next;
+  return (
+    <div className="windows-titlebar-tools" ref={row}>
+      {overflow ? <TitlebarButton disabled={!edges.previous} glyph="navigateBack" label={t("shell.titlebar.scrollToolsLeft")} onClick={() => page(-1)} /> : null}
+      <div className="windows-titlebar-scroll" ref={viewport}>
+        <div className="windows-titlebar-track" ref={track}>{children}</div>
+      </div>
+      {overflow ? <TitlebarButton disabled={!edges.next} glyph="navigateBack" glyphClassName="-scale-x-100" label={t("shell.titlebar.scrollToolsRight")} onClick={() => page(1)} /> : null}
+    </div>
   );
 }
 

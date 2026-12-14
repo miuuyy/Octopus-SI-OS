@@ -85,7 +85,7 @@ async function compile(entry, stubs) {
   return module.exports;
 }
 
-const appearance = `export const useAppearance = () => ({ darkCodeTheme: "github", lightCodeTheme: "solarized", themeMode: "dark", codeFontSize: 12 }); export const applyAppearance = () => {};`;
+const appearance = `export const useAppearance = () => ({ darkCodeTheme: "github", lightCodeTheme: "solarized", themeMode: "dark", codeFontSize: 12 }); export const applyAppearance = () => {}; export const useShouldReduceMotion = () => false;`;
 const themes = `export const octopusDiffThemeName = (kind, id) => \`octopus-\${kind}-\${id}\`; export const registerOctopusDiffThemes = () => { globalThis.__files.themeRegistrations += 1; };`;
 const nothing = (...names) => names.map((name) => `export function ${name}() { return null; }`).join("\n");
 const editorModules = compile("src/components/files/FilesCodeEditor.tsx", {

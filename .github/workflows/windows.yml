@@ -33,10 +33,14 @@ jobs:
         run: npm --prefix app ci --ignore-scripts
       - name: Build the native filesystem module
         run: node app/native/build.cjs
+      - name: Exercise extensions, private settings and Home archival as the Windows user
+        run: node --test app/scripts/test-client-extensions.cjs app/scripts/test-private-configuration.cjs app/scripts/test-windows-home-archive.cjs
+      - name: Read setup progress from a second Windows process
+        run: node app/scripts/test-client-setup.cjs --live-progress
       - name: Check private storage, named pipes and desktop interactions
         run: |
           ./.github/windows-test-owner.ps1
-          node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs
+          node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs app/scripts/test-windows-document.cjs app/scripts/test-windows-desktop-host.cjs app/scripts/test-windows-desktop-registry.cjs registry/worker_environment_kind/desktop_session/packages/octopus-system-gui-env/native/windows/driver.test.cjs
   contracts:
     name: Windows storage and process contracts
     concurrency:
@@ -68,7 +72,7 @@ jobs:
           $output = Join-Path $PWD "target/$target/debug"
           $env:OCTOPUS_WINDOWS_PROCESS_AUTHORITY = Join-Path $output 'octopus-windows-process-authority.exe'
           $checks = @(
-            '-p octopus-file-storage --lib windows_publication_retains_evidence_through_reclamation'
+            '-p octopus-file-storage --lib windows_publication_'
             '-p octopus-ledger-store --lib durable_log_replays_bit_identical'
             '-p octopus-app --bin octopus control_socket_path_is_the_right_to_stop_and_restart_the_instance'
             '-p octopus-app --bin octopus offline_home_bootstrap_initializes_empty_home_idempotently_without_daemon'
@@ -76,6 +80,7 @@ jobs:
             '-p octopus-process-session-tool-runtime --test windows_authority'
             '-p octopus-process-session-tool-runtime --lib windows_delegation_'
             '-p octopus-verifiers --test windows_delegation'
+            '-p octopus-browser-session-env --lib native_transport_authenticates_admitted_body_and_preserves_partial_and_chunked_frames'
             '-p octopus-workspace-substrate -p octopus-system-workspace-env -p octopus-system-room-env --lib -- windows_room_'
             '-p octopus-system-room-env --test tool_process_lifecycle -- --exact file_write_process_reports_active_before_completion_and_accepts_release'
             '-p octopus-system-room-env --test tool_process_lifecycle -- --exact ordered_file_write_process_reports_durable_partial_effects'
@@ -97,7 +102,44 @@ jobs:
             }
             throw 'Windows contract checks failed'
           }
+  provider:
+    name: Windows managed Codex provider
+    runs-on: windows-2025
+    timeout-minutes: 180
+    concurrency:
+      group: windows-provider-source
+      cancel-in-progress: false
+    env:
+      PROVIDER: registry/interface/world_provider_codex/packages/octopus-provider-codex/managed-cli
+    steps:
+      - run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.3
+      - uses: actions/cache@v5
+        id: provider
+        with:
+          path: ${{ runner.temp }}/managed-provider
+          key: codex-windows-x64-${{ hashFiles('registry/interface/world_provider_codex/packages/octopus-provider-codex/managed-cli/windows*', 'registry/interface/world_provider_codex/packages/octopus-provider-codex/managed-cli/release.json') }}
+      - name: Build the pinned provider for Windows AppContainer
+        if: steps.provider.outputs.cache-hit != 'true'
+        run: node "$env:PROVIDER/windows-build.cjs" build "$env:RUNNER_TEMP/managed-provider"
+      - name: Verify the source pin and executable
+        run: node "$env:PROVIDER/windows-build.cjs" verify "$env:RUNNER_TEMP/managed-provider"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: managed-codex-windows-x64
+          path: ${{ runner.temp }}/managed-provider/
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 1
   desktop:
+    needs: provider
     name: Windows x64 desktop and CLI
     concurrency:
       group: windows-installer-${{ github.workflow }}-${{ github.ref }}
@@ -150,25 +192,44 @@ jobs:
           $env:Path.Split(';') | Where-Object { $_ -and $_ -notin $originalPath -and (Test-Path -LiteralPath $_) } | Select-Object -Unique >> $env:GITHUB_PATH
       - name: Install locked desktop dependencies
         run: npm --prefix app ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: managed-codex-windows-x64
+          path: ${{ runner.temp }}/managed-provider/
       - name: Compile desktop, providers, runtime and installer
+        env:
+          OCTOPUS_WINDOWS_CODEX_BUILD: ${{ runner.temp }}/managed-provider
         id: package
         run: npm --prefix app run package:windows
       - name: Install, boot a temporary Home and uninstall
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        run: |
-          ./.github/windows-test-owner.ps1
-          node app/scripts/test-windows-installation.cjs
+        run: node app/scripts/test-windows-installation.cjs
       - name: Record the verified installer for release assembly
         shell: bash
         working-directory: app/build
         run: |
           set -euo pipefail
-          installer="Octopus-$(node -p "require('../package.json').version")-windows-x64-setup.exe"
+          version="$(node -p "require('../package.json').version")"
+          installer="Octopus-$version-windows-x64-setup.exe"
           test -s "$installer"
           mkdir release-windows
           mv "$installer" release-windows/
           cd release-windows
-          sha256sum "$installer" > checksums.txt
+          digest="$(sha256sum "$installer" | cut -d' ' -f1)"
+          sed -e "s/{{version}}/$version/g" -e "s/{{sha256}}/$digest/g" ../../release/install.ps1 > install.ps1
+          sha256sum "$installer" install.ps1 > checksums.txt
+      - name: Check the release script in Windows PowerShell
+        shell: powershell
+        working-directory: app/build/release-windows
+        run: |
+          $installer = Get-Item .\Octopus-*-windows-x64-setup.exe
+          .\install.ps1 -InstallerPath $installer.FullName -VerifyOnly
+          try {
+            .\install.ps1 -InstallerPath "$env:SystemRoot\System32\where.exe" -VerifyOnly
+            throw 'The release script accepted a different executable'
+          } catch {
+            if ($_.Exception.Message -notlike 'SHA-256 mismatch*') { throw }
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: Octopus-windows-x64

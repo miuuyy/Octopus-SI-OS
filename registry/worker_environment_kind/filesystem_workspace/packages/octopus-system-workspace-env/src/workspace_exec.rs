@@ -98,10 +98,20 @@ pub(crate) async fn start_command(
         tool_id: tool_id.to_string(),
         reason: "persistent room process requires descriptor-inherited PATH".to_string(),
     })?;
+    #[cfg(unix)]
     let home = std::env::var("HOME").map_err(|_| ToolHandlerError::Execution {
         tool_id: tool_id.to_string(),
         reason: "persistent room process requires descriptor-inherited HOME".to_string(),
     })?;
+    let mut env: std::collections::BTreeMap<String, String> = inherited_env
+        .iter()
+        .filter_map(|name| std::env::var(name).ok().map(|value| (name.clone(), value)))
+        .collect();
+    #[cfg(windows)]
+    env.retain(|name, _| !name.eq_ignore_ascii_case("PATH"));
+    env.insert("PATH".into(), path);
+    #[cfg(unix)]
+    env.insert("HOME".into(), home);
     let limits = octopus_workspace_substrate::WorkspaceProcessLimits {
         max_processes_per_worker_environment: required_handler_usize(
             tool_id,
@@ -137,11 +147,7 @@ pub(crate) async fn start_command(
             sandbox_mode,
             argv,
             cwd.as_path().to_path_buf(),
-            inherited_env
-                .iter()
-                .filter_map(|name| std::env::var(name).ok().map(|value| (name.clone(), value)))
-                .chain([("HOME".to_string(), home), ("PATH".to_string(), path)])
-                .collect(),
+            env,
             tty,
             yield_time_ms,
             max_output_bytes,
@@ -655,13 +661,10 @@ pub(crate) fn command_argv(
                         reason: "PowerShell does not have a login shell mode".to_string(),
                     });
                 }
-                return Ok(vec![
-                    requested_shell,
-                    "-NoLogo".into(),
-                    "-NoProfile".into(),
-                    "-Command".into(),
-                    command.to_string(),
-                ]);
+                return Ok(octopus_workspace_substrate::powershell_command(
+                    &requested_shell,
+                    command,
+                ));
             }
             Ok(vec![
                 requested_shell,

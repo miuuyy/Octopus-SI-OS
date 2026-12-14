@@ -16,43 +16,53 @@
 }
 
 .chat-tooltip {
-  --font-ui-weight: 430;
-  --tooltip-gap: var(--native-popover-gap, var(--spacing));
+  --tooltip-line-height: max(calc(var(--spacing) * 4.5), 1.2em);
+  --tooltip-padding-block: calc(var(--spacing) * 1.25);
+  --tooltip-padding-inline: calc(var(--spacing) * 3);
   position: fixed;
   block-size: fit-content;
   inline-size: max-content;
   max-height: calc(100vh - 16px);
   max-inline-size: min(20rem, calc(100vw - 16px));
-  transform: translate(-50%, calc(-100% - var(--tooltip-gap)));
+  transform: translate(-50%, -100%);
   border: 1px solid var(--tooltip-border-color, color-mix(in oklab, currentColor 5%, transparent));
   border-radius: var(--radius-2xl);
   background: var(--tooltip-background-color, var(--color-background-tooltip));
-  padding: 5px 12px;
+  padding: var(--tooltip-padding-block) var(--tooltip-padding-inline);
   color: var(--tooltip-text-color, var(--color-text-tooltip));
   corner-shape: round;
   box-shadow: var(--tooltip-box-shadow, 0 8px 18px #0f172a33);
-  font-size: var(--tooltip-font-size, var(--text-sm));
-  font-weight: var(--tooltip-font-weight, var(--font-ui-weight));
-  line-height: var(--tooltip-line-height, 18px);
+  font-size: var(--tooltip-font-size, var(--ui-font-13));
+  font-weight: var(--tooltip-font-weight, var(--font-ui-weight, 430));
+  line-height: var(--tooltip-line-height);
   letter-spacing: -.15px;
   text-align: center;
   white-space: normal;
-  overflow: auto;
+  overflow: clip;
   overflow-wrap: break-word;
   user-select: none;
   pointer-events: none;
 }
 
+@media (forced-colors: active) {
+  :root {
+    --tooltip-background-color: Canvas;
+    --tooltip-text-color: CanvasText;
+    --tooltip-border-color: CanvasText;
+    --tooltip-box-shadow: none;
+  }
+}
+
 .chat-tooltip[data-side="bottom"] {
-  transform: translate(-50%, var(--tooltip-gap));
+  transform: translateX(-50%);
 }
 
 .chat-tooltip[data-side="right"] {
-  transform: translate(var(--tooltip-gap), -50%);
+  transform: translateY(-50%);
 }
 
 .chat-tooltip[data-side="left"] {
-  transform: translate(calc(-100% - var(--tooltip-gap)), -50%);
+  transform: translate(-100%, -50%);
 }
 
 .chat-tooltip.is-activity-target code {

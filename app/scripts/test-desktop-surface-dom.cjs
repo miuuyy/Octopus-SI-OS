@@ -63,6 +63,12 @@ test('application pane hides native layer under overlays and detaches to the wid
   await f.click('Computer use settings');assert.deepEqual(settingsCommands.slice(-2),[{settingsSection:'computer-use'},['open_settings','surface',{sectionId:'computer-use'}]]);
   await render(false);assert.equal(views.at(-1).operation,'detach');assert(calls.some(c=>c.operation==='pause_view'));
   await render(true);await f.tick();assert.equal(views.at(-1).operation,'attach');assert.notEqual(views.at(-1).viewId,views[0].viewId);
+  const permissionCalls=[];
+  f.w.octopusTransport.platform='darwin';
+  f.w.octopusTransport.openDesktopPermissions=async request=>{permissionCalls.push(request);return {opened:true};};
+  props.surface.data.native_presentations[0].phase='permission_required';
+  await render(true);await f.tick();assert.equal(views.at(-1).operation,'detach');assert.deepEqual(permissionCalls,[]);
+  await f.click('Review permissions');assert.deepEqual(permissionCalls,[{workerEnvironmentId:'room',surfaceId:'desktop',runId:'room-run'}]);
  } finally {await f.close();}
 });
 
@@ -91,13 +97,16 @@ test('desktop controls reject stale room completions and allow Stop to preempt a
 test('upfront settings persists the real enable gate, requests setup only explicitly, and refetches OS status on focus',async()=>{
  const f=fixture(),calls=[];let enabled=false,ready=false;
  const status=()=>({enabled,ready,permissions:[{kind:'screen_capture',status:ready?'granted':'not_granted'},{kind:'accessibility',status:ready?'granted':'not_granted'}]});
- f.w.octopusTransport={desktopComputerUseSettings:async request=>{calls.push(request);if(request.operation==='set_enabled')enabled=request.enabled;return status();}};
+ f.w.octopusTransport={desktopComputerUseSettings:async request=>{calls.push(request);if(request.operation==='set_enabled')enabled=request.enabled;return request.operation==='setup'?{opened:true}:status();}};
  try {
   await React.act(async()=>f.root.render(React.createElement(ComputerUseSettingsSection)));await f.tick();assert.deepEqual(calls,[{operation:'status'}]);assert.equal(f.button('Enable Computer use').getAttribute('aria-checked'),'false');
   await f.click('Enable Computer use');await f.tick();assert.deepEqual(calls.slice(1,3),[{operation:'set_enabled',enabled:true},{operation:'setup'}]);assert.equal(f.button('Enable Computer use').getAttribute('aria-checked'),'true');
-  ready=true;await React.act(async()=>f.w.dispatchEvent(new f.w.Event('focus')));await f.tick();assert.match(f.w.document.body.textContent,/Ready to use apps you approve/);
+  ready=true;await React.act(async()=>f.w.dispatchEvent(new f.w.Event('focus')));await f.tick();assert.match(f.w.document.body.textContent,/Screen Recording and Accessibility are allowed/);
   const setupCount=calls.filter(c=>c.operation==='setup').length;await f.click('Enable Computer use');await f.tick();assert.equal(enabled,false);assert.equal(calls.filter(c=>c.operation==='setup').length,setupCount);
   await f.click('Enable Computer use');await f.tick();assert.equal(enabled,true);assert.equal(calls.filter(c=>c.operation==='setup').length,setupCount,'already granted OS access does not automatically request permission');
   assert.match(f.w.document.body.textContent,/Always-allowed apps/);
+  f.w.octopusTransport.desktopComputerUseSettings=async request=>{if(request.operation==='setup')throw new Error('Helper closed');return status();};
+  await f.click('Manage');await f.tick();assert.match(f.w.document.body.textContent,/Helper closed/);
+  await f.click('Check status');await f.tick();assert.doesNotMatch(f.w.document.body.textContent,/Helper closed/);
  } finally {await f.close();}
 });

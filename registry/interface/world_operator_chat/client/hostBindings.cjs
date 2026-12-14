@@ -2,7 +2,7 @@ module.exports = { validatePlannedHostBindings };
 
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { absolutePath, requiredArray, requiredObject, requiredString } = require("./values.cjs");
+const { absolutePath, doorRootPath, requiredArray, requiredObject, requiredString } = require("./values.cjs");
 
 const hostFormedSlots = new Set([
   "registry_interface_root", "registry_ee_template_root", "registry_artifact_root",
@@ -23,7 +23,7 @@ async function validatePlannedHostBindings({ octopusHome, registryRoot, plan }) 
   const defaults = requiredObject(host.root_refs, "host.root_refs");
   for (const [slot, root] of Object.entries(defaults)) {
     rootSlot(slot, "host root slot");
-    absolutePath(root, `host.root_refs.${slot}`);
+    doorRootPath(slot, root, `host.root_refs.${slot}`);
   }
   const pending = new Map(requiredArray(plan.writes, "plan.writes").map(write => [
     absolutePath(write.filePath, "planned descriptor path"), write.content,
@@ -57,7 +57,7 @@ async function validatePlannedHostBindings({ octopusHome, registryRoot, plan }) 
     for (const [slot, binding] of Object.entries(overrides)) {
       rootSlot(slot, `${id} host slot`);
       if (privateHostSlots.has(slot)) throw new Error(`Interface '${id}' cannot override host-formed root slot '${slot}'`);
-      absolutePath(requiredObject(binding, `${id}.host_slots.${slot}`).path, `${id}.host_slots.${slot}.path`);
+      doorRootPath(slot, requiredObject(binding, `${id}.host_slots.${slot}`).path, `${id}.host_slots.${slot}.path`);
       available.add(slot);
     }
     const life = await read("interface", id, "life.json");

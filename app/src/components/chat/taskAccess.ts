@@ -13,7 +13,7 @@ export function normalizeTaskAccessMode(value: unknown): TaskAccessMode {
 export function taskAccessModeFromDoorHostSlots(
   doorHostSlots: Readonly<Record<string, Readonly<Record<string, string>>>>,
 ): TaskAccessMode {
-  return Object.values(doorHostSlots).some((slots) => Boolean(slots[HOST_FILESYSTEM_ROOT_SLOT]))
+  return Object.values(doorHostSlots).some((slots) => slots[HOST_FILESYSTEM_ROOT_SLOT] === "/")
     ? "full_access"
     : "project_access";
 }

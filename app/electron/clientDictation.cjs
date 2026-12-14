@@ -11,6 +11,12 @@ const AUTH_TIMEOUT_MS = 10_000;
 const AUTH_CACHE_MS = 60_000;
 const USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15";
 let authCache = null;
+let authGeneration = 0;
+
+function invalidateClientDictationAuth() {
+  authGeneration += 1;
+  authCache = null;
+}
 
 async function transcribeClientDictation(request, options = {}) {
   const audio = decodeAudio(request);
@@ -31,6 +37,10 @@ async function transcribeClientDictation(request, options = {}) {
 }
 
 async function resolveClientDictationAuth(options = {}, forceRefresh = false) {
+  if (process.platform === "win32" && (!path.isAbsolute(options.codexExecutable || "")
+      || !path.isAbsolute(options.env?.CODEX_HOME || "") || options.cwd !== options.env.CODEX_HOME)) {
+    throw Object.assign(new Error("Windows dictation requires the selected Home's Codex account and executable."), { code: "authorization" });
+  }
   const executable = options.codexExecutable || resolveCodexExecutable(options.env || process.env);
   const authInput = {
     executable,
@@ -88,9 +98,15 @@ function resolveCodexExecutable(env) {
 }
 
 async function resolveCodexAuth(input, forceRefresh) {
-  if (!forceRefresh && authCache && Date.now() - authCache.loadedAt < AUTH_CACHE_MS) return authCache.auth;
+  const generation = authGeneration;
+  const { executable, env: { CODEX_HOME: codexHome } } = input;
+  if (!forceRefresh && authCache && authCache.executable === executable && authCache.codexHome === codexHome
+      && Date.now() - authCache.loadedAt < AUTH_CACHE_MS) return authCache.auth;
   const auth = await discoverCodexAuth(input, true);
-  authCache = { auth, loadedAt: Date.now() };
+  if (authGeneration !== generation) {
+    throw Object.assign(new Error("The ChatGPT account changed during dictation. Try again."), { code: "authorization" });
+  }
+  authCache = { auth, executable, codexHome, loadedAt: Date.now() };
   return auth;
 }
 
@@ -287,6 +303,7 @@ module.exports = {
   resolveCodexExecutable,
   transcribeClientDictation,
   resolveClientDictationAuth,
+  invalidateClientDictationAuth,
   dictationFailure,
 };
 

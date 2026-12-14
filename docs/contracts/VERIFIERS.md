@@ -124,7 +124,10 @@ registry/verifier/<id>/<script>
 }
 ```
 
-The script reads one request JSON on stdin and prints one verdict on stdout:
+The script reads one UTF-8 JSON request on stdin and prints one UTF-8 JSON
+verdict on stdout. A pipe can use a different default encoding from the
+terminal. Python packages read from `sys.stdin.buffer` to preserve Unicode
+in file paths and artifact contents. A passing verdict can be as simple as
 
 ```json
 {"passed": true, "details": {}}

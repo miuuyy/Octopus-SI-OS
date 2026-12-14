@@ -402,7 +402,7 @@ fn tool_path_scope(
     for slot in slots {
         let path = door.interface_driver_config.as_ref().and_then(|config|config.host_slots.get(&slot));
         let value = if let Some(binding) = path {
-            require_absolute("authoring coordinate root override", &binding.path)?;
+            require_door_host_path(&slot, "authoring coordinate root override", &binding.path)?;
             json!({"status":"exact_interface_override","path":binding.path})
         } else {
             json!({"status":"host_binding_not_supplied"})

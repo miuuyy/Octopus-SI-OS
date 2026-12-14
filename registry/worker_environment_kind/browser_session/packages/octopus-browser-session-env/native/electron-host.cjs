@@ -167,7 +167,7 @@ function safePreferences(session) {
 function createBrowserEngineHost({ electron, hostRoot, engineProof, engineMode = 'owned', descriptorHash, windowsStorage, localEndpoint, nativePath, onEvent = () => {} }) {
   const windows = process.platform === 'win32';
   assert(!windows || engineMode === 'standard' && typeof localEndpoint === 'function', 'Windows requires the standard browser engine and a native pipe endpoint');
-  const storage = createBrowserStorage(windowsStorage, nativePath);
+  const storage = createBrowserStorage(windowsStorage, nativePath, hostRoot);
   const engine = engineInfo(engineMode);
   const standard = engineMode === 'standard' ? createStandardEngine(electron) : null;
   const unavailable = capability => failure('engine_capability_unavailable', `${capability} is unavailable in ${engineMode} browser mode`);

@@ -69,6 +69,8 @@ for (const platform of new Set([process.platform, "win32"])) test(`CLI and deskt
     const appRoot = path.join(root, "app"), source = path.join(root, "registry"), outputRoot = path.join(root, "output");
     put(path.join(appRoot, "distribution/generated-outputs.json"), { schema_version: 1, paths: ["registry/interface/provider/generated/"] });
     put(path.join(source, "interface/world_provider_codex/packages/octopus-provider-codex/managed-cli/bootstrap.cjs"), "module.exports = {};\n");
+    const bridgeBin = "interface/world_provider_codex/packages/octopus-provider-codex/opencodex-bridge/bin";
+    for (const ext of ["", ".exe"]) put(path.join(source, bridgeBin, "octopus-opencodex-bridge" + ext), "bridge");
     put(path.join(source, ".octopus-source.json"), { schema_version: 1, id: "test-baseline" });
     put(path.join(source, "worker_environment_kind/test/worker_environment_kind.json"), {
       worker_environment_kind_id: "test", tool_process_bins: ["target/debug/test-tool"],
@@ -111,6 +113,7 @@ for (const platform of new Set([process.platform, "win32"])) test(`CLI and deskt
     }
     const registry = path.join(outputRoot, "local-packages/registry");
     builder.copyRegistrySurface(source, registry);
+    assert.deepEqual(fs.readdirSync(path.join(registry, bridgeBin)), ["octopus-opencodex-bridge" + suffix]);
     builder.copyRegistryBaseline(source, path.join(outputRoot, "registry"), manifest);
     const owned = new Set(), installationReferences = new Set();
     builder.rewriteBundledExecutablePaths(registry, builder.registryExecutableOwnership(registry), owned, installationReferences);

@@ -1,3 +1,4 @@
+const { operatorChatSubmitSuccess } = require("../electron/operatorChatSubmitResult.cjs");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { test, after } = require("node:test");
@@ -239,7 +240,7 @@ function fakeHost() {
       const runId = request.runId || "run-new";
       if (!request.runId) { host.runs.push(runRow(runId, { title: request.text })); host.messages[runId] = []; host.changed("runs"); await settle(2); }
       const seq = host.append(runId, "user", request.text, { id: request.messageId });
-      return { runId, chatInterfaceId: `chat.${runId}`, messageVerdict: { admitted: { seq } }, outboundCursor: null, messageRecovered: false };
+      return operatorChatSubmitSuccess({ runId, chatInterfaceId: `chat.${runId}`, messageVerdict: { admitted: { seq } }, outboundCursor: null, messageRecovered: false });
     },
     windowState: async () => ({ fullScreen: false, nativeControlInset: 0 }),
     windowZoomFactor: () => 1,
@@ -438,8 +439,12 @@ test("a new side task tab becomes the run its first message creates", { timeout:
   const host = await mount(fakeHost());
   await openTask("run-1");
   await command("toggle_split");
-  await until(() => button("New task", pane("secondary")), "the empty side pane offers no launcher");
-  button("New task", pane("secondary")).click();
+  await until(() => button("More tools", pane("secondary")), "the empty side pane offers no launcher");
+  assert.ok(button("Browser", pane("secondary")));
+  button("More tools", pane("secondary")).click();
+  const newTask = () => document.querySelector('[role="menuitem"][data-action-id="chat:new"]');
+  await until(newTask, "the side pane menu did not offer a new task");
+  newTask().click();
   await until(() => stubIn("secondary", "chat"), "the new task tab never rendered its task");
   assert.deepEqual(secondaryTabs().map((tab) => tab.textContent), ["New task"]);
   const workspace = () => stubIn("secondary", "chat").props.workspace;

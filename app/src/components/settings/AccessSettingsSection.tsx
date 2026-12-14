@@ -10,6 +10,8 @@ import {
   replaceClientProfileStorageWithRecovery,
 } from "../../clientLocalDataRecovery";
 import { useAppErrorToast } from "../../toasts";
+import { systemSettingsAction, useMediaPermission } from "../../useMediaPermission";
+import type { CaptureDevice } from "../../clientMediaAccess";
 import { SettingsHeading } from "./SettingsHeading";
 import { SavedPermissionsSection } from "./SavedPermissionsSection";
 import { useTranslate } from "../../i18n/I18nProvider";
@@ -528,112 +530,36 @@ function LocalDataRows({
 
 function PermissionRows() {
   const t = useTranslate();
-  const [camera, setCamera] = useState<{ granted: boolean; status: string } | null>(null);
-  const [microphone, setMicrophone] = useState<{ granted: boolean; status: string } | null>(null);
-  const [permissionError, setPermissionError] = useState("");
-  useAppErrorToast(permissionError);
-
-  const windows = window.octopusTransport?.platform === "win32";
-  useEffect(() => {
-    const transport = window.octopusTransport;
-    if (!transport) return;
-    let generation = 0;
-    const refresh = () => {
-      const current = ++generation;
-      const failure = (error: unknown) => {
-        if (generation === current) setPermissionError(error instanceof Error ? error.message : String(error));
-      };
-      setPermissionError("");
-      void transport.cameraAccessStatus().then(status => {
-        if (generation === current) setCamera(status);
-      }).catch(failure);
-      if (windows) {
-        if (!transport.microphoneAccessStatus) {
-          failure("The Windows microphone settings are unavailable.");
-          return;
-        }
-        void transport.microphoneAccessStatus().then(status => {
-          if (generation === current) setMicrophone(status);
-        }).catch(failure);
-      }
-    };
-    refresh();
-    if (windows) window.addEventListener("focus", refresh);
-    return () => {
-      ++generation;
-      if (windows) window.removeEventListener("focus", refresh);
-    };
-  }, [windows]);
-
-  async function openWindowsSettings(device: "camera" | "microphone" | "notifications") {
-    setPermissionError("");
-    try {
-      const open = window.octopusTransport?.openWindowsPrivacySettings;
-      if (!open) throw new Error("Windows Settings is unavailable.");
-      await open(device);
-    } catch (error) {
-      setPermissionError(error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  async function requestCamera() {
-    setPermissionError("");
-    try {
-      const status = await window.octopusTransport?.requestCameraAccess?.();
-      if (status) setCamera(status);
-    } catch (error) {
-      setPermissionError(error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  async function requestMicrophone() {
-    setPermissionError("");
-    try {
-      const status = await window.octopusTransport?.requestMicrophoneAccess?.();
-      if (status) setMicrophone(status);
-    } catch (error) {
-      setPermissionError(error instanceof Error ? error.message : String(error));
-    }
-  }
-
+  const notifications = window.octopusTransport?.platform === "win32" ? systemSettingsAction("notifications") : undefined;
   return (
     <>
-      <OcSettingsRow {...settingsTargetProps("access.camera")}
-        control={(
-          <div className="settings-inline-actions">
-            <OcStatus
-              label={camera ? (camera.granted ? t("settings.access.allowed") : camera.status) : windows ? t("settings.connections.notReported") : t("settings.access.notRequested")}
-              tone={camera?.granted ? "success" : "muted"}
-            />
-            {!camera?.granted && (windows
-              ? <OcButton onClick={() => void openWindowsSettings("camera")}>{t("settings.access.openCameraSettings")}</OcButton>
-              : <OcButton onClick={() => void requestCamera()}>{t("settings.access.request")}</OcButton>)}
-          </div>
-        )}
-        description={t("settings.access.cameraDescription")}
-        label={t("settings.access.camera")}
-      />
-      <OcSettingsRow {...settingsTargetProps("access.microphone")}
-        control={(
-          <div className="settings-inline-actions">
-            <OcStatus
-              label={microphone ? (microphone.granted ? t("settings.access.allowed") : microphone.status) : windows ? t("settings.connections.notReported") : t("settings.access.notRequested")}
-              tone={microphone?.granted ? "success" : "muted"}
-            />
-            {!microphone?.granted && (windows
-              ? <OcButton onClick={() => void openWindowsSettings("microphone")}>{t("settings.access.openMicrophoneSettings")}</OcButton>
-              : <OcButton onClick={() => void requestMicrophone()}>{t("settings.access.request")}</OcButton>)}
-          </div>
-        )}
-        description={t("settings.access.microphoneDescription")}
-        label={t("settings.access.microphone")}
-      />
-      {windows ? <OcSettingsRow
-        control={<OcButton onClick={() => void openWindowsSettings("notifications")}>{t("settings.access.openNotificationSettings")}</OcButton>}
+      <MediaPermissionRow device="camera" />
+      <MediaPermissionRow device="microphone" />
+      {notifications ? <OcSettingsRow
+        control={<OcButton onClick={notifications.onSelect}>{notifications.label}</OcButton>}
         description={t("settings.access.windowsNotificationsDescription")}
         label={t("settings.access.windowsNotifications")}
       /> : null}
     </>
+  );
+}
+
+function MediaPermissionRow({ device }: { device: CaptureDevice }) {
+  const t = useTranslate();
+  const { granted, label, action: request, issue, requesting } = useMediaPermission(device);
+  const action = request ?? (granted ? systemSettingsAction(device) : undefined);
+  const camera = device === "camera";
+  return (
+    <OcSettingsRow {...settingsTargetProps(camera ? "access.camera" : "access.microphone")}
+      control={(
+        <div className="settings-inline-actions">
+          <OcStatus label={label} tone={granted ? "success" : issue ? "danger" : "muted"} />
+          {action ? <OcButton disabled={requesting} onClick={action.onSelect}>{action.label}</OcButton> : null}
+        </div>
+      )}
+      description={issue?.guidance ?? t(camera ? "settings.access.cameraDescription" : "settings.access.microphoneDescription")}
+      label={t(camera ? "settings.access.camera" : "settings.access.microphone")}
+    />
   );
 }
 

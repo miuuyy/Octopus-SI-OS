@@ -13,6 +13,7 @@
   <a href="https://github.com/miuuyy/Octopus-SI-OS/actions/workflows/quality.yml?query=branch%3Amain"><img src="https://github.com/miuuyy/Octopus-SI-OS/actions/workflows/quality.yml/badge.svg?branch=main" alt="Quality checks on main"></a>
   <img src="https://img.shields.io/badge/research%20preview-4A9EFF?style=flat-square" alt="Research preview">
   <img src="https://img.shields.io/badge/macOS%2014%2B-DCEBFA?style=flat-square" alt="macOS 14+">
+  <a href="docs/windows.md"><img src="https://img.shields.io/badge/Windows%20x64-beta-DCEBFA?style=flat-square" alt="Windows x64 beta"></a>
   <img src="https://img.shields.io/badge/Rust%20kernel-DCEBFA?style=flat-square" alt="Rust kernel">
   <a href="LICENSE"><img src="https://img.shields.io/badge/MIT-DCEBFA?style=flat-square" alt="MIT license"></a>
 </p>
@@ -25,7 +26,7 @@
 
 Octopus は、持続的なエージェント作業のためのオペレーティングシステムです。目標、権限、ラン（run）、ツール、コンテキスト、外部イベントは、モデルループ内部に保持される状態ではなく、明示的で永続的なレコードとして扱われます。小さな Rust カーネルがグラント（grant）を生成し、アーティファクトの移動（movement）を受理して、追記専用台帳（ledger）に記録します。プロバイダー、チャネル、センサー、ツールルームは、レジストリが所有するインターフェースを通じて接続されます。
 
-macOS クライアントはこれらを Home、Projects、Agents、Tasks に統合します。テキストや音声で対話し、ファイル、ブラウザ、デスクトップアプリ、連携サービス用のツール権限を付与できます。Home はデフォルトで Antigravity 経由の Gemini 4 Neon を使用し、Codex は初回サインイン、ライブ音声通話、音声入力を支えます。ChatGPT、Claude、Gemini、Vertex、API キープロバイダーもすべて同じ仕組みで接続されます。モデルとツールは宣言されたコントラクトを通じて動作し、どちらもランタイムの権限主体ではありません。
+デスクトップクライアントはこれらを Home、Projects、Agents、Tasks に統合します。テキストや音声で対話し、ファイル、ブラウザ、デスクトップアプリ、連携サービス用のツール権限を付与できます。Home はデフォルトで Antigravity 経由の Gemini 4 Neon を使用し、Codex は初回サインイン、ライブ音声通話、音声入力を支えます。ChatGPT、Claude、Gemini、Vertex、API キープロバイダーもすべて同じ仕組みで接続されます。モデルとツールは宣言されたコントラクトを通じて動作し、どちらもランタイムの権限主体ではありません。
 
 **自己進化（Self-evolution）** とは、将来の仕事の条件そのものを形づくることを意味します。ポリシーのもとで、エージェントは目標を作成・修正し、インターフェース（トリガー）を変更し、ツールを追加し、ワーカーを編成し、コンテキストや実行環境を整えることができます。これらの変更はタスクやランをまたいで永続化し、何に気づき、いつ行動し、何に取り組み、次にどの能力を使えるかに影響します。エージェントが自身の環境を変え、その環境がその後の振る舞いを形づくることで、単発のターンにとどまらず、長期にわたる作業の中でシステム自身が発展・改善していくことができます。
 
@@ -46,7 +47,11 @@ macOS クライアントはこれらを Home、Projects、Agents、Tasks に統�
 
 ## はじめに
 
-以下の手順でソースからビルドするか、[GitHub Releases](https://github.com/miuuyy/Octopus-SI-OS/releases) で公開されている Apple Silicon 向けディスクイメージを確認してください。インストーラー、動作要件、アドホック署名 / Gatekeeper の警告については[スタートガイド](docs/getting-started.md)を参照してください。バイナリが公開されていない場合はソースビルドを使用してください。
+[Octopus OS の最新版](https://github.com/miuuyy/Octopus-SI-OS/releases/latest)から [macOS（Apple Silicon）](docs/getting-started.md#install-the-app)、[Windows x64](docs/windows.md)、[Linux x64](docs/linux.md) 向けのファイルを選んでください。macOS と Windows にはデスクトップアプリが含まれます。Linux ではヘッドレス CLI を利用できます。
+
+**Windows、Computer Use、ジェスチャーモードはベータ版です。** Windows インストーラーは未署名です。macOS で初めてアプリを開く前に [Gatekeeper の説明](docs/getting-started.md#install-the-app)をお読みください。
+
+### macOS でソースからビルドする
 
 macOS 14+、Swift 6.2+（Xcode 26 または Command Line Tools）、Node 24、安定版 Rust、および ChatGPT アカウント（Home でデフォルトの Gemini 4 Neon モデルを使う場合は Antigravity も必要）が必要です。アカウントがなくても、読み取り専用の **Test** プロファイルでクライアントを試すことができ（[クライアントガイド](docs/client.md)）、追加プロバイダー（Gemini、Vertex、Claude Code、API キーや OpenAI 互換エンドポイント）は **Applications** で設定できます。
 
@@ -90,7 +95,7 @@ open -n ./app/build/Octopus.app
 
 新しいタスクを始めるには、まず Agent を作成します。Project とモデルを選び、ケイパビリティを確認してから、タスク入力欄でその Agent を選択してください。
 
-モデルの利用可否や使用制限はお使いのプロバイダーアカウントに依存します。音声機能や一部のアプリケーションでは、それぞれの認証情報と macOS の権限が求められます。
+モデルの利用可否や使用制限はお使いのプロバイダーアカウントに依存します。音声機能や一部のアプリケーションでは、それぞれの認証情報とシステムの権限が求められます。
 
 </details>
 
@@ -192,7 +197,7 @@ sequenceDiagram
 <details>
 <summary><b>デスクトップクライアント — 音声、タスク、システム内部の可視化</b></summary>
 
-オプションの **macOS 14+** クライアントは ChatGPT デスクトップアプリに着想を得ています。Home と音声通話、Projects と Tasks、分割ペイン、Applications、Drivers、クライアント Extensions、実験的なジェスチャー操作をひとつにまとめています。Topology と Movements では、会話の裏側にあるアーキテクチャを確認できます。
+オプションの **macOS と Windows** 向けクライアントは ChatGPT デスクトップアプリに着想を得ています。Home と音声通話、Projects と Tasks、分割ペイン、Applications、Drivers、クライアント Extensions、実験的なジェスチャー操作をひとつにまとめています。Topology と Movements では、会話の裏側にあるアーキテクチャを確認できます。
 
 ランタイムはこのクライアントなしでも動作するため、独自のクライアントを構築することもできます。画面構成、役割、セットアップについては[クライアントガイド](docs/client.md)を参照してください。
 

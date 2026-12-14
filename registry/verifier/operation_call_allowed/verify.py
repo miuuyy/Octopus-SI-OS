@@ -50,7 +50,7 @@ def non_empty_trimmed_str(value):
 
 def main():
     try:
-        request_utf8 = sys.stdin.read()
+        request_utf8 = sys.stdin.buffer.read().decode("utf-8")
         request = strict_json(request_utf8)
     except Exception as error:
         fail("request_json_invalid", error=str(error))

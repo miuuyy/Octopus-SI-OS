@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """JSON-configured polling and webhook sensor over the declared interface life protocol."""
-import fcntl
 import importlib.util
 import json
 import os
@@ -8,6 +7,8 @@ import signal
 import sys
 import threading
 from pathlib import Path
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from world_watch import HOLD_RETRY_SECONDS, Watcher, WebhookServer, build_probe, validate_config
 
@@ -18,7 +19,6 @@ CONFIG_RECHECK_SECONDS = 2.0
 
 def load_boundary(path):
     path = Path(path)
-    sys.path.insert(0, str(path.parent))
     spec = importlib.util.spec_from_file_location("world_watch_boundary", path)
     boundary = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(boundary)
@@ -41,15 +41,11 @@ def _webhook_bind_key(config):
 def main():
     if len(sys.argv) != 1:
         raise ValueError("world watch life takes no arguments")
-    os.umask(0o077)
+    if os.name != "nt":
+        os.umask(0o077)
     boundary = load_boundary(Path(__file__).resolve().with_name("world_watch_boundary.py"))
     boundary.private_directory(boundary.VAR_DIR)
-    lock = os.open(
-        str(Path(boundary.VAR_DIR) / "watch.lock"),
-        os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
-        0o600,
-    )
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    lock = boundary.open_lock()
     fingerprint, config = read_probe_config(boundary)
     watcher = Watcher(config, boundary)
     stop = threading.Event()

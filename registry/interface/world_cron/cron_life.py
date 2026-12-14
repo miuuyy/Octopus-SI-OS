@@ -85,251 +85,22 @@ MAX_LEDGER_ROW_BYTES = HOST_IO_LIMITS["max_control_frame_bytes"]
 
 
 if os.name == "nt":
-    import ctypes as ct
-    import msvcrt
-    from contextlib import ExitStack, contextmanager
-    from ctypes.wintypes import BOOL, DWORD, HANDLE, LPCWSTR, LPVOID
-    from pathlib import Path
-
-    _kernel = ct.WinDLL("kernel32", use_last_error=True)
-    _security = ct.WinDLL("advapi32", use_last_error=True)
-
-    def _api(library, name, result, *arguments):
-        function = getattr(library, name)
-        function.argtypes = arguments
-        function.restype = result
-        return function
-
-    _close = _api(_kernel, "CloseHandle", BOOL, HANDLE)
-    _free = _api(_kernel, "LocalFree", HANDLE, HANDLE)
-    _open_token = _api(_security, "OpenProcessToken", BOOL, HANDLE, DWORD, LPVOID)
-    _query_token = _api(_security, "GetTokenInformation", BOOL, HANDLE, DWORD, LPVOID, DWORD, LPVOID)
-    _security_info = _api(_security, "GetSecurityInfo", DWORD, HANDLE, DWORD, DWORD,
-                          LPVOID, LPVOID, LPVOID, LPVOID, LPVOID)
-    _valid_acl = _api(_security, "IsValidAcl", BOOL, LPVOID)
-    _ace = _api(_security, "GetAce", BOOL, LPVOID, DWORD, LPVOID)
-    _same_sid = _api(_security, "EqualSid", BOOL, LPVOID, LPVOID)
-    _known_sid = _api(_security, "IsWellKnownSid", BOOL, LPVOID, DWORD)
-    _create_file = _api(_kernel, "CreateFileW", HANDLE, LPCWSTR, DWORD, DWORD, LPVOID, DWORD, DWORD, HANDLE)
-    _get_info = _api(_kernel, "GetFileInformationByHandleEx", BOOL, HANDLE, DWORD, LPVOID, DWORD)
-    _set_info = _api(_kernel, "SetFileInformationByHandle", BOOL, HANDLE, DWORD, LPVOID, DWORD)
-    _move_file = _api(_kernel, "MoveFileExW", BOOL, LPCWSTR, LPCWSTR, DWORD)
-    _flush = _api(_kernel, "FlushFileBuffers", BOOL, HANDLE)
-    _TOKEN_QUERY = 8
-    _TOKEN_USER = 1
-    _TOKEN_APP_CONTAINER_SID = 31
-    _INSUFFICIENT_BUFFER = 122
-    _SE_FILE_OBJECT = 1
-    _OWNER_AND_DACL = 5
-    _LOCAL_SYSTEM = 22
-    _ADMINISTRATORS = 26
-    _OWNER_RIGHTS = 71
-    _CREATE_NEW = 1
-    _OPEN_EXISTING = 3
-    _FILE_BASIC_INFO = 0
-    _FILE_STANDARD_INFO = 1
-    _FILE_DISPOSITION_INFO = 4
-    _MOVE_REPLACE_EXISTING = 1
-    _MOVE_WRITE_THROUGH = 8
-    _READ = 0x80000000
-    _WRITE = 0x40000000
-    _DELETE = 0x10000
-    _READ_CONTROL = 0x20000
-    _READ_ATTRIBUTES = 0x80
-    _SHARE_READ_WRITE = 3
-    _SHARE_DELETE = 4
-    _OPEN_REPARSE_POINT = 0x00200000
-    _BACKUP_SEMANTICS = 0x02000000
-    _WRITE_THROUGH = 0x80000000
-
-    class _BasicInfo(ct.Structure):
-        _fields_ = [("creation", ct.c_int64), ("access", ct.c_int64), ("write", ct.c_int64),
-                    ("change", ct.c_int64), ("attributes", DWORD)]
-
-    class _StandardInfo(ct.Structure):
-        _fields_ = [("allocation", ct.c_int64), ("length", ct.c_int64), ("links", DWORD),
-                    ("deleting", ct.c_ubyte), ("directory", ct.c_ubyte)]
-
-    def _token_sids():
-        token = HANDLE()
-        if not _open_token(HANDLE(-1), _TOKEN_QUERY, ct.byref(token)):
-            raise ct.WinError(ct.get_last_error())
-        try:
-            buffers = []
-            for kind in (_TOKEN_USER, _TOKEN_APP_CONTAINER_SID):
-                length = DWORD()
-                if (_query_token(token, kind, None, 0, ct.byref(length))
-                        or ct.get_last_error() != _INSUFFICIENT_BUFFER or length.value < ct.sizeof(LPVOID)):
-                    raise ct.WinError(ct.get_last_error())
-                buffer = ct.create_string_buffer(length.value)
-                if not _query_token(token, kind, buffer, length, ct.byref(length)):
-                    raise ct.WinError(ct.get_last_error())
-                buffers.append(buffer)
-            return buffers
-        finally:
-            _close(token)
-
-    _token_storage = _token_sids()
-    _user_sid, _container_sid = (LPVOID.from_buffer(buffer).value for buffer in _token_storage)
-
-    def _verify_owner(handle):
-        owner, acl, descriptor = LPVOID(), LPVOID(), LPVOID()
-        status = _security_info(handle, _SE_FILE_OBJECT, _OWNER_AND_DACL, ct.byref(owner), None,
-                                ct.byref(acl), None, ct.byref(descriptor))
-        if status:
-            raise ct.WinError(status)
-        try:
-            if not owner or not _same_sid(owner, _user_sid) or not acl or not _valid_acl(acl):
-                raise PermissionError("cron private storage has an invalid owner or DACL")
-            owner_allowed = False
-            count = ct.c_ushort.from_address(acl.value + 4).value
-            for index in range(count):
-                entry = LPVOID()
-                if not _ace(acl, index, ct.byref(entry)):
-                    raise ct.WinError(ct.get_last_error())
-                if ct.c_ubyte.from_address(entry.value).value or ct.c_ushort.from_address(entry.value + 2).value < 12:
-                    raise PermissionError("cron private storage has an unsupported access rule")
-                sid = entry.value + 8
-                if _same_sid(sid, _user_sid) or _known_sid(sid, _OWNER_RIGHTS):
-                    owner_allowed = True
-                elif not ((_container_sid and _same_sid(sid, _container_sid))
-                          or _known_sid(sid, _LOCAL_SYSTEM) or _known_sid(sid, _ADMINISTRATORS)):
-                    raise PermissionError("cron private storage grants access to another account")
-            if not owner_allowed:
-                raise PermissionError("cron private storage does not grant owner access")
-        finally:
-            _free(descriptor)
-
-    def _file_info(handle, kind, result):
-        if not _get_info(handle, kind, ct.byref(result), ct.sizeof(result)):
-            raise ct.WinError(ct.get_last_error())
-        return result
-
-    def _native_open(path, access, *, directory=False, private=False, create=False):
-        if not directory and os.path.isreserved(os.path.basename(path)):
-            raise PermissionError("cron refuses reserved Windows file names")
-        flags = _OPEN_REPARSE_POINT | (_BACKUP_SEMANTICS if directory else 0)
-        share = _SHARE_READ_WRITE
-        if create:
-            flags |= _WRITE_THROUGH
-            share = 0
-        elif not directory and access != _DELETE:
-            share |= _SHARE_DELETE
-        handle = _create_file(os.fspath(path), access | _READ_ATTRIBUTES | (_READ_CONTROL if private else 0),
-                              share, None, _CREATE_NEW if create else _OPEN_EXISTING, flags, None)
-        if handle == HANDLE(-1).value:
-            raise ct.WinError(ct.get_last_error())
-        try:
-            info = _file_info(handle, _FILE_BASIC_INFO, _BasicInfo())
-            if info.attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                raise PermissionError(f"cron refuses reparse points: {path}")
-            standard = _file_info(handle, _FILE_STANDARD_INFO, _StandardInfo())
-            if standard.deleting or bool(standard.directory) != directory:
-                raise PermissionError(f"cron path has changed type or is being deleted: {path}")
-            if private:
-                if not directory and standard.links != 1:
-                    raise PermissionError("cron private files must have exactly one link")
-                _verify_owner(handle)
-            return handle
-        except BaseException:
-            _close(handle)
-            raise
-
-    @contextmanager
-    def _directory_chain(path, *, private=False, create=False, writable=False):
-        if writable and not private:
-            raise PermissionError("cron can only sync its private directories")
-        directory = Path(path)
-        if (not directory.is_absolute() or not re.fullmatch(r"(?:\\\\\?\\)?[a-zA-Z]:", directory.drive)
-                or any(part == ".." or os.path.isreserved(part) for part in directory.parts[1:])):
-            raise PermissionError("cron storage requires a local drive")
-        with ExitStack() as stack:
-            for parent in [*reversed(directory.parents), directory]:
-                owned = private and parent.is_relative_to(VAR_DIR)
-                if parent == directory and private and not owned:
-                    raise PermissionError("cron private directory escapes its owner")
-                access = _WRITE if writable and parent == directory else 0
-                try:
-                    handle = _native_open(parent, access, directory=True, private=owned)
-                except FileNotFoundError:
-                    if not (owned and create):
-                        raise
-                    try:
-                        if _container_sid:
-                            os.mkdir(parent)
-                        else:
-                            os.mkdir(parent, 0o700)
-                    except FileExistsError:
-                        pass
-                    handle = _native_open(parent, access, directory=True, private=True)
-                stack.callback(_close, handle)
-            yield handle
-
-    def _windows_descriptor(path, *, private=False, create=False):
-        handle = _native_open(path, _WRITE if create else _READ, private=private, create=create)
-        try:
-            flags = os.O_BINARY | os.O_NOINHERIT | (os.O_WRONLY if create else os.O_RDONLY)
-            return msvcrt.open_osfhandle(handle, flags)
-        except BaseException:
-            _close(handle)
-            raise
-
-    def _flush_directory(handle):
-        if not _flush(handle):
-            raise ct.WinError(ct.get_last_error())
-
-    def _windows_replace(parent, temporary, path, body):
-        with _directory_chain(parent, private=True, writable=True) as directory:
-            try:
-                previous = _native_open(path, _READ, private=True)
-            except FileNotFoundError:
-                pass
-            else:
-                _close(previous)
-            descriptor = _windows_descriptor(temporary, private=True, create=True)
-            installed = False
-            try:
-                with os.fdopen(descriptor, "wb") as handle:
-                    descriptor = -1
-                    handle.write(body)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                if not _move_file(temporary, os.fspath(path), _MOVE_REPLACE_EXISTING | _MOVE_WRITE_THROUGH):
-                    raise ct.WinError(ct.get_last_error())
-                installed = True
-                _flush_directory(directory)
-            finally:
-                if descriptor >= 0:
-                    os.close(descriptor)
-                if not installed:
-                    os.unlink(temporary)
-
-    def _windows_reclaim(pair):
-        with _directory_chain(PAYLOADS_DIR, private=True, writable=True) as directory:
-            with ExitStack() as stack:
-                handles = []
-                for path in pair:
-                    handle = _native_open(path, _DELETE, private=True)
-                    stack.callback(_close, handle)
-                    handles.append(handle)
-                remove = ct.c_ubyte(1)
-                for handle in handles:
-                    if not _set_info(handle, _FILE_DISPOSITION_INFO, ct.byref(remove), ct.sizeof(remove)):
-                        raise ct.WinError(ct.get_last_error())
-            _flush_directory(directory)
+    spec = importlib.util.spec_from_file_location(
+        "windows_storage", os.path.join(os.path.dirname(_HASH_MODULE_PATH), "windows_storage.py")
+    )
+    _windows = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(_windows)
 
 
 def _open_read(path, private=False):
     if os.name == "nt":
-        with _directory_chain(os.path.dirname(path), private=private):
-            return _windows_descriptor(path, private=private)
+        return _windows.open_read(path, private)
     return os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
 
 
 def private_directory(path):
     if os.name == "nt":
-        with _directory_chain(path, private=True, create=True):
-            return path
+        return _windows.private_directory(path)
     os.makedirs(path, mode=0o700, exist_ok=True)
     state = os.lstat(path)
     if stat.S_ISLNK(state.st_mode) or not stat.S_ISDIR(state.st_mode):
@@ -386,8 +157,7 @@ def read_regular_file_bounded(path, maximum_bytes, label, private=False):
     descriptor = _open_read(path, private=private)
     try:
         if os.name == "nt":
-            handle = msvcrt.get_osfhandle(descriptor)
-            change_time = _file_info(handle, _FILE_BASIC_INFO, _BasicInfo()).change
+            change_time = _windows.change_time(descriptor)
         before = os.fstat(descriptor)
         linked_open = os.lstat(path)
         if (
@@ -427,7 +197,7 @@ def read_regular_file_bounded(path, maximum_bytes, label, private=False):
         )
         if (
             before_identity != after_identity
-            or (os.name == "nt" and _file_info(handle, _FILE_BASIC_INFO, _BasicInfo()).change != change_time)
+            or (os.name == "nt" and _windows.change_time(descriptor) != change_time)
             or observed != after.st_size
             or stat.S_ISLNK(linked_after.st_mode)
             or (linked_after.st_dev, linked_after.st_ino)
@@ -477,7 +247,7 @@ def atomic_write_bytes(path, body):
     )
     _TEMP_SEQUENCE += 1
     if os.name == "nt":
-        return _windows_replace(parent, temporary, path, body)
+        return _windows.replace(parent, temporary, path, body)
     descriptor = os.open(
         temporary,
         os.O_WRONLY
@@ -1224,7 +994,7 @@ def reclaim_staging_pair(manifest_hash, protected_hashes):
     if protected.intersection(pair):
         return
     if os.name == "nt":
-        return _windows_reclaim(pair)
+        return _windows.reclaim(pair)
     directory = os.open(PAYLOADS_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         names = [os.path.basename(path) for path in pair]

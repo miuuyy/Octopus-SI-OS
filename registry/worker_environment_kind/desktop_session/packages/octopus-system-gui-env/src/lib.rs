@@ -1,27 +1,49 @@
+#[cfg(unix)]
 use base64::Engine;
+#[cfg(unix)]
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use octopus_interfaces::{InterfaceArtifactFile, InterfaceInvocationEnvelope};
-use octopus_tool_door_runtime::room::{decode_tool_call, emit_json_artifact, formed_scope, strict_object};
+use octopus_tool_door_runtime::room::{decode_tool_call, emit_json_artifact, formed_scope};
+#[cfg(unix)]
+use octopus_tool_door_runtime::room::strict_object;
 use octopus_tool_door_runtime::{
     ToolProcessEnvironment, ToolProcessError, ToolProcessHandler, ToolProcessInvocation,
     ToolProcessIo, WorkerEnvironmentLifecycleRecorder, WorkerEnvironmentLiveStateRecorder,
 };
-use octopus_tool_handlers::{ToolCallArtifact, ToolResultArtifact, ToolResultError};
-use octopus_worker_env::{
-    WorkerEnvKindSpec, WorkerEnvironmentFormation, WorkerEnvironmentId, WorkerEnvironmentLifecycle,
-};
+#[cfg(unix)]
+use octopus_tool_handlers::ToolCallArtifact;
+use octopus_tool_handlers::{ToolResultArtifact, ToolResultError};
+#[cfg(unix)]
+use octopus_worker_env::{WorkerEnvKindSpec, WorkerEnvironmentId, WorkerEnvironmentFormation};
+use octopus_worker_env::WorkerEnvironmentLifecycle;
+#[cfg(unix)]
 use reqwest::header::{HeaderName, HeaderValue};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+#[cfg(unix)]
 pub mod backend;
+#[cfg(unix)]
 mod config;
+#[cfg(windows)]
+#[path = "windows/config.rs"]
+mod config;
+#[cfg(any(test, windows))]
+#[path = "windows/wire.rs"]
+mod windows_wire;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{decode_gui_door_artifact, prepare_private_desktop_host};
 mod app_authorization;
+#[cfg(unix)]
 mod native_connection;
+#[cfg(unix)]
 pub use native_connection::prepare_private_desktop_host;
 
+#[cfg(unix)]
 pub fn application_settings(root: &std::path::Path, action: Value) -> Result<Value, String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields, tag = "operation", rename_all = "snake_case")]
@@ -32,6 +54,7 @@ pub fn application_settings(root: &std::path::Path, action: Value) -> Result<Val
     result["schema_version"] = json!(1);
     Ok(result)
 }
+#[cfg(unix)]
 pub mod native_client;
 pub mod protocol;
 
@@ -55,6 +78,10 @@ impl<T> WorkerEnvironmentRecorder for T where
 enum DesktopOperation {
     AppState,
     AppResume,
+    #[cfg(windows)]
+    AppLaunch,
+    #[cfg(windows)]
+    AppHotkey,
     Apps,
     AppClick,
     AppMove,
@@ -85,6 +112,7 @@ struct DesktopHandlerConfig {
     operation: DesktopOperation,
 }
 
+#[cfg(unix)]
 struct RoomState {
     client: reqwest::Client,
     calls: u64,
@@ -92,6 +120,7 @@ struct RoomState {
 
 pub struct SystemGuiEnv {
     environment: ToolProcessEnvironment,
+    #[cfg(unix)]
     rooms: tokio::sync::Mutex<BTreeMap<WorkerEnvironmentId, RoomState>>,
 }
 
@@ -99,6 +128,7 @@ impl SystemGuiEnv {
     pub fn new(environment: ToolProcessEnvironment) -> Self {
         Self {
             environment,
+            #[cfg(unix)]
             rooms: tokio::sync::Mutex::new(BTreeMap::new()),
         }
     }
@@ -140,87 +170,41 @@ impl SystemGuiEnv {
             )));
         }
         formed_scope(ROOM, &envelope, &formation)?;
-        let metadata = envelope
-            .metadata()
-            .map_err(|error| ToolProcessError::Capability(error.to_string()))?;
-        let (client, call_sequence) = self
-            .client(&formation, &config)
-            .await
-            .map_err(ToolProcessError::Unavailable)?;
-        let action = desktop_action(operation, &call.tool, &call.arguments).and_then(|mut action| {
-            if is_application_operation(operation) {
-                let approval = config.app_approval.as_ref().ok_or("application tools have no declared operator/resume configuration")?;
-                let connection = config.native_connection.as_ref().ok_or("application tools require their native host")?;
-                if !formation.granted_tools.contains(&approval.resume_tool)
-                    || !formation.tool_descriptor_hashes.contains_key(&approval.resume_tool)
-                    || (operation == DesktopOperation::AppResume && call.tool != approval.resume_tool) {
-                    return Err("application resume descriptor is not the exact configured formed tool".into());
-                }
-                let bindings = metadata.checkpoint_binding_policy.as_ref().ok_or("application invocation has no admitted binding snapshot")?;
-                let context = app_authorization::CallContext {
-                    scope: protocol::application::Scope { host_generation: connection.host_generation.clone(),
-                        worker_environment_id: formation.worker_environment_id.to_string(), formation_pin: formation.formation_pin.clone() },
-                    call: app_authorization::OriginalCall { run: formation.run.clone(), ee: formation.ee.clone(),
-                        worker: formation.worker.clone(), door_interface: formation.door_interface.clone(), tool: call.tool.clone(),
-                        correlation_id: call.correlation_id.clone().ok_or("application call requires its exact correlation")?,
-                        arguments: call.arguments.clone(), source_movement_seq, source_artifact: envelope.artifact.clone() },
-                    inbound_interface: bindings.inbound.interface.clone(),
-                };
-                action["invocation"] = serde_json::to_value(context).map_err(|error| error.to_string())?;
-                action["resume_tool"] = json!(approval.resume_tool);
-                action["operator_interface"] = json!(approval.operator_interface);
-            }
-            Ok(action)
-        });
-        let body = match action {
-            Ok(action) => {
-                dispatch(
-                    &client,
-                    &formation,
-                    &config,
-                    call_sequence,
-                    &call.tool,
-                    &format!(
-                        "{}:{}",
-                        source_movement_seq,
-                        envelope.artifact.content.to_hex()
-                    ),
-                    action,
-                )
-                .await
-            }
-            Err(error) => Err(error),
+        #[cfg(unix)]
+        let (call_sequence, body) = self.native_operation(
+            &config, &formation, &envelope, &call, source_movement_seq, operation,
+        ).await?;
+        #[cfg(windows)]
+        let (call_sequence, body) = (source_movement_seq, windows::invoke(
+            &self.environment, &config, &formation, &envelope, &call, source_movement_seq, &descriptor, operation,
+        ).await);
+        #[cfg(unix)]
+        let (status, active, detail) = {
+            let status = body.as_ref().ok().and_then(|body| body.pointer("/evidence/status"))
+                .and_then(Value::as_str).unwrap_or("failed");
+            let active = status == "ready" || (operation == DesktopOperation::AppState
+                && body.as_ref().is_ok_and(|body| body.get("operator_request").is_some()));
+            (status, active, body.as_ref().err().map(|error| error.message.clone()))
         };
-        let body = body.and_then(|mut body| {
-            materialize_image(&envelope, &mut body)?;
-            Ok(body)
-        });
-        let status = body
-            .as_ref()
-            .ok()
-            .and_then(|body| body.pointer("/evidence/status"))
-            .and_then(Value::as_str)
-            .unwrap_or("failed");
-        let detail = body.as_ref().err().cloned();
+        #[cfg(windows)]
+        let (status, active, detail) = windows::outcome(&body);
         let mut evidence_write_errors = Vec::new();
         if let Err(error) = recorder
             .record(
                 &formation,
-                if status == "ready" || (operation == DesktopOperation::AppState
-                    && body.as_ref().is_ok_and(|body| body.get("operator_request").is_some())) {
-                    WorkerEnvironmentLifecycle::Active
-                } else {
-                    WorkerEnvironmentLifecycle::Failed
-                },
+                if active { WorkerEnvironmentLifecycle::Active } else { WorkerEnvironmentLifecycle::Failed },
             )
             .await
         {
             evidence_write_errors.push(evidence_write_error("lifecycle", error));
         }
-        let mut live_state = self.live_state(&formation, &config, call_sequence, status, detail);
-        if let Ok(body) = &body {
-            live_state["desktop"] = desktop_live_evidence(body);
-        }
+        let live_state = self.live_state(&formation, &config, call_sequence, status, detail);
+        #[cfg(unix)]
+        let live_state = {
+            let mut live_state = live_state;
+            if let Ok(body) = &body { live_state["desktop"] = desktop_live_evidence(body); }
+            live_state
+        };
         if let Err(error) = recorder.record_live_state(&formation, &live_state).await {
             evidence_write_errors.push(evidence_write_error("live_state", error));
         }
@@ -253,8 +237,7 @@ impl SystemGuiEnv {
                     .with_details(details),
                 )
             }
-            Err(error) => {
-                let mut failure = ToolResultError::new("tool_execution_failed", error);
+            Err(mut failure) => {
                 if !evidence_write_errors.is_empty() {
                     let mut details = Map::new();
                     details.insert(
@@ -270,6 +253,75 @@ impl SystemGuiEnv {
             .map_err(ToolProcessError::Capability)?])
     }
 
+    #[cfg(unix)]
+    async fn native_operation(
+        &self,
+        config: &DesktopConfig,
+        formation: &WorkerEnvironmentFormation,
+        envelope: &InterfaceInvocationEnvelope,
+        call: &ToolCallArtifact,
+        source_movement_seq: u64,
+        operation: DesktopOperation,
+    ) -> Result<(u64, Result<Value, ToolResultError>), ToolProcessError> {
+        let metadata = envelope
+            .metadata()
+            .map_err(|error| ToolProcessError::Capability(error.to_string()))?;
+        let (client, call_sequence) = self
+            .client(formation, config)
+            .await
+            .map_err(ToolProcessError::Unavailable)?;
+        let action = desktop_action(operation, &call.tool, &call.arguments).and_then(|mut action| {
+            if is_application_operation(operation) {
+                let approval = config.app_approval.as_ref().ok_or("application tools have no declared operator/resume configuration")?;
+                let connection = config.native_connection.as_ref().ok_or("application tools require their native host")?;
+                if !formation.granted_tools.contains(&approval.resume_tool)
+                    || !formation.tool_descriptor_hashes.contains_key(&approval.resume_tool)
+                    || (operation == DesktopOperation::AppResume && call.tool != approval.resume_tool) {
+                    return Err("application resume descriptor is not the exact configured formed tool".into());
+                }
+                let bindings = metadata.checkpoint_binding_policy.as_ref().ok_or("application invocation has no admitted binding snapshot")?;
+                let context = app_authorization::CallContext {
+                    scope: protocol::application::Scope { host_generation: connection.host_generation.clone(),
+                        worker_environment_id: formation.worker_environment_id.to_string(), formation_pin: formation.formation_pin.clone() },
+                    call: app_authorization::OriginalCall { run: formation.run.clone(), ee: formation.ee.clone(),
+                        worker: formation.worker.clone(), door_interface: formation.door_interface.clone(), tool: call.tool.clone(),
+                        correlation_id: call.correlation_id.clone().ok_or("application call requires its exact correlation")?,
+                        arguments: call.arguments.clone(), source_movement_seq, source_artifact: envelope.artifact.clone() },
+                    inbound_interface: bindings.inbound.interface.clone(),
+                };
+                action["invocation"] = serde_json::to_value(context).map_err(|error| error.to_string())?;
+                action["resume_tool"] = json!(approval.resume_tool);
+                action["operator_interface"] = json!(approval.operator_interface);
+            }
+            Ok(action)
+        });
+        let body = match action {
+            Ok(action) => {
+                dispatch(
+                    &client,
+                    formation,
+                    config,
+                    call_sequence,
+                    &call.tool,
+                    &format!(
+                        "{}:{}",
+                        source_movement_seq,
+                        envelope.artifact.content.to_hex()
+                    ),
+                    action,
+                )
+                .await
+            }
+            Err(error) => Err(error),
+        };
+        let body = body.and_then(|mut body| {
+            materialize_image(envelope, &mut body)?;
+            Ok(body)
+        });
+        Ok((call_sequence, body.map_err(|error| ToolResultError::new("tool_execution_failed", error))))
+    }
+
+    #[cfg(unix)]
     async fn client(
         &self,
         formation: &WorkerEnvironmentFormation,
@@ -302,6 +354,7 @@ impl SystemGuiEnv {
         Ok((state.client.clone(), state.calls))
     }
 
+    #[cfg(unix)]
     fn live_state(
         &self,
         formation: &WorkerEnvironmentFormation,
@@ -327,6 +380,7 @@ impl SystemGuiEnv {
         })
     }
 
+    #[cfg(unix)]
     async fn release_room(
         &self,
         formation: &WorkerEnvironmentFormation,
@@ -363,6 +417,7 @@ fn evidence_write_error(stage: &str, error: impl Into<String>) -> Value {
     })
 }
 
+#[cfg(unix)]
 fn desktop_live_evidence(body: &Value) -> Value {
     match body.get("evidence").and_then(Value::as_object) {
         Some(evidence) => Value::Object(evidence.iter().filter(|(key, _)|
@@ -395,6 +450,15 @@ impl ToolProcessHandler for SystemGuiEnv {
         Box::pin(async move { self.receive(invocation, &io).await })
     }
 
+    #[cfg(windows)]
+    fn release_with_context<'a>(
+        &'a self,
+        context: octopus_tool_door_runtime::WorkerEnvironmentReleaseContext<'a>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ToolProcessError>> + Send + 'a>> {
+        Box::pin(async move { windows::release(&self.environment, context).await.map_err(ToolProcessError::Unavailable) })
+    }
+
+    #[cfg(unix)]
     fn release<'a>(
         &'a self,
         formation: &'a WorkerEnvironmentFormation,
@@ -417,6 +481,7 @@ pub async fn run_gui_session_tool_process() -> Result<(), String> {
     octopus_tool_door_runtime::run_tool_process(process).await
 }
 
+#[cfg(unix)]
 pub fn decode_gui_door_artifact(
     ctx: &octopus_tool_door_runtime::InterfaceLiftContext,
     envelope: &InterfaceInvocationEnvelope,
@@ -458,6 +523,7 @@ pub fn decode_gui_door_artifact(
     }.map(Some).map_err(Into::into)
 }
 
+#[cfg(unix)]
 async fn dispatch(
     client: &reqwest::Client,
     formation: &WorkerEnvironmentFormation,
@@ -613,6 +679,7 @@ fn desktop_operation(
         })
 }
 
+#[cfg(unix)]
 fn desktop_action(
     operation: DesktopOperation,
     tool: &str,
@@ -650,6 +717,7 @@ fn desktop_action(
     Ok(action)
 }
 
+#[cfg(unix)]
 fn is_application_operation(operation: DesktopOperation) -> bool {
     matches!(operation, DesktopOperation::AppState | DesktopOperation::AppResume | DesktopOperation::Apps
         | DesktopOperation::AppClick | DesktopOperation::AppMove | DesktopOperation::AppDrag | DesktopOperation::AppScroll
@@ -657,6 +725,7 @@ fn is_application_operation(operation: DesktopOperation) -> bool {
         | DesktopOperation::AppSecondaryAction | DesktopOperation::AppPaste)
 }
 
+#[cfg(unix)]
 fn desktop_action_payload(
     operation: DesktopOperation,
     tool: &str,
@@ -780,6 +849,7 @@ fn desktop_action_payload(
     }
 }
 
+#[cfg(unix)]
 fn observe_action(tool: &str, arguments: &Value) -> Result<Value, String> {
     let object = strict_object(
         tool,
@@ -798,6 +868,7 @@ fn observe_action(tool: &str, arguments: &Value) -> Result<Value, String> {
     }))
 }
 
+#[cfg(unix)]
 fn screenshot_action(tool: &str, arguments: &Value) -> Result<Value, String> {
     let object = strict_object(tool, arguments, &["screen_id", "format", "quality"])?;
     let format = optional_string(object, "format")?.unwrap_or("png");
@@ -819,6 +890,7 @@ fn screenshot_action(tool: &str, arguments: &Value) -> Result<Value, String> {
     }))
 }
 
+#[cfg(unix)]
 fn required_string<'a>(object: &'a Map<String, Value>, field: &str) -> Result<&'a str, String> {
     object
         .get(field)
@@ -827,6 +899,7 @@ fn required_string<'a>(object: &'a Map<String, Value>, field: &str) -> Result<&'
         .ok_or_else(|| format!("{field} must be a non-blank string without NUL"))
 }
 
+#[cfg(unix)]
 fn optional_string<'a>(
     object: &'a Map<String, Value>,
     field: &str,
@@ -840,10 +913,12 @@ fn optional_string<'a>(
     }
 }
 
+#[cfg(unix)]
 fn required_finite_number(object: &Map<String, Value>, field: &str) -> Result<f64, String> {
     optional_finite_number(object, field)?.ok_or_else(|| format!("{field} must be a finite number"))
 }
 
+#[cfg(unix)]
 fn optional_finite_number(object: &Map<String, Value>, field: &str) -> Result<Option<f64>, String> {
     match object.get(field) {
         None | Some(Value::Null) => Ok(None),
@@ -855,6 +930,7 @@ fn optional_finite_number(object: &Map<String, Value>, field: &str) -> Result<Op
     }
 }
 
+#[cfg(unix)]
 fn optional_bool(object: &Map<String, Value>, field: &str) -> Result<Option<bool>, String> {
     match object.get(field) {
         None | Some(Value::Null) => Ok(None),
@@ -863,6 +939,7 @@ fn optional_bool(object: &Map<String, Value>, field: &str) -> Result<Option<bool
     }
 }
 
+#[cfg(unix)]
 fn optional_u64(object: &Map<String, Value>, field: &str) -> Result<Option<u64>, String> {
     match object.get(field) {
         None | Some(Value::Null) => Ok(None),
@@ -873,6 +950,19 @@ fn optional_u64(object: &Map<String, Value>, field: &str) -> Result<Option<u64>,
     }
 }
 
+fn capture_media(input: &InterfaceInvocationEnvelope, bytes: &[u8], mime_type: &str, payload_base64: String) -> Result<Value, String> {
+    let parent = input
+        .artifact_file
+        .manifest_path()
+        .parent()
+        .ok_or("desktop input manifest has no parent")?;
+    let file = InterfaceArtifactFile::write(parent.join("emitted/captures"), "screen.captured", bytes)
+        .map_err(|error| error.to_string())?;
+    let manifest = file.read_manifest().map_err(|error| error.to_string())?;
+    Ok(json!({"mime_type":mime_type,"artifact":manifest,"payload_base64":payload_base64}))
+}
+
+#[cfg(unix)]
 fn materialize_image(input: &InterfaceInvocationEnvelope, body: &mut Value) -> Result<(), String> {
     let body = if body.get("original_result").is_some() {
         if body.get("media").is_some() || body.pointer("/evidence/observation").is_some_and(|value| !value.is_null())
@@ -919,26 +1009,20 @@ fn materialize_image(input: &InterfaceInvocationEnvelope, body: &mut Value) -> R
         total_bytes += bytes.len();
         prepared.push((path, image, bytes));
     }
-    let parent = input
-        .artifact_file
-        .manifest_path()
-        .parent()
-        .ok_or("desktop input manifest has no parent")?;
     let mut media = Vec::with_capacity(prepared.len());
     for (path, image, bytes) in prepared {
-        let file = InterfaceArtifactFile::write(parent.join("emitted/captures"), "screen.captured", &bytes)
-            .map_err(|error| error.to_string())?;
-        let manifest = file.read_manifest().map_err(|error| error.to_string())?;
+        let entry = capture_media(input, &bytes, &image.media_type, image.data_base64)?;
         let stored = body.pointer_mut(&path).and_then(Value::as_object_mut)
             .ok_or("desktop image evidence disappeared during materialization")?;
         stored.remove("data_base64");
-        stored.insert("artifact".into(), serde_json::to_value(&manifest).map_err(|error| error.to_string())?);
-        media.push(json!({"mime_type":image.media_type,"artifact":manifest,"payload_base64":image.data_base64}));
+        stored.insert("artifact".into(), entry["artifact"].clone());
+        media.push(entry);
     }
     body["media"] = Value::Array(media);
     Ok(())
 }
 
+#[cfg(unix)]
 fn safe_body_evidence(bytes: &[u8]) -> String {
     format!(
         "body_bytes={}, body_blake3={}",
@@ -947,6 +1031,7 @@ fn safe_body_evidence(bytes: &[u8]) -> String {
     )
 }
 
+#[cfg(unix)]
 fn json_contains_text(value: &Value, needle: &str) -> bool {
     match value {
         Value::String(text) => text.contains(needle),
@@ -958,5 +1043,5 @@ fn json_contains_text(value: &Value, needle: &str) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

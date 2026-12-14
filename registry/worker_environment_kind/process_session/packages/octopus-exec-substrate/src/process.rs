@@ -15,6 +15,33 @@ use crate::protocol::ProcessSignal;
 use crate::protocol::ReadResponse;
 use crate::protocol::WriteResponse;
 
+pub fn powershell_command(shell: &str, command: &str) -> Vec<String> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+
+    let source = concat!(
+        "try {\n",
+        "    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n",
+        "    [Console]::InputEncoding = $OutputEncoding\n",
+        "    [Console]::OutputEncoding = $OutputEncoding\n",
+        "} catch { throw }\n",
+    );
+    let encoded: Vec<u8> = source
+        .encode_utf16()
+        .chain(command.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    vec![
+        shell.into(),
+        "-NoLogo".into(),
+        "-NoProfile".into(),
+        "-OutputFormat".into(),
+        "Text".into(),
+        "-EncodedCommand".into(),
+        STANDARD.encode(encoded),
+    ]
+}
+
 pub struct StartedExecProcess {
     pub process: Arc<dyn ExecProcess>,
 }

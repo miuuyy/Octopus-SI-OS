@@ -857,7 +857,7 @@
   /* Overlays, tooltips, inputs, search & pinned file-type colors */
   --color-background-tooltip: light-dark(var(--color-background-neutral-solid), var(--color-surface-elevated-secondary));
   --color-text-tooltip: light-dark(var(--color-text-neutral-solid), var(--color-text));
-  --color-background-tooltip-shortcut: color-mix(in srgb, var(--color-text-tooltip) 26%, var(--color-background-tooltip));
+  --color-background-tooltip-shortcut: color-mix(in oklab, var(--color-text-tooltip) 25%, transparent);
   --scrollbar-color: var(--alpha-30);
   --color-background-search-result-hover: color-mix(in srgb, var(--color-background-secondary-ghost-hover) 25%, transparent);
   --dropdown-overlay-ring-width: 0.5px;

@@ -427,6 +427,7 @@ async function hookHarness() {
   };
   const { useVoiceSession } = load('useVoiceSession.ts', {
     react: React,
+    '../../clientMediaAccess': load('../../clientMediaAccess.ts'),
     '../../projectionClient': { readProjection: async (_, params) => params?.labels?.[0] === 'realtime.session.audio' && h.mediaRead ? h.mediaRead.promise : { artifacts: [] } },
     '../../projectionLive': { nextProjectionChange: () => new Promise(resolve => setTimeout(resolve, 2)) },
     '../../clientPreferences': { useClientPreferences: () => preferences, useSetClientPreferences: () => setPreferences },
@@ -448,6 +449,30 @@ async function hookHarness() {
   h.close = async () => { await h.unmount(); await tick(); dom.window.close(); for (const [key, descriptor] of globals) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key]; } };
   await h.profile('live'); return h;
 }
+
+test('a denied microphone, missing Remote Desktop input and blocked browser capture have separate recovery paths', async () => {
+  const h = await hookHarness();
+  try {
+    let status = 'denied';
+    window.octopusTransport = { platform: 'win32', requestMicrophoneAccess: async () => ({ status, granted: status === 'granted' }) };
+    await h.act(async () => h.start());
+    assert.equal(h.current.microphoneIssue.settings, 'microphone');
+    assert.match(h.current.error, /Windows Settings.*desktop apps/);
+    assert.doesNotMatch(h.current.error, /System Settings/);
+    assert.equal(h.microphones.length, 0);
+    status = 'granted';
+    const start = h.start(); await h.flush();
+    await h.act(async () => { h.microphones[0].reject(new DOMException('No device', 'NotFoundError')); await start; });
+    assert.equal(h.current.microphoneIssue.settings, 'sound');
+    assert.match(h.current.error, /Remote Desktop.*reconnect/);
+    window.octopusTransport.platform = 'darwin';
+    const mac = h.start(); await h.flush();
+    await h.act(async () => { h.microphones[1].reject(new DOMException('Permission denied', 'NotAllowedError')); await mac; });
+    assert.equal(h.current.microphoneIssue.settings, 'microphone');
+    assert.match(h.current.error, /System Settings.*Microphone/);
+    assert.equal(h.offers.length, 0);
+  } finally { await h.close(); }
+});
 
 test('microphone stays gated until the provider confirms its session, after WebRTC connects', async () => {
   const h = await hookHarness();

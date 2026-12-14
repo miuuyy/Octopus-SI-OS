@@ -5,6 +5,8 @@ const hostPlatform = require("./hostPlatform.cjs");
 const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
+const crypto = require("node:crypto");
+const storage = require("./windowsStorage.cjs");
 const { spawn, spawnSync } = require("node:child_process");
 const { writeJsonFileAtomicallySync } = require("./atomicJsonFile.cjs");
 
@@ -28,22 +30,18 @@ function requireAbsolutePath(value, label) {
 function readPreviousHomeRecord(recordPath) {
   let fd;
   try {
-    fd = fs.openSync(recordPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    if (process.platform !== "win32") fd = fs.openSync(recordPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   } catch (error) {
     if (error?.code === "ENOENT") return null;
     throw error;
   }
   try {
-    const stat = fs.fstatSync(fd);
-    if (
-      !stat.isFile()
-      || stat.size > MAX_RECORD_BYTES
-      || stat.nlink !== 1
-      || (process.platform !== "win32" && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))
-    ) {
-      return null;
+    if (fd !== undefined) {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.size > MAX_RECORD_BYTES || stat.nlink !== 1 ||
+          stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0) return null;
     }
-    const parsed = JSON.parse(fs.readFileSync(fd, "utf8"));
+    const parsed = JSON.parse(fd === undefined ? readWindowsArchiveFile(recordPath) : fs.readFileSync(fd, "utf8"));
     if (
       !parsed
       || typeof parsed !== "object"
@@ -60,6 +58,10 @@ function readPreviousHomeRecord(recordPath) {
     const previousHome = path.resolve(parsed.previous_home);
     const statDir = fs.lstatSync(previousHome, { throwIfNoEntry: false });
     if (!statDir || !statDir.isDirectory() || statDir.isSymbolicLink()) return null;
+    if (process.platform === "win32") {
+      requireArchiveName(parsed.current_home, previousHome);
+      windowsHomeArchiveIdentity(previousHome);
+    }
     return {
       previousHome,
       currentHome: path.resolve(parsed.current_home),
@@ -73,12 +75,12 @@ function readPreviousHomeRecord(recordPath) {
   } catch {
     return null;
   } finally {
-    fs.closeSync(fd);
+    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 
-function writePreviousHomeRecord(recordPath, record) {
-  const payload = {
+function previousHomePayload(record) {
+  return {
     schema_version: 1,
     previous_home: requireAbsolutePath(record.previousHome, "previousHome"),
     current_home: requireAbsolutePath(record.currentHome, "currentHome"),
@@ -89,6 +91,10 @@ function writePreviousHomeRecord(recordPath, record) {
       ? record.reasons.filter((entry) => typeof entry === "string" && entry.trim()).slice(0, 8)
       : [],
   };
+}
+
+function writePreviousHomeRecord(recordPath, record) {
+  const payload = previousHomePayload(record);
   fs.mkdirSync(path.dirname(recordPath), { recursive: true, mode: 0o700 });
   writeJsonFileAtomicallySync(recordPath, payload, { mode: 0o600 });
   return payload;
@@ -146,6 +152,10 @@ function readLiveRuntimePid(currentHome) {
     if (error?.code === "ENOENT") return null;
     throw new Error(`Could not check the Octopus runtime at ${file}: ${error.message}`, { cause: error });
   }
+  return liveRuntimePid(state, file);
+}
+
+function liveRuntimePid(state, file) {
   const pid = state?.pid;
   if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fff_ffff) {
     throw new Error(`Invalid Octopus runtime PID in ${file}`);
@@ -372,6 +382,188 @@ function checkHomeArchive(source, destination, expected = null) {
   return stat;
 }
 
+function windowsHomeArchiveIdentity(directory) {
+  if (!storage.absoluteHostPath(directory)) throw new Error("A Windows Home must be on a local drive.");
+  const stat = checkHomeDirectory(directory);
+  storage.nativeWindowsStorage().assertPrivate(directory);
+  return fileIdentity(stat) + ":" + stat.birthtimeNs;
+}
+
+function requireArchiveName(home, destination) {
+  const prefix = path.basename(home) + "-previous-";
+  const name = path.basename(destination);
+  if (!storage.absoluteHostPath(destination) || path.resolve(destination) !== destination ||
+      path.dirname(home) !== path.dirname(destination) || !name.startsWith(prefix) ||
+      !/^\d{8}-\d{6}(?:-[1-9]\d?)?$/.test(name.slice(prefix.length))) {
+    throw new Error("The backup must use the approved archive name beside the selected Home.");
+  }
+}
+
+function windowsArchiveSettings(recordPath, home, create) {
+  if (!storage.absoluteHostPath(recordPath) || path.resolve(recordPath) !== recordPath ||
+      path.basename(recordPath) !== "previous-home.json") throw new Error("Invalid previous Home record path.");
+  const directory = path.dirname(recordPath);
+  const relative = path.relative(home, directory);
+  if (!relative || (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..")) {
+    throw new Error("The archive request must be stored outside the selected Home.");
+  }
+  if (create) storage.privateDirectorySync(directory);
+  return windowsHomeArchiveIdentity(directory);
+}
+
+function windowsArchiveFileVersion(file, optional = false) {
+  const stat = fs.lstatSync(file, { bigint: true, throwIfNoEntry: !optional });
+  if (!stat) return null;
+  if (!stat.isFile() || stat.nlink !== 1n || stat.size > MAX_RECORD_BYTES || fs.realpathSync.native(file) !== file) {
+    throw new Error("Expected a single, ordinary archive or runtime record at " + file);
+  }
+  storage.nativeWindowsStorage().assertPrivate(file);
+  return fileIdentity(stat) + ":" + stat.size + ":" + stat.mtimeNs;
+}
+
+function readWindowsArchiveFile(file) {
+  const version = windowsArchiveFileVersion(file);
+  const fd = fs.openSync(file, "r");
+  try {
+    const stat = fs.fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || fileIdentity(stat) + ":" + stat.size + ":" + stat.mtimeNs !== version) {
+      throw new Error("The record changed before it could be opened: " + file);
+    }
+    const bytes = Buffer.alloc(Number(stat.size));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (!count) throw new Error("Incomplete record at " + file);
+      offset += count;
+    }
+    if (windowsArchiveFileVersion(file) !== version) throw new Error("The record changed during the read: " + file);
+    return bytes.toString("utf8");
+  } finally { fs.closeSync(fd); }
+}
+
+function archiveJson(value) {
+  const text = JSON.stringify(value) + "\n";
+  if (Buffer.byteLength(text) > MAX_RECORD_BYTES) throw new Error("The Home archive record is too large.");
+  return text;
+}
+
+function createWindowsArchiveFile(file, text) {
+  const fd = fs.openSync(file, "wx", 0o600);
+  try {
+    try {
+      windowsArchiveFileVersion(file);
+      fs.writeFileSync(fd, text, "utf8");
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    if (readWindowsArchiveFile(file) !== text) throw new Error("Could not verify the private Home archive record.");
+  } catch (error) {
+    fs.rmSync(file, { force: true });
+    throw error;
+  }
+}
+
+function windowsArchiveSource(home, destination, expectedHomeId) {
+  requireArchiveName(home, destination);
+  checkHomeArchive(home, destination);
+  if (windowsHomeArchiveIdentity(home) !== expectedHomeId) throw new Error("The selected Home changed after confirmation.");
+  const state = path.join(home, "state");
+  if (!fs.lstatSync(state, { throwIfNoEntry: false })) return null;
+  const stateId = windowsHomeArchiveIdentity(state);
+  const instance = path.join(state, "runtime-instance");
+  if (fs.lstatSync(instance, { throwIfNoEntry: false })) {
+    windowsHomeArchiveIdentity(instance);
+    const file = path.join(instance, "state.json");
+    if (fs.lstatSync(file, { throwIfNoEntry: false })) {
+      const stateText = readWindowsArchiveFile(file);
+      let record;
+      try { record = JSON.parse(stateText); }
+      catch { throw new Error("Could not verify the runtime state at " + file); }
+      const pid = liveRuntimePid(record, file);
+      if (pid) throw new Error("The Octopus runtime is still running (PID " + pid + "). Stop it before archiving this Home.");
+    }
+  }
+  return stateId;
+}
+
+function archiveRequestPath(recordPath, id) {
+  if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) throw new Error("Invalid Home archive request identifier.");
+  return path.join(path.dirname(recordPath), ".archive-home-" + id + ".json");
+}
+
+function prepareWindowsHomeArchive({ currentHome, archivePath, homeId, recordPath, fromVersion = "", toVersion = "", reasons = [] }) {
+  const stateId = windowsArchiveSource(currentHome, archivePath, homeId);
+  const settingsId = windowsArchiveSettings(recordPath, currentHome, true);
+  const previous = windowsArchiveFileVersion(recordPath, true);
+  const text = archiveJson({
+    nonce: crypto.randomBytes(32).toString("hex"), created: Date.now(), currentHome, archivePath,
+    recordPath, previous, settingsId, homeId, stateId, fromVersion, toVersion, reasons,
+  });
+  const id = crypto.createHash("sha256").update(text).digest("hex");
+  createWindowsArchiveFile(archiveRequestPath(recordPath, id), text);
+  return id;
+}
+
+function consumeWindowsHomeArchive({ currentHome, recordPath, id }) {
+  let moved = false;
+  let request;
+  let staged;
+  try {
+    const file = archiveRequestPath(recordPath, id);
+    const settingsId = windowsArchiveSettings(recordPath, currentHome, false);
+    const text = readWindowsArchiveFile(file);
+    if (crypto.createHash("sha256").update(text).digest("hex") !== id) throw new Error("The Home archive request changed.");
+    fs.unlinkSync(file);
+    request = JSON.parse(text);
+    if (request.recordPath !== recordPath || request.settingsId !== settingsId || request.currentHome !== currentHome) {
+      throw new Error("The selected Home or the archive settings changed after confirmation.");
+    }
+    const age = Date.now() - request.created;
+    if (!Number.isSafeInteger(age) || age < 0 || age > 10 * 60_000) throw new Error("The Home archive request expired. Confirm it again.");
+    const record = {
+      currentHome, previousHome: request.archivePath, archivedAt: new Date().toISOString(),
+      fromVersion: request.fromVersion, toVersion: request.toVersion, reasons: request.reasons,
+    };
+    const stage = path.join(path.dirname(recordPath), ".previous-home-" + crypto.randomUUID() + ".tmp");
+    createWindowsArchiveFile(stage, archiveJson(previousHomePayload(record)));
+    staged = stage;
+    const native = storage.nativeWindowsStorage();
+    if (windowsArchiveSource(currentHome, request.archivePath, request.homeId) !== request.stateId) {
+      throw new Error("The selected Home state changed after confirmation.");
+    }
+    try { native.moveWriteThrough(currentHome, request.archivePath, false); }
+    catch (error) {
+      throw new Error("Could not move the Home. Close any process still using it and try again. " + error.message, { cause: error });
+    }
+    moved = true;
+    if (windowsHomeArchiveIdentity(request.archivePath) !== request.homeId) throw new Error("The archived Home changed during the move.");
+    if (windowsArchiveSettings(recordPath, currentHome, false) !== settingsId ||
+        windowsArchiveFileVersion(recordPath, true) !== request.previous) {
+      throw new Error("The previous Home record changed during the restart.");
+    }
+    if (readWindowsArchiveFile(staged) !== archiveJson(previousHomePayload(record))) throw new Error("The new archive record changed.");
+    native.moveWriteThrough(staged, recordPath, request.previous !== null);
+    staged = null;
+    return { ok: true, record };
+  } catch (error) {
+    let detail = error.message;
+    let restoreFailed = false;
+    if (moved) {
+      try {
+        if (windowsHomeArchiveIdentity(request.archivePath) !== request.homeId) throw new Error("Archive identity changed.");
+        storage.nativeWindowsStorage().moveWriteThrough(request.archivePath, currentHome, false);
+      } catch (restoreError) {
+        restoreFailed = true;
+        detail += " Could not restore " + request.archivePath + " to " + currentHome + ". " + restoreError.message;
+      }
+    }
+    if (staged) {
+      try { fs.rmSync(staged, { force: true }); }
+      catch (cleanupError) { detail += " Could not remove the staged archive record. " + cleanupError.message; }
+    }
+    return { ok: false, error: detail, restoreFailed };
+  }
+}
+
 function runtimeLockCommand() {
   if (process.platform === "darwin") return { command: "/usr/bin/lockf", args: ["-t", "0", "3"], busy: 75 };
   if (process.platform === "linux") return { command: "/usr/bin/flock", args: ["-n", "3"], busy: 1 };
@@ -480,6 +672,9 @@ async function archiveHomeDirectory({
 }
 
 module.exports = {
+  windowsHomeArchiveIdentity,
+  prepareWindowsHomeArchive,
+  consumeWindowsHomeArchive,
   acquireHomeUpdateLock,
   archiveHomeDirectory,
   checkHomeArchive,

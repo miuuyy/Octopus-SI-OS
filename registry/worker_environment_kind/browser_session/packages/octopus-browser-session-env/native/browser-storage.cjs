@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { constants } = fs;
 
-function createBrowserStorage(windowsStorage, nativePath) {
+function createBrowserStorage(windowsStorage, nativePath, hostRoot) {
   const windows = process.platform === 'win32';
   if (windows && (!windowsStorage || typeof nativePath !== 'function')) throw new Error('The Windows browser host requires native storage access checks');
   const exclusiveWrite = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY;
@@ -14,6 +14,10 @@ function createBrowserStorage(windowsStorage, nativePath) {
   function access(filename, stat, mode) {
     if (!windows) return Number(stat.uid) === process.getuid() && (mode === undefined || (Number(stat.mode) & 0o777) === mode);
     if (!absolute(filename)) return false;
+    if (filename === hostRoot || path.dirname(filename) === hostRoot) {
+      windowsStorage.nativeWindowsStorage().assertPrivateHostEntry(filename);
+      return true;
+    }
     return windowsStorage.privateEntry(filename);
   }
   function ownedFile(filename, stat) {

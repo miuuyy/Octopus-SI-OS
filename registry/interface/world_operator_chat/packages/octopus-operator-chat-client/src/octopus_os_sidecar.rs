@@ -231,7 +231,7 @@ pub(crate) fn validate_octopus_os_authoring_profile(
         }
         for (slot, root) in slots {
             safe_segment(slot, "authoring_profile root slot")?;
-            require_absolute("authoring_profile root path", root)?;
+            require_door_host_path(slot, "authoring_profile root path", root)?;
         }
     }
     validate_external_route_shapes(

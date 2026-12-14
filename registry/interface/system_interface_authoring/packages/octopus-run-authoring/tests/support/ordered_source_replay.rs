@@ -353,11 +353,12 @@ async fn exercise_interrupted_source_order(
         edge(&attached, &mut proof, &before, &CheckpointId::new("stable_input"), &input.artifact_file, attached.ctx.interface.clone(), MovementKind::InterfaceOutbound);
         let scoped = pin_artifact(&InterfaceArtifactFile::write(h.var_dir.join("output-static"), "context.reference", b"one output's static content").unwrap(), &h.ctx.blobs_dir);
         let outgoing = ProviderOutgoingBinding { interface:"system_new_service_input".into(), artifact_label:"provider.peer.message".into(), artifact_bindings:vec![scoped.id.clone()] };
+        let other = ProviderOutgoingBinding { interface:"system_other_service_input".into(), artifact_label:"provider.other.message".into(), artifact_bindings:vec![] };
         let output = InterfaceArtifactFile::write(h.var_dir.join("connection-output"), "tool.call", br#"{"tool":"artifact.send","arguments":{},"correlation_id":"saved-seed"}"#).unwrap();
-        let connected = attached.author_run_with_bindings(&before, &[input.artifact.id.clone()], &[PreparedHandoff {
+        let connected = attached.author_run_with_bindings(&before, &[input.artifact.id.clone(), scoped.id.clone()], &[PreparedHandoff {
             identity:artifact_identity(&output, &h.var_dir).unwrap(),
             output_checkpoint:attached.config.checkpoint_for_role(RunAuthoringCheckpointRole::ProviderToolOutput).unwrap().clone(), verified_inputs:vec![],
-        }], true, None, false, true, &[outgoing]).unwrap();
+        }], true, None, false, true, &[outgoing, other]).unwrap();
         let edit = CheckedRunEdit { path:attached.run_path.clone(), json_format:connected.json_format,
             before_hash:connected.before_hash.clone(), after_hash:connected.after_hash.clone(), content:connected.content.clone(),
             patch:connected.patch.clone(), correlation_id:connected.correlation_id.clone() };
@@ -375,11 +376,17 @@ async fn exercise_interrupted_source_order(
         let template = config.checkpoints.iter().find(|cp|cp.role==RunAuthoringCheckpointRole::ProviderInterfaceOutput).unwrap();
         let checkpoint = next.checkpoints.iter().find(|cp|checkpoint_record_matches_template(cp,template,&next.id)).unwrap();
         assert_eq!(checkpoint.artifact_bindings.iter().map(|binding|binding.id.clone()).collect::<Vec<_>>(),vec![role.id.clone(),scoped.id.clone()]);
-        for mutation in ["missing_static","widened_static","changed_roles"] {
+        let sibling = next.checkpoints.iter().find(|cp| cp.outbound_interface_bindings.first()
+            .is_some_and(|binding| binding.interface.as_str() == "system_other_service_input")).unwrap();
+        assert_eq!(sibling.artifact_bindings.iter().map(|binding|binding.id.clone()).collect::<Vec<_>>(), expected_roles);
+        assert_eq!(connected.pending_handoff.items[0].checkpoint.artifact_bindings, expected_roles);
+        assert!(current_context_artifacts(&next, &config).unwrap().contains(&scoped.id));
+        for mutation in ["missing_static","widened_static","changed_roles","extra_static"] {
             let mut value:serde_json::Value=serde_json::from_slice(&chain[0].after).unwrap();
             for cp in value["checkpoints"].as_array_mut().unwrap() {
                 let outgoing = cp["id"]==checkpoint.id.as_str();
                 if mutation=="missing_static" && outgoing { cp["artifact_bindings"].as_array_mut().unwrap().retain(|b|b["id"]!=scoped.id.as_str()); }
+                if mutation=="extra_static" && cp["id"]==sibling.id.as_str() { cp["artifact_bindings"].as_array_mut().unwrap().push(serde_json::json!({"id":scoped.id})); }
                 for binding in cp["artifact_bindings"].as_array_mut().unwrap() {
                     if (mutation=="widened_static" && outgoing && binding["id"]==scoped.id.as_str())
                         || (mutation=="changed_roles" && binding["id"]==role.id.as_str()) { binding["access"]=serde_json::json!({"read":true,"change":true,"create":false,"delete":false}); }

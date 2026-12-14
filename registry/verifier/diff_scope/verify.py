@@ -560,7 +560,7 @@ def read_payload_bytes(payload_path, max_payload_bytes):
 
 def main():
     try:
-        request = strict_json(sys.stdin.read())
+        request = strict_json(sys.stdin.buffer.read().decode("utf-8"))
     except Exception as err:
         fail("request_json_invalid", error=str(err))
         return

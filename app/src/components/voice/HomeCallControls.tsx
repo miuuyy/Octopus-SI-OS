@@ -1,6 +1,7 @@
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEventHandler, type ReactNode } from "react";
 import { useShouldReduceMotion } from "../../appearance";
+import { systemSettingsAction } from "../../useMediaPermission";
 import { homeSurfaceFade } from "../../client-surfaces/homeSurfaceMotion";
 import { OcButton, OcIconButton, OcSelect } from "../../design-system/components";
 import { useTranslate } from "../../i18n/I18nProvider";
@@ -30,6 +31,8 @@ export function HomeCallControls({ session, onStart, speakerEnabled, onSpeakerCh
   const live = state.active || session.phase === "ending" || session.phase === "closure_unconfirmed";
   const failures = [...new Set([session.error, session.deviceError].filter(Boolean))];
   const failure = failures.join("\n\n");
+  const issue = session.microphoneIssue;
+  const settings = systemSettingsAction(issue?.settings);
   const showFailure = failures.length > 0 && failure !== dismissedFailure;
   const transcript = live ? session.transcript.filter((entry) => entry.text.trim()) : [];
   const latestUtterance = transcript.at(-1);
@@ -162,14 +165,17 @@ export function HomeCallControls({ session, onStart, speakerEnabled, onSpeakerCh
       {showFailure ? (
         <div className="home-call__failure">
           <div className="home-call__failure-row">
-            <p className="home-call__error" role="alert">{!session.error ? t("home.call.failureDevices")
+            <p className="home-call__error" role="alert">{issue ? issue.title
+              : !session.error ? t("home.call.failureDevices")
               : session.providerFailure?.kind === "limit" ? t("home.call.failureLimit")
               : session.phase === "closure_unconfirmed" ? t("home.call.failureClosure") : t("home.call.failureGeneric")}</p>
             {session.phase === "error" ? <OcButton className="home-call__retry" leadingIcon="retry" onClick={() => { setPanel(null); onStart(); }} size="sm" variant="ghost">{t("home.call.retryCall")}</OcButton> : null}
             {live ? null : <OcIconButton className="home-call__dismiss" glyph="close" label={t("home.call.dismiss")} onClick={() => { setDismissedFailure(failure); session.dismissError(); }} size="xs" variant="ghost" />}
           </div>
+          {issue ? <p className="home-call__reason">{issue.guidance}</p> : null}
+          {settings ? <div><OcButton className="home-call__retry" onClick={settings.onSelect} size="sm" variant="ghost">{settings.label}</OcButton></div> : null}
           {session.error && session.providerFailure ? <p className="home-call__reason">{session.providerFailure.message}</p> : null}
-          {failure === session.providerFailure?.message ? null : <details className="home-call__diagnostics">
+          {failure === issue?.message || failure === session.providerFailure?.message ? null : <details className="home-call__diagnostics">
             <summary>{t("home.call.errorDetails")}</summary>
             <pre>{failure}</pre>
           </details>}

@@ -145,8 +145,16 @@ async function initializeWorkspace(options) {
       if (failures.length) throw new AggregateError(failures, "Workspace capability setup rollback failed");
     }
     try {
+      const driverStorage = process.platform === "win32" ? {
+        windowsStorage: require("./windowsStorage.cjs"),
+        nativePath: require("./hostPlatform.cjs").nativePath,
+      } : {};
       if (needsBrowserNativeHost) {
-        const setup = await options.planBrowserNativeHost({ octopusHomeRoot: roots.octopusHomeRoot, plannedWrites: writes });
+        const setup = await options.planBrowserNativeHost({
+          octopusHomeRoot: roots.octopusHomeRoot,
+          plannedWrites: writes,
+          ...driverStorage,
+        });
         if (typeof setup?.rollback === "function") setupPlans.push(setup);
         if (!Array.isArray(setup?.writes) || typeof setup.rollback !== "function" || setup.writes.length !== 1
           || setup.writes.some((write) => write.destination !== path.join(roots.octopusHomeRoot, "host.json") || write.publishBarrier !== false)) {
@@ -155,10 +163,13 @@ async function initializeWorkspace(options) {
         writes.unshift(...setup.writes);
       }
       const needsDesktopPreferences = writes.some((write) => path.basename(write.destination) === "desktop.json"
-        && typeof write.content === "string" && JSON.parse(write.content)?.host?.application_preferences != null);
+        && typeof write.content === "string"
+        && (process.platform === "win32" || JSON.parse(write.content)?.host?.application_preferences != null));
       if (needsDesktopPreferences) {
         if (typeof options.planDesktopApplicationPreferences !== "function") throw new Error("Computer Use setup requires its verified installed package author");
-        const setup = await options.planDesktopApplicationPreferences({ octopusHomeRoot: roots.octopusHomeRoot, plannedWrites: writes });
+        const setup = await options.planDesktopApplicationPreferences({
+          octopusHomeRoot: roots.octopusHomeRoot, plannedWrites: writes, ...driverStorage,
+        });
         if (typeof setup?.rollback === "function") setupPlans.push(setup);
         const hostPath = path.join(roots.octopusHomeRoot, "host.json");
         const prior = writes.filter((write) => write.destination === hostPath);
@@ -311,12 +322,16 @@ async function readWorkspaceSetupState(options) {
 
 async function inspectWorkspaceSetupState(options) {
   const roots = await normalizeRoots(options);
-  for (const directory of [roots.stateRoot, roots.receiptsRoot, roots.projectReceiptsRoot]) {
+  await requireReceiptDirectories([roots.stateRoot, roots.receiptsRoot, roots.projectReceiptsRoot]);
+  return inspectWorkspaceRoots(roots, []);
+}
+
+async function requireReceiptDirectories(directories) {
+  for (const directory of directories) {
     if (await directoryExists(directory) && await fs.realpath(directory) !== directory) {
       throw new Error("Workspace receipt directory traverses a symbolic link");
     }
   }
-  return inspectWorkspaceRoots(roots, []);
 }
 
 async function workspaceReceiptEntries(root) {
@@ -324,7 +339,32 @@ async function workspaceReceiptEntries(root) {
   catch (error) { if (error.code === "ENOENT") return []; throw error; }
 }
 
-async function inspectWorkspaceRoots(roots, recoveryErrors) {
+async function readPublishedWorkspace(options) {
+  const roots = await normalizeRoots(options);
+  await requireReceiptDirectories([roots.stateRoot, roots.receiptsRoot]);
+  const errors = [];
+  const receipts = await readWorkspaceReceipts(roots, errors);
+  if (errors.length) throw new Error(errors.join("; "));
+  return receipts[0] ?? null;
+}
+
+async function withUnpublishedWorkspace(home, operation) {
+  const root = await realPlainDirectory(requiredAbsolutePath(home, "octopusHomeRoot"), "Octopus home");
+  const { stateRoot, receiptsRoot, transactionsRoot } = workspaceStatePaths(root);
+  await requireReceiptDirectories([stateRoot]);
+  return withTransactionLock(stateRoot, async () => {
+    await requireReceiptDirectories([receiptsRoot, transactionsRoot]);
+    if ((await workspaceReceiptEntries(receiptsRoot)).length) {
+      throw new Error("Home has already been created. Resume the saved setup to finish configuring it.");
+    }
+    if ((await workspaceReceiptEntries(transactionsRoot)).length) {
+      throw new Error("A workspace change was interrupted. Resume setup before changing your choices.");
+    }
+    return operation();
+  });
+}
+
+async function readWorkspaceReceipts(roots, recoveryErrors) {
   const receipts = [];
   for (const entry of await workspaceReceiptEntries(roots.receiptsRoot)) {
     if (!entry.isFile() || !entry.name.endsWith(".json")) {
@@ -343,6 +383,11 @@ async function inspectWorkspaceRoots(roots, recoveryErrors) {
   if (receipts.length > 1) {
     recoveryErrors.push(`workspace receipt root contains ${receipts.length} configured workspaces`);
   }
+  return receipts;
+}
+
+async function inspectWorkspaceRoots(roots, recoveryErrors) {
+  const receipts = await readWorkspaceReceipts(roots, recoveryErrors);
   const receiptedProjectEeIds = new Set();
   for (const entry of await workspaceReceiptEntries(roots.projectReceiptsRoot)) {
     if (!entry.isFile() || !entry.name.endsWith(".json")) {
@@ -668,10 +713,21 @@ function parseHeldRetirementProof(value, ctx) {
       sha256: requiredDigest(boundary.sha256, "Task retirement ledger prefix hash") } };
 }
 
+function workspaceStatePaths(octopusHomeRoot) {
+  const stateRoot = path.join(octopusHomeRoot, "client-state", "workspace");
+  return {
+    stateRoot,
+    receiptsRoot: path.join(stateRoot, "receipts"),
+    projectReceiptsRoot: path.join(stateRoot, "topology-receipts"),
+    clientAuthoringReceiptsRoot: path.join(stateRoot, "client-authoring-receipts"),
+    cleanupPlansRoot: path.join(stateRoot, "directory-cleanup"),
+    transactionsRoot: path.join(stateRoot, "transactions"),
+  };
+}
+
 async function normalizeRoots(options) {
   const octopusHomeRoot = await realPlainDirectory(requiredAbsolutePath(options?.octopusHomeRoot, "octopusHomeRoot"), "Octopus home");
   const registryRoot = await realPlainDirectory(requiredAbsolutePath(options?.registryRoot, "registryRoot"), "Active Registry");
-  const stateRoot = path.join(octopusHomeRoot, "client-state", "workspace");
   return {
     octopusHomeRoot,
     registryRoot,
@@ -686,12 +742,7 @@ async function normalizeRoots(options) {
     privateInterfacesRoot: path.join(octopusHomeRoot, "interfaces"),
     interfaceHandInRoot: path.join(octopusHomeRoot, "interface-hand-in"),
     clientAgentsRoot: path.join(octopusHomeRoot, "client", "agents"),
-    stateRoot,
-    receiptsRoot: path.join(stateRoot, "receipts"),
-    projectReceiptsRoot: path.join(stateRoot, "topology-receipts"),
-    clientAuthoringReceiptsRoot: path.join(stateRoot, "client-authoring-receipts"),
-    cleanupPlansRoot: path.join(stateRoot, "directory-cleanup"),
-    transactionsRoot: path.join(stateRoot, "transactions"),
+    ...workspaceStatePaths(octopusHomeRoot),
   };
 }
 
@@ -3149,7 +3200,11 @@ async function assertCleanupTree(transactionRoot, expected, journal) {
   allowed.set("journal.json", { kind: "file", digest: sha256(await readFileNoFollow(path.join(transactionRoot, "journal.json"))) });
   for (const write of journal.writes) {
     for (const [file, digest] of [[write.after_file, write.after_digest], [write.before_file, write.before_digest]]) {
-      if (file) allowed.set(file, { kind: "file", digest });
+      if (!file) continue;
+      // Staging uses native filenames. Publication snapshots always use '/'.
+      const name = requiredPortableRelativePath(file.split(path.sep).join("/"), "Workspace staged file");
+      if (allowed.has(name)) throw new Error("Workspace cleanup repeats a staged file");
+      allowed.set(name, { kind: "file", digest });
     }
   }
   if ([...allowed].some(([name, entry]) => entry.kind === "file" && !expected.entries.some(candidate => candidate.relative_path === name))) {
@@ -3975,8 +4030,8 @@ function parseDirectoryPlan(value) {
   const moves = publication.moves.map(value => {
     exactObject(value, ["source", "destination", "expected"], ["source", "destination", "expected"], "Workspace directory movement");
     for (const target of [value.source, value.destination]) {
-      if (typeof target !== "string" || !path.isAbsolute(target) || target !== path.resolve(target) || target.includes("\0")
-        || target.split("/").includes(".octopus-publication")) throw new Error("Workspace directory movement requires an exact ordinary absolute path");
+      if (!absoluteHostPath(target) || target !== path.resolve(target)
+        || target.split(path.sep).includes(".octopus-publication")) throw new Error("Workspace directory movement requires an exact ordinary absolute path");
     }
     if (value.source === value.destination) throw new Error("Workspace directory movement repeats its endpoint");
     return { source: value.source, destination: value.destination, expected: parseDirectoryPreimage(value.expected) };
@@ -5014,7 +5069,9 @@ function parseDoorHostSlots(value) {
     const slots = exactObject(slotsValue, Object.keys(slotsValue ?? {}), [], `Home folder access ${id}`);
     output[id] = {};
     for (const [slot, root] of Object.entries(slots)) {
-      output[id][requiredId(slot, `Home folder access ${id} slot`)] = requiredAbsolutePath(root, `Home folder access ${id} root`);
+      const name = requiredId(slot, `Home folder access ${id} slot`);
+      output[id][name] = name === "host_filesystem_root" && root === "/"
+        ? root : requiredAbsolutePath(root, `Home folder access ${id} root`);
     }
   }
   return output;
@@ -5478,6 +5535,8 @@ module.exports = {
   workspaceInitializeRequestDigest,
   mutateWorkspaceProject,
   readWorkspaceSetupState,
+  readPublishedWorkspace,
+  withUnpublishedWorkspace,
   inspectWorkspaceSetupState,
   recoverWorkspaceTransactions,
 };

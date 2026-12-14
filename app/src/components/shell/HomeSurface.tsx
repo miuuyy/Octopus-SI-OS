@@ -112,7 +112,7 @@ export function HomeSurface({
       <div className="home-surface-actions no-drag" data-home-surface-actions="true" data-ocean-obstacle="" data-voice-placement-obstacle="">
         <span className="home-pane-swap-action" ref={setSwapActionHost}>
           {!activityOpen ? (
-            <ShellTooltip asChild label="Home widgets" side="bottom">
+            <ShellTooltip asChild label="Home widgets" disabled={widgetsOpen} side="bottom">
               <button aria-label="Home widgets" aria-expanded={widgetsOpen} className="app-titlebar-action no-drag"
                 data-state={widgetsOpen ? "open" : "closed"} data-titlebar-surface-action="home-widgets" type="button" onClick={() => {
                   onHomeViewModeChange?.("voice");
@@ -121,7 +121,7 @@ export function HomeSurface({
             </ShellTooltip>
           ) : null}
         </span>
-        <ShellTooltip asChild label="Activity" side="bottom">
+        <ShellTooltip asChild label="Activity" disabled={activityOpen} side="bottom">
           <button aria-label="Activity" aria-expanded={activityOpen} className="app-titlebar-action no-drag"
             data-state={activityOpen ? "open" : "closed"} type="button" onClick={() => {
               setWidgetsOpen(false);

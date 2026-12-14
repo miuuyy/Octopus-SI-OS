@@ -2819,6 +2819,34 @@ pub fn retained_output_formation(
     input: &InterfaceInvocationEnvelope,
     source_seq: u64,
 ) -> Result<WorkerEnvironmentFormation, String> {
+    retained_output_formation_matching(ctx, config, input, source_seq, None)
+}
+
+pub fn retained_installed_output_formation(
+    ctx: &octopus_tool_door_runtime::InterfaceLiftContext,
+    config: &CodeModeConfig,
+    input: &InterfaceInvocationEnvelope,
+    source_seq: u64,
+    checkpoint: &octopus_descriptors::CheckpointId,
+    edge_name: &str,
+    failure_seq: u64,
+) -> Result<WorkerEnvironmentFormation, String> {
+    retained_output_formation_matching(
+        ctx,
+        config,
+        input,
+        source_seq,
+        Some((checkpoint, edge_name, failure_seq)),
+    )
+}
+
+fn retained_output_formation_matching(
+    ctx: &octopus_tool_door_runtime::InterfaceLiftContext,
+    config: &CodeModeConfig,
+    input: &InterfaceInvocationEnvelope,
+    source_seq: u64,
+    installed_checkpoint: Option<(&octopus_descriptors::CheckpointId, &str, u64)>,
+) -> Result<WorkerEnvironmentFormation, String> {
     let runtime = input.runtime().map_err(|e| e.to_string())?;
     let topology = config.resolve_owner_topology(input)?;
     validate_admitted_coauthor(ctx, input, &topology)?;
@@ -2832,7 +2860,8 @@ pub fn retained_output_formation(
         let formation = record.formation;
         if formation.door_interface != runtime.interface || formation.run != runtime.run.as_str()
             || formation.ee != runtime.ee.as_str() || formation.worker != runtime.worker
-            || source_seq < record.opened_at_movement_seq || source_seq > record.last_activity_movement_seq {
+            || source_seq < record.opened_at_movement_seq
+            || (source_seq > record.last_activity_movement_seq && installed_checkpoint.is_none()) {
             continue;
         }
         let root = octopus_tool_door_runtime::tool_door_durable_state_dir(ctx, &formation.worker_environment_id)?;
@@ -2845,6 +2874,43 @@ pub fn retained_output_formation(
             || context.identity.prelude_artifact != artifact
             || context.identity.prelude_payload_hash != DescriptorHash::of_bytes(&payload).to_hex() {
             continue;
+        }
+        if source_seq > record.last_activity_movement_seq {
+            let Some((checkpoint, edge_name, failure_seq)) = installed_checkpoint else {
+                continue;
+            };
+            let Some(generation) = checkpoint
+                .as_str()
+                .strip_prefix("code_mode_")
+                .and_then(|rest| rest.strip_suffix(&format!("_{edge_name}")))
+                .filter(|generation| DescriptorHash::from_hex(generation).is_some())
+            else {
+                continue;
+            };
+            let proposal = root.join(format!("{generation}.edit.json"));
+            if !proposal.try_exists().map_err(|e| e.to_string())? {
+                continue;
+            }
+            let edit: octopus_run_authoring::CheckedRunEdit = read_record(&proposal)?;
+            let expected_correlation = format!(
+                "code-mode-authoring:{}:{generation}",
+                formation.worker_environment_id
+            );
+            if edit.correlation_id != expected_correlation {
+                return Err("retained output installation differs from its immutable formation".into());
+            }
+            let installed_path = root.join(format!("{}.installed.json", edit.after_hash));
+            if !installed_path.try_exists().map_err(|e| e.to_string())? {
+                continue;
+            }
+            let installed: InstalledHandoff = read_record(&installed_path)?;
+            if installed.before_hash != edit.before_hash
+                || installed.after_hash != edit.after_hash
+                || installed.source_seq <= source_seq
+                || installed.result_seq >= failure_seq
+            {
+                continue;
+            }
         }
         if record.lifecycle == octopus_worker_env::WorkerEnvironmentLifecycle::Released
             || root.join("retired.json").try_exists().map_err(|e| e.to_string())? {

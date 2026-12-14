@@ -175,6 +175,8 @@ pub struct ToolProcessPrivateReadSubpath {
     pub path: String,
     #[serde(default, skip_serializing_if = "is_false")]
     pub optional: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect: Option<desc::ProcessRootSubpathSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -214,7 +216,10 @@ impl ToolDescriptor {
             && copy.private_read_subpaths.iter().all(|declaration| {
                 held.private_read_subpaths
                     .iter()
-                    .any(|allowed| allowed.path == declaration.path)
+                    .any(|allowed| {
+                        allowed.path == declaration.path
+                            && (declaration.connect.is_none() || declaration.connect == allowed.connect)
+                    })
             })
             && copy.authority.narrows(&held.authority)
             && self.handler_config == original.handler_config
@@ -271,6 +276,15 @@ impl desc::Descriptor for ToolDescriptor {
         }
         let mut private_read_handles = BTreeSet::new();
         for declaration in &self.process.private_read_subpaths {
+            if let Some(endpoint) = &declaration.connect {
+                endpoint.validate_local_endpoint()?;
+                if !self.process.authority.allow_local_ipc {
+                    return Err(format!(
+                        "tool descriptor '{}' requires allow_local_ipc for a private input connection",
+                        self.id
+                    ));
+                }
+            }
             let mut components = std::path::Path::new(&declaration.path).components();
             if declaration.path.trim() != declaration.path
                 || declaration.path.is_empty()
@@ -571,6 +585,7 @@ mod tests {
         let declaration = ToolProcessPrivateReadSubpath {
             path: "secrets/auth".to_string(),
             optional: false,
+            connect: None,
         };
         let mut descriptor = descriptor_with_code_kind();
         descriptor.process.private_read_subpaths = BTreeSet::from([declaration]);
@@ -579,6 +594,7 @@ mod tests {
             BTreeSet::from([ToolProcessPrivateReadSubpath {
                 path: "../secrets/auth".to_string(),
                 optional: false,
+                connect: None,
             }]);
         assert!(descriptor
             .validate()
@@ -621,10 +637,12 @@ mod tests {
             ToolProcessPrivateReadSubpath {
                 path: "secrets/auth".to_string(),
                 optional: false,
+                connect: None,
             },
             ToolProcessPrivateReadSubpath {
                 path: "secrets/auth".to_string(),
                 optional: true,
+                connect: None,
             },
         ]);
         assert!(duplicate_paths
@@ -636,18 +654,51 @@ mod tests {
         original.process.private_read_subpaths = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secrets/auth".to_string(),
             optional: true,
+            connect: None,
         }]);
         let mut copy = original.clone();
         copy.process.private_read_subpaths = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secrets/auth".to_string(),
             optional: false,
+            connect: None,
         }]);
         assert!(copy.never_wider_than(&original));
         copy.process.private_read_subpaths.insert(ToolProcessPrivateReadSubpath {
             path: "secrets/other".to_string(),
             optional: true,
+            connect: None,
         });
         assert!(!copy.never_wider_than(&original));
+    }
+
+    #[test]
+    fn private_connection_is_bound_to_the_input_and_exact_slot() {
+        let mut original = descriptor_with_code_kind();
+        let input = |slot: &str, name: &str| -> ToolProcessPrivateReadSubpath {
+            serde_json::from_value(json!({
+                "path": "secrets/host.auth",
+                "optional": true,
+                "connect": { "root_slot": slot, "relative_path": name }
+            })).unwrap()
+        };
+        original.process.private_read_subpaths.insert(input("host", "service.sock"));
+        assert!(original.validate().unwrap_err().contains("allow_local_ipc"));
+        original.process.authority.allow_local_ipc = true;
+        original.validate().unwrap();
+        let mut copy = original.clone();
+        for (slot, name) in [("other", "service.sock"), ("host", "second.sock")] {
+            copy.process.private_read_subpaths = [input(slot, name)].into();
+            assert!(!copy.never_wider_than(&original));
+        }
+        for name in ["", "..", "./service.sock", "../other", "sub/other", r"..\other", "C:other", "other.*"] {
+            copy.process.private_read_subpaths = [input("host", name)].into();
+            assert!(copy.validate().is_err(), "{name}");
+        }
+        let mut narrowed = input("host", "service.sock");
+        narrowed.connect = None;
+        copy.process.private_read_subpaths = [narrowed].into();
+        assert!(copy.never_wider_than(&original));
+        assert!(!original.never_wider_than(&copy));
     }
 
     #[test]

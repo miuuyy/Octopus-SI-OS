@@ -49,6 +49,30 @@ export type DesktopSurfaceResponse = {
   workerEnvironmentId: string; surfaceId: string; runId: string;
 } & ({ evidence: DesktopEvidence } | { paused: true });
 
+type DesktopViewNotice = { title: string; detail: string; action?: "settings" | "permissions" };
+
+export function desktopViewNotice(evidence: DesktopEvidence | null, application?: DesktopApplicationPresentation): DesktopViewNotice | null {
+  if (!evidence) return { title: "Checking computer use", detail: "Waiting for the desktop session to report its status." };
+  if (evidence.status === "unavailable") return {
+    title: "Computer use unavailable", detail: "Check that the Desktop Session driver is installed and configured for this Home.", action: "settings",
+  };
+  if (evidence.status === "disabled") return {
+    title: "Computer use is off", detail: "Enable computer use in Settings to let this task use apps you approve.", action: "settings",
+  };
+  if (evidence.control.mode === "stopped" || evidence.status === "stopped") return {
+    title: "Computer use stopped", detail: "Release control when you want this task to resume.",
+  };
+  if (evidence.status === "permission_required" || !evidence.permissions.screen_capture || !evidence.permissions.accessibility) {
+    const missing = [!evidence.permissions.screen_capture && "Screen Recording", !evidence.permissions.accessibility && "Accessibility"].filter(Boolean);
+    return { title: "Set up computer use", detail: `Allow ${missing.join(" and ") || "macOS access"} for this task’s desktop session.`, action: "permissions" };
+  }
+  if (application?.phase === "permission_required") return {
+    title: "Allow app preview", detail: "Octopus needs macOS Automation permission to connect to this task’s Computer Use helper.", action: "permissions",
+  };
+  if (application?.phase === "published") return null;
+  return { title: "Waiting for an app", detail: "The app this task uses will appear here." };
+}
+
 export function resolveDesktopViewEvidence(previous: DesktopEvidence | null, incoming: DesktopEvidence): DesktopEvidence {
   const { view_image_ref: reference, ...evidence } = incoming;
   if (!reference) return evidence;

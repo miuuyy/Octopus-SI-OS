@@ -13,8 +13,8 @@ const { createClientAttachmentStagingStore, stageClientAttachmentPaths } = requi
 const { submitClientInterfaceArtifact } = require("../electron/clientArtifacts.cjs");
 const { commitProjectionClientAuthoring } = require("../electron/clientWorkspaceAuthoring.cjs");
 const { mutateWorkspaceProject } = require("../electron/workspaceSetup.cjs");
-const { argumentPath, clientProcessEnvironment } = require("./paths.cjs");
-const { taskRetirementBarrier, requireDistribution } = require("./environment.cjs");
+const { argumentPath } = require("./paths.cjs");
+const { runtimeChildEnv, taskRetirementBarrier, requireDistribution } = require("./environment.cjs");
 const shared = require("../build/cli/shared.cjs");
 
 const execute = promisify(execFile);
@@ -33,7 +33,7 @@ function createClient(environment, dependencies = {}) {
     runtimeLaunchEnvironment: () => env.launchEnv,
     projectEePolicies: async () => {
       const { stdout } = await execute(env.runtimeBinary, ["project-ee-policies"], {
-        env: clientProcessEnvironment(env),
+        env: runtimeChildEnv(env),
         windowsHide: true,
         cwd: env.installationRoot,
         maxBuffer: 32 * 1024 * 1024,
@@ -112,18 +112,20 @@ function createClient(environment, dependencies = {}) {
     return { raw, contexts, agents };
   }
 
+  async function projects() {
+    const { contexts: all, agents } = await contextData();
+    return all.map((context) => ({
+      id: context.eeId,
+      name: context.displayName || (context.isOsRoot ? "Home" : context.goal),
+      isHome: context.isOsRoot,
+      sourceWorkerId: context.workers.find((worker) => worker.agentSourceTemplate)?.id ?? "",
+      agents: agents.filter((agent) => agent.projectEeId === context.eeId).map(presentAgent),
+    }));
+  }
+
   async function contexts() {
-    const [{ contexts: all, agents }, providers] = await Promise.all([contextData(), catalogue()]);
-    return {
-      projects: all.map((context) => ({
-        id: context.eeId,
-        name: context.displayName || (context.isOsRoot ? "Home" : context.goal),
-        isHome: context.isOsRoot,
-        sourceWorkerId: context.workers.find((worker) => worker.agentSourceTemplate)?.id ?? "",
-        agents: agents.filter((agent) => agent.projectEeId === context.eeId).map(presentAgent),
-      })),
-      providers,
-    };
+    const [rows, providers] = await Promise.all([projects(), catalogue()]);
+    return { projects: rows, providers };
   }
 
   async function tasks(options = {}) {
@@ -575,7 +577,7 @@ function createClient(environment, dependencies = {}) {
     await staging.abortOwner(owner);
   }
 
-  return { env, status, contexts, tasks, task, models, history, rawHistory, send, follow, stop, respond, rename, archive,
+  return { env, status, contexts, projects, tasks, task, models, history, rawHistory, send, follow, stop, respond, rename, archive,
     createAgent, deleteAgent, createProject, deleteProject, setProjectFolders, projectPolicies, deleteTask, search, saveAttachment, close, read, catalogue };
 }
 

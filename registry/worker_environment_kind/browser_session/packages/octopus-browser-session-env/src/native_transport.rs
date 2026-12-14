@@ -201,7 +201,7 @@ impl NativeTransport {
         let connecting = octopus_interface_transport::local_pipe::connect(&manifest.socket_path);
         let stream = tokio::time::timeout_at(deadline, connecting).await
             .map_err(|_| "native browser host connection timed out")?
-            .map_err(|_| "native browser host connection failed")?;
+            .map_err(|error| format!("native browser host connection failed: {error}"))?;
         let (reader, writer) = tokio::io::split(stream);
         let mut reader = BufReader::new(reader);
         let bytes = tokio::time::timeout_at(deadline, read_line(&mut reader, &mut Vec::new())).await
@@ -390,7 +390,13 @@ fn validate_private_path(path: &Path, directory: bool) -> Result<(), String> {
 
 #[cfg(windows)]
 fn validate_socket_path(path: &Path) -> Result<(), String> {
-    validate_private_path(path.parent().ok_or("browser endpoint has no parent")?, true)
+    let normalized = octopus_file_storage::windows::normalize(path)
+        .map_err(|e| format!("invalid native browser endpoint: {e}"))?;
+    if normalized.file_name() != Some(std::ffi::OsStr::new("engine.sock"))
+        || normalized.parent().and_then(Path::parent).is_none() {
+        return Err("native browser endpoint must be engine.sock under the declared host root".into());
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -421,9 +427,28 @@ fn random_nonce() -> Result<String, String> { let mut bytes = [0u8;16]; getrando
 fn hex(bytes: &[u8]) -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() }
 
 fn read_private_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
-    use std::io::Read;
+    #[cfg(unix)]
     validate_private_path(path, false)?;
     let file = crate::browser_fs::open_private(path).map_err(|_| "native browser private file cannot be opened")?;
+    read_bounded(file, max)
+}
+
+fn read_host_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+    #[cfg(windows)]
+    {
+        use octopus_file_storage::windows;
+        let file = windows::open_regular(path).map_err(|e| format!("native browser host file cannot be opened: {e}"))?;
+        windows::verify_private_host_file(&file).map_err(|e| format!("native browser host file is not private: {e}"))?;
+        read_bounded(file, max)
+    }
+    #[cfg(unix)]
+    {
+        read_private_file(path, max)
+    }
+}
+
+fn read_bounded(file: std::fs::File, max: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
     let mut bytes = Vec::new();
     file.take(max + 1).read_to_end(&mut bytes).map_err(|_| "native browser private file cannot be read")?;
     if bytes.len() as u64 > max { return Err("native browser private file exceeds its byte limit".into()); }
@@ -433,6 +458,10 @@ fn read_private_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
 pub fn prepare_private_native_host(roots: &std::collections::BTreeMap<String, PathBuf>) -> Result<std::collections::BTreeMap<String, PathBuf>, String> {
     use std::io::Write;
     let root = roots.get(HOST_ROOT_SLOT).ok_or("browser door has no native host slot")?;
+    #[cfg(windows)]
+    octopus_file_storage::windows::verify_private_host_directory(root)
+        .map_err(|e| format!("native browser host root is not private: {e}"))?;
+    #[cfg(unix)]
     validate_private_path(root, true)?;
     let interface = roots.get("activation_secrets_home").ok_or("browser door has no host-formed private interface root")?;
     validate_private_path(interface, true)?;
@@ -443,10 +472,19 @@ pub fn prepare_private_native_host(roots: &std::collections::BTreeMap<String, Pa
         if std::time::Instant::now() >= deadline { return Err("native host rendezvous was not published before the browser door deadline".into()); }
         std::thread::sleep(Duration::from_millis(25));
     }
-    let manifest_bytes = read_private_file(&manifest_path, 4096)?;
+    let manifest_bytes = read_host_file(&manifest_path, 4096)?;
     let manifest: HostManifest = serde_json::from_slice(&manifest_bytes).map_err(|_| "native host manifest is malformed")?;
-    let key = read_private_file(&key_path, 32)?;
-    if key.len() != 32 || manifest.schema_version != 1 || !valid_hex(&manifest.host_generation, 16) || read_private_file(&manifest_path, 4096)? != manifest_bytes {
+    #[cfg(windows)]
+    {
+        use octopus_file_storage::windows::normalize;
+        validate_socket_path(&manifest.socket_path)?;
+        if normalize(&manifest.socket_path).map_err(|e| e.to_string())?
+            != normalize(root).map_err(|e| e.to_string())?.join("engine.sock") {
+            return Err("native browser host manifest names a different endpoint".into());
+        }
+    }
+    let key = read_host_file(&key_path, 32)?;
+    if key.len() != 32 || manifest.schema_version != 1 || !valid_hex(&manifest.host_generation, 16) || read_host_file(&manifest_path, 4096)? != manifest_bytes {
         return Err("native browser credential publication changed or is malformed".into());
     }
     let bundle = serde_json::to_vec(&json!({

@@ -74,6 +74,7 @@ octopus-app-server-interface = { path = "../../../world_operator_chat/packages/o
 [target.'cfg(windows)'.dependencies]
 async-io = "2.6"
 uds_windows = "1.2.1"
+uuid = { version = "1", features = ["v4"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 
 [dev-dependencies]

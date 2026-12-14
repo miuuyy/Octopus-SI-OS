@@ -9,8 +9,9 @@ The [terminal client](cli.md) provides chat, tasks, results, and operator
 responses against the same Home without opening this app.
 
 The desktop client is available for **macOS 14 and later**. The
-[Windows x64 validation build](windows.md) includes the desktop and terminal
-clients. The interaction design draws on the ChatGPT desktop app, with a conversation,
+[Windows x64 beta](windows.md) includes the desktop and terminal clients.
+Computer Use and Gesture Mode are in beta on both platforms.
+The interaction design draws on the ChatGPT desktop app, with a conversation,
 voice controls, a sidebar, and work opened beside the conversation. It is an
 Octopus client over Octopus runs, interfaces, and policy. Signing in with
 ChatGPT connects a model provider; it does not make ChatGPT the runtime.
@@ -55,15 +56,37 @@ Each conversation retains its right-pane tabs, selected tab, open state and
 pane layout when you leave it and return. This presentation state is local to
 the selected Home, access profile and client window.
 
-On Windows, press **Alt** or **F10** to open the application menu. Use
-**Ctrl+Shift+N** to open another window and **F11** to enter or leave full
-screen. The tray menu can bring Octopus to the front or start a task in the
-unlocked window. **Help → Check for Updates** checks for a new installer.
+On Windows, **Alt** or **F10** focuses the menu bar. Press **Alt+F** for
+File, **Alt+E** for Edit, **Alt+V** for View or **Alt+H** for Help.
+Use the arrow keys to move between commands and **Esc** to return to your work.
+Use **View** to switch windows, **Ctrl+Shift+N** to open another window
+and **F11** to enter or leave full screen. The tray menu can bring Octopus
+to the front or start a task in the unlocked window. If you close the main
+window and leave another open, click the tray icon to reopen the main
+window and resume Inbox notifications.
+**Help → Check for Updates** checks for a new installer.
 
 **Settings → Access & Privacy** shows the camera and microphone permissions
 reported by Windows. If access is off, use the button beside the device to
 open its Windows settings. Return to Octopus to refresh the status. The same
 section links to notification settings.
+
+On macOS, open **Settings → Computer use** to enable app control. Allow
+Screen Recording and Accessibility for the helper shown in the permissions
+window. A task can ask for Automation separately to display an app preview.
+Open the permissions from that task's desktop pane and review the request
+there. Each application still needs your approval.
+
+On Windows, turn on **Settings → Computer use → Any App** in the Live window.
+Home or a task with Desktop Session can then ask to open an app or use its
+windows. Review each request in the task. Windows input happens in the
+foreground. Press **Esc** or choose **Stop** to take back control. The switch
+stays off until you turn it on again. Review saved app permissions under
+**Always-allowed apps**. [Windows desktop access](windows.md#computer-use)
+requires an unlocked session running at normal user privileges.
+
+The task browser has its own permissions. Review saved decisions about uploads
+and browsing history in **Settings → Access & Privacy**.
 
 ### Home: conversation, Activity, and voice
 
@@ -101,6 +124,11 @@ see, you can sign in or take over in the same page, and Home can close the pane.
 Home knows whether the right pane is open, what kind of content its tabs hold and
 the addresses of pages you opened there yourself. It does not read or control
 those pages; it can open the same address in its own browser.
+
+Choose **+ → Open browser** on Home or press **Ctrl+L** on Windows or **⌘L** on
+macOS to open your own browser or select its address. Use **New Tab → Browser**
+to keep another page open. In task chat, `/browser` opens your browser and
+`/task-browser` shows the page the task is using, if it has one.
 
 ![Home conversation beside a Files pane showing a local client configuration](images/client/home-files.png)
 
@@ -225,6 +253,12 @@ creating a task does not itself promise branch isolation.
 **New tab** opens the workspace launcher. In Live, enter a web address or type a search and press Enter. Search sends the submitted query to Google. On macOS, ⌘T opens a tab and ⌘L focuses its address field. **Customize** lets you choose the shortcuts on the new tab and reorder them by dragging. From a focused drag handle, use Space, the arrow keys, then Space to drop. **Done** saves the shortcuts in your client profile. **More tools** lists additional actions available in the current task.
 
 Web links in messages use the same personal browser. Its toolbar includes **Open in default browser**. The task's own browser is available separately through its worker environment.
+
+In the personal browser on Windows, use **Ctrl+T** for a new tab and
+**Ctrl+L** to select the address. **Ctrl+Tab** and **Ctrl+Shift+Tab** switch
+between tabs. **Ctrl+W** closes the current tab while the page has focus.
+Use **F6** to move back into the workspace. Locking Octopus or switching
+profiles closes the personal browser pages in that session.
 
 Artifacts opened from the tool trace, Sources, and Outputs use the right **Files**
 pane. A recorded read shows the content read at that point, including its recorded

@@ -17,13 +17,7 @@ use super::{
 };
 use crate::{ExecuteRequest, enabled_tool_metadata};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PersistentContextConfig {
-    pub module_source: String,
-    pub exports: Vec<String>,
-    pub max_source_bytes: usize,
-    pub max_output_bytes: usize,
-}
+use crate::PersistentContextConfig;
 
 impl PersistentContextConfig {
     fn validate(&self) -> Result<(), String> {

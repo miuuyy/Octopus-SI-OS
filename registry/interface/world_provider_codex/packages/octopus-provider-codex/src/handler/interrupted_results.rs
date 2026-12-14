@@ -148,6 +148,17 @@ pub(crate) fn exact_interrupted_result_payload(
     exact_interrupted_result_value(label, &value, continuity)
 }
 
+pub(crate) fn matches_awaited_result(
+    label: &str,
+    bytes: &[u8],
+    continuity: &CodexContinuityState,
+) -> Result<bool, String> {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else { return Ok(false); };
+    let Some(call) = value.get("correlation_id").and_then(serde_json::Value::as_str) else { return Ok(false); };
+    if continuity.outstanding_call(&format!("tool:{call}")).is_none() { return Ok(false); }
+    exact_interrupted_result_value(label, &value, continuity)
+}
+
 fn exact_interrupted_result_value(
     label: &str,
     value: &serde_json::Value,

@@ -2,6 +2,7 @@ const {
   absoluteHostPath, createPrivateDirectory, fileIdentityValue, isIdentityValue, moveFile, openPlainFile,
   privateEntry, syncDirectory, windowsSegment,
 } = require("./windowsStorage.cjs");
+const { workspaceSetupForHome } = require("./setupPaths.cjs");
 const crypto = require("node:crypto");
 const fsSync = require("node:fs");
 const fs = require("node:fs/promises");
@@ -155,7 +156,8 @@ async function readLocalPackageCatalog(options) {
         entry.error = errorMessage(error);
       }
     }
-    const packs = library.packs.map((entry) => packCatalogRecord(entry, packageById));
+    const home = path.dirname(roots.activeRegistryRoot);
+    const packs = library.packs.map((entry) => packCatalogRecord(entry, packageById, home));
     return { packages, packs, errors: library.errors };
   });
 }
@@ -2043,7 +2045,7 @@ function packageCatalogRecord(entry, source, state) {
   };
 }
 
-function packCatalogRecord(entry, packageById) {
+function packCatalogRecord(entry, packageById, home) {
   const components = entry.pack.components.map((component) => {
     const packageRecord = packageById.get(component.package_id);
     return {
@@ -2065,6 +2067,7 @@ function packCatalogRecord(entry, packageById) {
   });
   return {
     ...entry.pack,
+    ...(entry.pack.workspace_setup ? { workspace_setup: workspaceSetupForHome(entry.pack.workspace_setup, home) } : {}),
     manifest_path: entry.file,
     manifest_digest: entry.packDigest,
     components,
@@ -2122,24 +2125,9 @@ async function snapshotDirectory(rootValue, options = {}) {
   const hashedFiles = new Array(inventory.length);
   const metadata = new Array(inventory.length);
   await boundedEach(inventory, async ({ path: absolute, relative_path: relative, stat }, index) => {
-    const inodeKey = inodeCacheKey(stat);
-    let contentPromise = inodeDigestCache.get(inodeKey);
-    if (!contentPromise) {
-      contentPromise = hashVerifiedRegularFile(absolute, stat, {
-        useVerifiedCache: Boolean(options.cacheKey),
-      });
-      inodeDigestCache.set(inodeKey, contentPromise);
-      contentPromise.catch(() => {
-        if (inodeDigestCache.get(inodeKey) === contentPromise) inodeDigestCache.delete(inodeKey);
-      });
-    }
-    const content = await contentPromise;
-    const current = await lstatExact(absolute);
-    if (content.size !== Number(stat.size) || current.size !== stat.size || current.mtimeNs !== stat.mtimeNs
-      || current.ctimeNs !== stat.ctimeNs || current.mode !== stat.mode || current.ino !== stat.ino
-      || current.dev !== stat.dev || !current.isFile()) {
-      throw new Error(`local package file changed while reading: ${absolute}`);
-    }
+    const content = await hashVerifiedRegularFile(absolute, stat, {
+      useVerifiedCache: Boolean(options.cacheKey), inodeDigestCache,
+    });
     hashedFiles[index] = { path: absolute, relative_path: relative, size: Number(stat.size), mode: Number(stat.mode) & 0o777, sha256: content.sha256 };
     metadata[index] = {
       path: absolute,

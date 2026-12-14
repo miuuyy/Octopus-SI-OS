@@ -101,7 +101,7 @@ def verify_operation_result(request, result, operation, correlation):
 
 def main():
     try:
-        verify(decode(sys.stdin.read()))
+        verify(decode(sys.stdin.buffer.read().decode("utf-8")))
         verdict = {"passed": True, "details": {"correspondence": "exact"}}
     except (AssertionError, AttributeError, KeyError, TypeError, ValueError) as error:
         verdict = {"passed": False, "details": {"reason": str(error)}}

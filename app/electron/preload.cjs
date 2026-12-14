@@ -1,35 +1,7 @@
 const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 
-const OPERATOR_CHAT_SUBMIT_RESULT = "octopus.operator-chat.submit.v1";
-const OPERATOR_CHAT_SUBMIT_ERROR_MESSAGE = "Couldn't send your message. Try again.";
 const CLIENT_EXTENSION_ACTION_RESULT = "octopus.client-extension.action.v1";
 const CLIENT_EXTENSION_ACTION_ERROR_MESSAGE = "Octopus couldn't complete the repair. Try again.";
-
-function unwrapOperatorChatSubmitResult(result) {
-  if (result?.contract === OPERATOR_CHAT_SUBMIT_RESULT && result.ok === true) {
-    return result.value;
-  }
-  const message = result?.contract === OPERATOR_CHAT_SUBMIT_RESULT
-    && result.ok === false
-    && typeof result.error?.message === "string"
-    && result.error.message.trim()
-    ? result.error.message
-    : OPERATOR_CHAT_SUBMIT_ERROR_MESSAGE;
-  const error = new Error(message);
-  error.name = "OctopusChatSubmitError";
-  error.code = result?.contract === OPERATOR_CHAT_SUBMIT_RESULT
-    && result.ok === false
-    && typeof result.error?.code === "string"
-    ? result.error.code
-    : "message_send_failed";
-  error.retryable = result?.contract === OPERATOR_CHAT_SUBMIT_RESULT
-    && result.ok === false
-    && result.error?.retryable === true;
-  error.deliveryState = result?.contract === OPERATOR_CHAT_SUBMIT_RESULT
-    && result.ok === false
-    && result.error?.deliveryState === "not_sent" ? "not_sent" : "unknown";
-  throw error;
-}
 
 function unwrapClientExtensionActionResult(result) {
   if (result?.contract === CLIENT_EXTENSION_ACTION_RESULT && result.ok === true) {
@@ -121,18 +93,28 @@ contextBridge.exposeInMainWorld("octopusTransport", {
   platform: process.platform,
   windowsTitlebarOverlay: process.platform === "win32" && process.argv.includes("--octopus-windows-overlay"),
   ...(process.platform === "win32" ? {
+    windowsComputerUse(request) {
+      return invokeAccess("octopus:windows-computer-use", request);
+    },
+    onWindowsComputerUseChanged(listener) {
+      const wrapped = (_event, state) => listener(state);
+      ipcRenderer.on("octopus:windows-computer-use-changed", wrapped);
+      return () => ipcRenderer.removeListener("octopus:windows-computer-use-changed", wrapped);
+    },
     canShowWindowsNotifications: process.argv.includes("--octopus-windows-notifications"),
     showWindowsNotification(request) {
       return invokeAccess("octopus:windows-notification", request);
     },
-    openWindowsPrivacySettings(device) {
-      return invokeAccess("octopus:windows-privacy-settings", device);
+    windowsMenuSnapshot() {
+      return ipcRenderer.invoke("octopus:windows-menu-snapshot");
     },
-    microphoneAccessStatus() {
-      return invokeAccess("octopus:microphone-access-status");
+    finishWindowsMenu(id, command) {
+      return ipcRenderer.invoke("octopus:windows-menu-finish", id, command);
     },
-    showWindowsMenu(point) {
-      return ipcRenderer.invoke("octopus:windows-menu", point);
+    onWindowsMenuActivate(listener) {
+      const wrapped = (_event, group) => listener(group);
+      ipcRenderer.on("octopus:windows-menu-activate", wrapped);
+      return () => ipcRenderer.removeListener("octopus:windows-menu-activate", wrapped);
     },
     setWindowsUnreadCount(count) {
       return invokeAccess("octopus:windows-unread-count", count);
@@ -330,6 +312,14 @@ contextBridge.exposeInMainWorld("octopusTransport", {
   requestMicrophoneAccess() {
     return invokeAccess("octopus:request-microphone-access");
   },
+  microphoneAccessStatus() {
+    return invokeAccess("octopus:microphone-access-status");
+  },
+  ...(process.platform === "win32" || process.platform === "darwin" ? {
+    openSystemSettings(page) {
+      return invokeAccess("octopus:system-settings", page);
+    },
+  } : {}),
   requestCameraAccess() {
     return invokeAccess("octopus:request-camera-access");
   },
@@ -632,6 +622,11 @@ contextBridge.exposeInMainWorld("octopusTransport", {
     return invokeAccess("octopus:native-browser-viewer-close", request);
   },
   clientBrowser(request) { return invokeAccess("octopus:client-browser", request); },
+  onClientBrowserShortcut(listener) {
+    const wrapped = (_event, shortcut) => listener(shortcut);
+    ipcRenderer.on("octopus:client-browser-shortcut", wrapped);
+    return () => ipcRenderer.removeListener("octopus:client-browser-shortcut", wrapped);
+  },
   onClientBrowserState(listener) {
     const handler = (_event, state) => listener(state);
     ipcRenderer.on("octopus:client-browser-state", handler);
@@ -756,8 +751,8 @@ contextBridge.exposeInMainWorld("octopusTransport", {
   requestTaskTitle(request) {
     return invokeAccess("octopus:task-title", request);
   },
-  async submitChatTurn(request) {
-    return unwrapOperatorChatSubmitResult(await invokeAccess("octopus:submit-chat-turn", request));
+  submitChatTurn(request) {
+    return invokeAccess("octopus:submit-chat-turn", request);
   },
   readOperatorChatArtifacts(request) {
     return invokeAccess("octopus:operator-chat-artifacts-read", request);
@@ -765,8 +760,8 @@ contextBridge.exposeInMainWorld("octopusTransport", {
   submitOperatorTurnControl(request) {
     return invokeAccess("octopus:submit-operator-turn-control", request);
   },
-  async submitChatSteer(request) {
-    return unwrapOperatorChatSubmitResult(await invokeAccess("octopus:submit-chat-steer", request));
+  submitChatSteer(request) {
+    return invokeAccess("octopus:submit-chat-steer", request);
   },
   updateChatPins(request) {
     return invokeAccess("octopus:update-chat-pins", request);

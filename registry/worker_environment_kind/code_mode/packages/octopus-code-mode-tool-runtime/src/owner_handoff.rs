@@ -327,7 +327,23 @@ impl OwnerHandoff {
                             json!({"source_movement_seq":source.movement.seq.0,
                                 "recorded_result_movement_seq":delivered.seq.0,"recorded_result_artifact":delivered.artifact})))));
                     }
-                    if source.formation.is_none() {
+                    if let Some(formation) = source.formation.as_ref() {
+                        formation.validate().map_err(|e| e.to_string())?;
+                        let runtime = source.envelope.runtime().map_err(|e| e.to_string())?;
+                        if formation.door_interface != runtime.interface
+                            || formation.run != runtime.run.as_str()
+                            || formation.ee != runtime.ee.as_str()
+                            || formation.worker != runtime.worker
+                        {
+                            return Err("native owner failure formation differs from its admitted scope".into());
+                        }
+                        if source.envelope.read_artifact_manifest().map_err(|e| e.to_string())?.label != "tool.call" {
+                            let retained = continuation::retained_continuation_formation(ctx, &config, &source.envelope, &source.movement)?;
+                            if *formation != retained {
+                                return Err("native continuation failure differs from its retained formation".into());
+                            }
+                        }
+                    } else {
                         source.formation = Some(Self::retained_failure_formation(ctx, &config, source)?);
                     }
                     let root = octopus_tool_door_runtime::tool_door_durable_state_dir(ctx,
@@ -2008,7 +2024,26 @@ impl OwnerHandoff {
                 return Err("recorded refusal differs from its exact owner output".into());
             }
         }
-        let formation = Self::retained_failure_formation(ctx, &config, &output_source)?;
+        let formation = if refused
+            && output_source
+                .envelope
+                .read_artifact_manifest()
+                .map_err(|e| e.to_string())?
+                .label
+                == "tool.call"
+        {
+            continuation::retained_installed_output_formation(
+                ctx,
+                &config,
+                &output_source.envelope,
+                output_source.movement.seq.0,
+                &failed_runtime.checkpoint,
+                &edge.name,
+                failure.seq.0,
+            )?
+        } else {
+            Self::retained_failure_formation(ctx, &config, &output_source)?
+        };
         output_source.formation = Some(formation.clone());
         let root = octopus_tool_door_runtime::tool_door_durable_state_dir(ctx, &formation.worker_environment_id)?;
         let recorded = RecordedFailure { edge, failure: if refused { None } else {

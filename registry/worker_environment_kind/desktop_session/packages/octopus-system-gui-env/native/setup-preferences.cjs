@@ -11,8 +11,9 @@ const DEVICE_LOCK_SLOT = 'desktop_device_lock_root';
 const MAX_HOST_BYTES = 1024 * 1024;
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
-function needsDesktopApplicationPreferences(plannedWrites) {
+function needsDesktopApplicationPreferences(plannedWrites, platform = process.platform) {
   if (!Array.isArray(plannedWrites)) throw new Error('Desktop preference setup requires a file write plan');
+  if (platform === 'win32') return require('./windows/setup.cjs').needsWindowsDesktopHost(plannedWrites);
   return plannedWrites.some(write => {
     if (path.basename(write.destination) !== 'desktop.json' || typeof write.content !== 'string') return false;
     const config = JSON.parse(write.content);
@@ -89,11 +90,12 @@ async function resolveDeviceLockLayout({ platform = process.platform, env = proc
   return { anchor: homedir, directories: intermediateDirectories(homedir, deviceLock), deviceLock };
 }
 
-async function readHost(hostPath) {
-  const handle = await fs.open(hostPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+async function readHost(hostPath, windowsStorage) {
+  const handle = windowsStorage ? await windowsStorage.openOwnedFile(hostPath)
+    : await fs.open(hostPath, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const stat = await handle.stat();
-    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.size > MAX_HOST_BYTES) {
+    if (!stat.isFile() || stat.nlink !== 1 || (!windowsStorage && stat.uid !== process.getuid()) || stat.size > MAX_HOST_BYTES) {
       throw new Error('Desktop preference setup requires an owned bounded host manifest');
     }
     const bytes = await handle.readFile();
@@ -123,12 +125,15 @@ async function planDesktopApplicationPreferences({
   platform = process.platform,
   env = process.env,
   homedir = os.homedir(),
+  windowsStorage,
+  nativePath,
 }) {
+  const windows = platform === 'win32';
   const created = [];
   async function rollback() {
     for (const entry of [...created].reverse()) {
       try {
-        const stat = await fs.lstat(entry.path);
+        const stat = await fs.lstat(entry.path, { bigint: windows });
         if (!stat.isDirectory() || stat.isSymbolicLink() || stat.dev !== entry.dev || stat.ino !== entry.ino) continue;
         await fs.rmdir(entry.path);
       } catch (error) {
@@ -136,15 +141,17 @@ async function planDesktopApplicationPreferences({
       }
     }
   }
-  if (!needsDesktopApplicationPreferences(plannedWrites)) return { writes: [], rollback };
+  if (!needsDesktopApplicationPreferences(plannedWrites, platform)) return { writes: [], rollback };
   try {
     if (typeof octopusHomeRoot !== 'string' || !path.isAbsolute(octopusHomeRoot)
         || path.normalize(octopusHomeRoot) !== octopusHomeRoot) {
       throw new Error('Desktop preference setup requires an absolute canonical Home');
     }
-    await directoryState(octopusHomeRoot, false);
+    const windowsSetup = windows ? require('./windows/setup.cjs') : null;
+    if (windows) await windowsSetup.requirePrivateDirectory(octopusHomeRoot, windowsStorage);
+    else await directoryState(octopusHomeRoot, false);
     const hostPath = path.join(octopusHomeRoot, 'host.json');
-    const before = await readHost(hostPath);
+    const before = await readHost(hostPath, windows ? windowsStorage : null);
     const beforeDigest = digest(before);
     hostValue(before);
     const prior = plannedWrites.filter(write => write.destination === hostPath);
@@ -161,6 +168,10 @@ async function planDesktopApplicationPreferences({
       effective = Buffer.from(write.content);
     }
     const host = hostValue(effective);
+    if (windows) {
+      await windowsSetup.bindWindowsDesktopHost({ octopusHomeRoot, host, windowsStorage, nativePath, created });
+      return hostPlan(hostPath, host, beforeDigest, rollback, 'desktop-native-host-slot');
+    }
     const client = path.join(octopusHomeRoot, 'client');
     const preferences = path.join(client, 'desktop-app-preferences');
     if (Object.hasOwn(host.root_refs, SLOT) && host.root_refs[SLOT] !== preferences) {
@@ -191,17 +202,21 @@ async function planDesktopApplicationPreferences({
       }
     }
     host.root_refs[DEVICE_LOCK_SLOT] = deviceLock;
-    const content = `${JSON.stringify(host, null, 2)}\n`;
-    if (Buffer.byteLength(content) > MAX_HOST_BYTES) throw new Error('Desktop preference host manifest exceeds its byte limit');
-    return {
-      writes: [{ destination: hostPath, expectedBeforeDigest: beforeDigest, afterDigest: digest(Buffer.from(content)),
-        content, tag: 'desktop-app-preferences-root', publishBarrier: false }],
-      rollback,
-    };
+    return hostPlan(hostPath, host, beforeDigest, rollback, 'desktop-app-preferences-root');
   } catch (error) {
     await rollback();
     throw error;
   }
+}
+
+function hostPlan(hostPath, host, beforeDigest, rollback, tag) {
+  const content = `${JSON.stringify(host, null, 2)}\n`;
+  if (Buffer.byteLength(content) > MAX_HOST_BYTES) throw new Error('Desktop preference host manifest exceeds its byte limit');
+  return {
+    writes: [{ destination: hostPath, expectedBeforeDigest: beforeDigest, afterDigest: digest(Buffer.from(content)),
+      content, tag, publishBarrier: false }],
+    rollback,
+  };
 }
 
 async function readComputerUsePreference(root) {

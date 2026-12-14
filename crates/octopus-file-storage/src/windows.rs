@@ -11,6 +11,7 @@ use std::ptr::{null, null_mut};
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem as nt;
 use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
     GENERIC_WRITE, INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE,
     RtlNtStatusToDosError, STATUS_NO_MORE_FILES, UNICODE_STRING,
 };
@@ -28,8 +29,10 @@ mod security;
 pub(crate) use security::install_publication_access;
 pub(crate) use security::restricted;
 pub use security::{
-    PrivateSecurity, lock_acl_changes, register_private_acl_peer_check, verify_private_directory,
-    verify_private_directory_handle, verify_private_file,
+    PrivateSecurity, file_reader_name, lock_acl_changes, private_directory_blocks_inheritance, verify_kernel_owner,
+    register_private_acl_peer_check, verify_private_directory,
+    verify_private_directory_handle, verify_private_file, verify_running_directory, with_running_file,
+    verify_private_host_directory, verify_private_host_file,
 };
 mod lock;
 pub(crate) use lock::ObjectLock;
@@ -267,6 +270,7 @@ fn raw_child(
         Some(parent),
         &mut valid_name(name)?,
         access,
+        SHARING,
         disposition,
         options,
         security,
@@ -277,6 +281,7 @@ fn open_native(
     parent: Option<&File>,
     wide: &mut [u16],
     access: u32,
+    sharing: u32,
     disposition: u32,
     options: u32,
     security: Option<&PrivateSecurity>,
@@ -311,7 +316,7 @@ fn open_native(
             &mut status,
             null(),
             FILE_ATTRIBUTE_NORMAL,
-            SHARING,
+            sharing,
             disposition,
             options
                 | nt::FILE_SYNCHRONOUS_IO_NONALERT
@@ -496,7 +501,7 @@ fn open_path(path: &Path, access: u32, directory: Option<bool>) -> io::Result<Fi
         options
     };
     validate(
-        open_native(None, &mut native, access, nt::FILE_OPEN, options, None)?,
+        open_native(None, &mut native, access, SHARING, nt::FILE_OPEN, options, None)?,
         directory,
     )
     .map_err(|e| operation(path, "validate opened storage", e))
@@ -531,6 +536,33 @@ pub(crate) fn inspect(path: &Path) -> io::Result<File> {
 
 pub fn open_regular(path: &Path) -> io::Result<File> {
     open_path(path, FILE_GENERIC_READ, Some(false))
+}
+
+fn wait_for_handles<T>(
+    retryable: &[u32],
+    mut attempt: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut delay = Duration::from_millis(2);
+    loop {
+        match attempt() {
+            Err(err) if err.raw_os_error().is_some_and(|code| retryable.contains(&(code as u32)))
+                && Instant::now() < deadline =>
+            {
+                std::thread::sleep(delay.min(deadline.saturating_duration_since(Instant::now())));
+                delay = (delay * 2).min(Duration::from_millis(64));
+            }
+            result => return result,
+        }
+    }
+}
+
+pub fn open_stable_reader(path: &Path) -> io::Result<File> {
+    let pinned = open_regular(path)?;
+    wait_for_handles(&[ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION], || {
+        try_checked_access(path, &pinned, FILE_GENERIC_READ, FILE_SHARE_READ)
+    }).map_err(|error| operation(path, "open stable reader", error))
 }
 
 fn create(
@@ -596,6 +628,24 @@ pub fn create_private_directory(path: &Path) -> io::Result<()> {
     create_private_child(&dir, name, true).map(drop)
 }
 
+pub fn create_private_temporary_child(parent: &File, name: &OsStr) -> io::Result<File> {
+    let security = PrivateSecurity::for_child(parent)?;
+    let file = validate(
+        open_native(
+            Some(parent),
+            &mut valid_name(name)?,
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE,
+            FILE_SHARE_READ,
+            nt::FILE_CREATE,
+            nt::FILE_NON_DIRECTORY_FILE | nt::FILE_DELETE_ON_CLOSE,
+            Some(&security),
+        )?,
+        Some(false),
+    )?;
+    verify_private_file(&file)?;
+    Ok(file)
+}
+
 pub fn create_private_file(path: &Path) -> io::Result<File> {
     let name = path
         .file_name()
@@ -625,6 +675,30 @@ pub fn create_new(path: &Path) -> io::Result<File> {
 
 pub fn open_regular_rw(path: &Path) -> io::Result<File> {
     open_path(path, FILE_GENERIC_READ | FILE_GENERIC_WRITE, Some(false))
+}
+
+pub fn pin_for_reclamation(parent: &File, name: &OsStr) -> io::Result<File> {
+    let current = validate(inspect_child(parent, name)?, None)?;
+    let directory = current.metadata()?.is_dir();
+    let expected = identity(&current)?;
+    let access = if directory { DELETE | FILE_LIST_DIRECTORY | FILE_TRAVERSE } else { DELETE };
+    let mut wide = valid_name(name)?;
+    let handle = wait_for_handles(&[ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION], || {
+        open_native(
+            Some(parent),
+            &mut wide,
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nt::FILE_OPEN,
+            nt::FILE_WRITE_THROUGH,
+            None,
+        )
+    })?;
+    let pinned = validate(handle, Some(directory))?;
+    if identity(&pinned)? != expected {
+        return Err(invalid("entry changed while waiting to reclaim it"));
+    }
+    Ok(pinned)
 }
 
 pub fn open_child_for_removal(parent: &File, name: &OsStr) -> io::Result<File> {
@@ -837,6 +911,22 @@ pub(crate) fn mutable_child(parent: &File, name: &OsStr, directory: bool) -> io:
     )
 }
 
+pub fn publish_staged_directory(source: &Path, destination: &Path) -> io::Result<()> {
+    if source.parent() != destination.parent() || source == destination {
+        return Err(invalid("directory publication needs two distinct siblings"));
+    }
+    let (directory, name) = parent(source)?;
+    let target = destination.file_name().ok_or_else(|| invalid("directory has no target name"))?;
+    let staged = mutable_child(&directory, name, true)?;
+    wait_for_handles(&[ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION], || {
+        rename_at(&staged, &directory, target, false)
+    })?;
+    if identity(&staged)? != identity(&open_child(&directory, target, true)?)? {
+        return Err(invalid("published directory no longer identifies the staged directory"));
+    }
+    Ok(())
+}
+
 pub fn rename(source: &Path, destination: &Path, replace: bool) -> io::Result<()> {
     let (src_parent, src_name) = parent(source)?;
     let src = validate(
@@ -854,7 +944,17 @@ pub fn rename(source: &Path, destination: &Path, replace: bool) -> io::Result<()
     rename_at(&src, &dst_parent, dst_name, replace)
 }
 
-pub(crate) fn publish_link(prepared: &File, destination: &Path) -> io::Result<()> {
+pub(crate) fn publish_link(
+    stage: &Path,
+    prepared: &File,
+    destination: &Path,
+    previous: &File,
+) -> io::Result<()> {
+    let _lock = lock_acl_changes()?;
+    if identity(&open_regular(destination)?)? != identity(previous)? {
+        return Err(invalid("publication predecessor changed during access preparation"));
+    }
+    security::set_publication_access(destination, stage, prepared, Some(previous))?;
     let name = destination
         .file_name()
         .ok_or_else(|| invalid("file publication requires a name"))?;
@@ -937,6 +1037,11 @@ pub fn remove_file(path: &Path) -> io::Result<()> {
 }
 
 fn checked_access(path: &Path, pinned: &File, access: u32, sharing: u32) -> io::Result<File> {
+    try_checked_access(path, pinned, access, sharing)
+        .map_err(|error| operation(path, &format!("open pinned object with access {access:#x}"), error))
+}
+
+fn try_checked_access(path: &Path, pinned: &File, access: u32, sharing: u32) -> io::Result<File> {
     let path = normalize(path)?;
     let wide: Vec<u16> = r"\\?\"
         .encode_utf16()
@@ -955,14 +1060,7 @@ fn checked_access(path: &Path, pinned: &File, access: u32, sharing: u32) -> io::
         )
     };
     if raw == INVALID_HANDLE_VALUE {
-        let error = io::Error::last_os_error();
-        return Err(io::Error::new(
-            error.kind(),
-            format!(
-                "CreateFileW failed for pinned '{}' with access {access:#x}: {error}",
-                path.display()
-            ),
-        ));
+        return Err(io::Error::last_os_error());
     }
     let file = validate(unsafe { File::from_raw_handle(raw) }, None)?;
     if identity(&file)? != identity(pinned)? {

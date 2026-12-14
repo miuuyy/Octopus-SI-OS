@@ -6,11 +6,10 @@ installing the folder starts nothing. It never posts comments or changes GitHub.
 
 ## Configuration and credentials
 
-Install the GitHub watch package from Applications. The package is
-self-contained: `github_watch_boundary.py` holds its private-file, ledger lookup
-and stdin/stdout arrival protocol helpers, and `octopus_content_hash.py` its
-content hash; it depends on no other interface. No kernel changes, webhooks, public listener, or notifications
-permission are needed.
+Install GitHub Watch from Applications. On Windows this also installs
+the private storage helper supplied by the clock package. The sensor
+only polls GitHub. It needs no webhooks, public listener or notification
+permission.
 
 Set `github-watch.json` in the installed interface folder. It is the sensor's
 only configuration; the package declares its fields as the installation's own,
@@ -31,8 +30,10 @@ This is deliberately not named `watch.json`: that filename belongs to the
 legacy watch's client condition editor. The ordinary World/sensor/inbound
 classification and receiving run binding make this sensor visible in Triggers.
 
-Write a token privately to `$OCTOPUS_VAR_DIR/github.token` (mode 0600, owner
-only; directory 0700). An operator may capture `gh auth token` directly into
+Store the token in `$OCTOPUS_VAR_DIR/github.token`. Use file mode 0600
+and directory mode 0700 on Unix. On Windows the file must belong to the
+account running Octopus and have a private access control list.
+An operator may capture `gh auth token` directly into
 that private file without printing it. No credential belongs in the descriptor,
 source, diagnostic output, or a tool-result artifact. The life reads the token
 again each cycle, so rotation needs no restart. GitHub.com is the only API

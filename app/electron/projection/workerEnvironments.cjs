@@ -316,6 +316,13 @@ function workerEnvironmentsProjection(store) {
         },
       }];
     }
+    if (protocol === "desktop_session.windows.v1" && workerEnvironmentKind === "desktop_session") {
+      return [...baseSurfaces, {
+        id: `${id}:desktop`, kind: "desktop", label: "Computer use", mode: "direct",
+        status, protocol, read_only: lifecycle !== "active",
+        data: { detail: stringValue(liveState.detail), opened_at_movement_seq: openedAtMovementSeq, last_activity_movement_seq: lastActivityMovementSeq },
+      }];
+    }
     if (protocol === "desktop_session") {
       if (!["active", "failed"].includes(lifecycle) || !validHttpAddress(address)) {
         return [...baseSurfaces, unavailableViewerSurface({

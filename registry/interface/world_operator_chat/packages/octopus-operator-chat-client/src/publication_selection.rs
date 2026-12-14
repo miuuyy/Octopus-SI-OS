@@ -176,7 +176,7 @@ impl PublicationSelectionSeeds {
             crate::safe_segment(door, "publication door")?;
             for (slot, path) in slots {
                 crate::safe_segment(slot, "publication slot")?;
-                crate::require_absolute("publication root path", path)?;
+                crate::require_door_host_path(slot, "publication root path", path)?;
             }
         }
         Ok(())

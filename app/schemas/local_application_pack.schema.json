@@ -100,7 +100,7 @@
               "additionalProperties": {
                 "type": "object",
                 "propertyNames": { "$ref": "#/$defs/id" },
-                "additionalProperties": { "type": "string", "pattern": "^/[^\\u0000]*$" }
+                "additionalProperties": { "type": "string", "pattern": "^(?:/|[A-Za-z]:[\\\\/])[^\\u0000]*$" }
               }
             },
             "context_artifact_bindings": {

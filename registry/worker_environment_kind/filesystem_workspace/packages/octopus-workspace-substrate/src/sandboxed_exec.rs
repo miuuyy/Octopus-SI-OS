@@ -42,7 +42,7 @@ pub(crate) fn sandboxed_tmp_dir(sandbox: &ProjectedSandbox, cwd: &AbsPath) -> Op
     #[cfg(unix)]
     let candidates = [PathBuf::from("/private/tmp"), PathBuf::from("/tmp")];
     for candidate in candidates {
-        if let Ok(canonical) = std::fs::canonicalize(candidate)
+        if let Ok(canonical) = octopus_file_storage::canonicalize(candidate)
             && canonical != Path::new("/")
             && let Ok(abs) = AbsPath::new(&canonical)
             && sandbox.authorize_write(&abs).is_ok()
@@ -192,8 +192,17 @@ pub fn run_sandboxed_in_room(
     let (program, process_args) = process_argv
         .split_first()
         .ok_or_else(|| WorkerEnvError::ExecFailed("sandbox floor produced empty argv".into()))?;
+    #[cfg(windows)]
+    let executable = octopus_exec::resolve_windows_program(
+        program.as_ref(),
+        cwd.as_path(),
+        std::env::var_os("PATH").as_deref(),
+    )
+    .map_err(|error| WorkerEnvError::ExecFailed(error.to_string()))?;
+    #[cfg(not(windows))]
+    let executable = program;
     let tmp_dir = sandboxed_tmp_dir(sandbox, cwd);
-    let mut command = Command::new(program);
+    let mut command = Command::new(executable);
     command.args(process_args).current_dir(cwd.as_path());
     set_tmp_dir(&mut command, tmp_dir.as_deref());
     run_bounded_command(

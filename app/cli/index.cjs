@@ -113,6 +113,7 @@ async function main(argv = process.argv.slice(2), io = process) {
     if (flags.help) { io.stdout.write(commandHelp(parsed.positionals)); return 0; }
     if (flags.version) { io.stdout.write(`Octopus ${require("../package.json").version}\n`); return 0; }
     if (Number(process.versions.node.split(".")[0]) < 24) throw new Error("Octopus CLI needs Node.js 24 or newer. Set OCTOPUS_NODE to that Node executable.");
+    if (process.platform === "win32") require("../electron/windowsStorage.cjs").nativeWindowsStorage().configureFileOwner();
     if (parsed.positionals[0] === "watch-stream") {
       if (parsed.positionals.length !== 1) throw new Error("See octopus watch-stream --help.");
       return await require("./watch-stream.cjs").serveWatchStream(flags, io);
@@ -270,7 +271,7 @@ async function main(argv = process.argv.slice(2), io = process) {
       }) ?? 0;
     }
     if (command === "tasks") { report(await client.tasks({ archived: flags.archived, search: words.join(" ") })); return 0; }
-    if (command === "projects") { report((await client.contexts()).projects); return 0; }
+    if (command === "projects") { report(await client.projects()); return 0; }
     if (command === "models") { report(await client.models(selection)); return 0; }
     if (command === "history") { report(await client.history(required(words.shift(), "task"))); return 0; }
     if (command === "inspect") {

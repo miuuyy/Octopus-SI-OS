@@ -745,6 +745,8 @@ function operatorOsProjection(store) {
         status: stringValue(scope.status),
         root_ee_id: stringValue(scope.root_ee_id),
         host_root_refs: objectOrEmpty(projection.hostRootRefs),
+        full_access_root: stringValue(projection.fullAccessRoot),
+        workspace_root_default: stringValue(projection.workspaceRootDefault),
         host_manifest_ready: !projection.hostManifestError,
         octopus_home: projection.octopusHome,
         drivers,

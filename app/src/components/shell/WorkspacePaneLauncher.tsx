@@ -29,10 +29,11 @@ export type WorkspacePaneLauncherAddress = LauncherAddressDraft & {
   onSubmit: () => void;
 };
 
-export function WorkspacePaneLauncher({ actions, address, addressRef, onAction, onClose }: {
+export function WorkspacePaneLauncher({ actions, address, addressRef, browserOnly, onAction, onClose }: {
   actions: WorkspacePaneAddAction[];
   address?: WorkspacePaneLauncherAddress;
   addressRef?: Ref<HTMLInputElement>;
+  browserOnly?: boolean;
   onAction: (actionId: string) => void;
   onClose: () => void;
 }) {
@@ -100,6 +101,10 @@ export function WorkspacePaneLauncher({ actions, address, addressRef, onAction, 
     } else onClose();
   }}>
     <div className="workspace-pane-launcher-content">
+      {browserOnly ? <div className="flex flex-col items-center gap-3">
+        <Glyph name="browser" size={32} />
+        <h2 className="text-lg font-medium">Browser</h2>
+      </div> : null}
       {addressRef ? <form aria-busy={navigationPending} className="workspace-pane-launcher-address-form" role="search" onSubmit={(event) => {
         event.preventDefault();
         address?.onSubmit();
@@ -131,7 +136,7 @@ export function WorkspacePaneLauncher({ actions, address, addressRef, onAction, 
         {addressError ? <p className="workspace-pane-launcher-error" id={errorId} role="alert">{addressError}</p> : null}
       </form> : null}
 
-      {actions.length === 0 ? <p className="workspace-pane-launcher-empty">No tabs are available for this workspace.</p> : <section className="workspace-pane-launcher-section" aria-labelledby={headingId}>
+      {browserOnly ? null : actions.length === 0 ? <p className="workspace-pane-launcher-empty">No tabs are available for this workspace.</p> : <section className="workspace-pane-launcher-section" aria-labelledby={headingId}>
         <header className="workspace-pane-launcher-heading">
           <h2 id={headingId}>{draft ? "Customize shortcuts" : "Open"}</h2>
           <div className="workspace-pane-launcher-options">

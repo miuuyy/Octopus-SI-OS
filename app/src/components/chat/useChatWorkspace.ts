@@ -165,7 +165,7 @@ type TurnControlTarget = {
   runId: string;
 };
 
-type PendingTurnControls = Record<string, { action: "resume" | "stop"; controlId: string; afterMovementSeq: number; requestPending?: boolean }>;
+type PendingTurnControls = Record<string, { action: "resume" | "stop"; controlId: string; afterMovementSeq: number }>;
 
 type ApplicationDraftOptions = { applicationId: string; accessMode: TaskAccessMode };
 
@@ -2303,8 +2303,14 @@ export function useChatWorkspace(
           const authoredAgent = turn.runId
             ? null
             : agentPresets.find((agent) => agent.id === turn.agentPresetId) ?? null;
-          if (!turn.runId && !authoredAgent) {
-            throw new Error("A new task requires one exact named Agent before runtime authoring.");
+          if (!turn.runId) {
+            if (!authoredAgent || authoredAgent.projectEeId !== turn.eeId || authoredAgent.workerInterfaceId !== turn.workerInterfaceId) {
+              throw new Error("A new task requires one exact named Agent before runtime authoring.");
+            }
+            const worker = executionContexts.find(context => context.eeId === turn.eeId)?.workers
+              .find(candidate => candidate.id === turn.workerInterfaceId);
+            const failure = clientAgentCapabilitySelectionFailure(authoredAgent, worker ?? null, turn.applicationIds, turn.driverNames, turn.accessMode);
+            if (failure) throw new Error(failure);
           }
           if (
             !turn.runId
@@ -2775,8 +2781,8 @@ export function useChatWorkspace(
       providerModel: activeProviderModel?.model ?? "",
       reasoningEffort,
       serviceTier,
-      applicationIds: submissionRunId ? [] : applicationIds,
-      driverNames: submissionRunId ? [] : driverNames,
+      applicationIds: submissionRunId ? [] : [...applicationIds],
+      driverNames: submissionRunId ? [] : [...driverNames],
       accessMode: submissionRunId ? "project_access" : accessMode,
       endpoint,
       continuation: submissionRunId ? null : continuation,
@@ -2922,15 +2928,14 @@ export function useChatWorkspace(
   async function interruptActiveTurn() {
     const target = activeTurnControlTarget;
     if (!target) return;
-    const previous = pendingTurnControlsRef.current[target.runId];
-    if (previous?.action === "resume" || previous?.requestPending) return;
+    if (pendingTurnControlsRef.current[target.runId]) return;
     if (!deliveryContextRef.current.runtimeReady) {
       setError("The runtime is not running, so Stop was not sent. Start the runtime, then press Stop again.");
       return;
     }
-    const controlId = previous?.controlId ?? `control_${randomId()}`;
-    const afterMovementSeq = previous?.afterMovementSeq ?? knownMovementSeq(target.runId);
-    setPendingTurnControls((current) => ({ ...current, [target.runId]: { action: "stop", controlId, afterMovementSeq, requestPending: true } }));
+    const controlId = `control_${randomId()}`;
+    const afterMovementSeq = knownMovementSeq(target.runId);
+    setPendingTurnControls((current) => ({ ...current, [target.runId]: { action: "stop", controlId, afterMovementSeq } }));
     setError("");
     try {
       const result = await submitOperatorTurnControl({
@@ -2953,9 +2958,6 @@ export function useChatWorkspace(
       await refreshRuns();
     } catch (failure) {
       if (deliveryScopeCurrent()) setError(`Stop is awaiting confirmation. ${formatRuntimeError(failure)}`);
-    } finally {
-      if (deliveryScopeCurrent()) setPendingTurnControls((current) => current[target.runId]?.controlId === controlId
-        ? { ...current, [target.runId]: { ...current[target.runId], requestPending: false } } : current);
     }
   }
 
@@ -3191,10 +3193,11 @@ export function useChatWorkspace(
       return true;
     } catch (failure) {
       const formatted = formatRuntimeError(failure);
-      if (!accepted) await queueStore.settle(queueId, owner, queueSubmissionFailureStatus(failure, bridgeAttempted), formatted);
-      if (!accepted && input.fromComposer && draftBeforeSubmission && input.runKey === chatDraftKey(activeRunIdRef.current)
+      const status = queueSubmissionFailureStatus(failure, bridgeAttempted);
+      if (!accepted) await queueStore.settle(queueId, owner, status, formatted);
+      if (!accepted && status === "failed" && input.fromComposer && draftBeforeSubmission && input.runKey === chatDraftKey(activeRunIdRef.current)
         && !composerDraftRef.current.text.trim() && !composerDraftRef.current.attachments.length) {
-        const restored = { ...draftBeforeSubmission, messageId: queueSubmissionFailureStatus(failure, bridgeAttempted) === "failed" ? "" : messageId,
+        const restored = { ...draftBeforeSubmission, messageId: "",
           messageHadAttachments: input.attachments.length > 0, text: input.text, attachments: input.attachments };
         applyDraft(restored);
         writeDraft(activeRunIdRef.current, restored);
@@ -3422,7 +3425,7 @@ export function useChatWorkspace(
     steeringWriterAvailable,
     text,
     turnOpen,
-    turnControlPending: Boolean(pendingTurnControls[activeRunId] && (pendingTurnControls[activeRunId].action === "resume" || pendingTurnControls[activeRunId].requestPending)),
+    turnControlPending: Boolean(pendingTurnControls[activeRunId]),
     toolPresentations,
     workerEnvironmentRooms,
     workerInterfaceId,

@@ -24,6 +24,7 @@ fn managed_cli_import_resolves_the_declared_owner_and_checks_exact_bytes() {
     std::fs::copy(&binary, &helper).unwrap();
     let platform = platform_release().unwrap();
     let receipt = ManagedCliReceipt {
+        windows_source: windows_source(),
         schema_version: 2,
         version: RELEASE.version.clone(),
         release_url: format!(

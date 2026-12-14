@@ -191,6 +191,82 @@ the child processes and ConPTY provides interactive terminals. If the host
 cannot enforce the declared scope it refuses the operation. In particular, a
 persistent command may not outlive the isolation on which its grant depends.
 
+An interpreter can declare `windows_runtime_libraries` for individual DLL and
+PYD files adjacent to an executable in `executable_commands`. The launcher
+resolves each file independently. Reading a directory does not grant execution
+of its contents. `allow_windows_registry_read` separately grants the Windows
+`registryRead` capability for loading components that require it.
+An enforced network process with registry read access can also declare
+`allow_windows_identity_services` to use `lpacIdentityServices`. All three grants
+default to absent and a copied descriptor can only narrow them.
+
+An active process can read newly published run records through its existing
+root grant. File publication installs the destination's inherited package
+entries on the pinned file and checks the resulting access list before
+recording success. A replacement keeps the previous file's inheritance
+protection. Ending a root grant removes its inherited access.
+
+A read-only slot can name a single record. The launcher registers the
+reader against the parent directory's volume and file ID, the exact file
+name and the AppContainer. A replacement carries forward a registered
+read-only grant for that slot before it becomes visible. The reader cannot
+enumerate the parent or open siblings through that grant. Release removes
+the registration and revokes access on both the pinned and current record.
+
+The managed Codex provider uses the Windows `registryRead` capability for
+network initialization and `lpacIdentityServices` for Windows TLS credentials.
+It uses private app-local pipes for child input and output. The child inherits
+the two connected ends. Each pipe has a single instance and refuses remote
+clients.
+
+The Windows desktop door uses this same local transport contract as the
+browser. The client hosts the driver for a single Home. The run's grant,
+an active operator session, the app permission and current window identity
+must all hold at once. A launch decision cannot authorize window input.
+An observation is consumed by an input attempt. Stop invalidates pending
+decisions and observations. A lost reply never causes automatic replay.
+
+For a private local host, the door reads its connection files and the tool
+receives a private copy of the declared input. The launcher resolves the
+tool's exact connection against the door's declared read-only slots and passes a
+connected named-pipe handle into the tool's AppContainer. The tool cannot
+use that permission to bind the address or connect to a sibling endpoint.
+The client and door accept a temporary read-only access rule on the host
+directory and its direct files only while the launcher holds a registration
+for that AppContainer and the directory's volume and file ID.
+
+While an interface runs, its launcher registers the process's own private
+directory for writing and any separate `private_environment_root_slot`
+for reading. The registration names the AppContainer, volume, directory
+file ID and access mode. It adds no authority and ends with the grant.
+The runtime checks ownership and these exact permissions both when loading
+the configuration and when detecting changes. It opens the environment
+file through that directory handle. Only inherited permissions from the
+registered directory may cover the file, which must have a single link.
+Other read roots and local host registrations do not qualify.
+
+A confined door with sandbox delegation can request a tool by its movement
+sequence, tool id and process generation. The host reads the delivery and its
+artifact from the ledger, checks the grant and forms the worker environment and
+process authority again. It resolves the executable, arguments, environment
+and working directory itself. A confined door passes the tool identity,
+source movement, generation and any owner decoding evidence. It does not
+open the tool's read roots to construct a second launch policy. For example,
+a memory tool can read the configured artifact directory while the door
+knows only its location. The executable must also match a file held open
+from the door's execution grant. The host starts the verified launcher
+suspended and attaches it to the door's and generation's jobs. The door
+receives the standard streams, a handle for waiting and reading the exit
+status, and a single opportunity to request startup. It records the owner
+before requesting startup. The host creates the tool's private AppContainer
+and installs its file grants before it resumes the launcher and confirms
+startup. The launcher verifies access against the suspended tool's token.
+The host holds the grants outside the generation job, revokes them when the
+launcher exits, and waits for cleanup on shutdown. The door receives the
+exit status only after the host has confirmed release of the generation.
+A missing or failed release prevents reuse. One generation can have only
+one active launch.
+
 A Home coordinates file publications by taking byte-range locks on
 `state/publication.lock`. The file stores no state. Volume and file IDs in
 Windows directory preimages travel as unsigned decimal strings so readers

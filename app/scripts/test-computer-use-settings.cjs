@@ -41,7 +41,10 @@ test('upfront status and setup share one verified helper and retain exact observ
     assert.deepEqual(opened, { opened: true }); assert.equal(children.length, 1);
     assert.equal(snapshot.helper.process_id, children[0].pid); assert(actions.every(value => value.operation === 'status'));
     const source = await host.source(owner);
+    await assert.rejects(source.preference(true), /changed while saving/);
     await assert.rejects(source.exchange('request', 'screen_capture-observed'), /status and explicit/);
+    snapshot.permissions[0].id = 'unobserved';
+    await assert.rejects(source.exchange('open_settings', 'unobserved'), /observed permission/);
     const before = actions.length; await source.exchange('open_settings', 'screen_capture-observed');
     assert.equal(actions.length, before + 1); assert.equal(actions.at(-1).permission, 'screen_capture-observed');
     const presentation = nativeCalls.find(row => row[0] === 'showPermissions')[1];
@@ -49,6 +52,13 @@ test('upfront status and setup share one verified helper and retain exact observ
     await permissions.onEvent({ type: 'permission-action', presentationId: presentation.presentationId, generation: presentation.generation, operation: 'dismiss' });
     assert(children[0].killed); assert.equal((await host.source(owner)).home, '/home'); assert.equal(children.length, 2);
     home = '/other'; await assert.rejects(host.source(owner), /Home|current/);
+    assert(children[1].killed);
+    home = '/home';
+    const replacement = await host.source(owner);
+    await assert.rejects(replacement.exchange('open_settings', 'screen_capture-observed'), /observed permission/);
+    children[2].stdin.emit('error', new Error('broken pipe'));
+    await assert.rejects(replacement.exchange('status', null), /broken pipe/);
+    assert(children[2].killed);
   } finally { permissions.stop(); host.stop(); }
 });
 

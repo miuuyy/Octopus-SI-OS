@@ -4,7 +4,7 @@ import sys
 
 
 def main():
-    request = json.load(sys.stdin)
+    request = json.load(sys.stdin.buffer)
     try:
         value = json.loads(request.get("payload_utf8") or "")
     except Exception:

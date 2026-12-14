@@ -1794,6 +1794,29 @@ fn validate_poll_output_ceiling(max_output_bytes: usize) -> Result<(), String> {
     }
 }
 
+#[cfg(windows)]
+pub fn resolve_persistent_process_program(
+    argv: &mut [String],
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> Result<(), String> {
+    let program = argv
+        .first_mut()
+        .ok_or("persistent coder process argv must not be empty")?;
+    let executable = octopus_exec::resolve_windows_program(
+        program.as_ref(),
+        cwd,
+        env.get("PATH").map(std::ffi::OsStr::new),
+    )
+    .map_err(|error| error.to_string())?;
+    *program = executable
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "persistent coder executable is not UTF-8".to_string())?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
 pub fn resolve_persistent_process_program(
     argv: &mut [String],
     env: &BTreeMap<String, String>,
@@ -1802,39 +1825,13 @@ pub fn resolve_persistent_process_program(
     let Some(program) = argv.first_mut() else {
         return Err("persistent coder process argv must not be empty".to_string());
     };
-    #[cfg(windows)]
-    if !Path::new(program).is_absolute() && Path::new(program).components().any(|component| {
-        matches!(component, std::path::Component::Prefix(_) | std::path::Component::RootDir)
-    }) {
-        return Err("a Windows executable needs a drive-qualified or relative path".into());
-    }
     if program.contains('/') || program.contains('\\') {
-        #[cfg(windows)]
-        {
-            let supplied = Path::new(program);
-            let mut resolved = cwd.join(supplied);
-            if resolved.extension().is_none() {
-                resolved.set_extension("exe");
-            }
-            if !resolved.is_absolute() || !executable_file(&resolved) {
-                return Err(format!("persistent coder executable '{program}' is not a file"));
-            }
-            *program = resolved.into_os_string().into_string()
-                .map_err(|_| "persistent coder executable is not UTF-8".to_string())?;
-        }
         return Ok(());
     }
     let path = env
         .get("PATH")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| format!("persistent coder executable '{program}' requires PATH"))?;
-    #[cfg(windows)]
-    let executable = if Path::new(program).extension().is_none() {
-        format!("{program}.exe")
-    } else {
-        program.clone()
-    };
-    #[cfg(unix)]
     let executable = program.as_str();
     let resolved = std::env::split_paths(path)
         .map(|entry| {
@@ -1862,7 +1859,7 @@ fn executable_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn executable_file(path: &Path) -> bool {
     std::fs::metadata(path)
         .map(|metadata| metadata.is_file())

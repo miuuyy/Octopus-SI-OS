@@ -32,7 +32,13 @@ octopus-tool-registry = { path = "../../../../../crates/octopus-tool-registry" }
 octopus-worker-env = { path = "../../../../../crates/octopus-worker-env" }
 
 
+[target.'cfg(windows)'.dependencies]
+hmac = "0.13"
+octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
+octopus-interface-transport = { path = "../../../../../crates/octopus-interface-transport" }
+
 [dev-dependencies]
+hmac = "0.13"
 octopus-ledger = { path = "../../../../../crates/octopus-ledger" }
 tempfile = "3"
 tokio = { workspace = true, features = ["net", "macros", "rt-multi-thread"] }

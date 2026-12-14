@@ -34,24 +34,30 @@ function createNativeDesktopSettingsHost(options) {
       cwd: prepared.directory, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" }, stdio: ["pipe", "pipe", "pipe"],
     });
     const generation = randomBytes(16).toString("hex"), pending = new Map();
-    let sequence = 0, buffer = "", exited = false, failure = null;
+    let sequence = 0, buffer = "", exited = false, failure = null, snapshot = null;
     const record = {
       home: prepared.home, timeout: prepared.timeout, current: async () => {
-        owner.current();
-        if (closed || owners.get(owner.id) !== record || exited || record.home !== options.homePath()) throw failure || new Error("Computer Use setup helper is no longer current");
-        await prepared.current(); owner.current();
-        if (owners.get(owner.id) !== record || exited) throw failure || new Error("Computer Use setup helper changed");
+        const check = () => {
+          owner.current();
+          if (closed || owners.get(owner.id) !== record || exited || record.home !== options.homePath()) throw failure || new Error("Computer Use setup helper is no longer current");
+        };
+        try { check(); await prepared.current(); check(); }
+        catch (error) { fail(error); throw error; }
       },
       preference: async enabled => {
         await record.current();
         if (typeof prepared.preference !== "function") throw new Error("Computer Use has no declared preference store");
         const value = await prepared.preference(enabled); await record.current();
         if (!value || value.schema_version !== 1 || typeof value.enabled !== "boolean" || Object.keys(value).length !== 2) throw new Error("Computer Use preference is malformed");
+        if (enabled !== undefined && value.enabled !== enabled) throw new Error("Computer Use changed while saving. Check its current status.");
         return value;
       },
       exchange: async (operation, permission, signal) => {
         await record.current();
         if (!["status", "open_settings"].includes(operation) || (operation === "status" ? permission !== null : typeof permission !== "string")) throw new Error("Computer Use setup supports status and explicit System Settings only");
+        if (operation === "open_settings" && !snapshot?.permissions.some(row => row.id === permission && row.can_open_settings)) {
+          throw new Error("Open System Settings only for an observed permission of this helper");
+        }
         if (signal?.aborted) throw signal.reason;
         const id = ++sequence;
         const value = await new Promise((resolve, reject) => {
@@ -64,7 +70,8 @@ function createNativeDesktopSettingsHost(options) {
           const timer = setTimeout(() => fail(new Error("Computer Use permission outcome is unknown; check status before trying again")), prepared.timeout);
           pending.set(id, { finish }); signal?.addEventListener("abort", cancel, { once: true });
           if (signal?.aborted) { cancel(); return; }
-          child.stdin.write(JSON.stringify({ id, action: { type: "permissions", operation, permission } }) + "\n", error => { if (error) fail(error); });
+          try { child.stdin.write(JSON.stringify({ id, action: { type: "permissions", operation, permission } }) + "\n", error => { if (error) fail(error); }); }
+          catch (error) { fail(error); }
         });
         await record.current(); if (signal?.aborted) throw signal.reason;
         if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 2
@@ -72,8 +79,10 @@ function createNativeDesktopSettingsHost(options) {
           || !Number.isSafeInteger(child.pid) || value.helper?.process_id !== child.pid || value.helper?.executable_path !== prepared.program) {
           const error = new Error("Computer Use permission status came from another installed helper"); fail(error); throw error;
         }
-        try { return validatePermissionSnapshot({ ...value, schema_version: 1, host_generation: generation }, generation); }
-        catch (error) { fail(error); throw error; }
+        try {
+          snapshot = validatePermissionSnapshot({ ...value, schema_version: 1, host_generation: generation }, generation, snapshot);
+          return structuredClone(snapshot);
+        } catch (error) { fail(error); throw error; }
       },
       close: () => {
         if (owners.get(owner.id) === record) owners.delete(owner.id);
@@ -88,6 +97,7 @@ function createNativeDesktopSettingsHost(options) {
       child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy(); child.kill("SIGTERM");
     };
     child.on("error", fail);
+    for (const stream of [child.stdin, child.stdout, child.stderr]) stream.on("error", fail);
     child.on("exit", () => fail(new Error("Computer Use setup helper exited")));
     child.stderr.on("data", () => {});
     child.stdout.setEncoding("utf8");
@@ -99,7 +109,9 @@ function createNativeDesktopSettingsHost(options) {
         let value;
         try { value = JSON.parse(line); } catch { fail(new Error("Computer Use setup response is malformed")); return; }
         const item = value && typeof value === "object" && !Array.isArray(value) ? pending.get(value.id) : null;
-        if (!item || typeof value.ok !== "boolean" || Object.keys(value).some(key => !["id", "ok", "result", "code", "message"].includes(key))) { fail(new Error("Computer Use setup response lost its request identity")); return; }
+        const valid = value?.ok === true ? Object.keys(value).length === 3 && Object.hasOwn(value, "result")
+          : value?.ok === false && Object.keys(value).length === 4 && typeof value.code === "string" && !!value.code && typeof value.message === "string" && !!value.message;
+        if (!item || !valid) { fail(new Error("Computer Use setup response lost its request identity")); return; }
         item.finish(value.ok ? null : new Error(value.message || "Computer Use setup was refused"), value.result);
       }
     });
@@ -143,8 +155,9 @@ function createNativeDesktopSettingsHost(options) {
           if(code!==0){finish(new Error("Application Settings was refused by its installed typed reader"));return;}
           try {finish(null,JSON.parse(Buffer.concat(output).toString("utf8")));} catch(error){finish(error);}
         });
-        child.stdin.on("error",error=>finish(error));
-        child.stdin.end(JSON.stringify({operation:raw.operation,...(raw.operation==="remove"?{bundle_id:raw.bundleId}:{})})+"\n");
+        for (const stream of [child.stdin, child.stdout, child.stderr]) stream.on("error",error=>finish(error));
+        try { child.stdin.end(JSON.stringify({operation:raw.operation,...(raw.operation==="remove"?{bundle_id:raw.bundleId}:{})})+"\n"); }
+        catch(error){finish(error);}
       });
       check(); await prepared.current(); check();
       if (prepared.home !== options.homePath() || !value || typeof value !== "object" || Array.isArray(value)

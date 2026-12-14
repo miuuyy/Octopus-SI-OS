@@ -4,7 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 const { createClientDictationRecordings } = require("../electron/clientDictationRecordings.cjs");
-const { transcribeClientDictation, dictationFailure } = require("../electron/clientDictation.cjs");
+const { transcribeClientDictation, dictationFailure, invalidateClientDictationAuth } = require("../electron/clientDictation.cjs");
 
 const audio = () => {
   const bytes = Buffer.alloc(44 + 7200 * 2);
@@ -58,6 +58,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     });
     const result = await transcribeClientDictation(audio(), { ...options, fetch: async () => new Response('{"text":"Actual words"}', { status: 200 }) });
     assert.equal(result.text, "Actual words");
+    const signedOut = { ...options, env: { ...options.env, FIXTURE_SIGNED_OUT: "1" },
+      fetch: async () => assert.fail("A different or signed-out account cannot reuse the preceding dictation authorization") };
+    await assert.rejects(transcribeClientDictation(audio(), { ...signedOut, env: { ...signedOut.env, CODEX_HOME: root } }), { code: "authorization" });
+    invalidateClientDictationAuth();
+    await assert.rejects(transcribeClientDictation(audio(), signedOut), { code: "authorization" });
     await assert.rejects(transcribeClientDictation(audio(), { ...options, fetch: async () => new Response('{"error":{"message":"sensitive backend detail"}}', { status: 401 }) }), (error) => {
       assert.equal(dictationFailure(error).code, "authorization");
       assert.ok(!dictationFailure(error).message.includes("sensitive"));

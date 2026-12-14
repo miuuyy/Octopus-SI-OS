@@ -1838,8 +1838,12 @@ final class DesktopStreams {
             if let room = applicationRooms[id], room.scope.formation_pin != pin {
                 throw DesktopFailure(code: "application_formation_changed", message: "Application release belongs to a different formation")
             }
-            if let room = applicationRooms.removeValue(forKey: id) { await presentations.revoke(scope: room.scope); try await room.close() }
-            return try OctopusDesktopNative.status()
+            let room = applicationRooms.removeValue(forKey: id)
+            if let room {
+                await presentations.revoke(scope: room.scope)
+                try await room.close()
+            }
+            return ["worker_environment_id": id, "formation_pin": pin, "status": room == nil ? "absent" : "released"]
         }
         if type == "apps" || type == "app_resolve" || type == "app_state" || type == "app_action" {
             guard OctopusDesktopNative.parentChannel.isOpen else { throw DesktopFailure(code: "parent_disconnected", message: "Application owner channel is closed") }

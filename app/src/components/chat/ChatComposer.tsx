@@ -12,6 +12,7 @@ import type { ChatAttachment } from "./types";
 import { useLocalDictation, type DictationPhase } from "./useLocalDictation";
 import { DictationIcon } from "./DictationIcon";
 import { appToast } from "../../toasts";
+import { systemSettingsAction } from "../../useMediaPermission";
 import { OcMenuItem, OcButton, OcDialog, OcDialogFooter, OcDialogHeader } from "../../design-system/components";
 import { clientCommands, dispatchClientCommand, subscribeClientCommands, type ClientCommandId } from "../../clientActions";
 import { useClientPreferences } from "../../clientPreferences";
@@ -300,6 +301,14 @@ export function ChatComposer({
         setProjectedFilePickerOpen(true);
       },
     })),
+    ...(variant === "home" && accessProfile === "live" && window.octopusTransport?.clientBrowser ? [{
+      key: "browser",
+      icon: "browser" as const,
+      title: t("command.focus_browser_address.label"),
+      description: undefined,
+      hasSubmenu: false,
+      onSelect: () => { setContextMenuOpen(false); dispatchClientCommand("focus_browser_address", "surface"); },
+    }] : []),
     ...(variant === "home" && onManageApplications ? [{
       key: "applications",
       icon: "storefront" as const,
@@ -308,7 +317,7 @@ export function ChatComposer({
       hasSubmenu: false,
       onSelect: () => { setContextMenuOpen(false); onManageApplications(); },
     }] : []),
-  ], [availableProjectedFileSources, onManageApplications, t, variant]);
+  ], [accessProfile, availableProjectedFileSources, onManageApplications, t, variant]);
   const dictation = useLocalDictation({
     accessProfile,
     composerId: `${runtimeHome}\0${runId ?? ""}`,
@@ -323,8 +332,12 @@ export function ChatComposer({
   });
   useEffect(() => {
     const message = dictation.error || dictation.storageWarning;
-    if (message) appToast.danger(message, undefined, { dedupeKey: "composer-dictation" });
-  }, [dictation.error, dictation.storageWarning]);
+    const issue = dictation.microphoneIssue;
+    if (message) appToast.danger(message, issue ? 10 : undefined, {
+      action: systemSettingsAction(issue?.settings),
+      dedupeKey: issue ? `dictation-microphone-${issue.title}` : "composer-dictation",
+    });
+  }, [dictation.error, dictation.storageWarning, dictation.microphoneIssue]);
   const voiceLayoutActive = dictation.isStarting || dictation.isDictating || dictation.isTranscribing;
   const [dictationRestoring, setDictationRestoring] = useState(false);
   const previousVoiceLayoutRef = useRef(false);
@@ -1042,7 +1055,8 @@ const COMPOSER_SLASH_COMMANDS: ReadonlyArray<{
   { id: "attach_projected_file", slug: "file", titleKey: "chat.composer.slashProjectedFile", descriptionKey: "chat.composer.slashProjectedFileDescription", aliases: ["projected", "workspace", "at"], hasSubmenu: true },
   { id: "start_dictation", slug: "dictate", titleKey: "chat.composer.slashDictate", descriptionKey: "chat.composer.slashDictateDescription", aliases: ["mic", "microphone", "speech"] },
   { id: "open_terminal", slug: "terminal", titleKey: "chat.composer.slashTerminal", descriptionKey: "chat.composer.slashTerminalDescription", aliases: ["shell", "bash", "console"] },
-  { id: "open_browser", slug: "browser", titleKey: "chat.composer.slashBrowser", descriptionKey: "chat.composer.slashBrowserDescription", aliases: ["web", "preview"] },
+  { id: "focus_browser_address", slug: "browser", titleKey: "chat.composer.slashBrowser", descriptionKey: "chat.composer.slashBrowserDescription", aliases: ["web"] },
+  { id: "open_browser", slug: "task-browser", titleKey: "chat.composer.slashTaskBrowser", descriptionKey: "chat.composer.slashTaskBrowserDescription", aliases: ["preview"] },
   { id: "open_changes", slug: "changes", titleKey: "chat.composer.slashChanges", descriptionKey: "chat.composer.slashChangesDescription", aliases: ["diff", "git"] },
   { id: "review_changes", slug: "review", titleKey: "chat.composer.slashReview", descriptionKey: "chat.composer.slashReviewDescription", aliases: ["code review", "diff"] },
   { id: "toggle_task_summary", slug: "summary", titleKey: "chat.composer.slashSummary", descriptionKey: "chat.composer.slashSummaryDescription", aliases: ["panel", "overview"] },
@@ -1056,7 +1070,7 @@ function slashCommandGlyph(id: ClientCommandId) {
   if (id === "attach_projected_file") return "folder" as const;
   if (id === "start_dictation") return "microphone" as const;
   if (id === "open_terminal") return "terminal" as const;
-  if (id === "open_browser") return "browser" as const;
+  if (id === "focus_browser_address" || id === "open_browser") return "browser" as const;
   if (id === "open_changes") return "changes" as const;
   if (id === "review_changes") return "changes" as const;
   if (id === "toggle_task_summary") return "viewAll" as const;

@@ -4,6 +4,7 @@
 //   - the vite dev server serves it over HTTP for the browser preview.
 // Same methods, same rows, same truth.
 
+import { unwrapOperatorChatSubmitResult } from "./operatorChatSubmitResult";
 import type {
   OctopusChatTurnRequest,
   OctopusChatTurnResponse,
@@ -350,7 +351,7 @@ export function canSubmitOperatorTurn(): boolean {
 export async function submitOperatorTurn(request: OctopusChatTurnRequest): Promise<OctopusChatTurnResponse> {
   const bridge = window.octopusTransport;
   if (bridge?.submitChatTurn) {
-    return bridge.submitChatTurn(request);
+    return unwrapOperatorChatSubmitResult(await bridge.submitChatTurn(request));
   }
   if (import.meta.env.DEV) {
     if (request.attachments.length) throw new Error("Attachment submission requires the desktop attachment staging host.");
@@ -446,7 +447,7 @@ export function canSubmitOperatorSteer(): boolean {
 
 export async function submitOperatorSteer(request: OctopusChatSteerRequest): Promise<OctopusChatSteerResponse> {
   const host = window.octopusTransport;
-  if (host?.submitChatSteer) return host.submitChatSteer(request);
+  if (host?.submitChatSteer) return unwrapOperatorChatSubmitResult(await host.submitChatSteer(request));
   if (!import.meta.env.DEV) throw new Error("No local writer is available for an in-flight operator message.");
   if (request.attachments.length) throw new Error("Attachment submission requires the desktop attachment staging host.");
   const response = await fetch(DEV_STEER_URL, {

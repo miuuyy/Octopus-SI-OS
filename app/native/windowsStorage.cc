@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <aclapi.h>
 #include <sddl.h>
+#include <wtsapi32.h>
 #include <string>
 #include <vector>
 #include <cstdio>
@@ -70,18 +71,113 @@ bool single_path(napi_env env, napi_callback_info info, std::wstring &result) {
         && path_arg(env, args[0], result);
 }
 
-DWORD caller_sid(std::vector<BYTE> &storage) {
-    Handle token;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value)) return GetLastError();
+DWORD token_info(HANDLE token, TOKEN_INFORMATION_CLASS kind, std::vector<BYTE> &storage) {
     DWORD length = 0;
-    if (GetTokenInformation(token.value, TokenUser, nullptr, 0, &length) || GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+    if (GetTokenInformation(token, kind, nullptr, 0, &length) || GetLastError() != ERROR_INSUFFICIENT_BUFFER)
         return ERROR_INVALID_SID;
     storage.resize(length);
-    if (!GetTokenInformation(token.value, TokenUser, storage.data(), length, &length)) return GetLastError();
+    if (!GetTokenInformation(token, kind, storage.data(), length, &length)) return GetLastError();
     return ERROR_SUCCESS;
 }
 
-DWORD check_private(const std::wstring &path, PSID caller, bool directory_only, bool file_owner_only = false, DWORD allowed_package_mask = 0) {
+DWORD caller_sid(std::vector<BYTE> &storage) {
+    Handle token;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value)) return GetLastError();
+    return token_info(token.value, TokenUser, storage);
+}
+
+// Node, SQLite and child processes create files without explicit owner descriptors.
+// An elevated Windows process can default to the Administrators group even inside
+// a user-owned directory. Set the default for this client before opening Home.
+// Existing objects still have to pass the same exact owner and ACL checks.
+DWORD use_user_file_owner() {
+    std::vector<BYTE> user, owner;
+    Handle token;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value)) return GetLastError();
+    DWORD err = token_info(token.value, TokenUser, user);
+    if (err) return err;
+    err = token_info(token.value, TokenOwner, owner);
+    if (err) return err;
+    PSID sid = reinterpret_cast<TOKEN_USER *>(user.data())->User.Sid;
+    PSID current = reinterpret_cast<TOKEN_OWNER *>(owner.data())->Owner;
+    if (EqualSid(current, sid)) return ERROR_SUCCESS;
+    if (!IsWellKnownSid(current, WinBuiltinAdministratorsSid)) return ERROR_INVALID_OWNER;
+
+    Handle writable;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT | TOKEN_QUERY, &writable.value))
+        return GetLastError();
+    TOKEN_OWNER desired = {sid};
+    if (!SetTokenInformation(writable.value, TokenOwner, &desired, sizeof(desired))) return GetLastError();
+    err = token_info(writable.value, TokenOwner, owner);
+    if (err) return err;
+    return EqualSid(reinterpret_cast<TOKEN_OWNER *>(owner.data())->Owner, sid)
+        ? ERROR_SUCCESS : ERROR_INVALID_OWNER;
+}
+
+napi_value configure_file_owner(napi_env env, napi_callback_info) {
+    DWORD err = use_user_file_owner();
+    return err ? failure(env, "default file owner", err) : done(env);
+}
+
+napi_value session_changes(napi_env env, napi_callback_info info, bool observe) {
+    size_t count = 2, size;
+    napi_value args[2];
+    bool buffer;
+    void *bytes;
+    HWND window;
+    if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok || count != 1
+        || napi_is_buffer(env, args[0], &buffer) != napi_ok || !buffer
+        || napi_get_buffer_info(env, args[0], &bytes, &size) != napi_ok || !bytes || size != sizeof(window))
+        return failure(env, "session window argument", ERROR_INVALID_PARAMETER);
+    std::memcpy(&window, bytes, sizeof(window));
+    DWORD owner = 0;
+    if (!GetWindowThreadProcessId(window, &owner) || owner != GetCurrentProcessId())
+        return failure(env, "session window ownership", ERROR_INVALID_WINDOW_HANDLE);
+    const BOOL ok = observe ? WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION)
+                            : WTSUnRegisterSessionNotification(window);
+    if (!ok) return failure(env, observe ? "observe session changes" : "release session changes", GetLastError());
+    return done(env);
+}
+
+napi_value observe_session_changes(napi_env env, napi_callback_info info) {
+    return session_changes(env, info, true);
+}
+
+napi_value release_session_changes(napi_env env, napi_callback_info info) {
+    return session_changes(env, info, false);
+}
+
+bool registered_host_reader(HANDLE entry, BY_HANDLE_FILE_INFORMATION stat, PSID caller, PSID reader) {
+    if (!(stat.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        std::vector<wchar_t> buffer(32768);
+        const DWORD size = GetFinalPathNameByHandleW(entry, buffer.data(), static_cast<DWORD>(buffer.size()), FILE_NAME_NORMALIZED);
+        if (!size || size >= buffer.size()) return false;
+        const std::wstring name(buffer.data(), size);
+        const auto boundary = name.rfind(L'\\');
+        if (boundary == std::wstring::npos) return false;
+        Handle parent;
+        parent.value = CreateFileW(name.substr(0, boundary).c_str(), FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (parent.value == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(parent.value, &stat)
+            || !(stat.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (stat.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    }
+    const auto index = (static_cast<ULONGLONG>(stat.nFileIndexHigh) << 32) | stat.nFileIndexLow;
+    LPWSTR sid = nullptr;
+    if (!index || !ConvertSidToStringSidW(reader, &sid)) return false;
+    LocalMemory reader_id{sid};
+    const auto name = L"Local\\Octopus.ProcessAuthority.Reader." + std::to_wstring(stat.dwVolumeSerialNumber)
+        + L"." + std::to_wstring(index) + L"." + sid;
+    Handle scope;
+    scope.value = OpenMutexW(READ_CONTROL, FALSE, name.c_str());
+    if (!scope.value) return false;
+    PSID owner = nullptr;
+    LocalMemory descriptor;
+    return GetSecurityInfo(scope.value, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr,
+        nullptr, nullptr, &descriptor.value) == ERROR_SUCCESS && owner && EqualSid(owner, caller);
+}
+
+DWORD check_private(const std::wstring &path, PSID caller, bool directory_only, bool file_owner_only = false, DWORD allowed_package_mask = 0, bool host_entry = false) {
     Handle handle;
     handle.value = CreateFileW(path.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
@@ -102,6 +198,7 @@ DWORD check_private(const std::wstring &path, PSID caller, bool directory_only, 
     if (!owner || !EqualSid(owner, caller)) return ERROR_INVALID_OWNER;
     if (!acl || !IsValidAcl(acl)) return ERROR_ACCESS_DENIED;
     if (file_owner_only) return ERROR_SUCCESS;
+    if (host_entry) allowed_package_mask = FILE_GENERIC_READ | ((stat.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? FILE_TRAVERSE : 0);
     const SID_IDENTIFIER_AUTHORITY packages = SECURITY_APP_PACKAGE_AUTHORITY;
     bool own_access = false;
     for (DWORD index = 0; index < acl->AceCount; ++index) {
@@ -115,6 +212,7 @@ DWORD check_private(const std::wstring &path, PSID caller, bool directory_only, 
         } else if (allowed_package_mask && (ace->Mask & ~allowed_package_mask) == 0 && IsValidSid(trustee)
             && *GetSidSubAuthorityCount(trustee) == 8 && *GetSidSubAuthority(trustee, 0) == 2
             && std::memcmp(GetSidIdentifierAuthority(trustee), &packages, sizeof(packages)) == 0) {
+            if (host_entry && !registered_host_reader(handle.value, stat, caller, trustee)) return ERROR_ACCESS_DENIED;
             continue;
         } else if (!IsWellKnownSid(trustee, WinLocalSystemSid) && !IsWellKnownSid(trustee, WinBuiltinAdministratorsSid)) {
             return ERROR_ACCESS_DENIED;
@@ -130,6 +228,15 @@ napi_value assert_private(napi_env env, napi_callback_info info) {
     DWORD err = caller_sid(user);
     if (!err) err = check_private(path, reinterpret_cast<TOKEN_USER *>(user.data())->User.Sid, false);
     return err ? failure(env, "private access check", err) : done(env);
+}
+
+napi_value assert_private_host_entry(napi_env env, napi_callback_info info) {
+    std::wstring path;
+    if (!single_path(env, info, path)) return failure(env, "private host path", ERROR_INVALID_PARAMETER);
+    std::vector<BYTE> user;
+    DWORD err = caller_sid(user);
+    if (!err) err = check_private(path, reinterpret_cast<TOKEN_USER *>(user.data())->User.Sid, false, false, 0, true);
+    return err ? failure(env, "private host access check", err) : done(env);
 }
 
 napi_value assert_owned(napi_env env, napi_callback_info info) {
@@ -319,10 +426,14 @@ napi_value pipe_identity(napi_env env, napi_callback_info info) {
 
 NAPI_MODULE_INIT() {
     napi_property_descriptor methods[] = {
+        {"configureFileOwner", nullptr, configure_file_owner, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"observeSessionChanges", nullptr, observe_session_changes, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"releaseSessionChanges", nullptr, release_session_changes, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"assertOwned", nullptr, assert_owned, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"accountLock", nullptr, account_lock, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"publicationLock", nullptr, publication_lock, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"assertPrivate", nullptr, assert_private, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"assertPrivateHostEntry", nullptr, assert_private_host_entry, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"privateDirectory", nullptr, private_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"syncDirectory", nullptr, sync_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"moveWriteThrough", nullptr, move, nullptr, nullptr, nullptr, napi_default, nullptr},

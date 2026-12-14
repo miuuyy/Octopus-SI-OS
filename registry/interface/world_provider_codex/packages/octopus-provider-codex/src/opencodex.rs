@@ -1251,8 +1251,6 @@ async fn spawn_bridge(
     command
         .env_clear()
         .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .kill_on_drop(true);
     for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"]
@@ -1273,16 +1271,13 @@ async fn spawn_bridge(
             command.env("USERPROFILE", home);
         }
     }
-    let mut child = command.spawn().map_err(|error| {
+    let (mut child, mut stdin, mut stdout) = crate::spawn::spawn_stdio(command).await.map_err(|error| {
         format!(
             "OpenCodex bridge executable '{}' could not be spawned: {error}",
             executable.display()
         )
     })?;
     let write_result = async {
-        let mut stdin = child.stdin.take().ok_or_else(|| {
-            "OpenCodex bridge did not expose its private config stdin".to_string()
-        })?;
         stdin
             .write_all(&payload)
             .await
@@ -1298,10 +1293,7 @@ async fn spawn_bridge(
         terminate_child(&mut child).await;
         return Err(error);
     }
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "OpenCodex bridge did not expose readiness stdout".to_string())?;
+    drop(stdin);
     let line = match timeout(ready_timeout, read_ready_line(&mut stdout)).await {
         Ok(result) => result,
         Err(_) => Err("OpenCodex bridge readiness timed out".to_string()),
@@ -1339,7 +1331,7 @@ async fn spawn_bridge(
     Ok((child, ready.port))
 }
 
-async fn read_ready_line(stdout: &mut tokio::process::ChildStdout) -> Result<Vec<u8>, String> {
+async fn read_ready_line(stdout: &mut (impl tokio::io::AsyncRead + Unpin)) -> Result<Vec<u8>, String> {
     let mut line = Vec::new();
     let mut buffer = [0_u8; 1024];
     loop {

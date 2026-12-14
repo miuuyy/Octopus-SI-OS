@@ -77,12 +77,26 @@ test('native manifest binds private exact door, endpoint and generation without 
    fetch:async(url,request)=>{
     const body=JSON.parse(request.body), owner=transports.get(body.worker_environment_id);preferenceCalls.push(body);
     assert.equal(new URL(url).origin,new URL(owner.manifest.action_url).origin);assert.equal(request.headers.Authorization,`Bearer ${owner.manifest.token}`);
-    assert.equal(body.action.host_generation,owner.manifest.host_generation);assert.equal(owner.store,prefs,'unrelated configured stores never supply global Settings');
+    assert.equal(owner.store,prefs,'unrelated configured stores never supply global Settings');
+    if (['status','stop'].includes(body.action.type)) {
+     const stopped = body.action.type === 'stop', active = !stopped && body.worker_environment_id === 'task';
+     const control = {mode:stopped?'stopped':active?'model':'idle',owner:active?'task':null,generation:2};
+     return new Response(JSON.stringify({schema_version:2,worker_environment_id:body.worker_environment_id,request_id:body.request_id,operation:body.action.type,
+      accepted:true,evidence:{...state(),observation:null,status:stopped?'stopped':'disabled',control}}));
+    }
+    assert.equal(body.action.host_generation,owner.manifest.host_generation);
     if(failSettings)throw new Error('settings outcome unavailable');
     return new Response(JSON.stringify({schema_version:2,worker_environment_id:body.worker_environment_id,request_id:body.request_id,operation:'application_permissions',accepted:true,
      application_result:{type:'application_permissions',host_generation:owner.manifest.host_generation,applications:[{bundle_id:'example.app',display_name:'Example'}],removed:body.action.operation==='remove'}}));
    }});
   const current=()=>{assert.equal(currentHome,f.root,'Home changed');};
+  const failed = {...taskOwner,lifecycle:'failed'};
+  rows=[homeOwner,otherOwner,failed,failed];await globalSettings.stopConfiguredApplications(7,current);
+  assert.deepEqual(preferenceCalls.splice(0).map(c=>[c.worker_environment_id,c.action.type]),[['home','status'],['task','status'],['task','stop']]);
+  rows=[{...homeOwner,door:'unavailable'},taskOwner];
+  await assert.rejects(globalSettings.stopConfiguredApplications(7,current),/Could not confirm/);
+  assert.deepEqual(preferenceCalls.splice(0).map(c=>c.action.type),['status','stop']);
+  rows=[otherOwner,taskOwner,homeOwner];
   const listed=await globalSettings.defaultApplicationPermissions({operation:'list'},current);
   assert.deepEqual(Object.keys(listed).sort(),['applications','removed','sourceId']);assert.equal(listed.applications[0].display_name,'Example');
   assert.equal(preferenceCalls.at(-1).worker_environment_id,'home','canonical owner wins across equivalent Home/task hosts');
@@ -326,7 +340,12 @@ test('native PiP keeps multiple sources through tool-idle and completes only the
  await host.reconcile(candidates,[turn]);await flush();assert.equal(calls.filter(c=>c[0]==='install').length,3);
  const replacement=calls.filter(c=>c[0]==='begin').at(-1)[1].requestId;assert.notEqual(replacement,lost);assert.notEqual(nonces.get(replacement),nonces.get(lost));assert(buffers.every(b=>b.every(v=>v===0)));
  event({type:'source-permission-required',requestId:replacement,receiverNonce:nonces.get(replacement)});
- assert.match(host.snapshot().find(value=>value.source_window_id==='w1').error,/Automation permission/);
+ const {desktopViewNotice}=require('../src/components/worker-environment/desktopSurfaceModel.ts');
+ const blocked=host.snapshot().find(value=>value.source_window_id==='w1');
+ assert.match(blocked.error,/Automation permission/);
+ assert.equal(desktopViewNotice(state(),blocked).action,'permissions');
+ assert.equal(desktopViewNotice(state(),{phase:'published'}),null);
+ for(const status of ['disabled','unavailable']) assert.equal(desktopViewNotice({...state(),status},{phase:'published'}).action,'settings');
  await host.reconcile(candidates,[turn]);await flush();assert.equal(calls.filter(c=>c[0]==='install').length,3);assert.equal(calls.filter(c=>c[0]==='stop').length,0);
  const permissions=await host.permissionSources({workerEnvironmentId:'room',runId:'run'},helper);assert.equal(permissions.length,1);
  assert.equal((await permissions[0].exchange('status')).status,'not_determined');
@@ -435,21 +454,73 @@ test('native presentation reconciliation isolates one invalid source or browser 
 });
 
 
+test('Windows reconciles active browser turns and downloads without loading desktop or PiP hosts', async () => {
+  const vm = require('node:vm'), ts = require('typescript'), calls = [], errors = [], requests = [];
+  const home = 'C:\\Users\\Fixture\\Octopus', data = { engine_handle: 'engine', host_generation: 'generation', browser_context_id: 'context' };
+  const browser = { worker_environment_id: 'browser', worker_environment_kind: 'browser_session', run_id: 'browser-run',
+    formation_pin: 'pin', lifecycle: 'active', client_surfaces: [{ id: 'downloads', mode: 'direct', protocol: 'browser.native.downloads.v1', data }] };
+  const rooms = [{ worker_environment_id: 'other', worker_environment_kind: 'desktop_session', run_id: 'other-run', lifecycle: 'active',
+    client_surfaces: [{ mode: 'direct', protocol: 'desktop_session', data: { desktop: { applications: [{ windows: [{ source_image: {} }] }] } } }] }];
+  let authorized = true, withdraw = false;
+  const host = { getEngineInfo: () => ({ capabilities: { persistentDownloadHistory: true } }),
+    syncTurn: (projection, turn) => calls.push([projection.worker_environment_id, projection.host_generation, turn.open, turn.observedMovementSeq]) };
+  const history = { reconcile: values => calls.push(['downloads', values[0].surface.id]), revokeAll: () => calls.push(['withdraw']) };
+  const context = vm.createContext({
+    process: { platform: 'win32' }, queueMicrotask, quitCleanupStarted: false, nativeDesktopRefreshScheduled: false,
+    nativeDesktopRefreshRunning: false, nativeDesktopRefreshAgain: false, nativeBrowserHome: home, nativeBrowserHost: null,
+    nativeDesktopAccessEntries: () => authorized ? [{}] : [], requireNativeDesktopAccess() { if (!authorized) throw new Error('locked'); },
+    resolveOctopusHome: () => home, requireNativeBrowserHome: value => assert.equal(value, home), requireNativeBrowserHost: () => host,
+    nativeBrowserDownloadHistory: null, getNativeBrowserDownloadHistory: () => history,
+    projectionReadRequest: (kind, args) => ({ kind, args }),
+    getProjectionStore: () => ({ read: async ({ kind, args }) => {
+      requests.push(kind);
+      if (kind === 'projection.worker_environments.list') return { worker_environments: rooms };
+      assert.deepEqual([...args.run_ids], ['browser-run']);
+      if (withdraw) authorized = false;
+      return { chats: [{ run_id: 'browser-run', turn_open: false, turn_opened_movement_seq: 10, last_movement_seq: 20 }] };
+    } }),
+    appendClientLog: (_level, _event, detail) => errors.push(detail.message),
+  });
+  const source = ts.createSourceFile('main.cjs', await fs.readFile(path.join(__dirname, '../electron/main.cjs'), 'utf8'), ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+  vm.runInContext(source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'scheduleNativeDesktopPresentations').getText(source), context);
+  const refresh = async () => { context.scheduleNativeDesktopPresentations(); await new Promise(setImmediate); };
+  await refresh();
+  context.nativeBrowserHost = host; context.nativeBrowserHome = '';
+  await refresh();
+  assert.deepEqual(requests, []);
+  context.nativeBrowserHome = home;
+  await refresh();
+  assert.deepEqual(requests, ['projection.worker_environments.list']);
+  rooms.push(browser);
+  await refresh();
+  assert.deepEqual(calls, [['browser', 'generation', false, 20], ['downloads', 'downloads']]);
+  assert.deepEqual(errors, []);
+  context.nativeBrowserDownloadHistory = history;
+  withdraw = true; calls.length = 0;
+  await refresh();
+  assert.deepEqual(calls, [['withdraw']]);
+  assert.deepEqual(errors, ['locked']);
+});
+
 test('native permission UI binds human callbacks, fresh helper status and uncertain-request refresh without app/input grants', async () => {
  const {createDesktopPermissionHost,validatePermissionSnapshot,validatePermissionSettingsSource}=require('../electron/desktopSurface.cjs');const f=await fixture(1000,true);
- const row={id:'screen',kind:'screen_capture',title:'Screen Recording',status:'not_granted',can_request:true,can_open_settings:true,provenance:{process_id:77,api:'CGPreflightScreenCaptureAccess'}};
- const snapshot={schema_version:1,host_generation:f.manifest.host_generation,helper:{executable_path:'/test/bin/octopus-desktop-native',display_name:'octopus-desktop-native',process_id:77,bundle:null,responsible_app:null},permissions:[row]};
+ const row={id:'screen',kind:'screen_capture',title:'Screen Recording',status:'not_granted',can_request:false,can_open_settings:true,provenance:{process_id:77,api:'CGPreflightScreenCaptureAccess'}};
+ const accessibility={...row,id:'access',kind:'accessibility',title:'Accessibility',provenance:{process_id:77,api:'AXIsProcessTrusted'}};
+ const snapshot={schema_version:1,host_generation:f.manifest.host_generation,helper:{executable_path:'/test/bin/octopus-desktop-native',display_name:'octopus-desktop-native',process_id:77,bundle:null,responsible_app:null},permissions:[row,accessibility]};
  const calls=[];let changedHome=f.root,allowed=true,uncertain=false;
  assert.deepEqual(validatePermissionSnapshot(snapshot,f.manifest.host_generation).helper,snapshot.helper);
  for(const altered of [
   {...snapshot,helper:{...snapshot.helper,executable_path:'helper.app'}},
   {...snapshot,helper:{...snapshot.helper,bundle:{identifier:'invented.app'}}},
-  {...snapshot,permissions:[{...row,provenance:{process_id:78,api:'CGPreflightScreenCaptureAccess'}}]},
-  {...snapshot,permissions:[{...row,kind:'automation',provenance:{process_id:77,api:'AEDeterminePermissionToAutomateTarget'}}]},
+  {...snapshot,permissions:[row]},
+  {...snapshot,permissions:[{...row,status:'granted'},{...row,id:'other',status:'granted'}]},
+  {...snapshot,permissions:[{...row,can_request:true},accessibility]},
+  {...snapshot,permissions:[{...row,provenance:{process_id:78,api:'CGPreflightScreenCaptureAccess'}},accessibility]},
+  {...snapshot,permissions:[{...row,kind:'automation',provenance:{process_id:77,api:'AEDeterminePermissionToAutomateTarget'}},accessibility]},
  ])assert.throws(()=>validatePermissionSnapshot(altered,f.manifest.host_generation),/Invalid native permission/);
  f.setNext(body=>{
   assert.equal(body.tool,'operator.desktop');assert.equal(body.action.type,'permissions');
-  if(body.action.operation==='request' && uncertain)throw new Error('outcome uncertain');
+  if(body.action.operation==='open_settings' && uncertain)throw new Error('outcome uncertain');
   return new Response(JSON.stringify({schema_version:2,worker_environment_id:body.worker_environment_id,request_id:body.request_id,operation:'permissions',accepted:true,permission_result:snapshot}));
  });
  let sourceUnavailable;
@@ -465,10 +536,10 @@ test('native permission UI binds human callbacks, fresh helper status and uncert
   assert.deepEqual(await host.open(request,owner),{opened:true});assert.deepEqual(f.calls.map(c=>c.action.operation),['status']);
   const identity=calls.find(c=>c[0]==='show')[1];assert.equal(identity.snapshot.automation[0].provenance.sender.process_id,process.pid);assert.equal(automationRequests,0);
   const event=(operation,sequence,permission=null)=>({type:'permission-action',presentationId:identity.presentationId,generation:identity.generation,operation,sequence,permission});
-  uncertain=true;await host.onEvent(event('request',1,'screen'));
-  assert.deepEqual(f.calls.map(c=>c.action.operation),['status','status','request']);assert.match(calls.at(-1)[1].error,/uncertain/);
+  uncertain=true;await host.onEvent(event('open_settings',1,'screen'));
+  assert.deepEqual(f.calls.map(c=>c.action.operation),['status','status','open_settings']);assert.match(calls.at(-1)[1].error,/uncertain/);
   snapshot.helper=Object.fromEntries(Object.entries(snapshot.helper).reverse());
-  await host.onEvent(event('status',2));assert.equal(f.calls.filter(c=>c.action.operation==='request').length,1);
+  await host.onEvent(event('status',2));assert.equal(f.calls.filter(c=>c.action.operation==='open_settings').length,1);
   assert.equal(calls.at(-1)[1].error,null);assert.equal(calls.at(-1)[1].snapshot.permissions[0].status,'not_granted');
   await host.onEvent({...event('request',3,'screen'),generation:'stale'});assert.equal(f.calls.length,4);
   let original,finishSettings,reads=0,sourceController;
@@ -489,7 +560,7 @@ test('native permission UI binds human callbacks, fresh helper status and uncert
   });
   const unavailable=new Promise(resolve=>{sourceUnavailable=resolve;});
   const settingsOperation=host.onEvent(event('open_settings',3,'screen'));await unavailable;
-  assert.equal(reads,5);assert.equal(f.calls.filter(c=>c.action.operation==='open_settings').length,1);
+  assert.equal(reads,5);assert.equal(f.calls.filter(c=>c.action.operation==='open_settings').length,2);
   const presented=calls.filter(c=>c[0]==='settings').map(c=>c[1].source);
   assert.deepEqual(presented.map(v=>v?.state||'unavailable'),['waiting','observed','waiting','observed','unavailable']);
   assert(presented.filter(v=>v?.window).every(v=>v.window.id===11));
@@ -503,7 +574,7 @@ test('native permission UI binds human callbacks, fresh helper status and uncert
   allowed=false;const before=f.calls.length;await host.onEvent(event('request',5,'screen'));assert.equal(f.calls.length,before);assert.equal(calls.at(-1)[0],'close');
   allowed=true;await host.open(request,owner);const second=calls.findLast(c=>c[0]==='show')[1];assert.notEqual(second.presentationId,identity.presentationId);
   changedHome=f.root+'/other';await host.onEvent({type:'permission-action',presentationId:second.presentationId,generation:second.generation,sequence:1,operation:'request',permission:'screen'});
-  assert.equal(calls.at(-1)[0],'close');assert.equal(f.calls.filter(c=>c.action.operation==='request').length,1);
+  assert.equal(calls.at(-1)[0],'close');assert.equal(f.calls.filter(c=>c.action.operation==='request').length,0);
   assert.equal(new Set(f.calls.map(c=>c.request_id)).size,f.calls.length);host.stop();
  } finally {host.stop();await f.close();}
 });

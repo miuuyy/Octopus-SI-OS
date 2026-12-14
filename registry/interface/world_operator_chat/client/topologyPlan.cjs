@@ -8,7 +8,7 @@ const { plannedMaintenanceRuns } = require("../maintenance-client.cjs");
 const { resolveRunRecordsRoot } = require("./operatorMessages.cjs");
 const { fileExists } = require("./publication.cjs");
 const { resolveEeInstancesRoot } = require("./roots.cjs");
-const { absolutePath, isObject, optionalServiceTier, requiredArray, requiredObject, requiredString, requiredTrimmedString, safeSegment, stringValue } = require("./values.cjs");
+const { absolutePath, doorRootPath, isObject, optionalServiceTier, requiredArray, requiredObject, requiredString, requiredTrimmedString, safeSegment, stringValue } = require("./values.cjs");
 
 async function planOperatorChatTopology({
   octopusHome,
@@ -384,10 +384,8 @@ function operatorDoorHostSlots(value) {
     const configured = {};
     for (const [slot, root] of Object.entries(slots)) {
       const slotKey = safeSegment(slot, `doorHostSlots.${interfaceKey} slot`);
-      configured[slotKey] = absolutePath(
-        root,
-        `doorHostSlots.${interfaceKey}.${slotKey}`,
-      );
+      if (slotKey !== slot) throw new Error("doorHostSlots requires exact root slot names");
+      configured[slotKey] = doorRootPath(slotKey, root, `doorHostSlots.${interfaceKey}.${slotKey}`);
     }
     result[interfaceKey] = configured;
   }

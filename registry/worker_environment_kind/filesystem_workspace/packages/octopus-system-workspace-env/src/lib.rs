@@ -116,21 +116,7 @@ impl WorkspaceLayout for DirectWorkspace {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkspaceOperation {
-    WriteFile,
-    ApplyPatch,
-    ReadFile,
-    ListDir,
-    Grep,
-    RunCommand,
-    StartCommand,
-    WriteStdin,
-    ProcessSignal,
-    ProcessTerminate,
-    ProcessList,
-}
+pub use octopus_workspace_substrate::WorkspaceOperation;
 
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]

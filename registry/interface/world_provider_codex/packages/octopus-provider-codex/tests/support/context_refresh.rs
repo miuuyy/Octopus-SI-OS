@@ -1,3 +1,20 @@
+fn completed_creation(run: &str, call: &str) -> crate::run_affordances::NativePhase {
+    let hash = octopus_ledger::ContentHash::of_bytes(b"{}").to_hex();
+    let proof = crate::run_affordances::FileProof {
+        path: "/registry/retained-file.json".into(), before_hash: None, after_hash: hash.clone(), bytes: 2,
+    };
+    let mut applied = serde_json::json!(proof);
+    applied["outcome"] = serde_json::json!("applied");
+    applied["observed_hash"] = serde_json::json!(hash);
+    let identity = crate::run_affordances::call_identity("run-a", call).unwrap();
+    let receipt = ToolResultArtifact::success("file.write", Some(format!("{identity}:write")),
+        serde_json::json!({"result":"ordered_file_writes", "writes":[applied]}));
+    crate::run_affordances::NativePhase::AppliedSeeding {
+        created:serde_json::json!({"run_id":run}), files:vec![proof],
+        write_receipt:serde_json::json!(receipt), validation:serde_json::json!({"safe_to_apply":true}),
+    }
+}
+
 #[tokio::test]
 async fn changed_native_tools_continue_from_the_exact_completed_effect() {
     use octopus_appserver_proto::{
@@ -120,7 +137,14 @@ async fn changed_native_tools_continue_from_the_exact_completed_effect() {
                         *capture_context.lock().unwrap() = Some(params["items"].clone());
                         assert_eq!(params["threadId"], "new-thread");
                         let context = params["items"].to_string();
-                        assert!(context.contains("effect-performed-once"));
+                        if native_effect {
+                            let identity = crate::run_affordances::call_identity("run-a", "native-create-call").unwrap();
+                            assert!(context.contains(&format!("{identity}:write")));
+                            assert!(context.contains("ordered_file_writes"));
+                            assert!(!context.contains("retained-file.json"));
+                        } else {
+                            assert!(context.contains("effect-performed-once"));
+                        }
                         assert!(context.contains("original operator task"));
                         assert!(context.contains("freshly admitted grant"));
                         serde_json::json!({})
@@ -197,10 +221,7 @@ async fn changed_native_tools_continue_from_the_exact_completed_effect() {
                 native_operation: if native_effect { Some(serde_json::json!(NativePending {
                     call_id:"native-create-call".into(), operation_name:"create_run".into(), source_run:"run-a".into(),
                     effect:crate::run_affordances::NativeEffect { tool:effect_tool.into(), correlation_id:"write-call".into(), arguments:serde_json::json!({}) },
-                    state:crate::run_affordances::NativePhase::AppliedSeeding {
-                        created:serde_json::json!({"run_id":"run-b"}), files:vec![],
-                        write_receipt:serde_json::json!({"receipt":"effect-performed-once"}), validation:serde_json::json!({"ok":true}),
-                    },
+                    state:completed_creation("run-b", "native-create-call"),
                 })) } else { None },
                 turn_id: "old-turn".into(),
                 call_id: "write-call".into(),

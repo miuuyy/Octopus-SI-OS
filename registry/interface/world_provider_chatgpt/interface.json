@@ -60,7 +60,8 @@
       "high",
       "xhigh",
       "max",
-      "ultra"
+      "ultra",
+      "persistent"
     ],
     "private_config": {
       "instruction_artifacts": [],
@@ -2712,6 +2713,10 @@
             {
               "effort": "ultra",
               "description": "Maximum reasoning with automatic task delegation"
+            },
+            {
+              "effort": "persistent",
+              "description": "Keep working on long-running tasks"
             }
           ],
           "show_in_picker": true,

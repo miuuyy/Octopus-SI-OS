@@ -93,6 +93,11 @@ impl WorkerEnvironmentLiveStateRecorder for TestWorkerEnvironmentRecorder {
 }
 
 fn registry_root() -> PathBuf {
+    if let Some(directory) = std::env::var_os("OCTOPUS_TEST_REGISTRY_ROOT") {
+        let path = PathBuf::from(directory);
+        assert!(path.is_absolute() && path.is_dir());
+        return path;
+    }
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../..")
         .canonicalize()
@@ -1269,21 +1274,14 @@ async fn native_transport_authenticates_admitted_body_and_preserves_partial_and_
     use base64::Engine;
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
-    use std::os::unix::fs::PermissionsExt;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use crate::native_transport::{NativeHostConfig, NativeTransport, PRIVATE_CREDENTIAL, HOST_ROOT_SLOT};
-    let root = tempfile::tempdir().unwrap();
-    let root = root.path().canonicalize().unwrap();
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let socket_path = root.join("host.sock");
-    let listener = tokio::net::UnixListener::bind(&socket_path).unwrap();
-    std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let root = native_fixture_root(&directory);
     let key = [71u8; 32];
     let generation = "00112233445566778899aabbccddeeff";
     let challenge = "11223344556677889900aabbccddeeff";
-    let credential = root.join("credential");
-    std::fs::write(&credential, serde_json::to_vec(&json!({"schema_version":1,"host_root_slot":HOST_ROOT_SLOT,"host_generation":generation,"socket_path":socket_path,"auth_key":base64::engine::general_purpose::STANDARD.encode(key)})).unwrap()).unwrap();
-    std::fs::set_permissions(&credential, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (listener, credential) = native_fixture_host(&root, &key, generation);
     let interface_dir = root.join("registry/interface").join(DOOR);
     write_browser_interface(&interface_dir, "http://127.0.0.1:1");
     let environment = ToolProcessEnvironment {
@@ -1454,25 +1452,18 @@ async fn native_transport_authenticates_admitted_body_and_preserves_partial_and_
 async fn native_download_import_outlives_process_generation_and_closed_origin() {
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::{Digest, Sha256};
-    use std::os::unix::fs::PermissionsExt;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use crate::native_transport::{PRIVATE_CREDENTIAL, HOST_ROOT_SLOT};
 
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let socket = root.join("host.sock");
-    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let root = native_fixture_root(&directory);
     let key = [73u8; 32];
     let generation = "00112233445566778899aabbccddeeff";
     let challenge = "11223344556677889900aabbccddeeff";
     let download_id = "aabbccddeeff00112233445566778899";
     let payload = b"download from the closed origin page";
     let sha256 = hex::encode(Sha256::digest(payload));
-    let credential = root.join("credential");
-    std::fs::write(&credential, serde_json::to_vec(&json!({"schema_version":1,"host_root_slot":HOST_ROOT_SLOT,"host_generation":generation,"socket_path":socket,"auth_key":base64::engine::general_purpose::STANDARD.encode(key)})).unwrap()).unwrap();
-    std::fs::set_permissions(&credential, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (listener, credential) = native_fixture_host(&root, &key, generation);
     let interface_dir = root.join("registry/interface").join(DOOR);
     write_browser_interface(&interface_dir, "http://127.0.0.1:1");
     let mut config: Value = serde_json::from_slice(&std::fs::read(interface_dir.join("interface.json")).unwrap()).unwrap();
@@ -1615,18 +1606,13 @@ async fn upload_resume_requires_exact_verified_current_file_binding_and_never_re
     use crate::native_transport::PRIVATE_CREDENTIAL;
     use octopus_interfaces::{ArtifactBindingPayload, CheckpointAdmissionMetadata};
     use sha2::{Digest, Sha256};
-    use std::os::unix::fs::PermissionsExt;
-    let temporary = tempfile::tempdir().unwrap(); let root = temporary.path().canonicalize().unwrap();
-    std::fs::set_permissions(&root,std::fs::Permissions::from_mode(0o700)).unwrap();
+    let temporary = tempfile::tempdir().unwrap();
+    let root = native_fixture_root(&temporary);
     let private = root.join("generation"); let durable = root.join("durable"); let pending_root = durable.join("upload-pending");
-    for directory in [&private,&durable,&pending_root] { std::fs::create_dir(directory).unwrap(); std::fs::set_permissions(directory,std::fs::Permissions::from_mode(0o700)).unwrap(); }
+    for directory in [&private, &durable, &pending_root] { crate::browser_fs::mkdir(directory).unwrap(); }
     use tokio::io::{AsyncWriteExt, BufReader};
-    let socket_path = root.join("host.sock"); let listener = tokio::net::UnixListener::bind(&socket_path).unwrap();
-    std::fs::set_permissions(&socket_path,std::fs::Permissions::from_mode(0o600)).unwrap();
     let key = [91u8;32]; let generation = "4".repeat(32);
-    let credential = root.join("credential");
-    std::fs::write(&credential,serde_json::to_vec(&json!({"schema_version":1,"host_root_slot":crate::native_transport::HOST_ROOT_SLOT,"host_generation":generation,"socket_path":socket_path,"auth_key":base64::engine::general_purpose::STANDARD.encode(key)})).unwrap()).unwrap();
-    std::fs::set_permissions(&credential,std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (listener, credential) = native_fixture_host(&root, &key, &generation);
     let server = tokio::spawn(async move {
         let mut previous_instance = None;
         for sequences in [vec![2u64,3],vec![4u64]] {
@@ -1675,7 +1661,10 @@ async fn upload_resume_requires_exact_verified_current_file_binding_and_never_re
     let request_id = format!("sha256:{digest}");
     let request = json!({"schema_version":1,"request_id":request_id,"call_id":"upload-call","original":original,"scope":scope,"approval_scope":"browser_file_upload","upload":upload,"permission_offer":permission_offer,"resume":{"tool":"browser.filechooser_resume","correlation_id":format!("browser-upload-resume:{digest}")}});
     let pending_path = pending_root.join(format!("{digest}.request.json"));
-    std::fs::write(&pending_path,serde_json::to_vec(&json!({"request":request,"formation":formed,"operator_interface":"world_operator_upload_test","provider_interface":"world_provider_upload_test"})).unwrap()).unwrap(); std::fs::set_permissions(&pending_path,std::fs::Permissions::from_mode(0o600)).unwrap();
+    crate::browser_fs::create(&pending_path).unwrap().write_all(&serde_json::to_vec(&json!({
+        "request":request, "formation":formed, "operator_interface":"world_operator_upload_test",
+        "provider_interface":"world_provider_upload_test"
+    })).unwrap()).unwrap();
     let copy_call = |call: &ToolProcessInvocation| ToolProcessInvocation { request_id:call.request_id,descriptor:call.descriptor.clone(),envelope:call.envelope.clone(),source_movement_seq:call.source_movement_seq,worker_environment:call.worker_environment.clone(),worker_environment_kind:call.worker_environment_kind.clone() };
     let mut call = invocation(&root,2,"browser.filechooser_resume",json!({"request_id":request_id}),&tools,&formed,&kind);
     assert!(crate::decode_room_invocation(copy_call(&call)).is_err(),"model tool.call cannot enter private resume");
@@ -1711,15 +1700,54 @@ async fn upload_resume_requires_exact_verified_current_file_binding_and_never_re
     assert_eq!(std::fs::read(&pending_path).unwrap(),serde_json::to_vec(&json!({"request":request,"formation":formed,"operator_interface":"world_operator_upload_test","provider_interface":"world_provider_upload_test"})).unwrap());
 }
 
-async fn native_fixture_open(listener: &tokio::net::UnixListener, key: &[u8;32], generation: &str, challenge: &str) -> (tokio::net::unix::OwnedReadHalf, tokio::net::unix::OwnedWriteHalf) {
+#[cfg(unix)]
+type FixtureListener = tokio::net::UnixListener;
+#[cfg(windows)]
+type FixtureListener = octopus_interface_transport::local_pipe::LocalListener;
+#[cfg(unix)]
+type FixtureStream = tokio::net::UnixStream;
+#[cfg(windows)]
+type FixtureStream = tokio::net::windows::named_pipe::NamedPipeServer;
+
+fn native_fixture_root(directory: &tempfile::TempDir) -> PathBuf {
+    let root = directory.path().canonicalize().unwrap().join("room");
+    crate::browser_fs::mkdir(&root).unwrap();
+    root
+}
+
+fn native_fixture_host(root: &Path, key: &[u8; 32], generation: &str) -> (FixtureListener, PathBuf) {
+    use crate::native_transport::{HOST_ROOT_SLOT, PRIVATE_CREDENTIAL};
+    let socket = root.join("engine.sock");
+    let listener = FixtureListener::bind(&socket).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let owner = root.join("door");
+    crate::browser_fs::mkdir(&owner).unwrap();
+    crate::browser_fs::create(&root.join("auth.key")).unwrap().write_all(key).unwrap();
+    let manifest = serde_json::to_vec(&json!({
+        "schema_version": 1, "host_generation": generation, "socket_path": socket
+    })).unwrap();
+    crate::browser_fs::create(&root.join("host.json")).unwrap().write_all(&manifest).unwrap();
+    crate::prepare_private_native_host(&BTreeMap::from([
+        (HOST_ROOT_SLOT.to_string(), root.to_owned()),
+        ("activation_secrets_home".into(), owner.clone()),
+    ])).unwrap();
+    (listener, owner.join(PRIVATE_CREDENTIAL))
+}
+
+async fn native_fixture_open(listener: &FixtureListener, key: &[u8;32], generation: &str, challenge: &str)
+    -> (tokio::io::ReadHalf<FixtureStream>, tokio::io::WriteHalf<FixtureStream>) {
     use hmac::{Hmac, KeyInit, Mac}; use sha2::Sha256; use tokio::io::AsyncWriteExt;
-    let (stream,_) = listener.accept().await.unwrap(); let (read,mut write) = stream.into_split();
+    let (stream,_) = listener.accept().await.unwrap(); let (read,mut write) = tokio::io::split(stream);
     let mut mac=Hmac::<Sha256>::new_from_slice(key).unwrap(); mac.update(format!("browser.native.v1.challenge\n{generation}\n{challenge}").as_bytes());
     let signature=mac.finalize().into_bytes().iter().map(|byte|format!("{byte:02x}")).collect::<String>();
     write.write_all(format!("{}\n",json!({"type":"challenge","schema_version":1,"host_generation":generation,"challenge":challenge,"mac":signature})).as_bytes()).await.unwrap();
     (read,write)
 }
-async fn native_fixture_body(reader: &mut tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>, key: &[u8;32]) -> Value {
+async fn native_fixture_body(reader: &mut tokio::io::BufReader<tokio::io::ReadHalf<FixtureStream>>, key: &[u8;32]) -> Value {
     use hmac::{Hmac, KeyInit, Mac}; use sha2::Sha256; use tokio::io::AsyncBufReadExt;
     let mut line=String::new();assert!(reader.read_line(&mut line).await.unwrap()>0);
     let frame:Value=serde_json::from_str(&line).unwrap();let bytes=base64::engine::general_purpose::STANDARD.decode(frame["payload"].as_str().unwrap()).unwrap();
@@ -2019,6 +2047,12 @@ fn shipped_system_browser_descriptors_support_headless_cdp_and_optional_native_a
             auth_entries[0].optional,
             "{name} must mark secrets/browser-native-host.auth as optional for CDP"
         );
+        let endpoint = auth_entries[0].connect.as_ref().expect("missing native endpoint");
+        assert_eq!(endpoint.root_slot, crate::native_transport::HOST_ROOT_SLOT, "{name}");
+        assert_eq!(endpoint.relative_path, "engine.sock", "{name}");
+        assert!(tool.process.authority.allow_local_ipc, "{name}");
+        assert!(!tool.process.authority.write_root_slots.contains(&endpoint.root_slot));
+        assert!(!tool.process.authority.read_root_slots.contains(&endpoint.root_slot));
         checked += 1;
     }
     assert!(checked >= 50, "expected all browser.* tool descriptors, checked {checked}");

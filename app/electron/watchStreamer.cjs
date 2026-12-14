@@ -786,6 +786,7 @@ function createLedgerOnlyProjectionEngine(layout, sourceLabel) {
           root_ee_id: "watch_ee_remote",
           host_root_refs: {},
           full_access_root: "",
+          workspace_root_default: "",
           source_folders: [],
           host_manifest_ready: false,
           drivers: [],

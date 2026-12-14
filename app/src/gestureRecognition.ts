@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { canRequestCapture, MediaAccessError, mediaCaptureError, mediaPermission, mediaPermissionError } from "./clientMediaAccess";
 import { AirHandGestureEngine, type AirHandFrame, type GestureInteraction, type HandObservation, type HandPose, type TrackedHand } from "./airHandEngine";
 import { emitAirHandGesture, emitGestureInteraction, type GestureSensitivity } from "./gestureShortcuts";
 import { GESTURE_TRACE_FORMAT, GESTURE_TRACE_VERSION, traceFrame, type GestureTrace, type TraceFrame } from "./gestureTrace";
@@ -146,13 +147,17 @@ class GestureRecognitionController {
     }
     this.publish({ ...IDLE_HANDS, phase: "requesting", error: "", cameraFps: null });
     try {
-      const nativePermission = await window.octopusTransport?.cameraAccessStatus?.();
+      const nativePermission = await mediaPermission("camera", false);
       if (generation !== this.generation) return;
-      if (nativePermission && !nativePermission.granted) {
-        this.publish({ phase: "denied", error: `Camera permission is ${nativePermission.status}.` });
+      if (!canRequestCapture(nativePermission)) {
+        const message = nativePermission.status === "not-determined" ? "Allow camera access in Settings → Gestures."
+          : mediaPermissionError("camera", nativePermission.status).message;
+        this.publish({ phase: "denied", error: message });
         return;
       }
-      const stream = await openCamera(options.cameraDeviceId);
+      const stream = await openCamera(options.cameraDeviceId).catch((failure) => {
+        throw mediaCaptureError("camera", failure);
+      });
       if (generation !== this.generation) {
         stopStream(stream);
         return;
@@ -185,9 +190,13 @@ class GestureRecognitionController {
       this.discardWorker();
       this.stopCapture();
       const message = error instanceof Error ? error.message : String(error);
-      const denied = error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError");
+      const denied = error instanceof MediaAccessError && error.settings === "camera";
       this.publish({ ...IDLE_HANDS, phase: denied ? "denied" : "error", error: message });
     }
+  }
+
+  resumeAfterPermission(): void {
+    if (this.wanted && this.state.phase === "denied") void this.start(this.wanted);
   }
 
   stop(): void {
@@ -625,38 +634,21 @@ export function attachGesturePreview(canvas: HTMLCanvasElement | null): void {
   controller.attachPreview(canvas);
 }
 
-export type CameraPermission = { granted: boolean; status: string };
-
-export async function readCameraPermission(): Promise<CameraPermission> {
-  const transport = window.octopusTransport;
-  if (transport?.cameraAccessStatus) return transport.cameraAccessStatus();
-  return { granted: true, status: "browser-managed" };
-}
-
-export async function requestCameraPermission(): Promise<CameraPermission> {
-  const transport = window.octopusTransport;
-  if (transport?.requestCameraAccess) return transport.requestCameraAccess();
-  return { granted: true, status: "browser-managed" };
+export function resumePermittedGestures(): void {
+  controller.resumeAfterPermission();
 }
 
 async function openCamera(deviceId: string): Promise<MediaStream> {
-  const request = (exactDeviceId: string) => navigator.mediaDevices.getUserMedia({
+  return navigator.mediaDevices.getUserMedia({
     audio: false,
     video: {
-      deviceId: exactDeviceId ? { exact: exactDeviceId } : undefined,
+      deviceId: deviceId ? { exact: deviceId } : undefined,
       facingMode: "user",
       frameRate: { ideal: 30, max: 30 },
       height: { ideal: 720 },
       width: { ideal: 1280 },
     },
   });
-  try {
-    return await request(deviceId);
-  } catch (error) {
-    const missing = error instanceof DOMException && (error.name === "OverconstrainedError" || error.name === "NotFoundError");
-    if (!deviceId || !missing) throw error;
-    return request("");
-  }
 }
 
 function stopStream(stream: MediaStream): void {

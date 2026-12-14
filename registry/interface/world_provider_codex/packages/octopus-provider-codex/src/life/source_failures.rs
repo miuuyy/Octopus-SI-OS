@@ -346,18 +346,23 @@ pub(crate) async fn restore_completed_provider_sources(
     ctx: &InterfaceLiftContext, descriptor: &InterfaceDescriptor, session: &ProviderHandoffSession,
     auth: &CodexRuntimeAuth, driver: &mut Option<Arc<CodexAppServerInterfaceDriver>>,
     active_controls: &ActiveTurnControls, interrupted: &InterruptedEffectArbiter, committed_before: u64,
-) -> Result<(), String> {
+) -> Result<Vec<(RunId, QueuedTurn)>, String> {
+    let mut awaited_results = Vec::new();
     for (run, source) in session.completed_source_candidates(ctx)? {
-        if let Err(error) = restore_completed_provider_source(
+        match restore_completed_provider_source(
             ctx, descriptor, session, auth, driver, active_controls, interrupted, committed_before, &run, source,
         ).await {
-            if ctx.cancel.is_cancelled() { return Err(error); }
-            let message = format!("provider recovery failed at movement {source}: {error}");
-            report_provider_source_failure(ctx, &run, source, &message).await
-                .map_err(|failure| format!("{message}; recording the failure also failed: {failure}"))?;
+            Ok(Some(result)) => awaited_results.push((run, result)),
+            Ok(None) => {}
+            Err(error) => {
+                if ctx.cancel.is_cancelled() { return Err(error); }
+                let message = format!("provider recovery failed at movement {source}: {error}");
+                report_provider_source_failure(ctx, &run, source, &message).await
+                    .map_err(|failure| format!("{message}; recording the failure also failed: {failure}"))?;
+            }
         }
     }
-    Ok(())
+    Ok(awaited_results)
 }
 
 async fn restore_completed_provider_source(
@@ -365,7 +370,7 @@ async fn restore_completed_provider_source(
     auth: &CodexRuntimeAuth, driver: &mut Option<Arc<CodexAppServerInterfaceDriver>>,
     active_controls: &ActiveTurnControls, interrupted: &InterruptedEffectArbiter, committed_before: u64,
     run: &RunId, source: u64,
-) -> Result<(), String> {
+) -> Result<Option<QueuedTurn>, String> {
     let turn = replay_provider_source(ctx, run, source)?.ok_or("completed result source lost its original admitted input")?;
     let pinned = ctx.pinned_run_record_bytes(&turn.envelope)?;
     let handoff = wait_for_provider_handoff(ctx, descriptor, session, run, &turn.envelope, source, &pinned).await?;
@@ -383,26 +388,27 @@ async fn restore_completed_provider_source(
         let broker = CodexTurnControlBroker::new(Some(source));
         driver.as_ref().expect("connected pending recovery transport").restore_pending_control(&broker, continuity).await;
         active_controls.lock().await.insert(run.to_string(), broker);
-        return Ok(());
+        return Ok(None);
     }
     if withdrawn {
         let broker = CodexTurnControlBroker::new(Some(source));
         broker.finish();
         active_controls.lock().await.insert(run.to_string(), broker);
-        return Ok(());
+        return Ok(None);
     }
-    if source >= committed_before { return Ok(()); }
+    if source >= committed_before { return Ok(None); }
     let (recovery, outcomes) = handoff.recover_completed_source_with_outcomes().await?;
-    if try_settle_completed_interrupted_result(ctx, descriptor, run, &turn, &handoff, interrupted).await? { return Ok(()); }
-    if recovery != ProviderSourceRecovery::Completed { return Ok(()); }
+    if try_settle_completed_interrupted_result(ctx, descriptor, run, &turn, &handoff, interrupted).await? { return Ok(None); }
+    if recovery != ProviderSourceRecovery::Completed { return Ok(None); }
     let record = handoff.current_run_record_bytes().await;
     let context = handoff.current_session_context_artifacts().await;
     let Some(proof) = crate::handler::stopped_result::prove(descriptor, &turn.envelope, source, &record, &context, &outcomes)
         .map_err(|error| error.to_string())? else {
             let broker = CodexTurnControlBroker::new(Some(source));
             retain_completed_source_control(ctx, descriptor, auth, driver, &broker, interrupted, run, &turn, &handoff, &outcomes).await?;
-            if !broker.is_finished() { active_controls.lock().await.insert(run.to_string(), broker); }
-            return Ok(());
+            if broker.is_finished() { return Ok(None); }
+            active_controls.lock().await.insert(run.to_string(), broker.clone());
+            return committed_awaited_result(ctx, session, run, &broker, interrupted, committed_before).await;
         };
     validate_stopped_result_control(ctx, descriptor, run, &proof)?;
     if driver.is_none() {
@@ -427,7 +433,47 @@ async fn restore_completed_provider_source(
             return Err(format!("stopped result settlement failed: {failure_class} at {failure_seq}"));
         }
     }
-    Ok(())
+    Ok(None)
+}
+
+pub(crate) async fn committed_awaited_result(
+    ctx: &InterfaceLiftContext, session: &ProviderHandoffSession, run: &RunId,
+    control: &CodexTurnControlBroker, interrupted: &InterruptedEffectArbiter, committed_before: u64,
+) -> Result<Option<QueuedTurn>, String> {
+    let awaited = match interrupted.journal(run).await? {
+        Some(InterruptedEffectJournal { phase: InterruptedEffectPhase::AwaitingResult, continuity, .. }) => continuity,
+        Some(InterruptedEffectJournal { phase: InterruptedEffectPhase::Reconciled { .. }, .. }) | None => {
+            let Some(mut continuity) = control.recovered_pending_continuity() else { return Ok(None); };
+            continuity.interrupted_pending = continuity.pending.take();
+            continuity
+        }
+        Some(journal) => {
+            let (seq, expected) = match journal.phase {
+                InterruptedEffectPhase::Resolving { result_source_movement_seq, source_artifact } =>
+                    (result_source_movement_seq, Some(source_artifact)),
+                InterruptedEffectPhase::Closing { result_source_movement_seq, .. } => (result_source_movement_seq, None),
+                _ => return Err("unknown interrupted result phase".into()),
+            };
+            if seq >= committed_before { return Ok(None); }
+            let turn = replay_provider_source(ctx, run, seq)?.ok_or("interrupted result lost its recorded source")?;
+            if expected.is_some_and(|artifact| artifact != turn.envelope.artifact)
+                || !exact_interrupted_result_source(&turn.envelope, &journal.continuity)? {
+                return Err("recorded result does not match its interrupted call".into());
+            }
+            return Ok(Some(turn));
+        }
+    };
+    for (seq, artifact) in session.provider_inputs_before(ctx, run, committed_before, awaited.turn_input.as_ref())? {
+        if ctx.cancel.is_cancelled() { return Err("provider result recovery cancelled".into()); }
+        let (manifest, payload) = read_pinned_provider_artifact(ctx, &artifact, "restored provider input")?;
+        if !crate::handler::matches_awaited_result(&manifest.label, &payload, &awaited)? { continue; }
+        let turn = replay_provider_source(ctx, run, seq)?.ok_or("restored result lost its original input")?;
+        if turn.envelope.artifact != artifact || !exact_interrupted_result_source(&turn.envelope, &awaited)? {
+            return Err("restored result differs from its admitted input".into());
+        }
+        return Ok(Some(turn));
+    }
+    Ok(None)
 }
 
 pub(crate) async fn try_settle_completed_interrupted_result(

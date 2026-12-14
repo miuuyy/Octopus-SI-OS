@@ -34,6 +34,7 @@ pub struct DelegateRequest {
     pub tool: String,
     pub movement_seq: u64,
     pub generation: String,
+    pub owner_decode_hash: Option<String>,
 }
 
 pub struct DelegatedLaunch {
@@ -41,6 +42,7 @@ pub struct DelegatedLaunch {
     pub cwd: PathBuf,
     pub environment: BTreeMap<OsString, OsString>,
     pub publications: Vec<AuthorizedFile>,
+    pub connections: BTreeSet<octopus_descriptors::ProcessRootSubpathSpec>,
 }
 
 pub(super) type Verify = fn(&DelegateRequest) -> Result<DelegatedLaunch, String>;
@@ -123,14 +125,10 @@ impl PreparedProcess {
 
 pub struct Delegation(DelegateRequest);
 
-pub fn delegate(
-    request: DelegateRequest,
-    prepared: &mut PreparedProcess,
-) -> Result<Delegation, String> {
+pub fn delegate(request: DelegateRequest) -> Result<Delegation, String> {
     if !super::restricted_parent().map_err(|e| e.to_string())? {
         return Err("Windows delegated tool request requires a confined parent".into());
     }
-    prepared.windows_policy()?;
     super::bind_private_acl_peers().map_err(|e| e.to_string())?;
     Ok(Delegation(request))
 }
@@ -152,6 +150,7 @@ pub(super) struct Attached {
     stderr: usize,
     start: usize,
     ack: usize,
+    release: usize,
 }
 
 fn duplicate(source: HANDLE, handle: usize, target: HANDLE) -> io::Result<HANDLE> {
@@ -188,6 +187,7 @@ pub struct DelegatedProcess {
     handle: OwnedHandle,
     pid: u32,
     start: Mutex<Option<(File, File)>>,
+    release: Mutex<Option<File>>,
 }
 
 impl DelegatedProcess {
@@ -220,10 +220,48 @@ impl DelegatedProcess {
         }
     }
 
+    fn released(&self, blocking: bool) -> io::Result<bool> {
+        use std::sync::TryLockError;
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+
+        drop(self.start.lock().map_err(|_| io::Error::other("tool start lock failed"))?.take());
+        let mut release = if blocking {
+            self.release.lock().map_err(|_| io::Error::other("tool release lock failed"))?
+        } else {
+            match self.release.try_lock() {
+                Ok(guard) => guard,
+                Err(TryLockError::WouldBlock) => return Ok(false),
+                Err(TryLockError::Poisoned(_)) => return Err(io::Error::other("tool release lock failed")),
+            }
+        };
+        let Some(reader) = release.as_mut() else {
+            return Ok(true);
+        };
+        if !blocking {
+            let mut available = 0;
+            checked(unsafe {
+                PeekNamedPipe(reader.as_raw_handle(), null_mut(), 0, null_mut(), &mut available, null_mut())
+            })?;
+            if available == 0 {
+                return Ok(false);
+            }
+        }
+        let mut reply = [0u8; 1];
+        reader.read_exact(&mut reply)?;
+        if reply != [1] {
+            return Err(io::Error::other("host could not release the delegated tool generation"));
+        }
+        *release = None;
+        Ok(true)
+    }
+
     fn status(&self, timeout: u32) -> io::Result<Option<ExitStatus>> {
         let handle = self.handle.as_raw_handle();
         match unsafe { WaitForSingleObject(handle, timeout) } {
             WAIT_OBJECT_0 => {
+                if !self.released(timeout != 0)? {
+                    return Ok(None);
+                }
                 let mut code = 0;
                 checked(unsafe { GetExitCodeProcess(handle, &mut code) })?;
                 Ok(Some(ExitStatus::from_raw(code)))
@@ -261,6 +299,7 @@ impl Delegation {
             grant.stderr,
             grant.start,
             grant.ack,
+            grant.release,
         ];
         if grant.pid == 0
             || values
@@ -277,8 +316,9 @@ impl Delegation {
         let stderr = owned(grant.stderr as HANDLE)?;
         let start = owned(grant.start as HANDLE)?;
         let ack = owned(grant.ack as HANDLE)?;
+        let release = owned(grant.release as HANDLE)?;
         if unsafe { GetProcessId(handle.as_raw_handle()) } != grant.pid
-            || [&stdin, &stdout, &stderr, &start, &ack]
+            || [&stdin, &stdout, &stderr, &start, &ack, &release]
                 .iter()
                 .any(|f| unsafe { GetFileType(f.as_raw_handle()) } != FILE_TYPE_PIPE)
         {
@@ -289,6 +329,7 @@ impl Delegation {
                 handle,
                 pid: grant.pid,
                 start: Mutex::new(Some((start.into(), ack.into()))),
+                release: Mutex::new(Some(release.into())),
             },
             stdin: stdin.into(),
             stdout: stdout.into(),
@@ -376,9 +417,19 @@ struct Authority {
     job: ProcessJob,
     launcher: File,
     allowed: BTreeMap<PathBuf, File>,
-    generations: Mutex<BTreeSet<String>>,
+    readable_slots: BTreeMap<String, PathBuf>,
+    generations: Mutex<Generations>,
+    released: std::sync::Condvar,
 }
 
+#[derive(Default)]
+struct Generations {
+    active: BTreeSet<String>,
+    closing: bool,
+    failure: Option<String>,
+}
+
+#[derive(Clone)]
 pub(super) struct Host(Arc<Authority>);
 
 struct Generation {
@@ -389,7 +440,8 @@ struct Generation {
 impl Drop for Generation {
     fn drop(&mut self) {
         if let Ok(mut generations) = self.owner.generations.lock() {
-            generations.remove(&self.key);
+            generations.active.remove(&self.key);
+            self.owner.released.notify_all();
         }
     }
 }
@@ -416,14 +468,36 @@ impl Host {
                 allowed.insert(storage::normalize(path)?, pin_program(path)?);
             }
         }
+        let mut readable_slots = BTreeMap::new();
+        for (slot, root) in &policy.delegated_read_slots {
+            if !policy.read.contains(root) {
+                return Err(io::Error::other("delegated slot exceeds the door's read grant"));
+            }
+            readable_slots.insert(slot.clone(), storage::normalize(root)?);
+        }
         Ok(Self(Arc::new(Authority {
             verify,
             owner: sid_string(sid)?,
             job: ProcessJob(job.0.try_clone()?),
             launcher,
             allowed,
+            readable_slots,
             generations: Mutex::default(),
+            released: std::sync::Condvar::new(),
         })))
+    }
+
+    pub(super) fn drain(&self) -> io::Result<()> {
+        let failed = |_| io::Error::other("Windows generation owner failed");
+        let mut state = self.0.generations.lock().map_err(failed)?;
+        state.closing = true;
+        while !state.active.is_empty() {
+            state = self.0.released.wait(state).map_err(failed)?;
+        }
+        match state.failure.take() {
+            Some(reason) => Err(io::Error::other(reason)),
+            None => Ok(()),
+        }
     }
 
     pub(super) fn accept(&self, door: &OwnedHandle, attach: Attach) -> io::Result<Attached> {
@@ -441,14 +515,15 @@ impl Host {
         {
             return Err(io::Error::other("invalid Windows tool generation"));
         }
-        if !self
-            .0
-            .generations
-            .lock()
-            .map_err(|_| io::Error::other("Windows generation owner failed"))?
-            .insert(key.clone())
         {
-            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+            let mut state = self.0.generations.lock()
+                .map_err(|_| io::Error::other("Windows generation owner failed"))?;
+            if state.closing || state.failure.is_some() {
+                return Err(io::Error::other("Windows generation owner is closing or failed"));
+            }
+            if !state.active.insert(key.clone()) {
+                return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+            }
         }
         let active = Generation {
             owner: Arc::clone(&self.0),
@@ -494,10 +569,27 @@ impl Authority {
             return Err(io::Error::other("verified tool image has changed"));
         }
         let mut policy = prepared.windows_policy().map_err(io::Error::other)?;
-        if policy.owner_sid.is_some() {
+        if policy.owner_sid.is_some() || policy.delegated_profile.is_some() {
             return Err(io::Error::other(
                 "delegated tool already has an owning AppContainer",
             ));
+        }
+        if !policy.connect.is_empty() || !launch.connections.is_empty() && !policy.local_ipc {
+            return Err(io::Error::other("local connection exceeds the verified tool grant"));
+        }
+        for endpoint in launch.connections {
+            endpoint.validate_local_endpoint().map_err(io::Error::other)?;
+            let root = self.readable_slots.get(&endpoint.root_slot).ok_or_else(|| {
+                io::Error::other("local connection requires a readable slot owned by the door")
+            })?;
+            if !super::peers::registered_reader(&self.owner, &storage::open_directory(root)?)? {
+                return Err(io::Error::other("local connection lost its door's private read grant"));
+            }
+            let path = storage::normalize(&root.join(endpoint.relative_path))?;
+            if path.parent() != Some(root.as_path()) {
+                return Err(io::Error::other("local connection escaped its declared slot"));
+            }
+            policy.connect.insert(path);
         }
         policy
             .check_publications(&launch.publications)
@@ -519,11 +611,15 @@ impl Authority {
                 }
             }
         }
+        let profile_id = uuid::Uuid::new_v4();
         policy.owner_sid = Some(self.owner.clone());
+        policy.delegated_profile = Some(profile_id.to_string());
         policy.publications = launch.publications;
         prepared.args[0] = serde_json::to_string(&policy)
             .map_err(io::Error::other)?
             .into();
+        policy.delegated_profile = None;
+        let executable = prepared.executable.clone();
         let mut command = prepared.command();
         command
             .env_clear()
@@ -543,6 +639,7 @@ impl Authority {
         }
         let (mut signal, start) = broker::channel()?;
         let (ack, mut confirm) = broker::channel()?;
+        let (release, mut released) = broker::channel()?;
         let mut child = command
             .spawn()
             .map_err(|e| io::Error::other(format!("cannot spawn verified launcher: {e}")))?;
@@ -594,16 +691,24 @@ impl Authority {
                 )?,
                 start: transfer.grant(start.as_raw_handle(), None)?,
                 ack: transfer.grant(ack.as_raw_handle(), None)?,
+                release: transfer.grant(release.as_raw_handle(), None)?,
             };
             let observed = child.as_handle().try_clone_to_owned()?;
             std::thread::Builder::new()
                 .name("octopus-delegated-tool".into())
                 .spawn(move || {
+                    let mut grants = None;
                     let mut byte = [0u8; 1];
                     let result = signal.read_exact(&mut byte).and_then(|()| {
                         if byte != [1] {
                             return Err(io::Error::other("invalid delegated start request"));
                         }
+                        let profile = super::container::Profile::create(&policy, profile_id)
+                            .map_err(io::Error::other)?;
+                        let scopes = super::peers::register(&policy, profile.sid())?;
+                        let access = super::access::acquire(&policy, &executable, profile.sid())
+                            .map_err(io::Error::other)?;
+                        grants = Some((access, scopes, profile));
                         super::job::resume_primary(&observed)
                     });
                     let started = match result {
@@ -620,8 +725,26 @@ impl Authority {
                     if !started {
                         unsafe { TerminateProcess(observed.as_raw_handle(), 1) };
                     }
-                    unsafe { WaitForSingleObject(observed.as_raw_handle(), INFINITE) };
+                    let waited = unsafe { WaitForSingleObject(observed.as_raw_handle(), INFINITE) };
+                    let cleanup = if let Some((access, scopes, profile)) = grants {
+                        let result = access.release();
+                        drop(scopes);
+                        result.and(profile.remove())
+                    } else {
+                        Ok(())
+                    };
+                    let outcome = cleanup.and_then(|()| {
+                        if waited == WAIT_OBJECT_0 { Ok(()) }
+                        else { Err("Windows delegated launcher could not be reaped".into()) }
+                    });
+                    let success = outcome.is_ok();
+                    if let Err(reason) = outcome {
+                        if let Ok(mut state) = active.owner.generations.lock() {
+                            state.failure.get_or_insert(reason);
+                        }
+                    }
                     drop(active);
+                    let _ = released.write_all(&[u8::from(success)]);
                 })?;
             transfer.pending.clear();
             Ok(grant)

@@ -1383,6 +1383,8 @@ fn validate_host_io_limits(limits: InterfaceHostIoLimits) -> Result<(), String> 
 }
 
 pub async fn run_spawned_interface_life(life: InterfaceLiftFn) -> Result<(), String> {
+    #[cfg(windows)]
+    octopus_verifiers::windows_process::bind_private_acl_peers().map_err(|e| e.to_string())?;
     let (arrivals, arrival_rx) = tokio::sync::mpsc::channel(64);
     let (emissions, emission_rx) = tokio::sync::mpsc::channel(1);
     let pending = PendingRequests::default();

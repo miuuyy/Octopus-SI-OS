@@ -25,6 +25,13 @@ mod process_authority;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
+use octopus_file_storage::windows::publish_staged_directory;
+#[cfg(unix)]
+use std::fs::rename as publish_staged_directory;
+#[cfg(any(windows, test))]
+#[path = "windows/owner_decode.rs"]
+mod windows_owner_decode;
+#[cfg(windows)]
 pub use windows::verify_windows_delegate;
 #[cfg(windows)]
 use windows::{PrimaryFileIdentity, ToolProcessOwnerLease, try_acquire_tool_process_owner_lease,
@@ -342,6 +349,16 @@ pub enum ToolProcessBrokerResult {
     },
 }
 
+impl ToolProcessBrokerResult {
+    fn generation_failure(error: String, interrupted_recovery: bool) -> Self {
+        if interrupted_recovery {
+            Self::Unavailable { error }
+        } else {
+            Self::InvocationRefused { error }
+        }
+    }
+}
+
 enum ToolProcessBrokerInvocation {
     Outcome(ToolProcessBrokerResult),
     Completed(Option<ToolProcessPrimaryInput>),
@@ -608,6 +625,8 @@ pub(crate) struct ToolProcessEnvelope {
     worker_environment: Option<WorkerEnvironmentFormation>,
     worker_environment_kind: Option<WorkerEnvKindSpec>,
     output_source: Option<ToolDoorOutputSource>,
+    #[cfg(windows)]
+    owner_target: Option<ToolResultTarget>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -703,6 +722,8 @@ impl ToolProcessEnvelope {
             worker_environment: None,
             worker_environment_kind: None,
             output_source: None,
+            #[cfg(windows)]
+            owner_target: None,
         })
     }
 
@@ -979,7 +1000,7 @@ fn materialize_tool_process_binding(
         std::fs::set_permissions(&temporary, directory_permissions)
             .map_err(|error| format!("tool-process bound artifact stage '{}' permissions cannot be restored: {error}", temporary.display()))?;
         sync_tool_process_owner_directory(&temporary)?;
-        match std::fs::rename(&temporary, &destination) {
+        match publish_staged_directory(&temporary, &destination) {
             Ok(()) => sync_tool_process_owner_directory(parent)?,
             Err(error)
                 if matches!(
@@ -2287,6 +2308,22 @@ struct PreparedToolLaunch {
 }
 
 impl PreparedToolLaunch {
+    fn command(&self) -> tokio::process::Command {
+        let mut command = tokio::process::Command::from(self.prepared.command());
+        command.env_clear();
+        #[cfg(unix)]
+        command.envs(&self.prepared.environment).envs(&self.environment);
+        #[cfg(windows)]
+        command.envs(&self.environment).envs(&self.prepared.environment);
+        command
+            .current_dir(&self.cwd)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        command
+    }
+
     fn resolve(
         ctx: &InterfaceLiftContext,
         declaration: &ToolProcessDeclaration,
@@ -2577,44 +2614,50 @@ impl ToolProcessClient {
             .map_err(ToolProcessInvokeError::Unavailable)?;
         let durable_var = materialize_tool_process_durable_dir(ctx, formation)
             .map_err(ToolProcessInvokeError::Unavailable)?;
-        let PreparedToolLaunch { prepared, environment, cwd, host_io_limits } =
-            PreparedToolLaunch::resolve(
-                ctx, declaration, arguments, worker_environment_kind, environment, execution,
-                &generation_dir, materialized, durable_var.as_deref(),
-            )?;
-        #[cfg(windows)]
-        let (prepared, delegation) = windows::prepare_delegation(
-            prepared, source, process_key, arguments, durable_var.as_deref(),
-            host_io_limits.max_payload_bytes,
-        )?;
-        let executable = prepared.executable.clone();
-        let sandbox_profile = prepared.sandbox_profile.clone();
-        let mut command = tokio::process::Command::from(prepared.command());
+        let executable = execution.executable.clone();
+        let resolve = || PreparedToolLaunch::resolve(
+            ctx, declaration, arguments, worker_environment_kind, environment, execution,
+            &generation_dir, materialized, durable_var.as_deref(),
+        );
         #[cfg(unix)]
-        command.process_group(0);
-        #[cfg(unix)]
-        configure_tool_process_owner_lease(&mut command, &owner_lease);
-        #[cfg(windows)]
-        let owner = {
-            use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
-            command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
-            windows::ToolJob::new(owner_lease, prepared.allows_process_signals() && prepared.allows_sandbox_delegation())?
+        let (launch, host_io_limits, sandbox_profile) = {
+            let direct = resolve()?;
+            let mut command = direct.command();
+            command.process_group(0);
+            configure_tool_process_owner_lease(&mut command, &owner_lease);
+            (command.spawn(), direct.host_io_limits, direct.prepared.sandbox_profile)
         };
-        command.env_clear();
-        #[cfg(unix)]
-        command.envs(prepared.environment).envs(environment);
         #[cfg(windows)]
-        command.envs(environment).envs(prepared.environment);
-        command
-            .current_dir(&cwd)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        let launch = command.spawn();
-        #[cfg(windows)]
-        let launch = owner.spawn(&mut command, delegation);
+        let (owner, launch, host_io_limits, sandbox_profile) = {
+            use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+            if octopus_verifiers::windows_process::restricted_parent()
+                .map_err(|e| ToolProcessInvokeError::Unavailable(e.to_string()))?
+            {
+                let limits = ctx.required_host_io_limits().map_err(ToolProcessInvokeError::Unavailable)?;
+                let delegation = windows::prepare_delegation(
+                    ctx, source, process_key, &generation_dir, formation, limits.max_payload_bytes,
+                )?;
+                let authority = &declaration.authority;
+                let owner = windows::ToolJob::new(
+                    owner_lease, authority.allow_process_signals && authority.allow_sandbox_delegation,
+                )?;
+                let child = owner.spawn_delegated(delegation);
+                (owner, child, limits, None)
+            } else {
+                let mut direct = resolve()?;
+                windows::authorize_direct_publications(
+                    &mut direct.prepared, source, arguments, durable_var.as_deref(),
+                    direct.host_io_limits.max_payload_bytes,
+                )?;
+                let owner = windows::ToolJob::new(
+                    owner_lease, direct.prepared.allows_process_signals() && direct.prepared.allows_sandbox_delegation(),
+                )?;
+                let mut command = direct.command();
+                command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+                let child = command.spawn().map(windows::ToolChild::direct);
+                (owner, child, direct.host_io_limits, direct.prepared.sandbox_profile)
+            }
+        };
         let mut child = launch.map_err(|error| {
             ToolProcessInvokeError::Unavailable(format!(
                 "tool process '{}' failed to spawn: {error}",
@@ -3384,6 +3427,8 @@ fn worker_environment_record_lock(
 
 pub(crate) struct ToolProcessBrokerHost {
     owner: ToolDoorOwner,
+    #[cfg(windows)]
+    decoder: Option<ToolDoorArtifactDecoder>,
     output_callback: Option<ToolDoorOutputCallback>,
     routing: tokio::sync::Mutex<ToolProcessBrokerState>,
     shards: tokio::sync::Mutex<ToolProcessBrokerShards>,
@@ -3495,6 +3540,8 @@ impl ToolProcessBrokerHost {
         owner.validate()?;
         Ok(Self {
             owner,
+            #[cfg(windows)]
+            decoder: None,
             output_callback: None,
             routing: tokio::sync::Mutex::new(ToolProcessBrokerState::default()),
             shards: tokio::sync::Mutex::new(ToolProcessBrokerShards::default()),
@@ -3552,6 +3599,7 @@ struct WorkerEnvironmentReleaseContract {
 }
 
 impl ToolProcessBrokerHost {
+    #[cfg(test)]
     pub(crate) async fn invoke(
         &self,
         ctx: &InterfaceLiftContext,
@@ -3559,6 +3607,27 @@ impl ToolProcessBrokerHost {
         arguments: serde_json::Value,
         envelope: ToolProcessEnvelope,
         interrupted_recovery: bool,
+    ) -> ToolProcessBrokerInvocation {
+        let mut formed_formation = None;
+        self.invoke_with_formation(
+            ctx,
+            tool,
+            arguments,
+            envelope,
+            interrupted_recovery,
+            &mut formed_formation,
+        )
+        .await
+    }
+
+    pub(crate) async fn invoke_with_formation(
+        &self,
+        ctx: &InterfaceLiftContext,
+        tool: String,
+        arguments: serde_json::Value,
+        envelope: ToolProcessEnvelope,
+        interrupted_recovery: bool,
+        formed_formation: &mut Option<WorkerEnvironmentFormation>,
     ) -> ToolProcessBrokerInvocation {
         if ctx.interface != self.owner.door_interface {
             return ToolProcessBrokerInvocation::Outcome(
@@ -3592,7 +3661,14 @@ impl ToolProcessBrokerHost {
         }
         let initial_process_key = {
             let mut routing = self.routing.lock().await;
-            match routing.resolve_process_key(ctx, &tool, &arguments, &envelope, &self.owner) {
+            match routing.resolve_process_key(
+                ctx,
+                &tool,
+                &arguments,
+                &envelope,
+                &self.owner,
+                formed_formation,
+            ) {
                 Ok((key, _)) => key,
                 Err(result) => return ToolProcessBrokerInvocation::Outcome(result),
             }
@@ -3609,14 +3685,28 @@ impl ToolProcessBrokerHost {
                 }
             };
             let guard = gate.read_owned().await;
+            let mut current_formation = None;
             let current = {
                 let mut routing = self.routing.lock().await;
-                match routing.resolve_process_key(ctx, &tool, &arguments, &envelope, &self.owner) {
+                match routing.resolve_process_key(
+                    ctx,
+                    &tool,
+                    &arguments,
+                    &envelope,
+                    &self.owner,
+                    &mut current_formation,
+                ) {
                     Ok((key, _)) => key,
-                    Err(result) => return ToolProcessBrokerInvocation::Outcome(result),
+                    Err(result) => {
+                        if current_formation.is_some() {
+                            *formed_formation = current_formation;
+                        }
+                        return ToolProcessBrokerInvocation::Outcome(result);
+                    }
                 }
             };
             if current.formation_id.as_ref() != Some(id) {
+                *formed_formation = None;
                 return ToolProcessBrokerInvocation::Outcome(
                     ToolProcessBrokerResult::Unavailable {
                         error: format!(
@@ -3625,6 +3715,9 @@ impl ToolProcessBrokerHost {
                         ),
                     },
                 );
+            }
+            if current_formation.is_some() {
+                *formed_formation = current_formation;
             }
             (current, Some(guard))
         } else {
@@ -3644,11 +3737,10 @@ impl ToolProcessBrokerHost {
             let mut state = stale.lock().await;
             if let Err(error) = state.shutdown(ctx, terminalize_formation).await {
                 return ToolProcessBrokerInvocation::Outcome(
-                    ToolProcessBrokerResult::Unavailable {
-                        error: format!(
-                            "stale tool-process formation could not be released: {error}"
-                        ),
-                    },
+                    ToolProcessBrokerResult::generation_failure(
+                        format!("stale tool-process formation could not be released: {error}"),
+                        interrupted_recovery,
+                    ),
                 );
             }
         }
@@ -3664,7 +3756,7 @@ impl ToolProcessBrokerHost {
             Ok(active) => active,
             Err(error) => {
                 return ToolProcessBrokerInvocation::Outcome(
-                    ToolProcessBrokerResult::Unavailable { error },
+                    ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
                 );
             }
         };
@@ -3672,28 +3764,30 @@ impl ToolProcessBrokerHost {
             Ok(root) => root,
             Err(error) => {
                 return ToolProcessBrokerInvocation::Outcome(
-                    ToolProcessBrokerResult::Unavailable { error },
+                    ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
                 );
             }
         };
         if let Err(error) =
             quiesce_orphaned_generation_owners(&generation_root, &active_generations).await
         {
-            return ToolProcessBrokerInvocation::Outcome(ToolProcessBrokerResult::Unavailable {
-                error,
-            });
+            return ToolProcessBrokerInvocation::Outcome(
+                ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
+            );
         }
         if let Err(error) =
             reconcile_tool_process_generations(&generation_root, &active_generations)
         {
-            return ToolProcessBrokerInvocation::Outcome(ToolProcessBrokerResult::Unavailable {
-                error,
-            });
+            return ToolProcessBrokerInvocation::Outcome(
+                ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
+            );
         }
         let mut primary_input = None;
         let result = shard.lock().await.invoke(
             ctx, tool, arguments, envelope, process_key, terminalize_on_failure, interrupted_recovery,
             &self.owner, self.output_callback.as_ref(), &mut primary_input,
+            #[cfg(windows)]
+            self.decoder,
         ).await;
         match result {
             ToolProcessBrokerResult::Completed => {
@@ -3797,7 +3891,11 @@ impl ToolProcessBrokerHost {
                 &contract,
                 self.owner.private_read_max_bytes,
                 #[cfg(windows)]
-                source_movement_seq,
+                windows::Source::Release {
+                    movement_seq: source_movement_seq,
+                    opening_seq: record.opened_at_movement_seq,
+                    decoder: self.decoder,
+                },
             )?);
             WorkerEnvironmentReleaseMode::ColdRecovery
         } else {
@@ -4111,7 +4209,7 @@ fn spawn_worker_environment_release_process(
     ctx: &InterfaceLiftContext,
     contract: &WorkerEnvironmentReleaseContract,
     private_read_max_bytes_ceiling: u64,
-    #[cfg(windows)] source_movement_seq: u64,
+    #[cfg(windows)] source: windows::Source<'_>,
 ) -> Result<ToolProcessClient, String> {
     let (release_ctx, key) = worker_environment_release_key(ctx, contract, private_read_max_bytes_ceiling)?;
     ToolProcessClient::spawn(
@@ -4127,7 +4225,7 @@ fn spawn_worker_environment_release_process(
         &key.invocation_authority_hash,
         &key.execution_inputs_hash,
         #[cfg(windows)]
-        windows::Source::Release(source_movement_seq),
+        source,
     )
     .map_err(tool_process_error_message)
 }
@@ -4140,6 +4238,7 @@ impl ToolProcessBrokerState {
         arguments: &serde_json::Value,
         envelope: &ToolProcessEnvelope,
         owner: &ToolDoorOwner,
+        formed_formation: &mut Option<WorkerEnvironmentFormation>,
     ) -> Result<(ToolProcessKey, FormedToolWorkerEnvironment), ToolProcessBrokerResult> {
         require_tool_in_invocation_grant(envelope, tool)
             .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
@@ -4157,8 +4256,6 @@ impl ToolProcessBrokerState {
             })?;
         let descriptor = cached.descriptor;
         require_owned_worker_environment_kind(&descriptor, owner)
-            .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
-        self.validate_arguments(&descriptor, arguments)
             .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
         let (hashes, process_bins) = self
             .granted_tool_descriptor_pins(ctx, &tool_root, envelope, &owner.worker_environment_kind)
@@ -4189,15 +4286,19 @@ impl ToolProcessBrokerState {
         })?;
         require_owned_formation(&formed, owner)
             .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
+        *formed_formation = Some(formed.formation.clone());
+        self.validate_arguments(&descriptor, arguments)
+            .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
         let formation = &formed.formation;
         let ee_root_slot_allowance = envelope
             .metadata
             .as_ref()
             .and_then(|metadata| metadata.grant().ee_root_slot_allowance_set());
-        let effective_declaration = narrow_process_declaration(
-            &descriptor.process,
-            Some(formation),
+        let effective_declaration = invocation_process_declaration(
+            &descriptor,
+            formation,
             ee_root_slot_allowance.as_ref(),
+            arguments,
         )
         .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
         let effective_environment = effective_tool_process_environment(ctx, &effective_declaration)
@@ -4268,6 +4369,7 @@ impl ToolProcessBrokerState {
         owner: &ToolDoorOwner,
         output_callback: Option<&ToolDoorOutputCallback>,
         primary_input: &mut Option<ToolProcessPrimaryInput>,
+        #[cfg(windows)] decoder: Option<ToolDoorArtifactDecoder>,
     ) -> ToolProcessBrokerResult {
         let source_movement_seq = envelope.source_movement_seq;
         if let Err(error) = require_tool_in_invocation_grant(&envelope, &tool) {
@@ -4281,7 +4383,7 @@ impl ToolProcessBrokerState {
             .reconcile(ctx, &tool_root, Some(source_movement_seq))
             .await
         {
-            return ToolProcessBrokerResult::Unavailable { error };
+            return ToolProcessBrokerResult::generation_failure(error, interrupted_recovery);
         }
         let cached_descriptor = match self.load_effective_tool_descriptor(ctx, &tool_root, &tool) {
             Ok(Some(cached)) => cached,
@@ -4357,10 +4459,11 @@ impl ToolProcessBrokerState {
         envelope.worker_environment = Some(formation.clone());
         envelope.worker_environment_kind = Some(worker_environment_kind.clone());
         let base_declaration = descriptor.process.clone();
-        let effective_declaration = match narrow_process_declaration(
-            &base_declaration,
-            Some(&formation),
+        let effective_declaration = match invocation_process_declaration(
+            &descriptor,
+            &formation,
             ee_root_slot_allowance.as_ref(),
+            &arguments,
         ) {
             Ok(declaration) => declaration,
             Err(error) => return ToolProcessBrokerResult::InvocationRefused { error },
@@ -4448,12 +4551,12 @@ impl ToolProcessBrokerState {
                 .release_processes(ctx, stale, Some(source_movement_seq), false)
                 .await
             {
-                return ToolProcessBrokerResult::Unavailable { error };
+                return ToolProcessBrokerResult::generation_failure(error, interrupted_recovery);
             }
         }
         if !self.processes.contains_key(&process_key) {
             if let Err(error) = quiesce_orphaned_generation_owner(ctx, &process_key).await {
-                return ToolProcessBrokerResult::Unavailable { error };
+                return ToolProcessBrokerResult::generation_failure(error, interrupted_recovery);
             }
             let arguments_for_spawn = effective_declaration
                 .authority
@@ -4472,7 +4575,12 @@ impl ToolProcessBrokerState {
                 &process_key.invocation_authority_hash,
                 &process_key.execution_inputs_hash,
                 #[cfg(windows)]
-                windows::Source::Invoke(&descriptor, &envelope),
+                windows::Source::Invoke {
+                    descriptor: &descriptor,
+                    envelope: &envelope,
+                    arguments: &arguments,
+                    decoder,
+                },
             ) {
                 Ok(process) => process,
                 Err(ToolProcessInvokeError::Capability(error)) => {
@@ -5310,6 +5418,34 @@ fn registry_file_fingerprint(path: &Path) -> Result<Option<RegistryFileFingerpri
             )
         },
     }))
+}
+
+fn invocation_process_declaration(
+    descriptor: &ToolDescriptor,
+    formation: &WorkerEnvironmentFormation,
+    ee_root_slot_allowance: Option<&BTreeSet<String>>,
+    _arguments: &serde_json::Value,
+) -> Result<ToolProcessDeclaration, String> {
+    let declaration = narrow_process_declaration(
+        &descriptor.process,
+        Some(formation),
+        ee_root_slot_allowance,
+    )?;
+    #[cfg(windows)]
+    let declaration = {
+        let mut narrowed = declaration;
+        octopus_workspace_substrate::windows_fs::narrow_invocation(
+            &narrowed.bin,
+            &mut narrowed.authority,
+            &mut narrowed.coordinate_root_slots,
+            &formation.door_root_bindings,
+            &formation.door_additional_root_bindings,
+            &descriptor.handler_config,
+            _arguments,
+        )?;
+        narrowed
+    };
+    Ok(declaration)
 }
 
 fn narrow_process_declaration(
@@ -6625,7 +6761,11 @@ fn remove_tool_process_generation(root: &Path, generation: &Path) -> Result<(), 
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
             let _owner_quiescence = acquire_tool_process_owner_lease(generation)?;
             if completed_output::retains_generation(generation)? { return Ok(()); }
-            std::fs::remove_dir_all(generation).map_err(|error| {
+            #[cfg(windows)]
+            let removal = windows::remove_generation(generation, &_owner_quiescence);
+            #[cfg(unix)]
+            let removal = std::fs::remove_dir_all(generation);
+            removal.map_err(|error| {
                 format!(
                     "tool process generation '{}' cannot be removed: {error}",
                     generation.display()
@@ -6834,7 +6974,7 @@ fn materialize_private_read_generation(
         if observed != expected_snapshot_hash {
             return Err("tool process private inputs changed during spawn".to_string());
         }
-        match std::fs::rename(&temporary, &published) {
+        match publish_staged_directory(&temporary, &published) {
             Ok(()) => {}
             Err(error)
                 if matches!(
@@ -7458,7 +7598,7 @@ pub(crate) enum ToolProcessInvokeError {
     Capability(String),
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct ToolResultTarget {
     tool: String,
     correlation_id: Option<String>,
@@ -8133,6 +8273,10 @@ async fn tool_door_life(
     ctx.installation_root()?;
     let mut host = ToolProcessBrokerHost::new(owner.clone())?;
     host.output_callback = output_callback;
+    #[cfg(windows)]
+    {
+        host.decoder = Some(decoder);
+    }
     let host = Arc::new(host);
     let result = tool_door_loop(&ctx, &owner, Arc::clone(&host), decoder, idle_before_sleep).await;
     let detached = host.detach(&ctx).await;
@@ -8550,6 +8694,29 @@ async fn execute_worker_environment_release(
     }
 }
 
+fn prepare_failure_output<'a>(
+    ctx: &InterfaceLiftContext,
+    host: &'a ToolProcessBrokerHost,
+    movement: Movement,
+    envelope: InterfaceInvocationEnvelope,
+    formation: Option<WorkerEnvironmentFormation>,
+) -> Result<Option<(&'a ToolDoorOutputCallback, ToolDoorOutputSource)>, String> {
+    let Some(callback) = host.output_callback.as_ref() else {
+        return Ok(None);
+    };
+    if let Some(formation) = formation.as_ref() {
+        materialize_tool_process_durable_dir(ctx, Some(formation))?;
+    }
+    Ok(Some((
+        callback,
+        ToolDoorOutputSource {
+            movement,
+            envelope,
+            formation,
+        },
+    )))
+}
+
 async fn execute_tool_invocation(
     ctx: &InterfaceLiftContext,
     host: &ToolProcessBrokerHost,
@@ -8561,26 +8728,25 @@ async fn execute_tool_invocation(
     primary_input: &mut Option<ToolProcessPrimaryInput>,
 ) -> Result<ToolDoorJournalState, String> {
     let target = ToolResultTarget::from(&call);
-    let failure_output = match host.output_callback.as_ref() {
-        Some(callback) => Some((callback, ToolDoorOutputSource {
-            movement: ctx.source_movement(&envelope)?.clone(),
-            envelope: envelope.clone(),
-            formation: None,
-        })),
-        None => None,
-    };
+    #[cfg(windows)]
+    {
+        captured.owner_target = Some(target.clone());
+    }
+    let source_movement = ctx.source_movement(&envelope)?.clone();
     captured.output_source = Some(ToolDoorOutputSource {
-        movement: ctx.source_movement(&envelope)?.clone(),
+        movement: source_movement.clone(),
         envelope: envelope.clone(),
         formation: None,
     });
+    let mut formed_formation = None;
     match host
-        .invoke(
+        .invoke_with_formation(
             ctx,
             target.tool.clone(),
             call.arguments,
             captured,
             interrupted_recovery,
+            &mut formed_formation,
         )
         .await
     {
@@ -8598,6 +8764,8 @@ async fn execute_tool_invocation(
         ToolProcessBrokerInvocation::Outcome(ToolProcessBrokerResult::InvocationRefused {
             error,
         }) => {
+            let failure_output =
+                prepare_failure_output(ctx, host, source_movement, envelope, formed_formation)?;
             hand_tool_failure(
                 ctx,
                 source_movement_seq,
@@ -8612,6 +8780,8 @@ async fn execute_tool_invocation(
         ToolProcessBrokerInvocation::Outcome(ToolProcessBrokerResult::CapabilityFailed {
             error,
         }) => {
+            let failure_output =
+                prepare_failure_output(ctx, host, source_movement, envelope, formed_formation)?;
             hand_tool_failure(
                 ctx,
                 source_movement_seq,
@@ -8624,6 +8794,8 @@ async fn execute_tool_invocation(
             .await
         }
         ToolProcessBrokerInvocation::Outcome(ToolProcessBrokerResult::Unavailable { error }) => {
+            let failure_output =
+                prepare_failure_output(ctx, host, source_movement, envelope, formed_formation)?;
             hand_tool_effect_indeterminate(
                 ctx,
                 source_movement_seq,
@@ -8634,6 +8806,8 @@ async fn execute_tool_invocation(
             .await
         }
         ToolProcessBrokerInvocation::InterruptedEffectUnknown => {
+            let failure_output =
+                prepare_failure_output(ctx, host, source_movement, envelope, formed_formation)?;
             hand_tool_effect_indeterminate(ctx, source_movement_seq, Some(&target), None, failure_output).await
         }
     }
@@ -9434,6 +9608,16 @@ fn validate_private_read_handle(handle: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tool_process_private_boundary_tests {
+    include!("../tests/support/windows_delegation.rs");
+
+    #[test]
+    fn generation_cleanup_reports_refusal_only_before_a_fresh_invocation() {
+        use super::ToolProcessBrokerResult;
+        let failure = |recovery| ToolProcessBrokerResult::generation_failure("generation busy".into(), recovery);
+        assert!(matches!(failure(false), ToolProcessBrokerResult::InvocationRefused { error } if error == "generation busy"));
+        assert!(matches!(failure(true), ToolProcessBrokerResult::Unavailable { error } if error == "generation busy"));
+    }
+
     mod contract_update_tests {
         include!("../tests/support/contract_update.rs");
     }
@@ -10190,6 +10374,8 @@ mod tool_process_private_boundary_tests {
             worker_environment: Some(formation.clone()),
             worker_environment_kind: Some(test_worker_environment_kind()),
             output_source: None,
+            #[cfg(windows)]
+            owner_target: None,
         }
     }
 
@@ -10622,6 +10808,7 @@ mod tool_process_private_boundary_tests {
         let declared = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secrets/room.auth".to_string(),
             optional: false,
+            connect: None,
         }]);
         let process = process_declaration(declared.clone());
         let expected_hash = private_read_snapshot_hash(source.path(), &declared, 64).unwrap();
@@ -10688,6 +10875,7 @@ mod tool_process_private_boundary_tests {
         let linked = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secrets/linked.auth".to_string(),
             optional: false,
+            connect: None,
         }]);
         assert!(private_read_snapshot_hash(source.path(), &linked, 64).is_err());
 
@@ -10712,6 +10900,7 @@ mod tool_process_private_boundary_tests {
         let declared = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "oversized".to_string(),
             optional: false,
+            connect: None,
         }]);
         let error = private_read_snapshot_hash(source.path(), &declared, 6).unwrap_err();
         assert!(error.contains("exceeds owning life-process ceiling of 6 bytes"));
@@ -10727,12 +10916,14 @@ mod tool_process_private_boundary_tests {
         let required = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secrets/room.auth".to_string(),
             optional: false,
+            connect: None,
         }]);
         assert!(private_read_snapshot_hash(source.path(), &required, 64).is_err());
 
         let optional = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secrets/room.auth".to_string(),
             optional: true,
+            connect: None,
         }]);
         let absent_hash = private_read_snapshot_hash(source.path(), &optional, 64).unwrap();
         let process = process_declaration(optional.clone());
@@ -10810,6 +11001,7 @@ mod tool_process_private_boundary_tests {
         let declared = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secret".to_string(),
             optional: false,
+            connect: None,
         }]);
         let process = process_declaration(declared.clone());
         let expected = private_read_snapshot_hash(source.path(), &declared, 64).unwrap();
@@ -11092,6 +11284,7 @@ mod tool_process_private_boundary_tests {
         let declared = BTreeSet::from([ToolProcessPrivateReadSubpath {
             path: "secret".to_string(),
             optional: false,
+            connect: None,
         }]);
         let process = process_declaration(declared.clone());
         let hash = private_read_snapshot_hash(source.path(), &declared, 64).unwrap();
@@ -11511,6 +11704,8 @@ mod tool_process_carrier_tests {
             worker_environment: None,
             worker_environment_kind: None,
             output_source: None,
+            #[cfg(windows)]
+            owner_target: None,
         };
         let wire = envelope
             .clone()
@@ -11755,6 +11950,8 @@ mod tool_argument_gate_tests {
             worker_environment: None,
             worker_environment_kind: None,
             output_source: None,
+            #[cfg(windows)]
+            owner_target: None,
         };
         assert!(require_tool_in_invocation_grant(&envelope, "test.allowed").is_ok());
         assert!(require_tool_in_invocation_grant(&envelope, "test.blocked").is_err());

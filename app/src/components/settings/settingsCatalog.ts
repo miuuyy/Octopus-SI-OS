@@ -1,4 +1,4 @@
-import type { MessageKey } from "../../i18n/catalog";
+import { formatMessage, type MessageKey } from "../../i18n/catalog";
 import type { Translate } from "../../i18n/I18nProvider";
 import type { HTMLAttributes } from "react";
 import type { OctopusClientAccessProfile } from "../../electron";
@@ -84,7 +84,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
   { id: "test-lab", label: "Test Lab", labelKey: "settings.section.testLab", glyph: "flask", group: "Test", profile: "lab" },
 ];
 
-const SEARCH_COPY: Record<string, { labelKey: MessageKey; descriptionKey: MessageKey }> = {
+const windows = typeof window !== "undefined" && window.octopusTransport?.platform === "win32";
+const SEARCH_COPY: Record<string, {
+  labelKey: MessageKey;
+  descriptionKey: MessageKey;
+  /** Upstream words this destination differently on Windows. */
+  windowsDescriptionKey?: MessageKey;
+}> = {
   "account.identity": { labelKey: "settings.search.account.identity.label", descriptionKey: "settings.search.account.identity.description" },
   "account.workspace": { labelKey: "settings.search.account.workspace.label", descriptionKey: "settings.search.account.workspace.description" },
   "account.usage": { labelKey: "settings.search.account.usage.label", descriptionKey: "settings.search.account.usage.description" },
@@ -128,7 +134,11 @@ const SEARCH_COPY: Record<string, { labelKey: MessageKey; descriptionKey: Messag
   "access.camera": { labelKey: "settings.access.camera", descriptionKey: "settings.search.access.camera.description" },
   "access.microphone": { labelKey: "settings.voice.microphone", descriptionKey: "settings.search.access.microphone.description" },
   "access.browser-permissions": { labelKey: "settings.permissions.browserGroup", descriptionKey: "settings.search.access.browser-permissions.description" },
-  "computer-use.setup": { labelKey: "settings.section.computerUse", descriptionKey: "settings.search.computer-use.setup.description" },
+  "computer-use.setup": {
+    labelKey: "settings.section.computerUse",
+    descriptionKey: "settings.search.computer-use.setup.description",
+    windowsDescriptionKey: "settings.search.computer-use.setup.windowsDescription",
+  },
   "access.application-permissions": { labelKey: "settings.permissions.appGroup", descriptionKey: "settings.search.access.application-permissions.description" },
   "access.clear": { labelKey: "settings.access.clearLocalData", descriptionKey: "settings.search.access.clear.description" },
   "access.export": { labelKey: "settings.access.exportLocalSettings", descriptionKey: "settings.search.access.export.description" },
@@ -209,8 +219,11 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   destination("access.test", "access", "Test password", "Set the credential for the isolated Test profile.", "action", ["lab", "security"]),
   destination("access.camera", "access", "Camera", "Review or request camera access for gestures and client surfaces.", "action", ["permission"]),
   destination("access.microphone", "access", "Microphone", "Review or request microphone access for dictation and Voice.", "action", ["permission"]),
-  destination("access.browser-permissions", "access", "Saved browser permissions", "Remove saved Always choices for file uploads and browsing history.", "action", ["browser", "upload", "history", "approval"], "live"),
-  destination("computer-use.setup", "computer-use", "Computer use", "Enable application access and set up macOS permissions.", "action", ["computer use", "screen recording", "accessibility", "permission"], "live"),
+  destination("access.browser-permissions", "access", "Saved browser permissions", "Remove saved Always choices for file uploads and browsing history.",
+    "action", ["browser", "upload", "history", "approval"], "live"),
+  destination("computer-use.setup", "computer-use", "Computer use",
+    windows ? "Enable or stop access to Windows apps." : "Enable application access and set up macOS permissions.",
+    "action", windows ? ["desktop control", "permission", "stop", "keyboard", "mouse"] : ["computer use", "screen recording", "accessibility", "permission"], "live"),
   destination("access.application-permissions", "computer-use", "Always-allowed apps", "Remove saved Always access through the current Computer Use host.", "action", ["computer use", "application", "approval"], "live"),
   destination("access.clear", "access", "Clear local client data", "Remove profile-local preferences, layouts, drafts, and Test fixtures.", "action", ["reset", "delete"]),
   destination("access.export", "access", "Export local settings", "Save profile-owned client settings as versioned JSON.", "action", ["backup", "json"]),
@@ -248,21 +261,22 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   destination("test.reset", "test-lab", "Reset test state", "Clear Test-only layouts, preferences, schedules, and gestures.", "action", ["delete", "fixtures"], "lab"),
 ];
 
-const windows = typeof window !== "undefined" && window.octopusTransport?.platform === "win32";
 const SECTION_BY_ID = new Map(SETTINGS_SECTIONS.map((section) => [section.id, section]));
 const DESTINATION_BY_ID = new Map(SETTINGS_DESTINATIONS.map((destination) => [destination.id, destination]));
 
 export function availableSettingsSections(profile: OctopusClientAccessProfile): SettingsSectionDefinition[] {
-  return SETTINGS_SECTIONS.filter((section) => !(windows && section.id === "computer-use")
-    && (section.profile === undefined || section.profile === profile));
+  return SETTINGS_SECTIONS.filter((section) => section.profile === undefined || section.profile === profile);
 }
 
-export function searchSettings(query: string, profile: OctopusClientAccessProfile, t: Translate): SettingsSearchResult[] {
+/** Harnesses and other non-UI callers render English when no translator is supplied. */
+const englishCatalog: Translate = (key, params) => formatMessage("en", key, params);
+
+export function searchSettings(query: string, profile: OctopusClientAccessProfile, t: Translate = englishCatalog): SettingsSearchResult[] {
   const normalizedQuery = normalize(query);
   if (!normalizedQuery) return [];
   const tokens = normalizedQuery.split(" ").filter(Boolean);
   return SETTINGS_DESTINATIONS.flatMap((destination) => {
-    if (windows && (destination.sectionId === "computer-use" || destination.id === "access.touch-id")) return [];
+    if (windows && destination.id === "access.touch-id") return [];
     if (destination.profile && destination.profile !== profile) return [];
     const section = SECTION_BY_ID.get(destination.sectionId);
     if (!section || (section.profile && section.profile !== profile)) return [];
@@ -314,7 +328,8 @@ function destination(
   targetId?: string,
 ): SettingsDestination {
   const copy = SEARCH_COPY[id];
-  return { id, sectionId, label, description, labelKey: copy.labelKey, descriptionKey: copy.descriptionKey, kind, terms, profile, targetId };
+  const descriptionKey = windows && copy.windowsDescriptionKey ? copy.windowsDescriptionKey : copy.descriptionKey;
+  return { id, sectionId, label, description, labelKey: copy.labelKey, descriptionKey, kind, terms, profile, targetId };
 }
 
 function normalize(value: string): string {

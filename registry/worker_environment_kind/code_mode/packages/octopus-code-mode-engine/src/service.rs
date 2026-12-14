@@ -47,7 +47,8 @@ use crate::cell_actor::CellToolDefinition;
 use crate::cell_actor::CellToolKind;
 use crate::cell_actor::CellToolName;
 use crate::cell_actor::ObserveMode;
-use crate::runtime::{PersistentContextConfig, PersistentRuntime};
+use crate::PersistentContextConfig;
+use crate::runtime::PersistentRuntime;
 
 pub struct NoopCodeModeSessionDelegate;
 

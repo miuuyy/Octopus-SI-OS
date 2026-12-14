@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use octopus_system_gui_env::{
     backend::{DesktopExecutor, DesktopHost},
     protocol::{self, Request, Response, Screen},

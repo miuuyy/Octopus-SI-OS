@@ -6,12 +6,13 @@ use std::time::{Duration, Instant};
 use ignore::WalkBuilder;
 use octopus_applypatch::{
     apply_patch_with_options, parse_patch, AppliedPatchDelta, AppliedPatchFileChange,
-    ApplyPatchFileUpdateMode, ApplyPatchOptions, Hunk,
+    ApplyPatchFileUpdateMode, ApplyPatchOptions,
 };
 use octopus_file_search::{run as file_search_run, FileSearchOptions};
 use octopus_file_system::LOCAL_FS;
 use octopus_util_pathuri::PathUri;
 use octopus_worker_env::AbsPath;
+use octopus_workspace_substrate::{hunk_relative_paths, workspace_target};
 use regex::RegexBuilder;
 
 use octopus_tool_handlers::{
@@ -345,23 +346,6 @@ fn content_identity(content: &str) -> serde_json::Value {
         "bytes": content.len(),
         "blake3": blake3::hash(content.as_bytes()).to_hex().to_string(),
     })
-}
-
-fn hunk_relative_paths(hunk: &Hunk) -> Vec<String> {
-    match hunk {
-        Hunk::AddFile { path, .. } | Hunk::DeleteFile { path } => {
-            vec![path.to_string_lossy().to_string()]
-        }
-        Hunk::UpdateFile {
-            path, move_path, ..
-        } => {
-            let mut paths = vec![path.to_string_lossy().to_string()];
-            if let Some(dest) = move_path {
-                paths.push(dest.to_string_lossy().to_string());
-            }
-            paths
-        }
-    }
 }
 
 async fn read_file(
@@ -931,15 +915,7 @@ pub(crate) fn resolve_room_path(
     tool_id: &str,
     rel_path: &str,
 ) -> Result<AbsPath, ToolHandlerError> {
-    let raw = std::path::Path::new(rel_path);
-    let joined = if raw.is_absolute() {
-        raw.to_path_buf()
-    } else if rel_path == "." || rel_path.is_empty() {
-        ctx.room_root.clone()
-    } else {
-        ctx.room_root.join(rel_path)
-    };
-    let resolved = AbsPath::new(&joined).map_err(|error| ToolHandlerError::Execution {
+    let resolved = workspace_target(&ctx.room_root, rel_path).map_err(|error| ToolHandlerError::Execution {
         tool_id: tool_id.to_string(),
         reason: format!("path failed closed: {error}"),
     })?;
@@ -975,7 +951,7 @@ fn resolve_authorized_path(
         }
     }
     let mut resolved =
-        std::fs::canonicalize(&existing).map_err(|error| ToolHandlerError::Execution {
+        octopus_file_storage::canonicalize(&existing).map_err(|error| ToolHandlerError::Execution {
             tool_id: tool_id.to_string(),
             reason: format!("path '{}' cannot be resolved: {error}", target.as_str()),
         })?;

@@ -8,6 +8,14 @@
     "win32-x64": "20155c8b8aa5b1f575f3757bdf21490e0bac2f19a65a26ce9ba99bcf9f2c69bd"
   },
   "windows_x64": {
+    "cua_driver": {
+      "version": "0.52.0",
+      "archive_sha256": "788178cbdcce4de0121f6d04ef6cb5e9d512503371e60a70563aa6f69cdd50af",
+      "files": {
+        "cua-driver.exe": "700957a196efddf41d6fd1f7388ed7aac5e7f4112745fe3930df5ecbdbb2c170",
+        "cua-driver-uia.exe": "9ef39bb276c12ab92143a41698fbdb6684f719a71d29fe23397e7778348cdd92"
+      }
+    },
     "node_archive_sha256": "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f",
     "python": "3.13.17",
     "python_archive_sha256": "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38",

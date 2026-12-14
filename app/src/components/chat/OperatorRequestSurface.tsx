@@ -4,6 +4,7 @@ import { OcButton, OcMenuItem, OcTextArea } from "../../design-system/components
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { operatorPermissionOffer, type OperatorPermissionChoice } from "./operator-permissions";
 import { Glyph, type GlyphName } from "../IconGlyphs";
+import { useWindowsComputerUse } from "../shell/WindowsComputerUse";
 import type { ChatOperatorResponse, ChatRenderMessage } from "./types";
 import { formatMessage } from "../../i18n/catalog";
 import { useTranslate, type Translate } from "../../i18n/I18nProvider";
@@ -118,6 +119,7 @@ function ApprovalResponse({ data, clientInterface, disabled, onRespond }: {
   if (["application", "browser_file_upload", "browser_history_read"].includes(requestKind)) {
     const application = recordValue(detail.application);
     const policy = recordValue(detail.native_policy);
+    const windowsApp = requestKind === "application" && window.octopusTransport?.platform === "win32";
     const complete = requestKind === "application"
       ? Boolean(stringValue(application.display_name) && stringValue(application.bundle_path)
         && stringValue(application.bundle_id) && stringValue(data.call_id))
@@ -125,11 +127,14 @@ function ApprovalResponse({ data, clientInterface, disabled, onRespond }: {
         && (application.instance === null || Object.keys(recordValue(application.instance)).length > 0)
       : requestKind === "browser_file_upload" ? browserUploadPresentation(data).complete : browserHistoryPresentation(data).complete;
     const help = requestKind === "application"
-      ? application.instance === null ? t("chat.operatorRequest.helpOpenApplication") : t("chat.operatorRequest.helpAccessRunningApplication")
+      ? windowsApp
+        ? application.instance === null ? ""
+          : t("chat.operatorRequest.helpWindowsAppAccess")
+        : application.instance === null ? t("chat.operatorRequest.helpOpenApplication") : t("chat.operatorRequest.helpAccessRunningApplication")
       : requestKind === "browser_file_upload" ? t("chat.operatorRequest.helpFileUpload")
       : t("chat.operatorRequest.helpHistoryRead");
     return <ToolPermissionResponse data={data} clientInterface={clientInterface} complete={complete} disabled={disabled}
-      help={help} warning={requestKind === "application" ? stringValue(policy.warning_subtitle) : ""} onRespond={onRespond} />;
+      help={help} warning={requestKind === "application" && !windowsApp ? stringValue(policy.warning_subtitle) : ""} onRespond={onRespond} />;
   }
   if (requestKind === "permission" || stringValue(data.method) === "item/permissions/requestApproval") {
     const requested = recordValue(detail.permissions);
@@ -163,11 +168,21 @@ function ToolPermissionResponse({ data, clientInterface, complete, disabled, hel
 }) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement>(null);
+  const control = useWindowsComputerUse();
   const t = useTranslate();
   let offer: ReturnType<typeof operatorPermissionOffer> = null;
   let failure = complete ? "" : t("chat.operatorRequest.incompleteRequest");
   try { offer = operatorPermissionOffer(data, clientInterface); }
   catch (error) { failure = error instanceof Error ? error.message : String(error); }
+  if (!failure && control && data.kind === "application" && !offer) failure = t("chat.operatorRequest.applicationNoChoices");
+  if (!failure && control && data.kind === "application" && !control.status?.enabled) {
+    return <div className="operator-request-actions is-stacked">
+      <div className="operator-request-help">{control.status
+        ? t("chat.operatorRequest.computerUseOff")
+        : control.error || t("chat.operatorRequest.checkingComputerUse")}</div>
+      <OcButton disabled={disabled} onClick={() => onRespond({ decision: "cancel" })} size="sm" variant="secondary">Cancel</OcButton>
+    </div>;
+  }
   const choices = offer?.offered_choices ?? [];
   const primary = choices.find((choice) => choice.decision === "accept"
     && choice.persistence === (data.kind === "application" ? "session" : "once"))
@@ -184,7 +199,7 @@ function ToolPermissionResponse({ data, clientInterface, complete, disabled, hel
   };
   return (
     <div className="operator-request-actions is-stacked">
-      <div className="operator-request-help">{help}</div>
+      {help ? <div className="operator-request-help">{help}</div> : null}
       {warning ? <div className="operator-request-help">{warning}</div> : null}
       <div className="flex flex-wrap gap-2">
         {!offer && !failure ? <>
@@ -435,7 +450,13 @@ export function requestPresentation(kind: "approval" | "elicitation" | "user_inp
     const path = stringValue(application.bundle_path);
     const bundleId = stringValue(application.bundle_id);
     if (path) context.push({ label: t("chat.operatorRequest.application"), value: path, code: true });
-    if (bundleId) context.push({ label: "Bundle ID", value: bundleId, code: true });
+    const windows = window.octopusTransport?.platform === "win32";
+    if (bundleId) context.push({ label: windows ? t("chat.operatorRequest.appId") : "Bundle ID", value: bundleId, code: true });
+    if (windows) {
+      const launch = application.instance === null;
+      return { glyph: "lock", kicker: t("settings.computerUse.title"), title: name ? t(launch ? "chat.operatorRequest.allowOctopusToOpenApp" : "chat.operatorRequest.allowOctopusToControlApp", { name }) : t("chat.operatorRequest.applicationApprovalRequested"),
+        detail: stringValue(recordValue(detail.native_policy).warning_subtitle), context };
+    }
     return { glyph: "lock", kicker: t("chat.operatorRequest.kickerApplicationAccess"), title: name ? t("chat.operatorRequest.allowAccessTo", { name }) : t("chat.operatorRequest.applicationApprovalRequested"), detail: "", context };
   }
   if (kind === "approval" && requestKind === "browser_file_upload") {

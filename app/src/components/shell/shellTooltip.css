@@ -1,24 +1,4 @@
-.chat-tooltip.is-shell {
-  block-size: fit-content;
-  inline-size: max-content;
-  max-inline-size: min(20rem, calc(100vw - 16px));
-  border-radius: var(--radius-full);
-  padding: calc(var(--spacing) * 1.25) calc(var(--spacing) * 3);
-  border-color: var(--tooltip-border-color, color-mix(in srgb, currentColor 9%, transparent));
-  corner-shape: round;
-  box-shadow: var(--tooltip-box-shadow, var(--shadow-lg));
-  font-size: var(--tooltip-font-size, var(--text-sm));
-  font-weight: var(--tooltip-font-weight, var(--font-ui-weight, 430));
-  line-height: var(--tooltip-line-height, 18px);
-  letter-spacing: -.15px;
-  overflow-wrap: break-word;
-}
-
-.chat-tooltip.is-shell:has(.shell-tooltip-label kbd) {
-  padding-inline-end: calc(var(--spacing) * 1.5);
-}
-
-.shell-tooltip-label {
+.chat-tooltip.is-shell .shell-tooltip-label {
   display: flex;
   align-items: center;
   gap: calc(var(--spacing) * 2);
@@ -31,7 +11,7 @@
 
 .shell-tooltip-label kbd {
   display: inline-flex;
-  min-block-size: 18px;
+  min-block-size: var(--tooltip-line-height);
   min-inline-size: 16px;
   max-inline-size: 50%;
   flex-shrink: 0;
@@ -39,7 +19,8 @@
   justify-content: center;
   padding-inline: calc(var(--spacing) * 1.5);
   border: 0;
-  border-radius: var(--radius-full);
+  margin-inline-end: calc(var(--tooltip-padding-block) - var(--tooltip-padding-inline));
+  border-radius: var(--radius-lg);
   corner-shape: round;
   background: var(--tooltip-shortcut-background-color, var(--color-background-tooltip-shortcut));
   color: inherit;

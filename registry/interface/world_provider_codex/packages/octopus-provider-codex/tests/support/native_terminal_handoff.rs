@@ -80,6 +80,14 @@ fn a_late_parallel_result_preserves_the_next_wait_across_restart() {
 include!("retained_native_delivery.rs");
 
 #[test]
+fn a_restored_wait_finds_a_result_already_read_before_restart() {
+    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+            .block_on(native_terminal_handoff_cases(Some(4)));
+    }).unwrap().join().unwrap();
+}
+
+#[test]
 fn a_recorded_late_result_reconciles_its_context_once() {
     std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -965,7 +973,48 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
                 let result=artifact(&root.join("result"),"coder.exec.result",json!({"label":"coder.exec.result","tool":"coder.exec","correlation_id":"call-a","ok":true,"body":{"applied":true}}));
                 let row=edge(&ctx,&current,cp,&result,MovementKind::InterfaceOutbound,descriptor.id.clone());
                 let envelope=source_envelope(&ctx,root,&row,result);let result_seq=append(&ctx,row);
+                let other=artifact(&root.join("other-result"),"coder.exec.result",json!({"label":"coder.exec.result","tool":"coder.exec","correlation_id":"other-call","ok":true,"body":{}}));
+                let other_seq=append(ctx,edge(ctx,&current,cp,&other,MovementKind::InterfaceOutbound,descriptor.id.clone()));
+                let mut busy=ctx.clone();
+                busy.movements_path=root.join("busy-log.jsonl");
+                busy.ledger_index_path=root.join("busy-log.sqlite");
+                std::fs::copy(&ctx.movements_path,&busy.movements_path).unwrap();
+                let mut metadata=runtime_metadata();
+                metadata.runtime.as_mut().unwrap().interface=descriptor.id.clone();
+                metadata.runtime.as_mut().unwrap().run=RunId::new("neighbor");
+                let mut neighbor=movement(0,MovementKind::InterfaceOutbound,Endpoint::Interface(InterfaceId::new(worker_interface_id)),
+                    Endpoint::Interface(descriptor.id.clone()),envelope.artifact.clone());
+                neighbor.invocation_metadata=Some(metadata.into());
+                let boundary=other_seq+1+4097;
+                let mut tail=Vec::new();
+                for seq in other_seq+1..boundary {
+                    neighbor.seq=Seq(seq);
+                    neighbor.lamport=Lamport(seq+1);
+                    serde_json::to_writer(&mut tail,&neighbor).unwrap();
+                    tail.push(b'\n');
+                }
+                std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&busy.movements_path).unwrap(),&tail).unwrap();
+                let busy_session=ProviderHandoffSession::new(&busy).unwrap();
+                let earlier=committed_awaited_result(&busy,&busy_session,run,&broker,&cold_arbiter,boundary).await.unwrap().unwrap();
+                assert_eq!(earlier.seq,result_seq);
+
+                let restarted=ProviderHandoffSession::new(ctx).unwrap();
+                restarted.prepare_recovery().unwrap();
+                let restored: ActiveTurnControls = Default::default();
+                assert!(committed_awaited_result(ctx,&restarted,run,&broker,&cold_arbiter,result_seq).await.unwrap().is_none());
+                let already_read=tokio::time::timeout(std::time::Duration::from_secs(5),Box::pin(
+                    restore_completed_provider_sources(ctx,descriptor,&restarted,&auth,
+                        &mut driver,&restored,&cold_arbiter,other_seq+1))).await.unwrap().unwrap();
+                assert_eq!(already_read.iter().map(|(id, turn)| (id,turn.seq)).collect::<Vec<_>>(),[(run,result_seq)]);
+                let (_, recovered)=already_read.into_iter().next().unwrap();
+                assert_eq!(recovered.envelope.artifact,envelope.artifact);
+                let envelope=recovered.envelope;
+                let arbiter=cold_arbiter;
+                let broker=active_control(&restored,run).await.unwrap();
                 assert!(arbiter.begin_result(&run,result_seq,&envelope).await.unwrap());
+                assert!(committed_awaited_result(ctx,&restarted,run,&broker,&arbiter,result_seq).await.unwrap().is_none());
+                let resolving=committed_awaited_result(ctx,&restarted,run,&broker,&arbiter,other_seq+1).await.unwrap().unwrap();
+                assert_eq!(resolving.seq,result_seq);
                 let handoff=session.from_invocation(&ctx,&descriptor,&run,&envelope,result_seq,&current).unwrap();
                 let labels=codex_context_output_labels(&descriptor).unwrap();
                 let original=arbiter.durable_continuity(&run).await.unwrap().unwrap();

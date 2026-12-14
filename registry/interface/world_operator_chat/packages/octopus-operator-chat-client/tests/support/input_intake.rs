@@ -41,7 +41,7 @@ fn retained_context_keeps_rearmed_output_payload_order() {
         {"id":"fixture.image","content":vec![1;32]}
     ])).unwrap();
     let composed = plan_operator_chat_topology(&request).unwrap();
-    let retained = context_bindings::retain_context_access(composed.run_record_content, &previous, provider).unwrap();
+    let retained = context_bindings::retain_context_access(composed.run_record_content, &previous, provider, None).unwrap();
     let record = RunRecord::from_bytes(retained.as_bytes()).unwrap();
     let context = octopus_run_authoring::provider_context_bindings(&record, &InterfaceId::new(provider)).unwrap();
     assert!(context.iter().any(|binding| binding.id.as_str() == "fixture.image" && binding.access.read));

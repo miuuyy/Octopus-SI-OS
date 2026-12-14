@@ -95,6 +95,12 @@
           "default": false,
           "type": "boolean"
         },
+        "allow_windows_identity_services": {
+          "type": "boolean"
+        },
+        "allow_windows_registry_read": {
+          "type": "boolean"
+        },
         "executable_argument_paths": {
           "default": [],
           "type": "array",
@@ -267,6 +273,13 @@
               "$ref": "#/definitions/ProcessSandboxMode"
             }
           ]
+        },
+        "windows_runtime_libraries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ProcessExecutableRelativePathSpec"
+          },
+          "uniqueItems": true
         },
         "write_argument_paths": {
           "default": [],

@@ -82,7 +82,10 @@ test("More tools groups task roots and connections while retaining exact targets
   };
   visit(source); assert(expression);
   const code = ts.transpileModule(`return (${expression.getText(source)})();`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const actions = Function("workerEnvironmentActions", "workerEnvironmentActionRunIds", "paneShortcut", "visibleSurfaces", code)(projected, ["run-a"], () => undefined, []);
+  const projectActions = Function("workerEnvironmentActions", "workerEnvironmentActionRunIds", "paneShortcut", "visibleSurfaces", "browserAvailable", code);
+  const actions = projectActions(projected, ["run-a"], () => undefined, [], true);
+  assert.equal(actions.find(action => action.id === "operator:browser").title, "Browser");
+  assert.ok(!projectActions(projected, ["run-a"], () => undefined, [], false).some(action => action.id === "operator:browser"));
   const selected = [], root = createRoot(document.getElementById("root"));
   await renderLauncher(root, actions, id => selected.push(id));
   const menu = () => document.querySelector('[role="menu"][aria-label="More tools"]');
@@ -141,7 +144,7 @@ test("the window header owns pane tabs and New tab retains content, selection an
         addActions: [{ id: "files", title: "Files", glyph: "folder" }, { id: "terminal", title: "Terminal", glyph: "terminal", shortcut: "⌃`" }],
         onNewTab() {
           const id = crypto.randomUUID();
-          model.openTab({ id, title: "New tab", glyph: "browser", launcher: true, showWhenSingle: true });
+          model.openTab({ id, title: "New tab", glyph: "browser", launcher: "workspace", showWhenSingle: true });
           setLauncherFocus(current => ({ tabId: id, tick: current.tick + 1 }));
         },
         onAddAction(id) { actions.push(id); model.openTab(tabs.find(tab => tab.id === (id === "files" ? "a" : "b")), activeTabId); },
