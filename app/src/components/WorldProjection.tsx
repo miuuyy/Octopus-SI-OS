@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, useRef, useState, type PointerEvent as Reac
 import type { EnvironmentNode, InterfaceSummary, SelectionRef } from "../data/topology";
 import { ArtifactTransferSegments, useArtifactTransferList, type ArtifactTransfer, type ArtifactTransferFeed, type TransferPoint, type TransferTrajectory } from "./ArtifactTransferAnimation";
 import { compactDashboardLabel, DashboardSvgLabel, DashboardTooltip } from "./DashboardLabel";
+import { useTranslate, type Translate } from "../i18n/I18nProvider";
 
 // The two-layer projection (owner's reference): the SYSTEM surface below carries the zones
 // — Execution Environments as nested AREAS (zones inside zones), each holding its runs as
@@ -70,6 +71,7 @@ const WORLD_SURFACE_PAD = 86;
 const WORLD_SURFACE_MIN_HALF = 280;
 
 export const WorldProjection = memo(function WorldProjection({ environments, registeredWorldInterfaces, interfaceIndex, transferFeed, mode, selected, onSelect, text }: Props) {
+  const t = useTranslate();
   const [yawDeg, setYawDeg] = useState(DEFAULT_YAW);
   const [pitchDeg, setPitchDeg] = useState(DEFAULT_PITCH);
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
@@ -183,7 +185,7 @@ export const WorldProjection = memo(function WorldProjection({ environments, reg
       <svg
         viewBox={viewBox}
         role="application"
-        aria-label="Two-layer world projection: drag to rotate, wheel to zoom"
+        aria-label={t("world.worldProjection.ariaLabel")}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -216,14 +218,14 @@ export const WorldProjection = memo(function WorldProjection({ environments, reg
                 text={text?.worldCaption
                   ? text.worldCaption({ nodes: worldDots.length, bound: mode === "routeSets" ? boundNodeCount : scene.boundWorldInterfaces.size })
                   : mode === "routeSets"
-                  ? `World Surface · ${worldDots.length} route sets · ${boundNodeCount} bound`
-                  : `World Surface · ${worldDots.length} registered · ${scene.boundWorldInterfaces.size} bound`}
+                  ? t("world.worldProjection.captionRouteSets", { nodes: worldDots.length, bound: boundNodeCount })
+                  : t("world.worldProjection.captionRegistered", { nodes: worldDots.length, bound: scene.boundWorldInterfaces.size })}
                 className="wp-surface-caption is-world"
               />
             </>
           ) : null}
 
-          {scene.zones.flatMap((zone) => zoneRoutes(zone, project, worldDotByName))}
+          {scene.zones.flatMap((zone) => zoneRoutes(zone, project, worldDotByName, t))}
           <WorldArtifactTransfers feed={transferFeed} interfaces={interfaceIndex} runs={transferRuns} worldDots={worldDotByName} />
           {scene.zones.flatMap((zone) => zoneRuns(zone, project, selected, onSelect, text?.run))}
 
@@ -246,16 +248,16 @@ export const WorldProjection = memo(function WorldProjection({ environments, reg
         </g>
       </svg>
 
-      <div className="world-controls" role="group" aria-label="Projection controls">
-        <DashboardTooltip text="Rotate left"><button type="button" aria-label="Rotate left" onClick={() => setYawDeg((yaw) => yaw - 15)}>⟲</button></DashboardTooltip>
-        <DashboardTooltip text="Rotate right"><button type="button" aria-label="Rotate right" onClick={() => setYawDeg((yaw) => yaw + 15)}>⟳</button></DashboardTooltip>
-        <DashboardTooltip text="Zoom out"><button type="button" aria-label="Zoom out" onClick={() => setZoom((current) => clamp(current / 1.2, MIN_ZOOM, MAX_ZOOM))}>−</button></DashboardTooltip>
-        <DashboardTooltip text="Zoom in"><button type="button" aria-label="Zoom in" onClick={() => setZoom((current) => clamp(current * 1.2, MIN_ZOOM, MAX_ZOOM))}>+</button></DashboardTooltip>
-        <DashboardTooltip text="Reset view"><button type="button" aria-label="Reset view" onClick={() => { setYawDeg(DEFAULT_YAW); setPitchDeg(DEFAULT_PITCH); setZoom(DEFAULT_ZOOM); }}>⌂</button></DashboardTooltip>
+      <div className="world-controls" role="group" aria-label={t("world.worldProjection.controlsAria")}>
+        <DashboardTooltip text={t("world.worldProjection.rotateLeft")}><button type="button" aria-label={t("world.worldProjection.rotateLeft")} onClick={() => setYawDeg((yaw) => yaw - 15)}>⟲</button></DashboardTooltip>
+        <DashboardTooltip text={t("world.worldProjection.rotateRight")}><button type="button" aria-label={t("world.worldProjection.rotateRight")} onClick={() => setYawDeg((yaw) => yaw + 15)}>⟳</button></DashboardTooltip>
+        <DashboardTooltip text={t("world.worldProjection.zoomOut")}><button type="button" aria-label={t("world.worldProjection.zoomOut")} onClick={() => setZoom((current) => clamp(current / 1.2, MIN_ZOOM, MAX_ZOOM))}>−</button></DashboardTooltip>
+        <DashboardTooltip text={t("world.worldProjection.zoomIn")}><button type="button" aria-label={t("world.worldProjection.zoomIn")} onClick={() => setZoom((current) => clamp(current * 1.2, MIN_ZOOM, MAX_ZOOM))}>+</button></DashboardTooltip>
+        <DashboardTooltip text={t("world.worldProjection.resetView")}><button type="button" aria-label={t("world.worldProjection.resetView")} onClick={() => { setYawDeg(DEFAULT_YAW); setPitchDeg(DEFAULT_PITCH); setZoom(DEFAULT_ZOOM); }}>⌂</button></DashboardTooltip>
       </div>
 
       {scene.worldNodes.length === 0 ? (
-        <div className="world-empty-note">No world interfaces are registered.</div>
+        <div className="world-empty-note">{t("world.worldProjection.noWorldInterfaces")}</div>
       ) : null}
     </div>
   );
@@ -573,6 +575,7 @@ function zoneRoutes(
   zone: ZoneAbs,
   project: Projector,
   worldDotByName: Map<string, { id: string; point: { x: number; y: number } }>,
+  t: Translate,
 ): ReactElement[] {
   const routes: ReactElement[] = [];
   // A binding line ALWAYS leaves a RUN (its checkpoint bindings), never the zone edge — the
@@ -589,8 +592,8 @@ function zoneRoutes(
       const from = trimToCircle(dot.point, runPoint, 8);
       const to = trimToCircle(runPoint, dot.point, 7);
       const interfaces = run.world.filter((member) => worldDotByName.get(member)?.id === dot.id);
-      const endpoints = `System: ${run.run.worker}\nWorld: ${interfaces.join(", ")}`;
-      const label = `System: ${compactDashboardLabel(run.run.worker, 32)}\nWorld: ${compactDashboardLabel(interfaces.join(", "), 32)}`;
+      const endpoints = `${t("world.worldProjection.systemLabel", { name: run.run.worker })}\n${t("world.worldProjection.worldLabel", { value: interfaces.join(", ") })}`;
+      const label = `${t("world.worldProjection.systemLabel", { name: compactDashboardLabel(run.run.worker, 32) })}\n${t("world.worldProjection.worldLabel", { value: compactDashboardLabel(interfaces.join(", "), 32) })}`;
       routes.push(
         <DashboardTooltip asChild compact text={label} key={`route:${zone.env.id}:${run.run.id}:${dot.id}`}>
           <g className="wp-route-target" role="img" aria-label={endpoints}>

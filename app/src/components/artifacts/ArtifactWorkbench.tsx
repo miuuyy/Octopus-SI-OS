@@ -18,6 +18,7 @@ import { resolveArtifactPayload } from "./artifactResolver";
 import { createArtifactPreviewModel, previewDownload } from "./rendererRegistry";
 import type { ArtifactReference, ResolvedArtifactPayload } from "./types";
 import "./artifact-workbench.css";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 
 type Props = {
   onClose?: () => void;
@@ -32,6 +33,7 @@ type SelectionAction = {
 };
 
 export function ArtifactWorkbench({ onClose, presentation = "embedded", reference }: Props) {
+  const t = useTranslate();
   const [resolved, setResolved] = useState<ResolvedArtifactPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -102,18 +104,18 @@ export function ArtifactWorkbench({ onClose, presentation = "embedded", referenc
   const file = useMemo(() => previewDownload(model), [model]);
 
   const content = (
-    <section className={`artifact-workbench is-${presentation}`} aria-label={`Preview ${model.title}`}>
+    <section className={`artifact-workbench is-${presentation}`} aria-label={t("artifacts.artifactWorkbench.previewAria", { title: model.title })}>
       <header className="artifact-workbench-header">
         <div className="artifact-workbench-identity">
           <h2 title={model.title}>{model.title}</h2>
-          <span>{rendererLabel(model.kind)}</span>
+          <span>{rendererLabel(model.kind, t)}</span>
         </div>
         <div className="artifact-workbench-center">
           {zoomable(model.kind) ? <ArtifactZoomControl onChange={setZoomPercent} value={zoomPercent} /> : null}
         </div>
         <div className="artifact-workbench-actions">
           {file ? <ArtifactOpenControl file={file} key={`${file.filename}:${file.mediaType}`} /> : null}
-          {onClose ? <OcIconButton glyph="close" label="Close preview" onClick={onClose} size="xs" variant="ghost" /> : null}
+          {onClose ? <OcIconButton glyph="close" label={t("artifacts.artifactWorkbench.closePreview")} onClick={onClose} size="xs" variant="ghost" /> : null}
         </div>
       </header>
 
@@ -122,8 +124,8 @@ export function ArtifactWorkbench({ onClose, presentation = "embedded", referenc
         onMouseUp={() => setSelection(selectionFromPreview(previewRef.current))}
         ref={previewRef}
       >
-        {loading ? <WorkbenchState glyph="pulse" title="Preparing preview…" />
-          : error ? <WorkbenchState detail={error} glyph="warning" title="This preview could not be loaded" />
+        {loading ? <WorkbenchState glyph="pulse" title={t("artifacts.artifactWorkbench.preparingPreview")} />
+          : error ? <WorkbenchState detail={error} glyph="warning" title={t("artifacts.artifactWorkbench.previewLoadFailed")} />
             : <ArtifactPreview model={model} zoomPercent={zoomPercent} />}
       </div>
 
@@ -133,8 +135,8 @@ export function ArtifactWorkbench({ onClose, presentation = "embedded", referenc
 
   if (presentation !== "overlay") return content;
   return createPortal(
-    <div aria-label={`Preview ${model.title}`} className="artifact-workbench-overlay" data-oc-dialog data-settings-layer="true" onKeyDown={(event) => containModalFocus(event, overlayRef.current)} ref={overlayRef} role="dialog" aria-modal="true" tabIndex={-1}>
-      <button aria-label="Close preview" className="artifact-workbench-backdrop" onClick={onClose} tabIndex={-1} type="button" />
+    <div aria-label={t("artifacts.artifactWorkbench.previewAria", { title: model.title })} className="artifact-workbench-overlay" data-oc-dialog data-settings-layer="true" onKeyDown={(event) => containModalFocus(event, overlayRef.current)} ref={overlayRef} role="dialog" aria-modal="true" tabIndex={-1}>
+      <button aria-label={t("artifacts.artifactWorkbench.closePreview")} className="artifact-workbench-backdrop" onClick={onClose} tabIndex={-1} type="button" />
       {content}
     </div>,
     document.body,
@@ -142,17 +144,18 @@ export function ArtifactWorkbench({ onClose, presentation = "embedded", referenc
 }
 
 function ArtifactZoomControl({ onChange, value }: { onChange: (value: number) => void; value: number }) {
+  const t = useTranslate();
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement>(null);
   const options = [25, 50, 100, 150, 200];
 
   return (
     <div className="artifact-zoom-control">
-      <button aria-expanded={open} aria-haspopup="menu" aria-label={`Zoom ${value}%`} onClick={() => setOpen((current) => !current)} ref={anchorRef} type="button">
+      <button aria-expanded={open} aria-haspopup="menu" aria-label={t("artifacts.artifactWorkbench.zoomAria", { percent: value })} onClick={() => setOpen((current) => !current)} ref={anchorRef} type="button">
         <span>{value}%</span>
         <Glyph name="chevronDown" size={12} />
       </button>
-        <OcDropdown align="center" anchorRef={anchorRef} aria-label="Zoom" className="artifact-zoom-menu" onOpenChange={setOpen} open={open} sideOffset={4}>
+        <OcDropdown align="center" anchorRef={anchorRef} aria-label={t("artifacts.artifactWorkbench.zoom")} className="artifact-zoom-menu" onOpenChange={setOpen} open={open} sideOffset={4}>
           {options.map((option) => (
             <OcMenuItem
               key={option}
@@ -172,6 +175,7 @@ function ArtifactZoomControl({ onChange, value }: { onChange: (value: number) =>
 }
 
 function ArtifactOpenControl({ file }: { file: ArtifactFile }) {
+  const t = useTranslate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [pending, setPending] = useState<"open" | "reveal" | null>(null);
   const [targets, setTargets] = useState<Awaited<ReturnType<typeof listArtifactFileOpenTargets>> | null>(null);
@@ -243,19 +247,19 @@ function ArtifactOpenControl({ file }: { file: ArtifactFile }) {
   }
 
   const preferred = targets?.applications.find((application) => application.id === targets.preferredApplicationId) ?? null;
-  const primaryLabel = preferred ? `Open in ${preferred.label}` : "Open";
+  const primaryLabel = preferred ? t("artifacts.artifactWorkbench.openInApp", { app: preferred.label }) : t("artifacts.artifactWorkbench.open");
 
   return (
     <div className="artifact-file-actions">
       <div className="artifact-open-control">
         <button aria-busy={pending === "open"} aria-label={primaryLabel} className="artifact-open-primary" disabled={Boolean(pending)} onClick={() => void openPrimary()} title={primaryLabel} type="button">
           {pending === "open" ? <span className="composer-spinner size-3.5" /> : preferred?.icon ? <img alt="" className="size-4" draggable={false} src={preferred.icon} /> : null}
-          {preferred ? null : <span>Open</span>}
+          {preferred ? null : <span>{t("artifacts.artifactWorkbench.open")}</span>}
         </button>
         <button
           aria-expanded={menuOpen}
           aria-haspopup="menu"
-          aria-label="Open options"
+          aria-label={t("artifacts.artifactWorkbench.openOptions")}
           className="artifact-open-options"
           disabled={Boolean(pending)}
           onClick={() => setMenuOpen((value) => {
@@ -271,7 +275,7 @@ function ArtifactOpenControl({ file }: { file: ArtifactFile }) {
           <Glyph name="chevronDown" size={13} />
         </button>
       </div>
-        <OcDropdown align="end" anchorRef={anchorRef} aria-label="Open options" className="artifact-open-menu" onOpenChange={setMenuOpen} open={menuOpen} sideOffset={4}>
+        <OcDropdown align="end" anchorRef={anchorRef} aria-label={t("artifacts.artifactWorkbench.openOptions")} className="artifact-open-menu" onOpenChange={setMenuOpen} open={menuOpen} sideOffset={4}>
           {targets?.applications.map((application) => (
             <OcMenuItem
               disabled={Boolean(pending)}
@@ -281,10 +285,10 @@ function ArtifactOpenControl({ file }: { file: ArtifactFile }) {
               role="menuitem"
             />
           ))}
-          {targetsLoading ? <OcLoadingRows label="Loading available apps…" rows={2} /> : null}
+          {targetsLoading ? <OcLoadingRows label={t("artifacts.artifactWorkbench.loadingApps")} rows={2} /> : null}
           {targetsError && !targetsLoading ? <OcMenuMessage>{targetsError}</OcMenuMessage> : null}
           {targetsLoading || targetsError || targets?.applications.length ? <div className="my-1 h-px bg-token-border" /> : null}
-          <OcMenuItem disabled={Boolean(pending)} label="Open in folder" onClick={() => void reveal()} role="menuitem" />
+          <OcMenuItem disabled={Boolean(pending)} label={t("artifacts.artifactWorkbench.openInFolder")} onClick={() => void reveal()} role="menuitem" />
         </OcDropdown>
     </div>
   );
@@ -305,6 +309,7 @@ function SelectedTextAction({ model, onDone, reference, selection }: {
   reference: ArtifactReference;
   selection: SelectionAction;
 }) {
+  const t = useTranslate();
   return createPortal(
     <div className="pointer-events-none fixed z-[1200] -translate-x-1/2 -translate-y-[calc(100%+8px)]" data-settings-layer="true" style={{ left: selection.x, top: selection.y }}>
       <div className="pointer-events-auto flex w-fit max-w-full overflow-hidden rounded-lg border border-token-border/70 bg-token-dropdown-background/90 shadow-lg backdrop-blur-sm" onMouseDown={(event) => event.preventDefault()}>
@@ -317,7 +322,7 @@ function SelectedTextAction({ model, onDone, reference, selection }: {
           }}
           type="button"
         >
-          Add to task
+          {t("artifacts.artifactWorkbench.addToTask")}
         </button>
       </div>
     </div>,
@@ -344,17 +349,17 @@ function zoomable(kind: ReturnType<typeof createArtifactPreviewModel>["kind"]): 
   return kind === "document" || kind === "image";
 }
 
-function rendererLabel(kind: ReturnType<typeof createArtifactPreviewModel>["kind"]): string {
-  const labels = {
-    code: "Code",
-    document: "Document",
-    image: "Image",
-    json: "JSON",
-    media: "Media",
-    notebook: "Notebook",
-    pdf: "PDF",
-    text: "Text",
-    unsupported: "Artifact",
-  };
-  return labels[kind];
+function rendererLabel(kind: ReturnType<typeof createArtifactPreviewModel>["kind"], t: Translate): string {
+  const keys = {
+    code: "artifacts.artifactWorkbench.rendererCode",
+    document: "artifacts.artifactWorkbench.rendererDocument",
+    image: "artifacts.artifactWorkbench.rendererImage",
+    json: "artifacts.artifactWorkbench.rendererJson",
+    media: "artifacts.artifactWorkbench.rendererMedia",
+    notebook: "artifacts.artifactWorkbench.rendererNotebook",
+    pdf: "artifacts.artifactWorkbench.rendererPdf",
+    text: "artifacts.artifactWorkbench.rendererText",
+    unsupported: "artifacts.artifactWorkbench.rendererArtifact",
+  } as const;
+  return t(keys[kind]);
 }

@@ -9,6 +9,7 @@ import type {
 } from "../../electron";
 import type { RunProjection, WorkerEnvironmentProjection } from "../../data/topology";
 import { appToast } from "../../toasts";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { Glyph } from "../IconGlyphs";
 import { RunEnvironmentView } from "./RunEnvironmentView";
 import { workerEnvironmentPanelKind, workerEnvironmentSurfaceIsLaunchable } from "./surfaceRegistry";
@@ -32,6 +33,7 @@ type ResolvedEnvironment = {
 };
 
 export function WorkerEnvironmentWindow({ accessProfile }: { accessProfile: OctopusClientAccessProfile }) {
+  const t = useTranslate();
   const [target, setTarget] = useState<OctopusWorkerEnvironmentWindowTarget>(readInitialTarget);
   const [pinned, setPinned] = useState(false);
   const topology = useRuntimeTopology(true, target.runId ? [target.runId] : []);
@@ -47,8 +49,8 @@ export function WorkerEnvironmentWindow({ accessProfile }: { accessProfile: Octo
   }), []);
 
   useEffect(() => {
-    document.title = `${resolved?.workerEnvironment.label || "Worker Environment"} — Octopus`;
-  }, [resolved?.workerEnvironment.label]);
+    document.title = `${resolved?.workerEnvironment.label || t("workerEnv.workerEnvironmentWindow.title")} — Octopus`;
+  }, [resolved?.workerEnvironment.label, t]);
 
   const openInMain = () => {
     void window.octopusTransport?.openWorkerEnvironmentInMain?.(target).catch((error) => {
@@ -66,19 +68,19 @@ export function WorkerEnvironmentWindow({ accessProfile }: { accessProfile: Octo
     <main className="worker-environment-window">
       <header className="worker-environment-window-titlebar">
         <div className="worker-environment-window-title-left">
-          <button aria-label="Dismiss Worker Environment window" onClick={closeWindow} title="Dismiss" type="button">
+          <button aria-label={t("workerEnv.workerEnvironmentWindow.dismissWindow")} onClick={closeWindow} title={t("workerEnv.workerEnvironmentWindow.dismiss")} type="button">
             <Glyph name="close" size={15} />
           </button>
         </div>
         <div className="worker-environment-window-title">
-          <span>{resolved?.workerEnvironment.label || "Worker Environment"}</span>
+          <span>{resolved?.workerEnvironment.label || t("workerEnv.workerEnvironmentWindow.title")}</span>
           {resolved ? <small>{resolved.environmentName}</small> : null}
         </div>
         <div className="worker-environment-window-title-actions">
-          <button aria-pressed={pinned} className={pinned ? "is-active" : ""} onClick={togglePinned} title={pinned ? "Stop keeping on top" : "Keep on top"} type="button">
+          <button aria-pressed={pinned} className={pinned ? "is-active" : ""} onClick={togglePinned} title={pinned ? t("workerEnv.workerEnvironmentWindow.stopKeepingOnTop") : t("workerEnv.workerEnvironmentWindow.keepOnTop")} type="button">
             <Glyph name="pin" size={15} />
           </button>
-          <button onClick={openInMain} title="Open in main window" type="button">
+          <button onClick={openInMain} title={t("workerEnv.workerEnvironmentWindow.openInMainWindow")} type="button">
             <Glyph name="openExternal" size={15} />
           </button>
         </div>
@@ -104,11 +106,11 @@ export function WorkerEnvironmentWindow({ accessProfile }: { accessProfile: Octo
         ) : (
           <WorkerEnvironmentWindowUnavailable
             detail={topology.projection.mode === "connecting"
-              ? "Reading the active serialized projection."
+              ? t("workerEnv.workerEnvironmentWindow.readingActiveProjection")
               : resolved
-                ? "The exact projected surface behind this window is no longer available. Reopen it from the current Worker Environment projection."
-                : `The projected Worker Environment ${target.workerEnvironmentId || "target"} is unavailable.`}
-            title={topology.projection.mode === "connecting" ? "Reading Worker Environment" : resolved ? "Worker Environment surface changed" : "Worker Environment unavailable"}
+                ? t("workerEnv.workerEnvironmentWindow.surfaceNoLongerAvailable")
+                : t("workerEnv.workerEnvironmentWindow.projectedUnavailable", { name: target.workerEnvironmentId || t("workerEnv.workerEnvironmentWindow.targetFallback") })}
+            title={topology.projection.mode === "connecting" ? t("workerEnv.workerEnvironmentWindow.readingTitle") : resolved ? t("workerEnv.workerEnvironmentWindow.surfaceChangedTitle") : t("workerEnv.workerEnvironmentWindow.unavailableTitle")}
           />
         )}
       </section>
@@ -117,16 +119,17 @@ export function WorkerEnvironmentWindow({ accessProfile }: { accessProfile: Octo
 }
 
 export function WorkerEnvironmentWindowAccessUnavailable() {
+  const t = useTranslate();
   return (
     <main className="worker-environment-window">
       <header className="worker-environment-window-titlebar">
         <div className="worker-environment-window-title-left">
-          <button aria-label="Dismiss Worker Environment window" onClick={closeWindow} title="Dismiss" type="button"><Glyph name="close" size={15} /></button>
+          <button aria-label={t("workerEnv.workerEnvironmentWindow.dismissWindow")} onClick={closeWindow} title={t("workerEnv.workerEnvironmentWindow.dismiss")} type="button"><Glyph name="close" size={15} /></button>
         </div>
-        <div className="worker-environment-window-title"><span>Worker Environment</span></div>
+        <div className="worker-environment-window-title"><span>{t("workerEnv.workerEnvironmentWindow.title")}</span></div>
       </header>
       <section className="worker-environment-window-content">
-        <WorkerEnvironmentWindowUnavailable detail="Unlock the main application before opening a projected Worker Environment." title="Octopus is locked" />
+        <WorkerEnvironmentWindowUnavailable detail={t("workerEnv.workerEnvironmentWindow.unlockDetail")} title={t("workerEnv.workerEnvironmentWindow.lockedTitle")} />
       </section>
     </main>
   );

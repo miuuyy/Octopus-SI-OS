@@ -4,6 +4,7 @@ import { useFixedVirtualRange } from "../useFixedVirtualRange";
 import { artifactKindHint } from "./rendererRegistry";
 import type { ArtifactLibraryRow, ArtifactRendererKind } from "./types";
 import "./artifact-workbench.css";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 
 type ArtifactFilter = "all" | "code" | "data" | "documents" | "images" | "media" | "opaque" | "text";
 type ArtifactSort = "newest" | "name" | "type";
@@ -32,10 +33,11 @@ const GRID_MIN_COLUMN_WIDTH = 180;
 const LIST_ROW_HEIGHT = 42;
 
 export function ArtifactLibrary({ onSelect, rows, selectedId }: Props) {
+  const t = useTranslate();
   const [filter, setFilter] = useState<ArtifactFilter>("all");
   const [sort, setSort] = useState<ArtifactSort>("newest");
   const [view, setView] = useState<ArtifactView>("grid");
-  const entries = useMemo(() => rows.map(libraryEntry).filter((entry): entry is LibraryEntry => entry !== null), [rows]);
+  const entries = useMemo(() => rows.map((row) => libraryEntry(row, t)).filter((entry): entry is LibraryEntry => entry !== null), [rows, t]);
   const filtered = useMemo(() => entries
     .filter((entry) => matchesFilter(entry.kind, filter))
     .sort(sorter(sort)), [entries, filter, sort]);
@@ -109,37 +111,37 @@ export function ArtifactLibrary({ onSelect, rows, selectedId }: Props) {
       <span className={`artifact-library-thumbnail is-${entry.kind}`}><Glyph name={kindGlyph(entry.kind)} size={view === "grid" ? 22 : 14} /></span>
       <span className="artifact-library-copy">
         <strong title={entry.label}>{entry.label}</strong>
-        <small>{entry.routeLabel || entry.source || entry.status || rendererLabel(entry.kind)}</small>
+        <small>{entry.routeLabel || entry.source || entry.status || rendererLabel(entry.kind, t)}</small>
       </span>
       <span className="artifact-library-meta">
-        <em>{rendererLabel(entry.kind)}</em>
-        <time>{formatArtifactTime(entry.createdAtMs)}</time>
+        <em>{rendererLabel(entry.kind, t)}</em>
+        <time>{formatArtifactTime(entry.createdAtMs, t)}</time>
       </span>
-      {view === "list" ? <span className="artifact-library-run" title={entry.runId}>{entry.runId || "Not bound to a run"}</span> : null}
+      {view === "list" ? <span className="artifact-library-run" title={entry.runId}>{entry.runId || t("artifacts.artifactLibrary.notBoundToRun")}</span> : null}
     </button>
   );
 
   return (
     <div className="artifact-library">
       <div className="artifact-library-toolbar">
-        <div className="artifact-library-filters" role="group" aria-label="Filter artifacts by renderer">
+        <div className="artifact-library-filters" role="group" aria-label={t("artifacts.artifactLibrary.filterArtifactsAria")}>
           {(["all", "documents", "images", "code", "data", "media", "text", "opaque"] as const).map((value) => (
             <button aria-pressed={filter === value} className={filter === value ? "is-active" : ""} key={value} onClick={() => setFilter(value)} type="button">
-              {filterLabel(value)}
+              {filterLabel(value, t)}
             </button>
           ))}
         </div>
         <div className="artifact-library-display-controls">
           <label>
-            <span>Sort</span>
-            <select aria-label="Sort artifacts" onChange={(event) => setSort(event.target.value as ArtifactSort)} value={sort}>
-              <option value="newest">Newest</option>
-              <option value="name">Name</option>
-              <option value="type">Type</option>
+            <span>{t("artifacts.artifactLibrary.sort")}</span>
+            <select aria-label={t("artifacts.artifactLibrary.sortArtifactsAria")} onChange={(event) => setSort(event.target.value as ArtifactSort)} value={sort}>
+              <option value="newest">{t("artifacts.artifactLibrary.sortNewest")}</option>
+              <option value="name">{t("artifacts.artifactLibrary.sortName")}</option>
+              <option value="type">{t("artifacts.artifactLibrary.sortType")}</option>
             </select>
           </label>
-          <button aria-label="Grid view" aria-pressed={view === "grid"} className={view === "grid" ? "is-active" : ""} onClick={() => setView("grid")} type="button"><Glyph name="viewAll" size={13} /></button>
-          <button aria-label="List view" aria-pressed={view === "list"} className={view === "list" ? "is-active" : ""} onClick={() => setView("list")} type="button"><Glyph name="registry" size={13} /></button>
+          <button aria-label={t("artifacts.artifactLibrary.gridView")} aria-pressed={view === "grid"} className={view === "grid" ? "is-active" : ""} onClick={() => setView("grid")} type="button"><Glyph name="viewAll" size={13} /></button>
+          <button aria-label={t("artifacts.artifactLibrary.listView")} aria-pressed={view === "list"} className={view === "list" ? "is-active" : ""} onClick={() => setView("list")} type="button"><Glyph name="registry" size={13} /></button>
         </div>
       </div>
 
@@ -168,16 +170,16 @@ export function ArtifactLibrary({ onSelect, rows, selectedId }: Props) {
           </div>
         )
       ) : (
-        <div className="artifact-library-empty"><Glyph name="artifact" size={22} /><strong>No matching artifacts</strong><span>Choose another renderer filter or clear the registry search.</span></div>
+        <div className="artifact-library-empty"><Glyph name="artifact" size={22} /><strong>{t("artifacts.artifactLibrary.noMatchingArtifacts")}</strong><span>{t("artifacts.artifactLibrary.noMatchingArtifactsDetail")}</span></div>
       )}
     </div>
   );
 }
 
-function libraryEntry(row: ArtifactLibraryRow): LibraryEntry | null {
+function libraryEntry(row: ArtifactLibraryRow, t: Translate): LibraryEntry | null {
   const artifactId = text(row.artifact_id) || text(row.id);
   if (!artifactId) return null;
-  const label = text(row.label) || artifactId.split(":", 1)[0] || "Unlabelled artifact";
+  const label = text(row.label) || artifactId.split(":", 1)[0] || t("artifacts.artifactLibrary.unlabelledArtifact");
   return {
     artifactId,
     createdAtMs: timestamp(row.created_at),
@@ -205,18 +207,33 @@ function sorter(sort: ArtifactSort): (left: LibraryEntry, right: LibraryEntry) =
   return (left, right) => right.createdAtMs - left.createdAtMs || left.label.localeCompare(right.label);
 }
 
-function filterLabel(value: ArtifactFilter): string {
-  if (value === "all") return "All";
-  if (value === "data") return "Data";
-  if (value === "documents") return "Docs";
-  if (value === "images") return "Images";
-  if (value === "opaque") return "Other";
-  return value[0].toLocaleUpperCase() + value.slice(1);
+function filterLabel(value: ArtifactFilter, t: Translate): string {
+  const keys = {
+    all: "artifacts.artifactLibrary.filterAll",
+    data: "artifacts.artifactLibrary.filterData",
+    documents: "artifacts.artifactLibrary.filterDocs",
+    images: "artifacts.artifactLibrary.filterImages",
+    code: "artifacts.artifactLibrary.filterCode",
+    media: "artifacts.artifactLibrary.filterMedia",
+    text: "artifacts.artifactLibrary.filterText",
+    opaque: "artifacts.artifactLibrary.filterOther",
+  } as const;
+  return t(keys[value]);
 }
 
-function rendererLabel(kind: ArtifactRendererKind): string {
-  if (kind === "unsupported") return "Opaque";
-  return kind[0].toLocaleUpperCase() + kind.slice(1);
+function rendererLabel(kind: ArtifactRendererKind, t: Translate): string {
+  const keys = {
+    code: "artifacts.artifactLibrary.rendererCode",
+    document: "artifacts.artifactLibrary.rendererDocument",
+    image: "artifacts.artifactLibrary.rendererImage",
+    json: "artifacts.artifactLibrary.rendererJson",
+    media: "artifacts.artifactLibrary.rendererMedia",
+    notebook: "artifacts.artifactLibrary.rendererNotebook",
+    pdf: "artifacts.artifactLibrary.rendererPdf",
+    text: "artifacts.artifactLibrary.rendererText",
+    unsupported: "artifacts.artifactLibrary.rendererOpaque",
+  } as const;
+  return t(keys[kind]);
 }
 
 function kindGlyph(kind: ArtifactRendererKind): GlyphName {
@@ -228,8 +245,8 @@ function kindGlyph(kind: ArtifactRendererKind): GlyphName {
   return "artifact";
 }
 
-function formatArtifactTime(value: number): string {
-  if (!value) return "Unknown time";
+function formatArtifactTime(value: number, t: Translate): string {
+  if (!value) return t("artifacts.artifactLibrary.unknownTime");
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(value);
 }
 

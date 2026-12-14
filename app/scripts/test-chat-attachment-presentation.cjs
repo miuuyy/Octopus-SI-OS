@@ -50,6 +50,7 @@ const readOperations = load("src/components/artifacts/artifactFileOperations.ts"
 });
 const icons = load("src/components/chat/AttachmentIcon.tsx", { "./attachmentIcons.json": JSON.parse(read("src/components/chat/attachmentIcons.json")) });
 const artifactPreview = load("src/components/artifacts/ArtifactPreview.tsx", {
+  "../../i18n/I18nProvider": { useTranslate },
   "./rendererRegistry": registry, "../IconGlyphs": { Glyph: () => null },
   "../chat/MessageContent": { MessageContent: ({ text }) => React.createElement("span", null, text) },
 });
@@ -60,6 +61,7 @@ const filePreview = load("src/components/chat/ChatAttachmentFilePreview.tsx", {
   }, "../../toasts": toasts, "../artifacts/ArtifactPreview": artifactPreview, "../artifacts/artifactFileOperations": fileOperations,
 });
 const imagePreview = load("src/components/chat/ChatAttachmentImagePreview.tsx", {
+  "../../i18n/I18nProvider": { useTranslate },
   "../../design-system/modalFocus": load("src/design-system/modalFocus.ts", {}), "../../toasts": toasts,
   "../artifacts/artifactFileOperations": fileOperations, "./AttachmentIcon": icons,
 });
