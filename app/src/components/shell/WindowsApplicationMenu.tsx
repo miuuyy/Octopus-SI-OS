@@ -5,8 +5,15 @@ import { formatWindowsMenuShortcut } from "../../keyboardShortcuts";
 import { appToast } from "../../toasts";
 import { WindowsMenuHost } from "./DesktopTitleBar";
 import { useTranslate } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/catalog";
 
 const groups: WindowsMenuGroup[] = ["File", "Edit", "View", "Help"];
+const groupLabelKeys: Record<WindowsMenuGroup, MessageKey> = {
+  File: "shell.windowsApplicationMenu.file",
+  Edit: "shell.windowsApplicationMenu.edit",
+  View: "shell.windowsApplicationMenu.view",
+  Help: "shell.windowsApplicationMenu.help",
+};
 type Selection = { group: WindowsMenuGroup; open: boolean; keyboard: boolean; last?: boolean };
 
 function report(error: unknown) {
@@ -172,6 +179,7 @@ function WindowsApplicationMenu({ host }: { host: HTMLDivElement | null }) {
   const menu = <div aria-label={t("shell.windowsApplicationMenu.applicationMenu")} className={"windows-menu-bar no-drag" + (host ? "" : " is-floating")} ref={bar} role="menubar">
     {groups.map(name => {
       const expanded = Boolean(selection?.open && group === name);
+      const label = t(groupLabelKeys[name]);
       return <button aria-controls={expanded && items ? id : undefined} aria-expanded={expanded} aria-haspopup="menu"
         aria-keyshortcuts={"Alt+" + name[0]} aria-label={name} id={id + "-" + name} key={name} role="menuitem"
         tabIndex={(group ?? "File") === name ? 0 : -1} type="button"
@@ -183,7 +191,7 @@ function WindowsApplicationMenu({ host }: { host: HTMLDivElement | null }) {
         }}
         onClick={event => { if (event.detail === 0) select({ group: name, open: true, keyboard: true }); }}
         onPointerMove={() => { if (selection?.open && !expanded) select({ group: name, open: true, keyboard: false }); }}>
-        {selection?.keyboard ? <><u>{name[0]}</u>{name.slice(1)}</> : name}
+        {selection?.keyboard ? <><u>{label[0]}</u>{label.slice(1)}</> : label}
       </button>;
     })}
   </div>;

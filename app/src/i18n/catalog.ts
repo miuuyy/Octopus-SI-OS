@@ -4872,6 +4872,10 @@ const en = {
   "shell.retainedWorkerEnvironmentTabs.loadingEnvironment": "Loading environment…",
   "shell.taskBrowserPane.openingEnvironment": "Opening environment…",
   "shell.windowsApplicationMenu.applicationMenu": "Application menu",
+  "shell.windowsApplicationMenu.file": "File",
+  "shell.windowsApplicationMenu.edit": "Edit",
+  "shell.windowsApplicationMenu.view": "View",
+  "shell.windowsApplicationMenu.help": "Help",
   "shell.workspaceSurfacePane.secondaryWorkspaceTabs": "Secondary workspace tabs",
   "voice.homeAgentActivityView.homeActivity": "Home activity",
 } as const;
@@ -9740,6 +9744,10 @@ const zhHans: Record<MessageKey, string> = {
   "shell.retainedWorkerEnvironmentTabs.loadingEnvironment": "正在加载环境…",
   "shell.taskBrowserPane.openingEnvironment": "正在打开环境…",
   "shell.windowsApplicationMenu.applicationMenu": "应用程序菜单",
+  "shell.windowsApplicationMenu.file": "文件",
+  "shell.windowsApplicationMenu.edit": "编辑",
+  "shell.windowsApplicationMenu.view": "查看",
+  "shell.windowsApplicationMenu.help": "帮助",
   "shell.workspaceSurfacePane.secondaryWorkspaceTabs": "次要工作区标签页",
   "voice.homeAgentActivityView.homeActivity": "Home 活动",
 };

@@ -10,6 +10,7 @@ const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { NATIVE_CONTROL_INSET, nativeTrafficLightPosition, nativeControlInset } = require("./windowChrome.cjs");
 const { resolveClientLaunchSelection, saveClientLaunchSelection } = require("./clientLaunchSelection.cjs");
 const { writeJsonFileAtomicallySync } = require("./atomicJsonFile.cjs");
+const { isInterfaceLanguage, mainTranslate, resolveMainLocale } = require("../shared/i18n/messages.ts");
 
 const isWindows = process.platform === "win32";
 const windows = require("./windowsShell.cjs");
@@ -22,6 +23,8 @@ let windowsShell = null;
 const clientLaunchSelectionPath = path.join(app.getPath("appData"), "Octopus", "launch.json");
 const previousHomeRecordPath = path.join(app.getPath("appData"), "Octopus", "previous-home.json");
 const clientLaunchSelection = resolveClientLaunchSelection({ selectionPath: clientLaunchSelectionPath, userRoot: os.homedir(), env: process.env });
+const clientInterfaceLanguagePath = path.join(clientLaunchSelection.home, "client", "interface-language.json");
+let interfaceLanguagePreference = loadStoredInterfaceLanguagePreference();
 const windowsArchiveArgument = "--octopus-archive-request=";
 if (isWindows) {
   // Chromium holds handles inside Home/client until the previous process exits.
@@ -36,7 +39,7 @@ if (isWindows) {
     });
     if (!result.ok) {
       if (result.restoreFailed) throw new Error(result.error);
-      dialog.showErrorBox("Octopus could not archive Home", result.error);
+      dialog.showErrorBox(mainText("dialog.archiveFailed"), result.error);
     }
   }
 }
@@ -380,6 +383,7 @@ function getClientSupportHost() {
     runtime: () => runtimeHost?.snapshot() ?? null,
     progress: () => latestSetupProgress,
     devUrl: process.env.VITE_DEV_SERVER_URL,
+    translate: mainText,
   });
   return clientSupportHost;
 }
@@ -426,18 +430,18 @@ async function checkForUpdatesFromMenu() {
   if (state.status === "disabled") {
     void dialog.showMessageBox({
       type: "info",
-      message: "Check for updates is available in packaged macOS and Windows x64 builds.",
-      detail: `Current version: ${state.currentVersion}`,
+      message: mainText("dialog.updateUnavailable"),
+      detail: mainText("dialog.currentVersion", { version: state.currentVersion }),
     });
   } else if (state.status === "up-to-date") {
     void dialog.showMessageBox({
       type: "info",
-      message: `Octopus ${state.currentVersion} is up to date.`,
+      message: mainText("settings.about.updateCurrent", { version: state.currentVersion }),
     });
   } else if (state.status === "error") {
     void dialog.showMessageBox({
       type: "warning",
-      message: "Could not check for updates.",
+      message: mainText("dialog.updateCheckFailed"),
       detail: state.message,
     });
   } else if (state.status === "available") {
@@ -846,7 +850,7 @@ function getNativeBrowserSurface() {
     },
     windowForSender: (sender) => BrowserWindow.fromWebContents(sender),
     chooseDownloadDirectory: async (window) => {
-      const result = await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"], title: "Choose Downloads Folder" });
+      const result = await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"], title: mainText("dialog.chooseDownloadsFolder") });
       return result.canceled ? null : result.filePaths[0] ?? null;
     },
     requireAccess: (token) => getClientAccessController().requireSession(token, ["live"]),
@@ -2389,6 +2393,50 @@ function loadStoredThemePreference() {
   return "system";
 }
 
+function systemInterfaceLanguage() {
+  try {
+    const languages = typeof app.getPreferredSystemLanguages === "function" ? app.getPreferredSystemLanguages() : [];
+    if (Array.isArray(languages) && typeof languages[0] === "string" && languages[0]) return languages[0];
+  } catch {}
+  try {
+    if (typeof app.getLocale === "function") {
+      const locale = app.getLocale();
+      if (typeof locale === "string" && locale) return locale;
+    }
+  } catch {}
+  return undefined;
+}
+
+function currentMainLocale() {
+  const preference = isInterfaceLanguage(interfaceLanguagePreference) ? interfaceLanguagePreference : "system";
+  return resolveMainLocale(preference, systemInterfaceLanguage());
+}
+
+function mainText(key, params) {
+  return mainTranslate(currentMainLocale(), key, params);
+}
+
+function loadStoredInterfaceLanguagePreference() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(clientInterfaceLanguagePath, "utf8"));
+    if (isInterfaceLanguage(saved?.language)) return saved.language;
+  } catch {}
+  return "system";
+}
+
+function applyInterfaceLanguagePreference(language) {
+  if (!isInterfaceLanguage(language)) throw new Error("Unknown interface language.");
+  interfaceLanguagePreference = language;
+  try {
+    writeJsonFileAtomicallySync(clientInterfaceLanguagePath, { version: 1, language });
+  } catch (error) {
+    void appendClientLog("warn", "client.interface_language.save_failed", { message: formatError(error) }).catch(() => {});
+  }
+  if (process.platform === "darwin") setApplicationMenu();
+  windowsShell?.refreshLanguage?.();
+  return { language, locale: currentMainLocale() };
+}
+
 function loadWindowState() {
   const fallback = { bounds: { ...DEFAULT_WINDOW_BOUNDS }, maximized: false, fullscreen: false };
   let saved;
@@ -2481,23 +2529,23 @@ function attachContextMenu(win) {
           click: () => win.webContents.replaceMisspelling(suggestion),
         })));
       } else {
-        template.push({ label: "No spelling suggestions", enabled: false });
+        template.push({ label: mainText("menu.spell.noSuggestions"), enabled: false });
       }
       template.push({
-        label: "Add to dictionary",
+        label: mainText("menu.spell.addToDictionary"),
         click: () => win.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
       }, { type: "separator" });
     }
     if (params.isEditable) {
       template.push(
-        { role: "cut", enabled: params.editFlags.canCut },
-        { role: "copy", enabled: params.editFlags.canCopy },
-        { role: "paste", enabled: params.editFlags.canPaste },
+        { role: "cut", label: mainText("menu.edit.cut"), enabled: params.editFlags.canCut },
+        { role: "copy", label: mainText("menu.edit.copy"), enabled: params.editFlags.canCopy },
+        { role: "paste", label: mainText("menu.edit.paste"), enabled: params.editFlags.canPaste },
         { type: "separator" },
-        { role: "selectAll" },
+        { role: "selectAll", label: mainText("menu.edit.selectAll") },
       );
     } else if (params.selectionText.trim()) {
-      template.push({ role: "copy" });
+      template.push({ role: "copy", label: mainText("menu.edit.copy") });
     }
     if (template.length) Menu.buildFromTemplate(template).popup({ window: win });
   });
@@ -2597,6 +2645,7 @@ if (!gotSingleInstanceLock) {
         dispatch: (win, command) => sendClientWindowEvent(win, "octopus:native-client-command", command),
         refresh: (win) => applyWindowBackdrop(win, true),
         report: reportWindowsShellError,
+        translate: mainText,
       });
       app.once("will-quit", () => { windowsShell.dispose(); windowsShell = null; });
     }
@@ -2709,7 +2758,7 @@ function startClientQuitCleanup() {
     }
   })().catch(async (error) => {
     if (isWindows && pendingFreshHomeArchive) {
-      dialog.showErrorBox("Octopus could not archive Home", error instanceof Error ? error.message : String(error));
+      dialog.showErrorBox(mainText("dialog.archiveFailed"), error instanceof Error ? error.message : String(error));
       if (relaunchRequested && !updaterQuitInProgress) app.relaunch();
     }
     await appendClientLog("error", "runtime.stop.failed", {
@@ -3031,6 +3080,12 @@ ipcMain.handle("octopus:transport-defaults", async (_event, token) => {
 
 ipcMain.handle("octopus:app-info", async () => clientApplicationInfo());
 
+ipcMain.handle("octopus:interface-language-set", async (event, language) => {
+  if (!BrowserWindow.fromWebContents(event.sender)) throw new Error("Interface language requires an active window.");
+  if (!isInterfaceLanguage(language)) throw new Error("Unknown interface language.");
+  return applyInterfaceLanguagePreference(language);
+});
+
 function requireClientMainFrameWindow(event) {
   if (!clientWindows.entryForWebContents(event.sender.id) || event.senderFrame !== event.sender.mainFrame) {
     throw new Error("This operation must be invoked from an Octopus client window.");
@@ -3332,7 +3387,7 @@ ipcMain.handle("octopus:client-attachments-select", async (event, token, request
       const store = getClientAttachmentStagingStore();
       await store.discard(await store.consume(token, handle));
     },
-  });
+  }, mainText);
 });
 
 ipcMain.handle("octopus:stage-dropped-attachments", async (event, token, paths) => {
@@ -3395,8 +3450,8 @@ ipcMain.handle("octopus:client-directory-select", async (event, token, request) 
   if (!win || win.isDestroyed()) throw new Error("Folder selection requires an active window.");
   const mode = request?.mode === "file" ? "file" : "directory";
   const title = boundedOptionalField(request?.title, "Folder selection title", 96)
-    || (mode === "file" ? "Choose a file" : "Choose a folder");
-  const buttonLabel = boundedOptionalField(request?.buttonLabel, "Folder selection button label", 48) || "Choose";
+    || (mode === "file" ? mainText("dialog.chooseFile") : mainText("dialog.chooseFolder"));
+  const buttonLabel = boundedOptionalField(request?.buttonLabel, "Folder selection button label", 48) || mainText("dialog.choose");
   const result = await dialog.showOpenDialog(win, {
     buttonLabel,
     message: title,
@@ -3417,6 +3472,7 @@ ipcMain.handle("octopus:client-file-save", async (event, token, request) => {
     bytes: bufferFromIpcBytes(request?.bytes),
     dialog,
     filename: request?.filename,
+    translate: mainText,
   });
 });
 
@@ -4392,9 +4448,9 @@ ipcMain.handle("octopus:setup-file-save", async (event, token, request) => {
   if (Buffer.byteLength(request.text, "utf8") > SETUP_FILE_MAX_BYTES) throw new Error("This setup is larger than Octopus writes.");
   const name = path.basename(request.suggestedName).replace(/[^A-Za-z0-9._-]+/g, "-") || "octopus.octopus-setup.json";
   const selected = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender) ?? undefined, {
-    title: "Export setup",
+    title: mainText("dialog.exportSetup"),
     defaultPath: path.join(app.getPath("documents"), name),
-    filters: [{ name: "Octopus setup", extensions: ["json"] }],
+    filters: [{ name: mainText("dialog.octopusSetupFilter"), extensions: ["json"] }],
   });
   if (selected.canceled || !selected.filePath) return { saved: false };
   const file = await fs.promises.open(
@@ -4413,10 +4469,10 @@ ipcMain.handle("octopus:setup-file-save", async (event, token, request) => {
 ipcMain.handle("octopus:setup-file-open", async (event, token) => {
   getClientAccessController().requireSession(token, ["live"]);
   const selected = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender) ?? undefined, {
-    title: "Import setup",
+    title: mainText("dialog.importSetup"),
     defaultPath: resolveSetupsDirectory(),
     properties: ["openFile"],
-    filters: [{ name: "Octopus setup", extensions: ["json"] }],
+    filters: [{ name: mainText("dialog.octopusSetupFilter"), extensions: ["json"] }],
   });
   if (selected.canceled || !selected.filePaths.length) return { opened: false };
   const filePath = selected.filePaths[0];
@@ -5606,14 +5662,15 @@ function windowsWindowList(win) {
   let number = 1;
   return [
     { type: "separator" },
-    { label: "Minimize", click: () => win.minimize() },
-    { label: win.isMaximized() ? "Restore" : "Maximize", enabled: !win.isFullScreen(), click: () => {
+    { label: mainText("menu.view.minimize"), click: () => win.minimize() },
+    { label: win.isMaximized() ? mainText("menu.view.restore") : mainText("menu.view.maximize"), enabled: !win.isFullScreen(), click: () => {
       if (win.isMaximized()) win.unmaximize();
       else win.maximize();
     } },
     { type: "separator" },
     ...entries.map((entry) => ({
-      checked: entry.win === win, label: entry.primary ? "Main Window" : "Window " + ++number,
+      checked: entry.win === win,
+      label: entry.primary ? mainText("menu.view.mainWindow") : mainText("menu.view.window", { number: ++number }),
       click: () => {
         if (entry.win.isDestroyed()) throw new Error("That window has closed.");
         revealClientWindow(entry.win);
@@ -5623,6 +5680,7 @@ function windowsWindowList(win) {
 }
 
 function applicationMenuTemplate(win = null, editTarget = null) {
+  const t = mainText;
   const shortcuts = win ? windowShortcuts.get(win)?.menu ?? {} : nativeCommandShortcuts;
   const token = win ? authenticatedClientWindowToken(win) : null;
   const editItem = (role, label, accelerator) => win ? {
@@ -5631,7 +5689,7 @@ function applicationMenuTemplate(win = null, editTarget = null) {
       if (editTarget.isDestroyed()) throw new Error("The editor has closed.");
       editTarget[role]();
     },
-  } : { role };
+  } : { role, label };
   const commandItem = (label, command) => ({
     label,
     ...(shortcuts[command] ? { accelerator: shortcuts[command] } : {}),
@@ -5645,102 +5703,102 @@ function applicationMenuTemplate(win = null, editTarget = null) {
     ...(win ? [] : [{
       label: "Octopus",
       submenu: [
-        { role: "about", label: "About Octopus" },
-        { label: "Check for Updates…", click: () => { void checkForUpdatesFromMenu(); } },
-        commandItem("Settings…", "open_settings"),
+        { role: "about", label: t("menu.app.about") },
+        { label: t("menu.app.checkForUpdates"), click: () => { void checkForUpdatesFromMenu(); } },
+        commandItem(t("settings.title") + "…", "open_settings"),
         { type: "separator" },
-        { role: "services" },
+        { role: "services", label: t("menu.app.services") },
         { type: "separator" },
-        { role: "hide", label: "Hide Octopus" },
-        { role: "hideOthers" },
-        { role: "unhide" },
+        { role: "hide", label: t("menu.app.hide") },
+        { role: "hideOthers", label: t("menu.app.hideOthers") },
+        { role: "unhide", label: t("menu.app.unhide") },
         { type: "separator" },
-        { role: "quit", label: "Quit Octopus" },
+        { role: "quit", label: t("menu.app.quit") },
       ],
     }]),
     {
-      label: "File",
+      label: win ? "File" : t("menu.file"),
       submenu: [
-        { label: "New Window", click: () => openNewClientWindowFromMenu(win ?? undefined),
+        { label: t("menu.file.newWindow"), click: () => openNewClientWindowFromMenu(win ?? undefined),
           ...(win ? { enabled: Boolean(token), accelerator: "Ctrl+Shift+N" } : {}) },
-        commandItem("New Tab", "new_workspace_tab"),
+        commandItem(t("menu.file.newTab"), "new_workspace_tab"),
         { type: "separator" },
-        commandItem("New Task", "new_chat"),
-        commandItem("Attach Files…", "attach_files"),
-        commandItem("Attach Projected File…", "attach_projected_file"),
-        commandItem("Copy Task as Markdown", "copy_task_markdown"),
-        commandItem("Copy Run ID", "copy_run_id"),
-        commandItem("Copy Working Directory", "copy_working_directory"),
-        commandItem("Pin or Unpin Task", "toggle_pin_task"),
+        commandItem(t("menu.file.newTask"), "new_chat"),
+        commandItem(t("menu.file.attachFiles"), "attach_files"),
+        commandItem(t("menu.file.attachProjectedFile"), "attach_projected_file"),
+        commandItem(t("menu.file.copyTaskAsMarkdown"), "copy_task_markdown"),
+        commandItem(t("menu.file.copyRunId"), "copy_run_id"),
+        commandItem(t("menu.file.copyWorkingDirectory"), "copy_working_directory"),
+        commandItem(t("menu.file.togglePinTask"), "toggle_pin_task"),
         { type: "separator" },
         ...(win ? [
-          commandItem("Settings…", "open_settings"),
+          commandItem(t("settings.title") + "…", "open_settings"),
           { type: "separator" },
-          { label: "Close Window", accelerator: "Alt+F4", click: () => win.close() },
-          { label: "Exit Octopus", click: () => app.quit() },
-        ] : [{ role: "close" }]),
+          { label: t("menu.file.closeWindow"), accelerator: "Alt+F4", click: () => win.close() },
+          { label: t("menu.file.exit"), click: () => app.quit() },
+        ] : [{ role: "close", label: t("menu.file.closeWindow") }]),
       ],
     },
     {
-      label: "Edit",
+      label: win ? "Edit" : t("menu.edit"),
       submenu: [
-        editItem("undo", "Undo", "Ctrl+Z"),
-        editItem("redo", "Redo", "Ctrl+Y"),
+        editItem("undo", t("common.undo"), "Ctrl+Z"),
+        editItem("redo", t("menu.edit.redo"), "Ctrl+Y"),
         { type: "separator" },
-        editItem("cut", "Cut", "Ctrl+X"),
-        editItem("copy", "Copy", "Ctrl+C"),
-        editItem("paste", "Paste", "Ctrl+V"),
-        editItem("selectAll", "Select All", "Ctrl+A"),
+        editItem("cut", t("menu.edit.cut"), "Ctrl+X"),
+        editItem("copy", t("menu.edit.copy"), "Ctrl+C"),
+        editItem("paste", t("menu.edit.paste"), "Ctrl+V"),
+        editItem("selectAll", t("menu.edit.selectAll"), "Ctrl+A"),
         { type: "separator" },
-        commandItem("Toggle Dictation", "start_dictation"),
+        commandItem(t("menu.edit.toggleDictation"), "start_dictation"),
       ],
     },
     {
-      label: "View",
+      label: win ? "View" : t("menu.view"),
       submenu: [
-        commandItem("Command Menu…", "open_command_menu"),
-        commandItem("Open Browser", "focus_browser_address"),
+        commandItem(t("menu.view.commandMenu"), "open_command_menu"),
+        commandItem(t("menu.view.openBrowser"), "focus_browser_address"),
         { type: "separator" },
-        commandItem("Back", "navigate_back"),
-        commandItem("Forward", "navigate_forward"),
-        commandItem("Previous Surface", "previous_surface"),
-        commandItem("Next Surface", "next_surface"),
+        commandItem(t("command.navigate_back.label"), "navigate_back"),
+        commandItem(t("command.navigate_forward.label"), "navigate_forward"),
+        commandItem(t("menu.view.previousSurface"), "previous_surface"),
+        commandItem(t("menu.view.nextSurface"), "next_surface"),
         { type: "separator" },
-        commandItem("Toggle Sidebar", "toggle_sidebar"),
-        commandItem("Toggle Split View", "toggle_split"),
-        commandItem("Toggle Task Summary", "toggle_task_summary"),
-        commandItem("Open Terminal", "open_terminal"),
-        commandItem("Open Task Browser", "open_browser"),
-        commandItem("Open Worker Environment Changes", "open_changes"),
-        commandItem("Open Model Picker", "open_model_picker"),
-        commandItem("Open Side Task", "open_side_task"),
+        commandItem(t("menu.view.toggleSidebar"), "toggle_sidebar"),
+        commandItem(t("menu.view.toggleSplit"), "toggle_split"),
+        commandItem(t("menu.view.toggleTaskSummary"), "toggle_task_summary"),
+        commandItem(t("menu.view.openTerminal"), "open_terminal"),
+        commandItem(t("menu.view.openTaskBrowser"), "open_browser"),
+        commandItem(t("menu.view.openChanges"), "open_changes"),
+        commandItem(t("menu.view.openModelPicker"), "open_model_picker"),
+        commandItem(t("menu.view.openSideTask"), "open_side_task"),
         { type: "separator" },
         ...(win ? [
-          { label: "Zoom In", accelerator: "Ctrl+Plus", click: () => updateAppZoomFactor(appZoomFactor + APP_ZOOM_STEP) },
-          { label: "Zoom Out", accelerator: "Ctrl+-", click: () => updateAppZoomFactor(appZoomFactor - APP_ZOOM_STEP) },
-          { label: "Actual Size", accelerator: "Ctrl+0", click: () => updateAppZoomFactor(DEFAULT_APP_ZOOM_FACTOR) },
+          { label: t("menu.view.zoomIn"), accelerator: "Ctrl+Plus", click: () => updateAppZoomFactor(appZoomFactor + APP_ZOOM_STEP) },
+          { label: t("menu.view.zoomOut"), accelerator: "Ctrl+-", click: () => updateAppZoomFactor(appZoomFactor - APP_ZOOM_STEP) },
+          { label: t("menu.view.actualSize"), accelerator: "Ctrl+0", click: () => updateAppZoomFactor(DEFAULT_APP_ZOOM_FACTOR) },
           { type: "separator" },
-          { label: win.isFullScreen() ? "Exit Full Screen" : "Full Screen", accelerator: "F11", click: () => win.setFullScreen(!win.isFullScreen()) },
+          { label: win.isFullScreen() ? t("menu.view.exitFullScreen") : t("menu.view.fullScreen"), accelerator: "F11", click: () => win.setFullScreen(!win.isFullScreen()) },
           ...windowsWindowList(win),
-        ] : [{ role: "togglefullscreen" }]),
+        ] : [{ role: "togglefullscreen", label: t("menu.view.toggleFullScreen") }]),
       ],
     },
-    ...(win ? [] : [{ role: "windowMenu" }]),
+    ...(win ? [] : [{ role: "windowMenu", label: t("menu.window") }]),
     {
-      label: "Help", role: "help",
+      label: win ? "Help" : t("menu.help"), role: "help",
       submenu: [
-        { label: "Documentation", click: () => openHelpLink("https://github.com/miuuyy/Octopus-SI-OS/blob/main/docs/client.md") },
-        { label: "Troubleshooting", click: () => openHelpLink("https://github.com/miuuyy/Octopus-SI-OS/blob/main/TROUBLESHOOTING.md") },
+        { label: t("menu.help.documentation"), click: () => openHelpLink("https://github.com/miuuyy/Octopus-SI-OS/blob/main/docs/client.md") },
+        { label: t("menu.help.troubleshooting"), click: () => openHelpLink("https://github.com/miuuyy/Octopus-SI-OS/blob/main/TROUBLESHOOTING.md") },
         { type: "separator" },
-        { label: "Report a Problem…", click: () => {
+        { label: t("menu.help.reportProblem"), click: () => {
           const source = win ?? BrowserWindow.getFocusedWindow();
           getClientSupportHost().open(authenticatedClientWindowToken(source));
         } },
         ...(win ? [
-          { label: "Check for Updates…", click: () => { void checkForUpdatesFromMenu(); } },
-          { label: "Release Notes", click: () => openHelpLink("https://github.com/miuuyy/Octopus-SI-OS/releases") },
+          { label: t("menu.app.checkForUpdates"), click: () => { void checkForUpdatesFromMenu(); } },
+          { label: t("menu.help.releaseNotes"), click: () => openHelpLink("https://github.com/miuuyy/Octopus-SI-OS/releases") },
           { type: "separator" },
-          { label: "About Octopus", click: () => app.showAboutPanel() },
+          { label: t("menu.app.about"), click: () => app.showAboutPanel() },
         ] : []),
       ],
     },
@@ -5748,7 +5806,7 @@ function applicationMenuTemplate(win = null, editTarget = null) {
 }
 
 function openHelpLink(url) {
-  void shell.openExternal(url).catch(() => dialog.showMessageBox({ type: "error", message: "Could not open your browser.", detail: url }));
+  void shell.openExternal(url).catch(() => dialog.showMessageBox({ type: "error", message: mainText("dialog.couldNotOpenBrowser"), detail: url }));
 }
 
 function sendNativeClientCommand(command) {

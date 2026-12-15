@@ -21,6 +21,18 @@ function readStored(): InterfaceLanguage {
 
 let current: InterfaceLanguage = readStored();
 
+function syncInterfaceLanguageToMain(language: InterfaceLanguage): void {
+  if (typeof window === "undefined") return;
+  try {
+    const request = window.octopusTransport?.setInterfaceLanguage?.(language);
+    if (request && typeof request.catch === "function") void request.catch(() => undefined);
+  } catch {
+    void 0;
+  }
+}
+
+syncInterfaceLanguageToMain(current);
+
 function systemLanguage(): string | undefined {
   return typeof navigator === "undefined" ? undefined : navigator.language;
 }
@@ -42,6 +54,7 @@ export function setInterfaceLanguage(next: InterfaceLanguage): InterfaceLanguage
     void 0;
   }
   applyDocumentLanguage();
+  syncInterfaceLanguageToMain(current);
   for (const listener of [...listeners]) listener();
   return current;
 }

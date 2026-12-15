@@ -3,6 +3,7 @@ const { execFile } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { promisify } = require("node:util");
+const { mainTranslate } = require("../shared/i18n/messages.ts");
 
 const MAX_CLIENT_FILE_BYTES = 100 * 1024 * 1024;
 const execFileAsync = promisify(execFile);
@@ -43,12 +44,12 @@ async function downloadClientFileCopy({ bytes, filename, root }) {
   throw new Error("No collision-free Downloads filename is available.");
 }
 
-async function saveClientFile({ browserWindow, bytes, dialog, filename }) {
+async function saveClientFile({ browserWindow, bytes, dialog, filename, translate = (key, params) => mainTranslate("en", key, params) }) {
   const content = boundedBytes(bytes);
   const suggestedFilename = safeFilename(filename);
   const result = await dialog.showSaveDialog(browserWindow, {
     defaultPath: suggestedFilename,
-    title: "Save file",
+    title: translate("dialog.saveFile"),
   });
   if (result.canceled || !result.filePath) return { saved: false };
   await fs.promises.mkdir(path.dirname(result.filePath), { recursive: true });

@@ -109,7 +109,7 @@ fs.mkdirSync(bundledAppRoot, { recursive: true });
 writeDesktopNotices(bundledAppRoot);
 publishClientPresentation({ sourceRoot: path.join(desktopNativeRoot, "pip"), buildReceipt: pipReceipt, destination: path.join(resourcesRoot, "native-presentation") });
 
-for (const item of ["dist", "electron", "package.json", "schemas", "distribution"]) {
+for (const item of ["dist", "electron", "package.json", "schemas", "distribution", "shared"]) {
   copyTree(path.join(appRoot, item), path.join(bundledAppRoot, item), { recursive: true });
 }
 fs.writeFileSync(path.join(bundledAppRoot, "build-info.json"), JSON.stringify({
