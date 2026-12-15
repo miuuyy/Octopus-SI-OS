@@ -3,6 +3,7 @@ import { OcButton, OcMenuItem, cx } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { Glyph } from "../IconGlyphs";
 import { OctopusSpinner } from "../navigation/OctopusSpinner";
+import { useTranslate } from "../../i18n/I18nProvider";
 import type { ApplicationConnectMode } from "./ApplicationConnectDialog";
 import type { ApplicationConnectionSummary } from "./applicationModel";
 
@@ -25,13 +26,14 @@ export function ApplicationConnectionControl({
   placement: "card" | "detail";
   summary: ApplicationConnectionSummary;
 }) {
+  const t = useTranslate();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const unavailableTitle = connectAvailable ? undefined : "Connect applications from the Octopus desktop client.";
+  const unavailableTitle = connectAvailable ? undefined : t("applications.connectionControl.desktopOnly");
   if (summary.status === "none") return null;
   if (summary.status === "checking") {
     return (
-      <OcButton aria-label={`Checking ${name} connection`} className="shrink-0 justify-center" disabled size="sm" variant="outline">
+      <OcButton aria-label={t("applications.connectionControl.checkingConnection", { name })} className="shrink-0 justify-center" disabled size="sm" variant="outline">
         <OctopusSpinner className="icon-xxs" />
       </OcButton>
     );
@@ -39,7 +41,7 @@ export function ApplicationConnectionControl({
   if (summary.status === "not_connected" && !disconnecting) {
     return (
       <OcButton
-        aria-label={`Connect ${name}`}
+        aria-label={t("applications.connectionControl.connectName", { name })}
         className="shrink-0"
         disabled={!connectAvailable}
         onClick={(event) => {
@@ -50,7 +52,7 @@ export function ApplicationConnectionControl({
         title={unavailableTitle}
         variant={placement === "detail" ? "primary" : "outline"}
       >
-        Connect
+        {t("applications.connectionControl.connect")}
       </OcButton>
     );
   }
@@ -58,17 +60,17 @@ export function ApplicationConnectionControl({
   const disconnectable = summary.moduleInterfaces.length > 0
     || summary.fields.some((field) => field.private_saved && summary.fieldInterfaces.includes(field.interface_id));
   const label = disconnecting
-    ? "Disconnecting…"
+    ? t("applications.connectionControl.disconnecting")
     : summary.status === "connected"
-      ? "Connected"
+      ? t("applications.connectionControl.connected")
       : summary.status === "expired"
-        ? "Reconnect required"
-        : "Connection issue";
+        ? t("applications.connectionControl.reconnectRequired")
+        : t("applications.connectionControl.connectionIssue");
   return (
     <>
       <OcButton
         aria-busy={disconnecting || undefined}
-        aria-label={`${name}: ${label}`}
+        aria-label={t("applications.connectionControl.statusAria", { name, label })}
         buttonRef={triggerRef}
         className="shrink-0 gap-1.5 text-sm"
         disabled={disconnecting}
@@ -93,7 +95,7 @@ export function ApplicationConnectionControl({
       </OcButton>
       <OcDropdown align="end" anchorRef={triggerRef} contentWidth="menu" onOpenChange={setMenuOpen} open={menuOpen}>
         {summary.status === "error" ? (
-          <OcMenuItem label="Check again" leadingIcon="retry" onClick={() => { setMenuOpen(false); onCheck(); }} role="menuitem" />
+          <OcMenuItem label={t("applications.connectionControl.checkAgain")} leadingIcon="retry" onClick={() => { setMenuOpen(false); onCheck(); }} role="menuitem" />
         ) : null}
         {manage ? (
           <OcMenuItem
@@ -105,14 +107,14 @@ export function ApplicationConnectionControl({
         ) : null}
         <OcMenuItem
           disabled={!connectAvailable}
-          label="Reconnect"
+          label={t("applications.connectionControl.reconnect")}
           leadingIcon="refresh"
           onClick={() => { setMenuOpen(false); onConnect("reconnect"); }}
           role="menuitem"
         />
         <OcMenuItem
           disabled={!connectAvailable || !disconnectable}
-          label="Disconnect"
+          label={t("applications.connectionControl.disconnect")}
           leadingIcon="logOut"
           onClick={() => { setMenuOpen(false); onDisconnect(); }}
           role="menuitem"

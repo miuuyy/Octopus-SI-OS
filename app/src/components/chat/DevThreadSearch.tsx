@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useTranslate } from "../../i18n/I18nProvider";
 import type { ChatRenderMessage } from "./types";
 
 export type DevThreadSearchHost = {
@@ -36,6 +37,7 @@ export function DevThreadSearch({
   turnKeyOf: (turn: readonly ChatRenderMessage[], index: number) => string;
   turns: readonly ChatRenderMessage[][];
 }) {
+  const t = useTranslate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -113,6 +115,10 @@ export function DevThreadSearch({
     setActiveIndex((index) => (index + direction + hits.length) % hits.length);
   };
   const hit = hits[activeIndex];
+  const statusText = status === "found" ? "" : status === "turn did not mount" ? t("chat.devThreadSearch.statusUnmounted")
+    : status === "not rendered in this view" ? t("chat.devThreadSearch.statusNotRendered")
+      : status === "found (context approximate)" ? t("chat.devThreadSearch.statusApproximate")
+        : status;
   return (
     <div
       data-dev-thread-search="true"
@@ -138,7 +144,7 @@ export function DevThreadSearch({
       <style>{`::highlight(${HIGHLIGHT_NAME}) { background-color: rgba(255, 196, 0, 0.55); color: inherit; }`}</style>
       <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
         <input
-          aria-label="Search conversation"
+          aria-label={t("chat.devThreadSearch.searchConversation")}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
@@ -146,7 +152,7 @@ export function DevThreadSearch({
               move(event.shiftKey ? -1 : 1);
             }
           }}
-          placeholder="Search messages, tools"
+          placeholder={t("chat.devThreadSearch.placeholder")}
           ref={inputRef}
           spellCheck={false}
           style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", outline: "none", color: "inherit", padding: "4px 6px" }}
@@ -155,13 +161,13 @@ export function DevThreadSearch({
         <span style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", opacity: 0.7, fontSize: 12 }}>
           {debouncedQuery.trim() ? `${hits.length ? activeIndex + 1 : 0} / ${hits.length}` : ""}
         </span>
-        <button aria-label="Previous match" disabled={!hits.length} onClick={() => move(-1)} style={buttonStyle} type="button">↑</button>
-        <button aria-label="Next match" disabled={!hits.length} onClick={() => move(1)} style={buttonStyle} type="button">↓</button>
-        <button aria-label="Close search" onClick={close} style={buttonStyle} type="button">✕</button>
+        <button aria-label={t("chat.devThreadSearch.previousMatch")} disabled={!hits.length} onClick={() => move(-1)} style={buttonStyle} type="button">↑</button>
+        <button aria-label={t("chat.devThreadSearch.nextMatch")} disabled={!hits.length} onClick={() => move(1)} style={buttonStyle} type="button">↓</button>
+        <button aria-label={t("chat.devThreadSearch.closeSearch")} onClick={close} style={buttonStyle} type="button">✕</button>
       </div>
       {hit ? (
         <div style={{ padding: "0 6px 2px", fontSize: 11, opacity: 0.65, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {hit.preview}{status && status !== "found" ? ` · ${status}` : ""}
+          {hit.preview}{statusText ? ` · ${statusText}` : ""}
         </div>
       ) : null}
     </div>

@@ -20,6 +20,7 @@ import rehypeKatex from "rehype-katex";
 import { useAppearance } from "../../appearance";
 import { openWebLink } from "../../clientBrowser";
 import { copyText } from "../../runtimeFormat";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { Glyph } from "../IconGlyphs";
 import { ShellTooltip } from "../shell/ShellTooltip";
 import type { HighlightedCode } from "./highlightCode";
@@ -303,10 +304,11 @@ function SafeMarkdownLink({ children, href = "", onOpenFile }: { children: React
 }
 
 function SafeMarkdownImage({ alt, revealKey, src }: { alt: string; revealKey?: string; src: string }) {
+  const t = useTranslate();
   const reveal = useStreamingReveal(revealKey);
   const [allowed, setAllowed] = useState(false);
   const [failed, setFailed] = useState(false);
-  let host = "external source";
+  let host = t("chat.messageContent.externalSource");
   let external = false;
   try {
     const parsed = new URL(src);
@@ -325,7 +327,7 @@ function SafeMarkdownImage({ alt, revealKey, src }: { alt: string; revealKey?: s
     return (
       <span className={joinClassNames("my-2 flex min-h-16 w-full items-center gap-3 rounded-xl border border-token-border bg-token-foreground/[0.025] px-3 py-2 text-sm text-token-description-foreground", reveal.className)} ref={reveal.ref}>
         <Glyph className="shrink-0" name="image" size={18} />
-        <span className="min-w-0"><strong className="block font-medium text-token-text-secondary">Image preview unavailable</strong><span className="block truncate">{alt || "The message does not provide an admitted media URL."}</span></span>
+        <span className="min-w-0"><strong className="block font-medium text-token-text-secondary">{t("chat.messageContent.imagePreviewUnavailable")}</strong><span className="block truncate">{alt || t("chat.messageContent.noMediaUrl")}</span></span>
       </span>
     );
   }
@@ -333,7 +335,7 @@ function SafeMarkdownImage({ alt, revealKey, src }: { alt: string; revealKey?: s
     return (
       <span className={joinClassNames("my-2 flex min-h-20 w-full items-center gap-3 rounded-xl border border-token-border bg-token-foreground/[0.025] px-3 py-2", reveal.className)} ref={reveal.ref}>
         <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-token-list-hover-background text-token-description-foreground"><Glyph name="image" size={18} /></span>
-        <span className="min-w-0 flex-1 text-sm"><strong className="block font-medium">{failed ? "Image could not be loaded" : "External image blocked"}</strong><span className="block truncate text-token-description-foreground">{alt || host}</span></span>
+        <span className="min-w-0 flex-1 text-sm"><strong className="block font-medium">{failed ? t("chat.messageContent.imageLoadFailed") : t("chat.messageContent.externalImageBlocked")}</strong><span className="block truncate text-token-description-foreground">{alt || host}</span></span>
         <button
           className="no-drag shrink-0 cursor-interaction rounded-lg bg-token-foreground px-2.5 py-1.5 text-sm text-token-main-surface-primary hover:opacity-90 focus:outline-none focus-visible:ring-1 focus-visible:ring-token-focus-border"
           onClick={() => {
@@ -342,7 +344,7 @@ function SafeMarkdownImage({ alt, revealKey, src }: { alt: string; revealKey?: s
           }}
           type="button"
         >
-          {failed ? "Retry" : "Load image"}
+          {failed ? t("common.retry") : t("chat.messageContent.loadImage")}
         </button>
       </span>
     );
@@ -641,6 +643,7 @@ function findHighlightPlugin(options: { query: string; offset: number; activeInd
 }
 
 function TableBlock({ children, lead, markdownSource }: { children: ReactNode; lead?: string; markdownSource: string }) {
+  const t = useTranslate();
   const reveal = useStreamingReveal(lead, true);
   const [copied, setCopied] = useState(false);
   const resetTimerRef = useRef<number | null>(null);
@@ -666,9 +669,9 @@ function TableBlock({ children, lead, markdownSource }: { children: ReactNode; l
       <div className="octopus-markdown-table-wrapper group relative" data-markdown-table tabIndex={-1}>
         <table className="octopus-markdown-text octopus-markdown-table">{children}</table>
         <div className="absolute end-0 top-0 select-none" data-markdown-copy="exclude">
-          <ShellTooltip label={copied ? "Copied" : "Copy table"}>
+          <ShellTooltip label={copied ? t("chat.messageContent.copied") : t("chat.messageContent.copyTable")}>
             <button
-              aria-label={copied ? "Copied" : "Copy table"}
+              aria-label={copied ? t("chat.messageContent.copied") : t("chat.messageContent.copyTable")}
               className="border-token-border no-drag cursor-interaction m-1 flex items-center gap-1 border whitespace-nowrap select-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 rounded-full electron:rounded-md text-token-text-tertiary enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background border-transparent electron:p-1 electron:[&>svg]:icon-sm justify-center p-0.5 group-[:not(:hover):not(:focus-within)]:pointer-events-none group-[:not(:hover):not(:focus-within)]:opacity-0"
               onClick={copyTable}
               type="button"
@@ -685,6 +688,7 @@ function TableBlock({ children, lead, markdownSource }: { children: ReactNode; l
 let mermaidRenderSequence = 0;
 
 function MermaidBlock({ reveal = NO_STREAMING_REVEAL, value }: { reveal?: StreamingReveal; value: string }) {
+  const t = useTranslate();
   const appearance = useAppearance();
   const systemDark = useSyncExternalStore(subscribeToColorScheme, systemPrefersDark, () => false);
   const theme = appearance.themeMode === "system" ? (systemDark ? "dark" : "light") : appearance.themeMode;
@@ -700,7 +704,7 @@ function MermaidBlock({ reveal = NO_STREAMING_REVEAL, value }: { reveal?: Stream
     setSvg("");
     setError("");
     if (value.length > 50_000) {
-      setError("Diagram source exceeds the 50 KB renderer limit.");
+      setError(t("chat.messageContent.diagramSourceTooLarge"));
       return;
     }
     void import("mermaid").then(async ({ default: mermaid }) => {
@@ -727,13 +731,13 @@ function MermaidBlock({ reveal = NO_STREAMING_REVEAL, value }: { reveal?: Stream
       const rendered = await mermaid.render(requestRenderId, value);
       if (!cancelled) setSvg(rendered.svg);
     }).catch((reason: unknown) => {
-      if (!cancelled) setError(reason instanceof Error ? reason.message : "The diagram could not be rendered.");
+      if (!cancelled) setError(reason instanceof Error ? reason.message : t("chat.messageContent.diagramCouldNotRender"));
     });
     return () => {
       cancelled = true;
       document.getElementById(`d${requestRenderId}`)?.remove();
     };
-  }, [appearance, renderId, systemDark, theme, value]);
+  }, [appearance, renderId, systemDark, t, theme, value]);
 
   useEffect(() => {
     if (!copied) return;
@@ -744,18 +748,18 @@ function MermaidBlock({ reveal = NO_STREAMING_REVEAL, value }: { reveal?: Stream
   return (
     <div className={joinClassNames("group/diagram relative my-2 w-full min-w-0 overflow-hidden rounded-xl border border-token-border bg-token-text-code-block-background text-token-foreground", reveal.className)} data-mermaid-diagram ref={reveal.ref}>
       <div className="flex min-h-8 items-center gap-2 px-2 text-sm text-token-description-foreground select-none">
-        <span className="min-w-0 flex-1 truncate">Mermaid diagram</span>
+        <span className="min-w-0 flex-1 truncate">{t("chat.messageContent.mermaidDiagram")}</span>
         <button
           aria-expanded={sourceOpen}
           className="no-drag cursor-interaction rounded-md px-1.5 py-0.5 hover:bg-token-list-hover-background focus:outline-none focus-visible:ring-1 focus-visible:ring-token-focus-border"
           onClick={() => setSourceOpen((open) => !open)}
           type="button"
         >
-          Source
+          {t("chat.messageContent.source")}
         </button>
-        <ShellTooltip label={copied ? "Copied" : "Copy diagram source"}>
+        <ShellTooltip label={copied ? t("chat.messageContent.copied") : t("chat.messageContent.copyDiagramSource")}>
           <button
-            aria-label={copied ? "Copied" : "Copy diagram source"}
+            aria-label={copied ? t("chat.messageContent.copied") : t("chat.messageContent.copyDiagramSource")}
             className="no-drag cursor-interaction rounded-md p-1 hover:bg-token-list-hover-background focus:outline-none focus-visible:ring-1 focus-visible:ring-token-focus-border"
             onClick={() => void copyText(value).then((didCopy) => setCopied(didCopy))}
             type="button"
@@ -769,19 +773,19 @@ function MermaidBlock({ reveal = NO_STREAMING_REVEAL, value }: { reveal?: Stream
         <div className="min-h-20 overflow-auto p-3">
           {svg ? (
             <div
-              aria-label="Mermaid diagram generated from the message"
+              aria-label={t("chat.messageContent.mermaidAria")}
               className="mx-auto min-w-fit [&_svg]:mx-auto [&_svg]:max-w-none"
               dangerouslySetInnerHTML={{ __html: svg }}
               role="img"
             />
           ) : error ? (
             <div className="flex min-h-20 flex-col items-center justify-center gap-1 px-4 py-3 text-center">
-              <strong className="text-sm font-medium">Diagram could not be rendered</strong>
+              <strong className="text-sm font-medium">{t("chat.messageContent.diagramRenderFailed")}</strong>
               <span className="max-w-xl text-xs text-token-description-foreground">{error}</span>
             </div>
           ) : (
             <div aria-live="polite" className="flex min-h-20 items-center justify-center text-sm text-token-description-foreground">
-              Rendering diagram…
+              {t("chat.messageContent.renderingDiagram")}
             </div>
           )}
         </div>
@@ -791,6 +795,7 @@ function MermaidBlock({ reveal = NO_STREAMING_REVEAL, value }: { reveal?: Stream
 }
 
 function CodeBlock({ language, reveal = NO_STREAMING_REVEAL, value }: { language: string; reveal?: StreamingReveal; value: string }) {
+  const t = useTranslate();
   const [copied, setCopied] = useState(false);
   const appearance = useAppearance();
   const systemDark = useSyncExternalStore(subscribeToColorScheme, systemPrefersDark, () => false);
@@ -823,9 +828,9 @@ function CodeBlock({ language, reveal = NO_STREAMING_REVEAL, value }: { language
         <div className="min-w-0 flex-1 truncate">{language}</div>
         <div className="ms-auto flex min-w-0 max-w-full items-center">
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-px" data-code-block-controls="" role="presentation">
-            <ShellTooltip label={shouldWrap ? "Disable word wrap" : "Enable word wrap"}>
+            <ShellTooltip label={shouldWrap ? t("chat.messageContent.disableWordWrap") : t("chat.messageContent.enableWordWrap")}>
               <button
-                aria-label={shouldWrap ? "Disable word wrap" : "Enable word wrap"}
+                aria-label={shouldWrap ? t("chat.messageContent.disableWordWrap") : t("chat.messageContent.enableWordWrap")}
                 aria-pressed={shouldWrap}
                 className={`border-token-border no-drag cursor-interaction flex items-center gap-1 border whitespace-nowrap select-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 rounded-full electron:rounded-md text-token-text-tertiary enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background border-transparent electron:p-1 electron:[&>svg]:icon-sm justify-center p-0.5${shouldWrap ? " text-token-foreground" : " hover:text-token-foreground"}`}
                 onClick={() => setCodeBlockWordWrap(!shouldWrap)}
@@ -836,9 +841,9 @@ function CodeBlock({ language, reveal = NO_STREAMING_REVEAL, value }: { language
                   : <WrapEnabledIcon className="icon-2xs" />}
               </button>
             </ShellTooltip>
-            <ShellTooltip label={copied ? "Copied" : "Copy code"}>
+            <ShellTooltip label={copied ? t("chat.messageContent.copied") : t("chat.messageContent.copyCode")}>
               <button
-                aria-label={copied ? "Copied" : "Copy code"}
+                aria-label={copied ? t("chat.messageContent.copied") : t("chat.messageContent.copyCode")}
                 className={`border-token-border no-drag cursor-interaction flex items-center gap-1 border whitespace-nowrap select-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 rounded-full electron:rounded-md text-token-text-tertiary enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background border-transparent electron:p-1 electron:[&>svg]:icon-sm justify-center p-0.5${copied ? " text-token-foreground" : " hover:text-token-foreground"}`}
                 onClick={() => {
                   copyText(value);

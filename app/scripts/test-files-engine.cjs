@@ -29,7 +29,9 @@ function evaluate(source, filename, dependencies = {}, globals = {}) {
   }).outputText;
   const module = { exports: {} }, localRequire = require("node:module").createRequire(filename);
   Function("module", "exports", "require", ...Object.keys(globals), code)(module, module.exports,
-    (name) => name in dependencies ? dependencies[name] : localRequire(name), ...Object.values(globals));
+    (name) => name in dependencies ? dependencies[name]
+      : name.endsWith("i18n/I18nProvider") ? { useTranslate: () => (key) => key, useI18n: () => ({ locale: "en", t: (key) => key }) }
+      : localRequire(name), ...Object.values(globals));
   return module.exports;
 }
 

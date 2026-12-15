@@ -8,6 +8,7 @@ import { useAppErrorToast } from "../toasts";
 import { useFixedVirtualRange } from "./useFixedVirtualRange";
 import { useProjectionGeneration } from "../projectionLive";
 import { ProjectionResourceFailure, ProjectionResourceIssue, ProjectionResourceLoading, useProjectionResource } from "./projectionResource";
+import { useTranslate, type Translate } from "../i18n/I18nProvider";
 
 type Props = {
   surface: ClientSurfaceDescriptor;
@@ -15,6 +16,7 @@ type Props = {
 };
 
 export function CustomProjectionSurface({ surface, query }: Props) {
+  const t = useTranslate();
   const projection = surface.projection;
   const generation = useProjectionGeneration();
   const load = useCallback(async () => {
@@ -31,7 +33,7 @@ export function CustomProjectionSurface({ surface, query }: Props) {
   const payload = state.data?.payload;
   const projected = useMemo(() => projection?.path ? readPath(payload, projection.path) : payload, [projection?.path, payload]);
   const rows = useMemo(() => array(projected), [projected]);
-  const columns = useMemo(() => projection?.columns ?? inferColumns(rows), [projection?.columns, rows]);
+  const columns = useMemo(() => projection?.columns ?? inferColumns(rows, t), [projection?.columns, rows, t]);
   const filteredRows = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return rows;
@@ -40,24 +42,24 @@ export function CustomProjectionSurface({ surface, query }: Props) {
   const virtualRows = useFixedVirtualRange({ count: filteredRows.length, itemSize: 29 });
 
   if (!projection) {
-    return <SurfaceEmpty glyph="descriptor" title="Surface descriptor incomplete" detail="custom.projection requires projection.method" />;
+    return <SurfaceEmpty glyph="descriptor" title={t("projection.customProjectionSurface.descriptorIncomplete")} detail={t("projection.customProjectionSurface.descriptorRequirement")} />;
   }
 
   if (!hasProjectionBridge()) {
-    return <SurfaceEmpty glyph={surface.glyph} title="Projection bridge unavailable" detail="Open this surface through the desktop app" />;
+    return <SurfaceEmpty glyph={surface.glyph} title={t("projection.customProjectionSurface.bridgeUnavailable")} detail={t("projection.customProjectionSurface.openDesktop")} />;
   }
 
   if (state.phase === "initial-loading") {
-    return <ProjectionResourceLoading label="Reading projection" />;
+    return <ProjectionResourceLoading label={t("projection.customProjectionSurface.reading")} />;
   }
 
   if (state.phase === "failed") {
-    return <ProjectionResourceFailure detail={state.error} onRetry={state.retry} retrying={false} title="Projection unavailable" />;
+    return <ProjectionResourceFailure detail={state.error} onRetry={state.retry} retrying={false} title={t("projection.customProjectionSurface.unavailable")} />;
   }
 
   return (
     <section className="custom-surface">
-      {state.error ? <ProjectionResourceIssue detail={state.error} onRetry={state.retry} retrying={state.phase === "refreshing"} title="Could not refresh this projection" /> : null}
+      {state.error ? <ProjectionResourceIssue detail={state.error} onRetry={state.retry} retrying={state.phase === "refreshing"} title={t("projection.customProjectionSurface.refreshFailed")} /> : null}
       <header className="custom-surface-head">
         <div>
           <span>{projection.title || surface.label}</span>
@@ -90,21 +92,22 @@ export function CustomProjectionSurface({ surface, query }: Props) {
               {virtualRows.end < filteredRows.length ? <tr aria-hidden="true" className="custom-table-spacer"><td colSpan={columns.length} style={{ height: (filteredRows.length - virtualRows.end) * 29 }} /></tr> : null}
             </tbody>
           </table>
-          {filteredRows.length === 0 ? <div className="panel-empty table-empty">no projection rows match search</div> : null}
+          {filteredRows.length === 0 ? <div className="panel-empty table-empty">{t("projection.customProjectionSurface.noRows")}</div> : null}
         </div>
       ) : (
-        <JsonPanel value={projected} preClassName="registry-json custom-json" copyLabel="Copy projection payload" />
+        <JsonPanel value={projected} preClassName="registry-json custom-json" copyLabel={t("projection.customProjectionSurface.copyPayload")} />
       )}
     </section>
   );
 }
 
 export function StaticSurface({ surface }: { surface: ClientSurfaceDescriptor }) {
+  const t = useTranslate();
   return (
     <section className="workspace-empty">
       <Glyph name={surface.glyph} size={28} />
       <strong>{surface.staticContent?.title || surface.label}</strong>
-      <span>{surface.staticContent?.body || "Static client surface descriptor is registered."}</span>
+      <span>{surface.staticContent?.body || t("projection.customProjectionSurface.staticRegistered")}</span>
     </section>
   );
 }
@@ -119,9 +122,9 @@ function SurfaceEmpty({ glyph, title, detail }: { glyph: ClientSurfaceDescriptor
   );
 }
 
-function inferColumns(rows: any[]): SurfaceProjectionColumn[] {
+function inferColumns(rows: any[], t: Translate): SurfaceProjectionColumn[] {
   const first = rows.find((row) => row && typeof row === "object" && !Array.isArray(row));
-  if (!first) return [{ key: "value", label: "value" }];
+  if (!first) return [{ key: "value", label: t("projection.customProjectionSurface.valueLabel") }];
   return Object.keys(first).slice(0, 6).map((key) => ({
     key,
     label: key,

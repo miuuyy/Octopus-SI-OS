@@ -12,6 +12,7 @@ import "../icon-glyphs/voice";
 import type { OctopusClientAccessProfile } from "../../electron";
 import { Glyph } from "../IconGlyphs";
 import { ShellTooltip } from "../shell/ShellTooltip";
+import { useTranslate } from "../../i18n/I18nProvider";
 import type { VoiceSession } from "./useVoiceSession";
 import { formatCallDuration, voicePresentation } from "./voicePresentation";
 import "./voice.css";
@@ -42,6 +43,7 @@ export function VoiceCallPuck({
   onOpenHome: () => void;
   session: VoiceSession;
 }) {
+  const t = useTranslate();
   const present = useIsPresent();
   const reducedMotion = useShouldReduceMotion();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -130,7 +132,7 @@ export function VoiceCallPuck({
   return (
     <motion.div
       {...homeSurfaceFade(reducedMotion)}
-      aria-label={`Home call: ${state.title}`}
+      aria-label={t("voice.callPuck.homeCallAria", { title: state.title })}
       className={`voice-call-puck${dragging ? " is-dragging" : ""}${muted ? " is-muted" : ""}`}
       onClick={openFromPanel}
       onPointerCancel={endDrag}
@@ -148,15 +150,15 @@ export function VoiceCallPuck({
         muted={muted}
         session={session}
       />
-      <ShellTooltip label="Open Home">
-        <button aria-label="Open Home call" className="voice-call-puck-copy" onClick={onOpenHome} type="button">
+      <ShellTooltip label={t("voice.callPuck.openHome")}>
+        <button aria-label={t("voice.callPuck.openHomeCall")} className="voice-call-puck-copy" onClick={onOpenHome} type="button">
           <span className="voice-call-puck-timer">{session.startedAtMs > 0 ? formatCallDuration(elapsedMs) : "–:––"}</span>
           <span className="voice-call-puck-status" role="status">{state.title}</span>
         </button>
       </ShellTooltip>
-      <ShellTooltip disabled={!state.canMute} label={muted ? "Unmute" : "Mute"}>
+      <ShellTooltip disabled={!state.canMute} label={muted ? t("voice.callPuck.unmute") : t("voice.callPuck.mute")}>
         <button
-          aria-label={muted ? "Unmute" : "Mute"}
+          aria-label={muted ? t("voice.callPuck.unmute") : t("voice.callPuck.mute")}
           aria-pressed={muted}
           className="voice-call-puck-action"
           disabled={!state.canMute}
@@ -166,9 +168,9 @@ export function VoiceCallPuck({
           <Glyph name={muted ? "microphoneOff" : "microphone"} size={18} />
         </button>
       </ShellTooltip>
-      <ShellTooltip disabled={!state.canEnd} label="End call; tasks keep running">
+      <ShellTooltip disabled={!state.canEnd} label={t("voice.callPuck.endCallHint")}>
         <button
-          aria-label="End call"
+          aria-label={t("voice.callPuck.endCall")}
           className="voice-call-puck-action is-end"
           disabled={!state.canEnd}
           onClick={() => { void session.end(); }}

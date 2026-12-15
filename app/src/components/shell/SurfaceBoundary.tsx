@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { OcButton } from "../../design-system/components";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { OctopusLoadingState } from "../OctopusLoadingLogo";
 
 export function SurfaceLoadingState({ label }: { label: string }) {
@@ -31,10 +32,17 @@ export class SurfaceRenderBoundary extends Component<{
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="surface-render-error" role="alert">
-        <strong>Tab content couldn’t render</strong>
-        <OcButton onClick={() => this.setState({ failed: false })} size="sm" variant="secondary">Try again</OcButton>
-      </div>
+      <SurfaceRenderFailure onRetry={() => this.setState({ failed: false })} />
     );
   }
+}
+
+function SurfaceRenderFailure({ onRetry }: { onRetry: () => void }) {
+  const t = useTranslate();
+  return (
+    <div className="surface-render-error" role="alert">
+      <strong>{t("shell.surfaceBoundary.tabCouldNotRender")}</strong>
+      <OcButton onClick={onRetry} size="sm" variant="secondary">{t("shell.surfaceBoundary.tryAgain")}</OcButton>
+    </div>
+  );
 }

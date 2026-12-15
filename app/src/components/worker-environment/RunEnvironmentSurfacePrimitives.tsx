@@ -3,6 +3,7 @@ import { OcButton, OcDialog, OcDialogFooter, OcDialogHeader, OcEmptyState } from
 import type { GlyphName } from "../IconGlyphs";
 import { Glyph } from "../IconGlyphs";
 import { OctopusEmptyState } from "../OctopusSurface";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function ManualRoomControlWarning({ glyph, onCancel, onContinue, open, title }: {
   glyph: GlyphName;
@@ -11,6 +12,7 @@ export function ManualRoomControlWarning({ glyph, onCancel, onContinue, open, ti
   open: boolean;
   title: string;
 }) {
+  const t = useTranslate();
   return (
     <OcDialog
       ariaLabelledBy="we-manual-control-title"
@@ -22,13 +24,13 @@ export function ManualRoomControlWarning({ glyph, onCancel, onContinue, open, ti
         <div className="we-manual-control-dialog__icon"><Glyph name={glyph} size={20} /></div>
         <OcDialogHeader
           className="we-manual-control-dialog__copy p-0"
-          description={<><span className="block">Your clicks, typing, navigation, and scrolling in this room viewer are not recorded in Octopus evidence.</span><span className="block">The agent may observe the resulting page state, but your actions will not appear in Movements.</span></>}
+          description={<><span className="block">{t("workerEnv.runEnvironmentSurfacePrimitives.warningRecorded")}</span><span className="block">{t("workerEnv.runEnvironmentSurfacePrimitives.warningObserved")}</span></>}
           title={title}
           titleId="we-manual-control-title"
         />
         <OcDialogFooter className="we-manual-control-dialog__actions">
-          <OcButton onClick={onCancel} variant="secondary">Cancel</OcButton>
-          <OcButton onClick={onContinue} variant="primary">Continue manually</OcButton>
+          <OcButton onClick={onCancel} variant="secondary">{t("common.cancel")}</OcButton>
+          <OcButton onClick={onContinue} variant="primary">{t("workerEnv.runEnvironmentSurfacePrimitives.continueManually")}</OcButton>
         </OcDialogFooter>
     </OcDialog>
   );

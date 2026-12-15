@@ -55,6 +55,7 @@ const artifactPreview = load("src/components/artifacts/ArtifactPreview.tsx", {
   "../chat/MessageContent": { MessageContent: ({ text }) => React.createElement("span", null, text) },
 });
 const filePreview = load("src/components/chat/ChatAttachmentFilePreview.tsx", {
+  "../../i18n/I18nProvider": { useTranslate },
   "../../design-system/components": {
     OcDialog: ({ children, ariaLabel }) => createPortal(React.createElement("div", { role: "dialog", "aria-modal": true, "aria-label": ariaLabel }, children), document.body),
     OcIconButton: ({ label, onClick }) => React.createElement("button", { "aria-label": label, onClick }, label),

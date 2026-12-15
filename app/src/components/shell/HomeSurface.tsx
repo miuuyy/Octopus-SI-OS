@@ -9,6 +9,7 @@ import { HomeWelcome } from "../voice/HomeWelcome";
 import { WorkspacePaneHeaderActionsProvider } from "./WorkspacePaneHeaderActions";
 import { ShellTooltip } from "./ShellTooltip";
 import { Glyph } from "../IconGlyphs";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 const VoiceView = lazy(() => import("../voice/VoiceView").then((module) => ({ default: module.VoiceView })));
 const loadHomeAgentActivityView = () => import("../voice/HomeAgentActivityView").then((module) => ({ default: module.HomeAgentActivityView }));
@@ -52,6 +53,7 @@ export function HomeSurface({
   workerEnvironmentSurfaces,
   topology,
 }: Props) {
+  const t = useTranslate();
   const homeActivity = useHomeRunActivity(homeRunId, true);
   const activityOpen = homeViewMode === "activity";
   const [widgetsOpen, setWidgetsOpen] = useState(false);
@@ -93,7 +95,7 @@ export function HomeSurface({
                 key="agent-activity"
                 transition={transition}
               >
-                <Suspense fallback={<SurfaceLoadingState label="Loading Home activity" />}>
+                <Suspense fallback={<SurfaceLoadingState label={t("shell.homeSurface.loadingActivity")} />}>
                   <HomeActivityContent
                     commandsActive={commandsActive && homeViewMode === "activity"}
                     onOpenFiles={onOpenFiles}
@@ -112,8 +114,8 @@ export function HomeSurface({
       <div className="home-surface-actions no-drag" data-home-surface-actions="true" data-ocean-obstacle="" data-voice-placement-obstacle="">
         <span className="home-pane-swap-action" ref={setSwapActionHost}>
           {!activityOpen ? (
-            <ShellTooltip asChild label="Home widgets" disabled={widgetsOpen} side="bottom">
-              <button aria-label="Home widgets" aria-expanded={widgetsOpen} className="app-titlebar-action no-drag"
+            <ShellTooltip asChild label={t("shell.homeSurface.widgets")} disabled={widgetsOpen} side="bottom">
+              <button aria-label={t("shell.homeSurface.widgets")} aria-expanded={widgetsOpen} className="app-titlebar-action no-drag"
                 data-state={widgetsOpen ? "open" : "closed"} data-titlebar-surface-action="home-widgets" type="button" onClick={() => {
                   onHomeViewModeChange?.("voice");
                   setWidgetsOpen((open) => !open);
@@ -121,8 +123,8 @@ export function HomeSurface({
             </ShellTooltip>
           ) : null}
         </span>
-        <ShellTooltip asChild label="Activity" disabled={activityOpen} side="bottom">
-          <button aria-label="Activity" aria-expanded={activityOpen} className="app-titlebar-action no-drag"
+        <ShellTooltip asChild label={t("shell.homeSurface.activity")} disabled={activityOpen} side="bottom">
+          <button aria-label={t("shell.homeSurface.activity")} aria-expanded={activityOpen} className="app-titlebar-action no-drag"
             data-state={activityOpen ? "open" : "closed"} type="button" onClick={() => {
               setWidgetsOpen(false);
               onHomeViewModeChange?.(activityOpen ? "voice" : "activity");

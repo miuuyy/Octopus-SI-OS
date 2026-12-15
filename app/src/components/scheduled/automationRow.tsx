@@ -2,6 +2,7 @@ import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "re
 import { OcMenuItem, OcSearchField, cx } from "../../design-system/components";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import { OcDropdown } from "../../design-system/OcDropdown";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 const ROW_CLASS = "automation-row @container group relative min-h-10 w-full rounded-lg px-3 py-3 text-start text-base";
 const ROW_HIT_CLASS = "focus-visible:ring-ring absolute inset-0 cursor-interaction rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-offset-0 disabled:cursor-default";
@@ -124,6 +125,7 @@ export function AutomationStatusToggle({
 }
 
 function AutomationRowMenu({ actions }: { actions: AutomationRowAction[] }) {
+  const t = useTranslate();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -132,7 +134,7 @@ function AutomationRowMenu({ actions }: { actions: AutomationRowAction[] }) {
       <button
         aria-expanded={open}
         aria-haspopup="menu"
-        aria-label="Trigger actions"
+        aria-label={t("scheduled.automationRow.triggerActions")}
         className={ROW_MENU_BUTTON_CLASS}
         data-state={open ? "open" : "closed"}
         onClick={(event) => {
@@ -144,7 +146,7 @@ function AutomationRowMenu({ actions }: { actions: AutomationRowAction[] }) {
       >
         <Glyph className="icon-xs" name="more" size={16} />
       </button>
-      <OcDropdown anchorRef={triggerRef} align="end" aria-label="Trigger actions" onOpenChange={setOpen} open={open} sideOffset={4} style={{ width: 208 }}>
+      <OcDropdown anchorRef={triggerRef} align="end" aria-label={t("scheduled.automationRow.triggerActions")} onOpenChange={setOpen} open={open} sideOffset={4} style={{ width: 208 }}>
         {actions.map((action) => (
           <OcMenuItem disabled={action.disabled} key={action.label} label={action.label} leadingIcon={action.glyph} onClick={action.onSelect} role="menuitem" tone={action.tone} />
         ))}

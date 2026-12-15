@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { OcButton, OcExpandableList, OcIconButton, OcMenuItem } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { Glyph } from "../IconGlyphs";
+import { useTranslate } from "../../i18n/I18nProvider";
 import "./catalog.css";
 
 export type CatalogInstalledRailProps<T> = {
@@ -25,8 +26,9 @@ export function CatalogInstalledRail<T>({
   onManage,
   onOpen,
   renderIcon,
-  title = "Installed",
+  title,
 }: CatalogInstalledRailProps<T>) {
+  const t = useTranslate();
   const containerRef = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
   const [capacity, setCapacity] = useState(items.length);
@@ -57,7 +59,7 @@ export function CatalogInstalledRail<T>({
           transition={reducedMotion ? { duration: 0 } : { duration: 0.24, ease: [0.2, 0, 0, 1] }}
         >
           <div className="flex items-center justify-between gap-3 border-b border-border/40 px-2 pb-2">
-            <h2 className="text-lg leading-6 font-medium text-default">{title}</h2>
+            <h2 className="text-lg leading-6 font-medium text-default">{title ?? t("catalog.primitives.installed")}</h2>
             <OcIconButton glyph="settings" label={manageLabel} onClick={onManage} size="sm" variant="ghost" />
           </div>
           <div className="px-2">
@@ -83,7 +85,7 @@ export function CatalogInstalledRail<T>({
               })}
               {hiddenItems.length ? (
                 <button
-                  aria-label={`${hiddenItems.length} more. ${manageLabel}`}
+                  aria-label={t("catalog.primitives.moreAria", { count: hiddenItems.length, manageLabel })}
                   className="group relative flex size-11 shrink-0 cursor-interaction items-center justify-center rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0"
                   onClick={onManage}
                   type="button"
@@ -98,7 +100,7 @@ export function CatalogInstalledRail<T>({
                     </span>
                   </span>
                   <span aria-hidden="true" className="pointer-events-none absolute start-1/2 top-full z-10 -translate-x-1/2 text-xs leading-4 whitespace-nowrap text-secondary opacity-0 transition-opacity duration-basic ease-out group-hover:opacity-100 group-focus-visible:opacity-100 group-has-[:focus-visible]/catalog-installed-row:translate-y-1 group-has-[:focus-visible]/catalog-installed-row:duration-0 motion-reduce:transition-none">
-                    {hiddenItems.length} more
+                    {t("catalog.primitives.more", { count: hiddenItems.length })}
                   </span>
                 </button>
               ) : null}
@@ -186,8 +188,9 @@ export function CatalogLogoStack({ children }: { children: ReactNode }) {
 export type CatalogBreadcrumbAncestor = { id: string; label: string; onClick: () => void };
 
 export function CatalogToolbarBreadcrumb({ ancestors = [], current }: { ancestors?: CatalogBreadcrumbAncestor[]; current: ReactNode }) {
+  const t = useTranslate();
   return (
-    <nav aria-label="Breadcrumb" className="no-drag flex min-w-0 items-center gap-1 text-base text-text-description">
+    <nav aria-label={t("catalog.primitives.breadcrumb")} className="no-drag flex min-w-0 items-center gap-1 text-base text-text-description">
       {ancestors.map((ancestor, index) => (
         <Fragment key={ancestor.id}>
           {index > 0 ? <CatalogBreadcrumbChevron /> : null}
@@ -213,6 +216,7 @@ export function CatalogSectionFilter({ onSelect, sections, selectedId }: {
   sections: readonly CatalogFilterSection[];
   selectedId: string | null;
 }) {
+  const t = useTranslate();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const select = (id: string | null) => {
@@ -221,9 +225,9 @@ export function CatalogSectionFilter({ onSelect, sections, selectedId }: {
   };
   return (
     <>
-      <OcIconButton buttonRef={triggerRef} className="shrink-0" glyph="filter" label="Filter sections" onClick={() => setOpen(true)} size="sm" variant="ghost" />
+      <OcIconButton buttonRef={triggerRef} className="shrink-0" glyph="filter" label={t("catalog.primitives.filterSections")} onClick={() => setOpen(true)} size="sm" variant="ghost" />
       <OcDropdown align="end" anchorRef={triggerRef} contentWidth="menu" onOpenChange={setOpen} open={open}>
-        <OcMenuItem label="All" onClick={() => select(null)} role="menuitem" trailing={selectedId === null ? <Glyph name="check" size={14} /> : null} />
+        <OcMenuItem label={t("catalog.primitives.all")} onClick={() => select(null)} role="menuitem" trailing={selectedId === null ? <Glyph name="check" size={14} /> : null} />
         {sections.map((section) => (
           <OcMenuItem key={section.id} label={section.title} onClick={() => select(section.id)} role="menuitem" trailing={section.id === selectedId ? <Glyph name="check" size={14} /> : null} />
         ))}

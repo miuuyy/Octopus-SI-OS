@@ -18,6 +18,7 @@ import {
 import { Sidebar } from "../Sidebar";
 import { NavigationMenuBar } from "./NavigationMenuBar";
 import { TopSystemTray } from "./NavigationRail";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { DashboardViewMenu } from "./DashboardViewMenu";
 import { WorkspacePaneHeaderActionsProvider } from "./WorkspacePaneHeaderActions";
 import { SurfacePage } from "./SurfacePage";
@@ -246,6 +247,7 @@ export function AppShell({
   onNavigateForward,
   children,
 }: Props) {
+  const t = useTranslate();
   const viewportWidth = useViewportWidth();
   const reduceMotion = useShouldReduceMotion();
   const isElectron = Boolean(window.octopusTransport);
@@ -966,7 +968,7 @@ export function AppShell({
       <div className="app-shell-page">
         <div className="app-shell-page-region" aria-hidden={overlayActive || undefined} inert={overlayActive || undefined}>
           {compactSidebar && sidebarOpen ? (
-            <button aria-label="Close navigation" className="app-shell-sidebar-backdrop" onClick={() => setSidebarOpen(false)} type="button" />
+            <button aria-label={t("shell.appShell.closeNavigation")} className="app-shell-sidebar-backdrop" onClick={() => setSidebarOpen(false)} type="button" />
           ) : null}
 
           <motion.aside
@@ -985,7 +987,7 @@ export function AppShell({
 
             {sidebarOpen || sidebarResizing ? (
               <PanelResizeHandle
-                ariaLabel="Resize sidebar"
+                ariaLabel={t("shell.appShell.resizeSidebar")}
                 className="app-shell-sidebar-resizer"
                 defaultSize={SIDEBAR_DEFAULT_WIDTH}
                 edge="right"
@@ -1102,6 +1104,7 @@ function InboxOverlayContainer({
   setSidebarResizing: (resizing: boolean) => void;
   sidebarMaximumWidth: number;
 }) {
+  const t = useTranslate();
   const containerRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
 
@@ -1119,13 +1122,13 @@ function InboxOverlayContainer({
   }, []);
 
   return (
-    <div aria-label="Inbox" className="shell-overlay-layout inbox-overlay-page" ref={containerRef} role="region" tabIndex={-1}>
+    <div aria-label={t("shell.appShell.inbox")} className="shell-overlay-layout inbox-overlay-page" ref={containerRef} role="region" tabIndex={-1}>
       <aside className="shell-overlay-rail inbox-overlay-rail">
         <div className="inbox-overlay-rail-scroll">
           {activityContent}
         </div>
         <PanelResizeHandle
-          ariaLabel="Resize Inbox sidebar"
+          ariaLabel={t("shell.appShell.resizeInboxSidebar")}
           className="app-shell-sidebar-resizer"
           collapsible={false}
           defaultSize={SIDEBAR_DEFAULT_WIDTH}

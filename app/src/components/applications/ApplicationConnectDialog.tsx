@@ -3,6 +3,7 @@ import type { OctopusApplicationConnectionProgress, OctopusApplicationConnection
 import { OcButton, OcDialog, OcIconButton } from "../../design-system/components";
 import { OctopusSpinner } from "../navigation/OctopusSpinner";
 import { copyText } from "../../runtimeFormat";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import {
   canConnectApplications,
   cancelApplicationConnection,
@@ -28,18 +29,18 @@ type ConnectPhase = "ready" | "connecting" | "success" | "error";
 
 type Blurb = { title?: string; description: string };
 
-const DEFAULT_BLURBS = (name: string): Blurb[] => [
+const DEFAULT_BLURBS = (name: string, t: Translate): Blurb[] => [
   {
-    title: "Permissions always respected",
-    description: `Octopus uses ${name} only in Home and projects where you allow it, and only in tasks connected to it.`,
+    title: t("applications.connectDialog.permissionsTitle"),
+    description: t("applications.connectDialog.permissionsDescription", { name }),
   },
   {
-    title: "Stays in your Octopus Home",
-    description: "Connection details are saved privately on this computer. Disconnect anytime to remove access.",
+    title: t("applications.connectDialog.staysInHomeTitle"),
+    description: t("applications.connectDialog.staysInHomeDescription"),
   },
   {
-    title: "Applications may introduce risk",
-    description: "Applications are designed to respect your privacy, but content they bring into a task may try to mislead it.",
+    title: t("applications.connectDialog.riskTitle"),
+    description: t("applications.connectDialog.riskDescription"),
   },
 ];
 
@@ -130,6 +131,7 @@ function ConnectDialogContent({
   summary: ApplicationConnectionSummary;
   titleId: string;
 }) {
+  const t = useTranslate();
   const formId = useId();
   const [phase, setPhase] = useState<ConnectPhase>("ready");
   const [values, setValues] = useState<Record<string, string>>({});
@@ -146,7 +148,7 @@ function ConnectDialogContent({
   const fields = summary.fields;
   const blurbs: Blurb[] = application.connection?.disclosure.length
     ? application.connection.disclosure.map((description) => ({ description }))
-    : DEFAULT_BLURBS(name);
+    : DEFAULT_BLURBS(name, t);
   const help = application.connection?.help ?? null;
 
   useEffect(() => {
@@ -226,7 +228,7 @@ function ConnectDialogContent({
         const result = await connectApplicationInterface({ operationId, applicationId: application.id, interfaceId, input: typedValues(interfaceId) });
         if (!current() || operationRef.current?.operationId !== operationId) return;
         operationRef.current = null;
-        if (result.state !== "connected") throw new Error(result.message || connectionFailureCopy(result.state, name));
+        if (result.state !== "connected") throw new Error(result.message || connectionFailureCopy(result.state, name, t));
         connectedAccount = result.account ?? connectedAccount;
       }
       if (!current()) return;
@@ -238,7 +240,7 @@ function ConnectDialogContent({
       operationRef.current = null;
       setSaving(false);
       setProgress(null);
-      setError(formatProjectionError(failure) || `Couldn't connect ${name}. Try again.`);
+      setError(formatProjectionError(failure) || t("applications.connectDialog.connectFailed", { name }));
       setPhase("error");
     } finally {
       if (mountedRef.current) setSaving(false);
@@ -249,12 +251,12 @@ function ConnectDialogContent({
   const connecting = phase === "connecting";
   const showTaskSetup = phase === "success" && (application.receives_events || application.has_task_tools || application.category === "artifact");
   const primaryLabel = phase === "success"
-    ? showTaskSetup ? "See task setup" : "Done"
+    ? showTaskSetup ? t("applications.connectDialog.seeTaskSetup") : t("common.done")
     : phase === "error"
-      ? "Try again"
+      ? t("applications.connectDialog.tryAgain")
       : connecting
-        ? "Connecting…"
-        : `Connect ${name}`;
+        ? t("applications.connectDialog.connecting")
+        : t("applications.connectDialog.connectName", { name });
   const header = (
     <div className="flex flex-col items-center gap-4">
       <ConnectLogoRow>
@@ -262,7 +264,7 @@ function ConnectDialogContent({
       </ConnectLogoRow>
       <div className="flex flex-col items-center gap-1 text-center">
         <h2 className="heading-dialog m-0 font-semibold text-default" id={titleId}>
-          {phase === "success" ? `${name} is now connected` : `Connect ${name}`}
+          {phase === "success" ? t("applications.connectDialog.connectedName", { name }) : t("applications.connectDialog.connectName", { name })}
         </h2>
         {phase === "success" ? (
           account ? (
@@ -270,8 +272,8 @@ function ConnectDialogContent({
               <div className="text-sm text-default">{account.label}</div>
               {account.detail ? <div className="text-sm text-secondary">{account.detail}</div> : null}
             </>
-          ) : <div className="text-sm text-secondary">Saved privately in this Octopus Home</div>
-        ) : application.developer ? <div className="text-sm text-secondary">Developed by {application.developer}</div> : null}
+          ) : <div className="text-sm text-secondary">{t("applications.connectDialog.savedPrivately")}</div>
+        ) : application.developer ? <div className="text-sm text-secondary">{t("applications.connectDialog.developedBy", { developer: application.developer })}</div> : null}
       </div>
     </div>
   );
@@ -283,7 +285,7 @@ function ConnectDialogContent({
         className="absolute top-4 right-4"
         disabled={saving}
         glyph="close"
-        label="Close"
+        label={t("applications.connectDialog.close")}
         onClick={onClose}
       />
       {header}
@@ -291,7 +293,7 @@ function ConnectDialogContent({
         <div className="vertical-scroll-fade-mask min-h-0 overflow-y-auto [--edge-fade-distance:1rem]">
           {phase === "success" ? (
             <div className="flex flex-col gap-2">
-              <div className="text-sm font-medium text-default select-none">Project availability</div>
+              <div className="text-sm font-medium text-default select-none">{t("applications.connectDialog.projectAvailability")}</div>
               <ApplicationAvailabilityList
                 application={application}
                 onChange={(state, next) => onAvailabilityChange(application, state, next)}
@@ -318,7 +320,7 @@ function ConnectDialogContent({
                       value={values[configurationFieldKey(field)] ?? ""}
                     />
                   ))}
-                  {invalid ? <div className="text-sm text-danger" role="alert">Check the setup fields and try again</div> : null}
+                  {invalid ? <div className="text-sm text-danger" role="alert">{t("applications.connectDialog.checkSetupFields")}</div> : null}
                 </form>
               ) : null}
               {help ? (
@@ -329,7 +331,7 @@ function ConnectDialogContent({
               {progress ? <ConnectProgress progress={progress} /> : null}
               <ConnectDisclosure blurbs={blurbs} />
               {phase === "error" && error ? <div className="text-center text-sm text-danger" role="alert">{error}</div> : null}
-              {!connectAvailable ? <div className="text-center text-sm text-token-description-foreground">Connect applications from the Octopus desktop client.</div> : null}
+              {!connectAvailable ? <div className="text-center text-sm text-token-description-foreground">{t("applications.connectDialog.desktopOnly")}</div> : null}
             </div>
           )}
         </div>
@@ -353,10 +355,10 @@ function ConnectDialogContent({
           </span>
         </OcButton>
         {showTaskSetup ? (
-          <OcButton className="w-full justify-center rounded-full! px-5 py-2 text-base" onClick={onClose} size="md" variant="ghost">Done</OcButton>
+          <OcButton className="w-full justify-center rounded-full! px-5 py-2 text-base" onClick={onClose} size="md" variant="ghost">{t("common.done")}</OcButton>
         ) : null}
         {connecting && !saving ? (
-          <OcButton className="w-full justify-center rounded-full! px-5 py-2 text-base" onClick={cancelAttempt} size="md" variant="ghost">Cancel</OcButton>
+          <OcButton className="w-full justify-center rounded-full! px-5 py-2 text-base" onClick={cancelAttempt} size="md" variant="ghost">{t("common.cancel")}</OcButton>
         ) : null}
       </div>
     </div>
@@ -370,13 +372,14 @@ function ConnectField({ disabled, field, invalid, onChange, value }: {
   onChange: (value: string) => void;
   value: string;
 }) {
+  const t = useTranslate();
   const id = useId();
   const environment = field.source === "environment" || field.source === "both";
   const placeholder = field.private_saved
-    ? "Leave blank to keep the saved value"
+    ? t("applications.connectDialog.leaveBlank")
     : environment
-      ? "Set in the environment Octopus starts with"
-      : field.placeholder || (field.required ? "" : "Optional");
+      ? t("applications.connectDialog.environmentPlaceholder")
+      : field.placeholder || (field.required ? "" : t("applications.connectDialog.optional"));
   return (
     <div className="flex flex-col gap-2">
       <label className="text-sm font-medium text-default select-none" htmlFor={id}>{field.label}</label>
@@ -403,6 +406,7 @@ function ConnectField({ disabled, field, invalid, onChange, value }: {
 }
 
 function ConnectProgress({ progress }: { progress: OctopusApplicationConnectionProgress }) {
+  const t = useTranslate();
   const [copied, setCopied] = useState(false);
   useEffect(() => setCopied(false), [progress.code]);
   return (
@@ -413,7 +417,7 @@ function ConnectProgress({ progress }: { progress: OctopusApplicationConnectionP
           <span className="cursor-text text-2xl font-semibold tracking-[0.18em] text-default lining-nums tabular-nums select-text [font-feature-settings:'cv08'_on]">{progress.code}</span>
           <OcIconButton
             glyph={copied ? "check" : "copy"}
-            label={copied ? "Copied" : "Copy code"}
+            label={copied ? t("applications.connectDialog.copied") : t("applications.connectDialog.copyCode")}
             onClick={() => {
               void copyText(progress.code ?? "").then(() => setCopied(true), () => setCopied(false));
             }}
@@ -428,7 +432,7 @@ function ConnectProgress({ progress }: { progress: OctopusApplicationConnectionP
           trailingIcon="openExternal"
           variant="secondary"
         >
-          Open in browser
+          {t("applications.connectDialog.openInBrowser")}
         </OcButton>
       ) : null}
     </div>
@@ -448,10 +452,10 @@ function ConnectDisclosure({ blurbs }: { blurbs: Blurb[] }) {
   );
 }
 
-function connectionFailureCopy(state: OctopusApplicationConnectionState["state"], name: string): string {
-  if (state === "expired") return `${name} needs to be connected again.`;
-  if (state === "not_connected") return `${name} was not connected.`;
-  return `Couldn't connect ${name}. Try again.`;
+function connectionFailureCopy(state: OctopusApplicationConnectionState["state"], name: string, t: Translate): string {
+  if (state === "expired") return t("applications.connectDialog.expired", { name });
+  if (state === "not_connected") return t("applications.connectDialog.notConnected", { name });
+  return t("applications.connectDialog.connectFailed", { name });
 }
 
 function validUrl(value: string): boolean {

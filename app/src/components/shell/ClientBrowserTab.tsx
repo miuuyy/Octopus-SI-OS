@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type Ref } from "react";
 import { resolveClientBrowserAddress, type ClientBrowserRequest, type ClientBrowserState } from "../../clientBrowser";
 import { OcIconButton } from "../../design-system/components";
 import { appToast } from "../../toasts";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function ClientBrowserTab({ id, active, addressRef, initialUrl }: { id: string; active: boolean; addressRef?: Ref<HTMLInputElement>; initialUrl: string }) {
+  const t = useTranslate();
   const [state, setState] = useState<ClientBrowserState | null>(null);
   const [address, setAddress] = useState(initialUrl);
   const editingAddress = useRef(false);
@@ -68,11 +70,11 @@ export function ClientBrowserTab({ id, active, addressRef, initialUrl }: { id: s
         void action({ action: "navigate", id, url });
       } catch (error) { appToast.danger(error instanceof Error ? error.message : String(error)); }
     }}>
-      <OcIconButton glyph="arrowLeft" label="Back" disabled={!state?.canGoBack} onClick={() => void action({ action: "back", id })} />
-      <OcIconButton className="rotate-180" glyph="arrowLeft" label="Forward" disabled={!state?.canGoForward} onClick={() => void action({ action: "forward", id })} />
-      <OcIconButton glyph={state?.loading ? "close" : "refresh"} label={state?.loading ? "Stop loading" : "Reload"} onClick={() => void action({ action: state?.loading ? "stop" : "reload", id })} />
+      <OcIconButton glyph="arrowLeft" label={t("shell.clientBrowserTab.back")} disabled={!state?.canGoBack} onClick={() => void action({ action: "back", id })} />
+      <OcIconButton className="rotate-180" glyph="arrowLeft" label={t("shell.clientBrowserTab.forward")} disabled={!state?.canGoForward} onClick={() => void action({ action: "forward", id })} />
+      <OcIconButton glyph={state?.loading ? "close" : "refresh"} label={state?.loading ? t("shell.clientBrowserTab.stopLoading") : t("shell.clientBrowserTab.reload")} onClick={() => void action({ action: state?.loading ? "stop" : "reload", id })} />
       <input
-        aria-label="Search or enter a URL"
+        aria-label={t("shell.clientBrowserTab.addressLabel")}
         autoCapitalize="none"
         autoComplete="off"
         className="min-w-0 flex-1 rounded-lg border border-token-border bg-transparent px-3 py-1.5 text-sm"
@@ -89,14 +91,14 @@ export function ClientBrowserTab({ id, active, addressRef, initialUrl }: { id: s
           setAddress(state?.url ?? "");
           event.currentTarget.select();
         }}
-        placeholder="Search or enter a URL"
+        placeholder={t("shell.clientBrowserTab.addressLabel")}
         ref={addressRef}
         spellCheck={false}
         value={address}
       />
-      <OcIconButton glyph="openExternal" label="Open in default browser" onClick={() => { if (state?.url) window.open(state.url, "_blank", "noopener,noreferrer"); }} />
+      <OcIconButton glyph="openExternal" label={t("shell.clientBrowserTab.openDefaultBrowser")} onClick={() => { if (state?.url) window.open(state.url, "_blank", "noopener,noreferrer"); }} />
     </form>
-    <div className="relative min-h-0 flex-1" ref={viewport} aria-label="Browser page">
+    <div className="relative min-h-0 flex-1" ref={viewport} aria-label={t("shell.clientBrowserTab.pageAria")}>
       {state?.error ? <p role="alert" className="p-4 text-sm">{state.error}</p> : null}
     </div>
   </div>;

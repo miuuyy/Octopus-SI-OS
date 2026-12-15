@@ -224,14 +224,14 @@ export function DesktopTitleBar({
   const sidebarButton = !systemOverlayOpen && sidebarAvailable ? <TitlebarButton
     buttonRef={sidebarToggleRef}
     glyph={sidebarOpen ? "sidebarOpen" : "sidebarClosed"}
-    label={`${sidebarOpen ? "Hide" : "Show"} sidebar`}
+    label={sidebarOpen ? t("shell.titlebar.hideSidebar") : t("shell.titlebar.showSidebar")}
     onClick={onToggleSidebar}
     shortcut={formatKeyboardShortcuts(shortcuts.toggle_sidebar ?? [])}
   /> : null;
 
   return (
     <header
-      aria-label="Window navigation"
+      aria-label={t("shell.titlebar.windowNavigation")}
       className={`app-titlebar${chromeRevealed ? " is-chrome-revealed" : " is-chrome-hidden"}${isElectron ? " is-electron" : ""}${fullScreen ? " is-fullscreen" : ""}${secondaryPaneOpen ? " has-secondary-pane" : ""}`}
       ref={headerRef}
       style={{
@@ -247,7 +247,7 @@ export function DesktopTitleBar({
             <TitlebarButton
               disabled={!canNavigateBack}
               glyph="navigateBack"
-              label="Back"
+              label={t("shell.titlebar.back")}
               onClick={onNavigateBack}
               shortcut={formatKeyboardShortcuts(shortcuts.navigate_back ?? [])}
             />
@@ -255,7 +255,7 @@ export function DesktopTitleBar({
               disabled={!canNavigateForward}
               glyph="navigateBack"
               glyphClassName="-scale-x-100"
-              label="Forward"
+              label={t("shell.titlebar.forward")}
               onClick={onNavigateForward}
               shortcut={formatKeyboardShortcuts(shortcuts.navigate_forward ?? [])}
             />
@@ -294,7 +294,7 @@ export function DesktopTitleBar({
         {!systemOverlayOpen && !primaryPaneBlocked && surfaceTitle ? (
           <div className="app-titlebar-surface-title-inline">
             <button
-              aria-label={onSurfaceTitleClick ? `Close ${surfaceTitle}` : surfaceTitle}
+              aria-label={onSurfaceTitleClick ? t("shell.titlebar.closeTitle", { title: surfaceTitle }) : surfaceTitle}
               className="app-titlebar-surface-title no-drag"
               onClick={onSurfaceTitleClick}
               type="button"

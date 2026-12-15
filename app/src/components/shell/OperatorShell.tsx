@@ -113,6 +113,7 @@ import { useOctopusOsProjects } from "../../shell/useOctopusOsProjects";
 import { activeDestinationStorageKey, clientNavigationDestinations, navigationSectionForSurface, navigationSectionLabel, type ClientNavigationSection } from "../../shell/navigation";
 import { useChatWorkspace } from "../chat/useChatWorkspace";
 import { projectAssistantCodeComments } from "../chat/assistantDirectives";
+import { useTranslate } from "../../i18n/I18nProvider";
 import {
   collectTaskSources,
   OPEN_TASK_SOURCES_PANE_EVENT,
@@ -238,6 +239,7 @@ export function OperatorShell({
   runtimeHost: RuntimeHostView;
   watcherProfile?: import("../../electron").OctopusWatchProfile | null;
 }) {
+  const t = useTranslate();
   ensureLabSidebarSeeds(accessProfile);
   const windowStateStorage = clientWindowStateStorage(clientWindow.scope);
   const initialTargetConsumptionKey = clientWindowStateKey(
@@ -770,7 +772,7 @@ export function OperatorShell({
       writeSecondaryPaneState(accessProfile, homeRunId, clientWindow.scope, workspacePaneState, paneScope);
       if (clientWindowInitialTarget) window.sessionStorage.setItem(initialTargetConsumptionKey, "true");
     } catch (error) {
-      appToast.warning(`Could not save pane tabs: ${error instanceof Error ? error.message : String(error)}`);
+      appToast.warning(t("shell.operatorShell.saveTabsError", { error: error instanceof Error ? error.message : String(error) }));
     }
   }, [accessProfile, clientWindow.scope, clientWindowInitialTarget, homeRunId, initialTargetConsumptionKey, paneScope, paneStateKey, workspacePaneState]);
 
@@ -910,7 +912,7 @@ export function OperatorShell({
   const selectSurface = useCallback((surfaceId: string, exactRunId?: string) => {
     const surface = visibleSurfaces.find((candidate) => candidate.id === surfaceId);
     if (!surface) {
-      appToast.warning("This surface is unavailable.");
+      appToast.warning(t("shell.operatorShell.surfaceUnavailable"));
       return;
     }
     if (!homeIsDesktop || isSidebarOnlySurface(surface)) {
@@ -950,7 +952,7 @@ export function OperatorShell({
 
   const openTerminalTab = useCallback(() => {
     if (!activeClientSurfaceIdentity.ready) {
-      appToast.warning("Wait for the selected task before opening its terminal.");
+      appToast.warning(t("shell.operatorShell.waitForTaskTerminal"));
       return;
     }
     const selected = activeClientSurfaceIdentity.pane === "secondary" ? activeSecondaryTab?.target : null;
@@ -1091,7 +1093,7 @@ export function OperatorShell({
     const open = (event: Event) => {
       if (!(event instanceof CustomEvent) || typeof event.detail?.url !== "string") return;
       event.preventDefault();
-      if (accessProfile !== "live" || !bridge?.clientBrowser) { appToast.danger("The in-app browser is unavailable."); return; }
+      if (accessProfile !== "live" || !bridge?.clientBrowser) { appToast.danger(t("shell.operatorShell.browserUnavailable")); return; }
       const owner = clientBrowserPaneOwnerRef.current;
       void bridge.clientBrowser({ action: "open", url: event.detail.url }).then(page => { if (page) show(page, owner); })
         .catch(error => appToast.danger(error instanceof Error ? error.message : String(error)));
@@ -1110,26 +1112,26 @@ export function OperatorShell({
 
   const secondaryPaneTabs = useMemo<WorkspacePaneTab[]>(() => secondaryTabs.map((tab) => {
     const target = tab.target;
-    if (target.kind === "client_browser") return { glyph: "browser" as const, id: tab.id, showWhenSingle: true, title: target.title || "Browser" };
+    if (target.kind === "client_browser") return { glyph: "browser" as const, id: tab.id, showWhenSingle: true, title: target.title || t("shell.operatorShell.tabBrowser") };
     if (target.kind === "launcher") {
       return { glyph: "browser" as const, id: tab.id, launcher: target.browserOnly ? "browser" as const : "workspace" as const,
-        showWhenSingle: true, title: target.browserOnly ? "Browser" : "New tab" };
+        showWhenSingle: true, title: target.browserOnly ? t("shell.operatorShell.tabBrowser") : t("shell.operatorShell.tabNewTab") };
     }
     if (target.kind === "files") {
-      return { glyph: "folder" as const, id: tab.id, showWhenSingle: true, title: "Files" };
+      return { glyph: "folder" as const, id: tab.id, showWhenSingle: true, title: t("shell.operatorShell.tabFiles") };
     }
     if (target.kind === "terminal") {
       const terminals = secondaryTabs.filter((candidate) => candidate.target.kind === "terminal");
       const terminalIndex = terminals.findIndex((candidate) => candidate.id === tab.id);
-      const fallback = terminals.length > 1 ? `Terminal ${terminalIndex + 1}` : "Terminal";
+      const fallback = terminals.length > 1 ? t("shell.operatorShell.tabTerminalNumbered", { index: terminalIndex + 1 }) : t("shell.operatorShell.tabTerminal");
       return { glyph: "terminal" as const, id: tab.id, showWhenSingle: true, title: target.title || fallback };
     }
     if (target.kind === "task_sources") {
-      return { glyph: "viewAll" as const, id: tab.id, showWhenSingle: true, title: "Sources" };
+      return { glyph: "viewAll" as const, id: tab.id, showWhenSingle: true, title: t("shell.operatorShell.tabSources") };
     }
     if (target.kind === "worker_environment") {
       const resolved = resolveWorkerEnvironment(topology, target.target.workerEnvironmentId);
-      if (!resolved) return { glyph: "ee" as const, id: tab.id, showWhenSingle: true, title: "Worker Environment" };
+      if (!resolved) return { glyph: "ee" as const, id: tab.id, showWhenSingle: true, title: t("shell.operatorShell.tabWorkerEnvironment") };
       const named = paneTargetTitle(
         resolved.workerEnvironment,
         target.target,
@@ -1149,11 +1151,11 @@ export function OperatorShell({
       id: tab.id,
       showWhenSingle: true,
       title: target.surfaceId === "chat"
-        ? activeRunIdentityPending ? "Opening task"
-          : target.runId ? clientTaskTitle(target.runId, run?.title ?? "", taskOrganization) : "New task"
+        ? activeRunIdentityPending ? t("shell.operatorShell.tabOpeningTask")
+          : target.runId ? clientTaskTitle(target.runId, run?.title ?? "", taskOrganization) : t("shell.operatorShell.tabNewTask")
         : surface?.label || target.surfaceId,
     };
-  }), [activeSecondaryTabId, secondaryChatWorkspace.runs, secondaryRunIdentityReady, secondaryTabs, surfaceRegistry.workerEnvironmentSurfaces, taskOrganization, topology, visibleSurfaces]);
+  }), [activeSecondaryTabId, secondaryChatWorkspace.runs, secondaryRunIdentityReady, secondaryTabs, surfaceRegistry.workerEnvironmentSurfaces, t, taskOrganization, topology, visibleSurfaces]);
 
   const paneShortcut = useCallback((command: ClientCommandId) => {
     const bindings = keyboardShortcuts[command] ?? [];
@@ -1188,7 +1190,7 @@ export function OperatorShell({
 
   const openLauncherTab = useCallback((mode: "workspace" | "browser" = "workspace") => {
     if (mode === "browser" && !browserAvailable) {
-      appToast.warning("The in-app browser is unavailable.");
+      appToast.warning(t("shell.operatorShell.browserUnavailable"));
       return;
     }
     if (mode === "browser" && activeSecondaryTab?.target.kind === "launcher" && !activeSecondaryTab.target.browserOnly) {
@@ -1269,25 +1271,25 @@ export function OperatorShell({
   }, [accessProfile, activateSecondaryTab, activeClientSurfaceIdentity, activeSecondaryTab, browserPresentationGeneration, runtimeHost.home, runtimeHost.ready, setSecondaryPaneFocused, setSecondaryPaneOpen, setSecondaryTabs, sourceFinalizationPendingCount, sourceHandoffPending, topology, workerEnvironmentActionRunIds]);
 
   const secondaryPaneAddActions = useMemo<WorkspacePaneAddAction[]>(() => [
-    { glyph: "terminal" as const, id: "operator:terminal", section: "workspace", shortcut: paneShortcut("open_terminal"), title: "Terminal" },
-    { glyph: "folder" as const, id: "operator:files", section: "workspace", title: "Files" },
-    ...(browserAvailable ? [{ glyph: "browser" as const, id: "operator:browser", section: "workspace", shortcut: paneShortcut("focus_browser_address"), title: "Browser" }] : []),
+    { glyph: "terminal" as const, id: "operator:terminal", section: "workspace", shortcut: paneShortcut("open_terminal"), title: t("shell.operatorShell.tabTerminal") },
+    { glyph: "folder" as const, id: "operator:files", section: "workspace", title: t("shell.operatorShell.tabFiles") },
+    ...(browserAvailable ? [{ glyph: "browser" as const, id: "operator:browser", section: "workspace", shortcut: paneShortcut("focus_browser_address"), title: t("shell.operatorShell.tabBrowser") }] : []),
     ...workerEnvironmentActions.map((action) => ({
       description: action.description,
       glyph: action.glyph,
-      group: action.panelKind === "files" ? { id: "task-files", title: "Task files", glyph: "folder" as const }
+      group: action.panelKind === "files" ? { id: "task-files", title: t("shell.operatorShell.actionTaskFiles"), glyph: "folder" as const }
         : ["connection", "runtime", "container", "worktree", "overview"].includes(action.panelKind)
-          ? { id: "environment-details", title: "Environment details", glyph: "ee" as const } : undefined,
+          ? { id: "environment-details", title: t("shell.operatorShell.actionEnvironmentDetails"), glyph: "ee" as const } : undefined,
       id: `we:${action.id}`,
       moreOnly: ["connection", "runtime", "container", "worktree", "overview", "custom"].includes(action.panelKind),
       section: "environment",
       shortcut: action.panelKind === "browser" ? paneShortcut("open_browser")
         : action.panelKind === "changes" ? paneShortcut("open_changes")
           : undefined,
-      title: action.panelKind === "browser" && action.title === "Browser" ? "Task browser" : action.title,
+      title: action.panelKind === "browser" && action.title === "Browser" ? t("shell.operatorShell.actionTaskBrowser") : action.title,
     })),
-    ...(workerEnvironmentActionRunIds.length ? [{ glyph: "chat" as const, id: "chat:side", section: "tasks", shortcut: paneShortcut("open_side_task"), title: "Side task" }] : []),
-    { glyph: "newTask" as const, id: "chat:new", section: "tasks", title: "New task" },
+    ...(workerEnvironmentActionRunIds.length ? [{ glyph: "chat" as const, id: "chat:side", section: "tasks", shortcut: paneShortcut("open_side_task"), title: t("shell.operatorShell.actionSideTask") }] : []),
+    { glyph: "newTask" as const, id: "chat:new", section: "tasks", title: t("shell.operatorShell.tabNewTask") },
     ...(["dashboard", "octopus-os"] as const).flatMap((workspaceKey) => visibleSurfaces
       .filter((surface) => (
         surface.id !== "chat"
@@ -1303,7 +1305,7 @@ export function OperatorShell({
         section: navigationSectionLabel(surface),
         title: surface.label,
       }))),
-  ], [browserAvailable, paneShortcut, visibleSurfaces, workerEnvironmentActionRunIds, workerEnvironmentActions]);
+  ], [browserAvailable, paneShortcut, t, visibleSurfaces, workerEnvironmentActionRunIds, workerEnvironmentActions]);
 
   useEffect(() => {
     const activeTab = secondaryTabs.find((tab) => tab.id === activeSecondaryTabId);
@@ -1369,9 +1371,9 @@ export function OperatorShell({
     reportedVoiceFailure.current = failure;
     if (!failure || homeCallControlsVisible) return;
     const issue = voiceSession.microphoneIssue;
-    appToast.danger(issue?.message ?? (voiceSession.error ? "Voice call failed." : "Check your audio devices."), issue ? 10 : 5, {
+    appToast.danger(issue?.message ?? (voiceSession.error ? t("shell.operatorShell.voiceCallFailed") : t("shell.operatorShell.checkAudioDevices")), issue ? 10 : 5, {
       action: systemSettingsAction(issue?.settings) ?? {
-        label: "Open Home",
+        label: t("shell.operatorShell.openHome"),
         onSelect: () => { closeSystemOverlays(); openVoice(); setHomeViewMode("voice"); },
       },
     });
@@ -1443,7 +1445,7 @@ export function OperatorShell({
         taskTargets: secondaryChatWorkspace.applicationTaskTargets,
         onUseApplication: (applicationId, agentId) => {
           if (!visibleSurfaces.some((candidate) => candidate.id === "chat")) {
-            appToast.warning("Tasks are unavailable.");
+            appToast.warning(t("shell.operatorShell.tasksUnavailable"));
             return;
           }
           const showDraft = () => openSecondaryChatTab("");
@@ -1495,7 +1497,7 @@ export function OperatorShell({
       } else {
         const runId = previous ? previous.runId ?? "" : chatWorkspace.activeRunId;
         if (runId && chatWorkspace.runsLoaded && !taskChatRuns.some((run) => run.runId === runId)) {
-          appToast.warning("This task is no longer available. Select another task or create one with the plus button.");
+          appToast.warning(t("shell.operatorShell.taskNoLongerAvailable"));
           return;
         }
         chatWorkspace.selectRun(runId);
@@ -1543,7 +1545,7 @@ export function OperatorShell({
     }
     const surface = surfaceRegistry.surfaces.find((candidate) => candidate.id === destination.surfaceId);
     if (!surface) {
-      appToast.warning("This extension's tab is not available yet.");
+      appToast.warning(t("shell.operatorShell.extensionTabUnavailable"));
       return;
     }
     setSettingsOpen(false);
@@ -1552,17 +1554,17 @@ export function OperatorShell({
 
   const selectInboxItem = useCallback((item: MarkActivityItem, ids: readonly string[] = [item.id]) => {
     const current = markActivity.projectedItems.find((candidate) => candidate.id === item.id);
-    if (!current) { appToast.warning("This notification is no longer available."); return; }
+    if (!current) { appToast.warning(t("shell.operatorShell.notificationUnavailable")); return; }
     setActivitySelection({ ...current });
     const group = [...new Set([current.id, ...ids])];
     setActivitySelectionGroup(group);
     const unread = group.filter((id) => !markActivity.read.has(id));
-    if (unread.length && !markActivity.markRead(unread)) appToast.warning("Could not save this notification's read state.");
+    if (unread.length && !markActivity.markRead(unread)) appToast.warning(t("shell.operatorShell.saveReadStateFailed"));
   }, [markActivity.projectedItems, markActivity.markRead, markActivity.read]);
 
   const openActivityMark = useCallback((item: MarkActivityItem) => {
     const current = markActivity.projectedItems.find((candidate) => candidate.id === item.id);
-    if (!current) { appToast.warning("This activity is no longer available in the current projection."); return; }
+    if (!current) { appToast.warning(t("shell.operatorShell.activityUnavailable")); return; }
     if (current.navigation.kind === "run") {
       setInboxOpen(false);
       if (current.navigation.clientSurfaceRole === "home") {
@@ -1572,7 +1574,7 @@ export function OperatorShell({
         openChat(current.navigation.runId);
       }
     } else if (current.sequence === null || !Number.isSafeInteger(current.sequence) || current.sequence < 0 || current.sequence >= Number.MAX_SAFE_INTEGER) {
-      appToast.warning("This mark has no addressable movement sequence to open.");
+      appToast.warning(t("shell.operatorShell.markSequenceUnavailable"));
       return;
     } else {
       setInboxOpen(false);
@@ -1580,7 +1582,7 @@ export function OperatorShell({
       openSecondaryTab(secondaryPaneTab("dashboard", "event-log", ""));
     }
     setActivitySelection({ ...current });
-    if (!markActivity.read.has(current.id) && !markActivity.markRead([current.id])) appToast.warning("Could not save this notification's read state.");
+    if (!markActivity.read.has(current.id) && !markActivity.markRead([current.id])) appToast.warning(t("shell.operatorShell.saveReadStateFailed"));
   }, [markActivity.projectedItems, markActivity.markRead, markActivity.read, openChat, openSecondaryTab, openVoice]);
 
   useEffect(() => {
@@ -1601,7 +1603,7 @@ export function OperatorShell({
       const target = event.detail as ClientNotificationTarget | undefined;
       if (target?.kind !== "mark") return;
       const item = markActivity.projectedItems.find((candidate) => candidate.id === target.movementId);
-      if (!item) { appToast.warning("This activity is no longer available in the current projection."); return; }
+      if (!item) { appToast.warning(t("shell.operatorShell.activityUnavailable")); return; }
       setSettingsOpen(false);
       setInboxOpen(true);
       selectInboxItem(item);
@@ -1634,7 +1636,7 @@ export function OperatorShell({
       openChat(detail.runId);
       workspace.setText(`${detail.text}\n\n${detail.context}`);
       event.preventDefault();
-      appToast.success(`${detail.comments.length} review ${detail.comments.length === 1 ? "comment" : "comments"} added to the task composer.`);
+      appToast.success(t(detail.comments.length === 1 ? "shell.operatorShell.reviewCommentsAdded_one" : "shell.operatorShell.reviewCommentsAdded_other", { count: detail.comments.length }));
     };
     window.addEventListener(OCTOPUS_OPERATOR_DIFF_REVIEW_SEND_EVENT, prepareReview);
     return () => window.removeEventListener(OCTOPUS_OPERATOR_DIFF_REVIEW_SEND_EVENT, prepareReview);
@@ -1677,12 +1679,12 @@ export function OperatorShell({
         ...(detail.selection ? { selection: detail.selection } : {}),
       });
       if (!reference) {
-        appToast.danger("Artifact context is too large for the task composer.");
+        appToast.danger(t("shell.operatorShell.artifactContextTooLarge"));
         return;
       }
-      workspace.setText(`${detail.prompt.trim()}\n\nArtifact context reference:\n${reference}`);
+      workspace.setText(t("shell.operatorShell.artifactContextText", { prompt: detail.prompt.trim(), reference }));
       event.preventDefault();
-      appToast.success("Artifact context added to the task composer.");
+      appToast.success(t("shell.operatorShell.artifactContextAdded"));
     };
     window.addEventListener(ARTIFACT_CONTEXT_PREPARED_EVENT, prepareArtifact);
     return () => window.removeEventListener(ARTIFACT_CONTEXT_PREPARED_EVENT, prepareArtifact);
@@ -1710,12 +1712,12 @@ export function OperatorShell({
         schema_version: 1,
       });
       if (!action) {
-        appToast.danger("MCP action is too large for the task composer.");
+        appToast.danger(t("shell.operatorShell.mcpActionTooLarge"));
         return;
       }
-      workspace.setText(`Continue this task using the selected MCP resource action.\n\n${action}`);
+      workspace.setText(t("shell.operatorShell.mcpActionText", { action }));
       event.preventDefault();
-      appToast.success("MCP action added to the task composer.");
+      appToast.success(t("shell.operatorShell.mcpActionAdded"));
     };
     window.addEventListener(MCP_RESOURCE_ACTION_EVENT, prepareMcpAction);
     return () => window.removeEventListener(MCP_RESOURCE_ACTION_EVENT, prepareMcpAction);
@@ -1862,10 +1864,10 @@ export function OperatorShell({
   }, []);
 
   const paneTransferBlockReason = useCallback((target: TransferableWorkspacePaneTarget, pane: "primary" | "secondary") => {
-    if (target.kind === "worker_environment" && (!target.target.panelKind || target.target.panelKind === "browser")) return "Live browser adoption is unavailable for this viewer. The source browser remains in its window.";
+    if (target.kind === "worker_environment" && (!target.target.panelKind || target.target.panelKind === "browser")) return t("shell.operatorShell.browserAdoptionBlocked");
     if (target.kind !== "surface" || target.surfaceId !== "chat") return "";
     return (pane === "secondary" ? secondaryChatWorkspace : chatWorkspace).paneTransferBlockReason(target.runId);
-  }, [chatWorkspace, secondaryChatWorkspace]);
+  }, [chatWorkspace, secondaryChatWorkspace, t]);
   const paneTransferBlockReasonRef = useRef(paneTransferBlockReason);
   paneTransferBlockReasonRef.current = paneTransferBlockReason;
   const transferSourceStateRef = useRef({
@@ -2085,7 +2087,7 @@ export function OperatorShell({
     try {
       bridge.acknowledgeClientPaneTransfer({ released, transferId: completion.transferId });
       setSourceHandoffPending(preparedSourceTransfersRef.current.size > 0);
-      if (!released) appToast.warning("The source changed during handoff. It was retained and the destination move was cancelled.");
+      if (!released) appToast.warning(t("shell.operatorShell.sourceChangedDuringHandoff"));
     } catch (error) {
       preparedSourceTransfersRef.current.delete(completion.transferId);
       if (completion.target.kind === "files") setFilesPaneTransferPending(filesPaneKey(accessProfile, completion.sourceTabId, transferSourceStateRef.current.paneStateKey), false);
@@ -2116,7 +2118,7 @@ export function OperatorShell({
         if (!owner) throw new Error("The pane transfer has no exact source owner.");
         if (window.sessionStorage.getItem(marker) == null) {
           if (!sourceTransferMatches(completion, true)) {
-            appToast.warning("Destination handoff completed, but the changed source was retained.");
+            appToast.warning(t("shell.operatorShell.destinationHandoffRetained"));
             window.sessionStorage.setItem(marker, "retained");
             if (completion.target.kind === "files") setFilesPaneTransferPending(filesPaneKey(accessProfile, completion.sourceTabId, owner.key), false);
           } else {
@@ -2142,7 +2144,7 @@ export function OperatorShell({
         if (closeWindow) bridge.windowControl("close");
       } catch (error) {
         finalizingSourceIdsRef.current.delete(completion.transferId);
-        appToast.danger(`Destination is ready; source cleanup is pending: ${error instanceof Error ? error.message : String(error)}`);
+        appToast.danger(t("shell.operatorShell.sourceCleanupPending", { error: error instanceof Error ? error.message : String(error) }));
       } finally {
         setSourceFinalizationPendingCount((count) => count - 1);
       }
@@ -2185,10 +2187,10 @@ export function OperatorShell({
     const state = secondaryTabs.find((candidate) => candidate.id === tab.id);
     if (!state || state.id === activeSecondaryTabId && !secondaryRunIdentityReady || !transferableWorkspacePaneTarget(state.target)) return [];
     return [
-      { glyph: "openExternal" as const, id: "move_to_new_window", label: "Move to New Window" },
-      ...(clientWindow.reattachWindowId ? [{ glyph: "restore" as const, id: "reattach_to_source", label: "Return to Original Window" }] : []),
+      { glyph: "openExternal" as const, id: "move_to_new_window", label: t("shell.operatorShell.moveToNewWindow") },
+      ...(clientWindow.reattachWindowId ? [{ glyph: "restore" as const, id: "reattach_to_source", label: t("shell.operatorShell.returnToOriginalWindow") }] : []),
     ];
-  }, [activeSecondaryTabId, clientWindow.reattachWindowId, secondaryRunIdentityReady, secondaryTabs]);
+  }, [activeSecondaryTabId, clientWindow.reattachWindowId, secondaryRunIdentityReady, secondaryTabs, t]);
 
   const secondaryTabCanNativeDrag = useCallback((tab: WorkspacePaneTab) => {
     if (!window.octopusTransport?.beginClientPaneDrag) return false;
@@ -2206,7 +2208,7 @@ export function OperatorShell({
     const blocked = paneTransferBlockReasonRef.current(target, "secondary");
     if (blocked) { appToast.warning(blocked); return; }
     const bridge = window.octopusTransport;
-    if (!bridge) { appToast.danger("Native pane transfer is unavailable."); return; }
+    if (!bridge) { appToast.danger(t("shell.operatorShell.nativePaneTransferUnavailable")); return; }
     let transfer: ActiveClientPaneTransfer;
     try { transfer = beginPaneTransfer(tab.id, target, "secondary"); }
     catch (error) { appToast.danger(error instanceof Error ? error.message : String(error)); return; }
@@ -2248,7 +2250,7 @@ export function OperatorShell({
     if (pendingAcceptedPaneTransfersRef.current.has(transfer.transferId)) return;
     if (nativeWindowCloseRequestRef.current) {
       void window.octopusTransport?.rejectClientPaneTransfer({ transferId: transfer.transferId }).catch((error) => appToast.danger(error instanceof Error ? error.message : String(error)));
-      appToast.warning("The pane remains in its source window while this window is closing.");
+      appToast.warning(t("shell.operatorShell.paneRemainsInSource"));
       return;
     }
     const state = transferSourceStateRef.current;
@@ -2285,7 +2287,7 @@ export function OperatorShell({
     if (reference.sourceWindowId === clientWindow.windowId) return;
     const accept = window.octopusTransport?.acceptClientPaneTransfer;
     if (!accept) {
-      appToast.danger("Native client pane transfer is unavailable.");
+      appToast.danger(t("shell.operatorShell.nativeClientPaneTransferUnavailable"));
       return;
     }
     void accept({ transferId: reference.transferId }).then((accepted) => {
@@ -2331,7 +2333,7 @@ export function OperatorShell({
       : state.layout;
     const restored = { ...state, ...next, open, layout };
     try { writeSecondaryPaneStateAtKey(clientWindow.scope, pending.owner.key, restored); }
-    catch (error) { appToast.danger(`Could not persist the destination rollback: ${error instanceof Error ? error.message : String(error)}`); }
+    catch (error) { appToast.danger(t("shell.operatorShell.rollbackPersistFailed", { error: error instanceof Error ? error.message : String(error) })); }
     pending.owner.write(restored);
     if (pending.stagedTab.target.kind === "files" && !next.tabs.some((tab) => tab.id === pending.tabId)) {
       forgetFilesPane(filesPaneKey(accessProfile, pending.tabId, pending.owner.key), pending.stagedTab.target.snapshot);
@@ -2543,7 +2545,7 @@ export function OperatorShell({
       if (command === "focus_browser_address") {
         setCommandMenuOpen(false);
         if (!browserAvailable) {
-          appToast.warning("The in-app browser is unavailable.");
+          appToast.warning(t("shell.operatorShell.browserUnavailable"));
           return;
         }
         const address = browserAddressRef.current;
@@ -2567,7 +2569,7 @@ export function OperatorShell({
         setCommandMenuOpen(false);
         const action = workerEnvironmentActions.find((candidate) => candidate.panelKind === requestedWorkerEnvironmentPanel);
         if (!action) {
-          appToast.warning(`No active Worker Environment projects a ${requestedWorkerEnvironmentPanel} surface.`);
+        appToast.warning(t("shell.operatorShell.noPanelSurface", { panel: requestedWorkerEnvironmentPanel }));
           return;
         }
         openWorkerEnvironmentPane(action.target);
@@ -2613,20 +2615,20 @@ export function OperatorShell({
           dispatchClientCommand(command, "surface");
           return;
         }
-        appToast.warning(`Client surface ${detail.documentId} requested an unknown command.`);
+        appToast.warning(t("shell.operatorShell.unknownCommand", { documentId: detail.documentId }));
         return;
       }
       if (detail.action.event === "client.open-surface") {
         const surfaceId = typeof detail.action.payload?.surface_id === "string" ? detail.action.payload.surface_id : "";
         const surface = visibleSurfaces.find((candidate) => candidate.id === surfaceId);
         if (!surface || isSidebarOnlySurface(surface)) {
-          appToast.warning(`Client surface ${detail.documentId} requested an unavailable surface.`);
+          appToast.warning(t("shell.operatorShell.unavailableSurface", { documentId: detail.documentId }));
           return;
         }
         openPrimarySurface(surface);
         return;
       }
-      appToast.warning(`Client surface action is not supported: ${detail.action.event}`);
+      appToast.warning(t("shell.operatorShell.unsupportedAction", { event: detail.action.event }));
     };
     window.addEventListener(CLIENT_SURFACE_ACTION_EVENT, handleClientSurfaceAction);
     return () => window.removeEventListener(CLIENT_SURFACE_ACTION_EVENT, handleClientSurfaceAction);
@@ -2744,12 +2746,12 @@ export function OperatorShell({
 
   useEffect(() => {
     const surface = visibleSurfaces.find((candidate) => candidate.id === activeClientSurfaceIdentity.surfaceId);
-    document.title = settingsOpen ? "Settings — Octopus"
-      : inboxOpen ? "Inbox — Octopus"
+    document.title = settingsOpen ? t("shell.operatorShell.documentTitleSettings")
+      : inboxOpen ? t("shell.operatorShell.documentTitleInbox")
         : surface
-          ? `${surface.label} — Octopus`
-          : "Octopus";
-  }, [activeClientSurfaceIdentity, inboxOpen, settingsOpen, visibleSurfaces]);
+          ? t("shell.operatorShell.documentTitleSurface", { title: surface.label })
+          : t("shell.operatorShell.documentTitleFallback");
+  }, [activeClientSurfaceIdentity, inboxOpen, settingsOpen, t, visibleSurfaces]);
 
   function toggleDashboardFullscreen() {
     setInspectorOpen((open) => !open);
@@ -2801,7 +2803,7 @@ export function OperatorShell({
       focusedMovement={secondaryMovementSelection}
       onClearMovement={() => setSecondaryMovementSelection(null)}
       onQueryChange={(value) => { setSecondaryMovementSelection(null); setSecondaryQuery(value); }}
-      searchPlaceholder={surface.chrome.searchPlaceholder ?? "Search surface..."}
+      searchPlaceholder={surface.chrome.searchPlaceholder ?? t("shell.operatorShell.searchPlaceholder")}
       searchFocusTick={active ? secondarySearchFocusTick : 0}
       dashboardScope={secondaryDashboardScope}
       dashboardTopologyMode={secondaryDashboardScope === "World" ? secondaryDashboardWorldTopologyMode : secondaryDashboardTopologyMode}
@@ -2893,11 +2895,11 @@ export function OperatorShell({
           <SurfacePage>{renderSecondarySurface(applicationCatalogSurface, secondaryApplicationActive)}</SurfacePage>
         </div>
       ) : null}
-      <Suspense fallback={<SurfaceLoadingState label={`Loading ${activeSecondaryPanePresentation?.title || "tab"}…`} />}>
+      <Suspense fallback={<SurfaceLoadingState label={t("shell.operatorShell.loadingTab", { title: activeSecondaryPanePresentation?.title || t("shell.operatorShell.tabFallback") })} />}>
       {activeSecondaryTab?.target.kind === "client_browser" || activeSecondaryTab?.target.kind === "terminal" || activeSecondaryTab?.target.kind === "files" || activeSecondaryTab?.target.kind === "worker_environment" ? null : activeSecondaryTab?.target.kind === "task_sources" ? (
         <TaskSourcesPaneTab onOpenFiles={(target) => openFilesTab(target, secondaryWorkspaceKey)} sources={activeTaskSources} />
       ) : !secondarySurface || secondarySurface.rendererKind === "builtin.applications" ? null : secondarySurface.rendererKind === "builtin.chat" && !secondaryRunIdentityReady ? (
-        <SurfaceLoadingState label="Opening task…" />
+        <SurfaceLoadingState label={t("shell.operatorShell.openingTask")} />
       ) : (
         <SurfacePage>
           {secondarySurface.chrome.topbar !== "none" && secondarySurface.rendererKind !== "builtin.event_log" ? (
@@ -2906,7 +2908,7 @@ export function OperatorShell({
               title={secondarySurface.label}
               query={secondaryQuery}
               onQueryChange={setSecondaryQuery}
-              placeholder={secondarySurface.chrome.searchPlaceholder ?? "Search surface..."}
+              placeholder={secondarySurface.chrome.searchPlaceholder ?? t("shell.operatorShell.searchPlaceholder")}
               mode={secondarySurface.chrome.topbar === "dashboard" ? "dashboard" : "wide"}
               dashboardScope={secondaryDashboardScope}
               onDashboardScopeChange={setSecondaryDashboardScope}
@@ -3009,7 +3011,7 @@ export function OperatorShell({
           />
         ) : undefined}
         settingsSurface={settingsOpen ? (
-          <Suspense fallback={<SurfaceLoadingState label="Loading settings…" />}>
+          <Suspense fallback={<SurfaceLoadingState label={t("shell.operatorShell.loadingSettings")} />}>
             <SettingsPage
               accessProfile={accessProfile}
               documentRoot={surfaceRegistry.documentRoot}
@@ -3071,7 +3073,7 @@ export function OperatorShell({
             title={activeSurface.label}
             query={query}
             onQueryChange={(value) => { setActivitySelection(null); setQuery(value); }}
-            placeholder={activeSurface.chrome.searchPlaceholder ?? "Search surface..."}
+            placeholder={activeSurface.chrome.searchPlaceholder ?? t("shell.operatorShell.searchPlaceholder")}
             mode={activeSurface.chrome.topbar === "dashboard" ? "dashboard" : "wide"}
             dashboardScope={dashboardScope}
             onDashboardScopeChange={setDashboardScope}
@@ -3087,7 +3089,7 @@ export function OperatorShell({
         ) : null}
         <SurfaceRenderBoundary resetKey={activeSurface.rendererKind === "builtin.chat" ? `chat:${primarySurfaceTarget.runId || "new"}` : activeSurface.id}>
           {activeSurface.rendererKind === "builtin.chat" && !primaryRunIdentityReady ? (
-            <SurfaceLoadingState label="Opening task…" />
+            <SurfaceLoadingState label={t("shell.operatorShell.openingTask")} />
           ) : <SurfaceHost
             accessProfile={accessProfile}
             commandsActive={primaryCommandsActive}
@@ -3096,7 +3098,7 @@ export function OperatorShell({
             topology={topology}
             query={query}
             onQueryChange={(value) => { setActivitySelection(null); setQuery(value); }}
-            searchPlaceholder={activeSurface.chrome.searchPlaceholder ?? "Search surface..."}
+            searchPlaceholder={activeSurface.chrome.searchPlaceholder ?? t("shell.operatorShell.searchPlaceholder")}
             searchFocusTick={searchFocusTick}
             dashboardScope={dashboardScope}
             dashboardTopologyMode={dashboardScope === "World" ? dashboardWorldTopologyMode : dashboardTopologyMode}

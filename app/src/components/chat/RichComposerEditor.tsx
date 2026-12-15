@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { composerSuggestionKey, composerSuggestionPlugin, visibleComposerSuggestion, type ComposerSuggestion } from "./composerSuggestion";
 import { cancelComposerDictation, composerDictationKey, composerDictationPlugin, finishComposerDictation, startComposerDictation, updateComposerDictation } from "./composerDictation";
 import { useShouldReduceMotion } from "../../appearance";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export type RichComposerEditorHandle = {
   dom: () => HTMLElement | null;
@@ -234,12 +235,13 @@ function ComposerLinkPopover({ activeLink, formRef, onClose, onSave }: {
   onClose: () => void;
   onSave: (displayText: string, href: string | null) => void;
 }) {
+  const t = useTranslate();
   const [displayText, setDisplayText] = useState(activeLink.displayText);
   const [href, setHref] = useState(activeLink.href);
   const [error, setError] = useState("");
   return (
     <form
-      aria-label="Link options"
+      aria-label={t("chat.richComposer.linkOptions")}
       className="fixed z-[120] grid w-[min(28rem,calc(100vw-2rem))] grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)_auto] items-end gap-2 rounded-xl border border-token-border bg-token-dropdown-background/95 p-2 shadow-xl backdrop-blur-xl"
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
@@ -251,11 +253,11 @@ function ComposerLinkPopover({ activeLink, formRef, onClose, onSave }: {
         const text = displayText.trim();
         const normalized = normalizedHttpUrl(href);
         if (!text) {
-          setError("Link text is required");
+          setError(t("chat.richComposer.linkTextRequired"));
           return;
         }
         if (!normalized) {
-          setError("Enter an HTTP or HTTPS link");
+          setError(t("chat.richComposer.invalidLink"));
           return;
         }
         onSave(text, normalized);
@@ -264,7 +266,7 @@ function ComposerLinkPopover({ activeLink, formRef, onClose, onSave }: {
       style={{ left: activeLink.left, top: activeLink.top, transform: "translateY(-100%)" }}
     >
       <label className="flex min-w-0 flex-col gap-1 text-[10px] text-token-description-foreground">
-        Text
+        {t("chat.richComposer.text")}
         <input
           autoFocus
           className="h-8 min-w-0 rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-foreground outline-none focus:border-token-focus-border"
@@ -276,7 +278,7 @@ function ComposerLinkPopover({ activeLink, formRef, onClose, onSave }: {
         />
       </label>
       <label className="flex min-w-0 flex-col gap-1 text-[10px] text-token-description-foreground">
-        URL
+        {t("chat.richComposer.url")}
         <input
           aria-invalid={Boolean(error)}
           className="h-8 min-w-0 rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-foreground outline-none focus:border-token-focus-border aria-invalid:border-token-input-validation-error-border"
@@ -293,11 +295,11 @@ function ComposerLinkPopover({ activeLink, formRef, onClose, onSave }: {
           className="h-8 rounded-lg px-2 text-xs text-token-text-secondary hover:bg-token-list-hover-background focus-visible:outline focus-visible:outline-1 focus-visible:outline-token-focus-border"
           onClick={() => onSave(displayText.trim() || activeLink.displayText, null)}
           type="button"
-        >Remove</button>
+        >{t("common.remove")}</button>
         <button
           className="h-8 rounded-lg bg-token-foreground px-2.5 text-xs text-token-dropdown-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-token-focus-border"
           type="submit"
-        >Save</button>
+        >{t("common.save")}</button>
       </div>
       {error ? <span className="col-span-3 text-[10px] text-token-error-foreground" role="alert">{error}</span> : null}
     </form>
