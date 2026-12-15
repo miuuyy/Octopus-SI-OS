@@ -120,8 +120,8 @@ function SurfaceContent({
 }: SurfaceHostProps) {
   const t = useTranslate();
   if (surface.rendererKind === "builtin.inbox") {
-    return inbox ? <Suspense fallback={<SurfaceLoadingState label="Loading Inbox…" />}><InboxSurface {...inbox} /></Suspense>
-      : <div className="inbox-summary" role="alert">Inbox activity is unavailable.</div>;
+    return inbox ? <Suspense fallback={<SurfaceLoadingState label={t("shell.surfaceHost.loadingInbox")} />}><InboxSurface {...inbox} /></Suspense>
+      : <div className="inbox-summary" role="alert">{t("shell.surfaceHost.inboxUnavailable")}</div>;
   }
   const surfaceFallback = surface.rendererKind === "builtin.chat" || surface.rendererKind === "builtin.voice"
     ? <OctopusLoadingState className="surface-content-loading-state" label={surface.rendererKind === "builtin.chat" ? "Loading task" : "Opening Home"} />

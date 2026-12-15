@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import type { OctopusClientAccessProfile } from "../../electron";
 import type { SecondaryPaneTabState } from "./operatorShellState";
 import { SurfaceLoadingState, SurfaceRenderBoundary } from "./SurfaceBoundary";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 const TerminalTab = lazy(() => import("../terminal/TerminalTab").then((module) => ({ default: module.TerminalTab })));
 
@@ -29,6 +30,7 @@ export function RetainedTerminalTabs({ accessProfile, active, activeTabId, tabs,
 }
 
 function RetainedTerminalTab({ accessProfile, active, cwd, onNewTerminalTab, onTitleChange, terminalId }: Omit<Props, "activeTabId" | "tabs"> & { cwd?: string; terminalId: string }) {
+  const t = useTranslate();
   const [visited, setVisited] = useState(active);
   if (active && !visited) setVisited(true);
   if (!active && !visited) return null;
@@ -41,7 +43,7 @@ function RetainedTerminalTab({ accessProfile, active, cwd, onNewTerminalTab, onT
       style={{ display: active ? "flex" : "none" }}
     >
       <SurfaceRenderBoundary resetKey={terminalId}>
-        <Suspense fallback={<SurfaceLoadingState label="Loading terminal…" />}>
+        <Suspense fallback={<SurfaceLoadingState label={t("shell.retainedTerminalTabs.loadingTerminal")} />}>
           <TerminalTab
             accessProfile={accessProfile}
             active={active}

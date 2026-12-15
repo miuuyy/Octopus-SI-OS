@@ -9,6 +9,7 @@ import { WorkspacePaneManager } from "./WorkspacePaneManager";
 import { WorkspaceSurfacePane } from "./WorkspaceSurfacePane";
 import { closePaneTab, type PaneTabState } from "./paneTabs";
 import { SurfaceLoadingState } from "./SurfaceBoundary";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 const WorkerEnvironmentPaneTab = lazy(() => import("../worker-environment/WorkerEnvironmentPaneTab").then((module) => ({ default: module.WorkerEnvironmentPaneTab })));
 
@@ -27,6 +28,7 @@ type Props = {
 };
 
 export function TaskBrowserPane({ accessProfile, active, children, onChange, snapshot, state, surfaces }: Props) {
+  const t = useTranslate();
   const width = useMotionValue(0);
   const [widthPercent, setWidthPercent] = useState(50);
   const [focused, setFocused] = useState(false);
@@ -81,7 +83,7 @@ export function TaskBrowserPane({ accessProfile, active, children, onChange, sna
       })}
       onTabSelect={(id) => onChange((current) => current.tabs.some((tab) => tab.id === id) ? { ...current, activeTabId: id } : current)}
     >
-      <Suspense fallback={<SurfaceLoadingState label="Opening environment…" />}>
+      <Suspense fallback={<SurfaceLoadingState label={t("shell.taskBrowserPane.openingEnvironment")} />}>
         {active && state.open && selected ? <WorkerEnvironmentPaneTab accessProfile={accessProfile} snapshot={snapshot} surfaces={surfaces} target={selected.target} /> : null}
       </Suspense>
     </WorkspaceSurfacePane>}

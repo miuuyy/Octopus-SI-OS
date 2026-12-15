@@ -516,10 +516,10 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
         {topology.readError ? (
           <button className="voice-session-status is-error" type="button" title={topology.readError}
             disabled={topology.loading} onClick={topology.refresh}>
-            {topology.loading ? <OcLoadingText label="Loading environment" /> : "Couldn’t load environment · Retry"}
+            {topology.loading ? <OcLoadingText label={t("home.loadingEnvironment")} /> : "Couldn’t load environment · Retry"}
           </button>
         ) : !target.run && topology.loading ? (
-          <div className="voice-session-status is-pending"><OcLoadingText label="Loading environment" /></div>
+          <div className="voice-session-status is-pending"><OcLoadingText label={t("home.loadingEnvironment")} /></div>
         ) : status.label ? (
           <div className={`voice-session-status is-${status.tone}`}>
             <span>{status.label}</span>

@@ -5,6 +5,7 @@ import { TurnActivity } from "../chat/TurnActivity";
 import { conversationTraceAdmission } from "../chat/conversationTrace";
 import { dynamicToolGlyph, dynamicToolOperationLabel, dynamicToolPresentation, dynamicToolReadLabel } from "../chat/toolPresentation";
 import type { ChatRenderMessage, ChatToolPresentationIndex } from "../chat/types";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 type HomeLiveAction = { glyph: GlyphName | null; id: string; label: string };
 
@@ -83,10 +84,11 @@ export function HomeTurnActivity({ activities, blockingReason = "", startedAtMs,
   terminalNotice: string | null;
   blockingReason?: string;
 }) {
+  const t = useTranslate();
   const hasActivity = activities.some((message) => conversationTraceAdmission(message, toolPresentations) === "visible");
-  if (!hasActivity && turnInProgress && !blockingReason) return <span role="status"><CadencedShimmerText active>Octopus is working</CadencedShimmerText></span>;
+  if (!hasActivity && turnInProgress && !blockingReason) return <span role="status"><CadencedShimmerText active>{t("voice.homeTurnActivity.working")}</CadencedShimmerText></span>;
   return (
-    <section aria-label="Current run activity" className="home-live-activity">
+    <section aria-label={t("voice.homeTurnActivity.currentRunActivity")} className="home-live-activity">
       {hasActivity || blockingReason ? <TurnActivity
         activities={activities}
         blockingReason={blockingReason}

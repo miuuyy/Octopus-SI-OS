@@ -180,7 +180,7 @@ function ToolPermissionResponse({ data, clientInterface, complete, disabled, hel
       <div className="operator-request-help">{control.status
         ? t("chat.operatorRequest.computerUseOff")
         : control.error || t("chat.operatorRequest.checkingComputerUse")}</div>
-      <OcButton disabled={disabled} onClick={() => onRespond({ decision: "cancel" })} size="sm" variant="secondary">Cancel</OcButton>
+      <OcButton disabled={disabled} onClick={() => onRespond({ decision: "cancel" })} size="sm" variant="secondary">{t("common.cancel")}</OcButton>
     </div>;
   }
   const choices = offer?.offered_choices ?? [];

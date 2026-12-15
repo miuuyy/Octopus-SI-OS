@@ -3,6 +3,7 @@ import type { OctopusClientAccessProfile } from "../../electron";
 import { Glyph } from "../IconGlyphs";
 import { OctopusTerminal } from "./OctopusTerminal";
 import { createShellSession } from "./shellSession";
+import { useTranslate } from "../../i18n/I18nProvider";
 import "./terminal.css";
 
 export function TerminalTab({ accessProfile, active, cwd, onNewTerminalTab, onTitleChange, terminalId }: {
@@ -14,13 +15,14 @@ export function TerminalTab({ accessProfile, active, cwd, onNewTerminalTab, onTi
   terminalId: string;
 }) {
   const session = useMemo(() => createShellSession(() => ({ terminalId, ...(cwd ? { cwd } : {}) })), [cwd, terminalId]);
+  const t = useTranslate();
 
   if (accessProfile !== "live") {
     return (
       <div className="terminal-unavailable" role="status">
         <Glyph name="terminal" size={20} />
-        <strong>Terminal unavailable</strong>
-        <span>A host shell is disabled in the isolated Test profile.</span>
+        <strong>{t("terminal.tab.unavailable")}</strong>
+        <span>{t("terminal.tab.testProfileDisabled")}</span>
       </div>
     );
   }

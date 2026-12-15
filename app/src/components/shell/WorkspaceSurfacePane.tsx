@@ -166,7 +166,7 @@ export function WorkspaceSurfacePane({
       {showTabStrip ? <PaneTabStrip
         afterSticky={addControl}
         activeTabId={activeTabId}
-        ariaLabel="Secondary workspace tabs"
+        ariaLabel={t("shell.workspaceSurfacePane.secondaryWorkspaceTabs")}
         canNativeDrag={canNativeDrag}
         contextActions={contextActions}
         onCloseOtherTabs={onCloseOtherTabs}
@@ -200,7 +200,7 @@ export function WorkspaceSurfacePane({
             {paneControls}
           </div>
         ) : null}
-        {showLauncher ? <div aria-label={activeTabControlId ? undefined : "New tab"} aria-labelledby={activeTabControlId} className="workspace-pane-launcher-host" id={panelId} ref={launcherRef} role="tabpanel">
+        {showLauncher ? <div aria-label={activeTabControlId ? undefined : t("shell.pane.newTab")} aria-labelledby={activeTabControlId} className="workspace-pane-launcher-host" id={panelId} ref={launcherRef} role="tabpanel">
           <WorkspacePaneLauncher
             actions={addActions}
             address={launcherAddress}
@@ -221,7 +221,7 @@ export function WorkspaceSurfacePane({
 
         {controlsInWindowHeader && windowControlsHost ? createPortal(header, windowControlsHost) : null}
 
-        <OcDropdown anchorRef={addButtonRef} align="end" aria-label="New tab" onOpenChange={setAddMenuOpen} open={addMenuOpen && addActions.length > 0} style={{ width: 280 }}>
+        <OcDropdown anchorRef={addButtonRef} align="end" aria-label={t("shell.pane.newTab")} onOpenChange={setAddMenuOpen} open={addMenuOpen && addActions.length > 0} style={{ width: 280 }}>
           <WorkspacePaneActionMenu actions={addActions} onAction={selectAction} />
         </OcDropdown>
       </div>

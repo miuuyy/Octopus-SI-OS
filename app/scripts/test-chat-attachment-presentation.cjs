@@ -34,6 +34,7 @@ const { file, bytes } = image, hash = file.id;
 let response = bytes;
 const reads = [], errors = [], opens = [], saves = [], stagedReads = [];
 const registry = load("src/components/artifacts/rendererRegistry.ts", {});
+const statusModule = load("src/statusText.ts", { "./i18n/catalog": { formatMessage: (locale, key) => key } });
 const catalog = load("src/i18n/catalog.ts", {});
 const useTranslate = () => (key, params) => catalog.formatMessage("en", key, params);
 const presentation = load("src/components/chat/attachmentPresentation.ts", {
@@ -68,6 +69,8 @@ const imagePreview = load("src/components/chat/ChatAttachmentImagePreview.tsx", 
 });
 let imageReads = 0, preview = presentation.readAttachmentImage;
 const { ChatAttachmentCard, ChatAttachmentStrip } = load("src/components/chat/ChatAttachmentCard.tsx", {
+  "../../i18n/I18nProvider": { useTranslate },
+  "../../statusText": statusModule,
   "./AttachmentIcon": icons, "./ChatAttachmentFilePreview": filePreview, "./ChatAttachmentImagePreview": imagePreview,
   "../../toasts": toasts, "../artifacts/artifactFileOperations": fileOperations,
   "./attachmentPresentation": { ...presentation, readAttachmentImage: (...args) => { imageReads++; return preview(...args); } },

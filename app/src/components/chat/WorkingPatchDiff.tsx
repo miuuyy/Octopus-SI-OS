@@ -8,6 +8,7 @@ import { Glyph } from "../IconGlyphs";
 import { ShellTooltip } from "../shell/ShellTooltip";
 import { octopusDiffRawUnsafeCss } from "../settings/octopusDiffUnsafeCss";
 import { octopusDiffThemeName, registerOctopusDiffThemes } from "../settings/octopusDiffThemes";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 const registrationKey = Symbol.for("octopus.diff-themes.registered");
 const registry = globalThis as typeof globalThis & { [registrationKey]?: boolean };
@@ -54,6 +55,7 @@ export default function WorkingPatchDiff({ added, changeKind, deleted, patch, pa
   patch: string;
   path: string;
 }) {
+  const t = useTranslate();
   const appearance = useAppearance();
   const darkTheme = octopusDiffThemeName("dark", appearance.darkCodeTheme);
   const lightTheme = octopusDiffThemeName("light", appearance.lightCodeTheme);
@@ -77,7 +79,7 @@ export default function WorkingPatchDiff({ added, changeKind, deleted, patch, pa
     return () => { active = false; };
   }, [darkTheme, lightTheme]);
 
-  if (!ready && !parsed.error && !loadError) return <OcLoadingRows className="activity-file-diff-loading" label="Loading diff…" />;
+  if (!ready && !parsed.error && !loadError) return <OcLoadingRows className="activity-file-diff-loading" label={t("chat.workingPatchDiff.loadingDiff")} />;
   return (
     <div className="activity-file-patch">
       <div className="activity-file-patch-header">

@@ -43,6 +43,7 @@ export function OctopusFilterField({ autoFocus, inputId = "file-tree-search", in
   searchQuery: string;
   trailing?: ReactNode;
 }) {
+  const t = useTranslate();
   return (
     <div className="octopus-file-filter">
       <label className="sr-only" htmlFor={inputId}>{label}</label>
@@ -59,7 +60,7 @@ export function OctopusFilterField({ autoFocus, inputId = "file-tree-search", in
       />
       {searchQuery.length > 0 ? (
         <button
-          aria-label="Clear file filter"
+          aria-label={t("octopusSurface.clearFileFilter")}
           className="octopus-file-filter-clear"
           onClick={() => onQueryChange("")}
           type="button"

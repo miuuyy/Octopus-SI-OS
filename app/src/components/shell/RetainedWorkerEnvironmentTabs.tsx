@@ -6,6 +6,7 @@ import type { WorkspacePaneTabState } from "../../shell/clientWindowModel";
 import type { ProjectedAssistantCodeComment } from "../chat/assistantDirectives";
 import type { WorkerEnvironmentPaneTarget } from "../worker-environment/workerEnvironmentPane";
 import { SurfaceLoadingState, SurfaceRenderBoundary } from "./SurfaceBoundary";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 const WorkerEnvironmentPaneTab = lazy(() => import("../worker-environment/WorkerEnvironmentPaneTab").then((module) => ({ default: module.WorkerEnvironmentPaneTab })));
 
@@ -35,6 +36,7 @@ export function RetainedWorkerEnvironmentTabs({ accessProfile, active, activeTab
 }
 
 function WorkerEnvironmentTab({ accessProfile, active, assistantCodeComments, snapshot, surfaces, tabId, target }: Omit<Props, "activeTabId" | "tabs"> & { tabId: string; target: WorkerEnvironmentPaneTarget }) {
+  const t = useTranslate();
   const [visited, setVisited] = useState(active);
   if (active && !visited) setVisited(true);
   const retain = target.panelKind === "file" && target.surfaceId && target.filePath && !target.clientSurface;
@@ -48,7 +50,7 @@ function WorkerEnvironmentTab({ accessProfile, active, assistantCodeComments, sn
       style={{ display: active ? "flex" : "none" }}
     >
       <SurfaceRenderBoundary resetKey={tabId}>
-        <Suspense fallback={<SurfaceLoadingState label="Loading environment…" />}>
+        <Suspense fallback={<SurfaceLoadingState label={t("shell.retainedWorkerEnvironmentTabs.loadingEnvironment")} />}>
           <WorkerEnvironmentPaneTab
             accessProfile={accessProfile}
             assistantCodeComments={assistantCodeComments}

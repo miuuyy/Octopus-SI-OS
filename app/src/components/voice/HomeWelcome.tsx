@@ -3,6 +3,7 @@ import { shouldReduceMotion } from "../../appearance";
 import { readSceneParticlePalette } from "../../design-system/sceneParticlePalette";
 import { OctopusLoadingState } from "../OctopusLoadingLogo";
 import { watchSceneFrames } from "./sceneFrames";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 const TEXT = "Welcome home";
 const GLYPHS = [".", ":", "+t", "xsS", "%X&", "8@#"];
@@ -71,6 +72,7 @@ let loaderStart: number | null = null;
 let morphStart: number | null = null;
 
 export function HomeWelcome({ ready, onPhase, onDone }: Props) {
+  const t = useTranslate();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [loading, setLoading] = useState(() => morphStart === null);
@@ -195,7 +197,7 @@ export function HomeWelcome({ ready, onPhase, onDone }: Props) {
 
   return (
     <div aria-label={TEXT} className="home-welcome no-drag" ref={rootRef} role="img">
-      {loading ? <OctopusLoadingState className="surface-content-loading-state" label="Opening Home" /> : null}
+      {loading ? <OctopusLoadingState className="surface-content-loading-state" label={t("home.opening")} /> : null}
       <canvas aria-hidden="true" ref={canvasRef} />
     </div>
   );

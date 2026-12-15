@@ -52,6 +52,23 @@ const surfaces = navigation.clientNavigationDestinations.map(({ surfaceId }) => 
   { id: "custom-dashboard", placements: ["fullscreen"] },
 ]);
 
+let englishCatalogCache = null;
+function englishTranslator() {
+  if (!englishCatalogCache) {
+    const filename = path.join(appRoot, "src/i18n/catalog.ts");
+    const code = ts.transpileModule(fs.readFileSync(filename, "utf8"), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const module = { exports: {} };
+    Function("exports", "require", "module", code)(module.exports, require, module);
+    englishCatalogCache = module.exports.catalogs.en;
+  }
+  return (key, params) => {
+    const template = englishCatalogCache[key];
+    if (!template) return key;
+    if (!params) return template;
+    return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+  };
+}
+
 const operator = ts.createSourceFile("OperatorShell.tsx", fs.readFileSync(path.join(appRoot, "src/components/shell/OperatorShell.tsx"), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function callback(name, environment) {
   let expression;
@@ -206,6 +223,7 @@ function railFixture({ remembered = { surfaceId: "chat", runId: "task-b" }, runs
     appToast: { warning: () => calls.push(["unavailable"]) },
     setSecondaryPaneOpen: (value) => calls.push(["side-pane", value]),
     selectSurface: (id, runId) => calls.push(runId === undefined ? ["surface", id] : ["surface", id, runId]),
+    t: englishTranslator(),
   });
   return { calls, open, draft: () => draft };
 }

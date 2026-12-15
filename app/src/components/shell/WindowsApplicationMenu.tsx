@@ -4,6 +4,7 @@ import type { WindowsMenuGroup, WindowsMenuSnapshot } from "../../electron";
 import { formatWindowsMenuShortcut } from "../../keyboardShortcuts";
 import { appToast } from "../../toasts";
 import { WindowsMenuHost } from "./DesktopTitleBar";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 const groups: WindowsMenuGroup[] = ["File", "Edit", "View", "Help"];
 type Selection = { group: WindowsMenuGroup; open: boolean; keyboard: boolean; last?: boolean };
@@ -21,6 +22,7 @@ export function WindowsApplicationFrame({ children }: { children: ReactNode }) {
 }
 
 function WindowsApplicationMenu({ host }: { host: HTMLDivElement | null }) {
+  const t = useTranslate();
   const id = useId();
   const bar = useRef<HTMLDivElement>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -167,7 +169,7 @@ function WindowsApplicationMenu({ host }: { host: HTMLDivElement | null }) {
   }, []);
 
   if (!host && !active) return null;
-  const menu = <div aria-label="Application menu" className={"windows-menu-bar no-drag" + (host ? "" : " is-floating")} ref={bar} role="menubar">
+  const menu = <div aria-label={t("shell.windowsApplicationMenu.applicationMenu")} className={"windows-menu-bar no-drag" + (host ? "" : " is-floating")} ref={bar} role="menubar">
     {groups.map(name => {
       const expanded = Boolean(selection?.open && group === name);
       return <button aria-controls={expanded && items ? id : undefined} aria-expanded={expanded} aria-haspopup="menu"
