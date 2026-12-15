@@ -8,6 +8,7 @@ import { JsonPanel } from "./JsonPanel";
 import { SurfaceCopyButton } from "./SurfaceCopyButton";
 import { appToast } from "../toasts";
 import { useTranslate } from "../i18n/I18nProvider";
+import { errorText } from "../errorText";
 import { TopBar } from "./TopBar";
 import type { OctopusClientAccessProfile } from "../electron";
 import {
@@ -308,8 +309,9 @@ export function EventLogView({ accessProfile, focusedMovement, onClearMovement, 
               {movements.error && loaded ? (
                 <ProjectionResourceIssue
                   className="m-3 mb-0"
-                  detail={movements.error}
+                  detail={errorText(movements.error, t)}
                   onRetry={movements.retry}
+                  rawDetail={movements.error}
                   retrying={movements.phase === "refreshing"}
                   title={t("events.refreshFailed")}
                 />
@@ -326,8 +328,9 @@ export function EventLogView({ accessProfile, focusedMovement, onClearMovement, 
                   {movements.data === null ? (
                     <ProjectionResourceFailure
                       className="min-h-40"
-                      detail={movements.error}
+                      detail={errorText(movements.error, t)}
                       onRetry={movements.retry}
+                      rawDetail={movements.error}
                       retrying={movements.phase === "initial-loading"}
                       title={t("events.loadFailed")}
                     />

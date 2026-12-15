@@ -13,6 +13,7 @@ import { JsonPanel } from "./JsonPanel";
 import type { FilesOpenTarget } from "./files/types";
 import { useFixedVirtualRange } from "./useFixedVirtualRange";
 import { useTranslate, type Translate } from "../i18n/I18nProvider";
+import { errorText } from "../errorText";
 import type { MessageKey } from "../i18n/catalog";
 import { statusText } from "../statusText";
 
@@ -277,7 +278,7 @@ function RegistryJsonColumn({ onOpenFiles, target }: { onOpenFiles: (target: Fil
             retrying={loading}
             title={t("dashboard.registry.descriptorUnavailable")}
           />
-        ) : <div className="rg-error">{error}</div> : null}
+        ) : <div className="rg-error" title={error}>{errorText(error, t)}</div> : null}
         {!error && loading ? <OcLoadingRows label={t("dashboard.registry.loadingDescriptor")} /> : null}
         {!error && !loading && file?.kind === "binary" ? (
           <div className="rg-empty">{t("dashboard.registry.binaryDescriptor")}</div>
@@ -675,7 +676,7 @@ function RegistryDirectoryColumn({ activePath, frame, index, onFileContextMenu, 
         )}
       </header>
       <div className="rg-col-body" ref={virtualRows.setScrollRef} onScroll={virtualRows.onScroll}>
-        {error ? <div className="rg-error">{error}</div> : null}
+        {error ? <div className="rg-error" title={error}>{errorText(error, t)}</div> : null}
         {!error && !loading && sortedEntries.length === 0 ? <div className="rg-empty">{t("dashboard.registry.noEntries")}</div> : null}
         {sortedEntries.length ? (
           <div style={{ height: virtualRows.totalSize, position: "relative" }}>
@@ -1011,12 +1012,13 @@ function RegistryFailureState({ detail, onRetry, retrying, title }: {
   title: string;
 }) {
   const t = useTranslate();
+  const displayDetail = errorText(detail, t);
   return (
     <div className="flex min-h-40 flex-col items-center justify-center gap-3 px-5 py-8 text-center" role="alert">
       <Glyph className="text-token-input-placeholder-foreground" name="warning" size={22} />
       <div className="flex max-w-80 flex-col gap-1">
         <strong className="text-xs font-medium text-token-foreground">{title}</strong>
-        <span className="break-words text-[10px] leading-4 text-token-text-secondary">{detail}</span>
+        <span className="break-words text-[10px] leading-4 text-token-text-secondary" title={displayDetail === detail ? undefined : detail}>{displayDetail}</span>
       </div>
       <OcButton disabled={retrying} leadingIcon="retry" onClick={onRetry} size="sm" variant="secondary">
         {retrying ? t("dashboard.registry.retrying") : t("common.retry")}

@@ -2109,7 +2109,7 @@ function AssistantEventContent({ find, message, onOpenAssistantReview, onOpenAss
     return <AssistantResponseContent find={find} message={message} onOpenAssistantReview={onOpenAssistantReview} onOpenAssistantVisualization={onOpenAssistantVisualization} onOpenFile={onOpenFile} resolveAssistantVisualization={resolveAssistantVisualization} streaming={streaming} />;
   }
   if (kind === "error") {
-    return message.text ? <MessageContent find={find} onOpenFile={onOpenFile} text={message.text} variant="assistant" /> : null;
+    return message.text ? <MessageContent find={find} onOpenFile={onOpenFile} text={message.text} variant="error" /> : null;
   }
   if (kind === "message_delta") {
     return <AssistantResponseContent find={find} message={message} onOpenAssistantReview={onOpenAssistantReview} onOpenAssistantVisualization={onOpenAssistantVisualization} onOpenFile={onOpenFile} resolveAssistantVisualization={resolveAssistantVisualization} streaming={streaming} streamingChrome />;

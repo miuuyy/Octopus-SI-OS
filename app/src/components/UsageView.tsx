@@ -7,6 +7,7 @@ import type {
 import { OcIconButton, OcSegmented } from "../design-system/components";
 import { hasCodexUsageBridge, readCodexUsage } from "../usageClient";
 import { useTranslate, type Translate } from "../i18n/I18nProvider";
+import { errorText } from "../errorText";
 import { OctopusLoadingState } from "./OctopusLoadingLogo";
 import "./UsageView.css";
 
@@ -151,7 +152,7 @@ export function UsageView({ query }: { query: string }) {
         </div>
       </header>
 
-      {state.error ? <UsageNotice tone="error">{state.error}</UsageNotice> : null}
+      {state.error ? <UsageNotice raw={state.error} tone="error">{errorText(state.error, t)}</UsageNotice> : null}
       {state.snapshot?.source.status === "partial" ? (
         <UsageNotice tone="warning">
           {t("usage.usage.partialRecords")}
@@ -161,7 +162,7 @@ export function UsageView({ query }: { query: string }) {
         <UsageNotice tone="neutral">{t("usage.usage.missingSource")}</UsageNotice>
       ) : null}
       {state.snapshot?.source.status === "failed" ? (
-        <UsageNotice tone="error">{state.snapshot.source.message || t("usage.usage.scanFailed")}</UsageNotice>
+        <UsageNotice raw={state.snapshot.source.message || undefined} tone="error">{errorText(state.snapshot.source.message || t("usage.usage.scanFailed"), t)}</UsageNotice>
       ) : null}
 
       {state.loading && !state.snapshot ? (
@@ -281,8 +282,8 @@ export function UsageView({ query }: { query: string }) {
   );
 }
 
-function UsageNotice({ children, tone }: { children: string; tone: "error" | "warning" | "neutral" }) {
-  return <div className={`usage-notice is-${tone}`} role={tone === "error" ? "alert" : "status"}>{children}</div>;
+function UsageNotice({ children, raw, tone }: { children: string; raw?: string; tone: "error" | "warning" | "neutral" }) {
+  return <div className={`usage-notice is-${tone}`} role={tone === "error" ? "alert" : "status"} title={raw && raw !== children ? raw : undefined}>{children}</div>;
 }
 
 function UsageMetricCell({ detail, label, value }: { detail: string; label: string; value: string }) {

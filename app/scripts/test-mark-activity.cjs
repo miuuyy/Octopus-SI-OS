@@ -614,6 +614,7 @@ function eventLog(overrides = {}) {
     react: host.react, "../projectionClient": client, "../projectionLive": { useProjectionGeneration: () => generation },
     "../runtimeFormat": {}, "./chat/format": {}, "./IconGlyphs": {}, "./JsonPanel": {}, "./SurfaceCopyButton": {},
     "../i18n/I18nProvider": englishI18nStub(), "../i18n/catalog": englishCatalogModule(),
+    "../errorText": { errorText: (message) => message },
     "../toasts": { appToast: { danger() {} } }, "./TopBar": {}, "./projectionResource": resource,
   }).EventLogView;
   const props = { focusedMovement: { id: "movements:3", sequence: 2 }, query: "stale search", onQueryChange(value) { props.query = value; host.update(); }, onClearMovement() { props.focusedMovement = null; host.update(); }, searchFocusTick: 0, title: "Event log", placeholder: "Search", ...overrides };
@@ -743,7 +744,7 @@ test("Inbox selection stays on its detail surface and explicit open follows exac
   const activate = owner.body.statements.find((node) => ts.isExpressionStatement(node) && contains(node, "CLIENT_NOTIFICATION_ACTIVATE_EVENT"));
   assert.ok(open && activate, "Activity callback owners must exist");
   const create = load(relative, {}, `export function create(deps: any) {
-    const { useCallback, useEffect, markActivity, appToast, selectSurface, setSettingsOpen, setInboxOpen, openVoice, openChat, setHomeViewMode, setActivitySelection, setActivitySelectionGroup, setQuery, setSecondaryPaneOpen, openSecondaryChatTab, openSecondaryTab, secondaryPaneTab, homeChatWorkspace, setSecondaryHomeViewMode, setSecondaryMovementSelection, window, CustomEvent, CLIENT_NOTIFICATION_ACTIVATE_EVENT } = deps;
+    const { useCallback, useEffect, markActivity, appToast, selectSurface, setSettingsOpen, setInboxOpen, openVoice, openChat, setHomeViewMode, setActivitySelection, setActivitySelectionGroup, setQuery, setSecondaryPaneOpen, openSecondaryChatTab, openSecondaryTab, secondaryPaneTab, homeChatWorkspace, setSecondaryHomeViewMode, setSecondaryMovementSelection, window, CustomEvent, CLIENT_NOTIFICATION_ACTIVATE_EVENT, t } = deps;
     ${select.getText(parsed)}\n${open.getText(parsed)}\n${activate.getText(parsed)}\nreturn { openActivityMark, selectInboxItem };
   }`).create;
   const calls = [], items = activity.decodeMarkActivity(projected), window = storageWindow();
@@ -751,6 +752,7 @@ test("Inbox selection stays on its detail surface and explicit open follows exac
   let cleanup, readResult = true;
   const handlers = create({
     useCallback: (fn) => fn, useEffect: (fn) => { cleanup = fn(); }, window, CustomEvent, CLIENT_NOTIFICATION_ACTIVATE_EVENT: "activate",
+    t: (key, params) => { const template = englishCatalogModule().catalogs.en[key]; if (!template) return key; if (!params) return template; return template.replace(/\{(\w+)\}/g, (m, n) => (Object.hasOwn(params, n) ? String(params[n]) : m)); },
     markActivity: { projectedItems: items, read: new Set(), markRead: (ids) => { calls.push(["read", ids]); return readResult; } },
     appToast: { warning: (message) => calls.push(["warning", message]) },
     selectSurface: (id) => calls.push(["surface", id]),

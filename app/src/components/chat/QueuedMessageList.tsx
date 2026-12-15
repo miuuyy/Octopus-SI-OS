@@ -12,6 +12,7 @@ import { MessageTooltip } from "./MessageTooltip";
 import { markdownToPlainText } from "./markdownPresentation";
 import type { ChatQueuedTurnView } from "./types";
 import { useTranslate } from "../../i18n/I18nProvider";
+import { errorText } from "../../errorText";
 import "./queue.css";
 
 type Props = {
@@ -111,6 +112,7 @@ function QueuedMessageRow({ message, reorderable, sendNowAvailable, onDelete, on
   const failureLabel = unknown ? t("chat.queue.unconfirmedDetail")
     : t("chat.queue.failedDetail");
   const statusLabel = unknown ? t("chat.queue.unconfirmedStatus") : failed ? t("chat.queue.notSent") : undefined;
+  const errorCopy = message.error ? errorText(message.error, t) : "";
   return (
     <motion.div animate={{ height: "auto", opacity: 1 }} className="composer-queue-motion"
       aria-hidden={!present || undefined} inert={!present || undefined}
@@ -124,7 +126,7 @@ function QueuedMessageRow({ message, reorderable, sendNowAvailable, onDelete, on
           </span> : <Glyph className="composer-queue-leading icon-2xs" name="steer" size={16} />}
           <div className="composer-queue-copy">
             <div className="composer-queue-title" title={[message.text, attachmentLabel].filter(Boolean).join("\n")}>
-              {failed || unknown ? <MessageTooltip label={[failureLabel, message.error].filter(Boolean).join("\n")}>
+              {failed || unknown ? <MessageTooltip label={[failureLabel, errorCopy].filter(Boolean).join("\n")}>
                 <span className="composer-queue-warning" aria-label={failureLabel}><Glyph className="icon-2xs" name="warning" size={16} /></span>
               </MessageTooltip> : null}
               {previewSrc ? <img className="composer-queue-image" src={previewSrc} alt={t("chat.queue.imageAttachmentAlt")} draggable={false} /> : null}
@@ -133,7 +135,7 @@ function QueuedMessageRow({ message, reorderable, sendNowAvailable, onDelete, on
                 : <MessageContent compactHeadings text={message.text} variant="user" />}</div>
             </div>
             {statusLabel ? <span className="composer-queue-status" role="status">{statusLabel}</span> : null}
-            {message.error ? <span className="composer-queue-error">{message.error}</span> : null}
+            {message.error ? <span className="composer-queue-error" title={errorCopy === message.error ? undefined : message.error}>{errorCopy}</span> : null}
           </div>
         </div>
         <div className="composer-queue-actions">

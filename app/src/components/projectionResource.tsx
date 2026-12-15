@@ -102,12 +102,14 @@ export function ProjectionResourceLoading({ label, className }: { label: string;
 export function ProjectionResourceFailure({
   detail,
   onRetry,
+  rawDetail,
   retrying,
   title,
   className,
 }: {
   detail: string;
   onRetry: () => void;
+  rawDetail?: string;
   retrying: boolean;
   title: string;
   className?: string;
@@ -120,7 +122,7 @@ export function ProjectionResourceFailure({
         </OcButton>
       )}
       className={className}
-      detail={detail}
+      detail={rawDetail && rawDetail !== detail ? <span title={rawDetail}>{detail}</span> : detail}
       glyph="warning"
       role="alert"
       title={title}
@@ -132,12 +134,14 @@ export function ProjectionResourceFailure({
 export function ProjectionResourceIssue({
   detail,
   onRetry,
+  rawDetail,
   retrying,
   title,
   className,
 }: {
   detail: string;
   onRetry: () => void;
+  rawDetail?: string;
   retrying: boolean;
   title: string;
   className?: string;
@@ -146,7 +150,10 @@ export function ProjectionResourceIssue({
     <div className={cx("flex flex-wrap items-start justify-between gap-3 rounded-lg border border-token-border bg-token-main-surface-secondary p-3", className)} role="alert">
       <div className="min-w-0 flex-1">
         <div className="text-xs font-medium text-token-foreground">{title}</div>
-        <div className="mt-1 whitespace-pre-wrap break-words text-[10px] leading-4 text-token-text-secondary">{detail}</div>
+        <div
+          className="mt-1 whitespace-pre-wrap break-words text-[10px] leading-4 text-token-text-secondary"
+          title={rawDetail && rawDetail !== detail ? rawDetail : undefined}
+        >{detail}</div>
       </div>
       <OcButton disabled={retrying} leadingIcon="retry" onClick={onRetry} size="xs" variant="secondary">
         {retrying ? "Retrying…" : "Retry"}

@@ -6,6 +6,7 @@ import { Glyph } from "../IconGlyphs";
 import { MessageTooltip } from "../chat/MessageTooltip";
 import { formatMessage } from "../../i18n/catalog";
 import { useTranslate, type Translate } from "../../i18n/I18nProvider";
+import { errorText } from "../../errorText";
 import { formatEvidenceTime, nextScheduledRunAtMs, shortScheduleLabel } from "./scheduleModel";
 import type { ScheduledDelivery, ScheduledInterfaceProjection } from "./types";
 
@@ -65,8 +66,8 @@ export function ScheduledTaskRow({ actions, expanded, canExpand, now, onActivate
         </span>
       ) : null}
       status={status === "invalid" ? (
-        <MessageTooltip label={task.error}>
-          <span className="relative flex size-5 shrink-0 items-center justify-center"><Glyph className="shrink-0 text-danger" name="warning" size={16} /></span>
+        <MessageTooltip label={errorText(task.error, t)}>
+          <span className="relative flex size-5 shrink-0 items-center justify-center" title={task.error}><Glyph className="shrink-0 text-danger" name="warning" size={16} /></span>
         </MessageTooltip>
       ) : status === "completed" ? (
         <MessageTooltip label={t("scheduled.rows.completed")}><span className="inline-flex text-tertiary"><Glyph className="icon-xs" name="check" size={16} /></span></MessageTooltip>

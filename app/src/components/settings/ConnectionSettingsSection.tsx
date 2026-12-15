@@ -9,6 +9,7 @@ import { SettingsHeading } from "./SettingsHeading";
 import { FactRow, ProviderCard, useDeclaredProviders } from "./SettingsProviderState";
 import { settingsTargetProps } from "./settingsCatalog";
 import { useTranslate } from "../../i18n/I18nProvider";
+import { errorText } from "../../errorText";
 export function ConnectionsSection() {
   const t = useTranslate();
   const providerState = useDeclaredProviders();
@@ -116,7 +117,7 @@ export function ConnectionsSection() {
           {!providerState.loading && providerState.providers.length === 0 ? (
             <OcEmptyState
               className="min-h-0 py-6"
-              detail={providerState.error || undefined}
+              detail={providerState.error ? <span title={providerState.error}>{errorText(providerState.error, t)}</span> : undefined}
               glyph={providerState.error ? "warning" : undefined}
               size="compact"
               title={providerState.error ? t("settings.connections.providersUnavailable") : t("settings.connections.noProviders")}

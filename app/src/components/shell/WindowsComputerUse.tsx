@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore, t
 import { OcButton } from "../../design-system/components";
 import { Glyph } from "../IconGlyphs";
 import { useTranslate } from "../../i18n/I18nProvider";
+import { errorText } from "../../errorText";
 import { computerUseActivities, windowsComputerUseController } from "./windowsComputerUseState";
 
 type Navigation = {
@@ -51,7 +52,7 @@ export function WindowsComputerUseBar() {
           <bdi className="max-w-1/3 shrink-0 truncate text-token-description-foreground">{title}</bdi>
         </div>;
       })}
-      {control.error ? <div className="truncate" role="alert" title={control.error}>{control.error}</div> : null}
+      {control.error ? <div className="truncate" role="alert" title={control.error}>{errorText(control.error, t)}</div> : null}
     </div>
     <OcButton size="sm" variant="secondary" onClick={() => control.openRun(target.runId)}>{target.pending ? t("shell.windowsComputerUse.review") : t("shell.windowsComputerUse.view")}</OcButton>
     <OcButton size="sm" variant="primary" tone="danger" aria-keyshortcuts="Escape" title={t("shell.windowsComputerUse.stopTitle")}

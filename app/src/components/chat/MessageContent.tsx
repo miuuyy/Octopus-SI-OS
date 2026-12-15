@@ -21,6 +21,7 @@ import { useAppearance } from "../../appearance";
 import { openWebLink } from "../../clientBrowser";
 import { copyText } from "../../runtimeFormat";
 import { useTranslate } from "../../i18n/I18nProvider";
+import { errorText } from "../../errorText";
 import { Glyph } from "../IconGlyphs";
 import { ShellTooltip } from "../shell/ShellTooltip";
 import type { HighlightedCode } from "./highlightCode";
@@ -34,7 +35,7 @@ type MessageContentProps = {
   streamKey?: string;
   streaming?: boolean;
   text: string;
-  variant?: "assistant" | "reasoning" | "user";
+  variant?: "assistant" | "reasoning" | "user" | "error";
 };
 
 type StreamingFadeTimeline = {
@@ -364,7 +365,9 @@ function SafeMarkdownImage({ alt, revealKey, src }: { alt: string; revealKey?: s
 }
 
 function MessageContentView({ compactHeadings = false, find, onOpenFile, streamKey = "response", streaming = false, text, variant = "assistant" }: MessageContentProps) {
-  const presentation = useMemo(() => streaming ? prepareStreamingMarkdown(text) : text, [streaming, text]);
+  const t = useTranslate();
+  const displayText = variant === "error" ? errorText(text, t) : text;
+  const presentation = useMemo(() => streaming ? prepareStreamingMarkdown(displayText) : displayText, [streaming, displayText]);
   const timelineRef = useRef<{ key: string; timeline: StreamingFadeTimeline } | null>(null);
   if (streaming && timelineRef.current?.key !== streamKey) {
     timelineRef.current = { key: streamKey, timeline: createStreamingFadeTimeline() };
@@ -403,7 +406,7 @@ function MessageContentView({ compactHeadings = false, find, onOpenFile, streamK
   return (
     <MarkdownSourceContext.Provider value={text}>
       <StreamingTimelineContext.Provider value={streamingTimeline}>
-        <div className={`${className}${streaming ? " octopus-streaming-markdown" : ""}`} data-markdown-animated={streaming ? "" : undefined}>
+        <div className={`${className}${streaming ? " octopus-streaming-markdown" : ""}`} data-markdown-animated={streaming ? "" : undefined} title={displayText !== text ? text : undefined}>
           <Markdown
             components={components}
             rehypePlugins={rehypePlugins}

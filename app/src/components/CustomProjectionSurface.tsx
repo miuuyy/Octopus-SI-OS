@@ -9,6 +9,7 @@ import { useFixedVirtualRange } from "./useFixedVirtualRange";
 import { useProjectionGeneration } from "../projectionLive";
 import { ProjectionResourceFailure, ProjectionResourceIssue, ProjectionResourceLoading, useProjectionResource } from "./projectionResource";
 import { useTranslate, type Translate } from "../i18n/I18nProvider";
+import { errorText } from "../errorText";
 
 type Props = {
   surface: ClientSurfaceDescriptor;
@@ -54,12 +55,12 @@ export function CustomProjectionSurface({ surface, query }: Props) {
   }
 
   if (state.phase === "failed") {
-    return <ProjectionResourceFailure detail={state.error} onRetry={state.retry} retrying={false} title={t("projection.customProjectionSurface.unavailable")} />;
+    return <ProjectionResourceFailure detail={errorText(state.error, t)} onRetry={state.retry} rawDetail={state.error} retrying={false} title={t("projection.customProjectionSurface.unavailable")} />;
   }
 
   return (
     <section className="custom-surface">
-      {state.error ? <ProjectionResourceIssue detail={state.error} onRetry={state.retry} retrying={state.phase === "refreshing"} title={t("projection.customProjectionSurface.refreshFailed")} /> : null}
+      {state.error ? <ProjectionResourceIssue detail={errorText(state.error, t)} onRetry={state.retry} rawDetail={state.error} retrying={state.phase === "refreshing"} title={t("projection.customProjectionSurface.refreshFailed")} /> : null}
       <header className="custom-surface-head">
         <div>
           <span>{projection.title || surface.label}</span>

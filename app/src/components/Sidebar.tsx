@@ -57,6 +57,7 @@ import {
   dispatchRestoreClientTask,
 } from "../shell/taskActionsMenu";
 import { useTranslate, type Translate } from "../i18n/I18nProvider";
+import { errorText } from "../errorText";
 
 type Props = {
   accessProfile: import("../electron").OctopusClientAccessProfile;
@@ -1277,11 +1278,12 @@ function TaskListState({
       {phase === "failed" || phase === "degraded" ? (
         <ProjectionResourceIssue
           className="mt-1"
-          detail={error}
+          detail={errorText(error, t)}
           onRetry={() => {
             setRetrying(true);
             void onRetry().finally(() => setRetrying(false));
           }}
+          rawDetail={error}
           retrying={retrying}
           title={phase === "failed" ? t("shell.sidebar.tasksLoadFailed") : t("shell.sidebar.tasksRefreshFailed")}
         />

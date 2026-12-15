@@ -6,6 +6,7 @@ import { ArtifactLibrary } from "./artifacts/ArtifactLibrary";
 import type { ArtifactLibraryRow } from "./artifacts/types";
 import type { FilesOpenTarget } from "./files/types";
 import { useTranslate } from "../i18n/I18nProvider";
+import { errorText } from "../errorText";
 import {
   ProjectionResourceFailure,
   ProjectionResourceIssue,
@@ -78,8 +79,9 @@ export function RegistryArtifactsColumns({ onOpenFiles, query }: {
         ) : collection === null ? (
           <ProjectionResourceFailure
             className="h-full"
-            detail={artifacts.error}
+            detail={errorText(artifacts.error, t)}
             onRetry={artifacts.retry}
+            rawDetail={artifacts.error}
             retrying={artifacts.phase === "initial-loading" || artifacts.phase === "refreshing"}
             title={t("dashboard.registry.unableToLoadArtifacts")}
           />
@@ -88,8 +90,9 @@ export function RegistryArtifactsColumns({ onOpenFiles, query }: {
             {artifacts.error ? (
               <ProjectionResourceIssue
                 className="m-3 mb-0"
-                detail={artifacts.error}
+                detail={errorText(artifacts.error, t)}
                 onRetry={artifacts.retry}
+                rawDetail={artifacts.error}
                 retrying={artifacts.phase === "refreshing"}
                 title={t("dashboard.registry.artifactsRefreshFailed")}
               />

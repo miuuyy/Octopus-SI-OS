@@ -50,6 +50,7 @@ import { OctopusLoadingState } from "../navigation/OctopusLoadingState";
 import { OctopusSpinner } from "../navigation/OctopusSpinner";
 import { SettingsHeading } from "./SettingsHeading";
 import { useTranslate, type Translate } from "../../i18n/I18nProvider";
+import { errorText } from "../../errorText";
 import type { MessageKey } from "../../i18n/catalog";
 
 const CATEGORY_COPY: Record<ClientExtensionCategory, { titleKey: MessageKey }> = {
@@ -459,7 +460,7 @@ function ExtensionBrowseView({
         {registry.loading ? (
           <CatalogLoadingState label={t("settings.extensions.loading")} />
         ) : registry.errors.length && registry.extensions.length === 0 ? (
-          <OcEmptyState detail={registry.errors.join("\n")} glyph="warning" size="compact" title={t("settings.extensions.loadFailed")} tone="danger" />
+          <OcEmptyState detail={registry.errors.map((error) => errorText(error, t)).join("\n")} glyph="warning" size="compact" title={t("settings.extensions.loadFailed")} tone="danger" />
         ) : extensions.length === 0 ? (
           <OcEmptyState glyph="search" size="compact" title={t("settings.extensions.noResults")} />
         ) : (
@@ -581,7 +582,7 @@ function ExtensionManageView({
         {registry.loading ? (
           <OctopusLoadingState>{t("settings.extensions.loadingInstalled")}</OctopusLoadingState>
         ) : registry.errors.length && registry.extensions.length === 0 ? (
-          <OcEmptyState detail={registry.errors.join("\n")} glyph="warning" size="compact" title={t("settings.extensions.loadFailed")} tone="danger" />
+          <OcEmptyState detail={registry.errors.map((error) => errorText(error, t)).join("\n")} glyph="warning" size="compact" title={t("settings.extensions.loadFailed")} tone="danger" />
         ) : extensions.length === 0 ? (
           <OcEmptyState
             glyph={query ? "search" : "plugins"}
@@ -659,12 +660,13 @@ function ExtensionReadOnlyNotice() {
 }
 
 function ExtensionRegistryErrors({ errors }: { errors: string[] }) {
+  const t = useTranslate();
   return (
     <div className="flex flex-col gap-2 border-t border-token-border-light pt-4">
       {errors.map((error) => (
         <div className="flex items-start gap-2 text-sm text-token-error-foreground" key={error}>
           <Glyph className="mt-0.5 shrink-0" name="warning" size={14} />
-          <span className="[overflow-wrap:anywhere]">{error}</span>
+          <span className="[overflow-wrap:anywhere]" title={errorText(error, t) === error ? undefined : error}>{errorText(error, t)}</span>
         </div>
       ))}
     </div>

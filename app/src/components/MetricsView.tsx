@@ -4,6 +4,7 @@ import { OcDropdown } from "../design-system/OcDropdown";
 import { hasProjectionBridge } from "../projectionClient";
 import { useProjectionGeneration } from "../projectionLive";
 import { useTranslate } from "../i18n/I18nProvider";
+import { errorText } from "../errorText";
 import type { MessageKey } from "../i18n/catalog";
 import { formatTime } from "../runtimeFormat";
 import {
@@ -85,7 +86,7 @@ export function MetricsView({ query }: { query: string }) {
   const model = metrics.data;
   if (model === null) {
     return metrics.error
-      ? <ProjectionResourceFailure detail={metrics.error} onRetry={metrics.retry} retrying={metrics.phase === "initial-loading"} title={t("dashboard.metrics.unableToLoad")} />
+      ? <ProjectionResourceFailure detail={errorText(metrics.error, t)} onRetry={metrics.retry} rawDetail={metrics.error} retrying={metrics.phase === "initial-loading"} title={t("dashboard.metrics.unableToLoad")} />
       : <ProjectionResourceLoading label={t("dashboard.metrics.loading")} />;
   }
   const selected = SIGNALS.find((item) => item.id === signal) ?? SIGNALS[0];
@@ -93,7 +94,7 @@ export function MetricsView({ query }: { query: string }) {
   return (
     <section className="observability-view">
       {metrics.error ? (
-        <ProjectionResourceIssue detail={metrics.error} onRetry={metrics.retry} retrying={metrics.phase === "refreshing"} title={t("dashboard.metrics.refreshFailed")} />
+        <ProjectionResourceIssue detail={errorText(metrics.error, t)} onRetry={metrics.retry} rawDetail={metrics.error} retrying={metrics.phase === "refreshing"} title={t("dashboard.metrics.refreshFailed")} />
       ) : null}
       <div className="observability-commandbar" aria-label={t("dashboard.metrics.timeRangeAria")}>
         <div className="observability-periods">

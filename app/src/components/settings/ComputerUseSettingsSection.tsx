@@ -7,6 +7,7 @@ import { SettingsHeading } from "./SettingsHeading";
 import { SavedApplicationPermissionsSection } from "./SavedPermissionsSection";
 import { settingsTargetProps } from "./settingsCatalog";
 import { useTranslate } from "../../i18n/I18nProvider";
+import { errorText } from "../../errorText";
 
 type ComputerUseStatus = { enabled: boolean; ready: boolean; permissions: Array<{ kind: "screen_capture" | "accessibility"; status: string }> };
 
@@ -38,7 +39,7 @@ function WindowsComputerUseSettings() {
           control={<OcButton tone="danger" variant="secondary" disabled={control?.busy === "stop"}
             onClick={() => void send?.({ operation: "stop" })}>{t("settings.computerUse.stopAction")}</OcButton>} /> : null}
         {!control || control.error ? <OcSettingsRow label={status ? t("settings.computerUse.windowsCheckLabel") : t("settings.computerUse.windowsUnavailableLabel")}
-          description={<span role="alert">{control?.error || t("settings.computerUse.windowsOpenInLive")}</span>}
+          description={<span role="alert" title={control?.error || undefined}>{control?.error ? errorText(control.error, t) : t("settings.computerUse.windowsOpenInLive")}</span>}
           control={control ? <div className="settings-inline-actions">
             {!status ? <OcButton onClick={control.openDrivers} variant="secondary">{t("settings.computerUse.windowsDrivers")}</OcButton> : null}
             <OcButton disabled={busy} onClick={() => void control.send({ operation: "status" })} variant="ghost">{t("settings.computerUse.tryAgain")}</OcButton>
@@ -134,7 +135,7 @@ function MacComputerUseSettings() {
       </OcCard>
       {error || readError ? <div className="px-3 text-sm text-token-description-foreground" role="alert">
         <p>{error?.title ?? t("settings.computerUse.unavailable")}</p>
-        <details><summary>{t("settings.computerUse.errorDetails")}</summary>{error ? <p>{error.detail}</p> : null}{readError ? <p>{readError}</p> : null}</details>
+        <details><summary>{t("settings.computerUse.errorDetails")}</summary>{error ? <p title={error.detail}>{errorText(error.detail, t)}</p> : null}{readError ? <p title={readError}>{errorText(readError, t)}</p> : null}</details>
         <OcButton disabled={busy} onClick={() => { setError(null); setRevision(value => value + 1); }} variant="ghost" size="sm">{t("settings.computerUse.tryAgain")}</OcButton></div> : null}
     </OcGroup>
     <SavedApplicationPermissionsSection />
