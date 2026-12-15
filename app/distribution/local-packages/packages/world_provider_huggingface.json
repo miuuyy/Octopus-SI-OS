@@ -11,7 +11,13 @@
     "description": "Models on Hugging Face Inference Providers through a Hugging Face token.",
     "developer": "Hugging Face",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Hugging Face",
+        "description": "通过 Hugging Face Token 使用 Hugging Face Inference Providers 上的模型。"
+      }
+    }
   },
   "members": [
     {

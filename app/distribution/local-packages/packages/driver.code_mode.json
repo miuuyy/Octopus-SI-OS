@@ -11,7 +11,13 @@
     "description": "JavaScript with persistent bound context that reaches other tools through artifacts.",
     "developer": "Octopus",
     "category": "worker_environment",
-    "icon": "code"
+    "icon": "code",
+    "localized": {
+      "zh-Hans": {
+        "name": "代码模式",
+        "description": "带持久绑定上下文的 JavaScript，可通过制品调用其他工具。"
+      }
+    }
   },
   "members": [
     {

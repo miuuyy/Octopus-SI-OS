@@ -11,7 +11,13 @@
     "description": "Claude models through the Claude Code CLI you are signed in to on this machine.",
     "developer": "Anthropic",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Claude Code",
+        "description": "通过本机上已登录的 Claude Code CLI 使用 Claude 模型。"
+      }
+    }
   },
   "members": [
     {

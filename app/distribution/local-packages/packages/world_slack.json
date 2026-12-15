@@ -11,7 +11,13 @@
     "description": "Message the tasks you connect to Slack, and let them answer and post in Slack.",
     "developer": "Octopus",
     "category": "connector",
-    "icon": "message"
+    "icon": "message",
+    "localized": {
+      "zh-Hans": {
+        "name": "Slack",
+        "description": "向连接到 Slack 的任务发送消息，让它们在 Slack 中回复和发帖。"
+      }
+    }
   },
   "members": [
     {

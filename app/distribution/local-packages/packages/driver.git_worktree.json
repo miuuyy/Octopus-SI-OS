@@ -11,7 +11,13 @@
     "description": "A private Git worktree per task to edit files, run commands and inspect or abandon its diff.",
     "developer": "Octopus",
     "category": "worker_environment",
-    "icon": "worktree"
+    "icon": "worktree",
+    "localized": {
+      "zh-Hans": {
+        "name": "Git 工作树",
+        "description": "每个任务一个私有 Git worktree，用于编辑文件、运行命令，并查看或放弃其差异。"
+      }
+    }
   },
   "members": [
     {

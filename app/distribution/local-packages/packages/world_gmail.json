@@ -11,7 +11,13 @@
     "description": "Search, read, draft and send email with the Gmail app connected to your ChatGPT account.",
     "developer": "Octopus",
     "category": "plugin",
-    "icon": "mail"
+    "icon": "mail",
+    "localized": {
+      "zh-Hans": {
+        "name": "Gmail",
+        "description": "使用连接到你的 ChatGPT 账户的 Gmail 应用搜索、阅读、起草和发送邮件。"
+      }
+    }
   },
   "required_packages": [
     "world_mcp_example"

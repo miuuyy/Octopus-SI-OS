@@ -11,7 +11,13 @@
     "description": "Microphone capture and speaker playback on this Mac's audio devices.",
     "developer": "Octopus",
     "category": "worker_environment",
-    "icon": "microphone"
+    "icon": "microphone",
+    "localized": {
+      "zh-Hans": {
+        "name": "音频设备会话",
+        "description": "在本机的音频设备上进行麦克风采集和扬声器播放。"
+      }
+    }
   },
   "members": [
     {

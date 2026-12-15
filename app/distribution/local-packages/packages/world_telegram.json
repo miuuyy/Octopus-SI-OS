@@ -11,7 +11,13 @@
     "description": "Message the tasks you connect to Telegram from your phone, and let them answer you there.",
     "developer": "Octopus",
     "category": "connector",
-    "icon": "message"
+    "icon": "message",
+    "localized": {
+      "zh-Hans": {
+        "name": "Telegram",
+        "description": "从手机向连接到 Telegram 的任务发送消息，让它们在那里回复你。"
+      }
+    }
   },
   "members": [
     {

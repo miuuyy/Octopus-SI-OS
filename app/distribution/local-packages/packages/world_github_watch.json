@@ -11,7 +11,13 @@
     "description": "A trigger template: new activity in one GitHub repository (issues, pull requests, reviews, discussions and failed workflow runs on a branch) wakes the tasks bound to it. It only reads.",
     "developer": "Octopus",
     "category": "connector",
-    "icon": "github"
+    "icon": "github",
+    "localized": {
+      "zh-Hans": {
+        "name": "GitHub 监视",
+        "description": "一个触发器模板：某个 GitHub 仓库的新动态（议题、拉取请求、评审、讨论以及分支上失败的工作流运行）会唤醒绑定到它的任务。它只读取。"
+      }
+    }
   },
   "members": [
     {

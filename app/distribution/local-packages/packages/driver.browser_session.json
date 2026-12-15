@@ -11,7 +11,13 @@
     "description": "A real browser to open pages, fill forms, click through sites and go back.",
     "developer": "Octopus",
     "category": "worker_environment",
-    "icon": "browser"
+    "icon": "browser",
+    "localized": {
+      "zh-Hans": {
+        "name": "浏览器会话",
+        "description": "一个真实的浏览器，用于打开页面、填写表单、点击浏览网站并返回。"
+      }
+    }
   },
   "members": [
     {

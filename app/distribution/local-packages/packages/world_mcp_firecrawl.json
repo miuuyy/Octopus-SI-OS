@@ -11,7 +11,13 @@
     "description": "Firecrawl's MCP server: search the web, scrape and crawl pages into clean markdown, and extract structured data. Needs a Firecrawl API key.",
     "developer": "Firecrawl",
     "category": "plugin",
-    "icon": "globe"
+    "icon": "globe",
+    "localized": {
+      "zh-Hans": {
+        "name": "Firecrawl",
+        "description": "Firecrawl 的 MCP 服务器：搜索网页、抓取和爬取页面为干净的 Markdown，并提取结构化数据。需要 Firecrawl API Key。"
+      }
+    }
   },
   "required_packages": [
     "world_mcp_example"

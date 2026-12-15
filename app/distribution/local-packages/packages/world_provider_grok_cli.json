@@ -11,7 +11,13 @@
     "description": "Grok models through the Grok CLI you are signed in to on this machine.",
     "developer": "xAI",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Grok CLI",
+        "description": "通过本机上已登录的 Grok CLI 使用 Grok 模型。"
+      }
+    }
   },
   "members": [
     {

@@ -11,7 +11,13 @@
     "description": "Mistral models through a Mistral API key.",
     "developer": "Mistral AI",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Mistral",
+        "description": "通过 Mistral API Key 使用 Mistral 模型。"
+      }
+    }
   },
   "members": [
     {

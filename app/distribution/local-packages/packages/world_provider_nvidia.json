@@ -11,7 +11,13 @@
     "description": "Models hosted on NVIDIA NIM through a build.nvidia.com key.",
     "developer": "NVIDIA",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "NVIDIA NIM",
+        "description": "通过 build.nvidia.com Key 使用托管在 NVIDIA NIM 上的模型。"
+      }
+    }
   },
   "members": [
     {

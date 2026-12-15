@@ -11,7 +11,13 @@
     "description": "Full duplex voice and durable semantic artifacts through an exact provider interface.",
     "developer": "Octopus",
     "category": "provider",
-    "icon": "audio-lines"
+    "icon": "audio-lines",
+    "localized": {
+      "zh-Hans": {
+        "name": "实时语音",
+        "description": "通过精确的提供方接口提供全双工语音和持久语义制品。"
+      }
+    }
   },
   "members": [
     {

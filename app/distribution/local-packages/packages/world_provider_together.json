@@ -11,7 +11,13 @@
     "description": "Open models through a Together AI API key.",
     "developer": "Together AI",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Together AI",
+        "description": "通过 Together AI API Key 使用开放模型。"
+      }
+    }
   },
   "members": [
     {

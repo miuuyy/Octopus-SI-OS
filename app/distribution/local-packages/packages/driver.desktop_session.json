@@ -11,7 +11,13 @@
     "description": "The Mac desktop and its apps: observe the screen, click, type, scroll and drag.",
     "developer": "Octopus",
     "category": "worker_environment",
-    "icon": "desktop"
+    "icon": "desktop",
+    "localized": {
+      "zh-Hans": {
+        "name": "桌面会话",
+        "description": "Mac 桌面及其应用：观察屏幕、点击、输入、滚动和拖动。"
+      }
+    }
   },
   "members": [
     {

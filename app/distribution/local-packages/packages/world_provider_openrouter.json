@@ -11,7 +11,13 @@
     "description": "Models from many vendors through one OpenRouter key.",
     "developer": "OpenRouter",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "OpenRouter",
+        "description": "通过一个 OpenRouter Key 使用众多厂商的模型。"
+      }
+    }
   },
   "members": [
     {

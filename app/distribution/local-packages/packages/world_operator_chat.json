@@ -11,7 +11,13 @@
     "description": "Creates the exact Home and task interfaces through which you work with Octopus.",
     "developer": "Octopus",
     "category": "connector",
-    "icon": "house"
+    "icon": "house",
+    "localized": {
+      "zh-Hans": {
+        "name": "Octopus Home",
+        "description": "创建你与 Octopus 交互时使用的精确 Home 和任务界面。"
+      }
+    }
   },
   "members": [
     {

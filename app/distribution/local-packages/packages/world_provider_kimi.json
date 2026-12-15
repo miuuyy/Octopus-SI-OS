@@ -11,7 +11,13 @@
     "description": "Kimi models through a Moonshot API key.",
     "developer": "Moonshot AI",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Moonshot Kimi",
+        "description": "通过 Moonshot API Key 使用 Kimi 模型。"
+      }
+    }
   },
   "members": [
     {

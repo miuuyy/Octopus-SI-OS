@@ -11,7 +11,13 @@
     "description": "Kimi coding models through a Kimi Code subscription key.",
     "developer": "Moonshot AI",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Kimi Code",
+        "description": "通过 Kimi Code 订阅 Key 使用 Kimi 编码模型。"
+      }
+    }
   },
   "members": [
     {

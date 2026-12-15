@@ -11,7 +11,13 @@
     "description": "Search, read and edit files, Docs, Sheets and Slides with the Google Drive app connected to your ChatGPT account.",
     "developer": "Octopus",
     "category": "plugin",
-    "icon": "folder"
+    "icon": "folder",
+    "localized": {
+      "zh-Hans": {
+        "name": "Google Drive",
+        "description": "使用连接到你的 ChatGPT 账户的 Google Drive 应用搜索、阅读和编辑文件、文档、表格和幻灯片。"
+      }
+    }
   },
   "required_packages": [
     "world_mcp_example"

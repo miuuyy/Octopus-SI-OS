@@ -209,5 +209,64 @@
       }
     ],
     "agent_presets": []
+  },
+  "localized": {
+    "zh-Hans": {
+      "name": "无头包",
+      "description": "为没有桌面、浏览器或音频驱动的服务器提供 API Key 提供方、记忆、创作、文件系统与进程空间。",
+      "components": {
+        "world_cron": {
+          "reason": "为普通运行提供时间与空闲触发器。"
+        },
+        "world_watch": {
+          "reason": "提供一个用 JSON 配置的只读传感器模板，用来观察 HTTP 端点和本地文件。"
+        },
+        "world_memory_cron": {
+          "reason": "提供一个触发器，在一段空闲期后整合 Home 记忆：合并重复项、解决矛盾、归并过时笔记。"
+        },
+        "world_provider_codex": {
+          "reason": "提供共享的提供方适配器和原生服务输入所有者；API Key 提供方不需要 ChatGPT 登录。"
+        },
+        "artifact.codex_context": {
+          "reason": "为任务提供声明的架构与工作角色上下文。"
+        },
+        "world_operator_chat": {
+          "reason": "提供精确的 Home、任务和创作界面，而不让提供方成为运行时身份。"
+        },
+        "driver.system_room": {
+          "reason": "提供权限收窄的文件创作空间，用于创建 Home 和投影的任务检查点。"
+        },
+        "system_memory": {
+          "reason": "让 Home 和任务可以通过各一次调用记住并找到偏好、更正和已验证的流程。"
+        },
+        "driver.filesystem_workspace": {
+          "reason": "提供直接的项目工作区，用于文件、联网命令、PTY 会话和持久进程控制。"
+        },
+        "driver.process_session": {
+          "reason": "保留隔离的私有进程空间，供显式选择，而不将其加入普通编码任务。"
+        },
+        "driver.git_worktree": {
+          "reason": "在选定的项目文件夹中提供隔离的代码和文件操作。"
+        },
+        "driver.code_mode": {
+          "reason": "为显式选择的任务提供声明的 JavaScript 空间和绑定制品的持久上下文。"
+        },
+        "world_provider_openrouter": {
+          "reason": "提供默认的 API Key 提供方，模型由操作者显式选择。"
+        },
+        "world_provider_gemini": {
+          "reason": "提供需单独配置 API Key 的 Gemini。"
+        },
+        "world_provider_opencode_go": {
+          "reason": "提供需单独配置 API Key 的 OpenCode Go。"
+        },
+        "world_github_watch": {
+          "reason": "提供一个只读的 GitHub 事件传感器。"
+        },
+        "world_quiet_watch": {
+          "reason": "在没有桌面时提供静默期关注。"
+        }
+      }
+    }
   }
 }

@@ -11,7 +11,13 @@
     "description": "Any server that speaks the OpenAI Chat Completions API.",
     "developer": "Octopus",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "自定义 OpenAI 兼容",
+        "description": "任何支持 OpenAI Chat Completions API 的服务器。"
+      }
+    }
   },
   "members": [
     {

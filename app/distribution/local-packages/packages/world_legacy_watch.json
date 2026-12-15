@@ -11,7 +11,13 @@
     "description": "A trigger template: the first letter in your mailbox that reports your death wakes one task with your last instructions.",
     "developer": "Octopus",
     "category": "connector",
-    "icon": "mail"
+    "icon": "mail",
+    "localized": {
+      "zh-Hans": {
+        "name": "遗留监视",
+        "description": "一个触发器模板：你邮箱中第一封报告你去世的信件会唤醒一个任务，并附上你的最后指示。"
+      }
+    }
   },
   "members": [
     {

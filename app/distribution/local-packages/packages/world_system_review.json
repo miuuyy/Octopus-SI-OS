@@ -11,7 +11,13 @@
     "description": "A trigger template: after a quiet period in your work, a run studies recent experience and improves Octopus when the evidence supports it.",
     "developer": "Octopus",
     "category": "connector",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "系统审查",
+        "description": "一个触发器模板：在你的工作安静一段时间后，运行会研究近期经验，并在证据支持时改进 Octopus。"
+      }
+    }
   },
   "members": [
     {

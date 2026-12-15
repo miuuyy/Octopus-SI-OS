@@ -11,7 +11,13 @@
     "description": "The file room Home and tasks write through, with artifact, skill and context tools.",
     "developer": "Octopus",
     "category": "worker_environment",
-    "icon": "artifact"
+    "icon": "artifact",
+    "localized": {
+      "zh-Hans": {
+        "name": "系统空间",
+        "description": "Home 和任务用来写入的文件空间，带有制品、技能和上下文工具。"
+      }
+    }
   },
   "members": [
     {

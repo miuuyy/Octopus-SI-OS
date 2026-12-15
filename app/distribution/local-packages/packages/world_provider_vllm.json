@@ -11,7 +11,13 @@
     "description": "A model served by vLLM on this machine.",
     "developer": "vLLM",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "vLLM",
+        "description": "由本机上的 vLLM 提供服务的模型。"
+      }
+    }
   },
   "members": [
     {

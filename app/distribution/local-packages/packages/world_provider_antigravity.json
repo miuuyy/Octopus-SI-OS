@@ -11,7 +11,13 @@
     "description": "Gemini through your Antigravity subscription, served by Google's official Antigravity ACP server.",
     "developer": "Google",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Antigravity",
+        "description": "通过你的 Antigravity 订阅使用 Gemini，由 Google 官方 Antigravity ACP 服务器提供。"
+      }
+    }
   },
   "members": [
     {

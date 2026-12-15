@@ -11,7 +11,13 @@
     "description": "A trigger template: after a quiet period in your work, a run merges duplicate notes in Home memory, settles contradictions and folds stale notes into what is still true.",
     "developer": "Octopus",
     "category": "connector",
-    "icon": "book-open"
+    "icon": "book-open",
+    "localized": {
+      "zh-Hans": {
+        "name": "记忆整合",
+        "description": "一个触发器模板：在你的工作安静一段时间后，运行会合并 Home 记忆中的重复笔记、解决矛盾，并把过时笔记归并到仍然正确的内容中。"
+      }
+    }
   },
   "members": [
     {

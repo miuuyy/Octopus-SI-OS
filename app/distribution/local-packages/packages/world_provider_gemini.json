@@ -11,7 +11,13 @@
     "description": "Gemini models through a Google AI Studio API key.",
     "developer": "Google",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Google Gemini",
+        "description": "通过 Google AI Studio API Key 使用 Gemini 模型。"
+      }
+    }
   },
   "members": [
     {

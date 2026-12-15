@@ -11,7 +11,13 @@
     "description": "MiniMax models through an international MiniMax key.",
     "developer": "MiniMax",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "MiniMax",
+        "description": "通过国际版 MiniMax Key 使用 MiniMax 模型。"
+      }
+    }
   },
   "members": [
     {

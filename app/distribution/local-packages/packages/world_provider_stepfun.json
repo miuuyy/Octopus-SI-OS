@@ -11,7 +11,13 @@
     "description": "Step models through a StepFun API key.",
     "developer": "StepFun",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "StepFun",
+        "description": "通过 StepFun API Key 使用 Step 模型。"
+      }
+    }
   },
   "members": [
     {

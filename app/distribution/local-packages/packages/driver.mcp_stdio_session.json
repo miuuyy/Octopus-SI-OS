@@ -11,7 +11,13 @@
     "description": "A local MCP server over stdio: list and call its tools, prompts and resources.",
     "developer": "Octopus",
     "category": "worker_environment",
-    "icon": "plugins"
+    "icon": "plugins",
+    "localized": {
+      "zh-Hans": {
+        "name": "MCP Stdio 会话",
+        "description": "通过 stdio 连接的本地 MCP 服务器：列出并调用其工具、提示词和资源。"
+      }
+    }
   },
   "members": [
     {

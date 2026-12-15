@@ -11,7 +11,13 @@
     "description": "A model served by Ollama on this machine.",
     "developer": "Ollama",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Ollama",
+        "description": "由本机上的 Ollama 提供服务的模型。"
+      }
+    }
   },
   "members": [
     {

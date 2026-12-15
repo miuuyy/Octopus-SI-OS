@@ -11,7 +11,13 @@
     "description": "Qwen coding models through an Alibaba Cloud coding plan key.",
     "developer": "Alibaba Cloud",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Alibaba 编码套餐",
+        "description": "通过 Alibaba Cloud 编码套餐 Key 使用 Qwen 编码模型。"
+      }
+    }
   },
   "members": [
     {
