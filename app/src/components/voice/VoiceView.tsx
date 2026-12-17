@@ -51,6 +51,7 @@ import { OctopusLoadingState } from "../OctopusLoadingLogo";
 import "../chat/chat.css";
 import "./voice.css";
 import { useTranslate } from "../../i18n/I18nProvider";
+import { errorText } from "../../errorText";
 import type { Translate } from "../../i18n/I18nProvider";
 
 
@@ -645,7 +646,7 @@ function HomeResponseFailure({ failure }: { failure: ChatRenderMessage }) {
   return (
     <div className="home-response-failure" data-ocean-obstacle="" data-voice-placement-obstacle="" role="alert">
       <strong>{known?.title ?? t("home.replyFailed")}</strong>
-      <p>{known?.advice ?? (failure.text || failure.label || t("home.reviewFailedTurn"))}</p>
+      <p>{known?.advice ?? (errorText(failure.text || failure.label || "", t) || t("home.reviewFailedTurn"))}</p>
     </div>
   );
 }

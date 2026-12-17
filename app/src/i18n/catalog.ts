@@ -4923,6 +4923,11 @@ const en = {
   "error.computerUsePermissionsUnconfirmed": "Octopus could not confirm that the saved permissions were removed.",
   "error.computerUseHostNotDisabled": "The desktop host did not confirm Computer Use was disabled",
   "error.computerUseWindowsControls": "Use Windows Computer Use controls for the selected application window.",
+  "error.codexTurnFailedOne": "codex turn failed terminally after 1 attempt (movement seq {seq}): {detail}",
+  "error.codexTurnFailedMany": "codex turn failed terminally after {count} attempts (movement seq {seq}): {detail}",
+  "error.codexTurnFailedNoAttempt": "codex turn failed terminally before any transport attempt (movement seq {seq}): {detail}",
+  "error.codexMultipleTerminalErrors": "Codex emitted more than one terminal error for one native turn",
+  "error.codexManualCompactMultipleErrors": "manual compact emitted more than one terminal error",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -9840,6 +9845,11 @@ const zhHans: Record<MessageKey, string> = {
   "error.computerUsePermissionsUnconfirmed": "Octopus 无法确认已保存的权限已移除。",
   "error.computerUseHostNotDisabled": "桌面宿主未确认桌面控制已停用",
   "error.computerUseWindowsControls": "请使用 Windows 桌面控制控件操作所选应用窗口。",
+  "error.codexTurnFailedOne": "Codex 轮次在 1 次尝试后最终失败（移动序号 {seq}）：{detail}",
+  "error.codexTurnFailedMany": "Codex 轮次在 {count} 次尝试后最终失败（移动序号 {seq}）：{detail}",
+  "error.codexTurnFailedNoAttempt": "Codex 轮次在任何传输尝试之前最终失败（移动序号 {seq}）：{detail}",
+  "error.codexMultipleTerminalErrors": "Codex 在一次原生轮次中发出了多个终止错误",
+  "error.codexManualCompactMultipleErrors": "手动压缩发出了多个终止错误",
 };
 
 export const catalogs: Record<ResolvedLocale, Record<MessageKey, string>> = {

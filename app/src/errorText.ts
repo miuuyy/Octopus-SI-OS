@@ -59,6 +59,13 @@ const ERROR_RULES: readonly ErrorRule[] = [
   { pattern: /^(.+) is not declared in the provider registry projection$/, key: "error.providerNotDeclared", params: (match) => ({ name: match[1] }) },
   { pattern: /^Artifact writer unavailable$/, key: "error.artifactWriterUnavailable" },
 
+  // Codex provider terminal turn failures.
+  { pattern: /^codex turn failed terminally after 1 attempt \(movement seq (\d+)\):\s*([\s\S]+)$/, key: "error.codexTurnFailedOne", params: (match) => ({ seq: match[1], detail: match[2] }) },
+  { pattern: /^codex turn failed terminally after (\d+) attempts \(movement seq (\d+)\):\s*([\s\S]+)$/, key: "error.codexTurnFailedMany", params: (match) => ({ count: Number(match[1]), seq: match[2], detail: match[3] }) },
+  { pattern: /^codex turn failed terminally before any transport attempt \(movement seq (\d+)\):\s*([\s\S]+)$/, key: "error.codexTurnFailedNoAttempt", params: (match) => ({ seq: match[1], detail: match[2] }) },
+  { pattern: /^Codex emitted more than one terminal error for one native turn$/, key: "error.codexMultipleTerminalErrors" },
+  { pattern: /^manual compact emitted more than one terminal error$/, key: "error.codexManualCompactMultipleErrors" },
+
   // Package registry and descriptor reads.
   { pattern: /^Registry returned a different descriptor file\.$/, key: "error.registryDescriptorMismatch" },
   { pattern: /^The desktop Files bridge is unavailable\.$/, key: "error.desktopFilesBridgeUnavailable" },
