@@ -265,7 +265,10 @@ Antigravity runs on Google's official Antigravity ACP server, declared by the
 `acp` block of its `providers.json` entry; `antigravity-acp.json` pins the
 release per platform. Connect installs the verified server into the owner's
 `opencodex-account/` and signs in through the server itself, which keeps the
-token as a private file there. A provider maps each Codex thread to its own ACP
+token as a private file there. The generated life grants execution only to
+the pinned server and harness inside the account directory. A private copy
+resolves those same files through `provider_account_root`. A missing file
+receives no grant. A provider maps each Codex thread to its own ACP
 session. The session instructions carry the run instructions and the full MCP
 catalog, including each granted function's name, description and JSON input
 schema. Google's native `call_mcp_tool` dispatches the chosen function to the

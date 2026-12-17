@@ -76,6 +76,9 @@ pub(crate) fn plan_interface_life_with_root_slot_access(
     }
     for process in &mut life.processes {
         for (root_slot, writable) in root_slots {
+            if *root_slot == PROVIDER_ACCOUNT_ROOT_SLOT {
+                bind_provider_account_executables(&mut process.authority);
+            }
             process
                 .authority
                 .read_root_slots

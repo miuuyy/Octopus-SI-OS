@@ -98,6 +98,7 @@ pub fn movement_readers(movement: &octopus_ledger::Movement) -> Vec<InterfaceId>
 }
 
 pub(crate) const INTERFACE_LOCAL_IPC_ROOT_SLOT: &str = "interface_local_ipc_root";
+pub const ACTIVATION_SECRETS_HOME_SLOT: &str = "activation_secrets_home";
 const APP_SERVER_CONTROL_ROOT_SLOT: &str = "app_server_control_root";
 
 #[derive(Clone, Debug)]
@@ -2117,7 +2118,7 @@ fn merge_interface_root_slots(
         return Err("host formed no interface life installation root".to_string());
     }
     slots.insert(
-        "activation_secrets_home".to_string(),
+        ACTIVATION_SECRETS_HOME_SLOT.to_string(),
         octopus_home.join("interfaces").join(descriptor.id.as_str()),
     );
     slots.insert(
@@ -2128,7 +2129,7 @@ fn merge_interface_root_slots(
         return Ok(slots);
     };
     for (name, override_slot) in &config.host_slots {
-        if name == "activation_secrets_home"
+        if name == ACTIVATION_SECRETS_HOME_SLOT
             || name == INTERFACE_LIFE_INSTALL_ROOT_SLOT
             || name == INTERFACE_LOCAL_IPC_ROOT_SLOT
         {

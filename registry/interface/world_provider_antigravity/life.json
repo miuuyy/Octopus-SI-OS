@@ -42,9 +42,7 @@
           "interface_hand_in_root",
           "app_server_control_root"
         ],
-        "executable_root_slots": [
-          "activation_secrets_home"
-        ],
+        "executable_root_slots": [],
         "read_paths": [
           "/etc"
         ],
@@ -73,8 +71,23 @@
         "read_env_subpaths": [],
         "allow_network": true,
         "allow_local_ipc": true,
-        "optional_executable_root_slots": [
-          "provider_account_root"
+        "optional_executable_root_subpaths": [
+          {
+            "root_slot": "activation_secrets_home",
+            "relative_path": "opencodex-account/acp/1.5.2/agy_acp_server.par"
+          },
+          {
+            "root_slot": "activation_secrets_home",
+            "relative_path": "opencodex-account/acp/1.5.2/localharness_external"
+          },
+          {
+            "root_slot": "activation_secrets_home",
+            "relative_path": "opencodex-account/acp/1.5.2/agy_acp_server.exe"
+          },
+          {
+            "root_slot": "activation_secrets_home",
+            "relative_path": "opencodex-account/acp/1.5.2/localharness_external.exe"
+          }
         ]
       },
       "inherit_env_from_interface": [

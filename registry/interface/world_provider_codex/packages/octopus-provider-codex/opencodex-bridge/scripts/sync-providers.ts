@@ -1,4 +1,5 @@
 import { supportsAdapter } from "../src/adapters.ts";
+import acpRelease from "../antigravity-acp.json" with { type: "json" };
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -356,8 +357,17 @@ function life(spec: ProviderSpec, template: any) {
       { root_slot: "registry_interface_root", relative_path: BRIDGE_SUBPATH },
     ];
     if (spec.acp) {
-      authority.executable_root_slots = [...authority.executable_root_slots, "activation_secrets_home"];
-      authority.optional_executable_root_slots = [...(authority.optional_executable_root_slots ?? []), "provider_account_root"];
+      const programs = new Set(Object.values(acpRelease.assets).flatMap(asset => [
+        "executable" in asset ? asset.executable : acpRelease.executable,
+        "harness" in asset ? asset.harness : acpRelease.harness,
+      ]));
+      authority.optional_executable_root_subpaths = [
+        ...(authority.optional_executable_root_subpaths ?? []),
+        ...Array.from(programs, name => ({
+          root_slot: "activation_secrets_home",
+          relative_path: `opencodex-account/acp/${acpRelease.version}/${name}`,
+        })),
+      ];
     }
     if (spec.cli) {
       process.inherit_env = [...process.inherit_env, ...spec.cli.env.filter((name) => !process.inherit_env.includes(name))];

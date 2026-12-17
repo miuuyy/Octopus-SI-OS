@@ -210,6 +210,22 @@ records to force a retry.
 - **Another runtime already holds this Home.** One runtime per Home. Quit the
   other app instance, or run `octopus down` with the same `OCTOPUS_HOME`.
 
+## Windows stops at `state_ready` with Antigravity
+
+If `octopus up` times out, run `octopus status --json` for the same Home.
+The runtime can keep starting after the CLI stops waiting. Check
+`runtimeReady`, `interfaceFailures` and the latest startup in
+`client/logs/runtime-terminal.log` under that Home.
+
+If an Antigravity process reports `invalid private environment authority`,
+check its installed `life.json` with `octopus doctor`. Older builds could
+pass this check while requesting execution across the whole private
+directory. Resetting folder permissions or deleting locks cannot correct
+that request. Keep the existing Home intact. With a build containing the
+[updated Antigravity descriptor](registry/interface/world_provider_antigravity/life.json),
+run `octopus setup --home "$HOME\.octopus-new"` in PowerShell with a new
+directory to create the provider and trigger descriptors.
+
 ## Sign in with ChatGPT does not complete
 
 - Finish the flow in the browser window that opened, then return to the app.

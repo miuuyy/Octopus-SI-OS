@@ -245,6 +245,12 @@ file through that directory handle. Only inherited permissions from the
 registered directory may cover the file, which must have a single link.
 Other read roots and local host registrations do not qualify.
 
+For an enforced Windows process, both `octopus doctor` and startup reject
+execution grants on the entire `activation_secrets_home` or declared
+`private_environment_root_slot`. Name the individual programs in
+`executable_root_subpaths`. Use `optional_executable_root_subpaths` for
+programs installed only when an account connects.
+
 A confined door with sandbox delegation can request a tool by its movement
 sequence, tool id and process generation. The host reads the delivery and its
 artifact from the ledger, checks the grant and forms the worker environment and

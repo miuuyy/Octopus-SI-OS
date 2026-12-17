@@ -66,6 +66,23 @@ async function run(packId, scratch, reopen) {
       if (packId === "codex") {
         await assert.rejects(env.setup({ noStart: true, nonInteractive: true }), /Resume it in the Octopus desktop app/);
         assert.deepEqual(await client.getClientSetupStore().readCurrent(), saved);
+        const provider = saved.plan.provider.interface_id;
+        assert.equal(provider, "world_provider_antigravity");
+        const interfaces = path.join(home, "interfaces");
+        require(path.join(root, "electron/windowsStorage.cjs")).privateDirectorySync(path.join(interfaces, provider, "opencodex-account"));
+        await client.createClientSetupOwners().workspace.apply(saved.plan, { operationId: saved.operationId });
+        try {
+          const state = await env.start({ runtimeOnly: true });
+          assert.equal(state.runtimeReady, true);
+          assert.deepEqual(state.interfaceFailures, []);
+          const copies = fs.readdirSync(interfaces).filter(id => id.startsWith(provider + "_"));
+          assert.ok(copies.some(id => id.startsWith(provider + "_home_")));
+          assert.ok(copies.some(id => id.startsWith(provider + "_trigger_")));
+          console.log("Started Home and triggers with " + copies.length + " private Antigravity interfaces without signing in");
+        } finally {
+          if ((await env.status({ runtimeOnly: true })).pid) await env.down({ timeoutMs: 60000 });
+        }
+        return;
       } else {
         const owners = Object.fromEntries(Object.entries(client.createClientSetupOwners()).map(([step, owner]) => [
           step, { ...owner, apply: async () => assert.fail(`Resuming a published Home repeated '${step}'`) },
