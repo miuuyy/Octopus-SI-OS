@@ -108,6 +108,8 @@ class WorldWatchContractTests(unittest.TestCase):
                 self.send_response(state["status"])
                 if state.get("etag"):
                     self.send_header("ETag", state["etag"])
+                if state.get("modified"):
+                    self.send_header("Last-Modified", state["modified"])
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -219,6 +221,41 @@ class WorldWatchContractTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_conditional_polls_keep_the_notified_baseline_during_cooldown(self):
+        state = {"status": 200, "body": "up", "etag": '"a"', "modified": "Wed, 02 Dec 2026 08:30:00 GMT", "requests": []}
+        server, url = self._start_http_server(state)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        cfg = validate_config({
+            "enabled": True, "poll_seconds": 10, "hold_while_working": False,
+            "source": {"kind": "http", "url": url}, "extract": {"format": "text"},
+            "trigger": {"mode": "on_change", "cooldown_seconds": 30, "fire_on_first": True},
+        })
+        watcher = Watcher(cfg, self.boundary)
+        self.addCleanup(watcher.close)
+        probe = build_probe(cfg, self.boundary)
+        watcher.cycle(probe, 100)
+        state.update(body="down", etag='"b"')
+        watcher.cycle(probe, 110)
+        watcher.cycle(probe, 130)
+        self.assertEqual([(d["reason"], d["value"]) for d in self.runtime.delivered], [("initial", "up"), ("changed", "down")])
+        cfg["source"]["url"] = url + "/new"
+        cfg["trigger"].update(mode="on_match", condition={"equals": "down"}, edge_triggered=True, notify_on_recovery=True)
+        watcher.reconfigure(cfg)
+        watcher.cycle(probe, 140)
+        self.assertNotIn("If-None-Match", state["requests"][-1])
+        self.assertNotIn("If-Modified-Since", state["requests"][-1])
+        state["modified"] = None
+        for now, value, tag in [
+            (150, "up", '"c"'), (170, "up", '"c"'),
+            (180, "down", '"d"'), (200, "down", '"d"'), (230, "down", '"d"'),
+        ]:
+            state.update(body=value, etag=tag)
+            watcher.cycle(probe, now)
+        self.assertNotIn("If-Modified-Since", state["requests"][-1])
+        self.assertEqual([d["reason"] for d in self.runtime.delivered[2:]], ["matched", "recovered", "matched"])
+        self.assertEqual(self.runtime.delivered[-1]["previous_value"], "up")
+
     def test_on_match_edge_recovery_and_error_episode(self):
         state = {"status": 200, "body": json.dumps({"price": 120}), "etag": None, "requests": []}
         server, url = self._start_http_server(state)
@@ -269,6 +306,14 @@ class WorldWatchContractTests(unittest.TestCase):
                     [d["reason"] for d in self.runtime.delivered],
                     ["matched", "recovered", "probe_error", "error_recovered"],
                 )
+                cfg["trigger"]["cooldown_seconds"] = 30
+                state["body"] = "invalid"
+                watcher.cycle(probe, 170)
+                watcher.cycle(probe, 190)
+                state["body"] = json.dumps({"price": 115})
+                watcher.cycle(probe, 200)
+                watcher.cycle(probe, 220)
+                self.assertEqual([d["reason"] for d in self.runtime.delivered[4:]], ["probe_error", "error_recovered"])
             finally:
                 watcher.close()
         finally:

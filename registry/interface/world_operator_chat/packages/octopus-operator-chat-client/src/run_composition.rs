@@ -399,14 +399,25 @@ pub fn plan_authored_run_composition(
             return Err("authored seed has no active checkpoint on the target run".into());
         }
     }
-    let records = writes.iter()
-        .filter(|write| write.path.parent() == Some(roots.run_records_root.as_path()))
-        .map(|write| RunRecord::from_bytes(write.content.as_bytes()).map_err(|error| error.to_string()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let records = writes.iter().enumerate()
+        .filter(|(_, write)| write.path.parent() == Some(roots.run_records_root.as_path()))
+        .map(|(index, write)| RunRecord::from_bytes(write.content.as_bytes())
+            .map(|record| (index + 1, record)).map_err(|error| error.to_string()))
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
     let validation = octopus_app_server::validate_registry_candidate_with_inspector(
         &validation_roots(roots), &writes, |index, view| {
+            let check_projection = |record| maintenance_observer::validate_authored_projection_routes(
+                &roots.registry_root, &view.roots.registry_root, record,
+            );
+            if let Some(record) = records.get(&index) {
+                check_projection(record)?;
+            }
             if index != writes.len() { return Ok(()); }
-            for record in &records {
+            if !records.values().any(|record| record.id == run.id) {
+                check_projection(&run)?;
+            }
+            for (published, record) in &records {
+                if *published != index { check_projection(record)?; }
                 let interfaces = record.checkpoints.iter()
                     .filter(|checkpoint| record.active_checkpoints.contains(&checkpoint.id))
                     .filter_map(|checkpoint| checkpoint.inbound_interface())

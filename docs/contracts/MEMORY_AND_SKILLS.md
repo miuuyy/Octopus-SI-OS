@@ -105,14 +105,13 @@ the run's external inputs, such as mail or a sensor event, is selected whole:
 each top-level member except `session_context` becomes a field, because its
 shape belongs to the interface that produced it and the provider showed the
 model the same payload. The observer's projection declares the source's input
-routes and rules; a current-run amendment that adds an input to the source
-re-forms them in the same transaction, so a trigger bound later is captured
-like one bound at creation. It re-forms them from the observer selection the accepted declaration
-records, so the routes follow even after the Home stops selecting an observer
-for new tasks. Removing an input keeps the rules and routes the projection
-already declared: a turn that arrived through the removed input before the
-edit is still selected as itself, while the source no longer pins the route,
-so nothing new can cross it.
+routes and rules. A selection-based amendment of the current run re-forms
+them from the accepted observer selection, even after the Home stops selecting
+an observer for new tasks. With exact authored files, the caller supplies
+the projection changes. The candidate must cover each input binding that
+admits a selected label and declare a rule for each named sensor input.
+Removing an input keeps its old routes and rules in the projection so a
+turn admitted before the edit can still be verified.
 
 An observer's final text is one JSON object. Malformed JSON produces an explicit
 `memory.capture.error` diagnostic with the original terminal artifact reference.

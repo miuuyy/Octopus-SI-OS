@@ -362,6 +362,13 @@ ordinary granted file writes with exact readback. When creation selects tools by
 environment kind, the declared door roots follow the selected kinds. An explicit
 map supplies the exact root overrides.
 
+For a run with a memory observer, include any required changes to the
+projection interface's `context_projection.input_routes` and `input_rules`
+before the source run write. Preview and application check the exact input
+bindings. Adding a second sensor with an existing label still requires a
+route for that sensor. The projection keeps the old routes for events
+already admitted.
+
 Peer previews return a summary and file counts. Small proof lists and validation
 reports fit in the default response. To inspect any part of the exact proposal,
 repeat the preview with the same creation key and `preview_read.pointer` under
@@ -454,6 +461,13 @@ with predicates and optional recovery, or `always`, plus optional
 `notify_on_error` and `hold_while_working`). When the condition holds it sends
 `watch.event` (or the configured `label`) marked `untrusted_external_data: true`
 to every run whose checkpoint pins the folder.
+
+Once admitted, a signal from an inbound World sensor on a requirement-free
+input can reach an active turn of the same run through the Codex provider's
+steering path. The provider checks the source checkpoint, grant and route
+and uses the signal's artifact identity for its receipt. The original input
+keeps the reply. If the turn has already closed, the signal remains eligible
+to start a turn. This adds no delay to the first signal.
 
 On Windows, copy the installed template's `life.json` when creating a
 trigger. It declares the bundled Python interpreter and its required

@@ -811,6 +811,109 @@ pub(crate) fn refresh_projection_contracts(
     push_json_write(path, pretty_json(&descriptor)?, format!("interface:{projection}"), writes)
 }
 
+fn projection_inputs<'a>(
+    topology: &'a BoundRunAuthoringTopology,
+    provider: &str,
+) -> Vec<&'a BoundCheckpointTemplate> {
+    topology.checkpoints.iter().filter(|template| {
+        matches!(template.role, BoundCheckpointRole::Stable
+            | BoundCheckpointRole::IndependentInput | BoundCheckpointRole::OwnerInput)
+            && template.outbound_interface_bindings.iter()
+                .any(|binding| binding.interface.as_str() == provider)
+    }).collect()
+}
+
+fn projection_routes(
+    inputs: &[&BoundCheckpointTemplate],
+    rules: &[ProjectionRule],
+) -> Vec<SnapshotInputRoute> {
+    inputs.iter().filter(|input| {
+        rules.iter().flat_map(|rule| &rule.labels)
+            .any(|label| input.interface_binding.admits(label))
+    }).map(|template| SnapshotInputRoute {
+        interface_binding: template.interface_binding.clone(),
+    }).collect()
+}
+
+fn read_projection(registry: &Path, id: &str) -> Result<ContextProjectionConfig, String> {
+    let descriptor = load_interface_descriptor(&registry.join("interface"), id)?;
+    let value = descriptor.interface_driver_config
+        .and_then(|mut driver| driver.private_config.remove("context_projection"))
+        .ok_or_else(|| format!("maintenance projection '{id}' has no context_projection"))?;
+    let config: ContextProjectionConfig = serde_json::from_value(value)
+        .map_err(|error| format!("maintenance projection '{id}' is invalid: {error}"))?;
+    config.validate()?;
+    Ok(config)
+}
+
+pub(crate) fn validate_authored_projection_routes(
+    registry: &Path,
+    candidate: &Path,
+    source: &RunRecord,
+) -> Result<(), String> {
+    for (provider, state) in &source.interface_state {
+        let Some(declaration) = state.get("maintenance_observer") else { continue };
+        let projection = declaration.get("projection_interface").and_then(Value::as_str)
+            .ok_or("maintenance declaration has no projection interface")?;
+        safe_segment(projection, "maintenance projection")?;
+        let topology: BoundRunAuthoringTopology = serde_json::from_value(
+            state.get("run_authoring_binding").cloned()
+                .ok_or("observed source has no provider authoring declaration")?,
+        ).map_err(|error| error.to_string())?;
+        let config = read_projection(candidate, projection)?;
+        if topology.run != source.id || topology.worker != source.worker || topology.provider_interface != *provider
+            || config.source_run != source.id.as_str() || config.source_worker_interface != source.worker.as_str()
+            || config.source_provider_interface != provider.as_str()
+            || config.source_ee.as_deref().is_some_and(|ee| ee != source.ee.as_str())
+        {
+            return Err(format!("maintenance projection '{projection}' observes a different source than '{}'", source.id));
+        }
+        for (field, value) in [
+            ("source_run", &config.source_run),
+            ("source_worker_interface", &config.source_worker_interface),
+            ("source_provider_interface", &config.source_provider_interface),
+            ("source_client_interface", &config.source_client_interface),
+            ("source_relay_interface", &config.source_relay_interface),
+            ("terminal_label", &config.terminal_label),
+            ("run", &config.observer_run),
+        ] {
+            if declaration.get(field).and_then(Value::as_str) != Some(value.as_str()) {
+                return Err(format!("maintenance projection '{projection}' differs from its declaration at '{field}'"));
+            }
+        }
+        let path = Path::new("interface").join(projection).join("interface.json");
+        let dependency = format!("include registry/{} before writing run '{}'", path.display(), source.id);
+        let inputs = projection_inputs(&topology, provider.as_str());
+        let labels = config.input_rules.iter().flat_map(|rule| &rule.labels).collect::<BTreeSet<_>>();
+        let mut routes = projection_routes(&inputs, &config.input_rules);
+        if registry.join(&path).try_exists().map_err(|error| error.to_string())? {
+            let previous = read_projection(registry, projection)?;
+            for label in previous.input_rules.iter().flat_map(|rule| &rule.labels) {
+                if !labels.contains(label) {
+                    return Err(format!("retain the accepted input rule for '{label}' and {dependency}"));
+                }
+            }
+            routes.extend(previous.input_routes);
+        }
+        for input in inputs {
+            if input.role != BoundCheckpointRole::Stable || !input.include_context { continue; }
+            let binding = &input.interface_binding;
+            let BindingArtifactPolicy::Allow { names, .. } = &binding.config.artifact_policy else { continue };
+            let Some(label) = names.iter().find(|label| !labels.contains(label)) else { continue };
+            let descriptor = load_interface_descriptor(&candidate.join("interface"), binding.interface.as_str())?;
+            if descriptor.role.0 == "sensor" {
+                return Err(format!("context_projection.input_rules needs the sensor input '{label}' from '{}'. To add it, {dependency}", binding.interface));
+            }
+        }
+        for required in routes {
+            if !config.input_routes.iter().any(|route| route.interface_binding == required.interface_binding) {
+                return Err(format!("context_projection.input_routes is missing the exact source binding {}. To add it, {dependency}", json!(required)));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn projection_contracts(
     request: &MaintenanceObserverRequest,
     topology: &BoundRunAuthoringTopology,
@@ -862,21 +965,7 @@ fn projection_contracts(
             origin: None,
         });
     }
-    let inputs = topology
-        .checkpoints
-        .iter()
-        .filter(|template| {
-            matches!(
-                template.role,
-                BoundCheckpointRole::Stable
-                    | BoundCheckpointRole::IndependentInput
-                    | BoundCheckpointRole::OwnerInput
-            ) && template
-                .outbound_interface_bindings
-                .iter()
-                .any(|binding| binding.interface.as_str() == request.source_provider_interface_id)
-        })
-        .collect::<Vec<_>>();
+    let inputs = projection_inputs(topology, &request.source_provider_interface_id);
     for rule in &mut rules {
         rule.labels = rule
             .labels
@@ -892,19 +981,7 @@ fn projection_contracts(
             "selected source has no declared input route matching capture configuration".into(),
         );
     }
-    let input_routes = inputs
-        .iter()
-        .filter(|input| {
-            rules.iter().any(|rule| {
-                rule.labels
-                    .iter()
-                    .any(|label| input.interface_binding.admits(label))
-            })
-        })
-        .map(|template| SnapshotInputRoute {
-            interface_binding: template.interface_binding.clone(),
-        })
-        .collect::<Vec<_>>();
+    let input_routes = projection_routes(&inputs, &rules);
     let mut evidence = cfg.evidence_rules.clone();
     if !cfg.tool_result_pointers.is_empty() {
         let mut result_labels = BTreeSet::new();
