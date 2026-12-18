@@ -9,6 +9,8 @@ type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 type CatalogModel = { slug: string; display_name: string; context_window?: number; input_modalities?: string[]; efforts: Effort[]; default_effort?: Effort };
 
+type ClientSignIn = { client_module: string; disclosure: string[] };
+
 type ProviderSpec = {
   interface: string;
   source_name: string;
@@ -27,9 +29,9 @@ type ProviderSpec = {
   headers?: Record<string, string>;
   options?: Record<string, unknown>;
   native_stream_max_retries?: number;
-  key?: { env: string; label: string; header?: string; prefix?: string };
+  key?: { env: string; label: string; header?: string; prefix?: string; sign_in?: ClientSignIn };
   base_url?: { env: string; label: string };
-  model?: { env: string; label: string; slug: string; display_name: string; context_window?: number; efforts?: Effort[] };
+  model?: { env: string; label: string; slug: string; display_name: string; context_window?: number; efforts?: Effort[]; placeholder?: string; help?: string };
   cli?: {
     commands: string[];
     optional_commands?: string[];
@@ -38,7 +40,7 @@ type ProviderSpec = {
     optional_home_read?: string[];
     home_write: string[];
   };
-  account?: { provider: string; client_module: string; disclosure: string[] };
+  account?: ClientSignIn & { provider: string };
   endpoint?: string;
   models?: CatalogModel[];
   additional_models?: CatalogModel[];
@@ -295,9 +297,10 @@ function descriptor(spec: ProviderSpec, template: any, rows: ModelRow[], adapter
     },
     model_catalog: { models: rows.map((row, index) => codexModelInfo(row, index, description(row), spec.default_context_window ?? DEFAULT_CONTEXT_WINDOW)) },
   };
-  if (spec.account) {
-    privateConfig.client_connection = { schema_version: 1, module: `interface://${spec.interface}/${spec.account.client_module}` };
-    privateConfig.account_bridge = `interface://${BRIDGE_SUBPATH}`;
+  const signIn = spec.account ?? spec.key?.sign_in;
+  if (signIn) {
+    privateConfig.client_connection = { schema_version: 1, module: `interface://${spec.interface}/${signIn.client_module}` };
+    if (spec.account) privateConfig.account_bridge = `interface://${BRIDGE_SUBPATH}`;
   }
   config.transport = {
     base_url: baseUrl,
@@ -389,10 +392,11 @@ function life(spec: ProviderSpec, template: any) {
 }
 
 function application(spec: ProviderSpec, logos: { logo?: string; logo_dark?: string }) {
+  const signIn = spec.account ?? spec.key?.sign_in;
   const fields = [
-    ...(spec.key ? [{ interface: spec.interface, pointer: "/interface_driver_config/transport/auth_env_key", label: spec.key.label, kind: "secret", required: true }] : []),
+    ...(spec.key ? [{ interface: spec.interface, pointer: "/interface_driver_config/transport/auth_env_key", label: spec.key.label, kind: "secret", required: !spec.key.sign_in }] : []),
     ...(spec.base_url ? [{ interface: spec.interface, pointer: "/interface_driver_config/transport/base_url_env", label: spec.base_url.label, kind: "url", required: true }] : []),
-    ...(spec.model ? [{ interface: spec.interface, pointer: "/interface_driver_config/private_config/opencodex/model_env", label: spec.model.label, kind: "text", required: !spec.models }] : []),
+    ...(spec.model ? [{ interface: spec.interface, pointer: "/interface_driver_config/private_config/opencodex/model_env", label: spec.model.label, kind: "text", required: !spec.models, placeholder: spec.model.placeholder, help: spec.model.help }] : []),
     ...(spec.vertex ? [
       { interface: spec.interface, pointer: "/interface_driver_config/private_config/opencodex/vertex/project_env", label: spec.vertex.project.label, kind: "text", required: true },
       { interface: spec.interface, pointer: "/interface_driver_config/private_config/opencodex/vertex/credentials_file_env", label: spec.vertex.credentials.label, kind: "text", required: true },
@@ -410,7 +414,7 @@ function application(spec: ProviderSpec, logos: { logo?: string; logo_dark?: str
     ...logos,
     interfaces: [spec.interface],
     ...(fields.length || spec.account ? { setup: { fields } } : {}),
-    ...(spec.account ? { connection: { disclosure: spec.account.disclosure } } : {}),
+    ...(signIn ? { connection: { disclosure: signIn.disclosure, ...(spec.key?.sign_in ? { browser_sign_in: true } : {}) } } : {}),
   };
 }
 
@@ -478,9 +482,13 @@ for (const provider of spec.providers) {
   }
   if (provider.cli && provider.key) throw new Error(`${provider.interface}: a CLI provider keeps its sign-in inside the CLI`);
   if (provider.account && (provider.key || provider.cli || provider.local || provider.model)) throw new Error(`${provider.interface}: an account is the provider's only credential`);
-  if (provider.account && !/^packages\/[A-Za-z0-9_-]+\.cjs$/.test(provider.account.client_module)) throw new Error(`${provider.interface}: the account module is a .cjs file in the interface's packages folder`);
-  if (provider.account) {
-    const { disclosure } = provider.account;
+  const signIn = provider.account ?? provider.key?.sign_in;
+  if (provider.key?.sign_in && (provider.local || provider.base_url)) throw new Error(`${provider.interface}: browser-issued keys require a fixed remote endpoint`);
+  if (signIn) {
+    if (!/^packages\/[A-Za-z0-9_-]+\.cjs$/.test(signIn.client_module) || !fs.statSync(path.join(interfaceRoot, provider.interface, signIn.client_module)).isFile()) {
+      throw new Error(`${provider.interface}: the sign-in module must be a .cjs file in the interface's packages folder`);
+    }
+    const { disclosure } = signIn;
     if (!Array.isArray(disclosure) || disclosure.length > 4) throw new Error(`${provider.interface}: an account disclosure lists at most 4 statements`);
     disclosure.forEach((statement, index) => {
       if (typeof statement !== "string" || !statement.trim() || statement.trim() !== statement || statement.length > 160 || /[\u0000-\u001f\u007f]/u.test(statement)) {

@@ -397,15 +397,15 @@ async function mutateApplicationPrivateConfigurationUnlocked(registryRootValue, 
   };
 }
 
-async function writeInterfacePrivateValues(interfacePrivateDirectory, interfaceId, declaredNames, changes) {
+async function writeInterfacePrivateValues(interfacePrivateDirectory, interfaceId, declaredNames, changes, options = {}) {
   const run = applicationPrivateConfigurationMutationTail.then(() => (
-    writeInterfacePrivateValuesUnlocked(interfacePrivateDirectory, interfaceId, declaredNames, changes)
+    writeInterfacePrivateValuesUnlocked(interfacePrivateDirectory, interfaceId, declaredNames, changes, options)
   ));
   applicationPrivateConfigurationMutationTail = run.then(() => undefined, () => undefined);
   return run;
 }
 
-async function writeInterfacePrivateValuesUnlocked(interfacePrivateDirectory, interfaceId, declaredNames, changes) {
+async function writeInterfacePrivateValuesUnlocked(interfacePrivateDirectory, interfaceId, declaredNames, changes, { previous, signal }) {
   if (!isPlainRecord(changes)) throw new Error(`interface '${interfaceId}' private values must be an object of names`);
   const updates = new Map();
   for (const [name, value] of Object.entries(changes)) {
@@ -417,6 +417,10 @@ async function writeInterfacePrivateValuesUnlocked(interfacePrivateDirectory, in
   }
   await validateInterfacePrivateDirectory(interfacePrivateDirectory, true);
   const current = await readInterfacePrivateEnvironmentDocument(interfacePrivateDirectory, interfaceId, declaredNames);
+  signal?.throwIfAborted();
+  if (previous && [...updates.keys()].some(name => current.values.get(name) !== previous[name])) {
+    throw new Error("Connection settings changed during sign-in. Check the saved settings and try again.");
+  }
   const values = new Map(current.values);
   for (const [name, value] of updates) {
     if (value === null) values.delete(name);

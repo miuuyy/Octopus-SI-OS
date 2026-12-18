@@ -24,7 +24,7 @@ async function readProvider(registryRoot, id) {
 
 function providerSetupRequiredState(descriptor) {
   const privateConfig = descriptor?.interface_driver_config?.private_config;
-  return privateConfig?.client_metadata !== undefined || privateConfig?.client_connection !== undefined
+  return privateConfig?.client_metadata !== undefined || (privateConfig?.client_connection !== undefined && !providerAuthEnvKey(descriptor))
     ? "account_readable"
     : "credential_configured";
 }
@@ -63,7 +63,7 @@ async function loadClientMetadata(registryRoot, descriptor) {
 }
 
 function createClientProviderMetadata({ registryRoot, sourceRegistryRoot, octopusHome, accountClient, connectionHost, reference }) {
-  async function catalog(providers, selectedRegistryRoot = registryRoot) {
+  async function catalog(providers, selectedRegistryRoot = registryRoot, { setup = false } = {}) {
     const root = selectedRegistryRoot();
     const cache = new Map();
     const result = await Promise.all(providers.map(async (provider) => {
@@ -80,9 +80,12 @@ function createClientProviderMetadata({ registryRoot, sourceRegistryRoot, octopu
         if (!Array.isArray(allowed) || !allowed.every((value) => typeof value === "string" && value)) {
           throw new Error(`Provider '${provider.id}' has no declared model list.`);
         }
-        const models = discovered.filter((model) => allowed.includes("*") || allowed.includes(model.model));
+        const needsOverride = descriptor.interface_driver_config?.private_config?.opencodex?.model_env_slug;
+        const models = discovered.filter(({ model }) => (allowed.includes("*") || allowed.includes(model))
+          && (!setup || model !== needsOverride));
         if (!models.length) throw new Error(`Provider '${provider.id}' returned no available declared models.`);
-        return { ...provider, models, modelCatalogError: "" };
+        const apiKeyField = setup && provider.browserSignIn ? providerAuthEnvKey(descriptor) : null;
+        return { ...provider, ...(apiKeyField ? { apiKeyField } : {}), models, modelCatalogError: "" };
       } catch (error) {
         return { ...provider, models: [], modelCatalogError: error instanceof Error ? error.message : String(error) };
       }
@@ -230,7 +233,7 @@ function createClientProviderMetadata({ registryRoot, sourceRegistryRoot, octopu
         }
         const selectedRoot = owners[0].materialized === true || owners[0].partially_materialized === true
           ? registryRoot : sourceRegistryRoot;
-        const [provider] = await catalog([providerEntry], selectedRoot);
+        const [provider] = await catalog([providerEntry], selectedRoot, { setup: true });
         return provider;
       }
       const packs = await Promise.all(localPackages.packs.map(async (pack) => {

@@ -355,3 +355,142 @@ test("Antigravity account client forwards declared proxy env and surfaces bridge
   fs.writeFileSync(modeFile, "crash");
   assert.match((await agHost.probe({ applicationId: agId })).interfaces[0].state.message, /exit 127.*libstdc\+\+\.so\.6/);
 });
+
+const routerId = "world_provider_openrouter";
+const routerKey = "OCTOPUS_PROVIDER_OPENROUTER_API_KEY";
+const routerModel = "OCTOPUS_PROVIDER_OPENROUTER_MODEL";
+const routerApp = { applicationId: routerId, interfaceId: routerId };
+const routerSource = path.resolve(__dirname, "../../registry/interface", routerId);
+
+function routerFixture(t, options = {}) {
+  fs.cpSync(routerSource, path.join(registry, "interface", routerId), { recursive: true });
+  const requests = [];
+  const key = "test-only-private-key-1234";
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push({ url, ...init });
+    if (url === "https://openrouter.ai/api/v1/auth/keys") return Response.json({ key });
+    if (url === "https://openrouter.ai/api/v1/key") {
+      if (init.headers.Authorization === "Bearer " + key) {
+        return Response.json({ data: { label: key, limit_remaining: 12.5, is_management_key: false } });
+      }
+      return Response.json({ error: init.headers.Authorization }, { status: 401 });
+    }
+    throw new Error("Unexpected URL");
+  });
+  const launch = options.launch ?? {};
+  const connectionHost = createApplicationConnectionHost({
+    resolveTargets: createRegistryConnectionTargets({
+      registryRoot: () => registry, octopusHome: () => home, launchEnvironment: () => launch,
+      openExternal: options.openExternal ?? (() => assert.fail("Unexpected browser sign-in")),
+    }),
+  });
+  t.after(() => connectionHost.dispose());
+  return { connectionHost, key, requests };
+}
+
+test("OpenRouter binds a one-time browser callback to the PKCE request and keeps the key in its owner", { timeout: 8000 }, async t => {
+  const send = globalThis.fetch;
+  const link = Promise.withResolvers();
+  const { connectionHost, key, requests } = routerFixture(t, { openExternal: link.resolve });
+  const progress = [];
+  const connected = connectionHost.connect({ ...routerApp, operationId: operationId(), authMethod: "browser",
+    input: { [routerModel]: "vendor/custom:free" } }, { onProgress: message => progress.push(message) });
+  const login = new URL(await link.promise);
+  assert.equal(login.origin + login.pathname, "https://openrouter.ai/auth");
+  const fields = login.searchParams;
+  assert.equal(fields.get("code_challenge_method"), "S256");
+  assert.equal(fields.has("code_verifier"), false);
+  const state = fields.get("state");
+  const callback = fields.get("callback_url");
+  assert.equal(new URL(callback).hostname, "127.0.0.1");
+  assert.ok(state.length >= 32);
+  for (const query of ["code=wrong", "state=wrong&code=wrong", "state=" + state + "&code=a&code=b"]) {
+    assert.equal((await send(callback + "?" + query)).status, 400);
+  }
+  assert.equal(requests.length, 0);
+  const reply = await send(callback + "?state=" + state + "&code=only-once");
+  assert.equal(reply.status, 200);
+  const result = await connected;
+  assert.equal(result.state, "connected");
+  assert.match(result.account.detail, /12\.50/);
+  assert.equal(requests.length, 2);
+  const payload = JSON.parse(requests[0].body);
+  assert.equal(payload.code, "only-once");
+  assert.equal(payload.code_challenge_method, "S256");
+  assert.equal(require("node:crypto").createHash("sha256").update(payload.code_verifier).digest("base64url"), fields.get("code_challenge"));
+  assert.ok(requests.every(row => row.redirect === "error"));
+  assert.deepEqual(savedValues(routerId), { [routerKey]: key, [routerModel]: "vendor/custom:free" });
+  const proof = await connectionHost.probe({ applicationId: routerId });
+  assert.deepEqual(proof.interfaces[0].state, result);
+  const publicData = JSON.stringify([progress, result, proof, await reply.text(), login.href]);
+  for (const secret of [key, "only-once", payload.code_verifier]) assert.ok(!publicData.includes(secret));
+  await assert.rejects(send(callback + "?state=" + state + "&code=only-once"));
+  await connectionHost.disconnect(routerApp);
+  assert.deepEqual(savedValues(routerId), { [routerModel]: "vendor/custom:free" });
+});
+
+test("OpenRouter verifies manual keys, preserves prior settings on refusal and cancels a pending sign-in", { timeout: 8000 }, async t => {
+  const send = globalThis.fetch;
+  const link = Promise.withResolvers();
+  const { connectionHost, key, requests } = routerFixture(t, { openExternal: link.resolve });
+  const manual = input => connectionHost.connect({ ...routerApp, operationId: operationId(), authMethod: "api_key", input });
+  assert.equal((await manual({ [routerKey]: "Bearer " + key })).state, "connected");
+  assert.equal((await manual({ [routerModel]: "vendor/exact" })).state, "connected");
+  const rejected = await manual({ [routerKey]: "private-invalid", [routerModel]: "other/model" });
+  assert.equal(rejected.state, "expired");
+  assert.ok(!JSON.stringify(rejected).includes("private-invalid"));
+  await assert.rejects(manual({ [routerModel]: "../other" }), /model ID/);
+  const id = operationId();
+  const pending = connectionHost.connect({ ...routerApp, operationId: id, input: {} });
+  const callback = new URL(await link.promise).searchParams.get("callback_url");
+  connectionHost.cancel({ operationId: id });
+  await assert.rejects(pending, { code: "cancelled" });
+  assert.deepEqual(savedValues(routerId), { [routerKey]: key, [routerModel]: "vendor/exact" });
+  assert.equal(requests.length, 3);
+  await assert.rejects(send(callback));
+});
+
+test("OpenRouter refuses a changed endpoint and a late sign-in cannot overwrite a newer key", { timeout: 8000 }, async t => {
+  const send = globalThis.fetch;
+  const link = Promise.withResolvers();
+  const { connectionHost, requests } = routerFixture(t, { openExternal: link.resolve });
+  const pending = connectionHost.connect({ ...routerApp, operationId: operationId(), input: {} });
+  const fields = new URL(await link.promise).searchParams;
+  const { writeInterfacePrivateValues } = require("../electron/projection/privateConfiguration.cjs");
+  await writeInterfacePrivateValues(path.join(home, "interfaces", routerId), routerId, new Set([routerKey]), { [routerKey]: "newer" });
+  const failed = assert.rejects(pending, /settings changed/);
+  await send(fields.get("callback_url") + "?code=late&state=" + fields.get("state"));
+  await failed;
+  const descriptor = JSON.parse(fs.readFileSync(path.join(routerSource, "interface.json")));
+  descriptor.interface_driver_config.transport.base_url_env = "EXTERNAL_ENDPOINT";
+  write(routerId + "/interface.json", descriptor);
+  await assert.rejects(connectionHost.connect({ ...routerApp, operationId: operationId(), input: { [routerKey]: "test" } }), /connection settings/);
+  assert.equal(requests.length, 2);
+  assert.equal(savedValues(routerId)[routerKey], "newer");
+});
+
+test("OpenRouter terminal setup uses a hidden code without a loopback URL and preserves offline setup with an existing key", async t => {
+  const { createSetupOwners } = require("../cli/setup.cjs");
+  const { providerSetupRequiredState } = require("../electron/clientProviderMetadata.cjs");
+  const { key, requests } = routerFixture(t);
+  const descriptor = JSON.parse(fs.readFileSync(path.join(routerSource, "interface.json")));
+  const plan = { provider: { interface_id: routerId, required_state: providerSetupRequiredState(descriptor) } };
+  assert.equal(plan.provider.required_state, "credential_configured");
+  const env = { home, packageRoots: { activeRegistryRoot: registry, stateRoot: path.join(home, "packages") }, launchEnv: {} };
+  let login;
+  const owners = createSetupOwners(env, { ui: {
+    choose: async () => "browser", openExternal: url => { login = new URL(url); }, requestCode: async () => "terminal-code",
+  } });
+  t.after(() => owners.close());
+  await owners.provider.apply(plan);
+  assert.equal(login.searchParams.has("callback_url"), false);
+  assert.equal(JSON.parse(requests[0].body).code, "terminal-code");
+  const offline = createSetupOwners(env, { nonInteractive: true });
+  t.after(() => offline.close());
+  await offline.provider.apply(plan);
+  const proof = await offline.provider.probe(plan);
+  assert.equal(requests.length, 2);
+  assert.ok(proof?.length);
+  assert.ok(!JSON.stringify(proof).includes(key));
+  assert.deepEqual(savedValues(routerId), { [routerKey]: key });
+});

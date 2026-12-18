@@ -30,7 +30,9 @@ import {
 } from "../../onboarding/workspaceSetup";
 import {
   beginClientSetup,
+  cancelApplicationConnection,
   cancelClientSetup,
+  connectApplicationInterface,
   onClientSetupProgress,
   openSetupFile,
   probeApplicationConnection,
@@ -190,6 +192,7 @@ function providerSignInPresentation(
   return {
     id,
     label,
+    acceptsApiKey: Boolean(provider?.apiKeyField),
     ...(provider?.logoDataUrl ? { logoDataUrl: provider.logoDataUrl } : {}),
     ...(provider?.logoDarkDataUrl ? { logoDarkDataUrl: provider.logoDarkDataUrl } : {}),
   };
@@ -555,13 +558,15 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
     setup: OctopusClientSetupState,
     trustedDraft: WorkspaceSetupDraft | null = draftState.draft,
     allowSignIn = false,
+    credential?: { providerId: string; key: string },
   ): Promise<void> => {
     if (inFlight.current) return inFlight.current;
     const providerId = setup.plan?.provider?.interface_id ?? "";
     const initialProvider = resolvePackSetupProvider(catalogResult.pack, providerId);
-    setApplyState(allowSignIn
-      ? connectingSignInState(setup, initialProvider, providerId)
-      : savedSetupProgress(setup));
+    setApplyState(allowSignIn ? {
+      ...connectingSignInState(setup, initialProvider, providerId),
+      ...(credential ? { detail: "Checking your API key", connectingButtonLabel: "Verifying…" } : {}),
+    } : savedSetupProgress(setup));
     activeOperationId.current = setup.operationId;
     let resumedDraft: WorkspaceSetupDraft | null = null;
     let resolvedProvider: OctopusProviderInterface | null = initialProvider;
@@ -579,7 +584,30 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
         );
         resumedDraft = currentDraft;
       }
-      const resumed = await resumeClientSetup(setup.operationId, { allowSignIn });
+      const keyField = resolvedProvider?.apiKeyField;
+      if (credential && (credential.providerId !== providerId || !keyField)) {
+        throw new ProductSetupError("The selected provider changed. Review your setup before connecting.");
+      }
+      if (allowSignIn && keyField) {
+        const operationId = crypto.randomUUID();
+        setApplyState(current => ({
+          ...current,
+          connectingButtonLabel: credential ? "Verifying…" : "Waiting for approval…",
+          cancelSignIn: () => void cancelApplicationConnection(operationId).catch(() => appToast.danger("Could not cancel sign-in.")),
+        }));
+        try {
+          const result = await connectApplicationInterface({
+            operationId, applicationId: providerId, interfaceId: providerId,
+            authMethod: credential ? "api_key" : "browser", input: credential ? { [keyField]: credential.key } : {},
+          });
+          if (result.state !== "connected") throw new ProductSetupError(result.message || "The provider could not verify the key.");
+        } catch (error) {
+          if (error && typeof error === "object" && "code" in error && error.code === "cancelled") return setup;
+          throw new ProductSetupError(error instanceof Error ? error.message : "Could not finish sign-in.");
+        }
+        setApplyState(savedSetupProgress(setup));
+      }
+      const resumed = await resumeClientSetup(setup.operationId, { allowSignIn: allowSignIn && !keyField });
       if (resumed.status === "in_progress" && await isProviderReadyForAutoVerify(providerId, resolvedProvider)) {
         return verifyExistingSignIn(setup.operationId);
       }
@@ -765,7 +793,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
         <WorkspaceSetupProgress
           applyState={applyState}
           onBack={allowReviewChoices ? () => void reviewChoices() : undefined}
-          onSignIn={() => resumeCurrent(snapshot.clientSetup!, draftState.draft, true)}
+          onSignIn={(credential) => resumeCurrent(snapshot.clientSetup!, draftState.draft, true, credential)}
         />
       );
     }
@@ -823,11 +851,11 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
           appToast.danger(error instanceof Error ? error.message : String(error));
         });
       } : undefined}
-      onSignIn={async () => {
+      onSignIn={async (credential) => {
         try {
           const setup = await readCurrentClientSetup();
           if (!setup) throw new Error("The prepared setup is no longer available.");
-          await resumeCurrent(setup, draftState.draft, true);
+          await resumeCurrent(setup, draftState.draft, true, credential);
         } catch {
           const fallbackId = draft.providerInterfaceId || catalogResult.pack?.recipe.provider_interface_id || "";
           const fallbackProvider = resolvePackSetupProvider(catalogResult.pack, fallbackId);
@@ -1277,13 +1305,15 @@ function buildCatalog(
   for (const component of pack.components.filter((candidate) => (
     candidate.selection === "recommended" || projectDefaultPackages.has(candidate.packageId)
   ))) {
+    const providerChoice = component.selection === "recommended" && pack.recipe.provider_interface_ids?.includes(component.productId);
     catalog.push({
       id: component.packageId,
       kind: capabilityKind(component.productKind),
       name: component.name,
       description: component.reason,
       included: component.selection === "included",
-      recommended: component.selection === "recommended",
+      recommended: component.selection === "recommended" && !providerChoice,
+      ...(providerChoice ? { homeProviderId: component.productId } : {}),
       installed: component.installed && component.receiptState === "valid",
       configured: componentConfigured(component, pack, setup),
       projectSelectable: projectDefaultPackages.has(component.packageId),
@@ -1994,6 +2024,7 @@ function parseSetupProvider(value: unknown): OctopusProviderInterface {
     id: id(provider.id, "setup provider id"), label: text(provider.label, "setup provider label"),
     descriptorPath: text(provider.descriptorPath, "setup provider path"), sourceNames: stringArray(provider.sourceNames, "provider sources"),
     ...(accountAuthKind === undefined ? {} : { accountAuthKind }),
+    ...(provider.apiKeyField === undefined ? {} : { apiKeyField: id(provider.apiKeyField, "provider API key field") }),
     ...(logoDataUrl === undefined ? {} : { logoDataUrl }),
     ...(logoDarkDataUrl === undefined ? {} : { logoDarkDataUrl }),
     ...(connectionSummary === undefined ? {} : { connectionSummary }),

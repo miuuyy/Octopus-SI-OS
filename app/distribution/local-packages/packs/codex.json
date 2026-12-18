@@ -2,7 +2,7 @@
   "schema": "octopus.local_application_pack",
   "schema_version": 1,
   "id": "codex",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "name": "Codex Pack",
   "description": "Antigravity and Codex providers, live voice, agent working context, and local environments for browser, desktop, files, terminal, and git worktrees.",
   "components": [
@@ -45,6 +45,11 @@
       "package_id": "world_provider_codex",
       "selection": "included",
       "reason": "Provides the Codex model interface with task-private state and the machine-wide ChatGPT sign-in boundary for Codex, voice, and dictation."
+    },
+    {
+      "package_id": "world_provider_openrouter",
+      "selection": "recommended",
+      "reason": "Connects Home to OpenRouter in your browser. Model requests use your OpenRouter credits."
     },
     {
       "package_id": "artifact.codex_context",
@@ -120,7 +125,8 @@
       "provider_interface_id": "world_provider_antigravity",
       "provider_interface_ids": [
         "world_provider_antigravity",
-        "world_provider_codex"
+        "world_provider_codex",
+        "world_provider_openrouter"
       ],
       "default_model": "gemini-4-neon",
       "default_reasoning_effort": "low",
@@ -221,6 +227,10 @@
       },
       {
         "package_id": "world_provider_codex",
+        "default_for_new_tasks": true
+      },
+      {
+        "package_id": "world_provider_openrouter",
         "default_for_new_tasks": true
       },
       {

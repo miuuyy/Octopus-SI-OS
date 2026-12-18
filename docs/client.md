@@ -338,6 +338,22 @@ Installation and access are separate:
 
 From the composer, **Apps → Manage applications** opens Applications alongside your task. **View** opens the selected app in the same catalog. Switch tabs to continue a task or draft with its text and attachments. The catalog keeps the application you were viewing.
 
+**OpenRouter** is available during Home setup and later in **Applications → OpenRouter**.
+Install it if needed, then click **Connect**. With **Browser sign-in**, authorize
+Octopus on OpenRouter and return to the app. OpenRouter lets you choose a
+workspace, spending limit and expiration. With **API key**, paste an existing
+inference key and click **Verify and save**. Both methods use your OpenRouter credits.
+
+The connection shows the key's last four characters and any remaining key limit
+and expiration. **Manage key in OpenRouter** opens that key's settings. You can
+reconnect to switch keys. **Disconnect** removes the saved key from this Home
+and keeps the custom model ID. Revoke the key on OpenRouter to disable it everywhere.
+
+For an unlisted model, enter its `vendor/model-id` under **Custom model ID** and
+choose **Explicit OpenRouter model** in the model picker. Check the upstream
+route's privacy and tool support before use. Clearing the custom ID in
+**Connection settings** leaves the API key in place.
+
 On an application's detail page, **Use in new task** opens a draft in a task tab. When several Agents can use the app, choose the Agent and Project. Send the message when you're ready.
 
 Telegram, Slack and Email can deliver incoming messages to tasks. **Messages and tasks** shows configured routes and identifies routes blocked by Project policy. A partial connection in the composer offers separate actions to finish setup or disconnect. A message arriving on a shared channel can reach more than one task. New drafts leave a channel unselected when another task already receives its events. You can explicitly enable it to receive messages in the new task too. A reply in Octopus stays in the task history until a sending tool posts it to the external service.

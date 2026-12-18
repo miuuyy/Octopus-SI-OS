@@ -2,7 +2,7 @@
   "schema_version": 3,
   "id": "world_provider_openrouter",
   "name": "OpenRouter",
-  "description": "Models from many vendors through one OpenRouter key.",
+  "description": "Use models from many providers with your OpenRouter account or an existing API key.",
   "category": "provider",
   "developer": "OpenRouter",
   "version": "1.0.0",
@@ -18,15 +18,24 @@
         "pointer": "/interface_driver_config/transport/auth_env_key",
         "label": "OpenRouter API key",
         "kind": "secret",
-        "required": true
+        "required": false
       },
       {
         "interface": "world_provider_openrouter",
         "pointer": "/interface_driver_config/private_config/opencodex/model_env",
-        "label": "Explicit upstream model ID (check route privacy before use)",
+        "label": "Custom model ID",
         "kind": "text",
-        "required": false
+        "required": false,
+        "placeholder": "Optional, e.g. vendor/model-id",
+        "help": "For models outside the catalog, choose Explicit OpenRouter model after connecting. Check the route’s privacy settings before use."
       }
     ]
+  },
+  "connection": {
+    "disclosure": [
+      "OpenRouter charges your account for model requests. You can set a spending limit and expiration when you authorize Octopus.",
+      "Disconnect removes the key from this Home. Revoke it in OpenRouter to stop all use of that key."
+    ],
+    "browser_sign_in": true
   }
 }

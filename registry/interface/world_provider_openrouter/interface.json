@@ -3224,6 +3224,10 @@
             }
           ]
         }
+      },
+      "client_connection": {
+        "schema_version": 1,
+        "module": "interface://world_provider_openrouter/packages/account-client.cjs"
       }
     },
     "residual_ambient": {

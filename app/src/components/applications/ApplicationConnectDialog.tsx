@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { OctopusApplicationConnectionProgress, OctopusApplicationConnectionState } from "../../electron";
-import { OcButton, OcDialog, OcIconButton } from "../../design-system/components";
+import { OcButton, OcDialog, OcIconButton, OcSegmented } from "../../design-system/components";
 import { OctopusSpinner } from "../navigation/OctopusSpinner";
 import { copyText } from "../../runtimeFormat";
 import {
@@ -143,7 +143,12 @@ function ConnectDialogContent({
   const mountedRef = useRef(true);
   const connectAvailable = canConnectApplications();
   const name = application.name;
-  const fields = summary.fields;
+  const credential = application.connection?.browser_sign_in
+    ? summary.fields.find(field => field.kind === "secret" && summary.moduleInterfaces.includes(field.interface_id))
+    : undefined;
+  const externalKey = credential?.source === "environment" || credential?.source === "both";
+  const [method, setMethod] = useState<"browser" | "api_key">(externalKey ? "api_key" : "browser");
+  const fields = summary.fields.filter(field => field !== credential || method === "api_key");
   const blurbs: Blurb[] = application.connection?.disclosure.length
     ? application.connection.disclosure.map((description) => ({ description }))
     : DEFAULT_BLURBS(name);
@@ -176,7 +181,7 @@ function ConnectDialogContent({
   }
 
   function fieldSatisfied(field: ApplicationConfigurationField): boolean {
-    return !field.required || field.configured || Boolean((values[configurationFieldKey(field)] ?? "").trim());
+    return (!field.required && field !== credential) || field.configured || Boolean((values[configurationFieldKey(field)] ?? "").trim());
   }
 
   function cancelAttempt() {
@@ -223,7 +228,10 @@ function ConnectDialogContent({
         const operationId = crypto.randomUUID();
         operationRef.current = { operationId, interfaceId };
         setProgress(null);
-        const result = await connectApplicationInterface({ operationId, applicationId: application.id, interfaceId, input: typedValues(interfaceId) });
+        const result = await connectApplicationInterface({
+          operationId, applicationId: application.id, interfaceId, input: typedValues(interfaceId),
+          ...(credential?.interface_id === interfaceId ? { authMethod: method } : {}),
+        });
         if (!current() || operationRef.current?.operationId !== operationId) return;
         operationRef.current = null;
         if (result.state !== "connected") throw new Error(result.message || connectionFailureCopy(result.state, name));
@@ -231,6 +239,7 @@ function ConnectDialogContent({
       }
       if (!current()) return;
       setAccount(connectedAccount ?? summary.account);
+      setValues({});
       setProgress(null);
       setPhase("success");
     } catch (failure) {
@@ -254,7 +263,8 @@ function ConnectDialogContent({
       ? "Try again"
       : connecting
         ? "Connecting…"
-        : `Connect ${name}`;
+        : !credential ? `Connect ${name}`
+          : method === "browser" ? `Sign in with ${name}` : "Verify and save";
   const header = (
     <div className="flex flex-col items-center gap-4">
       <ConnectLogoRow>
@@ -303,21 +313,55 @@ function ConnectDialogContent({
             </div>
           ) : (
             <div className="flex flex-col gap-4">
+              {credential ? (
+                <div className="flex flex-col items-center gap-2">
+                  <OcSegmented
+                    label="Connection method"
+                    onChange={(next) => {
+                      if (next === method) return;
+                      setValues(current => ({ ...current, [configurationFieldKey(credential)]: "" }));
+                      setInvalid(false);
+                      setError("");
+                      setPhase("ready");
+                      setMethod(next);
+                    }}
+                    options={[
+                      { value: "browser", label: "Browser sign-in", disabled: connecting || externalKey },
+                      { value: "api_key", label: "API key", disabled: connecting },
+                    ]}
+                    size="sm"
+                    value={method}
+                  />
+                  {externalKey ? (
+                    <p className="m-0 text-center text-xs text-secondary">Remove the API key from the launch environment to switch accounts.</p>
+                  ) : method === "browser" && !connecting ? (
+                    <p className="m-0 text-center text-sm text-secondary">Your browser will open. Approve access there to connect this Home.</p>
+                  ) : null}
+                </div>
+              ) : null}
               {fields.length ? (
                 <form className="flex flex-col gap-4" id={formId} noValidate onSubmit={(event) => void run(event)}>
-                  {fields.map((field) => (
-                    <ConnectField
-                      disabled={connecting || !connectAvailable}
-                      field={field}
-                      invalid={invalid && (!fieldSatisfied(field) || (field.kind === "url" && !validUrl((values[configurationFieldKey(field)] ?? "").trim())))}
-                      key={configurationFieldKey(field)}
-                      onChange={(value) => {
-                        setInvalid(false);
-                        setValues((currentValues) => ({ ...currentValues, [configurationFieldKey(field)]: value }));
-                      }}
-                      value={values[configurationFieldKey(field)] ?? ""}
-                    />
-                  ))}
+                  {fields.map((field) => {
+                    const control = (
+                      <ConnectField
+                        disabled={connecting || !connectAvailable || (field === credential && externalKey)}
+                        field={field === credential ? { ...field, required: true } : field}
+                        invalid={invalid && (!fieldSatisfied(field) || (field.kind === "url" && !validUrl((values[configurationFieldKey(field)] ?? "").trim())))}
+                        key={configurationFieldKey(field)}
+                        onChange={(value) => {
+                          setInvalid(false);
+                          setValues((currentValues) => ({ ...currentValues, [configurationFieldKey(field)]: value }));
+                        }}
+                        value={values[configurationFieldKey(field)] ?? ""}
+                      />
+                    );
+                    return credential && field !== credential && !field.required ? (
+                      <details key={configurationFieldKey(field)}>
+                        <summary className="cursor-interaction text-sm font-medium text-secondary">{field.label}{field.configured ? " · Saved" : " (optional)"}</summary>
+                        <div className="pt-2">{control}</div>
+                      </details>
+                    ) : control;
+                  })}
                   {invalid ? <div className="text-sm text-danger" role="alert">Check the setup fields and try again</div> : null}
                 </form>
               ) : null}

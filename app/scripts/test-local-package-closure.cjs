@@ -53,7 +53,8 @@ async function assertPackMembers() {
   ]);
   const pack = JSON.parse(await fs.readFile(path.join(libraryRoot, "packs", "codex.json"), "utf8"));
   assert.equal(pack.workspace_setup.home.provider_interface_id, "world_provider_antigravity");
-  assert.deepEqual(pack.workspace_setup.home.provider_interface_ids, ["world_provider_antigravity", "world_provider_codex"]);
+  assert.deepEqual(pack.workspace_setup.home.provider_interface_ids, ["world_provider_antigravity", "world_provider_codex", "world_provider_openrouter"]);
+  assert.equal(pack.components.find(row => row.package_id === "world_provider_openrouter").selection, "recommended");
   assert.equal(pack.workspace_setup.home.default_model, "gemini-4-neon");
   assert.equal(pack.workspace_setup.home.default_reasoning_effort, "low");
   assert.equal(pack.workspace_setup.project_defaults[0].package_id, "world_provider_antigravity");
@@ -268,6 +269,7 @@ async function run(preparedExecutable) {
     assert.deepEqual(pack.workspace_setup.project_defaults, [
       { package_id: "world_provider_antigravity", default_for_new_tasks: true },
       { package_id: "world_provider_codex", default_for_new_tasks: true },
+      { package_id: "world_provider_openrouter", default_for_new_tasks: true },
       { package_id: "driver.browser_session", default_for_new_tasks: true },
       { package_id: "driver.desktop_session", default_for_new_tasks: true },
       { package_id: "driver.filesystem_workspace", default_for_new_tasks: true },

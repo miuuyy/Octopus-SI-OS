@@ -8,7 +8,7 @@
   "release_status": "optional",
   "display": {
     "name": "OpenRouter",
-    "description": "Models from many vendors through one OpenRouter key.",
+    "description": "Use models from many providers with your OpenRouter account or an existing API key.",
     "developer": "OpenRouter",
     "category": "provider",
     "icon": "sparkles"

@@ -387,11 +387,18 @@
       "registry_entry": "openrouter",
       "name": "OpenRouter",
       "developer": "OpenRouter",
-      "description": "Models from many vendors through one OpenRouter key.",
+      "description": "Use models from many providers with your OpenRouter account or an existing API key.",
       "icon": "openrouter-color.svg",
       "key": {
         "env": "OCTOPUS_PROVIDER_OPENROUTER_API_KEY",
-        "label": "OpenRouter API key"
+        "label": "OpenRouter API key",
+        "sign_in": {
+          "client_module": "packages/account-client.cjs",
+          "disclosure": [
+            "OpenRouter charges your account for model requests. You can set a spending limit and expiration when you authorize Octopus.",
+            "Disconnect removes the key from this Home. Revoke it in OpenRouter to stop all use of that key."
+          ]
+        }
       },
       "headers": {
         "X-Title": "Octopus"
@@ -489,7 +496,9 @@
       ],
       "model": {
         "env": "OCTOPUS_PROVIDER_OPENROUTER_MODEL",
-        "label": "Explicit upstream model ID (check route privacy before use)",
+        "label": "Custom model ID",
+        "placeholder": "Optional, e.g. vendor/model-id",
+        "help": "For models outside the catalog, choose Explicit OpenRouter model after connecting. Check the route’s privacy settings before use.",
         "slug": "openrouter-model",
         "display_name": "Explicit OpenRouter model",
         "context_window": 131072,

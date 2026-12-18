@@ -126,6 +126,23 @@ async function rendererPlanAdmission(root) {
   const codexPlan = compile(codexDraft, pack, selection, await renderer.workspaceInitializeRequestDigest(codexRequest));
   assert.equal(codexPlan.provider.interface_id, "world_provider_codex");
   assert.equal(admit({ packs: [native] }, codexPlan), native);
+  const reconcile = extract(await source("src/components/onboarding/WorkspaceSetupOverlay.tsx"), "reconcileCapabilities", {});
+  const router = "world_provider_openrouter";
+  const options = [{ id: router, kind: "application", included: false, recommended: false, projectSelectable: true, homeProviderId: router }];
+  const routerDraft = reconcile({ ...draft, providerInterfaceId: router, providerModel: "anthropic/claude-sonnet-5", reasoningEffort: "" }, options);
+  assert.equal(routerDraft.capabilities[0].selected, true);
+  assert.equal(reconcile({ ...routerDraft, providerInterfaceId: codexDraft.providerInterfaceId }, options).capabilities[0].selected, false);
+  const routerRequest = renderer.compileWorkspaceInitializeRequest(routerDraft, pack.recipe, pack);
+  const routerDigest = await renderer.workspaceInitializeRequestDigest(routerRequest);
+  const routerPlan = compile(routerDraft, pack, selection, routerDigest);
+  assert.deepEqual(routerPlan.provider, { interface_id: router, required_state: "account_readable" });
+  assert.equal(admit({ packs: [native] }, routerPlan), native);
+  const missingRouter = compile(routerDraft, pack, {
+    ...selection,
+    packageIds: selection.packageIds.filter(id => id !== router),
+    selectedRecommended: selection.selectedRecommended.filter(id => id !== router),
+  }, routerDigest);
+  assert.throws(() => admit({ packs: [native] }, missingRouter), /workspace recipe/);
   assert.throws(() => renderer.compileWorkspaceInitializeRequest({ ...draft, providerInterfaceId: "world_provider_unknown" }, pack.recipe, pack), /not declared/);
   const cli = require("../cli/setup.cjs").compileSetupPlan(native, { operationId: draft.operationId, workspaceName: "Fresh", workspaceGoal: "Fresh",
     projects: [], model: draft.providerModel, reasoningEffort: draft.reasoningEffort, recommended: [] });

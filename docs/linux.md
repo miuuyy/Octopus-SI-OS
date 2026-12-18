@@ -115,7 +115,13 @@ octopus setup --non-interactive --no-start --pack headless \
 
 ### Explicit OpenRouter models and privacy
 
-`--provider world_provider_openrouter` reads
+In an interactive terminal, `octopus setup --provider world_provider_openrouter`
+offers a browser link and a hidden prompt for OpenRouter's one-time code.
+You can open the link on a different machine. Choose **Use an API key** if you
+already have one. To change accounts later, run
+`octopus connect world_provider_openrouter`.
+
+For unattended setup, `--provider world_provider_openrouter` reads
 `OCTOPUS_PROVIDER_OPENROUTER_API_KEY` and saves it only in the selected Home's
 `interfaces/world_provider_openrouter/environment.json` with mode `0600`.
 Credentials do not belong in flags, setup receipts or logs. Setup does not test a

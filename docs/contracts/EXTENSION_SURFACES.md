@@ -185,6 +185,12 @@ from the list. An entry authenticates in exactly one way:
 - `vertex` - a Google Cloud project and a credentials file, billed to that
   project.
 
+A `key` entry may declare `key.sign_in` with a `client_module` and disclosure
+text. The module belongs to that interface and exchanges a sign-in code for
+the same API key the operator can supply manually. It verifies the key before
+saving it under the declared environment name. Model requests still use the
+key transport. The bridge needs no account command for this flow.
+
 A provider may declare a static catalog together with an environment-backed
 model alias. Selecting a catalog model uses its own upstream id. Selecting the
 alias requires its configured id.
@@ -555,6 +561,14 @@ is presentation: it creates no run or ledger evidence, and the interface's own
 life still fails closed on bad credentials. Without a module, the required setup
 fields are the connection. `application.json` may add `connection.disclosure`,
 `connection.help` and a placeholder and help line per setup field.
+
+An application with one interface and one optional secret field can declare
+`connection.browser_sign_in` to offer browser sign-in and an existing API key
+as separate choices. The client passes the selected `authMethod` to the module.
+An interactive terminal can supply a hidden `requestCode` prompt. The code,
+PKCE verifier and returned key stay out of setup plans and observations.
+Saving checks the selected Home and the original values of the fields being
+changed, so a late authorization cannot replace a newer credential.
 
 The MCP client package shares two such modules: `connection.cjs` for servers
 reached with a key or OAuth (the account comes from
