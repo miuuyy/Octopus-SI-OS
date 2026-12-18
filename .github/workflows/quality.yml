@@ -24,13 +24,21 @@ env:
 
 jobs:
   client:
-    runs-on: ubuntu-latest
+    runs-on: &linux-runner >-
+      ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          github.ref == 'refs/heads/main' && vars.BOAT_CI_USER != '' &&
+          github.actor == vars.BOAT_CI_USER && github.triggering_actor == vars.BOAT_CI_USER &&
+          'boat-large' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Install Node toolchain
+      - &node
+        name: Install Node toolchain
         uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -178,13 +186,13 @@ jobs:
         run: node app/scripts/check-public-source.cjs
 
   provider-bridge:
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 15
     defaults:
       run:
         working-directory: registry/interface/world_provider_codex/packages/octopus-provider-codex/opencodex-bridge
     steps:
-      - uses: actions/checkout@v7
+      - *checkout
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -194,13 +202,12 @@ jobs:
       - run: npm test
 
   dependency-audit:
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 15
     env:
       RUSTC_WRAPPER: ""
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - *checkout
 
       - name: Install Node toolchain
         uses: actions/setup-node@v7
@@ -231,13 +238,13 @@ jobs:
         run: cargo deny --locked check --deny advisory-withdrawn advisories
 
   workspace-check:
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - *checkout
 
-      - name: Install Rust toolchain
+      - &rust-toolchain
+        name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install Linux native build prerequisites and AppArmor parser
@@ -245,7 +252,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes libclang-dev libasound2-dev apparmor
 
-      - name: Compiler cache
+      - &compiler-cache
+        name: Compiler cache
         uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Cache cargo
@@ -264,34 +272,30 @@ jobs:
           cargo test --locked -p octopus-verifiers --lib
           cargo test --locked -p octopus-verifiers --test process_sandbox_mode
 
+      - name: Linux network proxy contracts
+        run: cargo test --locked -p octopus-network-proxy
+
   rust:
-    runs-on: ubuntu-latest
+    runs-on: *linux-runner
     timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - *checkout
+      - *node
+      - *rust-toolchain
 
-      - name: Install Node toolchain
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install Linux native build prerequisites
+      - &linux-build-deps
+        name: Install Linux native build prerequisites
         run: |
           sudo apt-get update
           sudo apt-get install --yes libclang-dev libasound2-dev
 
-      - name: Compiler cache
-        uses: mozilla-actions/sccache-action@v0.0.11
+      - *compiler-cache
 
-      - name: Cache cargo
+      - &cargo-dependencies
+        name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
+          shared-key: rust
           cache-targets: false
 
       - name: Install test runner
@@ -365,9 +369,6 @@ jobs:
       - name: Web search and extraction contracts
         run: cargo test --locked -p octopus-web-search-env --lib
 
-      - name: Linux network proxy contracts
-        run: cargo test --locked -p octopus-network-proxy
-
       - name: Runtime and product dependency boundaries
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -393,6 +394,17 @@ jobs:
         run: |
           cargo test --locked -p octopus-mcp-client --lib every_remote_mcp_operation_is_interface_local_and_strictly_loadable
           cargo test --locked -p octopus-operator-chat-client --lib every_registry_provider_catalog_admits_its_default_model_and_effort
+
+  linux-cli:
+    runs-on: *linux-runner
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *node
+      - *rust-toolchain
+      - *linux-build-deps
+      - *compiler-cache
+      - *cargo-dependencies
 
       - name: Linux local package dedup, offline Home bootstrap, and CLI setup contracts
         env:
@@ -525,15 +537,17 @@ jobs:
       - name: Interface executable freshness and receipt checks
         run: cargo nextest run --locked -p octopus-interface-transport --lib -E 'test(imported_executable_receipt_) | test(life_fingerprint_) | test(reconciliation_reads_) | test(private_env) | test(clean_boot_restores) | test(scan_between_task_exit_and_sleep_notice)'
 
-      - name: Package verifier, Home admission, provider recovery and voice contracts
-        run: |
-          cargo nextest run --locked -p octopus-app-server -p octopus-operator-chat-client -p octopus-run-authoring -p octopus-provider-codex -p octopus-realtime-signaling --lib --test worker_interface_cross_run_fan_out --test conditioned_publication --test run_composition --test checked_input_writers --test notification_coverage -E 'not binary(run_composition) | test(input_revision_cli_preserves_payload_intent_and_requires_checked_writer_results)'
-
-      - name: macOS workspace floor denies undeclared temporary writes
-        run: cargo test --locked -p octopus-workspace-substrate --lib sandboxed_exec
-
-      - name: Projected evidence reaches the observer provider
-        run: cargo test --locked -p octopus-operator-chat-client --test maintenance_observer movement_gate::scripted_provider_request_receives_exact_projected_evidence -- --exact
+      - name: Package, Home, provider, voice, workspace and observer contracts
+        run: >-
+          cargo nextest run --locked
+          -p octopus-app-server -p octopus-operator-chat-client -p octopus-run-authoring
+          -p octopus-provider-codex -p octopus-realtime-signaling -p octopus-workspace-substrate
+          --lib --test worker_interface_cross_run_fan_out --test conditioned_publication
+          --test run_composition --test checked_input_writers --test notification_coverage --test maintenance_observer
+          -E 'not (binary(=run_composition) | binary(=maintenance_observer) | package(=octopus-workspace-substrate))
+          | (binary(=run_composition) & test(input_revision_cli_preserves_payload_intent_and_requires_checked_writer_results))
+          | (package(=octopus-workspace-substrate) & test(sandboxed_exec))
+          | (binary(=maintenance_observer) & test(=movement_gate::scripted_provider_request_receives_exact_projected_evidence))'
 
   tool-continuations:
     runs-on: macos-latest

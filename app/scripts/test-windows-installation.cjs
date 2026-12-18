@@ -235,6 +235,21 @@ function userPath() {
   ]).replace(/^\uFEFF/, "");
 }
 
+async function verifyDesktopSetup(destination, pack) {
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "Octopus первый запуск "));
+  try {
+    for (const args of [[], ["--reopen"]]) {
+      const child = spawn(path.join(destination, "Octopus.exe"), [path.join(__dirname, "test-windows-desktop-setup.cjs"), pack, scratch, ...args], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "inherit", "inherit"], windowsHide: true, timeout: 600000,
+      });
+      const [code, signal] = await once(child, "close");
+      assert.equal(code, 0, `Desktop ${pack} ${args.length ? "reopen" : "setup"} failed (${signal || code})`);
+    }
+  } finally {
+    await fs.promises.rm(scratch, { force: true, recursive: true, maxRetries: 5 });
+  }
+}
+
 async function main() {
   if (process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true" || process.env.RUNNER_ENVIRONMENT !== "github-hosted") {
     throw new Error("This installation test requires an isolated GitHub-hosted Windows runner");
@@ -276,19 +291,9 @@ async function main() {
     run(path.join(destination, "Octopus.exe"), [path.join(__dirname, "test-windows-launch-terminal.cjs")], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "inherit", "inherit"],
     });
-    for (const pack of ["codex", "headless"]) {
-      // Electron and the account server hold profile files until shutdown.
-      const scratch = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "Octopus первый запуск "));
-      try {
-        for (const args of [[], ["--reopen"]]) {
-          run(path.join(destination, "Octopus.exe"), [path.join(__dirname, "test-windows-desktop-setup.cjs"), pack, scratch, ...args], {
-            env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "inherit", "inherit"], timeout: 600000,
-          });
-        }
-      } finally {
-        await fs.promises.rm(scratch, { force: true, recursive: true, maxRetries: 5 });
-      }
-    }
+    const setups = await Promise.allSettled(["codex", "headless"].map(pack => verifyDesktopSetup(destination, pack)));
+    const failures = setups.filter(result => result.status === "rejected").map(result => result.reason);
+    if (failures.length) throw new AggregateError(failures, "Windows desktop setup failed");
     run(path.join(destination, "resources/app/bin/node.exe"), [__filename, "--boot"], {
       stdio: ["ignore", "inherit", "inherit"], timeout: 480000,
     });

@@ -216,6 +216,22 @@ maintainer approval before running a fork's contribution. `doomsday` is manual
 only. `release` runs for a pushed `v*` tag and on **Run workflow**; see
 [Releases](#releases). None of them has a schedule or an automatic retry loop.
 
+Linux checks for pull requests run on GitHub-hosted runners. For pushes and
+manual runs on `main`, a maintainer can opt into [Boat CI](https://docs.boat.dev/ci).
+Install the app for this repository only. For a public repository, restrict
+Boat's public jobs to the maintainer's GitHub login, then set the Actions
+variable `BOAT_CI_USER` to that login. Both the original actor and the person
+starting a rerun must match. Each matching Linux job runs on a fresh
+`boat-large` machine. Clear the variable to return new runs to GitHub.
+The CLI build runs alongside the Rust tests. The workspace check also
+tests the Linux network proxy.
+
+The native macOS and Windows jobs and all release jobs run on GitHub.
+On Windows, a new installer build for a push to `main` cancels an older
+push build. The pinned provider build retains its own cache and queue.
+The installer test sets up two separate Homes in parallel, reopens each
+one and waits for both checks before uninstalling.
+
 Local checks use no GitHub-hosted runner minutes. When publishing a local
 commit status, name the checks actually run, attach it to the exact tested
 commit, and retain the command results. A local check does not establish that
