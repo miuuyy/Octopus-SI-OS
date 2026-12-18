@@ -252,12 +252,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes libclang-dev libasound2-dev apparmor
 
+      - &local-compiler-storage
+        name: Store compiler entries in the job archive on self-hosted Linux
+        if: runner.environment == 'self-hosted'
+        run: |
+          echo 'SCCACHE_GHA_ENABLED=false' >> "$GITHUB_ENV"
+          echo "SCCACHE_DIR=$RUNNER_TEMP/sccache" >> "$GITHUB_ENV"
+
       - &compiler-cache
         name: Compiler cache
         uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: ${{ env.SCCACHE_DIR }}
 
       - name: Workspace check (fail-closed, no degraded compile)
         run: cargo check --workspace --all-targets --keep-going
@@ -289,13 +298,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes libclang-dev libasound2-dev
 
+      - *local-compiler-storage
       - *compiler-cache
 
       - &cargo-dependencies
         name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rust
+          shared-key: ${{ runner.environment == 'github-hosted' && 'rust' || github.job }}
+          cache-directories: ${{ env.SCCACHE_DIR }}
           cache-targets: false
 
       - name: Install test runner
@@ -403,6 +414,7 @@ jobs:
       - *node
       - *rust-toolchain
       - *linux-build-deps
+      - *local-compiler-storage
       - *compiler-cache
       - *cargo-dependencies
 
