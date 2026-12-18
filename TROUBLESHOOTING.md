@@ -226,6 +226,21 @@ that request. Keep the existing Home intact. With a build containing the
 run `octopus setup --home "$HOME\.octopus-new"` in PowerShell with a new
 directory to create the provider and trigger descriptors.
 
+## Windows Computer Use fails at `gui.status`
+
+In 0.1.2, a task can report `desktop private directory: NtCreateFile denied`
+on a path ending in `private\secrets` even when Home chat works. The desktop
+worker tried to open the directory before reading its one authorized file,
+`desktop-native-host.auth`.
+
+Keep the original folder permissions. Granting the worker access to the
+whole `generations` tree can cause a second failure, `private storage grants
+access to another account`. If you changed those permissions, restore them
+from your saved ACLs. Use a Windows build containing the
+[desktop credential fix](registry/worker_environment_kind/desktop_session/packages/octopus-system-gui-env/src/windows/files.rs).
+With the desktop client open, start a Computer Use task and ask it to check
+the desktop status.
+
 ## Sign in with ChatGPT does not complete
 
 - Finish the flow in the browser window that opened, then return to the app.

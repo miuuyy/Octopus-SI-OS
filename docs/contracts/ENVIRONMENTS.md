@@ -227,7 +227,10 @@ An observation is consumed by an input attempt. Stop invalidates pending
 decisions and observations. A lost reply never causes automatic replay.
 
 For a private local host, the door reads its connection files and the tool
-receives a private copy of the declared input. The launcher resolves the
+receives a private copy of the declared input. The desktop worker opens that
+file directly and checks its identity, ownership, access list and single link.
+Its read grant covers only the file. Directory checks for the worker's own
+writable state still apply to approval records. The launcher resolves the
 tool's exact connection against the door's declared read-only slots and passes a
 connected named-pipe handle into the tool's AppContainer. The tool cannot
 use that permission to bind the address or connect to a sibling endpoint.

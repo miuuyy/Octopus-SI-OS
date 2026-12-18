@@ -78,6 +78,7 @@ jobs:
             '-p octopus-app --bin octopus offline_home_bootstrap_initializes_empty_home_idempotently_without_daemon'
             '-p octopus-verifiers --lib windows_process::broker::tests'
             '-p octopus-process-session-tool-runtime --test windows_authority'
+            '-p octopus-system-gui-env --lib -- --exact windows::files::desktop_credential_uses_only_its_exact_file_grant'
             '-p octopus-process-session-tool-runtime --lib windows_delegation_'
             '-p octopus-verifiers --test windows_delegation'
             '-p octopus-browser-session-env --lib native_transport_authenticates_admitted_body_and_preserves_partial_and_chunked_frames'
