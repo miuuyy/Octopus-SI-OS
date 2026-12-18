@@ -45,16 +45,39 @@ function checkBinary(file) {
   if (!isPackagedExecutable(file, "win32")) throw new Error(`Not a Windows x64 executable: ${file}`);
 }
 
+const archiveDigest = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
+
+async function downloadRuntimeArchive(url, expected) {
+  const signal = AbortSignal.timeout(300_000);
+  const waits = [1000, 4000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url, { signal });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+      }
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (archiveDigest(bytes) !== expected) throw new Error("Runtime archive does not match app/native/runtime.json");
+      return bytes;
+    } catch (error) {
+      const code = error.cause?.code ?? error.code;
+      const transient = [408, 500, 502, 503, 504].includes(error.status)
+        || ["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "UND_ERR_BODY_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT"].includes(code);
+      const reason = `${url}: ${error.message}${code ? ` (${code})` : ""}`;
+      if (!transient || signal.aborted || attempt >= waits.length) throw new Error(reason, { cause: error });
+      console.warn(`${reason}. Retrying in ${waits[attempt]} ms.`);
+      await delay(waits[attempt], undefined, { signal });
+    }
+  }
+}
+
 async function unpackRuntime(url, expected, destination, files = []) {
   const cache = path.join(build, "windows-downloads");
   const archive = path.join(cache, path.basename(url));
-  const digest = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
   fs.mkdirSync(cache, { recursive: true });
-  if (!fs.existsSync(archive) || digest(fs.readFileSync(archive)) !== expected) {
-    const response = await fetch(url, { signal: AbortSignal.timeout(300_000) });
-    if (!response.ok) throw new Error(`${url} returned HTTP ${response.status}`);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (digest(bytes) !== expected) throw new Error(`Runtime archive does not match app/native/runtime.json: ${url}`);
+  if (!fs.existsSync(archive) || archiveDigest(fs.readFileSync(archive)) !== expected) {
+    const bytes = await downloadRuntimeArchive(url, expected);
     const temp = archive + "." + crypto.randomUUID();
     fs.writeFileSync(temp, bytes, { flag: "wx" });
     try { fs.renameSync(temp, archive); } finally { fs.rmSync(temp, { force: true }); }
@@ -371,4 +394,4 @@ if (require.main === module) Promise.resolve().then(async () => {
   process.exitCode = 1;
 }).finally(() => require("./build-space-notice.cjs").printBuildSpaceNotice());
 
-module.exports = { packageWindows, buildWindowsRuntime, validateRuntimeImports, promote };
+module.exports = { packageWindows, buildWindowsRuntime, validateRuntimeImports, promote, downloadRuntimeArchive };

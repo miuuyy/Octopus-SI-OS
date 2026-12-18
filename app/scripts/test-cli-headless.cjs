@@ -39,11 +39,11 @@ before(async () => {
   for (const entry of await fs.readdir(path.join(targetRoot, "debug"), { withFileTypes: true })) {
     const source = path.join(targetRoot, "debug", entry.name);
     if (entry.isFile() && entry.name.startsWith("octopus") && (await fs.stat(source)).mode & 0o111) {
-      await fs.link(source, path.join(bundle, "target/debug", entry.name));
+      await fs.copyFile(source, path.join(bundle, "target/debug", entry.name), fs.constants.COPYFILE_EXCL);
     }
   }
   await fs.mkdir(path.join(bundle, "bin"), { recursive: true });
-  await fs.link(path.join(targetRoot, "debug/octopus"), path.join(bundle, "bin/octopus"));
+  await fs.link(path.join(bundle, "target/debug/octopus"), path.join(bundle, "bin/octopus"));
   const sha = async (file) => createHash("sha256").update(await fs.readFile(file)).digest("hex");
   const owner = path.join(bundle, "local-packages/registry/interface/world_provider_codex/packages/octopus-provider-codex");
   for (const [subdir, binary] of [["", "octopus-provider-opencodex-life"], ["intake", "octopus-input-intake-life"]]) {

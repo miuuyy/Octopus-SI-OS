@@ -309,7 +309,8 @@ jobs:
           cache-directories: ${{ env.SCCACHE_DIR }}
           cache-targets: false
 
-      - name: Install test runner
+      - &nextest
+        name: Install test runner
         uses: taiki-e/install-action@v2
         with:
           tool: nextest
@@ -417,6 +418,7 @@ jobs:
       - *local-compiler-storage
       - *compiler-cache
       - *cargo-dependencies
+      - *nextest
 
       - name: Linux local package dedup, offline Home bootstrap, and CLI setup contracts
         env:
@@ -424,7 +426,7 @@ jobs:
         run: |
           npm --prefix app ci --ignore-scripts
           cargo build --locked -p octopus-operator-chat-client --bin octopus-operator-chat-topology
-          cargo test --locked -p octopus-app --bin octopus tests::offline_home_bootstrap_initializes_empty_home_idempotently_without_daemon -- --exact
+          cargo nextest run --locked -p octopus-app --bin octopus --no-tests fail -E 'test(=bootstrap_tests::offline_home_bootstrap_initializes_empty_home_idempotently_without_daemon)'
           node app/scripts/test-local-packages.cjs --dedup
           npm --prefix app run test:cli
           npm --prefix app run test:headless-setup

@@ -197,6 +197,11 @@ jobs:
         with:
           name: managed-codex-windows-x64
           path: ${{ runner.temp }}/managed-provider/
+      - name: Cache pinned Windows runtime archives
+        uses: actions/cache@v6
+        with:
+          path: app/build/windows-downloads
+          key: windows-runtime-x64-${{ hashFiles('app/native/runtime.json') }}
       - name: Compile desktop, providers, runtime and installer
         env:
           OCTOPUS_WINDOWS_CODEX_BUILD: ${{ runner.temp }}/managed-provider

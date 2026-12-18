@@ -6,6 +6,28 @@ const { test } = require("node:test");
 const { createRuntimePackager, stripArgsForPlatform, isOpenCodexBridgeCurrent, isPackagedExecutable } = require("./runtime-package.cjs");
 const { createPublicStageDir } = require("./package-cli.cjs");
 
+test("Windows runtime downloads retry a reset and reject missing or unverified archives immediately", async t => {
+  const { downloadRuntimeArchive } = require("./package-windows.cjs");
+  const url = "https://example.invalid/runtime.zip";
+  const bytes = Buffer.from("pinned archive");
+  const expected = require("node:crypto").createHash("sha256").update(bytes).digest("hex");
+  const responses = [
+    new TypeError("fetch failed", { cause: { code: "ECONNRESET" } }),
+    new Response(bytes), new Response(null, { status: 404 }), new Response("changed"),
+  ];
+  const request = t.mock.method(globalThis, "fetch", async address => {
+    assert.equal(address, url);
+    const response = responses.shift();
+    if (response instanceof Error) throw response;
+    return response;
+  });
+  assert.deepEqual(await downloadRuntimeArchive(url, expected), bytes);
+  assert.equal(request.mock.callCount(), 2);
+  await assert.rejects(downloadRuntimeArchive(url, expected), /runtime\.zip: HTTP 404/);
+  await assert.rejects(downloadRuntimeArchive(url, expected), /does not match/);
+  assert.equal(request.mock.callCount(), 4);
+});
+
 test("Windows build promotion retries a transient lock and restores the prior build on a permanent failure", async t => {
   const { promote } = require("./package-windows.cjs");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "Octopus build "));
