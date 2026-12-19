@@ -634,8 +634,8 @@ the environment, so the system can keep redirecting its own activity over time.
 self-evolution: the changes must actually make the system better. Persistent
 goals and artifact exchange make initiative possible, though unsupervised runs
 also show that architecture alone is not enough when model alignment keeps a
-model waiting for an operator. So far, sustained autonomous initiative has
-appeared mainly on recent Gemini 4 models (especially Gemini 4 Neon), while
+model waiting for an operator. Sustained autonomous initiative has already
+emerged, so far only in the Gemini 4 family (especially Gemini 4 Neon), while
 ChatGPT and Claude models mostly wait for direction in open-ended runs despite
 working well on bounded tasks. That difference shapes which models are used as
 defaults and in autonomy experiments, never the kernel, which knows no model or
@@ -653,9 +653,9 @@ return-after-a-pause examples.
 
 - **Autonomous initiative is still narrow.** For ordinary coding tasks and
   standard benchmarks, the architecture gives nothing over a plain agent loop
-  such as Codex CLI. In open-ended runs, initiative remains heavily gated by
-  model alignment - seen so far mainly on recent Gemini 4 models - and turning
-  early initiative into reliable long-term improvement is still open.
+  such as Codex CLI. In open-ended runs, initiative is gated by model
+  alignment - it has emerged so far only in the Gemini 4 family - and turning
+  it into reliable long-term improvement is still open.
 - **Provider depth is uneven.** The paths exercised end to end on macOS are
   Antigravity (for Gemini 4 models) and bundled Codex CLI / ChatGPT (which
   also backs voice). Many other provider descriptors ship through OpenCodex; a
