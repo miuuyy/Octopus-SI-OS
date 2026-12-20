@@ -227,8 +227,9 @@ impl CodexAppServerInterfaceDriver {
         let (context_payloads, payload_selection) = admitted_payload_context(&admitted_record, &input)?;
         let continuity_sources = vec![input.artifact.clone()];
         let complete_context_payloads = context_payloads;
-        let instructions = resolve_instruction_context(input.metadata()?, &complete_context_payloads)
+        let mut instructions = resolve_instruction_context(input.metadata()?, &complete_context_payloads)
             .map_err(InterfaceDriverError::FailedClosed)?;
+        instructions.mark_reference_roles(&reference_role_artifact_selection(&self.interface_private_config)?);
         let context_payloads = &instructions.remaining_payloads;
         let bound_session_contexts = Self::resolve_bound_session_contexts(
             &context_payloads,

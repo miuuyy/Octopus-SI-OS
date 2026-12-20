@@ -640,11 +640,15 @@ pub(crate) fn is_admitted_peer_interrupt(input: &InterfaceInvocationEnvelope, de
 fn inflight_instructions(
     record: &octopus_run_record::RunRecord,
     input: &InterfaceInvocationEnvelope,
+    private_config: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<octopus_model_context_render::ResolvedInstructionContext, InterfaceDriverError> {
     let payloads = octopus_run_authoring::context_artifact_payloads(
         record, input.metadata()?, &input.artifact_binding_payloads,
     ).map_err(InterfaceDriverError::FailedClosed)?;
-    resolve_instruction_context(input.metadata()?, &payloads).map_err(InterfaceDriverError::FailedClosed)
+    let mut instructions = resolve_instruction_context(input.metadata()?, &payloads)
+        .map_err(InterfaceDriverError::FailedClosed)?;
+    instructions.mark_reference_roles(&reference_role_artifact_selection(private_config)?);
+    Ok(instructions)
 }
 
 fn inflight_attachments(
@@ -657,7 +661,7 @@ fn inflight_attachments(
     };
     let record = octopus_run_record::RunRecord::from_bytes(pinned)
         .map_err(|error| InterfaceDriverError::Protocol(error.to_string()))?;
-    Ok(inflight_instructions(&record, input)?.attached(&instruction_artifact_selection(&config.private_config)?))
+    Ok(inflight_instructions(&record, input, &config.private_config)?.attached(&instruction_artifact_selection(&config.private_config)?))
 }
 
 pub(crate) fn decode_inflight_turn_control(
@@ -736,13 +740,13 @@ pub(crate) fn decode_inflight_turn_control(
             return Ok(Some(CodexTurnControl::Steer {
                 control_id: input.artifact.id.to_string(),
                 input: turn_input,
-                attached: inflight_instructions(&record, input)?.attached(
+                attached: inflight_instructions(&record, input, &config.private_config)?.attached(
                     &instruction_artifact_selection(&config.private_config)?,
                 ),
                 source_artifact: None,
             }));
         }
-        let instructions = inflight_instructions(&record, input)?;
+        let instructions = inflight_instructions(&record, input, &config.private_config)?;
         let attached = instructions.attached(&instruction_artifact_selection(&config.private_config)?);
         let context_payloads = instructions.remaining_payloads;
         for bound in &context_payloads {

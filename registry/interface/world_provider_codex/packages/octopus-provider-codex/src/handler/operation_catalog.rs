@@ -307,18 +307,33 @@ pub(crate) fn instruction_artifact_selection(
     let mut selected = Vec::new();
     let mut seen = BTreeSet::new();
     for key in ["worker_instruction_artifacts", "instruction_artifacts"] {
-        let value = config.get(key).ok_or_else(|| InterfaceDriverError::Protocol(format!("provider descriptor declares no {key}")))?;
-        let ids: Vec<String> = serde_json::from_value(value.clone())
-            .map_err(|error| InterfaceDriverError::Protocol(format!("{key} is malformed: {error}")))?;
-        let mut local = BTreeSet::new();
-        for id in ids {
-            if id.trim().is_empty() || id.trim() != id || !local.insert(id.clone()) {
-                return Err(InterfaceDriverError::Protocol(format!("{key} requires unique nonempty artifact ids")));
-            }
+        for id in read_unique_artifact_ids(config, key)? {
             if seen.insert(id.clone()) { selected.push(id); }
         }
     }
     Ok(selected)
+}
+
+pub(crate) fn reference_role_artifact_selection(
+    config: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Vec<String>, InterfaceDriverError> {
+    read_unique_artifact_ids(config, "reference_role_artifacts")
+}
+
+fn read_unique_artifact_ids(
+    config: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Vec<String>, InterfaceDriverError> {
+    let value = config.get(key).ok_or_else(|| InterfaceDriverError::Protocol(format!("provider descriptor declares no {key}")))?;
+    let ids: Vec<String> = serde_json::from_value(value.clone())
+        .map_err(|error| InterfaceDriverError::Protocol(format!("{key} is malformed: {error}")))?;
+    let mut local = BTreeSet::new();
+    for id in &ids {
+        if id.trim().is_empty() || id.trim() != id || !local.insert(id.as_str()) {
+            return Err(InterfaceDriverError::Protocol(format!("{key} requires unique nonempty artifact ids")));
+        }
+    }
+    Ok(ids)
 }
 
 pub(crate) fn namespace_native_affordances(

@@ -10,6 +10,7 @@ pub(crate) fn plan_provider_interface(
     provider: &ResolvedProvider,
     topology: &FormedCapabilityTopology,
     worker_role_artifacts: &[String],
+    reference_role_artifacts: &[String],
     inline_context_ids: &[String],
     interface_private_state_root: Option<&Path>,
     door_host_slots: &BTreeMap<String, BTreeMap<String, PathBuf>>,
@@ -33,6 +34,7 @@ pub(crate) fn plan_provider_interface(
         .unwrap_or_default();
     if driver_config.private_config.contains_key("instruction_artifacts") {
         driver_config.private_config.insert("worker_instruction_artifacts".into(), serde_json::json!(worker_role_artifacts));
+        driver_config.private_config.insert("reference_role_artifacts".into(), serde_json::json!(reference_role_artifacts));
     }
     collection_context::configure_inline_selection(&mut driver_config.private_config, inline_context_ids)?;
     if identity.surface_role == "home" {

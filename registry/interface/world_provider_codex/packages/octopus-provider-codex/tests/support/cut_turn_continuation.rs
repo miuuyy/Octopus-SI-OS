@@ -64,7 +64,7 @@ done
     let driver_config = InterfaceDriverConfig {
         private_config: serde_json::json!({
             "model": "gpt-5.5", "reasoning_summary": "none", "web_search": "live",
-            "instruction_artifacts": [], "worker_instruction_artifacts": ["role-instruction"],
+            "instruction_artifacts": [], "worker_instruction_artifacts": ["role-instruction"], "reference_role_artifacts": [],
             "context_output_labels": codex_context_labels(), "session_snapshot_labels": codex_snapshot_labels(),
             "client_projection_output_labels": codex_client_projection_labels(), "live_stream": live_stream_config_value(),
             "native_tool_namespace": {"name": "formed_interfaces", "description": "Formed interface tools."},

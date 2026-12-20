@@ -44,6 +44,7 @@
     "private_config": {
       "instruction_artifacts": [],
       "worker_instruction_artifacts": [],
+      "reference_role_artifacts": [],
       "model_tool_names": {},
       "native_thread_sandbox": "danger-full-access",
       "approval_policy": "on-request",

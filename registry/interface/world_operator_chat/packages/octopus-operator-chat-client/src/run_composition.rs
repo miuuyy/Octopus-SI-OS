@@ -711,6 +711,11 @@ pub fn plan_run_composition(request: &RunCompositionRequest) -> Result<RunCompos
         ee_id: &request.ee_id, identity: &identity, bindings: selected_context.clone(),
         native_metadata: Some(&request.metadata), existing: None,
     }, &mut selected_context, &mut writes)?;
+    let reference_roles: Vec<String> = roles
+        .iter()
+        .filter(|id| !private_roles.contains(*id))
+        .cloned()
+        .collect();
     plan_provider_interface(
         &interface_root,
         &config,
@@ -718,6 +723,7 @@ pub fn plan_run_composition(request: &RunCompositionRequest) -> Result<RunCompos
         &provider,
         &topology,
         &private_roles,
+        &reference_roles,
         &catalogue.inline_ids(),
         Some(&roots.interface_private_state_root),
         &request.door_host_slots,
