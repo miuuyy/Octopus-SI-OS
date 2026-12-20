@@ -385,6 +385,7 @@
       "interface": "world_provider_openrouter",
       "source_name": "openrouter",
       "registry_entry": "openrouter",
+      "cache_retention": "short",
       "name": "OpenRouter",
       "developer": "OpenRouter",
       "description": "Use models from many providers with your OpenRouter account or an existing API key.",

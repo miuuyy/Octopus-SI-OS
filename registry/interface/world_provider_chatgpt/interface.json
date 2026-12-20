@@ -74,12 +74,12 @@
       "run_affordance_profile": {
         "catalog": {
           "label": "context.reference",
-          "text": "These operations compose ordinary Octopus runs through checked file effects. create_run starts a task in one call from the installation defaults. followup_task, send_message and interrupt_run reach a connected run; list_runs shows this run and its connected runs; wait_for_runs waits for their communication. To attach tools, rooms, context or routes to this run, use preview_current_run and then amend_current_run with the same amendment_key and either a change (entries to add or remove) or an explicit complete selection; inspect_authoring shows the current one. To edit the run's future contract directly, send authored: the content_hash your file.read returned and an RFC 6902 patch of that record, never the record itself. preview_run, preview_revision and revise_run work with exact authored files. A new run forms its authority from its own worker ceiling and EE chain; a descriptor on disk alone grants nothing.",
+          "text": "These operations compose ordinary Octopus runs through checked file effects. create_run starts a task in one call from the installation defaults. followup_task, send_message and interrupt_run reach a connected run; list_runs shows this run, connected runs and (when file read is granted) other active runs with live durable activity from the ledger; wait_for_runs waits for their communication. To attach tools, rooms, context or routes to this run, use preview_current_run and then amend_current_run with the same amendment_key and either a change (entries to add or remove) or an explicit complete selection; inspect_authoring shows the current one together with the System/World interface map and EE tree. To edit the run's future contract directly, send authored: the content_hash your file.read returned and an RFC 6902 patch of that record, never the record itself. preview_run, preview_revision and revise_run work with exact authored files. A new run forms its authority from its own worker ceiling and EE chain; a descriptor on disk alone grants nothing.",
           "operations": [
             {
               "name": "inspect_authoring",
               "operation": "inspect_authoring",
-              "description": "Show this run's roots, creation defaults, current grant and installed descriptors. Not needed before create_run; use it before amending this run or authoring exact files. Makes no edits.",
+              "description": "Show this run's roots, creation defaults, current grant, System/World interface topology (sensors, services, workers, doors), EE tree and installed descriptors. Not needed before create_run; use it before amending this run or authoring exact files. Makes no edits.",
               "input_schema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -847,7 +847,7 @@
             {
               "name": "preview_run",
               "operation": "preview_run",
-              "description": "Optional dry run of create_run: prepare the same request and show its exact descriptor, policy and binding file edits without applying them. Useful for an authored graph or an unfamiliar selection; pass the same creation_key to create_run to apply it. The plan grants no authority. Every field means what it means in create_run.",
+              "description": "Validate a proposed new run without applying writes. Returns a compact summary. For exact details pass preview_read with a JSON pointer into /authored, /run_contract, /files or /validation. Each page carries JSON text. Continue with next_offset as offset and the returned content_hash. Reuse the same creation_key and proposal to apply.",
               "input_schema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -865,19 +865,13 @@
                     "$ref": "#/$defs/s"
                   },
                   "title": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Short task name shown in Tasks."
+                    "$ref": "#/$defs/s"
                   },
                   "text": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "The self-contained assignment: objective, constraints, what to use, deliverable, how to verify and how to report."
+                    "$ref": "#/$defs/s"
                   },
                   "ee_id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Project EE for the task; omit for the default EE."
+                    "$ref": "#/$defs/s"
                   },
                   "worker_template_interface_id": {
                     "$ref": "#/$defs/s"
@@ -1168,6 +1162,25 @@
                         }
                       }
                     }
+                  },
+                  "preview_read": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "pointer"
+                    ],
+                    "properties": {
+                      "pointer": {
+                        "type": "string"
+                      },
+                      "offset": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "content_hash": {
+                        "type": "string"
+                      }
+                    }
                   }
                 },
                 "anyOf": [
@@ -1250,7 +1263,7 @@
             {
               "name": "create_run",
               "operation": "create_run",
-              "description": "Start a task: title and text are enough. The installation defaults choose the EE, worker, provider, model, rooms and tools, connect the new run to this one and return its result here. Add ee_id for a project, context_artifacts or publications for bound knowledge, and other fields only when the work needs them. Returns the new run and its admitted assignment; completion arrives later as the task's own return. authored takes a complete explicit run graph instead of the defaults and cannot be mixed with them. client_interface_id names an existing client destination to reuse; omit it to create a new client from the declared default template (it is not a client template or a display title). tools is the exact model-visible tool selection when nonempty; worker environment kinds add no tools to that list and required private authoring tools remain internal. worker_environment_kinds lists the allowed kinds for a nonempty tools list; when tools is empty it selects all permitted tools in those kinds. The new run's own run operations come from its tools list: without artifact.send it has none; with it, list_runs, wait_for_runs, send_message, followup_task and interrupt_run; adding file.write also gives create_run, preview_run, preview_revision and revise_run; adding file.read as well gives preview_current_run and amend_current_run. external_inputs, external_relays and model_outputs are exact authored route selections: omit one to use the declared creation defaults; an empty list selects no routes of that type. publications pins exact revisions of entries from readable bound collections; entry content adds context and grants no tools; omit it to use authored defaults, and an empty list selects no publications. output_selection: omit it to keep the defaults; when given, return_labels and record_labels are both nonempty and disjoint and together own every output label the provider declares, and a label that should not come back to the creator belongs in record_labels.",
+              "description": "Start a task: title and text are enough. The installation defaults choose the worker, provider, model, rooms and tools, connect the new run to this one and return its result here. ee_id places the task in the EE of the goal it serves; without it the task joins this run's own EE. Add context_artifacts or publications for bound knowledge, and other fields only when the work needs them. Returns the new run and its admitted assignment; completion arrives later as the task's own return. authored takes a complete explicit run graph instead of the defaults and cannot be mixed with them. client_interface_id names an existing client destination to reuse; omit it to create a new client from the declared default template (it is not a client template or a display title). tools is the exact model-visible tool selection when nonempty; worker environment kinds add no tools to that list and required private authoring tools remain internal. worker_environment_kinds lists the allowed kinds for a nonempty tools list; when tools is empty it selects all permitted tools in those kinds. The new run's own run operations come from its tools list: without artifact.send it has none; with it, list_runs, wait_for_runs, send_message, followup_task and interrupt_run; adding file.write also gives create_run, preview_run, preview_revision and revise_run; adding file.read as well gives preview_current_run and amend_current_run. external_inputs, external_relays and model_outputs are exact authored route selections: omit one to use the declared creation defaults; an empty list selects no routes of that type. publications pins exact revisions of entries from readable bound collections; entry content adds context and grants no tools; omit it to use authored defaults, and an empty list selects no publications. output_selection: omit it to keep the defaults; when given, return_labels and record_labels are both nonempty and disjoint and together own every output label the provider declares, and a label that should not come back to the creator belongs in record_labels.",
               "input_schema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -1277,7 +1290,7 @@
                   "ee_id": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Project EE for the task; omit for the default EE."
+                    "description": "EE of the goal this task serves; omitted, the task joins this run's own EE."
                   },
                   "worker_template_interface_id": {
                     "$ref": "#/$defs/s"
@@ -1865,7 +1878,7 @@
             {
               "name": "preview_revision",
               "operation": "preview_revision",
-              "description": "Validate exact edits to an existing peer run and related descriptors without applying them. Any part of the run record may change, and every interface holding state in it reads the result under its own contract. Inspect every publication stage. Do not edit the in-flight caller through this operation. Use authored.run_patch with the file.read content_hash and only the required RFC 6902 edits; writes may be empty. Patch results return a compact run summary and exact file hashes, without repeating the full run. A stale hash requires a fresh read.",
+              "description": "Validate full-file or RFC 6902 edits to an existing peer run without applying writes. Returns a compact summary. For exact details pass preview_read with a JSON pointer into /authored, /run_contract, /files or /validation. Each page carries JSON text. Continue with next_offset as offset and the returned content_hash. Reuse the same creation_key and proposal to apply.",
               "input_schema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -2047,6 +2060,25 @@
                         }
                       }
                     ]
+                  },
+                  "preview_read": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "pointer"
+                    ],
+                    "properties": {
+                      "pointer": {
+                        "type": "string"
+                      },
+                      "offset": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "content_hash": {
+                        "type": "string"
+                      }
+                    }
                   }
                 },
                 "$defs": {

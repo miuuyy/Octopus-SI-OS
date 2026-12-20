@@ -114,3 +114,24 @@ test("startup destination validation skips local subprocess adapters and allows 
     ),
   ).rejects.toThrow(/metadata endpoint/);
 });
+
+test("a declared cache retention reaches a Chat Completions gateway as its automatic cache breakpoint", async () => {
+  const entry = getProviderRegistryEntry("openrouter")!;
+  const provider = { ...providerConfigSeed(entry), apiKey: "fixture-only" };
+  const modelId = "anthropic/claude-opus-5.5";
+  const build = async (cacheRetention?: "none" | "short" | "long") => {
+    const budget = createTranslatorBudget();
+    const request = new Request("http://127.0.0.1/v1/responses", { headers: { "thread-id": "cache" } });
+    const adapter = createProviderAdapter(provider, {
+      adapter: provider.adapter, providerId: entry.id, ownerId: "fixture-owner", modelId,
+      request, budget, maxRequestBytes: 1048576, requestTimeoutMs: 10000, cacheRetention,
+    });
+    const parsed = parseRequest({ model: modelId, instructions: "Be brief.", input: "hello", stream: false }, { preserveCallerContext: true });
+    return JSON.parse((await adapter.buildRequest(parsed, { headers: request.headers, providerName: entry.id, translatorBudget: budget })).body);
+  };
+  const { cache_control: short, ...rest } = await build("short");
+  expect(short).toEqual({ type: "ephemeral" });
+  expect((await build("long")).cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+  expect(await build("none")).toEqual(rest);
+  expect(await build()).toEqual(rest);
+});

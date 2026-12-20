@@ -9,6 +9,7 @@ import { providerDestinationResolvedError } from "../node_modules/@bitkyc08/open
 import { createAntigravityAcpAdapter, type AntigravityAccountConfig } from "./antigravity-acp.ts";
 import { createClaudeCliAdapter } from "./claude-cli.ts";
 import { createGrokCliAdapter } from "./grok-cli.ts";
+import { wrapCacheRetentionAdapter } from "./cache-retention.ts";
 import { wrapReasoningDetailsAdapter } from "./reasoning-details.ts";
 import type { TranslatorBudget } from "../node_modules/@bitkyc08/opencodex/src/lib/translator-budget.ts";
 
@@ -99,6 +100,6 @@ export function createProviderAdapter(provider: OcxProviderConfig, context: Cont
     throw new Error(`Adapter '${transport.adapter}' requires an explicit execution contract`);
   }
   return effectiveAdapterContract(transport.adapter).wire === "openai-chat"
-    ? wrapReasoningDetailsAdapter(adapter, { owner: context.ownerId, model: context.modelId, format: "openai-chat-v1" }, context.budget)
+    ? wrapReasoningDetailsAdapter(wrapCacheRetentionAdapter(adapter, context.cacheRetention, context.budget), { owner: context.ownerId, model: context.modelId, format: "openai-chat-v1" }, context.budget)
     : adapter;
 }

@@ -27,6 +27,7 @@ type ProviderSpec = {
   input_modalities?: string[];
   allow_private_network?: boolean;
   headers?: Record<string, string>;
+  cache_retention?: "none" | "short" | "long";
   options?: Record<string, unknown>;
   native_stream_max_retries?: number;
   key?: { env: string; label: string; header?: string; prefix?: string; sign_in?: ClientSignIn };
@@ -270,6 +271,7 @@ function descriptor(spec: ProviderSpec, template: any, rows: ModelRow[], adapter
   const privateConfig = config.private_config;
   for (const key of CODEX_ONLY_PRIVATE_CONFIG) delete privateConfig[key];
   const preferred = spec.model ? rows[0] : rows.find((row) => row.slug === spec.default_model) ?? rows[0];
+  const cacheRetention = spec.cache_retention ?? (adapter === "anthropic" ? "short" : undefined);
   const description = (row: ModelRow) => `${row.display_name} through ${spec.name}.`;
   privateConfig.model = preferred.slug;
   privateConfig.reasoning_effort = defaultEffort(preferred);
@@ -288,7 +290,7 @@ function descriptor(spec: ProviderSpec, template: any, rows: ModelRow[], adapter
     ...(spec.cli ? { bridge_env_names: spec.cli.env } : {}),
     allow_private_network: spec.local === true || spec.allow_private_network === true,
     options: { ...clone(spec.options ?? {}), summary_prefix: compaction.summary_prefix },
-    ...(adapter === "anthropic" ? { cache_retention: "short" } : {}),
+    ...(cacheRetention ? { cache_retention: cacheRetention } : {}),
     ...(spec.vertex ? { vertex: { location: spec.vertex.location, project_env: spec.vertex.project.env, credentials_file_env: spec.vertex.credentials.env } } : {}),
     limits: {
       max_request_bytes: 33554432,

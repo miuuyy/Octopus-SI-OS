@@ -258,6 +258,14 @@ request's error and any retry timing. A Google response needs a recognized
 `finishReason`. Usage statistics alone cannot close it. The adapter withholds
 tool calls until the response ends successfully.
 
+`private_config.opencodex.cache_retention` (`none`, `short` or `long`) asks the
+provider to keep the repeated part of a conversation: five minutes for `short`,
+one hour for `long`. The Anthropic adapter places its own cache marks. The
+`openai-chat` adapter sends it as one `cache_control` field on the request, which
+OpenRouter needs for Claude models and accepts for models that cache by
+themselves. The OpenRouter provider declares `short`. A custom Chat Completions
+server receives no such field unless its descriptor declares it.
+
 Google's adapter accepts `private_config.opencodex.options.google_safety_settings`
 as the native array of `category` and `threshold` pairs, sent as `safetySettings`
 on every request. The AI Studio provider declares `OFF` for all five supported
