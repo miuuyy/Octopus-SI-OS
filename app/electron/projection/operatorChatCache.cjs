@@ -4,7 +4,7 @@ const path = require("node:path");
 const { verifiedArtifactFilesUnchanged } = require("../contentAddressedArtifact.cjs");
 const { operatorChatExecutionScope, operatorChatRuntimeProviderId, operatorChatTurnText } = require("./operatorChatEvents.cjs");
 const { movementRunId, readStableArtifactBytes } = require("./movementRows.cjs");
-const { rowTimeMs } = require("./values.cjs");
+const { contentHashHex, ledgerArtifactId, rowTimeMs } = require("./values.cjs");
 
 const CACHE_VERSION = 2;
 const CACHE_MAX_BYTES = 16 * 1024 * 1024;
@@ -22,6 +22,11 @@ function rowDigest(rows, count) {
     hash.update("\n");
   }
   return hash.digest("hex");
+}
+
+function prefixIdentity(rows, count) {
+  const last = rows[count - 1];
+  return JSON.stringify([rows[0].seq, last.seq, ledgerArtifactId(last), contentHashHex(last.artifact?.content)]);
 }
 
 async function readCache(file, warn) {
@@ -84,8 +89,14 @@ async function cachedOperatorChatTurnState({ projection, entry, protocol, reduce
   const directory = path.join(projection.octopusHome, "client", "projection-cache", "turns");
   const file = path.join(directory, `${digest([entry.runId, entry.chatInterfaceId])}.json`);
   const warn = (error) => projection.warnings?.push(`Task status cache ${entry.runId}: ${String(error?.message ?? error)}`);
-  let checkpoint;
-  const value = await readCache(file, warn);
+  const retained = entry.retained?.turn;
+  const current = retained?.basis === basis && retained.count <= rows.length
+    && retained.prefix === prefixIdentity(rows, retained.count);
+  const retain = (next) => {
+    if (entry.retained) entry.retained.turn = { ...next, prefix: prefixIdentity(rows, next.count) };
+  };
+  let checkpoint = current ? retained : undefined;
+  const value = checkpoint ? null : await readCache(file, warn);
   try {
     if (value?.basis === basis
       && Number.isSafeInteger(value.count) && value.count > 0 && value.count <= rows.length
@@ -95,7 +106,8 @@ async function cachedOperatorChatTurnState({ projection, entry, protocol, reduce
       && await verifiedArtifactFilesUnchanged(value.files, path.join(projection.octopusHome, "ledger", "blobs"))) {
       const state = { ...value.state, nativeTurns: new Map(value.state.nativeTurns),
         recordedInputs: new Map(value.state.recordedInputs.map(([key, ids]) => [key, new Set(ids)])) };
-      checkpoint = { ...value, state };
+      checkpoint = { basis, count: value.count, files: value.files, state };
+      retain(checkpoint);
     }
   } catch (error) {
     warn(error);
@@ -118,9 +130,10 @@ async function cachedOperatorChatTurnState({ projection, entry, protocol, reduce
     return payload;
   });
   if (!cacheable) return state;
-  const next = { basis, count: rows.length, rowsDigest: rowDigest(rows, rows.length), files: [...files.values()],
-    state: { ...state, nativeTurns: [...state.nativeTurns], recordedInputs: [...state.recordedInputs].map(([key, ids]) => [key, [...ids]]) } };
-  await writeCache(file, next, warn);
+  const next = { basis, count: rows.length, files: [...files.values()], state };
+  retain(next);
+  if (current && state.open) return state;
+  await writeCache(file, { ...next, rowsDigest: rowDigest(rows, rows.length), state: { ...state, nativeTurns: [...state.nativeTurns], recordedInputs: [...state.recordedInputs].map(([key, ids]) => [key, [...ids]]) } }, warn);
   return state;
 }
 

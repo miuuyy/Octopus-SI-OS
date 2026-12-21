@@ -1502,6 +1502,16 @@ async function verifyTaskArchive(temporary) {
     await fs.appendFile(ledger, `${JSON.stringify(reply)}\n`);
     store.invalidate(false);
     const messagesBefore = await read("projection.operator.chat.messages", { run_id: plan.runId });
+    const firstRead = await read("projection.operator.chat.messages", { run_id: plan.runId, known_revision: "" });
+    assert.deepEqual(firstRead.messages, messagesBefore.messages);
+    const sameRead = { unchanged: true, revision: firstRead.revision }, knownRevision = firstRead.revision;
+    store.invalidate(false, "runs");
+    assert.deepEqual(await read("projection.operator.chat.messages", { run_id: plan.runId, known_revision: knownRevision }), sameRead);
+    const editsFile = path.join(home, "client-state/workspace/assistant-text-edits", `${plan.runId}.json`);
+    await fs.mkdir(path.dirname(editsFile), { recursive: true });
+    await fs.writeFile(editsFile, JSON.stringify({ schema_version: 1, run_id: plan.runId, edits: [] }));
+    assert.notEqual((await read("projection.operator.chat.messages", { run_id: plan.runId, known_revision: knownRevision })).revision, knownRevision);
+    await fs.rm(path.dirname(editsFile), { recursive: true });
     const archived = await mutate(true); assert.equal(archived.changed, true);
     const saved = JSON.parse(await fs.readFile(runFile, "utf8"));
     assert.deepEqual(saved.active_checkpoints, []);

@@ -1,6 +1,7 @@
 module.exports = { operatorChatMessagesProjection };
 const { applyMessageRevision } = require("./messageRevision.cjs");
-const { readAssistantTextEdits } = require("./assistantTextEdits.cjs");
+const crypto = require("node:crypto");
+const { readAssistantTextEdits, readAssistantTextEditsDocument } = require("./assistantTextEdits.cjs");
 const { isHomeVoiceInput } = require("./operatorChatVoiceInput.cjs");
 
 const { compareMovementOrder, movementBoundaryInterface } = require("./movementRows.cjs");
@@ -9,6 +10,25 @@ const { baseInterfaceRows } = require("./registryRows.cjs");
 const { arrayValue, contentHashHex, ledgerArtifactId, ledgerArtifactLabel, numberValue, objectOrEmpty, rowTimeMs, stringValue } = require("./values.cjs");
 
 function operatorChatMessagesProjection(store) {
+  const revisionScope = crypto.randomUUID();
+
+  async function operatorChatMessagesSince(projection, runId, knownRevision) {
+    const revision = await operatorChatMessagesRevision(projection, runId);
+    if (revision === knownRevision) return { unchanged: true, revision };
+    return { messages: await operatorChatMessages(projection, runId), revision };
+  }
+
+  async function operatorChatMessagesRevision(projection, runId) {
+    const configuration = store.projectionConfigurationGeneration;
+    const entry = (await store.operatorChatRunIndex(projection)).find((candidate) => candidate.runId === runId);
+    const edits = await readAssistantTextEditsDocument(store.octopusHome(), runId);
+    return crypto.createHash("sha256").update(JSON.stringify([
+      revisionScope, configuration, projection.octopusHome, runId, edits ?? null,
+      entry ? [entry.chatInterfaceId, entry.writable, entry.externalInputs, entry.record, entry.activity.length,
+        entry.activity.reduce((latest, row) => Math.max(latest, numberValue(row.seq, -1)), -1)] : null,
+    ])).digest("hex");
+  }
+
   async function operatorChatMessages(projection, runId) {
     const cached = projection.operatorChatMessagesCache.get(runId);
     if (cached?.generation === store.projectionGeneration) return readAssistantTextEdits(store.octopusHome(), runId, await cached.promise);
@@ -550,5 +570,5 @@ function operatorChatMessagesProjection(store) {
     ));
   }
 
-  return { buildOperatorChatMessages, buildSingleOperatorChatMessages, operatorChatMessages, operatorProviderStatusRows, operatorReadOnlyRunMessages };
+  return { buildOperatorChatMessages, buildSingleOperatorChatMessages, operatorChatMessages, operatorChatMessagesSince, operatorProviderStatusRows, operatorReadOnlyRunMessages };
 }

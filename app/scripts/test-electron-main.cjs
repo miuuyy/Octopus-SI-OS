@@ -34,6 +34,7 @@ function fakeElectron(world) {
     setZoomFactor(value) { this.zoom = value; }
     getZoomFactor() { return this.zoom ?? 1; }
     setWindowOpenHandler(handler) { this.windowOpenHandler = handler; }
+    isCrashed() { return false; }
     isLoadingMainFrame() { return false; }
     getURL() { return "file:///index.html"; }
     sentOn(channel) { return this.sent.filter(([candidate]) => candidate === channel).map(([, ...args]) => args); }
@@ -152,7 +153,7 @@ function fakeElectron(world) {
         close() { this.emit("close"); }
       },
       clipboard: { writeText: (text) => { world.clipboard = text; } },
-      dialog: { showOpenDialog: async () => world.openResult ?? ({ canceled: true, filePaths: [] }), showSaveDialog: async () => world.saveResult ?? ({ canceled: true }), showMessageBox: async () => ({ response: 0 }) },
+      dialog: { showOpenDialog: async () => world.openResult ?? ({ canceled: true, filePaths: [] }), showSaveDialog: async () => world.saveResult ?? ({ canceled: true }), showMessageBox: async (...args) => { (world.messageBoxes ??= []).push(args.at(-1)); return { response: 0 }; } },
       globalShortcut: {
         register: (accelerator, callback) => { shortcuts.set(accelerator, callback); return true; },
         unregister: (accelerator) => { shortcuts.delete(accelerator); },
@@ -528,8 +529,14 @@ test("Help reports work independently of the main renderer and export the review
   primary.focus();
   reportItem.click();
   const support = main.windows().at(-1);
+  let reloads = 0;
+  Object.assign(primary.webContents, { isCrashed: () => true, reload: () => { reloads += 1; } });
+  primary.webContents.emit("render-process-gone", {}, { reason: "clean-exit", exitCode: 0 });
+  assert.equal(main.world.messageBoxes, undefined);
   primary.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
   await until(() => main.log().some((item) => item.event === "client.renderer.gone"), "renderer crash was recorded");
+  await until(() => reloads === 1, "the crashed window was reloaded");
+  assert.deepEqual(main.world.messageBoxes.map((box) => box.buttons), [["Reload", "Not Now"]]);
   const { report } = await main.invoke("octopus:support-collect", support, { includeDetails: true });
   assert.equal(report.access, "live");
   assert.equal(report.schema_version, 2);

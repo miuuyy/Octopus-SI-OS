@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "../icon-glyphs/chat";
-import { loadChatRunMessages, loadChatRuns, type ChatRun, type ChatRunMessage } from "../../chatRuns";
+import { loadChatRuns, readChatRunMessagesSince, type ChatRun, type ChatRunMessage } from "../../chatRuns";
 import type { OctopusClientAccessProfile } from "../../electron";
 import type { RunProjection, WorkerEnvironmentProjection } from "../../data/topology";
 import { useProjectionGeneration } from "../../projectionLive";
@@ -24,6 +24,7 @@ export function TaskMonitorWindow({ accessProfile }: { accessProfile: OctopusCli
   const [error, setError] = useState("");
   const [pinned, setPinned] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const messagesReadRef = useRef({ runId: "", revision: "" });
   const projection = useMemo(() => findRunProjection(topology, runId), [runId, topology]);
   const workerEnvironments = projection?.workerEnvironments.length
     ? projection.workerEnvironments
@@ -62,11 +63,13 @@ export function TaskMonitorWindow({ accessProfile }: { accessProfile: OctopusCli
     }
     setLoading(true);
     setError("");
-    void Promise.all([loadChatRuns(), loadChatRunMessages(runId)])
-      .then(([runs, projectedMessages]) => {
+    const knownRevision = messagesReadRef.current.runId === runId ? messagesReadRef.current.revision : "";
+    void Promise.all([loadChatRuns(), readChatRunMessagesSince(runId, knownRevision)])
+      .then(([runs, next]) => {
         if (cancelled) return;
         setRun(runs.find((candidate) => candidate.runId === runId) ?? null);
-        setMessages(projectedMessages);
+        if (next.messages) setMessages(next.messages);
+        messagesReadRef.current = { runId, revision: next.revision };
       })
       .catch((failure) => {
         if (!cancelled) setError(formatFailure(failure));

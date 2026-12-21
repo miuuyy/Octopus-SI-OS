@@ -286,6 +286,7 @@ function invalidationProjection(store) {
   }
 
   Object.defineProperty(store, "projectionGeneration", { get: () => projectionGeneration });
+  Object.defineProperty(store, "projectionConfigurationGeneration", { get: () => projectionConfigurationGeneration });
 
   return { cachedFileProjection, closeProjectionWatchers, ensureProjectionFallbackPoller, ensureProjectionFallbackWatchers, ensureProjectionWatchers, fileProjectionScope, fireProjectionBroadcast, invalidateProjection, projectionLedgerFiles, projectionWatchRoots, projectionWatchWarnings, readProjectionTruthFingerprint, refreshLedgerProjection, scheduleProjectionBroadcast, signalLedgerProjectionChange, stopProjectionFallbackPoller };
 }

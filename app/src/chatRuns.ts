@@ -906,6 +906,19 @@ export async function loadChatRunMessages(runId: string): Promise<ChatRunMessage
   return chatRunMessages(rows, runId);
 }
 
+export async function readChatRunMessagesSince(
+  runId: string,
+  knownRevision: string,
+): Promise<{ messages: ChatRunMessage[] | null; revision: string }> {
+  const response = await readProjection<{ messages?: RawChatMessageRow[]; unchanged?: unknown; revision?: unknown }>(
+    "projection.operator.chat.messages",
+    { run_id: runId, known_revision: knownRevision },
+  );
+  const revision = asString(response?.revision);
+  if (response?.unchanged === true && revision && revision === knownRevision) return { messages: null, revision };
+  return { messages: chatRunMessages(Array.isArray(response?.messages) ? response.messages : [], runId), revision };
+}
+
 export async function searchChatTaskMessages(
   query: string,
   taskRunIds: string[],

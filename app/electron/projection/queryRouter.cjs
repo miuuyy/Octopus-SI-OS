@@ -246,7 +246,9 @@ function queryRouterProjection(store) {
         };
       }
       case "projection.operator.chat.messages":
-        return { messages: await store.operatorChatMessages(projection, requiredString(params.run_id, "run_id")) };
+        return params.known_revision === undefined
+          ? { messages: await store.operatorChatMessages(projection, requiredString(params.run_id, "run_id")) }
+          : await store.operatorChatMessagesSince(projection, requiredString(params.run_id, "run_id"), params.known_revision);
       case "projection.operator.chat.search":
         return await store.operatorChatSearch(projection, params);
       case "projection.operator.providers.status":

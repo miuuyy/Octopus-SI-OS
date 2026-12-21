@@ -580,9 +580,14 @@ function workspaceHost() {
     },
   };
   host.transport = {
-    projectionRead: async ({ method }) => {
+    projectionRead: async ({ method, params }) => {
       if (method === "projection.operator.chats.list" || method === "projection.operator.chats.status") return { chats: [{ ...host.run }] };
-      if (method === "projection.operator.chat.messages") { if (host.holdMessages) await host.holdMessages; return { messages: structuredClone(host.messages) }; }
+      if (method === "projection.operator.chat.messages") {
+        if (host.holdMessages) await host.holdMessages;
+        if (!host.revision) return { messages: structuredClone(host.messages) };
+        host.revisionReads.push(params.known_revision);
+        return params.known_revision === host.revision() ? { unchanged: true, revision: host.revision() } : { messages: structuredClone(host.messages), revision: host.revision() };
+      }
       if (method === "projection.operator.chat.contexts") return { contexts: [{ ee_id: "ee.root", is_os_root: true, display_name: "Root", agent_catalog_digest: "catalog-1",
         workers: [{ id: "worker.test", label: "worker.test", provider_interface_ids: [provider.id], interface_policy: { [provider.id]: { models: ["model-a"] } } }] }] };
       if (method === "projection.worker_environments.list") return { worker_environments: [] };
@@ -670,4 +675,22 @@ test("a Home switch while the failed turn is re-read leaves the new Home untouch
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.deepEqual(notices(view), []);
   assert.equal(view.current.turnOpen, false);
+});
+
+test("another run's change keeps the open transcript, while its own change still arrives", { timeout: 20_000 }, async () => {
+  const host = workspaceHost();
+  host.revisionReads = [];
+  host.revision = () => `r${host.messages.length}`;
+  const view = await sendUnobserved(host);
+  const changed = (kind) => { for (const listener of [...projectionListeners]) listener({ kind }); };
+  await until(() => host.revisionReads.length > 0, "the transcript was never read by revision");
+  const before = view.current.renderedMessages.map((message) => message.text), reads = host.revisionReads.length;
+  changed("runs");
+  await until(() => host.revisionReads.length > reads, "the change was never checked");
+  assert.equal(host.revisionReads.at(-1), host.revision());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(view.current.renderedMessages.map((message) => message.text), before);
+  host.append("assistant", "Written by the open task.");
+  changed("runs");
+  await until(() => view.current.renderedMessages.some((message) => message.text === "Written by the open task."), "the open task's own message never arrived");
 });

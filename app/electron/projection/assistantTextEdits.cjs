@@ -37,9 +37,12 @@ function applyAssistantTextEdits(messages, runId, document) {
   });
 }
 
-async function readAssistantTextEdits(home, runId, messages) {
-  const stored = await readOptionalRegularJsonDocument(assistantTextEditsPath(home, runId), "Assistant text edits");
-  return applyAssistantTextEdits(messages, runId, stored?.document);
+async function readAssistantTextEditsDocument(home, runId) {
+  return (await readOptionalRegularJsonDocument(assistantTextEditsPath(home, runId), "Assistant text edits"))?.document;
 }
 
-module.exports = { assistantTextEditsPath, applyAssistantTextEdits, readAssistantTextEdits };
+async function readAssistantTextEdits(home, runId, messages) {
+  return applyAssistantTextEdits(messages, runId, await readAssistantTextEditsDocument(home, runId));
+}
+
+module.exports = { assistantTextEditsPath, applyAssistantTextEdits, readAssistantTextEdits, readAssistantTextEditsDocument };

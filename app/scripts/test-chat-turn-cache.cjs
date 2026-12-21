@@ -161,3 +161,63 @@ test('task previews reuse verified text and invalidate source, identity and proj
   await assert.rejects(read(1, 'out', warm), /digest/);
   await assert.rejects(read(1), /digest/);
 });
+
+test('a live store keeps each task fold and verified receipts without rereading evidence', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'octopus-turn-retained-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const ledger = path.join(home, 'ledger/movements.jsonl'), blobs = path.join(home, 'ledger/blobs');
+  fs.mkdirSync(blobs, { recursive: true });
+  const protocol = { inputLabel: 'message', terminalOutputLabel: 'answer', errorOutputLabel: 'turn.error', artifactReadProjection: {
+    schema_version: 1, json_object_labels: ['message', 'answer', 'turn.started', 'turn.completed'],
+    excluded_root_fields: [], max_source_bytes: 100000, max_projected_bytes: 100000,
+  } };
+  const blob = (value) => {
+    const bytes = Buffer.from(JSON.stringify(value)), hash = Buffer.from(blake3(bytes)).toString('hex');
+    fs.writeFileSync(path.join(blobs, hash), bytes); return { hash, file: path.join(blobs, hash) };
+  };
+  const rows = [];
+  const add = (label, payload, incoming = false) => {
+    const content = blob(payload), manifest = blob({ label, payload_path: content.file, payload_content_hash: content.hash }), seq = rows.length;
+    rows.push({ seq, recorded_at_unix_ms: 100 + seq, kind: incoming ? 'InterfaceArrival' : 'InterfaceOutbound',
+      from: { Interface: incoming ? 'chat' : 'provider' }, to: { Interface: incoming ? 'provider' : 'chat' },
+      artifact: { id: `${label}:${manifest.hash}`, content: manifest.hash }, source_file: ledger, source_line: seq + 1,
+      invocation_metadata: { runtime: { run: 'task', checkpoint: 'work' } } });
+    fs.writeFileSync(ledger, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  };
+  const entry = { runId: 'task', chatInterfaceId: 'chat', activity: rows, retained: {},
+    record: { interface_state: { chat: { provider_runtime_interface: 'provider' } } } };
+  const store = createProjectionContext({ resolveRepoRoot: () => path.resolve(__dirname, '../..'), octopusHome: () => home });
+  t.after(() => store.close());
+  const resolve = store.resolveLedgerArtifactPayload, reads = [];
+  store.resolveLedgerArtifactPayload = (...args) => { reads.push(args[0].seq); return resolve(...args); };
+  const fold = async () => {
+    reads.length = 0;
+    const state = await store.operatorChatTurnState({ octopusHome: home, operatorChatTurnStateCache: new Map(), warnings: [] }, entry, protocol);
+    const seen = [...new Set(reads)];
+    assert.deepEqual(state, await store.reduceOperatorChatTurnState({ open: false, state: 'idle', lastMovementSeq: -1, updatedAtMs: 0 }, rows, entry, protocol));
+    return seen;
+  };
+  const native = { thread_id: 'thread', turn_id: 't1', source_movement_seq: 0 };
+  add('message', { text: 'First', message_id: 'm1' }, true);
+  add('turn.started', native);
+  assert.deepEqual(await fold(), [0, 1]);
+  fs.rmSync(path.join(home, 'client/projection-cache'), { recursive: true });
+  assert.deepEqual(await fold(), [], 'an unchanged task needs neither its cache file nor its artifacts');
+  add('turn.completed', { ...native, status: 'completed' });
+  assert.deepEqual(await fold(), [2], 'only the new movement is folded');
+  assert.equal(fs.readdirSync(path.join(home, 'client/projection-cache/turns')).length, 1, 'a settled turn is saved for the next start');
+
+  const required = async (row) => (await store.resolveLedgerArtifactPayloads([row], true)).get(row);
+  add('answer', { reply: 'Kept' });
+  const answer = rows.at(-1);
+  const kept = await required(answer);
+  assert.deepEqual(kept, { reply: 'Kept' });
+  assert.equal(await required(answer), kept, 'an unchanged receipt is not read and hashed again');
+  fs.rmSync(JSON.parse(fs.readFileSync(path.join(blobs, answer.artifact.content))).payload_path);
+  await assert.rejects(required(answer), /ENOENT/, 'a receipt that left the disk is still refused');
+  add('answer', { reply: 'Lost' });
+  const lost = rows.at(-1);
+  fs.rmSync(JSON.parse(fs.readFileSync(path.join(blobs, lost.artifact.content))).payload_path);
+  assert.deepEqual(Object.keys(await resolve(lost)).sort(), ['label', 'payload_content_hash', 'payload_path']);
+  await assert.rejects(required(lost), /ENOENT/);
+});
