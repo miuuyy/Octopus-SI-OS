@@ -71,15 +71,33 @@ async function run(packId, scratch, reopen) {
         const interfaces = path.join(home, "interfaces");
         require(path.join(root, "electron/windowsStorage.cjs")).privateDirectorySync(path.join(interfaces, provider, "opencodex-account"));
         await client.createClientSetupOwners().workspace.apply(saved.plan, { operationId: saved.operationId });
+        const log = path.join(home, "client", "logs", "runtime-terminal.log");
+        const lines = [];
+        let sample = () => {}, timer;
         try {
-          const state = await env.start({ runtimeOnly: true });
+          const started = Date.now();
+          let read = 0;
+          sample = () => {
+            if (!fs.existsSync(log)) return;
+            const text = fs.readFileSync(log, "utf8");
+            for (const line of text.slice(read).split("\n").filter(Boolean)) lines.push(`${Date.now() - started} ms  ${line}`);
+            read = text.length;
+          };
+          timer = setInterval(sample, 500);
+          const state = await env.start({ runtimeOnly: true, onProgress: event => console.log(`Runtime ${event.phase} at ${Date.now() - started} ms`) });
+          console.log(`Runtime ready at ${Date.now() - started} ms`);
           assert.equal(state.runtimeReady, true);
           assert.deepEqual(state.interfaceFailures, []);
           const copies = fs.readdirSync(interfaces).filter(id => id.startsWith(provider + "_"));
           assert.ok(copies.some(id => id.startsWith(provider + "_home_")));
           assert.ok(copies.some(id => id.startsWith(provider + "_trigger_")));
           console.log("Started Home and triggers with " + copies.length + " private Antigravity interfaces without signing in");
+        } catch (error) {
+          sample();
+          console.error(`Runtime log, ${os.cpus().length} processors, ${Math.round(os.freemem() / 1048576)} MB free:\n` + lines.slice(-400).join("\n"));
+          throw error;
         } finally {
+          clearInterval(timer);
           if ((await env.status({ runtimeOnly: true })).pid) await env.down({ timeoutMs: 60000 });
         }
         return;

@@ -9,7 +9,7 @@ const { once } = require("node:events");
 const { randomUUID } = require("node:crypto");
 
 const version = require("../package.json").version;
-const setup = path.resolve(__dirname, "../build", "Octopus-" + version + "-windows-x64-setup.exe");
+const setup = path.resolve(process.env.OCTOPUS_TEST_INSTALLER || path.join(__dirname, "../build", "Octopus-" + version + "-windows-x64-setup.exe"));
 const silent = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
 const homeName = "Рабочая среда";
 const run = (program, args, options = {}) => execFileSync(program, args, {

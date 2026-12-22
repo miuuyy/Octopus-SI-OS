@@ -1,7 +1,12 @@
 name: Windows
 on:
   workflow_call: {}
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      installer_run_id:
+        description: "Test the installer built by this run ID on several machines. Leave empty to build."
+        required: false
+        type: string
   push:
     branches: [main]
     paths-ignore:
@@ -12,6 +17,7 @@ permissions:
 jobs:
   client:
     name: Windows native storage, pipes and renderer
+    if: inputs.installer_run_id == ''
     concurrency:
       group: windows-client-${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
@@ -43,6 +49,7 @@ jobs:
           node --test app/scripts/test-windows-setup.cjs app/scripts/test-windows-renderer.cjs app/scripts/test-windows-document.cjs app/scripts/test-windows-desktop-host.cjs app/scripts/test-windows-desktop-registry.cjs registry/worker_environment_kind/desktop_session/packages/octopus-system-gui-env/native/windows/driver.test.cjs
   contracts:
     name: Windows storage and process contracts
+    if: inputs.installer_run_id == ''
     concurrency:
       group: windows-contracts-${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
@@ -105,6 +112,7 @@ jobs:
           }
   provider:
     name: Windows managed Codex provider
+    if: inputs.installer_run_id == ''
     runs-on: windows-2025
     timeout-minutes: 180
     concurrency:
@@ -243,3 +251,40 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+  installation:
+    name: Windows installation, attempt ${{ matrix.attempt }}
+    if: inputs.installer_run_id != ''
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt: [1, 2, 3, 4]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install locked desktop dependencies
+        run: npm --prefix app ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.installer_run_id }}
+          name: Octopus-windows-x64
+          path: ${{ runner.temp }}/installer/
+      - name: Install, boot a temporary Home and uninstall
+        shell: pwsh
+        run: |
+          $env:OCTOPUS_TEST_INSTALLER = (Get-Item "$env:RUNNER_TEMP/installer/Octopus-*-windows-x64-setup.exe").FullName
+          node app/scripts/test-windows-installation.cjs
