@@ -27,6 +27,10 @@
         "reduce": "intersection",
         "default": [
           "anthropic/claude-sonnet-5",
+          "anthropic/claude-opus-5.6",
+          "anthropic/claude-sonnet-5.6",
+          "google/gemini-helium",
+          "google/gemini-4-neon",
           "openai/gpt-5.6",
           "openai/gpt-5.6-sol",
           "openai/gpt-5.6-terra",
@@ -2472,6 +2476,94 @@
           "show_in_picker": true
         },
         {
+          "model": "anthropic/claude-opus-5.6",
+          "display_name": "Claude Opus 5.6",
+          "description": "Claude Opus 5.6 through OpenRouter.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": false,
+          "default_reasoning_effort": "none",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "anthropic/claude-sonnet-5.6",
+          "display_name": "Claude Sonnet 5.6",
+          "description": "Claude Sonnet 5.6 through OpenRouter.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": false,
+          "default_reasoning_effort": "none",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "google/gemini-helium",
+          "display_name": "Gemini Helium",
+          "description": "Gemini Helium through OpenRouter.",
+          "context_window": 1048576,
+          "input_modalities": [
+            "text"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": false,
+          "default_reasoning_effort": "none",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "google/gemini-4-neon",
+          "display_name": "Gemini 4 Neon",
+          "description": "Gemini 4 Neon through OpenRouter.",
+          "context_window": 1048576,
+          "input_modalities": [
+            "text"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": false,
+          "default_reasoning_effort": "none",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
           "model": "openai/gpt-5.6",
           "display_name": "GPT 5.6",
           "description": "GPT 5.6 through OpenRouter.",
@@ -2882,6 +2974,142 @@
               "use_responses_lite": false
             },
             {
+              "slug": "anthropic/claude-opus-5.6",
+              "display_name": "Claude Opus 5.6",
+              "description": "Claude Opus 5.6 through OpenRouter.",
+              "default_reasoning_level": "none",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 1,
+              "base_instructions": "",
+              "supports_reasoning_summaries": false,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "anthropic/claude-sonnet-5.6",
+              "display_name": "Claude Sonnet 5.6",
+              "description": "Claude Sonnet 5.6 through OpenRouter.",
+              "default_reasoning_level": "none",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 2,
+              "base_instructions": "",
+              "supports_reasoning_summaries": false,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "google/gemini-helium",
+              "display_name": "Gemini Helium",
+              "description": "Gemini Helium through OpenRouter.",
+              "default_reasoning_level": "none",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 3,
+              "base_instructions": "",
+              "supports_reasoning_summaries": false,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "google/gemini-4-neon",
+              "display_name": "Gemini 4 Neon",
+              "description": "Gemini 4 Neon through OpenRouter.",
+              "default_reasoning_level": "none",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 4,
+              "base_instructions": "",
+              "supports_reasoning_summaries": false,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
               "slug": "openai/gpt-5.6",
               "display_name": "GPT 5.6",
               "description": "GPT 5.6 through OpenRouter.",
@@ -2895,7 +3123,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 1,
+              "priority": 5,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -2928,7 +3156,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 2,
+              "priority": 6,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -2962,7 +3190,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 3,
+              "priority": 7,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -2996,7 +3224,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 4,
+              "priority": 8,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3030,7 +3258,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 5,
+              "priority": 9,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3064,7 +3292,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 6,
+              "priority": 10,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3098,7 +3326,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 7,
+              "priority": 11,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3132,7 +3360,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 8,
+              "priority": 12,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3166,7 +3394,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 9,
+              "priority": 13,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3200,7 +3428,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 10,
+              "priority": 14,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",

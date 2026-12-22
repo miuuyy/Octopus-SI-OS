@@ -1,0 +1,67 @@
+diff --git a/src/providers/registry/model-seeds.ts b/src/providers/registry/model-seeds.ts
+--- a/src/providers/registry/model-seeds.ts
++++ b/src/providers/registry/model-seeds.ts
+@@ -181,8 +181,10 @@ export const MINIMAX_M31_FLASH = "MiniMax-M3.1-Flash";
+ export const MINIMAX_M31_FLASH_PREVIEW_RETIRED = "MiniMax-M3.1-Flash-Preview";
+ /** MiniMax's published M3.1-Flash output ceiling (512K). */
+ export const MINIMAX_M31_FLASH_MAX_OUTPUT_TOKENS = 524_288;
++export const MINIMAX_M4_MODELS = ["MiniMax-M4", "MiniMax-M4-Highspeed"];
+ export const MINIMAX_MODELS = [
+   MINIMAX_M31_FLASH,
++  ...MINIMAX_M4_MODELS,
+   "MiniMax-M3",
+   "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
+   "MiniMax-M2.5", "MiniMax-M2.5-highspeed",
+@@ -190,16 +192,17 @@ export const MINIMAX_MODELS = [
+   "MiniMax-M2",
+ ];
+ /** The eight-id roster every MiniMax preset seeded before Flash landed. */
+-export const MINIMAX_MODELS_BEFORE_M31 = MINIMAX_MODELS.filter(id => id !== MINIMAX_M31_FLASH);
++export const MINIMAX_MODELS_BEFORE_M31 = MINIMAX_MODELS.filter(id => id !== MINIMAX_M31_FLASH && !MINIMAX_M4_MODELS.includes(id));
+ /** Models that honour reasoning_split and answer with structured reasoning_details. */
+ export const MINIMAX_REASONING_SPLIT_MODELS = MINIMAX_MODELS_BEFORE_M31;
+ export const MINIMAX_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.fromEntries(
+-  MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH ? 1_000_000 : 204_800]),
++  MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH || MINIMAX_M4_MODELS.includes(id) ? 1_000_000 : 204_800]),
+ );
+ /** MiniMax's OpenAI-compatible M3 endpoints accept image_url; keep video off Codex's input enum. */
+ export const MINIMAX_MODEL_INPUT_MODALITIES: Record<string, string[]> = {
+   "MiniMax-M3": ["text", "image"],
+   [MINIMAX_M31_FLASH]: ["text", "image"],
++  ...Object.fromEntries(MINIMAX_M4_MODELS.map(id => [id, ["text", "image"]])),
+ };
+ export const MINIMAX_M3_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+ /** Identity efforts on the wire; no map, so none omits the field instead of disabling thinking. */
+diff --git a/src/providers/registry/entries-extended.ts b/src/providers/registry/entries-extended.ts
+--- a/src/providers/registry/entries-extended.ts
++++ b/src/providers/registry/entries-extended.ts
+@@ -42,6 +42,7 @@ import {
+   ZAI_GLM_53_REASONING_EFFORTS,
+   ZAI_GLM_5X_REASONING_EFFORTS,
+   MINIMAX_MODELS,
++  MINIMAX_M4_MODELS,
+   MINIMAX_MODEL_CONTEXT_WINDOWS,
+   MINIMAX_MODEL_INPUT_MODALITIES,
+   MINIMAX_M3_REASONING_EFFORTS,
+@@ -1162,8 +1163,8 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
+     dashboardUrl: "https://platform.minimax.io", defaultModel: MINIMAX_M31_FLASH, models: MINIMAX_MODELS,
+     modelContextWindows: MINIMAX_MODEL_CONTEXT_WINDOWS,
+     modelInputModalities: MINIMAX_MODEL_INPUT_MODALITIES,
+-    modelReasoningEfforts: { "MiniMax-M3": MINIMAX_M3_REASONING_EFFORTS, [MINIMAX_M31_FLASH]: MINIMAX_M31_REASONING_EFFORTS },
+-    modelDefaultReasoningEfforts: { "MiniMax-M3": "medium", [MINIMAX_M31_FLASH]: MINIMAX_M31_DEFAULT_REASONING_EFFORT },
++    modelReasoningEfforts: { "MiniMax-M3": MINIMAX_M3_REASONING_EFFORTS, [MINIMAX_M31_FLASH]: MINIMAX_M31_REASONING_EFFORTS, ...Object.fromEntries(MINIMAX_M4_MODELS.map(id => [id, MINIMAX_M31_REASONING_EFFORTS])) },
++    modelDefaultReasoningEfforts: { "MiniMax-M3": "medium", [MINIMAX_M31_FLASH]: MINIMAX_M31_DEFAULT_REASONING_EFFORT, ...Object.fromEntries(MINIMAX_M4_MODELS.map(id => [id, "max"])) },
+     modelReasoningEffortMap: { "MiniMax-M3": MINIMAX_M3_REASONING_EFFORT_MAP },
+     preserveReasoningContentModels: MINIMAX_MODELS,
+     // MiniMax-M3 low effort maps to thinking disabled, so a legitimate tool
+@@ -1188,8 +1189,8 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
+     dashboardUrl: "https://platform.minimaxi.com", defaultModel: MINIMAX_M31_FLASH, models: MINIMAX_MODELS,
+     modelContextWindows: MINIMAX_MODEL_CONTEXT_WINDOWS,
+     modelInputModalities: MINIMAX_MODEL_INPUT_MODALITIES,
+-    modelReasoningEfforts: { "MiniMax-M3": MINIMAX_M3_REASONING_EFFORTS, [MINIMAX_M31_FLASH]: MINIMAX_M31_REASONING_EFFORTS },
+-    modelDefaultReasoningEfforts: { "MiniMax-M3": "medium", [MINIMAX_M31_FLASH]: MINIMAX_M31_DEFAULT_REASONING_EFFORT },
++    modelReasoningEfforts: { "MiniMax-M3": MINIMAX_M3_REASONING_EFFORTS, [MINIMAX_M31_FLASH]: MINIMAX_M31_REASONING_EFFORTS, ...Object.fromEntries(MINIMAX_M4_MODELS.map(id => [id, MINIMAX_M31_REASONING_EFFORTS])) },
++    modelDefaultReasoningEfforts: { "MiniMax-M3": "medium", [MINIMAX_M31_FLASH]: MINIMAX_M31_DEFAULT_REASONING_EFFORT, ...Object.fromEntries(MINIMAX_M4_MODELS.map(id => [id, "max"])) },
+     modelReasoningEffortMap: { "MiniMax-M3": MINIMAX_M3_REASONING_EFFORT_MAP },
+     preserveReasoningContentModels: MINIMAX_MODELS,
+     requiresReasoningPlaceholderModels: [],

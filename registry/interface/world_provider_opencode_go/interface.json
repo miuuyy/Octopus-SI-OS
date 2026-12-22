@@ -26,11 +26,14 @@
       "models": {
         "reduce": "intersection",
         "default": [
-          "beam-free",
-          "hy4-flash-free",
           "glm-5.3-flash",
+          "glm-5.4",
           "glm-5.3",
           "kimi-k3.1-pro",
+          "minimax-m4",
+          "step-5",
+          "deepseek-v4.1-flash",
+          "hy4-flash",
           "opencode-go-model"
         ]
       }
@@ -2450,12 +2453,13 @@
       },
       "model_catalog": [
         {
-          "model": "beam-free",
-          "display_name": "Beam Free",
-          "description": "Beam Free through OpenCode Go.",
-          "context_window": 1048576,
+          "model": "glm-5.3-flash",
+          "display_name": "GLM-5.3-Flash",
+          "description": "GLM-5.3-Flash through OpenCode Go.",
+          "context_window": 1000000,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
@@ -2469,16 +2473,8 @@
               "description": "Fast responses with lighter reasoning"
             },
             {
-              "effort": "medium",
-              "description": "Balances speed and reasoning depth for everyday tasks"
-            },
-            {
               "effort": "high",
               "description": "Greater reasoning depth for complex problems"
-            },
-            {
-              "effort": "xhigh",
-              "description": "Extra high reasoning depth for complex problems"
             },
             {
               "effort": "max",
@@ -2488,47 +2484,20 @@
           "show_in_picker": true
         },
         {
-          "model": "hy4-flash-free",
-          "display_name": "Hy4 flash Free",
-          "description": "Hy4 flash Free through OpenCode Go.",
-          "context_window": 1048576,
-          "input_modalities": [
-            "image",
-            "text"
-          ],
-          "output_modalities": [
-            "text"
-          ],
-          "supports_tools": true,
-          "supports_reasoning": true,
-          "default_reasoning_effort": "none",
-          "supported_reasoning_efforts": [
-            {
-              "effort": "none",
-              "description": "No reasoning"
-            },
-            {
-              "effort": "high",
-              "description": "Greater reasoning depth for complex problems"
-            }
-          ],
-          "show_in_picker": true
-        },
-        {
-          "model": "glm-5.3-flash",
-          "display_name": "GLM-5.3-Flash",
-          "description": "GLM-5.3-Flash through OpenCode Go.",
+          "model": "glm-5.4",
+          "display_name": "GLM-5.4",
+          "description": "GLM-5.4 through OpenCode Go.",
           "context_window": 1000000,
           "input_modalities": [
-            "image",
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
           "supports_reasoning": true,
-          "default_reasoning_effort": "low",
+          "default_reasoning_effort": "high",
           "supported_reasoning_efforts": [
             {
               "effort": "low",
@@ -2581,8 +2550,8 @@
           "description": "Kimi K3.1 Pro through OpenCode Go.",
           "context_window": 1048576,
           "input_modalities": [
-            "image",
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
@@ -2602,6 +2571,142 @@
             {
               "effort": "max",
               "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "minimax-m4",
+          "display_name": "MiniMax M4",
+          "description": "MiniMax M4 through OpenCode Go.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "step-5",
+          "display_name": "Step 5",
+          "description": "Step 5 through OpenCode Go.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "deepseek-v4.1-flash",
+          "display_name": "DeepSeek V4.1 Flash",
+          "description": "DeepSeek V4.1 Flash through OpenCode Go.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "low",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "hy4-flash",
+          "display_name": "Hy4 flash",
+          "description": "Hy4 flash through OpenCode Go.",
+          "context_window": 1048576,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "none",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
             }
           ],
           "show_in_picker": true
@@ -2651,7 +2756,7 @@
         "max_limit": 100,
         "include_hidden": false
       },
-      "model": "beam-free",
+      "model": "glm-5.3-flash",
       "reasoning_effort": "low",
       "reasoning_summary": "auto",
       "private_thread_cold_start": "resume_compatible",
@@ -2800,95 +2905,6 @@
         "model_catalog": {
           "models": [
             {
-              "slug": "beam-free",
-              "display_name": "Beam Free",
-              "description": "Beam Free through OpenCode Go.",
-              "default_reasoning_level": "low",
-              "supported_reasoning_levels": [
-                {
-                  "effort": "low",
-                  "description": "Fast responses with lighter reasoning"
-                },
-                {
-                  "effort": "medium",
-                  "description": "Balances speed and reasoning depth for everyday tasks"
-                },
-                {
-                  "effort": "high",
-                  "description": "Greater reasoning depth for complex problems"
-                },
-                {
-                  "effort": "xhigh",
-                  "description": "Extra high reasoning depth for complex problems"
-                },
-                {
-                  "effort": "max",
-                  "description": "Maximum reasoning depth for the hardest problems"
-                }
-              ],
-              "shell_type": "shell_command",
-              "visibility": "list",
-              "supported_in_api": true,
-              "priority": 0,
-              "base_instructions": "",
-              "supports_reasoning_summaries": true,
-              "default_reasoning_summary": "auto",
-              "support_verbosity": false,
-              "truncation_policy": {
-                "mode": "tokens",
-                "limit": 10000
-              },
-              "supports_parallel_tool_calls": false,
-              "context_window": 400000,
-              "max_context_window": 1048576,
-              "effective_context_window_percent": 95,
-              "experimental_supported_tools": [],
-              "input_modalities": [
-                "text"
-              ],
-              "supports_search_tool": false,
-              "use_responses_lite": false
-            },
-            {
-              "slug": "hy4-flash-free",
-              "display_name": "Hy4 flash Free",
-              "description": "Hy4 flash Free through OpenCode Go.",
-              "default_reasoning_level": "none",
-              "supported_reasoning_levels": [
-                {
-                  "effort": "none",
-                  "description": "No reasoning"
-                },
-                {
-                  "effort": "high",
-                  "description": "Greater reasoning depth for complex problems"
-                }
-              ],
-              "shell_type": "shell_command",
-              "visibility": "list",
-              "supported_in_api": true,
-              "priority": 1,
-              "base_instructions": "",
-              "supports_reasoning_summaries": true,
-              "default_reasoning_summary": "auto",
-              "support_verbosity": false,
-              "truncation_policy": {
-                "mode": "tokens",
-                "limit": 10000
-              },
-              "supports_parallel_tool_calls": false,
-              "context_window": 400000,
-              "max_context_window": 1048576,
-              "effective_context_window_percent": 95,
-              "experimental_supported_tools": [],
-              "input_modalities": [
-                "image",
-                "text"
-              ],
-              "supports_search_tool": false,
-              "use_responses_lite": false
-            },
-            {
               "slug": "glm-5.3-flash",
               "display_name": "GLM-5.3-Flash",
               "description": "GLM-5.3-Flash through OpenCode Go.",
@@ -2910,7 +2926,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 2,
+              "priority": 0,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -2925,8 +2941,51 @@
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "image",
-                "text"
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "glm-5.4",
+              "display_name": "GLM-5.4",
+              "description": "GLM-5.4 through OpenCode Go.",
+              "default_reasoning_level": "high",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 1,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
@@ -2953,7 +3012,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 3,
+              "priority": 2,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -2995,7 +3054,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 4,
+              "priority": 3,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3010,8 +3069,192 @@
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "image",
-                "text"
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "minimax-m4",
+              "display_name": "MiniMax M4",
+              "description": "MiniMax M4 through OpenCode Go.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 4,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "step-5",
+              "display_name": "Step 5",
+              "description": "Step 5 through OpenCode Go.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 5,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "deepseek-v4.1-flash",
+              "display_name": "DeepSeek V4.1 Flash",
+              "description": "DeepSeek V4.1 Flash through OpenCode Go.",
+              "default_reasoning_level": "low",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 6,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "hy4-flash",
+              "display_name": "Hy4 flash",
+              "description": "Hy4 flash through OpenCode Go.",
+              "default_reasoning_level": "none",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 7,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
@@ -3046,7 +3289,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 5,
+              "priority": 8,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",

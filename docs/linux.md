@@ -110,7 +110,7 @@ octopus setup --non-interactive --no-start --pack headless \
 # OpenCode Go: first set OCTOPUS_PROVIDER_OPENCODE_GO_API_KEY privately.
 octopus setup --non-interactive --no-start --pack headless \
   --workspace-name "My space" --provider world_provider_opencode_go \
-  --model beam-free
+  --model glm-5.3-flash
 ```
 
 ### Explicit OpenRouter models and privacy

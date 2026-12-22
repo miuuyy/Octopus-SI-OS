@@ -135,3 +135,22 @@ test("a declared cache retention reaches a Chat Completions gateway as its autom
   expect(await build("none")).toEqual(rest);
   expect(await build()).toEqual(rest);
 });
+
+test("Claude 5.6 never receives a thinking switch or a forced tool choice it rejects", async () => {
+  const entry = getProviderRegistryEntry("anthropic-apikey")!;
+  const provider = { ...providerConfigSeed(entry), apiKey: "fixture-only" };
+  const tools = [{ type: "function", name: "inspect", parameters: { type: "object", properties: {} } }];
+  for (const [modelId, thinking] of [["claude-opus-5-6", undefined], ["claude-sonnet-5-6", undefined], ["claude-sonnet-5-5", { type: "between_tools" }]] as const) {
+    const budget = createTranslatorBudget();
+    const request = new Request("http://127.0.0.1/v1/responses");
+    const adapter = createProviderAdapter(provider, {
+      adapter: provider.adapter, providerId: entry.id, ownerId: "fixture-owner", modelId,
+      request, budget, maxRequestBytes: 1048576, requestTimeoutMs: 10000, cacheRetention: "none",
+    });
+    const parsed = parseRequest({ model: modelId, input: "hello", stream: false, reasoning: { effort: "none" }, tools, tool_choice: "required" }, { preserveCallerContext: true });
+    const body = JSON.parse((await adapter.buildRequest(parsed, { headers: request.headers, providerName: entry.id, translatorBudget: budget })).body);
+    expect(body.thinking).toEqual(thinking);
+    expect(body.tool_choice).toEqual({ type: "auto" });
+    budget.dispose();
+  }
+});

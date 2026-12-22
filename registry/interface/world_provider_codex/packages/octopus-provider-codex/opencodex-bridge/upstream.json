@@ -57,6 +57,8 @@
     "upstream/patches/caller-context.patch",
     "upstream/patches/opencode-go-argon-wire.patch",
     "upstream/patches/google-safety-settings.patch",
-    "upstream/patches/google-completion.patch"
+    "upstream/patches/google-completion.patch",
+    "upstream/patches/claude-5-6-contract.patch",
+    "upstream/patches/minimax-m4.patch"
   ]
 }

@@ -27,6 +27,8 @@
         "reduce": "intersection",
         "default": [
           "MiniMax-M3.1-Flash",
+          "MiniMax-M4",
+          "MiniMax-M4-Highspeed",
           "MiniMax-M3",
           "MiniMax-M2.7",
           "MiniMax-M2.7-highspeed",
@@ -2492,6 +2494,84 @@
           "show_in_picker": true
         },
         {
+          "model": "MiniMax-M4",
+          "display_name": "MiniMax M4",
+          "description": "MiniMax M4 through MiniMax China.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "max",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "MiniMax-M4-Highspeed",
+          "display_name": "MiniMax M4 Highspeed",
+          "description": "MiniMax M4 Highspeed through MiniMax China.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "max",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
           "model": "MiniMax-M3",
           "display_name": "MiniMax M3",
           "description": "MiniMax M3 through MiniMax China.",
@@ -2890,10 +2970,10 @@
               "use_responses_lite": false
             },
             {
-              "slug": "MiniMax-M3",
-              "display_name": "MiniMax M3",
-              "description": "MiniMax M3 through MiniMax China.",
-              "default_reasoning_level": "medium",
+              "slug": "MiniMax-M4",
+              "display_name": "MiniMax M4",
+              "description": "MiniMax M4 through MiniMax China.",
+              "default_reasoning_level": "max",
               "supported_reasoning_levels": [
                 {
                   "effort": "low",
@@ -2941,6 +3021,108 @@
               "use_responses_lite": false
             },
             {
+              "slug": "MiniMax-M4-Highspeed",
+              "display_name": "MiniMax M4 Highspeed",
+              "description": "MiniMax M4 Highspeed through MiniMax China.",
+              "default_reasoning_level": "max",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 2,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "MiniMax-M3",
+              "display_name": "MiniMax M3",
+              "description": "MiniMax M3 through MiniMax China.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 3,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
               "slug": "MiniMax-M2.7",
               "display_name": "MiniMax M2.7",
               "description": "MiniMax M2.7 through MiniMax China.",
@@ -2954,7 +3136,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 2,
+              "priority": 4,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -2988,7 +3170,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 3,
+              "priority": 5,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3022,7 +3204,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 4,
+              "priority": 6,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3056,7 +3238,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 5,
+              "priority": 7,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3090,7 +3272,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 6,
+              "priority": 8,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3124,7 +3306,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 7,
+              "priority": 9,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3158,7 +3340,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 8,
+              "priority": 10,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",

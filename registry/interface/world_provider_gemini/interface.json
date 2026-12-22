@@ -26,7 +26,8 @@
       "models": {
         "reduce": "intersection",
         "default": [
-          "gemini-4-argon",
+          "gemini-helium",
+          "gemini-4-neon",
           "gemini-4-carbon",
           "gemini-4-hydrogen",
           "gemini-3.8-flash",
@@ -45,7 +46,8 @@
       "minimal",
       "low",
       "medium",
-      "high"
+      "high",
+      "xhigh"
     ],
     "private_config": {
       "instruction_artifacts": [],
@@ -2452,9 +2454,9 @@
       },
       "model_catalog": [
         {
-          "model": "gemini-4-argon",
-          "display_name": "Gemini 4 Argon",
-          "description": "Gemini 4 Argon through Google Gemini.",
+          "model": "gemini-helium",
+          "display_name": "Gemini Helium",
+          "description": "Gemini Helium through Google Gemini.",
           "context_window": 1048576,
           "input_modalities": [
             "text",
@@ -2465,7 +2467,46 @@
           ],
           "supports_tools": true,
           "supports_reasoning": true,
-          "default_reasoning_effort": "medium",
+          "default_reasoning_effort": "high",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "minimal",
+              "description": "Minimal reasoning for the quickest answers"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "gemini-4-neon",
+          "display_name": "Gemini 4 Neon",
+          "description": "Gemini 4 Neon through Google Gemini.",
+          "context_window": 1048576,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
           "supported_reasoning_efforts": [
             {
               "effort": "low",
@@ -2478,6 +2519,10 @@
             {
               "effort": "high",
               "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
             }
           ],
           "show_in_picker": true
@@ -2540,6 +2585,10 @@
             {
               "effort": "high",
               "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
             }
           ],
           "show_in_picker": true
@@ -2904,10 +2953,61 @@
         "model_catalog": {
           "models": [
             {
-              "slug": "gemini-4-argon",
-              "display_name": "Gemini 4 Argon",
-              "description": "Gemini 4 Argon through Google Gemini.",
-              "default_reasoning_level": "medium",
+              "slug": "gemini-helium",
+              "display_name": "Gemini Helium",
+              "description": "Gemini Helium through Google Gemini.",
+              "default_reasoning_level": "high",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "minimal",
+                  "description": "Minimal reasoning for the quickest answers"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 0,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 400000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "gemini-4-neon",
+              "display_name": "Gemini 4 Neon",
+              "description": "Gemini 4 Neon through Google Gemini.",
+              "default_reasoning_level": "high",
               "supported_reasoning_levels": [
                 {
                   "effort": "low",
@@ -2920,12 +3020,16 @@
                 {
                   "effort": "high",
                   "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
                 }
               ],
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 0,
+              "priority": 1,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -2968,7 +3072,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 1,
+              "priority": 2,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3006,12 +3110,16 @@
                 {
                   "effort": "high",
                   "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
                 }
               ],
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 2,
+              "priority": 3,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3054,7 +3162,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 3,
+              "priority": 4,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3101,7 +3209,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 4,
+              "priority": 5,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3148,7 +3256,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 5,
+              "priority": 6,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3182,7 +3290,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 6,
+              "priority": 7,
               "base_instructions": "",
               "supports_reasoning_summaries": false,
               "default_reasoning_summary": "auto",
@@ -3225,7 +3333,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 7,
+              "priority": 8,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3266,7 +3374,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 8,
+              "priority": 9,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
