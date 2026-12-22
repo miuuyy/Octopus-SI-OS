@@ -497,8 +497,9 @@ after the keeper expires or the process is released. If an outcome cannot be
 established, recovery reports it as unknown. Cleanup never makes the same
 invocation a new command. The provider continues the turn the restart cut off by itself: it starts
 the next native turn on the same thread with the late result in context, the
-way the Resume control does, without any client attached. A turn the operator
-stopped stays stopped. The runtime also outlives the terminal that launched it,
+way the Resume control does, without any client attached. A turn cut between
+its calls, with no result left to wait for, resumes on that thread the same
+way. A turn the operator stopped stays stopped. The runtime also outlives the terminal that launched it,
 so relaunching the client never stops it.
 
 Stopping and restarting the runtime is a path, not a signal. A running runtime

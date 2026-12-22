@@ -6,11 +6,27 @@ async fn a_turn_cut_by_process_death_continues_from_its_late_result() {
 }
 
 #[tokio::test]
+async fn a_turn_cut_between_its_calls_resumes_on_its_thread() {
+    cut_turn(true, false, Some(TURN_AGENT_MESSAGE_LABEL), 0, false, Some("interrupted")).await;
+}
+
+#[tokio::test]
+async fn a_finished_or_stopped_turn_is_not_resumed_after_a_restart() {
+    cut_turn(true, false, Some(TURN_AGENT_MESSAGE_LABEL), 0, false, Some("completed")).await;
+    cut_turn(true, false, Some(TURN_AGENT_MESSAGE_LABEL), 0, false, Some("stopped")).await;
+}
+
+#[tokio::test]
 async fn a_late_result_adopts_the_context_generation_authored_while_its_call_waited() {
     continue_cut_turn(false, true, None, 2, false).await;
 }
 
 async fn continue_cut_turn(own_boundary: bool, input_changes_context: bool, interrupted_after_artifact: Option<&str>, authored_advance: u64, native: bool) {
+    cut_turn(own_boundary, input_changes_context, interrupted_after_artifact, authored_advance, native, None).await;
+}
+
+/// `settled` names how a turn whose calls were all answered before the restart ended.
+async fn cut_turn(own_boundary: bool, input_changes_context: bool, interrupted_after_artifact: Option<&str>, authored_advance: u64, native: bool, settled: Option<&str>) {
     use octopus_appserver_proto::{ApprovalsReviewer, AskForApproval, SandboxPolicy, SessionSource, Thread, ThreadStatus};
     let temp = tempfile::tempdir().unwrap();
     let cwd = octopus_util_abspath::AbsolutePathBuf::from_absolute_path(temp.path()).unwrap();
@@ -29,7 +45,7 @@ async fn continue_cut_turn(own_boundary: bool, input_changes_context: bool, inte
         active_permission_profile: None, reasoning_effort: None, multi_agent_mode: None, initial_turns_page: None,
     }).unwrap();
     let turns = serde_json::json!({"data":[{
-        "id":"turn-1","items":[],"itemsView":"notLoaded","status":"interrupted","error":null,
+        "id":"turn-1","items":[],"itemsView":"notLoaded","status":settled.filter(|status| *status != "stopped").unwrap_or("interrupted"),"error":null,
     }],"nextCursor":null,"backwardsCursor":null}).to_string();
     let requests = temp.path().join("app-server-requests.jsonl");
     let script = temp.path().join("app-server.sh");
@@ -90,6 +106,7 @@ done
     let mut pending = continuity("world_provider_codex", "run-a", "thr-exact", 7, Some(CodexPendingContinuity::DynamicTool {
         native_operation: operation, turn_id: "turn-1".into(), call_id: "call-1".into(), tool: tool.into(),
     }));
+    if settled.is_some() { pending.pending = None; }
     pending.static_context_fingerprint = sha256_hex(&static_bytes);
     pending.thread_shape_fingerprint = thread_shape_fingerprint(
         Some("gpt-5.5"), "role", &native_affordances, &pending.static_context_fingerprint,
@@ -172,7 +189,10 @@ done
     let invocation = driver.receive_artifact_and_stream_outputs(CodexProviderInvocation {
         callable_tool_names: envelope.granted_tool_names().unwrap().into_iter().collect(),
         input: envelope, emit: output, resolved_session_snapshot: Some(snapshot),
-        current_session_context: Arc::new(Vec::new()),
+        current_session_context: Arc::new(if settled == Some("stopped") {
+            vec![serde_json::from_value(session_artifact("operator-stop", TURN_CONTROL_ACKNOWLEDGED_LABEL,
+                serde_json::json!({"action":"interrupt","status":"acknowledged"}), 2)).unwrap()]
+        } else { Vec::new() }),
         output_root: &output_root, live_stream_root: &live_stream_root,
         source_movement_seq: 1, attempt: 1, admitted_run_record: &admitted_record, current_run_record: &current_record,
         deferred_context_generations: 0, input_changes_context, interrupted_after_artifact: interrupted_after_artifact.map(str::to_owned),
@@ -215,6 +235,21 @@ done
     invoked.unwrap();
     assert!(!labels.iter().any(|label| label == TURN_INTERRUPTED_RESULT_LABEL), "{labels:?}");
     let requests = std::fs::read_to_string(&requests).unwrap();
+    if matches!(settled, Some("completed" | "stopped")) {
+        assert!(labels.contains(&TURN_ERROR_LABEL.to_string()) && !requests.contains(r#""method":"turn/start""#), "{labels:?}");
+        return driver.shutdown().await.unwrap();
+    }
+    if settled.is_some() {
+        assert!(!labels.contains(&TURN_ERROR_LABEL.to_string()), "{labels:?}");
+        assert!(!requests.contains(r#""method":"thread/inject_items""#), "the thread already holds what the turn had received");
+        let start: serde_json::Value = serde_json::from_str(requests.lines().find(|line| line.contains(r#""method":"turn/start""#)).unwrap()).unwrap();
+        assert_eq!((&start["params"]["threadId"], &start["params"]["input"], &start["params"]["turnTrigger"]),
+            (&serde_json::json!("thr-exact"), &serde_json::json!([]), &serde_json::json!(TURN_TRIGGER_RESUME_INTERRUPTED_TASK)));
+        let call = call.expect("the resumed turn reaches its next call");
+        let continued: CodexContinuityState = serde_json::from_value(call[CODEX_CONTINUITY_FIELD].clone()).unwrap();
+        assert_eq!((continued.thread_id.as_str(), continued.context_generation), ("thr-exact", 9));
+        return driver.shutdown().await.unwrap();
+    }
     let injection: serde_json::Value = serde_json::from_str(
         requests.lines().find(|line| line.contains(r#""method":"thread/inject_items""#)).unwrap(),
     ).unwrap();

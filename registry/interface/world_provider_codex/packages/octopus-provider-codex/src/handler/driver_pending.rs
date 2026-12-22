@@ -211,6 +211,13 @@ impl CodexAppServerInterfaceDriver {
         Ok(())
     }
 
+    pub(crate) async fn latest_turn_was_cut(&self, thread_id: &str) -> Result<bool, InterfaceDriverError> {
+        let handle = self.client.lock().await.request_handle();
+        Ok(native_history::read_latest_native_turn(&handle, &self.next_request_id, thread_id)
+            .await?
+            .is_some_and(|turn| turn.status == TurnStatus::Interrupted))
+    }
+
     pub(crate) async fn complete_native_terminal_result(
         &self,
         context: TurnContext<'_, '_>,
