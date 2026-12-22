@@ -2,8 +2,6 @@ Octopus OS {{version}} adds the December models, including Claude Opus 5.6 and S
 
 **Octopus OS is an alpha research preview. Windows, Computer Use on both desktop platforms, and Gesture Mode are in beta.** Quit Octopus and stop the runtime before upgrading. Keep your existing Home if a change in the on-disk format requires a fresh one.
 
-**This version requires a fresh Home.** A Home created with 0.1.2 or earlier stops replying after the update ([#61](https://github.com/miuuyy/Octopus-SI-OS/issues/61)). Keep the old one: it still opens with the version that created it.
-
 ## Downloads
 
 | Platform | Download | Requirements |

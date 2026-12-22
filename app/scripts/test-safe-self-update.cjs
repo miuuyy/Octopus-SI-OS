@@ -209,6 +209,31 @@ async function main() {
     await assert.rejects(updaterMain(["packages", "install", "optional_sensor", "--dry-run=false", ...args]), /boolean flag/);
     const cliPlan = await updaterMain(["packages", "install", "optional_sensor", "--dry-run", "--json", ...args]);
     assert.deepEqual(cliPlan.install, []);
+    const provider = (id, private_config, extra = {}) => ({ id, ...extra, interface_type: "world", role: "sensor", direction: "inbound", source_names: [id],
+      interface_driver_config: { private_config } });
+    const providerSource = path.join(library, "registry", "interface", "fixture_provider", "interface.json");
+    const active = (id) => path.join(home, "registry", "interface", id, "interface.json");
+    json(providerSource, provider("fixture_provider", { model: "first", effort: "low" }));
+    json(path.join(library, "packages", "fixture_provider.json"), {
+      schema: "octopus.local_package", schema_version: 1, id: "fixture_provider", version: "1.0.0",
+      product_kind: "application", product_id: "fixture_provider", release_status: "optional",
+      display: { name: "fixture_provider", description: "Provider fixture", developer: "Octopus", category: "sensor" },
+      members: [{ registry_kind: "interface", owner: "fixture_provider", primary: true }],
+    });
+    await installPackages(bundle, home, ["fixture_provider"]);
+    const derived = provider("fixture_provider_run", { model: "chosen" }, { copy_of: "fixture_provider" });
+    json(active("fixture_provider_run"), derived);
+    json(active("unrelated_copy"), { ...derived, id: "unrelated_copy", copy_of: "optional_base" });
+    json(providerSource, provider("fixture_provider", { model: "second", effort: "low", reference_roles: [] }));
+    const preview = await updaterMain(["packages", "sync", "--dry-run", ...args]);
+    assert.deepEqual(preview.derived, [{ id: "fixture_provider_run", added: ["reference_roles"] }]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(active("fixture_provider_run"))), derived);
+    const synced = await updaterMain(["packages", "sync", ...args]);
+    assert.ok(synced.results.length === 1 && synced.results[0].repaired, JSON.stringify(synced));
+    assert.deepEqual(JSON.parse(fs.readFileSync(active("fixture_provider_run"))).interface_driver_config.private_config,
+      { model: "chosen", reference_roles: [] });
+    assert.deepEqual(JSON.parse(fs.readFileSync(active("unrelated_copy"))).interface_driver_config.private_config, { model: "chosen" });
+    assert.deepEqual((await updaterMain(["packages", "sync", ...args])).derived, []);
     const cliBundle = path.join(tempRoot(), "cli");
     fs.mkdirSync(path.join(cliBundle, "runtime"), { recursive: true });
     fs.cpSync(library, path.join(cliBundle, "runtime", "local-packages"), { recursive: true });
