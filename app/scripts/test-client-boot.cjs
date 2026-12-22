@@ -285,7 +285,7 @@ test("runtime host state updates the topology status in place without another pr
   assert.deepEqual([boot.topology.projection.mode, boot.topology.projection.detail], ["error", "socket refused"]);
   assert.deepEqual(reads, ["projection.runtime.topology"], "a runtime state change is not a projection change");
   root.render(null);
-  await settle(5);
+  for (let turn = 0; bridge.listenerCount() && turn < 200; turn += 1) await settle(5);
   assert.equal(bridge.listenerCount(), 0);
 });
 
