@@ -2861,7 +2861,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 400000,
+              "context_window": 500000,
               "max_context_window": 1048576,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -2947,7 +2947,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 400000,
+              "context_window": 500000,
               "max_context_window": 1048576,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -2990,7 +2990,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 400000,
+              "context_window": 500000,
               "max_context_window": 1048576,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3033,7 +3033,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 400000,
+              "context_window": 500000,
               "max_context_window": 1048576,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],

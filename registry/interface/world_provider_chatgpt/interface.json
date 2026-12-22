@@ -3156,8 +3156,8 @@
         "isolation_overrides": [
           "project_doc_max_bytes=0",
           "suppress_unstable_features_warning=true",
-          "model_context_window=400000",
-          "model_auto_compact_token_limit=350000",
+          "model_context_window=500000",
+          "model_auto_compact_token_limit=475000",
           "features.shell_tool=false",
           "features.unified_exec=false",
           "features.shell_snapshot=false",

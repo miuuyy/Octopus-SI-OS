@@ -67,7 +67,7 @@ fn opencodex_configuration_selects_the_bridge_at_the_toml_root() {
         .iter()
         .find(|model| model.slug == "anthropic/claude-sonnet-5")
         .unwrap();
-    assert_eq!(sonnet.context_window, Some(400000));
+    assert_eq!(sonnet.context_window, Some(500000));
     assert_eq!(sonnet.max_context_window, Some(1000000));
     assert!(!sonnet.used_fallback_model_metadata);
 }

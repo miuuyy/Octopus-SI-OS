@@ -15,6 +15,7 @@ The release includes [SHA-256 checksums](https://github.com/miuuyy/Octopus-SI-OS
 ## What's new
 
 - **December models.** Adds Claude Opus 5.6 and Sonnet 5.6, Gemini Helium, Gemini 4 Neon, MiniMax M4 and Step 5 where their providers serve them. Models that providers withdrew are gone from the lists. The reasoning effort you choose now reaches Gemini on Vertex AI.
+- **One context window.** Every provider now defaults to 500,000 tokens. Models with a smaller capacity keep their own limit.
 - **OpenRouter sign-in.** Connect OpenRouter in the browser, with a code in the terminal or with an existing key. You can choose it for Home during setup.
 - **Long Homes.** The client no longer rereads the whole open transcript each time another run changes, which could exhaust memory ([#57](https://github.com/miuuyy/Octopus-SI-OS/issues/57)). If a window's renderer exits, you can reload it in place.
 - **Interrupted turns.** A turn that a restart cut between two calls now resumes on the same thread. A turn you stopped stays stopped.

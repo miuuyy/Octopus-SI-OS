@@ -42,8 +42,8 @@ pub const SPAWN_ISOLATED_CWD: &str = "codex-cwd";
 pub const SPAWN_ISOLATION_CONFIG_OVERRIDES: &[&str] = &[
     "project_doc_max_bytes=0",
     "suppress_unstable_features_warning=true",
-    "model_context_window=400000",
-    "model_auto_compact_token_limit=350000",
+    "model_context_window=500000",
+    "model_auto_compact_token_limit=475000",
     "features.shell_tool=false",
     "features.unified_exec=false",
     "features.shell_snapshot=false",
@@ -1230,7 +1230,7 @@ fn build_curated_codex_home_with_auth_store(
     }
 
     let storage = if cfg!(windows) { "ephemeral" } else { "file" };
-    let config = format!("model_context_window = 400000\nmodel_auto_compact_token_limit = 350000\ncli_auth_credentials_store = \"{storage}\"\n{CURATED_CONFIG_TOML}");
+    let config = format!("model_context_window = 500000\nmodel_auto_compact_token_limit = 475000\ncli_auth_credentials_store = \"{storage}\"\n{CURATED_CONFIG_TOML}");
     std::fs::write(curated.join(CODEX_CONFIG_FILE_NAME), config)
         .map_err(CuratedHomeError::Io)?;
 
@@ -1412,8 +1412,8 @@ mod tests {
             "curated config must pin the sandbox read-only: {cfg}"
         );
         assert!(
-            cfg.contains("model_context_window = 400000")
-                && cfg.contains("model_auto_compact_token_limit = 350000"),
+            cfg.contains("model_context_window = 500000")
+                && cfg.contains("model_auto_compact_token_limit = 475000"),
             "curated config must pin the full owner-selected Codex context budget: {cfg}"
         );
         assert!(

@@ -200,7 +200,7 @@ For a static catalog imported from OpenCodex, `additional_models` appends
 local entries while preserving the upstream list and its default. The two
 declarations are mutually exclusive. Duplicate model IDs stop generation,
 including when upstream adds a previously local model. Edit `providers.json`
-and regenerate. Context windows default to 400,000 tokens, 700,000 for Claude,
+and regenerate. Context windows default to 500,000 tokens for every provider,
 never above a model's declared capacity. The bridge receives the reasoning
 efforts each local model declares, so a chosen effort reaches the provider even
 when OpenCodex does not know the model.

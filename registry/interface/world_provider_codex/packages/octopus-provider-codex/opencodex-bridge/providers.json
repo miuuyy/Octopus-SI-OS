@@ -66,7 +66,6 @@
     },
     {
       "interface": "world_provider_anthropic",
-      "default_context_window": 700000,
       "source_name": "anthropic",
       "registry_entry": "anthropic-apikey",
       "name": "Anthropic API",
@@ -84,7 +83,6 @@
     },
     {
       "interface": "world_provider_claude_cli",
-      "default_context_window": 700000,
       "source_name": "claude_cli",
       "registry_entry": "claude-cli",
       "native_stream_max_retries": 0,
@@ -139,7 +137,6 @@
     },
     {
       "interface": "world_provider_grok_cli",
-      "default_context_window": 500000,
       "source_name": "grok_cli",
       "adapter": "grok-cli",
       "endpoint": "https://cli-chat-proxy.grok.com/v1",
