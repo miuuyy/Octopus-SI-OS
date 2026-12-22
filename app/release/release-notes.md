@@ -20,7 +20,7 @@ The release includes [SHA-256 checksums](https://github.com/miuuyy/Octopus-SI-OS
 - **Long Homes.** The client no longer rereads the whole open transcript each time another run changes, which could exhaust memory ([#57](https://github.com/miuuyy/Octopus-SI-OS/issues/57)). If a window's renderer exits, you can reload it in place.
 - **Interrupted turns.** A turn that a restart cut between two calls now resumes on the same thread. A turn you stopped stays stopped.
 - **Goals and runs.** Home keeps the guide for large goals after its context is compacted. A run can hand its attached artifacts to a run it creates ([#59](https://github.com/miuuyy/Octopus-SI-OS/issues/59)). Sensor updates reach a turn that is already working.
-- **Windows fixes.** Home starts with the Antigravity provider installed ([#55](https://github.com/miuuyy/Octopus-SI-OS/issues/55)). Computer Use no longer fails when it reads its credential ([#56](https://github.com/miuuyy/Octopus-SI-OS/issues/56)).
+- **Windows fixes.** Starting a Home with many interfaces is allowed five minutes instead of two, so a slower PC no longer reports a failed start. Home starts with the Antigravity provider installed ([#55](https://github.com/miuuyy/Octopus-SI-OS/issues/55)). Computer Use no longer fails when it reads its credential ([#56](https://github.com/miuuyy/Octopus-SI-OS/issues/56)).
 
 ## Windows x64 (beta)
 

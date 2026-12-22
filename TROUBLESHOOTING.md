@@ -212,6 +212,7 @@ records to force a retry.
 
 ## Windows stops at `state_ready` with Antigravity
 
+Octopus waits up to five minutes for the runtime to start.
 If `octopus up` times out, run `octopus status --json` for the same Home.
 The runtime can keep starting after the CLI stops waiting. Check
 `runtimeReady`, `interfaceFailures` and the latest startup in
