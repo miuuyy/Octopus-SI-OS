@@ -289,14 +289,9 @@ and a compaction does not remove it. Codex cuts one artifact past 10,000 tokens
 in the middle. Roles of other workers the grant depends on are only listed by
 name.
 
-What is attached to a run stays with that run. A new run carries what its worker,
-its interfaces and the creation defaults bring; the creating run adds its own
-attached artifacts by naming them in `context_artifacts` of `create_run`, and an
-id that is not attached to the creating run is refused. Which ones to hand on is
-the model's judgment. Home starts with `artifact-large-goal`, the guide for the run
-that holds a goal, from the Pack's `workspace_setup.home` recipe; ordinary tasks do
-not. The guide reaches a run with a large goal of its own when the run that
-creates it names the artifact.
+What fills the list, when a change to it takes effect and how a run hands an
+artifact on to a run it creates are described in
+[Artifact bindings](ARTIFACTS.md#artifact-bindings).
 
 ## The two-layer rule
 
