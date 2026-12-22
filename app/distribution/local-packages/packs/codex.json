@@ -168,6 +168,9 @@
         },
         {
           "id": "artifact-home-widget-authoring"
+        },
+        {
+          "id": "artifact-large-goal"
         }
       ],
       "selected_worker_environment_kinds": [

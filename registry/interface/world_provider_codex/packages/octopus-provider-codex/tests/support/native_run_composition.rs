@@ -490,9 +490,12 @@ fn creation_uses_admitted_coordinates_after_the_authoring_frontier_advances() {
     let current_before = current.clone();
     let catalog_ref = ArtifactRef { id: "catalog".into(), content: ContentHash::of_bytes(b"catalog") };
     let mut metadata = json!(request.metadata);
-    metadata["artifact_binding_refs"] = json!([catalog_ref]);
+    support::write(root.path(), "registry/artifact/guide/artifact.json",
+        json!({"id":"guide","label":"context.reference","text":"Hold the goal."}));
+    let guide = ArtifactRef { id: "guide".into(), content: ContentHash::of_bytes(b"guide") };
+    metadata["artifact_binding_refs"] = json!([catalog_ref, guide]);
     metadata["grant"] = json!({
-        "artifact_access":{"catalog":{"read":true}},"artifact_verbs":["create"],
+        "artifact_access":{"catalog":{"read":true},"guide":{"read":true}},"artifact_verbs":["create"],
         "tools":["file.write","artifact.send"],
         "interface_affordance_specs":[
             {"name":"file.write","description":"Write files","args_schema":{"type":"object"}},
@@ -539,6 +542,19 @@ fn creation_uses_admitted_coordinates_after_the_authoring_frontier_advances() {
     assert_eq!(current, current_before);
     assert!(!request.roots.run_records_root.exists());
     assert!(affordances.plan_call(&metadata, &current, &current, "call-2", "create_work", &args, None).unwrap_err().contains("admitted parent record disagree"));
+    let bound_rows = |step: NativeStep| {
+        let NativeStep::Effect { effect, .. } = step else { panic!("expected file authoring"); };
+        let run = effect.arguments["writes"].as_array().unwrap().iter()
+            .find(|write| write["path"].as_str().unwrap().starts_with(request.roots.run_records_root.to_str().unwrap()))
+            .map(|write| serde_json::from_str::<Value>(write["content"].as_str().unwrap()).unwrap()).unwrap();
+        run["checkpoints"].as_array().unwrap().iter()
+            .filter(|row| row["artifact_bindings"].as_array().is_some_and(|rows| rows.contains(&json!({"id":"guide"})))).count()
+    };
+    let named = json!({"text":"Hold this goal","context_artifacts":[{"id":"guide"}]});
+    assert_eq!(bound_rows(affordances.plan_call(&metadata, &admitted, &current, "call-plain", "create_work", &args, None).unwrap()), 0);
+    assert!(bound_rows(affordances.plan_call(&metadata, &admitted, &current, "call-named", "create_work", &named, None).unwrap()) > 0);
+    let absent = json!({"text":"Hold this goal","context_artifacts":[{"id":"elsewhere"}]});
+    assert!(affordances.plan_call(&metadata, &admitted, &current, "call-absent", "create_work", &absent, None).unwrap_err().contains("not attached to this run"));
     let mut stale = metadata.clone();
     stale.runtime.as_mut().unwrap().epoch += 1;
     assert!(affordances.plan_call(&stale, &admitted, &current, "call-3", "create_work", &args, None).unwrap_err().contains("epoch is stale"));

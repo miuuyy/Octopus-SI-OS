@@ -140,6 +140,12 @@ test("offline headless bootstrap has valid receipts and real doctor PASS without
   const run = await readJson(path.join(home, "state/runs", result.workspace.receipt.home_run_id + ".json"));
   assert.equal(run.interface_state[result.workspace.receipt.home_interface_id].voice_context, undefined);
   assert.ok(!(await fs.readdir(path.join(home, "registry/interface"))).some((id) => id.includes("home_voice_")));
+  const guide = JSON.stringify({ id: "artifact-large-goal" });
+  const holdsGuide = (rows) => (rows ?? []).some((row) => JSON.stringify(row) === guide);
+  assert.ok(run.checkpoints.filter((row) => holdsGuide(row.artifact_bindings)).length > 0, "Home carries the large-goal guide");
+  const client = await readJson(path.join(home, "registry/interface", result.workspace.receipt.home_interface_id, "octopus_os.json"));
+  assert.ok(client.task_authoring_profiles.length > 0);
+  assert.ok(client.task_authoring_profiles.every((profile) => !holdsGuide(profile.context_artifact_bindings)), "ordinary tasks do not carry it");
   const doctor = cli(home, ["doctor"]);
   assert.match(doctor, /result\s+PASS/); assert.doesNotMatch(doctor, /WARN|unavailable interface target/i);
   const repeat = await setup("headless");

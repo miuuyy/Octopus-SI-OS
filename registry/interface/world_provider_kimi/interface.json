@@ -880,8 +880,18 @@
                   "context_artifacts": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/$defs/ref"
-                    }
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "id"
+                      ],
+                      "properties": {
+                        "id": {
+                          "$ref": "#/$defs/s"
+                        }
+                      }
+                    },
+                    "description": "Artifacts attached to this run that the new run should also carry, named by id. Each arrives whole with every checkpoint of the new run and follows later edits."
                   },
                   "worker_environment_kinds": {
                     "$ref": "#/$defs/ids"
@@ -1299,8 +1309,18 @@
                   "context_artifacts": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/$defs/ref"
-                    }
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "id"
+                      ],
+                      "properties": {
+                        "id": {
+                          "$ref": "#/$defs/s"
+                        }
+                      }
+                    },
+                    "description": "Artifacts attached to this run that the new run should also carry, named by id. Each arrives whole with every checkpoint of the new run and follows later edits."
                   },
                   "worker_environment_kinds": {
                     "$ref": "#/$defs/ids"

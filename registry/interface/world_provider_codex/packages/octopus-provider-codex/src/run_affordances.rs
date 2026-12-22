@@ -13,7 +13,7 @@ use octopus_operator_chat_client::run_composition::{
     composition_candidate_writes, plan_authored_run_composition, plan_run_composition,
     validate_registry_candidate, validate_run_authoring_source, validation_roots,
 };
-use octopus_operator_chat_client::{ExternalInputSeed, ExternalRelaySeed, ModelOutputSeed, PlannedClientWrite, SelectedToolSeed};
+use octopus_operator_chat_client::{ArtifactBindingSeed, ExternalInputSeed, ExternalRelaySeed, ModelOutputSeed, PlannedClientWrite, SelectedToolSeed};
 use octopus_operator_chat_client::run_composition::current_run::{CurrentRunPlan, CurrentRunRequest, current_selection, plan_current_run_amendment_for_native};
 use octopus_operator_chat_client::publication_selection::{
     PublicationSelectionEvidence, validate_evidence, validate_publication_snapshot_refs,
@@ -303,8 +303,8 @@ pub struct CreateRunRequest {
     pub text: Option<String>,
     #[serde(default, deserialize_with = "deserialize_artifact_refs")]
     pub artifacts: Vec<ArtifactRef>,
-    #[serde(default, deserialize_with = "deserialize_artifact_refs")]
-    pub context_artifacts: Vec<ArtifactRef>,
+    #[serde(default)]
+    pub context_artifacts: Vec<ArtifactBindingSeed>,
     #[serde(default)]
     pub ee_id: Option<String>,
     #[serde(default)]
@@ -1465,8 +1465,8 @@ impl RunAffordances {
             .as_ref()
             .ok_or("creation defaults are absent")?;
         require_readable_refs(metadata, &args.artifacts)?;
-        let contexts = merge_refs(&defaults.context_artifacts, &args.context_artifacts)?;
-        require_readable_refs(metadata, &contexts)?;
+        require_readable_refs(metadata, &defaults.context_artifacts)?;
+        require_attached_artifacts(metadata, &args.context_artifacts)?;
         let publications = args.publications.unwrap_or_else(|| defaults.publications.clone());
         let selected_tools = args.tools.unwrap_or_else(|| defaults.tools.clone());
         let selected_kinds = args.worker_environment_kinds.unwrap_or_else(|| defaults.worker_environment_kinds.clone());
@@ -1568,8 +1568,8 @@ impl RunAffordances {
             external_relays: args.external_relays.unwrap_or_else(|| defaults.external_relays.clone()),
             model_outputs: args.model_outputs.unwrap_or_else(|| defaults.model_outputs.clone()),
             publications,
-            context_artifact_bindings: Vec::new(),
-            payload_artifact_bindings: merge_refs(&contexts, &args.artifacts)?,
+            context_artifact_bindings: args.context_artifacts,
+            payload_artifact_bindings: merge_refs(&defaults.context_artifacts, &args.artifacts)?,
             seed: CompositionSeed {
                 label: PEER_MESSAGE_LABEL.into(),
                 payload: json!(seed),
@@ -2229,6 +2229,24 @@ fn require_readable_refs(
         }
     }
     Ok(())
+}
+
+fn require_attached_artifacts(
+    metadata: &InvocationMetadata,
+    selected: &[ArtifactBindingSeed],
+) -> Result<(), String> {
+    let refs = selected
+        .iter()
+        .map(|seed| {
+            metadata
+                .artifact_binding_refs
+                .iter()
+                .find(|bound| bound.id.as_str() == seed.id)
+                .cloned()
+                .ok_or_else(|| format!("context artifact '{}' is not attached to this run", seed.id))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    require_readable_refs(metadata, &refs)
 }
 
 #[derive(Deserialize)]
