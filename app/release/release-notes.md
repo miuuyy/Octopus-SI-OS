@@ -1,4 +1,4 @@
-Octopus OS {{version}} brings the desktop app and terminal client to Windows x64. It also fixes cases where Home could stop replying after an interrupted task, a failed write or a long run.
+Octopus OS {{version}} adds the December models, including Claude Opus 5.6 and Sonnet 5.6. It also keeps long Homes from running out of memory, and a turn cut by a restart now continues by itself.
 
 **Octopus OS is an alpha research preview. Windows, Computer Use on both desktop platforms, and Gesture Mode are in beta.** Quit Octopus and stop the runtime before upgrading. Keep your existing Home if a change in the on-disk format requires a fresh one.
 
@@ -14,12 +14,12 @@ The release includes [SHA-256 checksums](https://github.com/miuuyy/Octopus-SI-OS
 
 ## What's new
 
-- **Windows desktop and CLI.** Run Octopus without WSL. The app includes an integrated task browser, PowerShell terminal, local packages and Codex CLI 0.177.3. Setup can resume from saved choices. File watches resume after a restart, and Home can continue a conversation from its saved history. The Windows provider runs in AppContainer and uses a build of Codex with a Windows-specific path resolution for Home and saved history.
-- **Windows reliability.** Live messages and memory checks handle long paths and non-English folder names. Tools receive file access before the first request, and Octopus revokes that access when a tool stops. A rejected write no longer submits the same request repeatedly.
-- **Desktop control.** Computer Use asks for permission to work with individual apps. On Windows it uses the foreground desktop. Press Esc to interrupt it. The task browser has separate permissions.
-- **Long-running tasks.** Run reviews show a compact summary by default and let the model request more pages. After a restart, a waiting task can pick up an answer that was already recorded, even if newer runs have filled the recent history. Thanks to @kasselvania for [#53](https://github.com/miuuyy/Octopus-SI-OS/pull/53).
-- **Home and attachments.** A refused follow-up stays available to retry. Attachments stay with the draft until Octopus accepts the message, and Stop stays pending until the turn settles.
-- **macOS and provider fixes.** Verification now handles Xcode.app and mise shims on PATH. Failed writes can recover without blocking future replies. The OpenCodex bridge handles Fake-IP DNS responses from TUN proxies.
+- **December models.** Adds Claude Opus 5.6 and Sonnet 5.6, Gemini Helium, Gemini 4 Neon, MiniMax M4 and Step 5 where their providers serve them. Models that providers withdrew are gone from the lists. The reasoning effort you choose now reaches Gemini on Vertex AI.
+- **OpenRouter sign-in.** Connect OpenRouter in the browser, with a code in the terminal or with an existing key. You can choose it for Home during setup.
+- **Long Homes.** The client no longer rereads the whole open transcript each time another run changes, which could exhaust memory ([#57](https://github.com/miuuyy/Octopus-SI-OS/issues/57)). If a window's renderer exits, you can reload it in place.
+- **Interrupted turns.** A turn that a restart cut between two calls now resumes on the same thread. A turn you stopped stays stopped.
+- **Goals and runs.** Home keeps the guide for large goals after its context is compacted. A run can hand its attached artifacts to a run it creates ([#59](https://github.com/miuuyy/Octopus-SI-OS/issues/59)). Sensor updates reach a turn that is already working.
+- **Windows fixes.** Home starts with the Antigravity provider installed ([#55](https://github.com/miuuyy/Octopus-SI-OS/issues/55)). Computer Use no longer fails when it reads its credential ([#56](https://github.com/miuuyy/Octopus-SI-OS/issues/56)).
 
 ## Windows x64 (beta)
 
