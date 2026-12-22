@@ -593,7 +593,6 @@ impl CodexAppServerInterfaceDriver {
                 manifest.label
             )));
         }
-        let mut continues_cut_turn = false;
         if let Some(last_artifact_label) = interrupted_after_artifact.as_deref() {
             let Some(cut) = recovered.as_ref() else {
                 return Err(InterfaceDriverError::FailedClosed(
@@ -603,15 +602,9 @@ impl CodexAppServerInterfaceDriver {
             if !interrupted_result_recovery && !pending_result_recovery {
                 let mut authored = cut.clone();
                 authored.context_generation = context_generation;
-                continues_cut_turn = last_artifact_label != PROVIDER_TRANSPORT_DISPATCH_LABEL
-                    && !durable_interrupt_override
-                    && !thread_compact_requested
-                    && peer_message.as_ref().is_none_or(|peer| peer.action != PeerAction::Queue)
-                    && !codex_continuity_waits_for_result(cut)
-                    && cut.native_terminal.is_none()
-                    && !stopped_after_source(&current_session_context, source_movement_seq)
-                    && self.latest_turn_was_cut(&cut.thread_id).await?;
-                if !continues_cut_turn {
+                if thread_compact_requested
+                    || !self.cut_between_calls(cut, last_artifact_label, &current_session_context, source_movement_seq).await?
+                {
                     control.finish();
                     let pending = cut.pending.clone();
                     authored.turn_input = Some(effective_source_artifact.clone());
@@ -619,6 +612,7 @@ impl CodexAppServerInterfaceDriver {
                     return sink.send(interrupted_transport_output(last_artifact_label, pending.as_ref()));
                 }
                 recovered = Some(authored);
+                continuations.cut_turn = Some(CutTurn::BetweenCalls);
             }
         }
         let frame = ResultArrival {
@@ -642,7 +636,7 @@ impl CodexAppServerInterfaceDriver {
         if matches!(&provider_input, ProviderInput::ToolResult(_) | ProviderInput::InterfaceOperationResult(_) | ProviderInput::OperatorResponse(_)) {
             self.refresh_attachments(&scope, instructions.attached(&instruction_artifacts)).await?;
         }
-        if !continues_cut_turn
+        if continuations.cut_turn.is_none()
             && let Arrival::Settled = self.arrive(frame, &provider_input, &mut continuations).await?
         {
             return Ok(());
@@ -685,14 +679,14 @@ impl CodexAppServerInterfaceDriver {
             ProviderInput::Resume { control_id } => Some(control_id.clone()),
             _ => None,
         };
-        let resumes_native_turn = resume_control_id.is_some() || continues_cut_turn;
+        let opens_with_result = recovered_tool_continuation.is_some()
+            || matches!(cut_turn_continuation, Some(CutTurn::AwaitingResult(_)));
         let inspect_settled_history = matches!(&provider_input, ProviderInput::Turn(_))
-            && !continues_cut_turn
             && revised_history.replaces.is_none()
             && !thread_compact_requested
             && peer_message.as_ref().is_none_or(|peer| peer.action != PeerAction::Queue)
             && recovered_turn_start_dispatches.is_empty();
-        let turn_input = if recovered_tool_continuation.is_some() || cut_turn_continuation.is_some() || continues_cut_turn {
+        let turn_input = if recovered_tool_continuation.is_some() || cut_turn_continuation.is_some() {
             Vec::new()
         } else {
             provider_input.into_turn_input()?
@@ -705,10 +699,10 @@ impl CodexAppServerInterfaceDriver {
                     recovered: recovered.as_ref(),
                     retired_history: None,
                     require_exact_resume: thread_compact_requested
-                        || resumes_native_turn
+                        || resume_control_id.is_some()
                         || cut_turn_continuation.is_some(),
                     context_generation: invocation_context_generation,
-                    covered_context_generation: if recovered_tool_continuation.is_some() || cut_turn_continuation.is_some() {
+                    covered_context_generation: if opens_with_result {
                         source_context_generation
                     } else {
                         context_generation
@@ -750,7 +744,7 @@ impl CodexAppServerInterfaceDriver {
             context_generation,
             static_context_fingerprint,
             turn_input: if recovered_tool_continuation.is_some() || cut_turn_continuation.is_some()
-                || resumes_native_turn || thread_compact_requested
+                || resume_control_id.is_some() || thread_compact_requested
             {
                 recovered.as_ref().and_then(|state| state.turn_input.clone())
             } else {
@@ -824,7 +818,7 @@ impl CodexAppServerInterfaceDriver {
                 recovered_tool_continuation.as_ref(),
                 interrupted_after_artifact.as_deref(),
                 &recovered_handoff_artifacts,
-                if continues_cut_turn { &[] } else { &recovered_turn_start_dispatches },
+                if cut_turn_continuation.is_some() { &[] } else { &recovered_turn_start_dispatches },
                 &native_catalog.tool_names,
             )
             .await?;
@@ -832,9 +826,9 @@ impl CodexAppServerInterfaceDriver {
 
         let additional_context = if let Some(context) = resumed_additional_context {
             context
-        } else if let Some(cut) = cut_turn_continuation.as_ref() {
+        } else if let Some(CutTurn::AwaitingResult(cut)) = cut_turn_continuation.as_ref() {
             native_turn_context(Some(cut.context.clone()), obligations_grant_block, checkpoint_bindings_block)
-        } else if recovered_tool_continuation.is_some() || resumes_native_turn {
+        } else if recovered_tool_continuation.is_some() || cut_turn_continuation.is_some() || resume_control_id.is_some() {
             BTreeMap::new()
         } else {
             native_turn_context(if cold_thread { conversation_block } else { recovered_result_context }, obligations_grant_block, checkpoint_bindings_block)
@@ -843,7 +837,7 @@ impl CodexAppServerInterfaceDriver {
             && !lifecycle_resume_boundary
             && recovered_tool_continuation.is_none()
             && cut_turn_continuation.is_none()
-            && !resumes_native_turn;
+            && resume_control_id.is_none();
         let (turn_input, tool_output) = match resumed_tool_output {
             Some(tool_output) => (turn_input, Some(tool_output)),
             None => match self.retained_tool_output()?.filter(|declared| arrival_opens_turn && declared.opens(&manifest.label)) {
@@ -854,7 +848,7 @@ impl CodexAppServerInterfaceDriver {
         if !thread_compact_requested
             && recovered_tool_continuation.is_none()
             && cut_turn_continuation.is_none()
-            && !resumes_native_turn
+            && resume_control_id.is_none()
             && lifecycle_prompt_event.is_none()
             && !lifecycle_start_resumed
         {
@@ -871,7 +865,7 @@ impl CodexAppServerInterfaceDriver {
                 return Ok(());
             }
         }
-        if first_turn_of_run && recovered_tool_continuation.is_none() && cut_turn_continuation.is_none() {
+        if first_turn_of_run && !opens_with_result {
             self.emit_hooks_catalog(&sink).await?;
         }
         if let Some(continuation) = recovered_tool_continuation.as_ref()
@@ -898,7 +892,7 @@ impl CodexAppServerInterfaceDriver {
                     reasoning_effort.clone(),
                     self.bound_service_tier()?,
                     reasoning_summary,
-                    if resumes_native_turn || cut_turn_continuation.is_some() {
+                    if resume_control_id.is_some() || cut_turn_continuation.is_some() {
                         TURN_TRIGGER_RESUME_INTERRUPTED_TASK
                     } else if recovered_tool_continuation.is_some() {
                         TURN_TRIGGER_TOOL_RESULT_RECOVERY
@@ -922,7 +916,10 @@ impl CodexAppServerInterfaceDriver {
         let turn_id = turn_response.turn.id;
         if let Some((activity, activity_already_admitted)) = recovered_tool_continuation
             .map(|continuation| (continuation.activity, continuation.activity_already_admitted))
-            .or(cut_turn_continuation.map(|cut| (cut.activity, cut.activity_already_admitted)))
+            .or(match cut_turn_continuation {
+                Some(CutTurn::AwaitingResult(cut)) => Some((cut.activity, cut.activity_already_admitted)),
+                _ => None,
+            })
         {
             if !activity_already_admitted && !live_stream_rules.enabled() {
                 sink.send(activity)?;

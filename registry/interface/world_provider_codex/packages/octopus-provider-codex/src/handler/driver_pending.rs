@@ -211,9 +211,21 @@ impl CodexAppServerInterfaceDriver {
         Ok(())
     }
 
-    pub(crate) async fn latest_turn_was_cut(&self, thread_id: &str) -> Result<bool, InterfaceDriverError> {
+    pub(crate) async fn cut_between_calls(
+        &self,
+        state: &CodexContinuityState,
+        last_artifact_label: &str,
+        session: &[SessionContextArtifact],
+        source_movement_seq: u64,
+    ) -> Result<bool, InterfaceDriverError> {
+        if last_artifact_label == PROVIDER_TRANSPORT_DISPATCH_LABEL
+            || codex_continuity_waits_for_result(state)
+            || stopped_after_source(session, source_movement_seq)
+        {
+            return Ok(false);
+        }
         let handle = self.client.lock().await.request_handle();
-        Ok(native_history::read_latest_native_turn(&handle, &self.next_request_id, thread_id)
+        Ok(native_history::read_latest_native_turn(&handle, &self.next_request_id, &state.thread_id)
             .await?
             .is_some_and(|turn| turn.status == TurnStatus::Interrupted))
     }
