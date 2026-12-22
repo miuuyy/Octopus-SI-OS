@@ -550,10 +550,10 @@ fn creation_uses_admitted_coordinates_after_the_authoring_frontier_advances() {
         run["checkpoints"].as_array().unwrap().iter()
             .filter(|row| row["artifact_bindings"].as_array().is_some_and(|rows| rows.contains(&json!({"id":"guide"})))).count()
     };
-    let named = json!({"text":"Hold this goal","context_artifacts":[{"id":"guide"}]});
+    let named = json!({"text":"Hold this goal","context_artifacts":["guide"]});
     assert_eq!(bound_rows(affordances.plan_call(&metadata, &admitted, &current, "call-plain", "create_work", &args, None).unwrap()), 0);
     assert!(bound_rows(affordances.plan_call(&metadata, &admitted, &current, "call-named", "create_work", &named, None).unwrap()) > 0);
-    let absent = json!({"text":"Hold this goal","context_artifacts":[{"id":"elsewhere"}]});
+    let absent = json!({"text":"Hold this goal","context_artifacts":["elsewhere"]});
     assert!(affordances.plan_call(&metadata, &admitted, &current, "call-absent", "create_work", &absent, None).unwrap_err().contains("not attached to this run"));
     let mut stale = metadata.clone();
     stale.runtime.as_mut().unwrap().epoch += 1;

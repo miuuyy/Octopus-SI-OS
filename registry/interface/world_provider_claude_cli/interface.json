@@ -886,20 +886,8 @@
                     }
                   },
                   "context_artifacts": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "required": [
-                        "id"
-                      ],
-                      "properties": {
-                        "id": {
-                          "$ref": "#/$defs/s"
-                        }
-                      }
-                    },
-                    "description": "Artifacts attached to this run that the new run should also carry, named by id. Each arrives whole with every checkpoint of the new run and follows later edits."
+                    "$ref": "#/$defs/ids",
+                    "description": "Ids of artifacts attached to this run to attach to the new run too; they arrive with each of its checkpoints."
                   },
                   "worker_environment_kinds": {
                     "$ref": "#/$defs/ids"
@@ -1315,20 +1303,8 @@
                     }
                   },
                   "context_artifacts": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "required": [
-                        "id"
-                      ],
-                      "properties": {
-                        "id": {
-                          "$ref": "#/$defs/s"
-                        }
-                      }
-                    },
-                    "description": "Artifacts attached to this run that the new run should also carry, named by id. Each arrives whole with every checkpoint of the new run and follows later edits."
+                    "$ref": "#/$defs/ids",
+                    "description": "Ids of artifacts attached to this run to attach to the new run too; they arrive with each of its checkpoints."
                   },
                   "worker_environment_kinds": {
                     "$ref": "#/$defs/ids"

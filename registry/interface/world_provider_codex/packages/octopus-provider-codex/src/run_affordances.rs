@@ -304,7 +304,7 @@ pub struct CreateRunRequest {
     #[serde(default, deserialize_with = "deserialize_artifact_refs")]
     pub artifacts: Vec<ArtifactRef>,
     #[serde(default)]
-    pub context_artifacts: Vec<ArtifactBindingSeed>,
+    pub context_artifacts: Vec<ArtifactId>,
     #[serde(default)]
     pub ee_id: Option<String>,
     #[serde(default)]
@@ -1568,7 +1568,7 @@ impl RunAffordances {
             external_relays: args.external_relays.unwrap_or_else(|| defaults.external_relays.clone()),
             model_outputs: args.model_outputs.unwrap_or_else(|| defaults.model_outputs.clone()),
             publications,
-            context_artifact_bindings: args.context_artifacts,
+            context_artifact_bindings: args.context_artifacts.iter().map(|id| ArtifactBindingSeed { id: id.to_string() }).collect(),
             payload_artifact_bindings: merge_refs(&defaults.context_artifacts, &args.artifacts)?,
             seed: CompositionSeed {
                 label: PEER_MESSAGE_LABEL.into(),
@@ -2233,17 +2233,17 @@ fn require_readable_refs(
 
 fn require_attached_artifacts(
     metadata: &InvocationMetadata,
-    selected: &[ArtifactBindingSeed],
+    selected: &[ArtifactId],
 ) -> Result<(), String> {
     let refs = selected
         .iter()
-        .map(|seed| {
+        .map(|id| {
             metadata
                 .artifact_binding_refs
                 .iter()
-                .find(|bound| bound.id.as_str() == seed.id)
+                .find(|bound| &bound.id == id)
                 .cloned()
-                .ok_or_else(|| format!("context artifact '{}' is not attached to this run", seed.id))
+                .ok_or_else(|| format!("context artifact '{}' is not attached to this run", id.as_str()))
         })
         .collect::<Result<Vec<_>, _>>()?;
     require_readable_refs(metadata, &refs)
