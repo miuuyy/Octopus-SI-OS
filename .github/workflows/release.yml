@@ -166,6 +166,9 @@ jobs:
 
   windows:
     if: inputs.source_run_id == ''
+    permissions:
+      actions: read
+      contents: read
     uses: ./.github/workflows/windows.yml
 
   publish:
