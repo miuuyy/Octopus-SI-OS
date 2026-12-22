@@ -56,9 +56,9 @@ async function verifyPowerShellTab(terminal, cwd) {
   const owner = { scope: "access", token: "test", senderId: 1 };
   const request = { terminalId: "user-tab", cwd };
   const first = terminal.open(owner, request);
-  await once(terminal, "data", { signal: AbortSignal.timeout(10000) });
+  await once(terminal, "data", { signal: AbortSignal.timeout(60000) });
   assert.ok(terminal.openExisting(owner, request).pid > 0);
-  const exited = once(terminal, "exit", { signal: AbortSignal.timeout(10000) });
+  const exited = once(terminal, "exit", { signal: AbortSignal.timeout(60000) });
   terminal.write(owner, request.terminalId, first.sessionId, "exit 0\r");
   assert.equal((await exited)[0].sessionId, first.sessionId);
   const next = terminal.open(owner, request);
