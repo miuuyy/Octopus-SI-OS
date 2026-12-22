@@ -180,7 +180,7 @@ function sse(events: Array<[string | null, unknown]>): Response {
 
 const userInput = [{ role: "user", content: [{ type: "input_text", text: "hi" }] }];
 
-async function exchange(provider: Record<string, unknown>, upstreamReply: Response | ((attempt: number) => Response), model = "test-model", tools: unknown[] = [], input: unknown[] = userInput, stream = true) {
+async function exchange(provider: Record<string, unknown>, upstreamReply: Response | ((attempt: number) => Response), model = "test-model", tools: unknown[] = [], input: unknown[] = userInput, stream = true, effort?: string) {
   let observed: { path: string; search: string; headers: Headers; body: Record<string, unknown> } | undefined;
   let requests = 0;
   const upstream = Bun.serve({
@@ -199,7 +199,7 @@ async function exchange(provider: Record<string, unknown>, upstreamReply: Respon
   const response = await fetch(`${bridge.origin}/v1/responses`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, stream, input, tools }),
+    body: JSON.stringify({ model, stream, input, tools, ...(effort ? { reasoning: { effort } } : {}) }),
   });
   return { status: response.status, headers: response.headers, text: await response.text(), observed: observed!, requests };
 }
@@ -831,6 +831,18 @@ test("provider descriptors match providers.json and the pinned OpenCodex registr
   const result = Bun.spawnSync([process.execPath, "run", "scripts/sync-providers.ts", "--check"], { cwd: resolve(import.meta.dir, "..") });
   expect(new TextDecoder().decode(result.stderr)).toBe("");
   expect(result.exitCode).toBe(0);
+});
+
+test("a reasoning effort declared by the model catalog reaches a Gemini endpoint outside the OpenCodex registry", async () => {
+  const provider = { adapter: "google", base_url: "", auth_header: "x-goog-api-key", auth_value_prefix: "" };
+  const level = async (effort: string, model_efforts?: Record<string, string[]>) => {
+    const { observed } = await exchange({ ...provider, models: ["gemini-helium"], default_model: "gemini-helium", ...(model_efforts ? { model_efforts } : {}) },
+      sse([]), "gemini-helium", [], userInput, true, effort);
+    return (observed.body.generationConfig as any)?.thinkingConfig?.thinkingLevel;
+  };
+  const declared = { "gemini-helium": ["minimal", "low", "medium", "high", "xhigh"] };
+  expect(await Promise.all(["minimal", "high", "xhigh"].map(effort => level(effort, declared)))).toEqual(["minimal", "high", "xhigh"]);
+  expect(await level("high")).toBeUndefined();
 });
 
 test("a hosted web_search is refused because the bridge serves no search backend", async () => {

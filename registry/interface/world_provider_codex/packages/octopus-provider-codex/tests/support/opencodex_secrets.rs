@@ -397,7 +397,7 @@ fn opencode_go_static_and_setup_alias_are_independent() {
     let key = "OCTOPUS_TEST_GO_SYNTHETIC_ALIAS";
     config.model_env = Some(key.into());
     let alias = "opencode-go-model";
-    let all = ["hy4-flash-free", "glm-5.3-flash", "glm-5.3", "kimi-k3.1-pro", alias].map(String::from);
+    let all = ["hy4-flash", "glm-5.3-flash", "glm-5.3", "kimi-k3.1-pro", alias].map(String::from);
     let missing = PrivateValues { owner: Some(BTreeMap::new()) };
     let set = PrivateValues { owner: Some(BTreeMap::from([(key.into(), "custom-test".into())])) };
     for selected in &all[..4] {
@@ -408,6 +408,9 @@ fn opencode_go_static_and_setup_alias_are_independent() {
         }
     }
     assert!(resolve_model_aliases(&config, &mut all.to_vec(), alias, &missing).is_err());
-    assert_eq!(resolve_model_aliases(&config, &mut all.to_vec(), alias, &set).unwrap(),
-               BTreeMap::from([(alias.into(), "custom-test".into())]));
+    let aliases = resolve_model_aliases(&config, &mut all.to_vec(), alias, &set).unwrap();
+    assert_eq!(aliases, BTreeMap::from([(alias.into(), "custom-test".into())]));
+    let efforts = declared_model_efforts(&config, &all, &aliases);
+    assert_eq!(efforts["glm-5.3"], ["low", "high", "max"]);
+    assert!(!efforts.contains_key(alias) && !efforts.contains_key("glm-5.4"));
 }
