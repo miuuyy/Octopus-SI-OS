@@ -12,7 +12,7 @@ mod completed_output;
 mod contract_update;
 pub mod room;
 pub use contract_update::{ToolContractUpdateRequest, ToolContractUpdateProof, ToolRetirementRequest, tool_contract_update_quiescent, tool_retirement_quiescent};
-pub use completed_output::{PreparedToolOutputRecovery, prepare_tool_output_recovery};
+pub use completed_output::{PreparedToolOutputRecovery, prepare_tool_output_recovery, retained_completed_output};
 
 #[cfg(all(test, target_os = "macos"))]
 #[path = "../tests/support/execution_loading.rs"]
@@ -9647,6 +9647,22 @@ mod tool_process_private_boundary_tests {
             }
             assert_eq!(failure.await.unwrap(), ToolDoorJournalState::Indeterminate);
             assert!(handed.windows(2).all(|pair| pair[0] == pair[1]));
+        }
+
+        #[tokio::test]
+        async fn retained_completed_output_verifies_source_and_carrier() {
+            let root = tempfile::tempdir().unwrap(); let root = root.path().canonicalize().unwrap();
+            let (ctx, input, completion, _, _) = completed_fixture(&root, 1).await;
+            let _receipt = completed_output::CompletedOutputs::retain(&ctx, &input, &completion).unwrap();
+            let captured = completion.artifacts[0].read_bounded(64 * 1024, 1024 * 1024).unwrap();
+            let hash = ContentHash::of_bytes(&captured.manifest_bytes);
+            let reference = ArtifactRef { id: ArtifactId::new(format!("{}:{}", captured.manifest.label, hash.to_hex())), content: hash };
+            let (manifest, payload) = retained_completed_output(&ctx, input.source_movement_seq, &input.artifact, &reference).unwrap().unwrap();
+            assert_eq!((manifest.label, payload), (captured.manifest.label, captured.payload_bytes));
+            let wrong_source = ArtifactRef { id: ArtifactId::new("tool.call:other"), content: ContentHash::of_bytes(b"other") };
+            assert!(retained_completed_output(&ctx, input.source_movement_seq, &wrong_source, &reference).is_err());
+            let absent = ArtifactRef { id: ArtifactId::new("tool.result:none"), content: ContentHash::of_bytes(b"none") };
+            assert!(retained_completed_output(&ctx, input.source_movement_seq, &input.artifact, &absent).unwrap().is_none());
         }
 
         #[tokio::test]

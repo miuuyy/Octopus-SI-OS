@@ -25,6 +25,17 @@ pub trait CheckedRunEvidenceReader {
         let _ = (provider, relative);
         self.artifact(reference).map(|(_, payload)| payload)
     }
+    fn pending_output_payload_checked(
+        &mut self,
+        provider: &InterfaceId,
+        reference: &ArtifactRef,
+        relative: &Path,
+        deferred_publication: bool,
+        call_seq: u64,
+    ) -> Result<Vec<u8>, CheckedRunError> {
+        let _ = (deferred_publication, call_seq);
+        self.pending_output_payload(provider, reference, relative).map_err(Into::into)
+    }
     fn admitted_movement(&mut self, seq: u64) -> Result<Option<Movement>, String> { self.movement(seq) }
     fn visit_admitted_prefix(&mut self, before_seq: u64, visitor: &mut dyn FnMut(&Movement) -> Result<(), String>) -> Result<(), String> {
         for sequence in 0..before_seq {
@@ -228,6 +239,25 @@ impl<'a> FileCheckedRunReader<'a> {
         self.next_seq = seq.checked_add(1).ok_or("checked authoring sequence overflow")?;
         Ok(Some(movement))
     }
+
+    fn read_private_pending_output_payload(
+        &self,
+        provider: &InterfaceId,
+        reference: &ArtifactRef,
+        relative: &Path,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let Some(ctx) = self.provider_context.as_ref().filter(|ctx| ctx.interface == *provider) else {
+            return Ok(None);
+        };
+        if relative.as_os_str().is_empty() || relative.is_absolute() || relative.components().any(|component| !matches!(component, std::path::Component::Normal(_))) {
+            return Err("withdrawal closure has an unsafe private artifact path".into());
+        }
+        let file = InterfaceArtifactFile::new(ctx.interface_var_dir().join(relative)).map_err(|error| error.to_string())?;
+        if artifact_identity(&file, &ctx.interface_var_dir())?.artifact != *reference {
+            return Err("withdrawal closure differs from its exact private artifact".into());
+        }
+        file.read_payload_bytes().map(Some).map_err(|error| error.to_string())
+    }
 }
 
 impl CheckedRunEvidenceReader for FileCheckedRunReader<'_> {
@@ -258,15 +288,39 @@ impl CheckedRunEvidenceReader for FileCheckedRunReader<'_> {
         if self.evidence.blobs_dir.join(reference.content.to_hex()).try_exists().map_err(|error| error.to_string())? {
             return self.artifact(reference).map(|(_, payload)| payload);
         }
-        if let Some(ctx) = self.provider_context.as_ref().filter(|ctx| ctx.interface == *provider) {
-            if relative.as_os_str().is_empty() || relative.is_absolute() || relative.components().any(|component| !matches!(component, std::path::Component::Normal(_))) {
-                return Err("withdrawal closure has an unsafe private artifact path".into());
-            }
-            let file = InterfaceArtifactFile::new(ctx.interface_var_dir().join(relative)).map_err(|error| error.to_string())?;
-            if artifact_identity(&file, &ctx.interface_var_dir())?.artifact != *reference { return Err("withdrawal closure differs from its exact private artifact".into()); }
-            return file.read_payload_bytes().map_err(|error| error.to_string());
+        if let Some(payload) = self.read_private_pending_output_payload(provider, reference, relative)? {
+            return Ok(payload);
         }
         self.artifact(reference).map(|(_, payload)| payload)
+    }
+    fn pending_output_payload_checked(
+        &mut self,
+        provider: &InterfaceId,
+        reference: &ArtifactRef,
+        relative: &Path,
+        deferred_publication: bool,
+        call_seq: u64,
+    ) -> Result<Vec<u8>, CheckedRunError> {
+        if self.evidence.blobs_dir.join(reference.content.to_hex()).try_exists().map_err(|error| error.to_string())? {
+            return self.artifact(reference).map(|(_, payload)| payload).map_err(Into::into);
+        }
+        if let Some(payload) = self.read_private_pending_output_payload(provider, reference, relative)? {
+            return Ok(payload);
+        }
+        if deferred_publication {
+            let mut ledger = FileCheckedRunReader::open(self.evidence, None)?;
+            let mut admitted = false;
+            while let Some(movement) = ledger.movement_with_grant_if(ledger.next_seq, |_| false)? {
+                if movement.artifact.as_ref() == Some(reference) {
+                    admitted = true;
+                    break;
+                }
+            }
+            if !admitted && !self.evidence.blobs_dir.join(reference.content.to_hex()).try_exists().map_err(|error| error.to_string())? {
+                return Err(CheckedRunError::AwaitingResults { call_sequences: vec![call_seq] });
+            }
+        }
+        self.artifact(reference).map(|(_, payload)| payload).map_err(Into::into)
     }
     fn concurrent_writer_start(&mut self, path: &Path, record: &RunRecord, before: &[u8], after_seq: u64, writers: &[CheckedRunWriter]) -> Result<u64, String> {
         concurrent_writer_evidence_start(self.evidence, path, record, before, after_seq, writers)
@@ -1381,7 +1435,7 @@ pub(crate) fn validate_verified_input_change(before: &BoundRunAuthoringTopology,
     Ok(())
 }
 
-pub(crate) fn validate_verified_input_transition(reader: &mut impl CheckedRunEvidenceReader, transition: &CheckedRunTransition) -> Result<(), String> {
+pub(crate) fn validate_verified_input_transition(reader: &mut impl CheckedRunEvidenceReader, transition: &CheckedRunTransition) -> Result<(), CheckedRunError> {
     if let Some(ordinary) = capability_amendment::checked_ordinary(transition)? {
         let mut base = transition.clone();
         base.after = ordinary;
@@ -1598,4 +1652,59 @@ pub fn validate_checked_owner_transition(transition: &CheckedRunTransition) -> R
         }
     }
     validate_unchanged_run_neighbors(&transition.before,&transition.after,owner,&before_owned,&after_owned,false)
+}
+
+#[cfg(test)]
+mod deferred_pending_output_tests {
+    use super::*;
+
+    #[test]
+    fn deferred_pending_output_awaits_unadmitted_blob_and_fails_closed_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let movements_path = dir.path().join("movements.jsonl");
+        let ledger_index_path = dir.path().join("ledger-index.sqlite");
+        let blobs_dir = dir.path().join("blobs");
+        std::fs::create_dir_all(&blobs_dir).unwrap();
+        std::fs::write(&movements_path, b"").unwrap();
+        let evidence = CheckedRunEvidence {
+            movements_path: &movements_path,
+            ledger_index_path: &ledger_index_path,
+            blobs_dir: &blobs_dir,
+            max_control_frame_bytes: 1024 * 1024,
+            max_manifest_bytes: 64 * 1024,
+            max_payload_bytes: 1024 * 1024,
+        };
+        let content = ContentHash::of_bytes(b"deferred-call");
+        let reference = ArtifactRef {
+            id: ArtifactId::new(format!("tool.call:{}", content.to_hex())),
+            content,
+        };
+        let provider = InterfaceId::new("provider");
+        let relative = Path::new("pending/call.artifact.json");
+        let mut reader = FileCheckedRunReader::open(&evidence, None).unwrap();
+        assert!(matches!(
+            reader.pending_output_payload_checked(&provider, &reference, relative, true, 339),
+            Err(CheckedRunError::AwaitingResults { call_sequences }) if call_sequences == vec![339]
+        ));
+        assert!(matches!(
+            reader.pending_output_payload_checked(&provider, &reference, relative, false, 339),
+            Err(CheckedRunError::Invalid(_))
+        ));
+        let admitted = Movement {
+            seq: octopus_ledger::Seq(0),
+            lamport: octopus_ledger::Lamport(0),
+            recorded_at_unix_ms: 0,
+            trace: octopus_ledger::TraceId("run".into()),
+            kind: MovementKind::ArtifactMoved,
+            from: Endpoint::Interface(provider.clone()),
+            to: Endpoint::Interface(provider.clone()),
+            artifact: Some(reference.clone()),
+            invocation_metadata: None,
+        };
+        std::fs::write(&movements_path, format!("{}\n", serde_json::to_string(&admitted).unwrap())).unwrap();
+        assert!(matches!(
+            reader.pending_output_payload_checked(&provider, &reference, relative, true, 339),
+            Err(CheckedRunError::Invalid(_))
+        ));
+    }
 }

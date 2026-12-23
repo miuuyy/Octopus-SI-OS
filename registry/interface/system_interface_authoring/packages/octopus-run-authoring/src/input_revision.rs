@@ -692,6 +692,16 @@ impl<R: CheckedRunEvidenceReader + ?Sized> CheckedRunEvidenceReader for PayloadH
     fn pending_output_payload(&mut self, provider: &InterfaceId, reference: &ArtifactRef, relative: &Path) -> Result<Vec<u8>, String> {
         self.0.pending_output_payload(provider, reference, relative)
     }
+    fn pending_output_payload_checked(
+        &mut self,
+        provider: &InterfaceId,
+        reference: &ArtifactRef,
+        relative: &Path,
+        deferred_publication: bool,
+        call_seq: u64,
+    ) -> Result<Vec<u8>, CheckedRunError> {
+        self.0.pending_output_payload_checked(provider, reference, relative, deferred_publication, call_seq)
+    }
     fn movement(&mut self, sequence: u64) -> Result<Option<Movement>, String> { self.0.admitted_movement(sequence) }
     fn visit_admitted_prefix(&mut self, before_seq: u64, visitor: &mut dyn FnMut(&Movement) -> Result<(), String>) -> Result<(), String> {
         self.0.visit_admitted_prefix(before_seq, visitor)

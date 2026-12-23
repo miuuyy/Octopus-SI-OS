@@ -748,6 +748,7 @@ impl OwnerHandoff {
         application_change: Option<ApplicationChange>,
         failure_run_hash: Option<&str>,
     ) -> Result<Installation, String> {
+        let mut retried_unreconciled = false;
         loop {
         if ctx.owner_cancel().is_cancelled() { return Err("code mode authoring cancelled".into()); }
         let reconciled = match failure_run_hash {
@@ -779,6 +780,14 @@ impl OwnerHandoff {
         )
         .map_err(|e| e.to_string())?;
         if ContentHash::of_bytes(&current).to_hex() != state.expected_hash {
+            if let Some(observed) = failure_run_hash {
+                return Ok(Installation::FailureAdvanced(FailureAdvance {
+                    observed: observed.to_owned(), adopted: None, error: INSTALLATION_ADVANCED }));
+            }
+            if reconciled.is_none() && !retried_unreconciled {
+                retried_unreconciled = true;
+                continue;
+            }
             if reconciled.is_none() {
                 return Err("code mode authoring refuses a neighbor or external run-record change".into());
             }
@@ -1637,9 +1646,14 @@ impl OwnerHandoff {
         ctx: &InterfaceLiftContext,
         reference: &octopus_interfaces::ArtifactRef,
         source_seq: u64,
-    ) -> Result<(octopus_interfaces::InterfaceArtifactManifest, Vec<u8>), String> {
+    ) -> Result<Option<(octopus_interfaces::InterfaceArtifactManifest, Vec<u8>)>, String> {
         let root = ctx.interface_var_dir().join("failure-artifacts");
-        if octopus_file_storage::canonicalize(&root).map_err(|e| e.to_string())? != root {
+        let canonical = match octopus_file_storage::canonicalize(&root) {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        if canonical != root {
             return Err("prospective failure carrier changed its private root".into());
         }
         let limits = ctx.owner_io_limits()?;
@@ -1664,6 +1678,9 @@ impl OwnerHandoff {
                 || octopus_file_storage::canonicalize(&manifest.payload_path).map_err(|e| e.to_string())? != manifest.payload_path {
                 return Err("prospective failure changed its exact private carrier or immutable bytes".into());
             }
+            if !manifest.label.ends_with(".result") {
+                return Err("prospective failure carrier is not a tool result artifact".into());
+            }
             let payload_bytes = octopus_interfaces::read_artifact_carrier_file_bounded(
                 &manifest.payload_path, limits.max_payload_bytes).map_err(|e| e.to_string())?;
             let captured = InterfaceArtifactFile::from_captured_snapshot(path, inspected.manifest_bytes, payload_bytes)
@@ -1682,7 +1699,7 @@ impl OwnerHandoff {
                 return Err("prospective failure has ambiguous private carriers".into());
             }
         }
-        selected.ok_or_else(|| "prospective failure has no exact retained private carrier".into())
+        Ok(selected)
     }
 
     fn validate_owner_succession(
@@ -1741,8 +1758,14 @@ impl OwnerHandoff {
                 }
                 let (manifest, payload) = if admitted {
                     artifacts.artifact(&receipt.artifact)?
+                } else if let Some(failure) = Self::prospective_failure_output(ctx, &receipt.artifact, receipt.source_seq)? {
+                    failure
+                } else if let Some(completed) = octopus_tool_door_runtime::retained_completed_output(
+                    ctx, receipt.source_seq, &cause.envelope.artifact, &receipt.artifact,
+                )? {
+                    completed
                 } else {
-                    Self::prospective_failure_output(ctx, &receipt.artifact, receipt.source_seq)?
+                    return Err("prospective failure has no exact retained private carrier".into());
                 };
                 let output: ToolResultArtifact = serde_json::from_slice(&payload).map_err(|e| e.to_string())?;
                 if manifest.label != output.label { return Err("owner succession output receipt changed its exact label".into()); }
