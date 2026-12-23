@@ -677,11 +677,11 @@ class Mailbox:
             reference = spec["artifact"].strip()
             label, _, digest = reference.rpartition(":")
             if not re.fullmatch(r"[0-9a-f]{64}", digest):
-                raise ContractError(f"attachments[{index}].artifact must be an artifact id or content hash")
+                raise ContractError(f"attachments[{index}].artifact must be an admitted ledger artifact id or manifest hash")
             try:
                 manifest_label, data = artifact_payload(digest, limit)
             except FileNotFoundError:
-                raise ContractError(f"attachments[{index}].artifact is not a known artifact") from None
+                raise ContractError(f"attachments[{index}].artifact is not a known ledger artifact; pass an admitted artifact id or manifest hash, or use content_base64 with filename for local files") from None
             except ValueError as error:
                 raise ContractError(f"attachments[{index}].artifact could not be read: {error}") from None
             if label and label != manifest_label:

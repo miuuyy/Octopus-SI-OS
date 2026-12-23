@@ -5428,10 +5428,11 @@
         standing_item.checkpoint.id = standing.id.clone();
         let movements_for_arrival = movements_path.clone();
         let snapshot = authored.after_hash.clone();
+        let arrived_answer = answer_ref.clone();
         let arrival = tokio::spawn(async move {
             let delivery = arrival_rx.recv().await.unwrap();
             assert_eq!(delivery.artifact.read_manifest().unwrap().label, "turn.agent_message");
-            let rows = retained_pending_movements(&delivery, pending_movement(2, &standing_item, &answer_ref), &snapshot);
+            let rows = retained_pending_movements(&delivery, pending_movement(2, &standing_item, &arrived_answer), &snapshot);
             use std::io::Write as _;
             let mut ledger = std::fs::OpenOptions::new().append(true).open(&movements_for_arrival).unwrap();
             for row in rows { writeln!(ledger, "{}", serde_json::to_string(&row).unwrap()).unwrap(); }
@@ -5457,6 +5458,18 @@
         );
         assert_eq!(handoff.deferred_context_generations().await, 1);
         assert_eq!(handoff.context_generation().await.unwrap(), 1);
+        {
+            let mut state = handoff.state.lock().await;
+            assert!(state.context_artifacts.contains(&answer_ref.id));
+            handoff.restore_checked_context(&mut state, &record, &[]).unwrap();
+            assert!(
+                state.context_artifacts.contains(&answer_ref.id),
+                "reconciling a run advance keeps admitted standing context outputs"
+            );
+            let mut tampered = state.clone();
+            tampered.session_context.artifacts.iter_mut().find(|e| e.source_artifact.id == answer_ref.id).unwrap().source_artifact.content = ContentHash::of_bytes(b"other");
+            assert!(handoff.restore_checked_context(&mut tampered, &record, &[]).is_err());
+        }
         assert_eq!(
             handoff.recover_source().await.unwrap(),
             ProviderSourceRecovery::Interrupted { last_artifact_label: "turn.agent_message".into() },
