@@ -829,6 +829,7 @@
         "display_name": "Custom model",
         "efforts": ["none", "low", "medium", "high", "xhigh"]
       },
+      "input_modalities": ["text", "image"],
       "allow_private_network": true
     }
   ]

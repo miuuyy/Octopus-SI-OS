@@ -188,7 +188,7 @@ function setupModel(spec: ProviderSpec): ModelRow[] {
     slug: spec.model!.slug,
     display_name: spec.model!.display_name,
     ...(spec.model!.context_window ? { context_window: spec.model!.context_window } : {}),
-    input_modalities: ["text"],
+    input_modalities: spec.input_modalities ?? ["text"],
     efforts: EFFORT_ORDER.filter((effort) => declared.includes(effort)),
     ...(declared.length ? { default_effort: "none" as const } : {}),
   }];
