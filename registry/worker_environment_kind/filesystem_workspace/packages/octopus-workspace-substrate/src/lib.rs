@@ -25,6 +25,7 @@ pub enum WorkspaceOperation {
     WriteFile,
     ApplyPatch,
     ReadFile,
+    ViewImage,
     ListDir,
     Grep,
     RunCommand,

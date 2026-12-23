@@ -6167,6 +6167,7 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "ignore",
+ "image",
  "octopus-applypatch",
  "octopus-descriptors",
  "octopus-file-search",

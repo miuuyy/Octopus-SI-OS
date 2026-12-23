@@ -385,6 +385,116 @@ async fn read_file_returns_bounded_utf8_content_with_exact_continuation_offset()
 }
 
 #[tokio::test]
+async fn view_image_emits_result_media_and_fails_closed() {
+    let descriptor =
+        load_tool_descriptor_from_dir(&registry_root().join("tool"), "workspace.view_image")
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        descriptor.process.interrupted_effect_recovery,
+        octopus_tool_registry::ToolInterruptedEffectRecovery::ReinvokeExactArtifact
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let root = octopus_file_storage::canonicalize(temp.path()).unwrap();
+    let emitted = tempfile::tempdir().unwrap();
+    let sandbox = workspace_sandbox(&root);
+    let fs = octopus_workspace_substrate::gated_file_surface(
+        Arc::new(sandbox.clone()),
+        AbsPath::new(&root).unwrap(),
+    );
+    let context = ToolHandlerContext {
+        run: "run_view_image".to_string(),
+        room_root: root.clone(),
+        sandbox,
+        fs,
+        exec: Arc::new(RefusingExec),
+        artifacts: None,
+    };
+    let sample = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        2,
+        3,
+        image::Rgb([12, 34, 56]),
+    ));
+    let encode = |format: image::ImageFormat| {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        sample.write_to(&mut cursor, format).unwrap();
+        cursor.into_inner()
+    };
+    let invoke = |arguments: serde_json::Value| {
+        let call = ToolCall {
+            tool_id: "workspace.view_image".to_string(),
+            arguments,
+            handler_config: descriptor.handler_config.clone(),
+        };
+        let context = context.clone();
+        let emitted_path = emitted.path().to_path_buf();
+        async move { super::workspace_fs::view_image(&context, &call, &emitted_path).await }
+    };
+
+    for (name, format, expected_source, expected_mime) in [
+        ("sample.png", image::ImageFormat::Png, "image/png", "image/png"),
+        ("sample.jpg", image::ImageFormat::Jpeg, "image/jpeg", "image/jpeg"),
+        ("sample.webp", image::ImageFormat::WebP, "image/webp", "image/webp"),
+        ("sample.gif", image::ImageFormat::Gif, "image/gif", "image/png"),
+    ] {
+        let raw = encode(format);
+        std::fs::write(root.join(name), &raw).unwrap();
+        let result = invoke(json!({"path": name})).await.unwrap();
+        assert_eq!(result.body["result"], "image_viewed");
+        assert_eq!(result.body["path"], name);
+        assert_eq!(result.body["source_media_type"], expected_source);
+        assert_eq!(result.body["media_type"], expected_mime);
+        assert_eq!(result.body["width"], 2);
+        assert_eq!(result.body["height"], 3);
+        let media = result.body["media"].as_array().unwrap();
+        assert_eq!(media.len(), 1);
+        let entry = media[0].as_object().unwrap();
+        assert_eq!(entry.len(), 3);
+        assert_eq!(entry["mime_type"], expected_mime);
+        let decoded = BASE64_STANDARD
+            .decode(entry["payload_base64"].as_str().unwrap())
+            .unwrap();
+        if format != image::ImageFormat::Gif {
+            assert_eq!(decoded, raw);
+        } else {
+            assert!(decoded.starts_with(b"\x89PNG\r\n\x1a\n"));
+        }
+        let manifest: octopus_interfaces::InterfaceArtifactManifest =
+            serde_json::from_value(entry["artifact"].clone()).unwrap();
+        assert_eq!(manifest.label, "workspace.image");
+        assert!(manifest.payload_path.is_absolute());
+        assert_eq!(
+            manifest.payload_content_hash.as_deref(),
+            Some(blake3::hash(&decoded).to_hex().as_str())
+        );
+    }
+
+    std::fs::write(root.join("note.txt"), b"not an image").unwrap();
+    std::fs::write(root.join("corrupt.png"), b"\x89PNG\r\n\x1a\ncorrupt").unwrap();
+    std::fs::write(root.join("empty.png"), b"").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let outside_root = octopus_file_storage::canonicalize(outside.path()).unwrap();
+    let outside_png = outside_root.join("outside.png");
+    std::fs::write(&outside_png, encode(image::ImageFormat::Png)).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside_png, root.join("linked.png")).unwrap();
+
+    for bad_args in [
+        json!({"path": "note.txt"}),
+        json!({"path": "corrupt.png"}),
+        json!({"path": "empty.png"}),
+        json!({"path": "missing.png"}),
+        json!({"path": "../outside.png"}),
+        json!({"path": outside_png.to_string_lossy()}),
+        json!({"path": "sample.png", "extra": true}),
+    ] {
+        assert!(invoke(bad_args).await.is_err());
+    }
+    #[cfg(unix)]
+    assert!(invoke(json!({"path": "linked.png"})).await.is_err());
+}
+
+#[tokio::test]
 async fn build_returns_byte_exact_tagged_evidence_and_separate_lossy_preview() {
     let descriptor = load_tool_descriptor_from_dir(&registry_root().join("tool"), "workspace.build")
         .unwrap()

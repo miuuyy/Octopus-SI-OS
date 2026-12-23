@@ -2,7 +2,7 @@
   "schema": "octopus.local_package",
   "schema_version": 1,
   "id": "driver.filesystem_workspace",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "product_kind": "driver",
   "product_id": "filesystem_workspace",
   "release_status": "optional",
@@ -62,6 +62,11 @@
     {
       "registry_kind": "tool",
       "owner": "workspace.read_file",
+      "configuration": [{"path":"tool.json","fields":[{"pointer":"/process/authority/sandbox_mode","schema":{"type":"string","enum":["enforced","disabled"]}}]}]
+    },
+    {
+      "registry_kind": "tool",
+      "owner": "workspace.view_image",
       "configuration": [{"path":"tool.json","fields":[{"pointer":"/process/authority/sandbox_mode","schema":{"type":"string","enum":["enforced","disabled"]}}]}]
     },
     {

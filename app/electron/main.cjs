@@ -16,6 +16,11 @@ const windows = require("./windowsShell.cjs");
 if (isWindows) {
   require("./windowsStorage.cjs").nativeWindowsStorage().configureFileOwner();
   app.setAppUserModelId(windows.WINDOWS_APP_ID);
+} else if (process.platform === "darwin" && typeof systemPreferences?.registerDefaults === "function") {
+  systemPreferences.registerDefaults({
+    ApplePersistenceIgnoreState: true,
+    NSQuitAlwaysKeepsWindows: false,
+  });
 }
 let windowsShell = null;
 

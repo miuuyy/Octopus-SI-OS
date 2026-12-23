@@ -1505,6 +1505,15 @@
     ],
     "query_arguments": []
   },
+  "workspace.view_image": {
+    "kind": "read",
+    "conversation_visible": true,
+    "label": "View image",
+    "target_arguments": [
+      "path"
+    ],
+    "query_arguments": []
+  },
   "workspace.write_file": {
     "kind": "file_change",
     "conversation_visible": true,

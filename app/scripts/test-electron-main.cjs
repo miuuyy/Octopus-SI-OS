@@ -188,6 +188,7 @@ function fakeElectron(world) {
       systemPreferences: world.touchId === false ? {} : {
         getMediaAccessStatus: device => world.mediaAccess?.[device] ?? "granted",
         getColor: (key) => ({ window: "#000000", "window-text": "#ffff00", highlight: "#003399", "highlight-text": "#ffffff" })[key],
+        registerDefaults: (defaults) => { world.registeredDefaults.push(defaults); world.events.push(["register-defaults", defaults]); },
         promptTouchID: async (reason) => {
           world.events.push(["touch-id", reason]);
           if (world.touchIdRefused) throw new Error("Touch ID was cancelled.");
@@ -335,6 +336,7 @@ async function launchMain(options = {}) {
     root, home, codexHome,
     userData: path.join(home, "client"),
     events: [],
+    registeredDefaults: [],
     runtimeHosts: [],
     terminalHosts: [],
     chatLoaderOptions: [],
@@ -1471,4 +1473,13 @@ test("sleep prevention and native browser views follow the current client docume
     assert.equal(blockers.size, 0); assert.equal(views.size, 0);
     assert.equal(contents.closed, true); assert.equal(contents.listenerCount("before-input-event"), 0);
   }
+});
+
+test("macOS client startup disables AppKit persistent state restoration before app readiness", async () => {
+  const main = await launchMain({ platform: "darwin", deferReady: true });
+  assert.deepEqual(main.world.registeredDefaults, [
+    { ApplePersistenceIgnoreState: true, NSQuitAlwaysKeepsWindows: false },
+  ]);
+  main.releaseReady();
+  await until(() => main.windows().length === 1, "primary window did not open after ready");
 });

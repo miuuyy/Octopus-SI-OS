@@ -1,0 +1,30 @@
+{
+  "id": "workspace.view_image",
+  "interface": "system_workspace_env",
+  "handler_config": {"operation": "view_image"},
+  "process": {
+    "bin": "target/debug/octopus-workspace-fs-tool",
+    "interrupted_effect_recovery": "reinvoke_exact_artifact",
+    "inherit_env": ["PATH"],
+    "authority": {
+      "read_root_slots": ["registry_worker_environment_kind_root", "workspace_root"],
+      "write_root_slots": [],
+      "executable_root_slots": [],
+      "optional_read_root_slots": ["host_filesystem_root"],
+      "read_paths": [], "write_paths": [], "executable_paths": [], "executable_commands": [],
+      "read_env_paths": [], "write_env_paths": [], "executable_env_paths": [],
+      "allow_network": false, "allow_local_ipc": false
+    }
+  },
+  "supported_worker_environment_kinds": ["filesystem_workspace"],
+  "description": "View a local image file (PNG, JPEG, WebP, or GIF) inside the formed direct workspace or an additional filesystem root explicitly granted to this task, returning the image directly in the tool result.",
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "path": {"type": "string", "minLength": 1, "description": "Path relative to the formed workspace root, or an absolute path inside another filesystem root explicitly granted to this task."}
+    },
+    "required": ["path"],
+    "additionalProperties": false
+  },
+  "is_world_effect": false
+}
