@@ -483,6 +483,17 @@ impl OwnerHandoff {
                     Ok(None) => {}
                     Err(CheckedRunError::AwaitingResults { .. }) => return Ok(OutputAttempt::FailureAdvanced(
                         FailureAdvance { observed, adopted: None, error: AUTHORITY_ADVANCED })),
+                    Err(error) if input.is_some() => {
+                        let path = octopus_file_storage::canonicalize(ctx.owner_root_slot("run_records_root")?)
+                            .map_err(|e| e.to_string())?.join(format!("{}.json", topology.run));
+                        let live = octopus_interfaces::read_artifact_carrier_file_bounded(
+                            &path, ctx.owner_io_limits()?.max_payload_bytes).map_err(|e| e.to_string())?;
+                        if ContentHash::of_bytes(&live).to_hex() != observed {
+                            return Ok(OutputAttempt::FailureAdvanced(FailureAdvance {
+                                observed, adopted: None, error: AUTHORITY_ADVANCED }));
+                        }
+                        return Err(error.into());
+                    }
                     Err(error) => return Err(error.into()),
                 }
                 if state.expected_hash != observed {
@@ -667,6 +678,24 @@ impl OwnerHandoff {
                 state.topology.model_output.clone()
             }
         };
+        let mut already_delivered = false;
+        if failure_run_hash.is_none() && terminal {
+            let result: ToolResultArtifact = serde_json::from_slice(&captured.payload_bytes).map_err(|e| e.to_string())?;
+            let (delivered_edge, delivered) = Self::delivered_result(ctx, source, &state.topology, &result)?;
+            if let Some(delivered) = delivered {
+                if delivered_edge != edge || delivered.artifact.as_ref() != Some(&artifact_ref) {
+                    return Err("owner output conflicts with an already delivered result".into());
+                }
+                let authority_runtime = state.authority.envelope.runtime().map_err(|e| e.to_string())?;
+                let delivered_runtime = delivered.runtime().ok_or("delivered owner output has no checkpoint")?;
+                if let Some(prefix) = authority_runtime.checkpoint.as_str()
+                    .strip_suffix(&format!("_{}", state.topology.authoring_result.name))
+                {
+                    already_delivered = delivered.seq > state.authority.movement.seq
+                        && delivered_runtime.checkpoint.as_str() == format!("{prefix}_{}", edge.name);
+                }
+            }
+        }
         if let Some(output) = installed_output {
             let bytes = octopus_interfaces::read_artifact_carrier_file_bounded(
                 &ctx.owner_root_slot("run_records_root")?.join(format!("{}.json", state.topology.run)),
@@ -682,9 +711,11 @@ impl OwnerHandoff {
                 || !current.get("active_checkpoints").and_then(Value::as_array).is_some_and(|active| active.contains(id)) {
                 return Err("recorded owner output changed its installed checkpoint".into());
             }
-        } else if let Installation::FailureAdvanced(advance) = self.install(ctx, &root, state, &edge,
-            &artifact_ref.content.to_hex(), &captured.manifest.label, None, failure_run_hash.as_deref()).await? {
-            return Ok(OutputAttempt::FailureAdvanced(advance));
+        } else if !already_delivered {
+            if let Installation::FailureAdvanced(advance) = self.install(ctx, &root, state, &edge,
+                &artifact_ref.content.to_hex(), &captured.manifest.label, None, failure_run_hash.as_deref()).await? {
+                return Ok(OutputAttempt::FailureAdvanced(advance));
+            }
         }
         let verdict = dispatch(ctx.clone(), delivered_artifact).await?;
         if terminal && matches!(verdict, DeliveryVerdict::Admitted { .. }) {
@@ -1680,8 +1711,14 @@ impl OwnerHandoff {
             if entry.file_name().to_str() != Some(format!("{emission}.receipt.json").as_str()) {
                 return Err("owner succession receipt changed its immutable artifact identity".into());
             }
-            for (edge, emission, authority_seq) in [(&topology.receipt, emission.clone(), receipt.source_seq),
-                (&topology.readiness, format!("{emission}-idle"), selected.movement.seq.0)] {
+            for (edge, emission, authority_seq, uses_selected) in [
+                (&topology.receipt, emission.clone(), receipt.source_seq, false),
+                (&topology.receipt, emission.clone(), selected.movement.seq.0, true),
+                (&topology.readiness, format!("{emission}-idle"), selected.movement.seq.0, true),
+            ] {
+                if uses_selected && edge == &topology.receipt && selected.movement.seq.0 == receipt.source_seq {
+                    continue;
+                }
                 let generation = continuation::digest(&json!({"before":before_hash,"emission":emission,"edge":edge,"source_seq":authority_seq}))?;
                 if body.correlation_id.as_deref() != Some(format!("code-mode-authoring:{}:{generation}", formation.worker_environment_id).as_str()) { continue; }
                 if receipt.source_seq >= transition.call.seq.0 { return Err("owner succession receipt has no earlier admitted cause".into()); }
@@ -1728,7 +1765,7 @@ impl OwnerHandoff {
                     octopus_run_authoring::validate_unchanged_admitted_checkpoint(&Self::authority_snapshot(ctx, selected)?,
                         &Self::authority_snapshot(ctx, &delivered_source)?, &output_checkpoint)?;
                     selected
-                } else { &cause };
+                } else if uses_selected { selected } else { &cause };
                 let runtime = authority.envelope.runtime().map_err(|e| e.to_string())?;
                 let call_runtime = transition.call.runtime().ok_or("owner succession write has no admitted coordinate")?;
                 if call_runtime.checkpoint != runtime.checkpoint || call_runtime.epoch != runtime.epoch {

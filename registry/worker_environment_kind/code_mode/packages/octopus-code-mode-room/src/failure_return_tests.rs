@@ -207,6 +207,31 @@ async fn readiness_failure_survives_its_consumed_checkpoint_without_reexecution(
         .await.unwrap();
 }
 
+#[tokio::test]
+async fn readiness_replay_skips_duplicate_receipt_install() {
+    tokio::time::timeout(std::time::Duration::from_secs(45), run_local_fixture(routed_frontiers_use_actual_runtime_and_file_write(FrontierCase::ReadinessReplay))).await.unwrap();
+}
+
+pub(super) async fn actual_readiness_replay(
+    admission: &std::sync::Arc<FrontierAdmission>, handoff: &std::sync::Arc<actual_owner_handoff::OwnerHandoff>,
+    formation: &WorkerEnvironmentFormation, input: &(u64, ToolCallArtifact, InterfaceInvocationEnvelope), room: &CodeModeRoom, kind: &WorkerEnvKindSpec,
+) {
+    let ctx = admission.door.lock().await.context.clone();
+    let source = admission.door.lock().await.output_source(input.0, &input.2, formation).unwrap();
+    admission.fail_after_nested_output.store(true, Ordering::SeqCst);
+    assert_eq!(admission.run(room, handoff, formation, kind, input.clone()).await.unwrap_err(), "fixture interrupted after admitted nested output");
+    let result = ToolResultArtifact::success(&input.1.tool, input.1.correlation_id.clone(), json!({"state":"readiness_observed","cell_id":"2","output_retained":true}));
+    let file = InterfaceArtifactFile::write(ctx.interface_var_dir().join("failure-artifacts"), &result.label, &serde_json::to_vec(&result).unwrap()).unwrap();
+    let adm = admission.clone();
+    let first: octopus_tool_door_runtime::ToolDoorOutputDispatch = std::sync::Arc::new(move |_, a| { let adm = adm.clone(); Box::pin(async move { adm.arrive(DOOR, &a).await?; Err("interrupted before readiness".into()) }) });
+    assert_eq!(handoff.callback().output(ctx.clone(), source.clone(), file.clone(), first).await.unwrap_err(), "interrupted before readiness");
+    let settled = admission.deliveries.lock().unwrap().iter().find(|r| r.from.as_str() == DOOR && r.file.read_payload_bytes().unwrap() == file.read_payload_bytes().unwrap()).unwrap().seq;
+    let writes = admission.file_writes.load(Ordering::SeqCst);
+    let cached: octopus_tool_door_runtime::ToolDoorOutputDispatch = std::sync::Arc::new(move |_, _| Box::pin(async move { Ok(DeliveryVerdict::Admitted { seq: settled }) }));
+    assert!(matches!(actual_owner_handoff::OwnerHandoff::new().callback().output(ctx, source, file, cached).await.unwrap(), DeliveryVerdict::Admitted { seq } if seq == settled));
+    assert_eq!(admission.file_writes.load(Ordering::SeqCst), writes + 1, "replaying an admitted receipt must only install readiness");
+}
+
 pub(super) async fn actual_readiness_failure_return(
     admission: &std::sync::Arc<FrontierAdmission>, handoff: &std::sync::Arc<actual_owner_handoff::OwnerHandoff>,
     formation: &WorkerEnvironmentFormation, input: &(u64, ToolCallArtifact, InterfaceInvocationEnvelope), durable: &Path,
