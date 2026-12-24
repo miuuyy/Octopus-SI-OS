@@ -432,7 +432,7 @@ jobs:
           npm --prefix app run test:headless-setup
 
   native-client:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 30
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
@@ -504,7 +504,7 @@ jobs:
           npm --prefix app run test:cli
 
   native-contracts:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 30
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
@@ -564,7 +564,7 @@ jobs:
           | (binary(=maintenance_observer) & test(=movement_gate::scripted_provider_request_receives_exact_projected_evidence))'
 
   tool-continuations:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 90
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
