@@ -543,10 +543,25 @@ jobs:
           tool: nextest
 
       - name: Install declared OCR verifier executable
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install tesseract
+        id: ocr-verifier
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: ocr
+          condarc: |
+            channels:
+              - conda-forge
+            channel_priority: strict
+          create-args: tesseract
+          init-shell: none
+          generate-run-shell: false
+          cache-environment: true
+
+      - name: Expose declared OCR verifier executable on PATH
+        run: |
+          mkdir -p "$RUNNER_TEMP/ocr-bin"
+          ln -sf "${{ steps.ocr-verifier.outputs.environment-path }}/bin/tesseract" "$RUNNER_TEMP/ocr-bin/tesseract"
+          "$RUNNER_TEMP/ocr-bin/tesseract" --version
+          echo "$RUNNER_TEMP/ocr-bin" >> "$GITHUB_PATH"
 
       - name: Interface executable freshness and receipt checks
         run: cargo nextest run --locked -p octopus-interface-transport --lib -E 'test(imported_executable_receipt_) | test(life_fingerprint_) | test(reconciliation_reads_) | test(private_env) | test(clean_boot_restores) | test(scan_between_task_exit_and_sleep_notice)'
