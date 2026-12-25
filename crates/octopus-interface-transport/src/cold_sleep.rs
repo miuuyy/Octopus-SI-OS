@@ -271,16 +271,24 @@ impl InterfaceActivationReconciler {
         }
         if let (Some(frontier), Some(root)) = (frontier, &self.durable_root)
             && bytes.len() as u64 <= LIMIT
-            && let Ok(mut saved) = serde_json::from_slice::<CleanStop>(&bytes)
+            && let Ok(saved) = serde_json::from_slice::<CleanStop>(&bytes)
             && saved.matches(root)?
         {
-            saved.sleepers.retain(|id, point| {
-                point.through <= frontier.rows
-                    && frontier.latest.get(id).is_none_or(|n| *n < point.through)
-            });
-            self.cold_sleep = saved.sleepers.clone();
             #[cfg(unix)]
-            if !saved.sleepers.is_empty() {
+            let original_count = saved.sleepers.len();
+            self.cold_sleep = saved.sleepers.into_iter()
+                .filter(|(id, point)| {
+                    point.through <= frontier.rows
+                        && frontier.latest.get(id).is_none_or(|n| *n < point.through)
+                }).collect();
+            #[cfg(unix)]
+            if !self.cold_sleep.is_empty() {
+                let mut saved = CleanStop { sleepers: self.cold_sleep.clone(), ..saved };
+                if original_count == saved.sleepers.len() && saved.prefix_blake3.is_some() {
+                    self.sleep_journal.published = saved.sleepers.keys().cloned().collect();
+                    self.sleep_journal.receipt = Some(saved);
+                    return Ok(());
+                }
                 if saved.prefix_blake3.is_none() {
                     let hash = hash_prefix(&root.join("movements.jsonl"), Some(saved.ledger.2), None)?;
                     if hash.stamp != saved.ledger {
@@ -291,7 +299,7 @@ impl InterfaceActivationReconciler {
                     saved.prefix_blake3 = Some(hash.hasher.finalize().to_hex().to_string());
                     self.sleep_journal.hashed = Some(hash);
                 }
-                return self.publish_sleep(saved);
+                return self.replace_or_disarm_sleep(saved);
             }
         }
         #[cfg(unix)]
@@ -368,11 +376,20 @@ impl InterfaceActivationReconciler {
     }
 
     #[cfg(unix)]
+    fn replace_or_disarm_sleep(&mut self, cache: CleanStop) -> io::Result<()> {
+        if let Err(error) = self.publish_sleep(cache) {
+            tracing::warn!(%error, "could not replace sleep checkpoint; invalidating it before lift");
+            self.disarm_live_sleep()?;
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
     pub(super) fn retain_sleep(&mut self, keep: impl Fn(&InterfaceId) -> bool) -> io::Result<()> {
         if let Some(mut cache) = self.sleep_journal.receipt.take() {
             cache.sleepers.retain(|id, _| keep(id));
             if !cache.sleepers.is_empty() {
-                return self.publish_sleep(cache);
+                return self.replace_or_disarm_sleep(cache);
             }
         }
         self.disarm_live_sleep()

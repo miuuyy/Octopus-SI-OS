@@ -189,11 +189,12 @@ still open. An idle run record alone does not establish that a shared provider
 is quiescent. A subsequent addressed input or control wakes a sleeping provider.
 Its input intake sleeps when no input is pending.
 
-On Unix the supervisor retains declared sleep across restarts. An orderly
-stop pins the exact ledger file. A live checkpoint pins a verified prefix by
+On Unix the supervisor retains eligible sleep declarations across restarts.
+An orderly stop pins the exact ledger file. A live checkpoint pins a verified prefix by
 identity, length and BLAKE3. Startup checks the ledger and keeps a durable
 checkpoint for unaffected sleepers. Before lifting a covered interface or
-removing its binding, the supervisor atomically removes its entry. Restored
+removing its binding, the supervisor atomically removes its entry
+or invalidates the checkpoint if replacement fails. Restored
 sleep requires the same binding and life fingerprint. A movement reader
 also requires no addressed movement at or beyond its first unread sequence.
 

@@ -3194,6 +3194,61 @@ mod interface_life_switch_tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn repeated_recovery_keeps_a_valid_prefix_until_the_next_addressed_append() {
+        use octopus_ledger::{Endpoint, Lamport, Movement, MovementKind, Seq, TraceId};
+        use std::io::Write;
+        use std::os::unix::fs::MetadataExt;
+
+        let lives = ShLives::new();
+        let state = lives.home.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let cache = state.join("life-clean-stop.json");
+        let log = lives.durable.join("movements.jsonl");
+        std::fs::write(&log, "").unwrap();
+        let names = ["sleep_left", "sleep_right"];
+        for name in names {
+            lives.life(name, r#"printf '%s\n' "$1" "$2""#,
+                &[ready_frame(), serde_json::json!({"kind":"asleep","through_seq":0})], &[]);
+        }
+        lives.bind("run_sleep", &names);
+        let new_host = || lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        let mut first = new_host();
+        first.reconcile_once().await.unwrap();
+        pump_life_events(&mut first, "both readers sleep", |r| {
+            r.lifted.len() == 2 && r.lifted.values().all(|l| l.sleeping)
+        }).await;
+        first.remember_sleep().unwrap();
+        first.stop_all_lives().await;
+
+        let mut restarted = new_host();
+        restarted.restore_sleep(Some(BootMovementFrontier::default())).unwrap();
+        assert_eq!(restarted.reconcile_once().await.unwrap(), 0);
+        drop(restarted);
+        let retained = std::fs::File::open(&cache).unwrap();
+        let mut again = new_host();
+        again.restore_sleep(Some(BootMovementFrontier::default())).unwrap();
+        assert_eq!(again.reconcile_once().await.unwrap(), 0);
+        assert_eq!(std::fs::metadata(&cache).unwrap().ino(), retained.metadata().unwrap().ino());
+        drop(again);
+
+        let append = Movement {
+            seq: Seq(0), lamport: Lamport(1), recorded_at_unix_ms: 0,
+            trace: TraceId("append".into()), kind: MovementKind::InterfaceOutbound,
+            from: Endpoint::Interface("source".into()), to: Endpoint::Interface(names[0].into()),
+            artifact: None, invocation_metadata: None,
+        };
+        writeln!(std::fs::OpenOptions::new().append(true).open(log).unwrap(), "{}",
+            serde_json::to_string(&append).unwrap()).unwrap();
+        let mut recovered = new_host();
+        recovered.restore_sleep(Some(BootMovementFrontier::from_movements(&[append]))).unwrap();
+        assert_eq!(recovered.reconcile_once().await.unwrap(), 1);
+        assert!(recovered.lifted.contains_key(&InterfaceId::new(names[0])));
+        assert!(recovered.cold_sleep.contains_key(&InterfaceId::new(names[1])));
+        lives.stop(recovered).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn cancel_during_reconciliation_keeps_clean_sleep_but_a_changed_ledger_invalidates_it() {
         let lives = ShLives::new();
         std::fs::create_dir_all(lives.home.join("state")).unwrap();
