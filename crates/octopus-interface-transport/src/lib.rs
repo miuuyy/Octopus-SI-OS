@@ -2423,6 +2423,22 @@ mod interface_life_switch_tests {
     }
 
     #[test]
+    fn only_home_storage_probes_skip_host_reconciliation() {
+        let root = Path::new("/octopus-home");
+        let roots = watch_roots(root);
+        let name = ".octopus-client-storage-11111111-2222-4333-abcd-555555555555";
+        let probe = watch_event(root.join(name));
+        let classify = |event| classify_interface_watch_event(&event, &roots);
+        assert_eq!(classify(probe.clone()), WatchReconcile::None);
+        assert_eq!(classify(probe.clone().add_path(roots.run_records.join("task.json"))), WatchReconcile::RunRecordsOnly);
+        assert_eq!(classify(probe.clone().add_path(root.join("host.json"))), WatchReconcile::Full);
+        assert_eq!(classify(probe.set_flag(notify::event::Flag::Rescan)), WatchReconcile::Full);
+        assert_eq!(classify(watch_event(roots.interface_registry.join(name))), WatchReconcile::Full);
+        assert_eq!(classify(watch_event(root.join(format!("{name}.tmp")))), WatchReconcile::Full);
+        assert_eq!(classify(watch_event(root.join(name.replace("4333", "5333")))), WatchReconcile::Full);
+    }
+
+    #[test]
     fn watch_classification_keeps_run_record_updates_scoped() {
         let root = Path::new("/octopus-home");
         let roots = watch_roots(root);
