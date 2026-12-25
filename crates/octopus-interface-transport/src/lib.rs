@@ -1979,6 +1979,20 @@ fn classify_interface_watch_event(
     event: &notify::Event,
     roots: &InterfaceWatchRoots,
 ) -> WatchReconcile {
+    fn is_storage_probe(path: &Path) -> bool {
+        let Some(id) = path.file_name().and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(".octopus-client-storage-"))
+        else {
+            return false;
+        };
+        id.len() == 36 && id.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            14 => byte == b'4',
+            19 => matches!(byte, b'8' | b'9' | b'a' | b'b'),
+            _ => matches!(byte, b'0'..=b'9' | b'a'..=b'f'),
+        })
+    }
+
     if event.need_rescan() {
         return WatchReconcile::Full;
     }
@@ -1994,7 +2008,7 @@ fn classify_interface_watch_event(
     let mut scope = WatchReconcile::None;
     for path in &event.paths {
         if path.starts_with(&roots.interface_registry)
-            || path.parent() == Some(roots.host_directory.as_path())
+            || (path.parent() == Some(roots.host_directory.as_path()) && !is_storage_probe(path))
         {
             return WatchReconcile::Full;
         }
