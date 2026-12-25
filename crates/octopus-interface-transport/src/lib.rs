@@ -3326,6 +3326,43 @@ mod interface_life_switch_tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn control_socket_restores_without_lifting_until_knocked() {
+        use std::io::Write;
+        use sha2::{Digest, Sha256};
+        let lives = ShLives::new();
+        let name = "restored_control";
+        let interface = InterfaceId::new(name);
+        let digest = hex::encode(Sha256::digest(name.as_bytes()));
+        let socket = lives.home.join("app-server-control").join(format!("{}.sock", &digest[..24]));
+        let count = lives.var_dir(name).join("count");
+        let frames = [ready_frame(), serde_json::json!({"kind": "asleep", "sockets": [socket]})];
+        lives.life(name, &format!("echo lift >> '{}'; printf '%s\\n' \"$1\" \"$2\"", count.display()), &frames, &[&count]);
+        lives.bind("run_control", &[name]);
+        std::fs::create_dir_all(lives.home.join("state")).unwrap();
+        std::fs::write(lives.durable.join("movements.jsonl"), "").unwrap();
+        let mut first = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        first.reconcile_once().await.unwrap();
+        pump_life_events(&mut first, "control socket asleep", |r| r.lifted[&interface].sleeping).await;
+        first.remember_sleep().unwrap();
+        first.stop_all_lives().await;
+        let mut next = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        next.restore_sleep(Some(BootMovementFrontier::default())).unwrap();
+        assert_eq!(next.reconcile_once().await.unwrap(), 0);
+        assert_eq!(next.await_initial_readiness(0, 0, None).await.unwrap(), 0);
+        next.movement_reached(interface.clone(), 0).await;
+        assert!(next.lifted[&interface].sleeping);
+        assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
+        let mut caller = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        caller.write_all(b"knock\n").unwrap();
+        pump_life_events(&mut next, "control socket woken", |_| {
+            std::fs::read_to_string(&count).unwrap().lines().count() == 2
+        }).await;
+        assert!(next.failures.borrow().is_empty());
+        lives.stop(next).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn a_held_socket_wakes_its_life_on_a_first_word_and_hands_the_caller_over() {
         use std::io::Write;
         use std::os::unix::fs::MetadataExt;
