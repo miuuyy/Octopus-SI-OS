@@ -545,7 +545,7 @@ impl InterfaceActivationReconciler {
         let mentioned = self.run_index.interfaces_requiring_life();
         #[cfg(unix)]
         if !self.sleep_journal.published.is_subset(&mentioned) {
-            self.disarm_live_sleep().map_err(|e| format!("cannot disarm unbound sleep checkpoint: {e}"))?;
+            self.retain_sleep(|id| mentioned.contains(id)).map_err(|e| format!("cannot disarm unbound sleep checkpoint: {e}"))?;
             self.defer_sleep_checkpoint();
         }
         self.cold_sleep.retain(|id, _| mentioned.contains(id));
@@ -707,7 +707,7 @@ impl InterfaceActivationReconciler {
             }
             #[cfg(unix)]
             if self.sleep_journal.published.contains(&interface) {
-                self.disarm_live_sleep().map_err(|e| format!("cannot disarm sleeping life before lift: {e}"))?;
+                self.retain_sleep(|id| id != &interface).map_err(|e| format!("cannot disarm sleeping life before lift: {e}"))?;
                 self.defer_sleep_checkpoint();
             }
             let existing = self.lifted.get(&interface);
@@ -937,7 +937,7 @@ impl InterfaceActivationReconciler {
     async fn stop_all_lives(&mut self) {
         // Cancellation can reach a scoped reconcile before the outer select.
         // Capture the proved sleepers before either path tears them down.
-        if self.live && self.root_cancel.is_cancelled() && self.movement_wakes.is_some()
+        if self.root_cancel.is_cancelled() && std::mem::take(&mut self.live) && self.movement_wakes.is_some()
             && let Err(error) = self.remember_sleep() {
             tracing::warn!(%error, "could not retain sleeping lives for clean restart");
         }
@@ -1528,7 +1528,7 @@ impl InterfaceActivationReconciler {
         let mentioned = self.run_index.interfaces_requiring_life();
         #[cfg(unix)]
         if !self.sleep_journal.published.is_subset(&mentioned) {
-            self.disarm_live_sleep().map_err(|e| format!("cannot disarm unbound sleep checkpoint: {e}"))?;
+            self.retain_sleep(|id| mentioned.contains(id)).map_err(|e| format!("cannot disarm unbound sleep checkpoint: {e}"))?;
             self.defer_sleep_checkpoint();
         }
         self.cold_sleep.retain(|id, _| mentioned.contains(id));
@@ -2997,7 +2997,7 @@ mod interface_life_switch_tests {
             .unwrap();
         r.reconcile_once().await.unwrap();
         assert_eq!(r.cold_sleep.len(), 1);
-        assert!(!cache.exists() && r.lifted.is_empty());
+        assert!(cache.is_file() && r.lifted.is_empty());
         assert_eq!(count_lifts(), 1);
 
         r.live = true;
@@ -3011,6 +3011,7 @@ mod interface_life_switch_tests {
         out.sync_all().unwrap();
         drop(out);
         r.movement_reached(id.clone(), 1).await;
+        assert!(!cache.exists());
         tokio::time::timeout(Duration::from_secs(8), async {
             while !r.lifted[&id].handle.is_finished() {
                 tokio::task::yield_now().await;
@@ -3206,14 +3207,16 @@ mod interface_life_switch_tests {
         first.cold_sleep.insert("cold".into(), cold_sleep::SleepPoint {
             through: 0, fingerprint: ContentHash::of_bytes(b"fixture"),
         });
+        first.save_historical_sleep(0).await.unwrap();
         first.root_cancel.cancel();
         assert!(first.reconcile_run_records_change().await.is_err());
+        first.stop_all_lives().await;
         let cache = lives.home.join("state/life-clean-stop.json");
         let saved = std::fs::read(&cache).unwrap();
         let mut next = lives.reconciler(tokio::sync::mpsc::channel(4).0);
         next.restore_sleep(Some(BootMovementFrontier::default())).unwrap();
         assert_eq!(next.cold_sleep.len(), 1);
-        assert!(!cache.exists());
+        assert!(cache.is_file());
         std::fs::write(&cache, saved).unwrap();
         std::fs::write(&log, b"changed").unwrap();
         let mut changed = lives.reconciler(tokio::sync::mpsc::channel(4).0);

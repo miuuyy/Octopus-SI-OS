@@ -264,35 +264,41 @@ impl InterfaceActivationReconciler {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
         };
-        // Consume the cache durably before any lift; a crash now costs a cold start.
+        let mut bytes = Vec::new();
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        if file.metadata()?.is_file() {
+            file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        }
+        if let (Some(frontier), Some(root)) = (frontier, &self.durable_root)
+            && bytes.len() as u64 <= LIMIT
+            && let Ok(mut saved) = serde_json::from_slice::<CleanStop>(&bytes)
+            && saved.matches(root)?
+        {
+            saved.sleepers.retain(|id, point| {
+                point.through <= frontier.rows
+                    && frontier.latest.get(id).is_none_or(|n| *n < point.through)
+            });
+            self.cold_sleep = saved.sleepers.clone();
+            #[cfg(unix)]
+            if !saved.sleepers.is_empty() {
+                if saved.prefix_blake3.is_none() {
+                    let hash = hash_prefix(&root.join("movements.jsonl"), Some(saved.ledger.2), None)?;
+                    if hash.stamp != saved.ledger {
+                        self.cold_sleep.clear();
+                        std::fs::remove_file(&path)?;
+                        return octopus_file_storage::sync_directory_all(path.parent().unwrap());
+                    }
+                    saved.prefix_blake3 = Some(hash.hasher.finalize().to_hex().to_string());
+                    self.sleep_journal.hashed = Some(hash);
+                }
+                return self.publish_sleep(saved);
+            }
+        }
         #[cfg(unix)]
         std::fs::remove_file(&path)?;
         #[cfg(windows)]
         octopus_file_storage::windows::remove_file(&path)?;
-        octopus_file_storage::sync_directory_all(path.parent().unwrap())?;
-        let Some(frontier) = frontier else {
-            return Ok(());
-        };
-        let Some(root) = &self.durable_root else {
-            return Ok(());
-        };
-        if !file.metadata()?.is_file() {
-            return Ok(());
-        }
-        const LIMIT: u64 = 8 * 1024 * 1024;
-        let mut bytes = Vec::new();
-        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 <= LIMIT
-            && let Ok(saved) = serde_json::from_slice::<CleanStop>(&bytes)
-            && saved.matches(root)?
-        {
-            self.cold_sleep = saved.sleepers.into_iter()
-                .filter(|(id, point)| {
-                    point.through <= frontier.rows
-                        && frontier.latest.get(id).is_none_or(|n| *n < point.through)
-                }).collect();
-        }
-        Ok(())
+        octopus_file_storage::sync_directory_all(path.parent().unwrap())
     }
 
     fn sleepers(&self) -> BTreeMap<InterfaceId, SleepPoint> {
@@ -315,12 +321,12 @@ impl InterfaceActivationReconciler {
     }
 
     pub(super) fn remember_sleep(&mut self) -> io::Result<()> {
-        #[cfg(unix)]
-        self.disarm_live_sleep()?;
         let Some(root) = &self.durable_root else {
             return Ok(());
         };
         let sleepers = self.sleepers();
+        #[cfg(unix)]
+        if sleepers.is_empty() { return self.disarm_live_sleep(); }
         if !sleepers.is_empty() {
             self.write_sleep(&CleanStop {
                 ledger: stamp(root)?,
@@ -332,10 +338,6 @@ impl InterfaceActivationReconciler {
     }
 
     fn write_sleep(&self, cache: &CleanStop) -> io::Result<()> {
-        #[cfg(unix)]
-        use std::os::unix::fs::OpenOptionsExt;
-        // A missing/torn receipt costs cold lifts. Never open an existing
-        // inode for truncation, and never run a covered life before disarm.
         let bytes = serde_json::to_vec(cache)?;
         if bytes.len() > 8 * 1024 * 1024 {
             return Err(io::Error::other("sleep checkpoint exceeds size limit"));
@@ -344,14 +346,36 @@ impl InterfaceActivationReconciler {
         #[cfg(windows)]
         let mut f = octopus_file_storage::windows::create_private_file(&path)?;
         #[cfg(unix)]
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
+        let mut f = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
         f.write_all(&bytes)?;
+        #[cfg(unix)]
+        f.as_file_mut().sync_all()?;
+        #[cfg(windows)]
         f.sync_all()?;
+        #[cfg(unix)]
+        f.persist(&path).map_err(|error| error.error)?;
         octopus_file_storage::sync_directory_all(path.parent().unwrap())
+    }
+
+    #[cfg(unix)]
+    fn publish_sleep(&mut self, cache: CleanStop) -> io::Result<()> {
+        self.sleep_journal.published.extend(cache.sleepers.keys().cloned());
+        self.sleep_journal.receipt = None;
+        self.write_sleep(&cache)?;
+        self.sleep_journal.published.retain(|id| cache.sleepers.contains_key(id));
+        self.sleep_journal.receipt = Some(cache);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    pub(super) fn retain_sleep(&mut self, keep: impl Fn(&InterfaceId) -> bool) -> io::Result<()> {
+        if let Some(mut cache) = self.sleep_journal.receipt.take() {
+            cache.sleepers.retain(|id, _| keep(id));
+            if !cache.sleepers.is_empty() {
+                return self.publish_sleep(cache);
+            }
+        }
+        self.disarm_live_sleep()
     }
 
     #[cfg(unix)]
@@ -366,6 +390,7 @@ impl InterfaceActivationReconciler {
             Err(e) => return Err(e),
         }
         std::fs::File::open(path.parent().unwrap())?.sync_all()?;
+        self.sleep_journal.receipt = None;
         self.sleep_journal.published.clear();
         Ok(())
     }
@@ -416,13 +441,7 @@ impl InterfaceActivationReconciler {
         let ledger = state.stamp;
         let prefix_blake3 = Some(state.hasher.finalize().to_hex().to_string());
         self.sleep_journal.hashed = Some(state);
-        self.disarm_live_sleep()?;
-        // A failed sync has uncertain publication. Remember this superset
-        // before writing, so even that case must disarm before a matching lift.
-        self.sleep_journal
-            .published
-            .extend(sleepers.keys().cloned());
-        self.write_sleep(&CleanStop {
+        self.publish_sleep(CleanStop {
             ledger,
             prefix_blake3,
             sleepers,
@@ -434,6 +453,7 @@ impl InterfaceActivationReconciler {
 #[derive(Default)]
 pub(super) struct SleepJournal {
     pub published: BTreeSet<InterfaceId>,
+    receipt: Option<CleanStop>,
     pub scheduled: bool,
     hashed: Option<PrefixHash>,
 }
