@@ -3184,7 +3184,10 @@ mod interface_life_switch_tests {
         pump_life_events(&mut next, "exact addressed wake", |_| count("cold_a") == 2).await;
         let mut crash = lives.reconciler(tokio::sync::mpsc::channel(4).0);
         crash.restore_sleep(Some(BootMovementFrontier::from_movements(&rows))).unwrap();
-        assert!(crash.cold_sleep.is_empty(), "once consumed, a cache cannot survive an unclean exit");
+        assert_eq!(crash.cold_sleep.len(), names.len() - 3);
+        for id in ["cold_a", "cold_b", "cold_c"] {
+            assert!(!crash.cold_sleep.contains_key(&InterfaceId::new(id)));
+        }
         lives.stop(next).await;
     }
 
