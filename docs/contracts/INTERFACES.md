@@ -150,7 +150,7 @@ received and answered no frame, with no open connection and no hand-in in
 flight.
 
 On Unix a life sleeping solely on its standard app-server control socket
-is an exception to the socket startup rule below. The supervisor derives
+is an exception to normal socket startup. The supervisor derives
 the path from the interface ID and restores the listener after a verified
 restart. The checkpoint stores no socket path. The first caller wakes the life.
 
