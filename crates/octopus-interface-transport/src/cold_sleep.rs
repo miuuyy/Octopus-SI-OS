@@ -195,6 +195,25 @@ impl VerifiedReaderPrefix {
 pub(super) struct SleepPoint {
     pub fingerprint: ContentHash,
     pub through: u64,
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub socket_only: bool,
+}
+
+impl SleepPoint {
+    pub(super) fn socket_only(&self) -> bool {
+        #[cfg(unix)]
+        { self.socket_only }
+        #[cfg(not(unix))]
+        { false }
+    }
+}
+
+#[cfg(unix)]
+fn control_socket(home: &Path, interface: &InterfaceId) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(interface.as_str().as_bytes());
+    home.join("app-server-control").join(format!("{}.sock", hex::encode(&digest[..12])))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -288,7 +307,7 @@ impl InterfaceActivationReconciler {
         {
             self.cold_sleep = saved.sleepers.into_iter()
                 .filter(|(id, point)| {
-                    point.through <= frontier.rows
+                    point.socket_only() || point.through <= frontier.rows
                         && frontier.latest.get(id).is_none_or(|n| *n < point.through)
                 }).collect();
         }
@@ -298,20 +317,62 @@ impl InterfaceActivationReconciler {
     fn sleepers(&self) -> BTreeMap<InterfaceId, SleepPoint> {
         let mut sleepers = self.cold_sleep.clone();
         for (id, life) in &self.lifted {
+            if !life.sleeping {
+                continue;
+            }
             #[cfg(unix)]
-            if life.held_sockets.is_some() { continue; }
-            if life.sleeping && let Some(through) = life.asleep_through
-            {
-                sleepers.insert(
-                    id.clone(),
-                    SleepPoint {
-                        through,
-                        fingerprint: life.fingerprint,
-                    },
-                );
+            if let Some(held) = &life.held_sockets {
+                if life.asleep_through.is_none()
+                    && held.single_path.as_ref() == Some(&control_socket(&self.octopus_home, id))
+                {
+                    sleepers.insert(id.clone(), SleepPoint {
+                        through: 0, fingerprint: life.fingerprint, socket_only: true,
+                    });
+                }
+                continue;
+            }
+            if let Some(through) = life.asleep_through {
+                sleepers.insert(id.clone(), SleepPoint {
+                    through,
+                    fingerprint: life.fingerprint,
+                    #[cfg(unix)]
+                    socket_only: false,
+                });
             }
         }
         sleepers
+    }
+
+    #[cfg(unix)]
+    pub(super) fn restore_socket(
+        &mut self,
+        interface: &InterfaceId,
+        fingerprint: ContentHash,
+        socket_roots: Vec<PathBuf>,
+    ) -> Result<(), String> {
+        let path = control_socket(&self.octopus_home, interface);
+        let lift_id = self.next_lift_id;
+        self.next_lift_id = lift_id.checked_add(1).ok_or("interface life lift id overflowed")?;
+        let listener = bind_held_socket(&path, &socket_roots)?;
+        let held = hold_sockets(interface, lift_id, vec![(path, listener, Vec::new())], self.life_exit_tx.clone())?;
+        self.lifted.insert(interface.clone(), LiftedInterfaceLife {
+            lift_id,
+            fingerprint,
+            cancel: self.root_cancel.child_token(),
+            handle: None,
+            started_at: Instant::now(),
+            restart_attempt: 0,
+            died_at: None,
+            retry_not_before: None,
+            waking: false,
+            ended: true,
+            sleeping: true,
+            woken: false,
+            asleep_through: None,
+            socket_roots,
+            held_sockets: Some(held),
+        });
+        Ok(())
     }
 
     pub(super) fn remember_sleep(&mut self) -> io::Result<()> {
@@ -398,6 +459,7 @@ impl InterfaceActivationReconciler {
         sleepers.retain(|id, point| {
             // Do not turn a recent workload (or a claimed future through_seq)
             // into a cold sleeper. The next boot folds actual addressed wakes.
+            if point.socket_only() { return true; }
             point.through = point.through.min(boot_rows);
             self.latest_movements
                 .get(id)

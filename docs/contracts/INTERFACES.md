@@ -189,15 +189,20 @@ still open. An idle run record alone does not establish that a shared provider
 is quiescent. A subsequent addressed input or control wakes a sleeping provider.
 Its input intake sleeps when no input is pending.
 
-On Unix the supervisor can retain a movement-only interface's declared sleep
+On Unix the supervisor can retain an interface's declared sleep
 boundary across a restart. An orderly stop pins the exact ledger file. A
 checkpoint saved during operation pins a verified prefix of that file by
 identity, length and BLAKE3. On startup the supervisor consumes the checkpoint
 before launching any interface. It restores sleep only when the folder is still
-bound, the resolved life fingerprint matches, and the canonical log has no
-addressed movement at or beyond the first unread sequence. Socket owners start
-normally. Before lifting a covered interface or removing its binding, the
+bound and the resolved life fingerprint matches. Movement readers also require
+the canonical log to have no addressed movement at or beyond the first unread
+sequence. Before lifting a covered interface or removing its binding, the
 supervisor durably invalidates the live checkpoint.
+
+For a life sleeping solely on its standard app-server control socket, the
+supervisor reconstructs the path from the interface ID and holds the socket
+until a caller arrives. The checkpoint stores no socket path. Other socket
+owners start normally.
 
 When a life has a ledger read handle, the host may also supply its folder's
 routing summary through the reserved `OCTOPUS_VERIFIED_READER_PREFIX` launch

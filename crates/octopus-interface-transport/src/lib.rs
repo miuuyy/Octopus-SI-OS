@@ -279,7 +279,7 @@ struct LiftedInterfaceLife {
     lift_id: u64,
     fingerprint: ContentHash,
     cancel: CancellationToken,
-    handle: tokio::task::JoinHandle<()>,
+    handle: Option<tokio::task::JoinHandle<()>>,
     started_at: Instant,
     restart_attempt: u32,
     died_at: Option<Instant>,
@@ -297,6 +297,7 @@ struct LiftedInterfaceLife {
 
 #[cfg(unix)]
 struct HeldSockets {
+    single_path: Option<PathBuf>,
     doormen: Vec<tokio::task::JoinHandle<Option<interface_life::InheritedSocket>>>,
     stop: tokio_util::sync::DropGuard,
 }
@@ -304,7 +305,7 @@ struct HeldSockets {
 #[cfg(unix)]
 impl HeldSockets {
     async fn release(self) -> Vec<interface_life::InheritedSocket> {
-        let Self { doormen, stop } = self;
+        let Self { doormen, stop, .. } = self;
         drop(stop);
         let mut sockets = Vec::new();
         for doorman in doormen {
@@ -674,8 +675,25 @@ impl InterfaceActivationReconciler {
                         continue;
                     }
                 };
-            if self.cold_sleep.get(&interface).is_some_and(|point| point.fingerprint == fingerprint) {
-                continue;
+            #[cfg(unix)]
+            let socket_roots = [APP_SERVER_CONTROL_ROOT_SLOT, INTERFACE_LOCAL_IPC_ROOT_SLOT]
+                .into_iter()
+                .filter_map(|slot| interface_root_slots.get(slot).cloned())
+                .collect::<Vec<_>>();
+            if let Some(point) = self.cold_sleep.get(&interface)
+                && point.fingerprint == fingerprint
+            {
+                if !point.socket_only() {
+                    continue;
+                }
+                #[cfg(unix)]
+                {
+                    self.cold_sleep.remove(&interface);
+                    match self.restore_socket(&interface, fingerprint, socket_roots.clone()) {
+                        Ok(()) => continue,
+                        Err(error) => tracing::warn!(%error, "could not restore sleeping socket; lifting normally"),
+                    }
+                }
             }
             self.cold_sleep.remove(&interface);
             #[cfg(unix)]
@@ -765,11 +783,6 @@ impl InterfaceActivationReconciler {
                 #[cfg(unix)]
                 inherited_sockets: interface_life::InheritedSockets::new(inherited_sockets),
             };
-            #[cfg(unix)]
-            let socket_roots = [APP_SERVER_CONTROL_ROOT_SLOT, INTERFACE_LOCAL_IPC_ROOT_SLOT]
-                .into_iter()
-                .filter_map(|slot| ctx.root_slots.get(slot).cloned())
-                .collect::<Vec<_>>();
             let life_sleep = ctx.asleep.clone();
             let lifted_interface = interface.clone();
             let life_exit_tx = self.life_exit_tx.clone();
@@ -833,7 +846,7 @@ impl InterfaceActivationReconciler {
                     lift_id,
                     fingerprint,
                     cancel,
-                    handle,
+                    handle: Some(handle),
                     started_at: Instant::now(),
                     restart_attempt,
                     died_at: None,
@@ -924,7 +937,7 @@ impl InterfaceActivationReconciler {
         self.cold_sleep.remove(interface);
         if let Some(lifted) = self.lifted.remove(interface) {
             lifted.cancel.cancel();
-            if let Err(error) = lifted.handle.await {
+            if let Some(handle) = lifted.handle && let Err(error) = handle.await {
                 tracing::warn!(
                     interface = interface.as_str(),
                     error = %error,
@@ -949,7 +962,7 @@ impl InterfaceActivationReconciler {
             life.cancel.cancel();
         }
         for (interface, life) in lifted {
-            if let Err(error) = life.handle.await {
+            if let Some(handle) = life.handle && let Err(error) = handle.await {
                 tracing::warn!(
                     interface = interface.as_str(),
                     error = %error,
@@ -967,7 +980,8 @@ impl InterfaceActivationReconciler {
     ) -> Result<usize, String> {
         let mut awaiting = self
             .lifted
-            .keys()
+            .iter()
+            .filter_map(|(id, life)| (!life.sleeping).then_some(id))
             .chain(self.deferred_lifts.iter())
             .cloned()
             .collect::<BTreeSet<_>>();
@@ -1142,7 +1156,7 @@ impl InterfaceActivationReconciler {
                 }
                 self.clear_failure(&interface);
                 #[cfg(unix)]
-                if declaration.sockets.is_empty() && declaration.through_seq.is_some() {
+                if declaration.sockets.is_empty() || declaration.through_seq.is_none() {
                     self.defer_sleep_checkpoint();
                 }
                 tracing::debug!(interface = interface.as_str(), "interface life fell asleep");
@@ -1488,7 +1502,7 @@ impl InterfaceActivationReconciler {
 
     async fn reconcile_once(&mut self) -> Result<usize, Box<dyn std::error::Error>> {
         self.reconcile_interface_lives(None).await?;
-        Ok(self.lifted.len())
+        Ok(self.lifted.values().filter(|life| !life.sleeping).count())
     }
 
     async fn reconcile_run_records_change(&mut self) -> Result<(), String> {
@@ -1634,6 +1648,7 @@ fn hold_sockets(
     let stop = CancellationToken::new();
     let stop_guard = stop.clone().drop_guard();
     let mut doormen = Vec::new();
+    let single_path = (sockets.len() == 1).then(|| sockets[0].0.clone());
     for (path, listener, carried) in sockets {
         let nonblocking = |error: std::io::Error| {
             format!("socket '{}' cannot be held: {error}", path.display())
@@ -1659,6 +1674,7 @@ fn hold_sockets(
         )));
     }
     Ok(HeldSockets {
+        single_path,
         doormen,
         stop: stop_guard,
     })
@@ -2340,7 +2356,7 @@ pub async fn prepare_interface_activation_reconciler(
         frontier
     });
     reconciler.restore_sleep(frontier)?;
-    let _initial_lift_count = match reconciler.reconcile_once().await {
+    let initial_lift_count = match reconciler.reconcile_once().await {
         Ok(count) => count,
         Err(error) => {
             reconciler.stop_all_lives().await;
@@ -2356,7 +2372,7 @@ pub async fn prepare_interface_activation_reconciler(
         })
         .map(|(interface, error)| (interface.clone(), error.clone()))
         .collect::<Vec<_>>();
-    let total = reconciler.lifted.len() + reconciler.deferred_lifts.len() + preflight_failures.len();
+    let total = initial_lift_count + reconciler.deferred_lifts.len() + preflight_failures.len();
     let initial_task_count = match report {
         Some(report) => {
             report(InterfaceBootEvent::Discovered { total });
@@ -2608,7 +2624,7 @@ mod interface_life_switch_tests {
                     lift_id: index as u64,
                     fingerprint: ContentHash::of_bytes(name.as_bytes()),
                     cancel: life_cancel,
-                    handle,
+                    handle: Some(handle),
                     started_at: Instant::now(),
                     restart_attempt: 0,
                     died_at: None,
@@ -3012,7 +3028,7 @@ mod interface_life_switch_tests {
         drop(out);
         r.movement_reached(id.clone(), 1).await;
         tokio::time::timeout(Duration::from_secs(8), async {
-            while !r.lifted[&id].handle.is_finished() {
+            while !r.lifted[&id].handle.as_ref().unwrap().is_finished() {
                 tokio::task::yield_now().await;
             }
         })
@@ -3105,7 +3121,7 @@ mod interface_life_switch_tests {
         let mut first = lives.reconciler(tokio::sync::mpsc::channel(4).0);
         for n in 0..128 {
             first.cold_sleep.insert(format!("cold{n}").as_str().into(),
-                cold_sleep::SleepPoint { through: 1, fingerprint: ContentHash::of_bytes(b"fixture") });
+                cold_sleep::SleepPoint { through: 1, fingerprint: ContentHash::of_bytes(b"fixture"), socket_only: false });
         }
         first.save_historical_sleep(1).await.unwrap();
         let row1 = row(1,"cold1");
@@ -3201,7 +3217,7 @@ mod interface_life_switch_tests {
         let (_wake, rx) = interface_movement_wakes();
         first.attach_movement_wakes(rx);
         first.cold_sleep.insert("cold".into(), cold_sleep::SleepPoint {
-            through: 0, fingerprint: ContentHash::of_bytes(b"fixture"),
+            through: 0, fingerprint: ContentHash::of_bytes(b"fixture"), socket_only: false,
         });
         first.root_cancel.cancel();
         assert!(first.reconcile_run_records_change().await.is_err());
@@ -3229,7 +3245,7 @@ mod interface_life_switch_tests {
         r.reconcile_once().await.unwrap();
         let generation = r.lifted[&id].lift_id;
         tokio::time::timeout(Duration::from_secs(8), async {
-            while !r.lifted[&id].handle.is_finished() {
+            while !r.lifted[&id].handle.as_ref().unwrap().is_finished() {
                 tokio::task::yield_now().await;
             }
         }).await.unwrap();
