@@ -191,7 +191,10 @@ Its input intake sleeps when no input is pending.
 
 On Unix the supervisor retains eligible sleep declarations across restarts.
 An orderly stop pins the exact ledger file. A live checkpoint pins a verified prefix by
-identity, length and BLAKE3. Startup checks the ledger and keeps a durable
+identity, length and BLAKE3. On macOS, checkpoints pin the volume UUID when
+available so remounting with a different device number preserves the same
+ledger identity. Older checkpoints still require the original device number.
+Startup checks the ledger and keeps a durable
 checkpoint for unaffected sleepers. Before lifting a covered interface or
 removing its binding, the supervisor atomically removes its entry
 or invalidates the checkpoint if replacement fails. Restored

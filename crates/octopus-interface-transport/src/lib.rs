@@ -3192,6 +3192,68 @@ mod interface_life_switch_tests {
         lives.stop(next).await;
     }
 
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn volume_identity_survives_device_renumbering_without_accepting_stale_sleep() {
+        let lives = ShLives::new();
+        let state = lives.home.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let cache = state.join("life-clean-stop.json");
+        let log = lives.durable.join("movements.jsonl");
+        std::fs::write(&log, "").unwrap();
+        lives.life("reader", r#"printf '%s\n' "$1" "$2""#,
+            &[ready_frame(), serde_json::json!({"kind":"asleep","through_seq":0})], &[]);
+        lives.bind("run_sleep", &["reader"]);
+        let new_host = || lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        let mut first = new_host();
+        first.reconcile_once().await.unwrap();
+        pump_life_events(&mut first, "reader sleeps", |r| {
+            r.lifted.values().any(|life| life.sleeping)
+        }).await;
+        first.remember_sleep().unwrap();
+        first.stop_all_lives().await;
+
+        for clean in [true, false] {
+            let mut saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+            assert_eq!(saved["prefix_blake3"].is_null(), clean);
+            let restore = |receipt: &serde_json::Value| {
+                std::fs::write(&cache, serde_json::to_vec(receipt).unwrap()).unwrap();
+                let mut host = new_host();
+                host.restore_sleep(Some(BootMovementFrontier::default())).unwrap();
+                host
+            };
+            let mut legacy = saved.clone();
+            legacy.as_object_mut().unwrap().remove("volume_uuid");
+            assert_eq!(restore(&legacy).cold_sleep.len(), 1);
+            let upgraded: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+            assert!(upgraded["volume_uuid"].is_array());
+            assert_eq!(upgraded["volume_uuid"], saved["volume_uuid"]);
+            let changed_dev = serde_json::json!(saved["ledger"][0].as_u64().unwrap() ^ 1);
+            legacy["ledger"][0] = changed_dev.clone();
+            assert!(restore(&legacy).cold_sleep.is_empty());
+            let mut wrong_volume = saved.clone();
+            wrong_volume["volume_uuid"][0] =
+                serde_json::json!(saved["volume_uuid"][0].as_u64().unwrap() ^ 1);
+            assert!(restore(&wrong_volume).cold_sleep.is_empty());
+            saved["ledger"][0] = changed_dev;
+            for field in [1, 3] {
+                let mut stale = saved.clone();
+                stale["ledger"][field] = serde_json::json!(saved["ledger"][field].as_u64().unwrap() ^ 1);
+                assert!(restore(&stale).cold_sleep.is_empty());
+            }
+            if !clean {
+                let mut damaged = saved.clone();
+                damaged["prefix_blake3"] = serde_json::json!("wrong");
+                assert!(restore(&damaged).cold_sleep.is_empty());
+            }
+            let mut restored = restore(&saved);
+            assert_eq!(restored.reconcile_once().await.unwrap(), 0);
+            assert_eq!(restored.cold_sleep.len(), 1);
+        }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn repeated_recovery_keeps_a_valid_prefix_until_the_next_addressed_append() {

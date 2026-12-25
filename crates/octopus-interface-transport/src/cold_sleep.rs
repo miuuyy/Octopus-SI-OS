@@ -200,6 +200,9 @@ pub(super) struct SleepPoint {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CleanStop {
+    #[cfg(target_os = "macos")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    volume_uuid: Option<[u8; 16]>,
     ledger: (u64, u64, u64, i64, i64),
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prefix_blake3: Option<String>,
@@ -223,9 +226,59 @@ fn stamp(root: &Path) -> io::Result<(u64, u64, u64, i64, i64)> {
     Ok((volume, index, metadata.len(), windows::change_time(&file)?, metadata.last_write_time() as i64))
 }
 
+#[cfg(target_os = "macos")]
+fn volume_uuid(root: &Path, device: u64) -> Option<[u8; 16]> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(root.join("movements.jsonl")).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.dev() != device {
+        return None;
+    }
+    let mut attributes = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: 0,
+        volattr: libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: 0,
+    };
+    // Darwin returns a four-byte length followed by the requested UUID.
+    let mut buffer = [0u8; 20];
+    // SAFETY: the file stays open and both buffers remain valid for the call.
+    let status = unsafe {
+        libc::fgetattrlist(
+            file.as_raw_fd(),
+            std::ptr::addr_of_mut!(attributes).cast(),
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            0,
+        )
+    };
+    if status != 0 || buffer[..4] != (buffer.len() as u32).to_ne_bytes() {
+        return None;
+    }
+    let uuid = buffer[4..].try_into().ok()?;
+    (uuid != [0; 16]).then_some(uuid)
+}
+
 impl CleanStop {
-    fn matches(&self, root: &Path) -> io::Result<bool> {
+    fn matches(&mut self, root: &Path) -> io::Result<bool> {
         let current = stamp(root)?;
+        #[cfg(target_os = "macos")]
+        if let Some(volume) = self.volume_uuid {
+            if volume_uuid(root, current.0) != Some(volume) {
+                return Ok(false);
+            }
+            // Device numbers can change at reboot. Normalize only after
+            // proving volume identity, including for the clean-to-live hash.
+            self.ledger.0 = current.0;
+        }
         if self.prefix_blake3.is_none() {
             return Ok(self.ledger == current);
         }
@@ -271,7 +324,7 @@ impl InterfaceActivationReconciler {
         }
         if let (Some(frontier), Some(root)) = (frontier, &self.durable_root)
             && bytes.len() as u64 <= LIMIT
-            && let Ok(saved) = serde_json::from_slice::<CleanStop>(&bytes)
+            && let Ok(mut saved) = serde_json::from_slice::<CleanStop>(&bytes)
             && saved.matches(root)?
         {
             #[cfg(unix)]
@@ -284,7 +337,15 @@ impl InterfaceActivationReconciler {
             #[cfg(unix)]
             if !self.cold_sleep.is_empty() {
                 let mut saved = CleanStop { sleepers: self.cold_sleep.clone(), ..saved };
-                if original_count == saved.sleepers.len() && saved.prefix_blake3.is_some() {
+                let unchanged = original_count == saved.sleepers.len() && saved.prefix_blake3.is_some();
+                #[cfg(target_os = "macos")]
+                let unchanged = if saved.volume_uuid.is_none() {
+                    saved.volume_uuid = volume_uuid(root, saved.ledger.0);
+                    unchanged && saved.volume_uuid.is_none()
+                } else {
+                    unchanged
+                };
+                if unchanged {
                     self.sleep_journal.published = saved.sleepers.keys().cloned().collect();
                     self.sleep_journal.receipt = Some(saved);
                     return Ok(());
@@ -336,8 +397,11 @@ impl InterfaceActivationReconciler {
         #[cfg(unix)]
         if sleepers.is_empty() { return self.disarm_live_sleep(); }
         if !sleepers.is_empty() {
+            let ledger = stamp(root)?;
             self.write_sleep(&CleanStop {
-                ledger: stamp(root)?,
+                #[cfg(target_os = "macos")]
+                volume_uuid: volume_uuid(root, ledger.0),
+                ledger,
                 prefix_blake3: None,
                 sleepers,
             })?;
@@ -459,6 +523,8 @@ impl InterfaceActivationReconciler {
         let prefix_blake3 = Some(state.hasher.finalize().to_hex().to_string());
         self.sleep_journal.hashed = Some(state);
         self.publish_sleep(CleanStop {
+            #[cfg(target_os = "macos")]
+            volume_uuid: volume_uuid(&root, ledger.0),
             ledger,
             prefix_blake3,
             sleepers,
