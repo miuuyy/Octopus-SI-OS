@@ -344,7 +344,7 @@ impl InterfaceActivationReconciler {
     }
 
     #[cfg(unix)]
-    pub(super) fn restore_socket(
+    pub(super) async fn restore_socket(
         &mut self,
         interface: &InterfaceId,
         fingerprint: ContentHash,
@@ -353,7 +353,41 @@ impl InterfaceActivationReconciler {
         let path = control_socket(&self.octopus_home, interface);
         let lift_id = self.next_lift_id;
         self.next_lift_id = lift_id.checked_add(1).ok_or("interface life lift id overflowed")?;
-        let listener = bind_held_socket(&path, &socket_roots)?;
+        // A checkpoint is not a live handoff. Never rename over a listener
+        // another process may have opened since the previous host stopped.
+        use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+        let root = socket_roots.iter().find(|root| Some(root.as_path()) == path.parent())
+            .ok_or("control socket is outside the host's socket roots")?;
+        let directory = std::fs::symlink_metadata(root).map_err(|e| e.to_string())?;
+        if !directory.is_dir() {
+            return Err("control socket root is not a directory".into());
+        }
+        if directory.permissions().mode() & 0o777 != 0o700 {
+            std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| e.to_string())?;
+        }
+        match std::fs::symlink_metadata(&path) {
+            Ok(previous) if previous.file_type().is_socket() => {
+                match tokio::net::UnixStream::connect(&path).await {
+                    Ok(_) => return Err("control socket already has a listener".into()),
+                    Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
+                        let current = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+                        if (current.dev(), current.ino()) != (previous.dev(), previous.ino()) {
+                            return Err("control socket changed during recovery".into());
+                        }
+                        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+            Ok(_) => return Err("control socket path is not a socket".into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+        let listener = std::os::unix::net::UnixListener::bind(&path).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
         let held = hold_sockets(interface, lift_id, vec![(path, listener, Vec::new())], self.life_exit_tx.clone())?;
         self.lifted.insert(interface.clone(), LiftedInterfaceLife {
             lift_id,

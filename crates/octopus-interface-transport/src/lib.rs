@@ -689,7 +689,7 @@ impl InterfaceActivationReconciler {
                 #[cfg(unix)]
                 {
                     self.cold_sleep.remove(&interface);
-                    match self.restore_socket(&interface, fingerprint, socket_roots.clone()) {
+                    match self.restore_socket(&interface, fingerprint, socket_roots.clone()).await {
                         Ok(()) => continue,
                         Err(error) => tracing::warn!(%error, "could not restore sleeping socket; lifting normally"),
                     }
@@ -937,6 +937,11 @@ impl InterfaceActivationReconciler {
         self.cold_sleep.remove(interface);
         if let Some(lifted) = self.lifted.remove(interface) {
             lifted.cancel.cancel();
+            // A new host must not see a detached doorman as a live owner.
+            #[cfg(unix)]
+            if let Some(held) = lifted.held_sockets {
+                drop(held.release().await);
+            }
             if let Some(handle) = lifted.handle && let Err(error) = handle.await {
                 tracing::warn!(
                     interface = interface.as_str(),
@@ -957,18 +962,11 @@ impl InterfaceActivationReconciler {
         self.cold_sleep.clear();
         self.deferred_lifts.clear();
         self.imported_executables = interface_life::ImportedExecutableVerification::default();
-        let lifted = std::mem::take(&mut self.lifted);
-        for life in lifted.values() {
+        for life in self.lifted.values() {
             life.cancel.cancel();
         }
-        for (interface, life) in lifted {
-            if let Some(handle) = life.handle && let Err(error) = handle.await {
-                tracing::warn!(
-                    interface = interface.as_str(),
-                    error = %error,
-                    "interface life task could not finish cleanup"
-                );
-            }
+        while let Some(interface) = self.lifted.keys().next().cloned() {
+            self.stop_life(&interface).await;
         }
     }
 
@@ -3342,8 +3340,27 @@ mod interface_life_switch_tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn socket_recovery_does_not_replace_a_live_listener() {
+        use std::os::unix::fs::MetadataExt;
+        use sha2::{Digest, Sha256};
+        let lives = ShLives::new();
+        let root = lives.home.join("app-server-control");
+        let digest = hex::encode(Sha256::digest(b"busy_control"));
+        let socket = root.join(format!("{}.sock", &digest[..24]));
+        let _owner = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let inode = std::fs::metadata(&socket).unwrap().ino();
+        let mut next = lives.reconciler(tokio::sync::mpsc::channel(4).0);
+        let restored = next.restore_socket(&"busy_control".into(), ContentHash::of_bytes(b"fixture"), vec![root]).await;
+        assert_eq!(std::fs::metadata(&socket).unwrap().ino(), inode);
+        assert!(restored.is_err());
+        assert!(next.lifted.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn control_socket_restores_without_lifting_until_knocked() {
-        use std::io::Write;
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
         use sha2::{Digest, Sha256};
         let lives = ShLives::new();
         let name = "restored_control";
@@ -3352,7 +3369,21 @@ mod interface_life_switch_tests {
         let socket = lives.home.join("app-server-control").join(format!("{}.sock", &digest[..24]));
         let count = lives.var_dir(name).join("count");
         let frames = [ready_frame(), serde_json::json!({"kind": "asleep", "sockets": [socket]})];
-        lives.life(name, &format!("echo lift >> '{}'; printf '%s\\n' \"$1\" \"$2\"", count.display()), &frames, &[&count]);
+        let script = format!(
+            r#"echo lift >> '{count}'
+            printf '%s\n' "$1"
+            if [ -z "$OCTOPUS_INHERITED_SOCKETS" ]; then
+                printf '%s\n' "$2"
+                exit
+            fi
+            fd=${{OCTOPUS_INHERITED_SOCKETS##*\[}}
+            fd=${{fd%%\]*}}
+            IFS= read -r word <&$fd
+            printf 'reply:%s\n' "$word" >&$fd
+            IFS= read -r ignored"#,
+            count = count.display(),
+        );
+        lives.life_in("/bin/bash", name, &script, &frames, &[&count]);
         lives.bind("run_control", &[name]);
         std::fs::create_dir_all(lives.home.join("state")).unwrap();
         std::fs::write(lives.durable.join("movements.jsonl"), "").unwrap();
@@ -3361,18 +3392,27 @@ mod interface_life_switch_tests {
         pump_life_events(&mut first, "control socket asleep", |r| r.lifted[&interface].sleeping).await;
         first.remember_sleep().unwrap();
         first.stop_all_lives().await;
+        assert!(std::os::unix::net::UnixStream::connect(&socket).is_err());
+        let root = socket.parent().unwrap();
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut next = lives.reconciler(tokio::sync::mpsc::channel(4).0);
         next.restore_sleep(Some(BootMovementFrontier::default())).unwrap();
         assert_eq!(next.reconcile_once().await.unwrap(), 0);
         assert_eq!(next.await_initial_readiness(0, 0, None).await.unwrap(), 0);
+        assert_eq!(std::fs::metadata(root).unwrap().permissions().mode() & 0o777, 0o700);
         next.movement_reached(interface.clone(), 0).await;
         assert!(next.lifted[&interface].sleeping);
         assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
         let mut caller = std::os::unix::net::UnixStream::connect(&socket).unwrap();
         caller.write_all(b"knock\n").unwrap();
-        pump_life_events(&mut next, "control socket woken", |_| {
-            std::fs::read_to_string(&count).unwrap().lines().count() == 2
+        pump_life_events(&mut next, "control socket woken", |r| {
+            !r.lifted[&interface].waking && !r.lifted[&interface].sleeping
         }).await;
+        caller.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut reply = [0; 12];
+        caller.read_exact(&mut reply).unwrap();
+        assert_eq!(&reply, b"reply:knock\n");
+        assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 2);
         assert!(next.failures.borrow().is_empty());
         lives.stop(next).await;
     }
