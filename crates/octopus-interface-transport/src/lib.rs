@@ -2436,6 +2436,64 @@ mod interface_life_switch_tests {
         assert!(interface_watch_event_requires_reconcile(&event, &roots));
     }
 
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "requires Node.js and native macOS filesystem events"]
+    async fn desktop_storage_check_on_native_watcher() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let roots = watch_roots(&root);
+        for dir in [
+            &roots.interface_registry,
+            &roots.run_records,
+            roots.private_interfaces.as_ref().unwrap(),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let (_watch, mut events) = interface_watcher(&roots).unwrap();
+        // Wait for setup events to settle before measuring the client.
+        let host = root.join("host.json");
+        std::fs::write(&host, "{}").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            assert_eq!(events.recv().await.unwrap().unwrap(), WatchReconcile::Full);
+            while let Ok(event) = tokio::time::timeout(Duration::from_millis(750), events.recv()).await {
+                event.unwrap().unwrap();
+            }
+        }).await.unwrap();
+        let client =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/electron/storageHealth.cjs");
+        for _ in 0..3 {
+            let status = std::process::Command::new("node")
+                .arg("-e")
+                .arg(
+                    r#"
+                    require(process.argv[1]).readHomeStorageHealth(process.argv[2])
+                        .then(result => { if (result.status !== "writable") process.exit(2) });
+                "#,
+                )
+                .arg(&client)
+                .arg(&root)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            assert!(
+                tokio::time::timeout(Duration::from_millis(750), events.recv())
+                    .await
+                    .is_err(),
+                "probe triggered reconciliation"
+            );
+        }
+        std::fs::write(host, "{ }").unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), events.recv())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap(),
+            WatchReconcile::Full
+        );
+    }
+
     #[test]
     fn only_home_storage_probes_skip_host_reconciliation() {
         let root = Path::new("/octopus-home");
