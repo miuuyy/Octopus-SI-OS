@@ -56,6 +56,18 @@ fn opencodex_account_composition_grants_only_the_connected_owner_directory() {
             .authority
             .write_root_slots
             .contains("provider_account_root"));
+        let authority = &process.authority;
+        authority.validate().unwrap();
+        for slot in ["activation_secrets_home", "provider_account_root"] {
+            assert!(!authority.executable_root_slots.contains(slot));
+            assert!(!authority.optional_executable_root_slots.contains(slot));
+        }
+        let programs = &authority.optional_executable_root_subpaths;
+        assert!(programs.iter().all(|path| path.root_slot == "provider_account_root"
+            && path.relative_path.starts_with("acp/")));
+        for name in ["agy_acp_server.exe", "localharness_external.exe", "agy_acp_server.par", "localharness_external"] {
+            assert!(programs.iter().any(|path| Path::new(&path.relative_path).ends_with(name)));
+        }
         assert!(!process
             .inherit_env
             .iter()

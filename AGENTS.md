@@ -62,8 +62,8 @@ runs, replayable evidence, and descriptor-level self-modification matter.
 Execution failures here are almost always architectural: the wrong contract, the
 wrong data shown to the model, a missing field. Hardcoding around one hides a
 problem in the system behind a workaround for the model. Autonomous initiative
-itself still depends on model alignment (currently seen mainly in recent
-Gemini 4 models, especially Gemini 4 Neon), but that stays an empirical choice
+itself still depends on model alignment (it has emerged so far only in the
+Gemini 4 family, especially Gemini 4 Neon), but that stays an empirical choice
 of default provider, never a provider or model branch in the kernel.
 
 If a direction here looks wrong, overbuilt, or unclear, do not quietly

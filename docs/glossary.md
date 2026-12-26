@@ -20,6 +20,7 @@ in these definitions.
 | Run | A durable execution record: a worker, an environment, checkpoints. Data, not a process. |
 | Checkpoint | An artifact crossing an interface, as authored on a run: what it awaits, where its output goes, what it reads. |
 | Binding | An authored link from a checkpoint to an exact interface or artifact. |
+| Artifact binding | A binding that names an artifact to go along with every arrival at a checkpoint. It wakes nothing. |
 | Worker | What other frameworks call an agent. Here it is data, not a program: a System interface `system_worker_<name>` with a policy ceiling. What a run wears. |
 | Ceiling | A worker's static maximum: the interfaces, tools, room kinds, and marks it could ever hold. |
 | Execution environment, EE | A scope classified by a goal and bounded by a policy. Runs live in EEs; EEs nest. |

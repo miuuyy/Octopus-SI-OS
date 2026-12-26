@@ -25,7 +25,7 @@ import {
 import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/catalog";
 import { setupFolders, type SetupAdditions, type SetupSchedule } from "../../../electron/setupAdditions.mjs";
-import { OcCheckbox } from "../../design-system/components";
+import { OcCheckbox, OcTextField } from "../../design-system/components";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import { OctopusLoadingLogo } from "../OctopusLoadingLogo";
 import {
@@ -38,6 +38,7 @@ import {
 
 export type WorkspaceSetupCatalogCapability = {
   id: string;
+  homeProviderId?: string;
   kind: WorkspaceSetupCapabilityKind;
   name: string;
   description: string;
@@ -61,6 +62,7 @@ export type WorkspaceSetupCatalogCapability = {
 export type WorkspaceSetupSignInProvider = {
   id: string;
   label: string;
+  acceptsApiKey?: boolean;
   logoDataUrl?: string;
   logoDarkDataUrl?: string;
 };
@@ -71,10 +73,13 @@ export type WorkspaceSetupApplyState = {
   detail: string;
   signInButtonLabel?: string;
   connectingButtonLabel?: string;
+  cancelSignIn?: () => void;
   signInProvider?: WorkspaceSetupSignInProvider;
   percent: number | null;
   error: string;
 };
+
+type SignIn = (credential?: { providerId: string; key: string }) => Promise<void>;
 
 type Props = {
   provider: OctopusProviderInterface | null;
@@ -89,7 +94,7 @@ type Props = {
   applyState: WorkspaceSetupApplyState;
   onApply: (draft: WorkspaceSetupDraft) => Promise<void>;
   onReviewChoices?: () => Promise<void>;
-  onSignIn: () => Promise<void>;
+  onSignIn: SignIn;
   onChange: (draft: WorkspaceSetupDraft) => void;
   onRetryCatalog: () => void;
   setupFiles: WorkspaceSetupFiles;
@@ -667,6 +672,7 @@ function CapabilitiesStep({
       ) : null}
       {error ? <InlineError detail={error} title={t("setup.capabilities.packagesUnreadable")} /> : null}
       {catalog.map((capability) => {
+        if (capability.homeProviderId && capability.homeProviderId !== provider?.id) return null;
         const selection = selections.get(`${capability.kind}:${capability.id}`);
         const externalDownload = storageEstimate?.providerDownloadById?.[capability.id];
         const providerNote = externalDownload
@@ -718,7 +724,7 @@ function CapabilityRow({
           <span className="setup-row-name">{capability.name}</span>
           <span className="setup-row-note">{capability.description}</span>
         </button>
-        {capability.included ? (
+        {capability.included || capability.homeProviderId ? (
           <span className="setup-badge">{t("setup.capabilities.included")}</span>
         ) : (
           <span className="setup-check">
@@ -1065,7 +1071,7 @@ export function WorkspaceSetupProgress({
 }: {
   applyState: WorkspaceSetupApplyState;
   onBack?: () => void;
-  onSignIn?: () => Promise<void>;
+  onSignIn?: SignIn;
 }) {
   const t = useTranslate();
   if (isProviderSignInView(applyState)) {
@@ -1096,7 +1102,7 @@ function ProviderSignInScreen({
   applyState: WorkspaceSetupApplyState;
   fallbackProvider?: OctopusProviderInterface | null;
   onBack?: () => void;
-  onSignIn?: () => Promise<void>;
+  onSignIn?: SignIn;
 }) {
   const t = useTranslate();
   const running = applyState.state === "running";
@@ -1112,6 +1118,8 @@ function ProviderSignInScreen({
   const artwork = lightArtwork || darkArtwork;
   const hasThemeArtwork = Boolean(lightArtwork && darkArtwork && lightArtwork !== darkArtwork);
   const [waitingLong, setWaitingLong] = useState(false);
+  const [keyProvider, setKeyProvider] = useState("");
+  const enteringKey = applyState.signInProvider?.acceptsApiKey && keyProvider === provider?.id;
   useEffect(() => {
     setWaitingLong(false);
     if (!running) return;
@@ -1154,7 +1162,9 @@ function ProviderSignInScreen({
           <h1 id="welcome-title" className="chatgpt-signin-title">
             {applyState.label || (provider?.label ? t("setup.signin.signInTo", { provider: provider.label }) : t("setup.signin.continue"))}
           </h1>
-          {!failed && applyState.detail ? (
+          {!failed && !running && enteringKey ? (
+            <p className="chatgpt-signin-body">{t("setup.signin.apiKeyDetail", { provider: provider?.label ?? "" })}</p>
+          ) : !failed && applyState.detail ? (
             <p className="chatgpt-signin-body">{applyState.detail}</p>
           ) : null}
         </div>
@@ -1163,19 +1173,43 @@ function ProviderSignInScreen({
         ) : null}
         <div className="chatgpt-signin-actions">
           {running ? (
-            <button className="chatgpt-signin-button" type="button" disabled>
-              {applyState.connectingButtonLabel || t("setup.signin.connecting")}
-            </button>
+            <>
+              <button className="chatgpt-signin-button" type="button" disabled>
+                {applyState.connectingButtonLabel || t("setup.signin.connecting")}
+              </button>
+              {applyState.cancelSignIn ? (
+                <button className="chatgpt-signin-button is-secondary" type="button" onClick={applyState.cancelSignIn}>{t("onboarding.signin.cancel")}</button>
+              ) : null}
+            </>
           ) : (
             <>
-              <button
-                className="chatgpt-signin-button"
-                type="button"
-                disabled={!onSignIn}
-                onClick={() => void onSignIn?.()}
-              >
-                {failed ? t("setup.action.tryAgain") : applyState.signInButtonLabel || t("setup.signin.signInWithChatgpt")}
-              </button>
+              {enteringKey && provider ? (
+                <form className="flex w-full flex-col gap-4" onSubmit={(event) => {
+                  event.preventDefault();
+                  const key = String(new FormData(event.currentTarget).get("apiKey") ?? "").trim();
+                  if (!key) return;
+                  event.currentTarget.reset();
+                  void onSignIn?.({ providerId: provider.id, key });
+                }}>
+                  <OcTextField autoComplete="off" autoFocus label={t("setup.signin.apiKeyLabel", { provider: provider.label })} name="apiKey"
+                    placeholder={t("setup.signin.apiKeyPlaceholder")} required spellCheck={false} type="password" />
+                  <button className="chatgpt-signin-button" disabled={!onSignIn} type="submit">{t("setup.signin.verifyAndContinue")}</button>
+                </form>
+              ) : (
+                <button
+                  className="chatgpt-signin-button"
+                  type="button"
+                  disabled={!onSignIn}
+                  onClick={() => void onSignIn?.()}
+                >
+                  {failed ? t("setup.action.tryAgain") : applyState.signInButtonLabel || t("setup.signin.signInWithChatgpt")}
+                </button>
+              )}
+              {applyState.signInProvider?.acceptsApiKey && provider ? (
+                <button className="chatgpt-signin-button is-secondary" type="button" onClick={() => setKeyProvider(enteringKey ? "" : provider.id)}>
+                  {enteringKey ? t("setup.signin.useBrowserSignIn") : t("setup.signin.useApiKey")}
+                </button>
+              ) : null}
               {onBack ? (
                 <button className="chatgpt-signin-button is-secondary" type="button" onClick={onBack}>
                   {t("setup.action.reviewChoices")}
@@ -1441,14 +1475,16 @@ function reconcileCapabilities(
   const projectKeys = new Set(draft.projects.map((project) => project.key));
   const capabilities = catalog.map((item): WorkspaceSetupCapability => {
     const current = existing.get(`${item.kind}:${item.id}`);
-    const selected = item.included || current?.selected === true || (!current && item.recommended);
+    const selected = item.homeProviderId
+      ? item.homeProviderId === draft.providerInterfaceId
+      : item.included || current?.selected === true || (!current && item.recommended);
     return {
       id: item.id,
       kind: item.kind,
       included: item.included,
       selected,
       projectKeys: item.projectSelectable && selected
-        ? current
+        ? current && (!item.homeProviderId || current.selected)
           ? current.projectKeys.filter((key) => projectKeys.has(key))
           : draft.projects.map((project) => project.key)
         : [],

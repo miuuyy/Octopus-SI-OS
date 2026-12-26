@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const { setTimeout: delay } = require("node:timers/promises");
+const { writeJsonFileAtomicallySync } = require("../electron/atomicJsonFile.cjs");
 
 const appRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(appRoot, "..");
@@ -1795,12 +1796,50 @@ function baselineDrift(bundle, home) {
   return rows;
 }
 
+function derivedInterfaceSettings(bundle, home, packageIds) {
+  const { libraryRoot, sourceRegistryRoot, activeRegistryRoot } = packageInspectionRoots(bundle, home);
+  const installed = path.join(activeRegistryRoot, "interface"), incoming = path.join(sourceRegistryRoot, "interface");
+  const read = (root, id) => {
+    const file = path.join(root, id, "interface.json");
+    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
+  };
+  const settings = (descriptor) => descriptor?.interface_driver_config?.private_config ?? null;
+  const introduced = new Map();
+  for (const file of fs.readdirSync(path.join(libraryRoot, "packages")).filter((name) => name.endsWith(".json"))) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(libraryRoot, "packages", file), "utf8"));
+    if (!packageIds.includes(manifest.id)) continue;
+    for (const { owner } of manifest.members.filter((member) => member.registry_kind === "interface")) {
+      const before = settings(read(installed, owner)), after = settings(read(incoming, owner));
+      if (!before || !after) continue;
+      const added = Object.entries(after).filter(([key]) => !Object.hasOwn(before, key));
+      if (added.length) introduced.set(owner, added);
+    }
+  }
+  if (!introduced.size) return [];
+  return fs.readdirSync(installed, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap(({ name }) => {
+    const descriptor = read(installed, name), current = settings(descriptor);
+    if (!current) return [];
+    const missing = (introduced.get(descriptor.copy_of) ?? []).filter(([key]) => !Object.hasOwn(current, key));
+    return missing.length ? [{ id: name, file: path.join(installed, name, "interface.json"), descriptor, missing }] : [];
+  });
+}
+
+function addDerivedInterfaceSettings(rows) {
+  for (const { file, descriptor, missing } of rows) {
+    Object.assign(descriptor.interface_driver_config.private_config, Object.fromEntries(missing));
+    writeJsonFileAtomicallySync(file, descriptor, { mode: fs.statSync(file).mode & 0o777 });
+  }
+}
+
 async function syncPackages(bundle, home, { dryRun = false, withChatClient = false, only = null } = {}) {
   const status = await packageStatus(bundle, home);
   const selected = status.filter((row) => (row.action === "repair" || (withChatClient && row.action === "repair_with_client_restart"))
     && (!only || only.includes(row.id)));
   const skipped = status.filter((row) => !selected.includes(row) && row.action !== "current").map(({ id, action, error }) => ({ id, action, error }));
-  if (dryRun) return { applied: false, repair: selected.map((row) => row.id), skipped };
+  const settings = derivedInterfaceSettings(bundle, home, selected.map((row) => row.id));
+  const derived = settings.map(({ id, missing }) => ({ id, added: missing.map(([key]) => key) }));
+  if (dryRun) return { applied: false, repair: selected.map((row) => row.id), derived, skipped };
+  addDerivedInterfaceSettings(settings);
   let results = [];
   if (selected.length) {
     try {
@@ -1810,7 +1849,7 @@ async function syncPackages(bundle, home, { dryRun = false, withChatClient = fal
       results = selected.map(row => ({ id: row.id, repaired: true, changed: outcome.changed !== false }));
     } catch (error) { results = selected.map(row => ({ id: row.id, repaired: false, error: error.message })); }
   }
-  return { applied: true, results, skipped };
+  return { applied: true, results, derived, skipped };
 }
 
 async function smokeTest(bundle, packageIds) {

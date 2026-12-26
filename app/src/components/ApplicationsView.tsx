@@ -1814,7 +1814,8 @@ function ApplicationDetail({
                       <div className="divide-y divide-token-border border-t border-default">
                         {summary.fields.map((field) => (
                           <OcFieldRow
-                            control={field.private_saved && summary.fieldInterfaces.includes(field.interface_id) ? (
+                            control={field.private_saved && (summary.fieldInterfaces.includes(field.interface_id)
+                              || (application.connection?.browser_sign_in && field.kind !== "secret")) ? (
                               <OcButton disabled={configurationSaving || connection.disconnecting} onClick={() => onSaveConfiguration(field.interface_id, {}, [field.name])} size="sm" variant="ghost">{t("applications.shared.clear")}</OcButton>
                             ) : null}
                             description={[configurationFieldStatus(t, field), field.help].filter(Boolean).join(" · ")}

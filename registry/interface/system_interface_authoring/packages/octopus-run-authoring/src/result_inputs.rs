@@ -1106,7 +1106,7 @@ pub(super) fn validate_saved(
             max_payload_bytes: limits.max_payload_bytes,
         };
         let mut reader = FileCheckedRunReader::open(&evidence, None)?.with_provider_context(ctx);
-        validate_snapshot_publication(&mut reader, before, after, &old)?;
+        validate_snapshot_publication(&mut reader, before, after, &old, None).map_err(String::from)?;
         validate_new_marks(&mut reader, before, after, &old, &next, None)?;
         validate_retirement(&mut reader, before, after, &old, &next, None)?;
     }
@@ -1149,7 +1149,7 @@ pub(super) fn validate_invocation(
 pub(super) fn validate_checked(
     reader: &mut impl CheckedRunEvidenceReader,
     transition: &CheckedRunTransition,
-) -> Result<(), String> {
+) -> Result<(), CheckedRunError> {
     if definition_transition(transition)? {
         return Ok(());
     }
@@ -1189,10 +1189,12 @@ pub(super) fn validate_checked(
             .ok_or("checked result input lost its pending call")?;
         let output = receiving_output(&config.checkpoints, template, &call)
             .map_err(|_| "checked result input has no exact declared output".to_string())?;
-        let payload = reader.pending_output_payload(
+        let payload = reader.pending_output_payload_checked(
             &config.provider_interface,
             &call.call_artifact,
             &item.manifest_relative_path,
+            pending.as_ref().is_some_and(|pending| pending.deferred_publication),
+            transition.call.seq.0,
         )?;
         let call_in_context = effective_context_bindings(&after, &config.checkpoints, &config.provider_interface)?
             .iter().any(|binding| binding.id == call.call_artifact.id);
@@ -1208,7 +1210,7 @@ pub(super) fn validate_checked(
             return Err("checked result input changed its original call".into());
         }
     }
-    validate_snapshot_publication(reader, &before, &after, &config)?;
+    validate_snapshot_publication(reader, &before, &after, &config, Some(transition.call.seq.0))?;
     validate_new_marks(
         reader,
         &before,
@@ -1225,6 +1227,7 @@ pub(super) fn validate_checked(
         &next,
         Some(transition.call.seq.0),
     )
+    .map_err(Into::into)
 }
 
 fn validate_snapshot_publication(
@@ -1232,7 +1235,8 @@ fn validate_snapshot_publication(
     before: &RunRecord,
     after: &RunRecord,
     config: &RunAuthoringConfig,
-) -> Result<(), String> {
+    call_seq: Option<u64>,
+) -> Result<(), CheckedRunError> {
     if !enabled(config) {
         return Ok(());
     }
@@ -1291,10 +1295,12 @@ fn validate_snapshot_publication(
             content: ContentHash::from_hex(&item.artifact_content_hash)
                 .ok_or("result continuation snapshot has no exact pending content")?,
         };
-        let mut payload = reader.pending_output_payload(
+        let mut payload = reader.pending_output_payload_checked(
             &config.provider_interface,
             &source,
             &item.manifest_relative_path,
+            pending.deferred_publication && call_seq.is_some(),
+            call_seq.unwrap_or_default(),
         )?;
         let mut value: serde_json::Value =
             serde_json::from_slice(&payload).map_err(|error| error.to_string())?;

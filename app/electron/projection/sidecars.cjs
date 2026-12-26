@@ -225,6 +225,10 @@ function parseApplicationManifest(value, interfaceId, file) {
   );
   const setup = parseApplicationSetup(value.setup, interfaces, file);
   const connection = parseApplicationConnection(value.connection, file);
+  if (connection.browser_sign_in && (interfaces.length !== 1 || setup.fields.filter(field => field.kind === "secret").length !== 1
+    || setup.fields.some(field => field.kind === "secret" && field.required))) {
+    throw new Error(`Browser sign-in requires a single interface with one optional API key: ${file}`);
+  }
   return {
     schema_version: 3,
     id,
@@ -246,7 +250,7 @@ function parseApplicationManifest(value, interfaceId, file) {
 
 function parseApplicationConnection(value, file) {
   if (value === undefined) return { disclosure: [], help: null };
-  exactObjectKeys(value, ["disclosure", "help"], [], `application manifest connection ${file}`);
+  exactObjectKeys(value, ["disclosure", "help", "browser_sign_in"], [], `application manifest connection ${file}`);
   if (value.disclosure !== undefined && (!Array.isArray(value.disclosure) || value.disclosure.length > 4)) {
     throw new Error(`application manifest connection disclosure must list at most 4 statements: ${file}`);
   }
@@ -261,7 +265,12 @@ function parseApplicationConnection(value, file) {
       url: applicationHttpsUrl(value.help.url, "application connection help url", file),
     };
   }
-  return { disclosure, help };
+  return {
+    disclosure, help,
+    ...(value.browser_sign_in === undefined ? {} : {
+      browser_sign_in: requiredBoolean(value.browser_sign_in, "application browser sign-in"),
+    }),
+  };
 }
 
 function applicationPresentationText(value, limit, label, file) {

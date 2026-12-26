@@ -1791,7 +1791,7 @@ async fn actual_owner_failure_return(
     assert_eq!(serde_json::from_slice::<octopus_tool_handlers::ToolResultArtifact>(&delivered[0].file.read_payload_bytes().unwrap()).unwrap(), result);
 }
 
-enum FrontierCase { Full, Generated, Application, Coauthor, DetachedResult, DetachedFailure, InterleavedResult, UnsubmittedResult, RefusedFailure, RefusedFailurePretty, AdvancedFailure, NestedFailure, ReadinessFailure }
+enum FrontierCase { Full, Generated, Application, Coauthor, DetachedResult, DetachedFailure, InterleavedResult, UnsubmittedResult, RefusedFailure, RefusedFailurePretty, AdvancedFailure, NestedFailure, ReadinessFailure, ReadinessReplay }
 
 fn exact_install_does_not_claim_later_state(
     ctx: &octopus_tool_door_runtime::InterfaceLiftContext,
@@ -2579,7 +2579,7 @@ fn routed_frontiers_use_actual_runtime_and_file_write(case: FrontierCase) -> Pin
     .unwrap()
     .unwrap();
     assert_eq!(started["body"]["state"], "yielded", "{started}");
-    if matches!(case, FrontierCase::NestedFailure | FrontierCase::ReadinessFailure) {
+    if matches!(case, FrontierCase::NestedFailure | FrontierCase::ReadinessFailure | FrontierCase::ReadinessReplay) {
         let ctx = admission.door.lock().await.context.clone();
         octopus_worker_env::WorkerEnvironmentRecordStore::new(ctx.interface_var_dir()).activate(&formation, initial_seq).unwrap();
     }
@@ -2769,7 +2769,7 @@ fn routed_frontiers_use_actual_runtime_and_file_write(case: FrontierCase) -> Pin
         &root,
         302 + order * 20,
         "code_mode.run",
-        json!({"script":if matches!(case, FrontierCase::ReadinessFailure) { "await new Promise(resolve => setTimeout(resolve, 70)); await tools.process_list({}); text(sum.value + 1);" } else { "await new Promise(resolve => setTimeout(resolve, 70)); if (both[1].id !== 't' || typeof both[1].info !== 'function' || !Object.isFrozen(both[1])) throw new Error('browser Tab closure did not survive the next cell'); text(sum.value + 1);" },"yield_time_ms":5}),
+        json!({"script":if matches!(case, FrontierCase::ReadinessFailure | FrontierCase::ReadinessReplay) { "await new Promise(resolve => setTimeout(resolve, 70)); await tools.process_list({}); text(sum.value + 1);" } else { "await new Promise(resolve => setTimeout(resolve, 70)); if (both[1].id !== 't' || typeof both[1].info !== 'function' || !Object.isFrozen(both[1])) throw new Error('browser Tab closure did not survive the next cell'); text(sum.value + 1);" },"yield_time_ms":5}),
     );
     admission
         .model_call(&source.artifact_file)
@@ -2808,8 +2808,12 @@ fn routed_frontiers_use_actual_runtime_and_file_write(case: FrontierCase) -> Pin
         admission.probe_unsubmitted_output.store(false, Ordering::SeqCst);
         assert!(admission.door.lock().await.decode_record(wake.0, &wake.2, super::decode_code_mode_door_artifact, Purpose::Dispatch).unwrap().is_some());
     }
-    if matches!(case, FrontierCase::ReadinessFailure) {
-        Box::pin(failure_return_tests::actual_readiness_failure_return(&admission, &handoff, &formation, &wake, &durable, &room, &kind)).await;
+    if matches!(case, FrontierCase::ReadinessFailure | FrontierCase::ReadinessReplay) {
+        if matches!(case, FrontierCase::ReadinessReplay) {
+            Box::pin(failure_return_tests::actual_readiness_replay(&admission, &handoff, &formation, &wake, &room, &kind)).await;
+        } else {
+            Box::pin(failure_return_tests::actual_readiness_failure_return(&admission, &handoff, &formation, &wake, &durable, &room, &kind)).await;
+        }
         observer.abort();
         let _ = observer.await;
         room.release_room(&formation).await.unwrap();

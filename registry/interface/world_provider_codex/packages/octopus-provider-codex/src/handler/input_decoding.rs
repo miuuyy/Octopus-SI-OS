@@ -499,6 +499,34 @@ pub(crate) fn is_inflight_turn_control_candidate_label(label: &str, descriptor: 
         || is_explicit_turn_control_label(label) || peer_notification_label(label)
 }
 
+fn standing_sensor_source<'a>(
+    input: &'a InterfaceInvocationEnvelope,
+    label: &str,
+) -> Option<&'a octopus_ledger::CheckpointBindingPolicySnapshot> {
+    let metadata = input.metadata.as_ref()?;
+    let admission = metadata.checkpoint_admission.as_ref()?;
+    let policy = metadata.checkpoint_binding_policy.as_ref()?;
+    let binding = &policy.inbound;
+    if !admission.complete || !admission.required_artifact_labels.is_empty()
+        || admission.artifact_label != label || !binding.admits(label)
+    {
+        return None;
+    }
+    metadata.grant.attached_interface_bindings.iter().any(|attached| {
+        attached.interface == binding.interface && attached.interface_type == "world"
+            && attached.direction == "inbound" && attached.role == "sensor"
+    }).then_some(policy)
+}
+
+pub(crate) fn is_inflight_turn_control_candidate(
+    label: &str,
+    descriptor: &InterfaceDescriptor,
+    input: &InterfaceInvocationEnvelope,
+) -> bool {
+    is_inflight_turn_control_candidate_label(label, descriptor)
+        || standing_sensor_source(input, label).is_some()
+}
+
 pub(crate) fn peer_notification_label(label: &str) -> bool {
     label == PEER_MESSAGE_LABEL || label == INTERFACE_ARTIFACT_OUTPUT_LABEL
         || label.starts_with("turn.") || label.starts_with("provider.")
@@ -612,11 +640,15 @@ pub(crate) fn is_admitted_peer_interrupt(input: &InterfaceInvocationEnvelope, de
 fn inflight_instructions(
     record: &octopus_run_record::RunRecord,
     input: &InterfaceInvocationEnvelope,
+    private_config: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<octopus_model_context_render::ResolvedInstructionContext, InterfaceDriverError> {
     let payloads = octopus_run_authoring::context_artifact_payloads(
         record, input.metadata()?, &input.artifact_binding_payloads,
     ).map_err(InterfaceDriverError::FailedClosed)?;
-    resolve_instruction_context(input.metadata()?, &payloads).map_err(InterfaceDriverError::FailedClosed)
+    let mut instructions = resolve_instruction_context(input.metadata()?, &payloads)
+        .map_err(InterfaceDriverError::FailedClosed)?;
+    instructions.mark_reference_roles(&reference_role_artifact_selection(private_config)?);
+    Ok(instructions)
 }
 
 fn inflight_attachments(
@@ -629,7 +661,7 @@ fn inflight_attachments(
     };
     let record = octopus_run_record::RunRecord::from_bytes(pinned)
         .map_err(|error| InterfaceDriverError::Protocol(error.to_string()))?;
-    Ok(inflight_instructions(&record, input)?.attached(&instruction_artifact_selection(&config.private_config)?))
+    Ok(inflight_instructions(&record, input, &config.private_config)?.attached(&instruction_artifact_selection(&config.private_config)?))
 }
 
 pub(crate) fn decode_inflight_turn_control(
@@ -658,27 +690,63 @@ pub(crate) fn decode_inflight_turn_control(
             PeerAction::Interrupt => CodexTurnControl::Interrupt { control_id: peer.control_id, action: "interrupt".into() },
         }));
     }
-    if input_message {
+    let sensor = standing_sensor_source(input, &manifest.label)
+        .filter(|_| !input_message && !is_explicit_turn_control_label(&manifest.label));
+    if input_message || sensor.is_some() {
         let pinned_run_record = pinned_run_record.ok_or_else(|| InterfaceDriverError::FailedClosed(
-            "operator steering has no source-pinned run record".into(),
+            "steering has no source-pinned run record".into(),
         ))?;
         let runtime = invocation_runtime_metadata(input)?;
         let record = octopus_run_record::RunRecord::from_bytes(pinned_run_record)
             .map_err(|error| InterfaceDriverError::Protocol(error.to_string()))?;
+        let checkpoint = record.checkpoint(&runtime.checkpoint).ok_or_else(||
+            InterfaceDriverError::FailedClosed("steering checkpoint is absent from the source-pinned run".into())
+        )?;
         if runtime.interface != descriptor.id || runtime.run != record.id
             || runtime.ee != record.ee || runtime.worker != record.worker
             || runtime.run_record_hash.as_deref() != Some(octopus_ledger::ContentHash::of_bytes(pinned_run_record).to_hex().as_str())
             || !record.active_checkpoints.contains(&runtime.checkpoint)
-            || !record.checkpoint(&runtime.checkpoint).is_some_and(|checkpoint| checkpoint.epoch.0 == runtime.epoch)
+            || checkpoint.epoch.0 != runtime.epoch
         {
             return Err(InterfaceDriverError::FailedClosed(
-                "operator steering differs from its exact source-pinned run/checkpoint".into(),
+                "steering differs from its exact source-pinned run/checkpoint".into(),
             ));
         }
         let config = descriptor.interface_driver_config.as_ref().ok_or_else(|| InterfaceDriverError::FailedClosed(
-            "operator steering provider declares no interface_driver_config".into(),
+            "steering provider declares no interface_driver_config".into(),
         ))?;
-        let instructions = inflight_instructions(&record, input)?;
+        if let Some(policy) = sensor {
+            if checkpoint.interface_binding.as_ref() != Some(&policy.inbound)
+                || checkpoint.outbound_interface_bindings != policy.outbound
+                || !input.metadata()?.allowed_interfaces().iter().any(|id| id == policy.inbound.interface.as_str())
+                || !policy.outbound.iter().any(|route| {
+                    route.interface == descriptor.id && route.admits(&manifest.label)
+                })
+            {
+                return Err(InterfaceDriverError::FailedClosed(
+                    "sensor steering differs from its source-pinned route".into(),
+                ));
+            }
+            if !checkpoint.required_verified_artifacts.is_empty()
+                || octopus_run_authoring::independent_provider_input(&record, &descriptor.id, &runtime.checkpoint)
+                    .map_err(InterfaceDriverError::FailedClosed)? != Some(false)
+                || RetainedToolOutput::from_private_config(&config.private_config)?.is_some_and(|contract| contract.opens(&manifest.label))
+            {
+                return Ok(None);
+            }
+            let Some(turn_input) = external_turn_input(
+                input, &manifest.label, &bytes, &config.private_config,
+            )? else { return Ok(None); };
+            return Ok(Some(CodexTurnControl::Steer {
+                control_id: input.artifact.id.to_string(),
+                input: turn_input,
+                attached: inflight_instructions(&record, input, &config.private_config)?.attached(
+                    &instruction_artifact_selection(&config.private_config)?,
+                ),
+                source_artifact: None,
+            }));
+        }
+        let instructions = inflight_instructions(&record, input, &config.private_config)?;
         let attached = instructions.attached(&instruction_artifact_selection(&config.private_config)?);
         let context_payloads = instructions.remaining_payloads;
         for bound in &context_payloads {

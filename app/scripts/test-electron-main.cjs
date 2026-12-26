@@ -34,6 +34,7 @@ function fakeElectron(world) {
     setZoomFactor(value) { this.zoom = value; }
     getZoomFactor() { return this.zoom ?? 1; }
     setWindowOpenHandler(handler) { this.windowOpenHandler = handler; }
+    isCrashed() { return false; }
     isLoadingMainFrame() { return false; }
     getURL() { return "file:///index.html"; }
     sentOn(channel) { return this.sent.filter(([candidate]) => candidate === channel).map(([, ...args]) => args); }
@@ -152,7 +153,7 @@ function fakeElectron(world) {
         close() { this.emit("close"); }
       },
       clipboard: { writeText: (text) => { world.clipboard = text; } },
-      dialog: { showOpenDialog: async () => world.openResult ?? ({ canceled: true, filePaths: [] }), showSaveDialog: async () => world.saveResult ?? ({ canceled: true }), showMessageBox: async () => ({ response: 0 }) },
+      dialog: { showOpenDialog: async () => world.openResult ?? ({ canceled: true, filePaths: [] }), showSaveDialog: async () => world.saveResult ?? ({ canceled: true }), showMessageBox: async (...args) => { (world.messageBoxes ??= []).push(args.at(-1)); return { response: 0 }; } },
       globalShortcut: {
         register: (accelerator, callback) => { shortcuts.set(accelerator, callback); return true; },
         unregister: (accelerator) => { shortcuts.delete(accelerator); },
@@ -187,6 +188,7 @@ function fakeElectron(world) {
       systemPreferences: world.touchId === false ? {} : {
         getMediaAccessStatus: device => world.mediaAccess?.[device] ?? "granted",
         getColor: (key) => ({ window: "#000000", "window-text": "#ffff00", highlight: "#003399", "highlight-text": "#ffffff" })[key],
+        registerDefaults: (defaults) => { world.registeredDefaults.push(defaults); world.events.push(["register-defaults", defaults]); },
         promptTouchID: async (reason) => {
           world.events.push(["touch-id", reason]);
           if (world.touchIdRefused) throw new Error("Touch ID was cancelled.");
@@ -334,6 +336,7 @@ async function launchMain(options = {}) {
     root, home, codexHome,
     userData: path.join(home, "client"),
     events: [],
+    registeredDefaults: [],
     runtimeHosts: [],
     terminalHosts: [],
     chatLoaderOptions: [],
@@ -528,8 +531,14 @@ test("Help reports work independently of the main renderer and export the review
   primary.focus();
   reportItem.click();
   const support = main.windows().at(-1);
+  let reloads = 0;
+  Object.assign(primary.webContents, { isCrashed: () => true, reload: () => { reloads += 1; } });
+  primary.webContents.emit("render-process-gone", {}, { reason: "clean-exit", exitCode: 0 });
+  assert.equal(main.world.messageBoxes, undefined);
   primary.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
   await until(() => main.log().some((item) => item.event === "client.renderer.gone"), "renderer crash was recorded");
+  await until(() => reloads === 1, "the crashed window was reloaded");
+  assert.deepEqual(main.world.messageBoxes.map((box) => box.buttons), [["Reload", "Not Now"]]);
   const { report } = await main.invoke("octopus:support-collect", support, { includeDetails: true });
   assert.equal(report.access, "live");
   assert.equal(report.schema_version, 2);
@@ -1464,4 +1473,13 @@ test("sleep prevention and native browser views follow the current client docume
     assert.equal(blockers.size, 0); assert.equal(views.size, 0);
     assert.equal(contents.closed, true); assert.equal(contents.listenerCount("before-input-event"), 0);
   }
+});
+
+test("macOS client startup disables AppKit persistent state restoration before app readiness", async () => {
+  const main = await launchMain({ platform: "darwin", deferReady: true });
+  assert.deepEqual(main.world.registeredDefaults, [
+    { ApplePersistenceIgnoreState: true, NSQuitAlwaysKeepsWindows: false },
+  ]);
+  main.releaseReady();
+  await until(() => main.windows().length === 1, "primary window did not open after ready");
 });

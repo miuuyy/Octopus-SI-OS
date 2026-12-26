@@ -256,7 +256,7 @@ pub(super) fn source_snapshot_from_evidence(
     Ok((serde_json::to_value(snapshot).map_err(|error| error.to_string())?, replaced))
 }
 
-fn validate_snapshot_evidence(reader: &mut impl CheckedRunEvidenceReader, record: &RunRecord, config: &RunAuthoringConfig, pending: &PendingHandoff) -> Result<(), String> {
+fn validate_snapshot_evidence(reader: &mut impl CheckedRunEvidenceReader, record: &RunRecord, config: &RunAuthoringConfig, pending: &PendingHandoff, call_seq: Option<u64>) -> Result<(), CheckedRunError> {
     let proof = pending.withdrawal.as_ref().ok_or("withdrawal has no snapshot evidence")?;
     let (expected, replaced) = reader.source_context_snapshot(record, config, proof.predecessor.source_movement_seq, &proof.predecessor.rebase)?;
     if proof.parent != serde_json::from_value(expected.get("parent").cloned().unwrap_or(serde_json::Value::Null)).map_err(|error| error.to_string())?
@@ -264,7 +264,13 @@ fn validate_snapshot_evidence(reader: &mut impl CheckedRunEvidenceReader, record
         return Err("withdrawal changed the exact predecessor snapshot parent or complete dynamic replacement set".into());
     }
     let [item] = pending.items.as_slice() else { return Err("withdrawal has no exact closure".into()); };
-    let payload = reader.pending_output_payload(&config.provider_interface, &closure_ref(pending)?, &item.manifest_relative_path)?;
+    let payload = reader.pending_output_payload_checked(
+        &config.provider_interface,
+        &closure_ref(pending)?,
+        &item.manifest_relative_path,
+        pending.deferred_publication && call_seq.is_some(),
+        call_seq.unwrap_or_default(),
+    )?;
     let value: serde_json::Value = serde_json::from_slice(&payload).map_err(|error| error.to_string())?;
     if value.get(SESSION_CONTEXT_FIELD) != Some(&expected) {
         return Err("withdrawal snapshot differs from its exact source context parent and delta".into());
@@ -272,7 +278,7 @@ fn validate_snapshot_evidence(reader: &mut impl CheckedRunEvidenceReader, record
     Ok(())
 }
 
-pub(super) fn validate_evidence(reader: &mut impl CheckedRunEvidenceReader, transition: &CheckedRunTransition) -> Result<(), String> {
+pub(super) fn validate_evidence(reader: &mut impl CheckedRunEvidenceReader, transition: &CheckedRunTransition) -> Result<(), CheckedRunError> {
     if result_inputs::definition_transition(transition)? { return Ok(()); }
     let after = RunRecord::from_bytes(&transition.after).map_err(|error| error.to_string())?;
     let Some(next) = proof(&after, &transition.writer.owner)? else { return Ok(()); };
@@ -283,7 +289,7 @@ pub(super) fn validate_evidence(reader: &mut impl CheckedRunEvidenceReader, tran
         file_write_tool: transition.writer.tool.clone(), file_write_label: transition.writer.call_label.clone(),
         file_write_result_label: transition.writer.result_label.clone(),
     })?;
-    validate_snapshot_evidence(reader, &before, &config, &next)?;
+    validate_snapshot_evidence(reader, &before, &config, &next, Some(transition.call.seq.0))?;
     if context_publication::is_publication_completion(&prior, &next) { return Ok(()); }
     let proof = next.withdrawal.as_ref().expect("selected proof");
     if ContentHash::of_bytes(&transition.before).to_hex() != proof.predecessor_record || proof.control_source >= transition.call.seq.0 {
@@ -312,7 +318,7 @@ pub(super) fn validate_saved_attempt(ctx: &InterfaceLiftContext, before: &[u8], 
     let evidence = CheckedRunEvidence { movements_path: &ctx.movements_path, ledger_index_path: &ctx.ledger_index_path, blobs_dir: &ctx.blobs_dir,
         max_control_frame_bytes: limits.max_control_frame_bytes, max_manifest_bytes: limits.max_manifest_bytes, max_payload_bytes: limits.max_payload_bytes };
     let mut reader = FileCheckedRunReader::open(&evidence, None)?.with_provider_context(ctx);
-    validate_snapshot_evidence(&mut reader, &record, &config, &next)?;
+    validate_snapshot_evidence(&mut reader, &record, &config, &next, None).map_err(String::from)?;
     if context_publication::is_publication_completion(&prior, &next) { return Ok(()); }
     let proof = next.withdrawal.as_ref().expect("selected proof");
     if proof.predecessor_record != ContentHash::of_bytes(before).to_hex() { return Err("withdrawal private attempt changed its preimage".into()); }

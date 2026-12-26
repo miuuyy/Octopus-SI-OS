@@ -10,7 +10,7 @@ rather than building on either.
 | Page | What it settles |
 | --- | --- |
 | [Policy](POLICY.md) | How a run's grant is formed. Ceiling versus grant, narrowing by place, checkpoints as the central capability. Start here. |
-| [Artifacts](ARTIFACTS.md) | What crosses a boundary, why there is no runtime `kind`, fan-out, bindings as the visibility boundary. |
+| [Artifacts](ARTIFACTS.md) | What crosses a boundary, why there is no runtime `kind`, fan-out, bindings as the visibility boundary, what is attached to a run and how it is handed on. |
 | [Interfaces](INTERFACES.md) | Folder identity, delivery as ledger movement, living interfaces, providers as drivers, secrets. |
 | [Workers](WORKER_TYPES.md) | A worker is a System-interface pin with a ceiling. How runs wear one and reach another. |
 | [Environments](ENVIRONMENTS.md) | The two axes - goal scope and tool room - and why they never merge. |

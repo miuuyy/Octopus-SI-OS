@@ -185,6 +185,12 @@ from the list. An entry authenticates in exactly one way:
 - `vertex` - a Google Cloud project and a credentials file, billed to that
   project.
 
+A `key` entry may declare `key.sign_in` with a `client_module` and disclosure
+text. The module belongs to that interface and exchanges a sign-in code for
+the same API key the operator can supply manually. It verifies the key before
+saving it under the declared environment name. Model requests still use the
+key transport. The bridge needs no account command for this flow.
+
 A provider may declare a static catalog together with an environment-backed
 model alias. Selecting a catalog model uses its own upstream id. Selecting the
 alias requires its configured id.
@@ -194,8 +200,10 @@ For a static catalog imported from OpenCodex, `additional_models` appends
 local entries while preserving the upstream list and its default. The two
 declarations are mutually exclusive. Duplicate model IDs stop generation,
 including when upstream adds a previously local model. Edit `providers.json`
-and regenerate. Context windows default to 400,000 tokens, 700,000 for Claude,
-never above a model's declared capacity.
+and regenerate. Context windows default to 500,000 tokens for every provider,
+never above a model's declared capacity. The bridge receives the reasoning
+efforts each local model declares, so a chosen effort reaches the provider even
+when OpenCodex does not know the model.
 
 `providers.json` also declares `compaction`: the prompt Codex sends when a
 context is compacted, and the text the bridge puts in place of Codex's own
@@ -252,6 +260,14 @@ request's error and any retry timing. A Google response needs a recognized
 `finishReason`. Usage statistics alone cannot close it. The adapter withholds
 tool calls until the response ends successfully.
 
+`private_config.opencodex.cache_retention` (`none`, `short` or `long`) asks the
+provider to keep the repeated part of a conversation: five minutes for `short`,
+one hour for `long`. The Anthropic adapter places its own cache marks. The
+`openai-chat` adapter sends it as one `cache_control` field on the request, which
+OpenRouter needs for Claude models and accepts for models that cache by
+themselves. The OpenRouter provider declares `short`. A custom Chat Completions
+server receives no such field unless its descriptor declares it.
+
 Google's adapter accepts `private_config.opencodex.options.google_safety_settings`
 as the native array of `category` and `threshold` pairs, sent as `safetySettings`
 on every request. The AI Studio provider declares `OFF` for all five supported
@@ -265,7 +281,10 @@ Antigravity runs on Google's official Antigravity ACP server, declared by the
 `acp` block of its `providers.json` entry; `antigravity-acp.json` pins the
 release per platform. Connect installs the verified server into the owner's
 `opencodex-account/` and signs in through the server itself, which keeps the
-token as a private file there. A provider maps each Codex thread to its own ACP
+token as a private file there. The generated life grants execution only to
+the pinned server and harness inside the account directory. A private copy
+resolves those same files through `provider_account_root`. A missing file
+receives no grant. A provider maps each Codex thread to its own ACP
 session. The session instructions carry the run instructions and the full MCP
 catalog, including each granted function's name, description and JSON input
 schema. Google's native `call_mcp_tool` dispatches the chosen function to the
@@ -358,6 +377,13 @@ validate the complete candidate, preserve accepted work and publish through
 ordinary granted file writes with exact readback. When creation selects tools by
 environment kind, the declared door roots follow the selected kinds. An explicit
 map supplies the exact root overrides.
+
+For a run with a memory observer, include any required changes to the
+projection interface's `context_projection.input_routes` and `input_rules`
+before the source run write. Preview and application check the exact input
+bindings. Adding a second sensor with an existing label still requires a
+route for that sensor. The projection keeps the old routes for events
+already admitted.
 
 Peer previews return a summary and file counts. Small proof lists and validation
 reports fit in the default response. To inspect any part of the exact proposal,
@@ -452,6 +478,13 @@ with predicates and optional recovery, or `always`, plus optional
 `watch.event` (or the configured `label`) marked `untrusted_external_data: true`
 to every run whose checkpoint pins the folder.
 
+Once admitted, a signal from an inbound World sensor on a requirement-free
+input can reach an active turn of the same run through the Codex provider's
+steering path. The provider checks the source checkpoint, grant and route
+and uses the signal's artifact identity for its receipt. The original input
+keeps the reply. If the turn has already closed, the signal remains eligible
+to start a turn. This adds no delay to the first signal.
+
 On Windows, copy the installed template's `life.json` when creating a
 trigger. It declares the bundled Python interpreter and its required
 files, including `world_cron/windows_storage.py`. This module handles
@@ -538,6 +571,14 @@ is presentation: it creates no run or ledger evidence, and the interface's own
 life still fails closed on bad credentials. Without a module, the required setup
 fields are the connection. `application.json` may add `connection.disclosure`,
 `connection.help` and a placeholder and help line per setup field.
+
+An application with one interface and one optional secret field can declare
+`connection.browser_sign_in` to offer browser sign-in and an existing API key
+as separate choices. The client passes the selected `authMethod` to the module.
+An interactive terminal can supply a hidden `requestCode` prompt. The code,
+PKCE verifier and returned key stay out of setup plans and observations.
+Saving checks the selected Home and the original values of the fields being
+changed, so a late authorization cannot replace a newer credential.
 
 The MCP client package shares two such modules: `connection.cjs` for servers
 reached with a key or OAuth (the account comes from

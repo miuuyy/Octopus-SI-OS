@@ -17,6 +17,11 @@ const windows = require("./windowsShell.cjs");
 if (isWindows) {
   require("./windowsStorage.cjs").nativeWindowsStorage().configureFileOwner();
   app.setAppUserModelId(windows.WINDOWS_APP_ID);
+} else if (process.platform === "darwin" && typeof systemPreferences?.registerDefaults === "function") {
+  systemPreferences.registerDefaults({
+    ApplePersistenceIgnoreState: true,
+    NSQuitAlwaysKeepsWindows: false,
+  });
 }
 let windowsShell = null;
 
@@ -1962,6 +1967,7 @@ function createWindow(inheritedAccessToken = "", options = {}) {
   win.webContents.on("render-process-gone", (_event, details) => {
     resetWindowChromeState(win);
     void appendClientLog("error", "client.renderer.gone", { message: `Renderer exited: ${details.reason}; exit code ${details.exitCode}` }).catch(() => {});
+    if (details.reason !== "clean-exit") void offerClientWindowReload(win).catch((error) => appendClientLog("error", "client.renderer.reload_failed", { message: formatError(error) }).catch(() => {}));
   });
   win.on("closed", () => {
     paneWindowDrag.removeOwner(clientWebContentsId);
@@ -2593,6 +2599,19 @@ function authenticatedClientWindowToken(win) {
   } catch {
     return "";
   }
+}
+
+async function offerClientWindowReload(win) {
+  if (quitCleanupStarted || win.isDestroyed()) return;
+  const { response } = await dialog.showMessageBox(win, {
+    type: "error",
+    message: "This Octopus window stopped working.",
+    detail: "Your tasks keep running. Reload the window to continue.",
+    buttons: ["Reload", "Not Now"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (response === 0 && !quitCleanupStarted && !win.isDestroyed() && win.webContents.isCrashed()) win.webContents.reload();
 }
 
 function openNewClientWindowFromMenu(focused = BrowserWindow.getFocusedWindow()) {

@@ -433,6 +433,9 @@ function browserNoop(): string {
 }
 
 function environment(paths: ReturnType<typeof layout>, turn: string): Record<string, string> {
+  const macTrustStore = process.platform === "darwin" && existsSync("/private/etc/ssl/cert.pem") ? "/private/etc/ssl/cert.pem" : undefined;
+  const sslCertFile = process.env.SSL_CERT_FILE ?? macTrustStore;
+  const requestsCaBundle = process.env.REQUESTS_CA_BUNDLE ?? sslCertFile;
   return {
     GEMINI_HOME: paths.home,
     HOME: join(turn, "home"),
@@ -441,7 +444,9 @@ function environment(paths: ReturnType<typeof layout>, turn: string): Record<str
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     ...hostEnvironment(turn),
     LANG: process.env.LANG ?? "en_US.UTF-8",
-    ...Object.fromEntries(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : [])),
+    ...Object.fromEntries(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : [])),
+    ...(sslCertFile ? { SSL_CERT_FILE: sslCertFile } : {}),
+    ...(requestsCaBundle ? { REQUESTS_CA_BUNDLE: requestsCaBundle } : {}),
   };
 }
 

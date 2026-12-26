@@ -216,6 +216,22 @@ maintainer approval before running a fork's contribution. `doomsday` is manual
 only. `release` runs for a pushed `v*` tag and on **Run workflow**; see
 [Releases](#releases). None of them has a schedule or an automatic retry loop.
 
+Linux checks for pull requests run on GitHub-hosted runners. For pushes and
+manual runs on `main`, a maintainer can opt into [Boat CI](https://docs.boat.dev/ci).
+Install the app for this repository only. For a public repository, restrict
+Boat's public jobs to the maintainer's GitHub login, then set the Actions
+variable `BOAT_CI_USER` to that login. Both the original actor and the person
+starting a rerun must match. Each matching Linux job runs on a fresh
+`boat-large` machine. Clear the variable to return new runs to GitHub.
+The CLI build runs alongside the Rust tests. The workspace check also
+tests the Linux network proxy.
+
+The native macOS and Windows jobs and all release jobs run on GitHub.
+On Windows, a new installer build for a push to `main` cancels an older
+push build. The pinned provider build retains its own cache and queue.
+The installer test sets up two separate Homes in parallel, reopens each
+one and waits for both checks before uninstalling.
+
 Local checks use no GitHub-hosted runner minutes. When publishing a local
 commit status, name the checks actually run, attach it to the exact tested
 commit, and retain the command results. A local check does not establish that
@@ -332,7 +348,7 @@ node app/scripts/safe-self-update.cjs restart --swap --wait-quiet --detach --log
 | `verify` | Code signature; `build-info.json` equals `HEAD` with unmodified source (`--allow-modified-source` relaxes this); `octopus doctor` from the staged bundle against the Home; then a smoke test in a disposable Home under `/private/tmp`: install the chat and Codex packages with their dependencies, `doctor`, `up`, `restart`, `down`. `--no-smoke` skips the last part. |
 | `packages status` | Installed packages compared with the live bundle's package library, and baseline registry files that differ from the bundle. Read-only. |
 | `packages review` | Read-only release-review pins. Run the same review script from its complete, authenticated distribution against each selected installation. Use its `reviewDigest` to compare releases. |
-| `packages sync` | Repairs every installed package whose source changed and that has no local changes, through the client's own `repairLocalPackages`. Packages with local changes or errors are listed, never forced. `world_operator_chat` is repaired only with `--with-chat-client`; relaunch the client afterwards. `--only=a,b` narrows the set. |
+| `packages sync` | Repairs every installed package whose source changed and that has no local changes, through the client's own `repairLocalPackages`. When the new version of an interface adds a setting to its `private_config`, the same command first adds it, with the package's default, to the copies made for runs (`copy_of`); settings a copy already has stay as they are, and `derived` lists what was added. Packages with local changes or errors are listed, never forced. `world_operator_chat` is repaired only with `--with-chat-client`; relaunch the client afterwards. `--only=a,b` narrows the set. |
 | `swap` | `Octopus.app` → `Octopus.prev.app`, `Octopus.staging.app` → `Octopus.app`: two renames, the first undone if the second fails. |
 | `restart` | Refuses while any run has a turn in flight, except `--caller-run` and each run named by a repeatable `--allow-in-flight-run <run id>` (`--force` overrides already-observed open turns, not changed or untrusted evidence). `--wait-quiet[=<seconds>]` (default 300 s, bounded to 1–3600 s) waits for open turns—including post-turn background observers—and ledger writes to settle continuously for `--quiet-for=<seconds>` (default 10 s), still failing closed immediately on runtime changes or unreadable/corrupt ledgers and failing closed on timeout. With `--swap` it swaps after the guard passes. It then sends `restart` to the control socket and waits up to 300 s for a new instance in phase `ready` in which no interface fails that was not already failing before. Otherwise it restores `Octopus.prev.app`, restarts again and exits 1, naming the regressed interfaces in `new_interface_failures`; when no runtime answers after the rollback it exits 1 naming the restored bundle to start. |
 | `rollback` | `Octopus.app` → `Octopus.failed.app`, `Octopus.prev.app` → `Octopus.app`. Restart afterwards. |

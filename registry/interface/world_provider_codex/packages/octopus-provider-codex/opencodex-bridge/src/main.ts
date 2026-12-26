@@ -76,6 +76,7 @@ type RuntimeProvider = {
   headers: Record<string, string>;
   id: string;
   model_aliases: Record<string, string>;
+  model_efforts: Record<string, string[]>;
   models: string[];
   options: ProviderOptions;
   registry_entry?: string;
@@ -224,6 +225,17 @@ function modelAliasesValue(value: unknown, models: string[]): Record<string, str
   return aliases;
 }
 
+function modelEffortsValue(value: unknown, models: string[]): Record<string, string[]> {
+  if (value === undefined) return {};
+  if (!isObject(value)) throw new Error("provider.model_efforts must be an object");
+  const efforts: Record<string, string[]> = {};
+  for (const [declared, levels] of Object.entries(value)) {
+    if (!models.includes(declared)) throw new Error(`provider.model_efforts names undeclared model '${declared}'`);
+    efforts[declared] = stringSet(levels, `provider.model_efforts.${declared}`);
+  }
+  return efforts;
+}
+
 function optionsValue(value: unknown): ProviderOptions {
   if (value === undefined) return {};
   if (!isObject(value)) throw new Error("provider.options must be an object");
@@ -301,6 +313,7 @@ function parseConfig(value: unknown): BridgeConfig {
     "registry_entry",
     "account",
     "model_aliases",
+    "model_efforts",
     "vertex",
   ], "provider");
   const adapter = stringValue(value.provider.adapter, "provider.adapter") as AdapterName;
@@ -335,6 +348,7 @@ function parseConfig(value: unknown): BridgeConfig {
     throw new Error(`provider.registry_entry '${registryEntry}' is not an OpenCodex registry entry`);
   }
   const modelAliases = modelAliasesValue(value.provider.model_aliases, models);
+  const modelEfforts = modelEffortsValue(value.provider.model_efforts, models);
   const apiKey = value.provider.api_key === undefined ? undefined : stringValue(value.provider.api_key, "provider.api_key");
   const vertex = value.provider.vertex === undefined ? undefined : vertexValue(value.provider.vertex);
   if (vertex) {
@@ -379,6 +393,7 @@ function parseConfig(value: unknown): BridgeConfig {
       ...(account === undefined ? {} : { account }),
       ...(vertex === undefined ? {} : { vertex }),
       model_aliases: modelAliases,
+      model_efforts: modelEfforts,
       base_url: baseUrl,
       models,
       default_model: defaultModel,
@@ -442,6 +457,12 @@ function upstreamProvider(config: RuntimeProvider): OcxProviderConfig {
     ...(config.vertex === undefined ? {} : { googleMode: "vertex" as const, project: config.vertex.project, location: config.vertex.location }),
   };
   if (entry) enrichProviderFromRegistry(entry.id, provider);
+  const local = Object.entries(config.model_efforts).filter(([model]) => !entry?.models?.includes(model));
+  if (local.length) provider.modelReasoningEfforts = { ...(provider.modelReasoningEfforts ?? {}), ...Object.fromEntries(local) };
+  for (const [model, levels] of Object.entries(config.model_efforts)) {
+    if (!levels.includes("minimal")) continue;
+    provider.modelReasoningEffortMap = { ...provider.modelReasoningEffortMap, [model]: { minimal: "minimal", ...provider.modelReasoningEffortMap?.[model] } };
+  }
   return provider;
 }
 

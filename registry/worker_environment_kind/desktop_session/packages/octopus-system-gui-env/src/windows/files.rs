@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -41,14 +42,19 @@ pub(super) fn private_dir(path: &Path) -> Result<(), String> {
         .map_err(|error| format!("desktop private directory: {error}"))
 }
 
-fn read(path: &Path, limit: u64, host: bool) -> Result<Vec<u8>, String> {
+fn read_private_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let file = storage::open_stable_reader(path).map_err(|error| error.to_string())?;
-    if host {
-        storage::verify_private_host_file(&file)
-    } else {
-        storage::verify_private_file(&file)
-    }
-    .map_err(|error| error.to_string())?;
+    storage::verify_private_file(&file).map_err(|error| error.to_string())?;
+    read_bounded(file, limit)
+}
+
+fn read_host_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let file = storage::open_stable_reader(path).map_err(|error| error.to_string())?;
+    storage::verify_private_host_file(&file).map_err(|error| error.to_string())?;
+    read_bounded(file, limit)
+}
+
+fn read_bounded(file: File, limit: u64) -> Result<Vec<u8>, String> {
     if storage::links(&file).map_err(|error| error.to_string())? != 1 {
         return Err("desktop private file has more than one link".into());
     }
@@ -89,7 +95,7 @@ pub(crate) fn read_record_bounded<T: for<'de> Deserialize<'de>>(
         path.parent()
             .ok_or("desktop private record has no parent")?,
     )?;
-    serde_json::from_slice(&read(path, limit, false)?).map_err(|error| error.to_string())
+    serde_json::from_slice(&read_private_file(path, limit)?).map_err(|error| error.to_string())
 }
 
 pub(crate) fn create_record_bounded<T: Serialize>(
@@ -105,7 +111,9 @@ pub(crate) fn create_record_bounded<T: Serialize>(
 }
 
 pub(super) fn connection(path: &Path) -> Result<Connection, String> {
-    let record: Credential = read_record_bounded(path, SECRET_LIMIT)?;
+    let bytes = read_private_file(path, SECRET_LIMIT)?;
+    let record: Credential =
+        serde_json::from_slice(&bytes).map_err(|_| "malformed Windows desktop credential")?;
     if record.schema_version != 1
         || record.host_root_slot != SLOT
         || !valid_hex(&record.host_generation, 16)
@@ -149,10 +157,10 @@ pub fn prepare_private_desktop_host(
         clear_credential(&directory, &target)?;
         return Ok(roots.clone());
     }
-    let manifest_bytes = read(&manifest_path, SECRET_LIMIT, true)?;
+    let manifest_bytes = read_host_file(&manifest_path, SECRET_LIMIT)?;
     let manifest: Manifest =
         serde_json::from_slice(&manifest_bytes).map_err(|_| "malformed desktop host manifest")?;
-    let key = read(&host.join("auth.key"), 32, true)?;
+    let key = read_host_file(&host.join("auth.key"), 32)?;
     let endpoint = storage::normalize(host)
         .map_err(|error| error.to_string())?
         .join(ENDPOINT);
@@ -160,7 +168,7 @@ pub fn prepare_private_desktop_host(
         || manifest.schema_version != 1
         || !valid_hex(&manifest.host_generation, 16)
         || manifest.socket_path.as_os_str() != endpoint.as_os_str()
-        || read(&manifest_path, SECRET_LIMIT, true)? != manifest_bytes
+        || read_host_file(&manifest_path, SECRET_LIMIT)? != manifest_bytes
     {
         return Err("Windows desktop host publication changed or has an invalid identity".into());
     }
@@ -181,7 +189,7 @@ pub fn prepare_private_desktop_host(
         Err(error) => return Err(error.to_string()),
     }
     if !target.try_exists().map_err(|error| error.to_string())?
-        || read(&target, SECRET_LIMIT, false)? != bytes
+        || read_private_file(&target, SECRET_LIMIT)? != bytes
     {
         publish(&target, &bytes, true)?;
     }
@@ -191,8 +199,82 @@ pub fn prepare_private_desktop_host(
 fn clear_credential(directory: &Path, target: &Path) -> Result<(), String> {
     if target.try_exists().map_err(|error| error.to_string())? {
         private_dir(directory)?;
-        read(target, SECRET_LIMIT, false)?;
+        read_private_file(target, SECRET_LIMIT)?;
         storage::remove_file(target).map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+#[test]
+fn desktop_credential_uses_only_its_exact_file_grant() {
+    use octopus_descriptors::ProcessAuthoritySpec;
+    use octopus_interface_transport::process_authority::ProcessAuthoritySpecExecution;
+    use std::{env, fs};
+
+    const INPUT: &str = "OCTOPUS_TEST_DESKTOP_CREDENTIAL";
+    if let Some(input) = env::var_os(INPUT) {
+        let path = PathBuf::from(input);
+        let parent = path.parent().unwrap();
+        let denied = io::ErrorKind::PermissionDenied;
+        assert_eq!(storage::open_directory(parent).unwrap_err().kind(), denied);
+        let other = storage::open_regular(&parent.join("other"));
+        assert_eq!(other.unwrap_err().kind(), denied);
+        let writer = fs::OpenOptions::new().write(true).open(&path);
+        assert_eq!(writer.unwrap_err().kind(), denied);
+        assert!(read_record_bounded::<Credential>(&path, SECRET_LIMIT).is_err());
+        let client = connection(&path).unwrap();
+        assert_eq!(client.key, [17; 32]);
+        assert_eq!(client.endpoint, parent.join(ENDPOINT));
+        let contact = env::current_dir().unwrap().join(super::CONTACT);
+        create_record_bounded(&contact, &client.generation, SECRET_LIMIT).unwrap();
+        return;
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = storage::normalize(&temp.path().canonicalize().unwrap()).unwrap();
+    let work = root.join("state");
+    let private = root.join("private");
+    let path = private.join(SECRET);
+    let parent = path.parent().unwrap();
+    for dir in [work.as_path(), private.as_path(), parent] {
+        storage::create_private_directory(dir).unwrap();
+    }
+    storage::create_private_file(&parent.join("other")).unwrap();
+    let record = Credential {
+        schema_version: 1,
+        host_root_slot: SLOT.into(),
+        host_generation: "12".repeat(16),
+        socket_path: parent.join(ENDPOINT),
+        auth_key: STANDARD.encode([17u8; 32]),
+    };
+    serde_json::to_writer(storage::create_private_file(&path).unwrap(), &record).unwrap();
+    let probe = root.join("probe.exe");
+    fs::copy(env::current_exe().unwrap(), &probe).unwrap();
+    let spec = ProcessAuthoritySpec {
+        allow_local_ipc: true,
+        ..Default::default()
+    };
+    let slots = BTreeMap::new();
+    let vars = BTreeMap::new();
+    let authority = spec
+        .resolve(&root, &slots, &vars, [], [work.clone()], [], [path.clone()])
+        .unwrap()
+        .authority;
+    let name = "windows::files::desktop_credential_uses_only_its_exact_file_grant";
+    let args = ["--exact".into(), name.into(), "--nocapture".into()];
+    let child = authority
+        .prepare(probe.to_str().unwrap(), &args, &work, None, &root)
+        .unwrap();
+    let result = child
+        .command()
+        .current_dir(&work)
+        .env_clear()
+        .envs(&child.environment)
+        .env(INPUT, &path)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let saved: String = read_record_bounded(&work.join(super::CONTACT), SECRET_LIMIT).unwrap();
+    assert_eq!(saved, record.host_generation);
+    storage::verify_private_file(&storage::open_regular(&path).unwrap()).unwrap();
 }

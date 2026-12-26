@@ -724,6 +724,11 @@ fn plan_current_run_amendment_with_source(roots: &CompositionRoots, current: &Ru
         }).collect::<Result<Vec<_>,_>>()?.into_iter().flatten().collect::<BTreeSet<_>>();
     let mut validation = octopus_app_server::validate_registry_candidate_with_inspector(&validation_roots(roots), &writes, |index, view| {
         if index == writes.len() {
+            if exact_authored {
+                maintenance_observer::validate_authored_projection_routes(
+                    &roots.registry_root, &view.roots.registry_root, &future,
+                )?;
+            }
             for checkpoint in &prospective.active_checkpoints {
                 view.run_grant(&prospective, checkpoint)?;
             }

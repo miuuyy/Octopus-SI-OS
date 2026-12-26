@@ -216,9 +216,8 @@ Filesystem tools require a working folder from the selected project, Agent or
 host configuration. When none is configured, the composer explains the missing
 folder before submission; changing access settings remains available.
 
-The bundled providers default to a 400,000-token context window. Claude Code
-and Anthropic default to 700,000 tokens. Grok CLI defaults to 500,000 tokens. Models with a smaller declared capacity
-keep that limit. The context indicator uses the provider's reported usable
+Every bundled provider defaults to a 500,000-token context window. Models with
+a smaller declared capacity keep that limit. The context indicator uses the provider's reported usable
 capacity, which can reserve space within that window.
 
 If a manual message cannot be sent, its text returns to the composer and the
@@ -337,6 +336,22 @@ Installation and access are separate:
 4. Open **Apps** in the task composer to choose tools, incoming channels or context. In a draft, **Add to** followed by an Agent name lets you explicitly add an eligible app to that Agent and the draft. An existing task keeps the Agent configuration it was created with.
 
 From the composer, **Apps → Manage applications** opens Applications alongside your task. **View** opens the selected app in the same catalog. Switch tabs to continue a task or draft with its text and attachments. The catalog keeps the application you were viewing.
+
+**OpenRouter** is available during Home setup and later in **Applications → OpenRouter**.
+Install it if needed, then click **Connect**. With **Browser sign-in**, authorize
+Octopus on OpenRouter and return to the app. OpenRouter lets you choose a
+workspace, spending limit and expiration. With **API key**, paste an existing
+inference key and click **Verify and save**. Both methods use your OpenRouter credits.
+
+The connection shows the key's last four characters and any remaining key limit
+and expiration. **Manage key in OpenRouter** opens that key's settings. You can
+reconnect to switch keys. **Disconnect** removes the saved key from this Home
+and keeps the custom model ID. Revoke the key on OpenRouter to disable it everywhere.
+
+For an unlisted model, enter its `vendor/model-id` under **Custom model ID** and
+choose **Explicit OpenRouter model** in the model picker. Check the upstream
+route's privacy and tool support before use. Clearing the custom ID in
+**Connection settings** leaves the API key in place.
 
 On an application's detail page, **Use in new task** opens a draft in a task tab. When several Agents can use the app, choose the Agent and Project. Send the message when you're ready.
 

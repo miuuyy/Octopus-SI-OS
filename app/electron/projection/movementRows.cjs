@@ -181,7 +181,7 @@ async function openValidatedLedgerIndex(projection) {
       database.close();
       return null;
     }
-    return { database, durableEndOffset, ledgerPath, ledgerSize: ledgerStat.size, watermark };
+    return { database, durableEndOffset, ledgerIdentity: `${ledgerPath}:${ledgerStat.dev}:${ledgerStat.ino}`, ledgerPath, ledgerSize: ledgerStat.size, watermark };
   } catch {
     database?.close();
     return null;

@@ -50,6 +50,7 @@ fn targets(operation: WorkspaceOperation, args: &Value) -> Result<Vec<String>, S
         }
         WorkspaceOperation::ListDir if args["path"].is_null() => Ok(vec![".".into()]),
         WorkspaceOperation::ReadFile
+        | WorkspaceOperation::ViewImage
         | WorkspaceOperation::WriteFile
         | WorkspaceOperation::ListDir
         | WorkspaceOperation::Grep => Ok(vec![
@@ -163,7 +164,10 @@ pub fn narrow_invocation(
             }
             authority.write_paths.insert(target.as_str().into());
         } else {
-            if operation == WorkspaceOperation::ReadFile {
+            if matches!(
+                operation,
+                WorkspaceOperation::ReadFile | WorkspaceOperation::ViewImage
+            ) {
                 storage::open_regular(target.as_path()).map_err(|e| {
                     format!(
                         "workspace read requires a regular file '{}': {e}",

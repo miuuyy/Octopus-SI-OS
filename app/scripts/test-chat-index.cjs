@@ -85,6 +85,11 @@ test('chat index preserves scoped history and durable tail while seeking each ru
   assert.deepEqual(byRun.get('task').inbound[0], normalizeIndexedProjectionMovement(columns(rows[1]), ledger));
   assert.equal(byRun.get('task').inbound[0], byRun.get('task').activity[0]);
   assert.equal(await store.operatorChatRunIndex(projection), entries);
+  store.projectionGeneration = 2;
+  const reread = new Map((await store.operatorChatRunIndex(projection)).map(entry => [entry.runId, entry]));
+  assert.deepEqual(reread.get('task').activity.map(row => row.seq), [1, 2, 3, 4, 7, 8]);
+  assert.equal(reread.get('task').activity[0], byRun.get('task').activity[0], 'an unchanged run keeps its already read movements');
+  assert.equal(reread.get('task').retained, byRun.get('task').retained);
   assert.equal(projection.operatorChatStatusCursor, 8);
   assert.equal(refreshes, 0);
   assert.ok(plans.length > 0 && plans.every(row => /SEARCH movements USING INDEX idx_mv_runtime_run/.test(row.detail)), JSON.stringify(plans));

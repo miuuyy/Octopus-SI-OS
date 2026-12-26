@@ -23,7 +23,7 @@ pub(crate) struct ResultArrival<'a, 's> {
 #[derive(Default)]
 pub(crate) struct ArrivalContinuations {
     pub(crate) tool: Option<RecoveredToolContinuation>,
-    pub(crate) cut_turn: Option<CutTurnContinuation>,
+    pub(crate) cut_turn: Option<CutTurn>,
     pub(crate) operator: Option<(OperatorResponseArtifact, CodexPendingContinuity)>,
 }
 
@@ -121,7 +121,7 @@ impl CodexAppServerInterfaceDriver {
                         {
                             let request = exact_pending_question(&frame.current_session_context, state, response)?;
                             let events = take_native_terminal_events(&mut *self.client.lock().await, &terminal, &state.thread_id, pending_turn_id(pending))?;
-                            continuations.cut_turn = Some(CutTurnContinuation {
+                            continuations.cut_turn = Some(CutTurn::AwaitingResult(LateResult {
                                 context: cut_turn_context(&frame.current_session_context, effective_source_artifact, state,
                                     "request_user_input", effective_manifest_label, frame.effective_request_bytes, self.model_result_projection()?)?,
                                 activity: CodexTurnOutput::client(TURN_OPERATOR_REQUEST_RESOLVED_LABEL, serde_json::json!({
@@ -131,7 +131,7 @@ impl CodexAppServerInterfaceDriver {
                                     "native_terminal": terminal,
                                 })).with_native_terminal_events(events),
                                 activity_already_admitted: false,
-                            });
+                            }));
                             return Ok(Arrival::Continue);
                         }
                     }
@@ -364,7 +364,7 @@ impl CodexAppServerInterfaceDriver {
             {
                 NativeTerminalCheck::Closed => return Ok(Arrival::Settled),
                 NativeTerminalCheck::CutByProcessDeath(activity) => {
-                    *cut_turn_continuation = Some(CutTurnContinuation {
+                    *cut_turn_continuation = Some(CutTurn::AwaitingResult(LateResult {
                         context: cut_turn_context(
                             &current_session_context,
                             &effective_source_artifact,
@@ -378,7 +378,7 @@ impl CodexAppServerInterfaceDriver {
                         activity_already_admitted: interrupted_after_artifact
                             .as_deref()
                             .is_some_and(|label| label != PROVIDER_TRANSPORT_DISPATCH_LABEL),
-                    });
+                    }));
                 }
                 NativeTerminalCheck::Open if source.outstanding_len() > 1 => {
                     return Err(lost_parallel_requests());
@@ -428,7 +428,7 @@ impl CodexAppServerInterfaceDriver {
                             Some(value.clone()),
                             None,
                         );
-                        if let Some(cut) = cut_turn_continuation.as_mut() {
+                        if let Some(CutTurn::AwaitingResult(cut)) = cut_turn_continuation.as_mut() {
                             let receipt = serde_json::to_vec(&serde_json::json!({
                                 "tool": operation.operation_name, "correlation_id": operation.call_id,
                                 "ok": native_result_success(&value), "body": value,
@@ -697,7 +697,7 @@ impl CodexAppServerInterfaceDriver {
             {
                 NativeTerminalCheck::Closed => return Ok(Arrival::Settled),
                 NativeTerminalCheck::CutByProcessDeath(activity) => {
-                    *cut_turn_continuation = Some(CutTurnContinuation {
+                    *cut_turn_continuation = Some(CutTurn::AwaitingResult(LateResult {
                         context: cut_turn_context(
                             &current_session_context,
                             &effective_source_artifact,
@@ -711,7 +711,7 @@ impl CodexAppServerInterfaceDriver {
                         activity_already_admitted: interrupted_after_artifact
                             .as_deref()
                             .is_some_and(|label| label != PROVIDER_TRANSPORT_DISPATCH_LABEL),
-                    });
+                    }));
                 }
                 NativeTerminalCheck::Open if source.outstanding_len() > 1 => {
                     return Err(lost_parallel_requests());

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import {
   formatProjectionError,
   loadChatRunMessages,
+  readChatRunMessagesSince,
   loadChatRunStatuses,
   loadChatRuns,
   type ChatApplicationChoice,
@@ -242,6 +243,7 @@ export function useChatWorkspace(
   const messageReadGenerationRef = useRef(new Map<string, number>());
   const messageReadEpochRef = useRef(0);
   const messageCacheRef = useRef(new Map<string, ChatRunMessage[]>());
+  const messageRevisionRef = useRef(new Map<string, string>());
   const submitLockRef = useMemo(() => ({ current: new Set<string>() }), [accessProfile, runtimeHome]);
   const queueAttemptedProjection = useMemo(() => new Map<string, string>(), [accessProfile, runtimeHome]);
   const composerActionRef = useMemo(() => ({ current: new Set<string>() }), [accessProfile, runtimeHome]);
@@ -366,7 +368,7 @@ export function useChatWorkspace(
   useLayoutEffect(() => {
     runReadGenerationRef.current += 1; runStatusReadGenerationRef.current += 1;
     messageReadEpochRef.current += 1; messageReadGenerationRef.current.clear();
-    messageCacheRef.current.clear(); runReceiptSequenceRef.current.clear(); projectedRunsRef.current = [];
+    messageCacheRef.current.clear(); messageRevisionRef.current.clear(); runReceiptSequenceRef.current.clear(); projectedRunsRef.current = [];
     activeRunIdRef.current = "";
     setActiveRunId(""); setRuns([]); setMessages([]); setRunsLoaded(false); setRunListError("");
     setPendingByRunKey({}); setPendingSteeringMessages([]); setInFlightRunKeys([]);
@@ -542,10 +544,12 @@ export function useChatWorkspace(
       return null;
     }
     try {
-      const nextMessages = await loadChatRunMessages(runId);
+      const next = await readChatRunMessagesSince(runId, messageRevisionRef.current.get(runId) ?? "");
       if (messageReadEpochRef.current !== epoch || messageReadGenerationRef.current.get(runId) !== generation) return null;
-      const merged = mergeChatRunMessages(messageCacheRef.current.get(runId) ?? [], nextMessages, "snapshot");
+      const cached = messageCacheRef.current.get(runId) ?? [];
+      const merged = next.messages ? mergeChatRunMessages(cached, next.messages, "snapshot") : cached;
       messageCacheRef.current.set(runId, merged);
+      messageRevisionRef.current.set(runId, next.revision);
       if (
         messageReadGenerationRef.current.get(runId) === generation
         && activeRunIdRef.current === runId

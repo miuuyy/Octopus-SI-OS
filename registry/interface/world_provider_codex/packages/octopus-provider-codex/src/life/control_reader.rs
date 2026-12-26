@@ -156,7 +156,7 @@ pub(crate) fn decode_admitted_turn_control(
     envelope: &InterfaceInvocationEnvelope,
 ) -> Result<Option<CodexTurnControl>, InterfaceBoundaryError> {
     let label = envelope.read_artifact_manifest()?.label;
-    let pinned = if is_inflight_turn_control_candidate_label(&label, descriptor)
+    let pinned = if is_inflight_turn_control_candidate(&label, descriptor, envelope)
         && !is_explicit_turn_control_label(&label)
     {
         Some(ctx.pinned_run_record_bytes(envelope)
@@ -174,7 +174,7 @@ pub(crate) fn control_reader_source(
 ) -> Option<PendingControlReaderSource> {
     let envelope = reader.envelope(own).ok()?;
     let label = envelope.artifact_file.read_manifest().ok()?.label;
-    if !is_inflight_turn_control_candidate_label(&label, descriptor) {
+    if !is_inflight_turn_control_candidate(&label, descriptor, &envelope) {
         return None;
     }
     let run = own.metadata().ok()?.runtime.as_ref()?.run.clone();

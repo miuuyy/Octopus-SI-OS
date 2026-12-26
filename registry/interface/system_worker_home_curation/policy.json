@@ -59,6 +59,7 @@
       "workspace.process.signal",
       "workspace.process.terminate",
       "workspace.read_file",
+      "workspace.view_image",
       "workspace.write_file",
       "workspace.write_stdin",
       "file.write",

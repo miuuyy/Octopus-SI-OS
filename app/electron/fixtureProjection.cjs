@@ -2843,6 +2843,7 @@ function fixtureMovementPage(rows, params) {
   return {
     movements,
     total: matching.length,
+    next_seq: movements.reduce((next, row) => Math.max(next, Number(row.seq) + 1), afterSeq === null ? 0 : afterSeq + 1),
     ...(oldest !== null && movements.length < matching.length ? { next_before_seq: oldest } : {}),
   };
 }

@@ -52,7 +52,10 @@ function createApplicationConnectionHost({ resolveTargets, scope = () => "" }) {
   }
 
   async function connect(request, { onProgress } = {}) {
-    exactObjectKeys(request, ["operationId", "applicationId", "interfaceId", "input"], ["operationId", "applicationId", "interfaceId", "input"], "application connection request");
+    exactObjectKeys(request, ["operationId", "applicationId", "interfaceId", "input", "authMethod"], ["operationId", "applicationId", "interfaceId", "input"], "application connection request");
+    if (request.authMethod !== undefined && !["browser", "api_key"].includes(request.authMethod)) {
+      throw new Error("Unknown connection method.");
+    }
     const operationId = typeof request.operationId === "string" && OPERATION_ID.test(request.operationId) ? request.operationId : "";
     if (!operationId) throw new Error("Application connection request has no valid operation id.");
     const applicationId = requiredSafeRegistryId(request.applicationId, "application connection application");
@@ -71,7 +74,7 @@ function createApplicationConnectionHost({ resolveTargets, scope = () => "" }) {
         const valid = validateConnectionProgress(update);
         if (!controller.signal.aborted) onProgress?.({ operationId, applicationId, interfaceId, ...valid });
       };
-      const ctx = await target.createContext({ kind: "connect", input: request.input, signal: controller.signal, progress });
+      const ctx = await target.createContext({ kind: "connect", input: request.input, authMethod: request.authMethod, signal: controller.signal, progress });
       const state = validateConnectionState(await untilAborted(target.module.connect(ctx), controller.signal), target.source);
       requireScope(startScope);
       if (state.state === "connected" && target.catalog) await writeOperationCatalog(target.catalog);
@@ -137,7 +140,7 @@ function createApplicationConnectionHost({ resolveTargets, scope = () => "" }) {
   return { probe, connect, cancel, disconnect, dispose };
 }
 
-function createRegistryConnectionTargets({ registryRoot, octopusHome, launchEnvironment, openExternal }) {
+function createRegistryConnectionTargets({ registryRoot, octopusHome, launchEnvironment, openExternal, requestCode }) {
   return async function resolveTargets(applicationId, interfaceId) {
     const registry = path.resolve(registryRoot());
     const home = path.resolve(octopusHome());
@@ -180,6 +183,12 @@ function createRegistryConnectionTargets({ registryRoot, octopusHome, launchEnvi
             privateDirectory: path.join(home, "interfaces", id),
             launchEnvironment,
             openExternal,
+            requestCode,
+            checkScope() {
+              if (path.resolve(registryRoot()) !== registry || path.resolve(octopusHome()) !== home) {
+                throw new Error("The selected Home changed during the connection. Try again.");
+              }
+            },
           }),
         });
       } catch (error) {
@@ -191,7 +200,8 @@ function createRegistryConnectionTargets({ registryRoot, octopusHome, launchEnvi
   };
 }
 
-async function registryConnectionContext({ kind, input, signal, progress, descriptor, directory, catalog, interfaceId, manifest, privateDirectory, launchEnvironment, openExternal }) {
+async function registryConnectionContext({ kind, input, authMethod, signal, progress, descriptor, directory, catalog, interfaceId, manifest, privateDirectory, launchEnvironment, openExternal, requestCode, checkScope }) {
+  if (authMethod !== undefined && !manifest.connection.browser_sign_in) throw new Error("This application does not offer a sign-in method choice.");
   const declarations = await readInterfaceEnvironmentDeclarations(descriptor, interfaceId, directory);
   const declaredNames = new Set(declarations.map((declaration) => declaration.name));
   const launchNames = await readInterfaceLaunchEnvironmentNames(interfaceId, directory, declaredNames);
@@ -210,10 +220,15 @@ async function registryConnectionContext({ kind, input, signal, progress, descri
     interfaceId,
     values: Object.fromEntries(document.values),
     input: kind === "connect" ? connectionInput(input, inputNames, interfaceId) : {},
+    authMethod,
+    requestCode: kind === "connect" && requestCode ? () => requestCode(signal) : undefined,
     privateDirectory,
     signal,
     progress,
-    saveValues: (changes) => writeInterfacePrivateValues(privateDirectory, interfaceId, declaredNames, changes),
+    saveValues: (changes, previous) => {
+      checkScope();
+      return writeInterfacePrivateValues(privateDirectory, interfaceId, declaredNames, changes, { previous, signal });
+    },
     launchEnvironment: (name) => {
       if (typeof name !== "string" || !launchNames.has(name)) {
         throw new Error(`Interface '${interfaceId}' does not declare '${String(name)}' in its life.json.`);
@@ -375,16 +390,18 @@ async function writeServerToolOperations(target, operations, generated) {
   return { published: files.size, skipped };
 }
 
-function connectionContext({ descriptor, interfaceId, values, input, privateDirectory, signal, progress, saveValues, launchEnvironment, openExternal, publishOperations = null }) {
+function connectionContext({ descriptor, interfaceId, values, input, authMethod, requestCode, privateDirectory, signal, progress, saveValues, launchEnvironment, openExternal, publishOperations = null }) {
   let current = Object.freeze({ ...values });
   return Object.freeze({
     descriptor: deepFreeze(structuredClone(descriptor)),
     interfaceId,
     get values() { return current; },
     input: Object.freeze({ ...input }),
+    authMethod,
+    requestCode,
     async saveValues(changes) {
       if (signal.aborted) throw signal.reason;
-      current = Object.freeze(Object.fromEntries(await saveValues(changes)));
+      current = Object.freeze(Object.fromEntries(await saveValues(changes, current)));
     },
     privateDirectory,
     launchEnvironment,

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,7 +58,15 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           emit: withClaudeLoginHint(withFrameTrace(emit, trace)), ...(toolBridge ? { toolBridge } : {}),
           conversationInput: buildClaudeConversationInput,
           buildArgs: (profile, request, config) => buildArgs(profile as ClaudeCliProfile, request, config, prompt),
-          buildEnv: (profile, key) => buildChildEnv(profile as ClaudeCliProfile, key),
+          buildEnv: (profile, key) => {
+            const env = buildChildEnv(profile as ClaudeCliProfile, key);
+            const macTrustStore = process.platform === "darwin" && existsSync("/private/etc/ssl/cert.pem") ? "/private/etc/ssl/cert.pem" : undefined;
+            const nodeExtraCaCerts = process.env.NODE_EXTRA_CA_CERTS ?? macTrustStore;
+            const sslCertFile = process.env.SSL_CERT_FILE ?? macTrustStore;
+            if (nodeExtraCaCerts) env.NODE_EXTRA_CA_CERTS = nodeExtraCaCerts;
+            if (sslCertFile) env.SSL_CERT_FILE = sslCertFile;
+            return env;
+          },
           deps: { ...deps, which: deps.which ?? findClaudeCliBinary, spawn: tracedSpawn(trace, deps.spawn) },
         });
       } finally { await rm(directory, { recursive: true, force: true }); }

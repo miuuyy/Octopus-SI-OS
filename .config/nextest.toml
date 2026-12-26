@@ -6,5 +6,9 @@ fail-fast = false
 slow-timeout = { period = "120s" }
 
 [[profile.default.overrides]]
+filter = "package(=octopus-provider-codex) & test(native_terminal_answer_and_closure_reach_the_real_authoring_gate)"
+priority = 100
+
+[[profile.default.overrides]]
 filter = "package(octopus-code-mode-room) | package(octopus-process-session-tool-runtime) | (package(octopus-file-storage) & test(/^publication::tests::/))"
 test-group = "serial"

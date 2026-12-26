@@ -106,6 +106,15 @@ started explicitly with `./octopus setup`. An explicit `--service-tier <id>`
 selects a tier from the model catalogue and preserves it in Home and setup
 Agent presets.
 
+For OpenRouter, run `./octopus setup --provider world_provider_openrouter`.
+Interactive setup offers sign-in or an existing API key. When signing in,
+open the link on any device, approve access and paste the one-time code
+into the hidden prompt. This works over SSH. For an installed provider,
+run `./octopus connect world_provider_openrouter` to sign in again or
+`./octopus connect status world_provider_openrouter` to check the saved key.
+See [OpenRouter on Linux](linux.md#explicit-openrouter-models-and-privacy)
+for unattended setup and model IDs.
+
 Only one client can run setup for a Home at a time. If you started setup
 in the desktop app and selected desktop extensions or workspace additions,
 finish that plan in the app. Once setup is complete, the CLI can use the

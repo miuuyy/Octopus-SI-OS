@@ -52,6 +52,7 @@
       "workspace.grep",
       "workspace.list_dir",
       "workspace.read_file",
+      "workspace.view_image",
       "artifact.list",
       "artifact.read",
       "artifact.search",

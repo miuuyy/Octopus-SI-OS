@@ -180,6 +180,15 @@ pub(crate) fn exact_pending_question(
     exact.ok_or_else(|| InterfaceDriverError::FailedClosed("interrupted question has no exact admitted request artifact".into()))
 }
 
+pub(crate) fn stopped_after_source(session: &[SessionContextArtifact], source_movement_seq: u64) -> bool {
+    session.iter().any(|entry| {
+        entry.label == TURN_CONTROL_ACKNOWLEDGED_LABEL
+            && entry.payload["status"] == "acknowledged"
+            && matches!(entry.payload["action"].as_str(), Some("stop" | "interrupt"))
+            && entry.source_movement_seq.is_some_and(|seq| seq > source_movement_seq)
+    })
+}
+
 pub(crate) fn interrupted_transport_output(
     last_artifact_label: &str,
     pending: Option<&CodexPendingContinuity>,

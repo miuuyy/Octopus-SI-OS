@@ -10,6 +10,8 @@ const { isOperatorChatProviderFailureRow, preserveProjectionEvidenceError } = re
 const { arrayValue, ledgerArtifactLabel, numberValue, objectOrEmpty, stringValue } = require("./values.cjs");
 
 function operatorChatIndexProjection(store) {
+  const retainedRuns = new Map();
+
   function operatorChatIncrementalEventKey(payload, eventKind) {
     if (![
       "commentary_delta",
@@ -108,7 +110,13 @@ function operatorChatIndexProjection(store) {
       "turn.stream",
       ...arrayValue(protocol.streamOutputLabels),
     ]);
-    const indexedRows = await operatorChatLedgerRows(projection, new Set(byRun.keys()));
+    for (const runId of retainedRuns.keys()) if (!byRun.has(runId)) retainedRuns.delete(runId);
+    for (const [runId, entry] of byRun) {
+      if (!retainedRuns.has(runId)) retainedRuns.set(runId, {});
+      entry.retained = retainedRuns.get(runId);
+    }
+    const indexedRows = await operatorChatLedgerRows(projection, new Set(byRun.keys()),
+      new Map([...byRun].map(([runId, entry]) => [runId, entry.retained])));
     for (const [runId, entry] of byRun) {
       for (const row of indexedRows.get(runId) ?? []) {
         if (row.kind === "InterfaceArrival") {
@@ -134,8 +142,8 @@ function operatorChatIndexProjection(store) {
     return Array.from(byRun.values());
   }
 
-  async function operatorChatLedgerRows(projection, runIds) {
-    const indexed = await readIndexedOperatorChatLedgerRows(projection, runIds);
+  async function operatorChatLedgerRows(projection, runIds, retained = new Map()) {
+    const indexed = await readIndexedOperatorChatLedgerRows(projection, runIds, retained);
     if (indexed) {
       projection.operatorChatStatusCursor = Math.max(
         projection.operatorChatStatusCursor,
@@ -154,12 +162,12 @@ function operatorChatIndexProjection(store) {
     ]));
   }
 
-  async function readIndexedOperatorChatLedgerRows(projection, runIds) {
+  async function readIndexedOperatorChatLedgerRows(projection, runIds, retained) {
     if (runIds.size === 0) return new Map();
     const index = await openValidatedLedgerIndex(projection);
     if (!index) return null;
     try {
-      const rowsByRun = new Map([...runIds].map((runId) => [runId, []]));
+      const rowsByRun = new Map();
       const statement = index.database.prepare(
         `SELECT
           seq, lamport, recorded_at_unix_ms, trace, kind,
@@ -168,19 +176,25 @@ function operatorChatIndexProjection(store) {
           runtime_run, runtime_checkpoint, runtime_interface
         FROM movements
         WHERE runtime_run = ?
+          AND seq >= ?
           AND seq < ?
           AND kind IN ('InterfaceArrival', 'InterfaceOutbound')
         ORDER BY seq ASC`,
       );
       for (const requestedRunId of runIds) {
-        let count = 0;
-        for (const row of statement.iterate(requestedRunId, index.watermark)) {
+        const holder = retained.get(requestedRunId);
+        const known = holder?.ledger?.identity === index.ledgerIdentity && holder.ledger.watermark <= index.watermark
+          ? holder.ledger : { watermark: 0, rows: [] };
+        const added = [];
+        for (const row of statement.iterate(requestedRunId, known.watermark, index.watermark)) {
           const projected = normalizeIndexedProjectionMovement(row, index.ledgerPath);
-          const runId = indexedMovementRunId(row);
-          if (!runIds.has(runId)) continue;
-          rowsByRun.get(runId).push(projected);
-          if (++count % 256 === 0) await yieldToClient();
+          if (indexedMovementRunId(row) !== requestedRunId) continue;
+          added.push(projected);
+          if (added.length % 256 === 0) await yieldToClient();
         }
+        const rows = added.length ? known.rows.concat(added) : known.rows;
+        if (holder) holder.ledger = { identity: index.ledgerIdentity, watermark: index.watermark, rows };
+        rowsByRun.set(requestedRunId, rows);
         await yieldToClient();
       }
       const tail = await readIndexedLedgerTail(
@@ -191,7 +205,7 @@ function operatorChatIndexProjection(store) {
       );
       if (tail === null) return null;
       for (const [runId, rows] of tail.rowsByRun) {
-        rowsByRun.get(runId).push(...rows);
+        if (rows.length) rowsByRun.set(runId, rowsByRun.get(runId).concat(rows));
       }
       return {
         rowsByRun,

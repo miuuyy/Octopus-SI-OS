@@ -63,6 +63,10 @@
     },
     {
       "registry_kind": "artifact",
+      "owner": "artifact-large-goal"
+    },
+    {
+      "registry_kind": "artifact",
       "owner": "artifact-home-widget-authoring"
     },
     {

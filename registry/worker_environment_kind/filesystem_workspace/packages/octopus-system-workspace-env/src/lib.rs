@@ -7,7 +7,9 @@ use std::time::Duration;
 use octopus_interfaces::{
     InterfaceArtifactFile, InterfaceBoundaryError, InterfaceInvocationEnvelope,
 };
-use octopus_tool_door_runtime::room::{admitted_tool, decode_tool_call, emit_json_artifact, invocation_scope};
+use octopus_tool_door_runtime::room::{
+    admitted_tool, decode_tool_call, emit_json_artifact, emission_root, invocation_scope,
+};
 use octopus_tool_door_runtime::{
     ToolProcessEnvironment, ToolProcessError, ToolProcessHandler, ToolProcessInvocation,
     ToolProcessIo,
@@ -233,11 +235,13 @@ impl WorkspaceRoom {
         }
         let tool_id = decoded.call.tool_id.clone();
         let correlation_id = decoded.correlation_id;
+        let emission_dir = emission_root(&input).map_err(InterfaceBoundaryError::Protocol)?;
         let response = match self
             .execute_tool_call(
                 decoded.scope,
                 decoded.call,
                 &format!("movement:{source_movement_seq}"),
+                &emission_dir,
                 &descriptor,
                 &formation,
                 &kind,
@@ -257,6 +261,7 @@ impl WorkspaceRoom {
         scope: RoomInvocationScope,
         mut call: ToolCall,
         call_identity: &str,
+        emission_dir: &Path,
         descriptor: &ToolDescriptor,
         formation: &WorkerEnvironmentFormation,
         kind: &WorkerEnvKindSpec,
@@ -399,6 +404,9 @@ impl WorkspaceRoom {
             )
             .await
             .map_err(RoomToolFailure::from)?,
+            WorkspaceOperation::ViewImage => workspace_fs::view_image(&ctx, &call, emission_dir)
+                .await
+                .map_err(RoomToolFailure::from)?,
             _ => self
                 .handler
                 .execute(&ctx, &call)

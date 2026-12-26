@@ -92,6 +92,7 @@ async function connectApplication(environment, options) {
       octopusHome: () => environment.home,
       launchEnvironment: () => runtimeChildEnv(environment),
       openExternal,
+      requestCode: options.requestCode,
     }),
     scope: () => environment.home,
   });
@@ -127,7 +128,7 @@ async function connectApplication(environment, options) {
       const abort = () => { host.cancel({ operationId }); };
       options.signal?.addEventListener("abort", abort, { once: true });
       try {
-        if (options.signal?.aborted) abort();
+        options.signal?.throwIfAborted();
         const state = await host.connect(
           { operationId, applicationId, interfaceId: id, input: {} },
           {
@@ -166,6 +167,7 @@ function presentConnectResult(result) {
 
 module.exports = {
   parseConnectArguments,
+  resolveConnectableApplication,
   connectApplication,
   presentConnectResult,
 };

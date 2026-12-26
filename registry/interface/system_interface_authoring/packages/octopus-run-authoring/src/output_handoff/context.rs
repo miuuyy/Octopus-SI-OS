@@ -181,17 +181,57 @@ impl ProviderOutputHandoff {
         Ok(())
     }
 
+    fn reattach_standing_context_outputs(
+        &self,
+        state: &mut HandoffState,
+        current: &RunRecord,
+    ) -> Result<(), String> {
+        let standing = self.standing_items_since_write(current)?;
+        if standing.is_empty() {
+            return Ok(());
+        }
+        let contributed = self.contributed_context_output_labels();
+        let wanted = standing
+            .into_iter()
+            .filter(|item| contributed.contains(&item.artifact_label))
+            .map(|item| {
+                let content = ContentHash::from_hex(&item.artifact_content_hash).ok_or_else(|| {
+                    format!(
+                        "standing context output '{}' has an invalid content hash",
+                        item.artifact_id.as_str()
+                    )
+                })?;
+                Ok((item.artifact_id, content))
+            })
+            .collect::<Result<BTreeMap<_, _>, String>>()?;
+        for entry in &state.session_context.artifacts {
+            let Some(expected) = wanted.get(&entry.source_artifact.id) else {
+                continue;
+            };
+            if *expected != entry.source_artifact.content {
+                return Err(format!(
+                    "standing context output '{}' differs from existing session context",
+                    entry.source_artifact.id.as_str()
+                ));
+            }
+            append_artifact(&mut state.context_artifacts, entry.source_artifact.id.clone());
+        }
+        Ok(())
+    }
+
     pub(crate) fn restore_checked_context(
         &self, state: &mut HandoffState, current: &RunRecord, chain: &[CheckedRunTransition],
     ) -> Result<(), String> {
         if self.result_input_template()?.is_some() {
             let published = self.published_context_artifacts(current, &self.config)?;
             reattach_unpublished_context_inputs(state, self.source_movement_seq, published)?;
+            self.reattach_standing_context_outputs(state, current)?;
             return self.extend_result_rebase(state, current);
         }
         let mut next = state.clone();
         self.restore_replayed_context(&mut next, current, chain)?;
         self.restore_failed_context(&mut next, chain)?;
+        self.reattach_standing_context_outputs(&mut next, current)?;
         *state = next;
         Ok(())
     }

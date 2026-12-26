@@ -240,7 +240,7 @@ async function status(environment, options = {}, currentProjection) {
 }
 
 async function start(environment, options = {}) {
-  const timeoutMs = positiveTimeout(options.timeoutMs ?? 120_000);
+  const timeoutMs = positiveTimeout(options.timeoutMs ?? 300_000);
   const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
   assertNotAborted(options.signal);
   const host = runtimeHost(environment);

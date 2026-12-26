@@ -1,15 +1,20 @@
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Cursor, Read};
 use std::num::NonZero;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use base64::Engine;
 use ignore::WalkBuilder;
+use image::codecs::png::PngEncoder;
+use image::{ExtendedColorType, GenericImageView, ImageEncoder, ImageFormat, ImageReader, Limits};
 use octopus_applypatch::{
     apply_patch_with_options, parse_patch, AppliedPatchDelta, AppliedPatchFileChange,
     ApplyPatchFileUpdateMode, ApplyPatchOptions,
 };
 use octopus_file_search::{run as file_search_run, FileSearchOptions};
 use octopus_file_system::LOCAL_FS;
+use octopus_interfaces::InterfaceArtifactFile;
+use octopus_tool_door_runtime::room::strict_object;
 use octopus_util_pathuri::PathUri;
 use octopus_worker_env::AbsPath;
 use octopus_workspace_substrate::{hunk_relative_paths, workspace_target};
@@ -24,6 +29,10 @@ use crate::{workspace_handler_config, WorkspaceHandlerConfig, WorkspaceOperation
 
 const DEFAULT_FILE_READ_BYTES: usize = 64 * 1024;
 const MAX_FILE_READ_BYTES: usize = 1024 * 1024;
+const MAX_IMAGE_FILE_BYTES: usize = 20 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION: u32 = 8000;
+const MAX_IMAGE_DECODED_PIXELS: u64 = 16_000_000;
+const MAX_IMAGE_DECODE_ALLOC_BYTES: u64 = 128 * 1024 * 1024;
 const DEFAULT_DIRECTORY_LIMIT: usize = 200;
 const MAX_DIRECTORY_LIMIT: usize = 1000;
 const DEFAULT_GREP_RESULTS: usize = 100;
@@ -418,6 +427,212 @@ async fn read_file(
         "truncated": truncated,
         "content": content,
     })))
+}
+
+struct PreparedWorkspaceImage {
+    source_media_type: &'static str,
+    source_content_hash: String,
+    media_type: &'static str,
+    media_bytes: Vec<u8>,
+    content_hash: String,
+    width: u32,
+    height: u32,
+}
+
+pub(crate) async fn view_image(
+    ctx: &ToolHandlerContext,
+    call: &ToolCall,
+    emission_root: &Path,
+) -> Result<ToolHandlerResult, ToolHandlerError> {
+    let tool_id = &call.tool_id;
+    strict_object(tool_id, &call.arguments, &["path"]).map_err(|reason| {
+        ToolHandlerError::InvalidArguments {
+            tool_id: tool_id.to_string(),
+            reason,
+        }
+    })?;
+    let path = required_string_argument(tool_id, &call.arguments, "path")?;
+    if path.trim().is_empty() {
+        return Err(ToolHandlerError::InvalidArguments {
+            tool_id: tool_id.to_string(),
+            reason: "arguments field 'path' must be a non-empty string".to_string(),
+        });
+    }
+    let abs = resolve_room_path(ctx, tool_id, &path)?;
+    let display_path = relative_room_path(ctx, tool_id, &abs)?;
+    let read = ctx
+        .fs
+        .read_range(&abs, 0, MAX_IMAGE_FILE_BYTES + 1)
+        .await
+        .map_err(|e| execution(tool_id, e))?;
+    if read.file_size == 0 || read.bytes.is_empty() {
+        return Err(ToolHandlerError::Execution {
+            tool_id: tool_id.to_string(),
+            reason: format!("image file '{display_path}' is empty"),
+        });
+    }
+    if read.file_size > MAX_IMAGE_FILE_BYTES as u64 || read.bytes.len() > MAX_IMAGE_FILE_BYTES {
+        return Err(ToolHandlerError::Execution {
+            tool_id: tool_id.to_string(),
+            reason: format!(
+                "image file '{display_path}' is {} bytes, exceeding the {MAX_IMAGE_FILE_BYTES}-byte limit",
+                read.file_size.max(read.bytes.len() as u64)
+            ),
+        });
+    }
+    if read.bytes.len() as u64 != read.file_size {
+        return Err(ToolHandlerError::Execution {
+            tool_id: tool_id.to_string(),
+            reason: format!(
+                "image file '{display_path}' changed size during read (expected {} bytes, read {})",
+                read.file_size,
+                read.bytes.len()
+            ),
+        });
+    }
+    let bytes = read.bytes;
+    let label_path = display_path.clone();
+    let prepared = tokio::task::spawn_blocking(move || prepare_workspace_image(&label_path, bytes))
+        .await
+        .map_err(|error| ToolHandlerError::Execution {
+            tool_id: tool_id.to_string(),
+            reason: format!("image decode task failed closed: {error}"),
+        })?
+        .map_err(|reason| ToolHandlerError::Execution {
+            tool_id: tool_id.to_string(),
+            reason,
+        })?;
+    let artifact_file = InterfaceArtifactFile::write(
+        emission_root.join("images"),
+        "workspace.image",
+        &prepared.media_bytes,
+    )
+    .map_err(|error| ToolHandlerError::Execution {
+        tool_id: tool_id.to_string(),
+        reason: format!("image media artifact could not be written: {error}"),
+    })?;
+    let manifest = artifact_file
+        .read_manifest()
+        .map_err(|error| ToolHandlerError::Execution {
+            tool_id: tool_id.to_string(),
+            reason: format!("image media artifact manifest could not be read: {error}"),
+        })?;
+    let payload_base64 = base64::engine::general_purpose::STANDARD.encode(&prepared.media_bytes);
+    Ok(ToolHandlerResult::new(serde_json::json!({
+        "result": "image_viewed",
+        "path": display_path,
+        "file_size_bytes": read.file_size,
+        "source_media_type": prepared.source_media_type,
+        "source_content_hash": prepared.source_content_hash,
+        "media_type": prepared.media_type,
+        "bytes": prepared.media_bytes.len(),
+        "content_hash": prepared.content_hash,
+        "width": prepared.width,
+        "height": prepared.height,
+        "media": [
+            {
+                "mime_type": prepared.media_type,
+                "artifact": manifest,
+                "payload_base64": payload_base64,
+            }
+        ],
+    })))
+}
+
+fn detect_supported_image_format(bytes: &[u8]) -> Result<(ImageFormat, &'static str), String> {
+    let header = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some((ImageFormat::Png, "image/png"))
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some((ImageFormat::Jpeg, "image/jpeg"))
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some((ImageFormat::WebP, "image/webp"))
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some((ImageFormat::Gif, "image/gif"))
+    } else {
+        None
+    };
+    let Some((format, media_type)) = header else {
+        return Err("file is not a supported PNG, JPEG, WebP, or GIF image".to_string());
+    };
+    let guessed = image::guess_format(bytes)
+        .map_err(|error| format!("image format could not be verified: {error}"))?;
+    if guessed != format {
+        return Err("image header differs from detected format".to_string());
+    }
+    Ok((format, media_type))
+}
+
+fn prepare_workspace_image(
+    display_path: &str,
+    bytes: Vec<u8>,
+) -> Result<PreparedWorkspaceImage, String> {
+    let (format, source_media_type) = detect_supported_image_format(&bytes)
+        .map_err(|reason| format!("image file '{display_path}': {reason}"))?;
+    let (width, height) = ImageReader::with_format(Cursor::new(&bytes), format)
+        .into_dimensions()
+        .map_err(|error| {
+            format!("image file '{display_path}' has unreadable dimensions: {error}")
+        })?;
+    if width == 0 || height == 0 {
+        return Err(format!(
+            "image file '{display_path}' has invalid zero dimensions ({width}x{height})"
+        ));
+    }
+    if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
+        return Err(format!(
+            "image file '{display_path}' dimensions {width}x{height} exceed the {MAX_IMAGE_DIMENSION}px per-side limit"
+        ));
+    }
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels > MAX_IMAGE_DECODED_PIXELS {
+        return Err(format!(
+            "image file '{display_path}' has {pixels} pixels ({width}x{height}), exceeding the {MAX_IMAGE_DECODED_PIXELS}-pixel limit"
+        ));
+    }
+    let mut reader = ImageReader::with_format(Cursor::new(&bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_IMAGE_DECODE_ALLOC_BYTES);
+    reader.limits(limits);
+    let decoded = reader.decode().map_err(|error| {
+        format!("image file '{display_path}' cannot be decoded as {source_media_type}: {error}")
+    })?;
+    let (decoded_width, decoded_height) = decoded.dimensions();
+    if decoded_width != width || decoded_height != height {
+        return Err(format!(
+            "image file '{display_path}' decoded dimensions {decoded_width}x{decoded_height} differ from header {width}x{height}"
+        ));
+    }
+    let source_content_hash = blake3::hash(&bytes).to_hex().to_string();
+    let (media_type, media_bytes, content_hash) = if format == ImageFormat::Gif {
+        let rgba = decoded.to_rgba8();
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(rgba.as_raw(), width, height, ExtendedColorType::Rgba8)
+            .map_err(|error| {
+                format!("image file '{display_path}' GIF frame could not be encoded as PNG: {error}")
+            })?;
+        if png.is_empty() || png.len() > MAX_IMAGE_FILE_BYTES {
+            return Err(format!(
+                "image file '{display_path}' encoded PNG is {} bytes, exceeding the {MAX_IMAGE_FILE_BYTES}-byte limit",
+                png.len()
+            ));
+        }
+        let content_hash = blake3::hash(&png).to_hex().to_string();
+        ("image/png", png, content_hash)
+    } else {
+        (source_media_type, bytes, source_content_hash.clone())
+    };
+    Ok(PreparedWorkspaceImage {
+        source_media_type,
+        source_content_hash,
+        media_type,
+        media_bytes,
+        content_hash,
+        width,
+        height,
+    })
 }
 
 async fn list_dir(

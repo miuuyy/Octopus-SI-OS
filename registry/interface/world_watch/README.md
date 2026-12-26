@@ -8,9 +8,18 @@ and emits a declared artifact (`watch.event` by default) whenever a change,
 predicate match, recovery, push delivery, or probe error occurs.
 
 Every run whose active checkpoint pins the interface folder receives the
-artifact. Like `world_cron`, when `hold_while_working` is `true`, delivery waits
-while any pinning run has `status: "running"` so an active turn is never
-interrupted mid-work.
+artifact. When `hold_while_working` is `true`, delivery waits while a pinning
+run is working. Two sensors can still deliver before the run starts work.
+The Codex provider can pass the second observation to the active turn.
+Each observation keeps its own ledger movement and receipt. A sensor update
+leaves the original reply target in place.
+
+During `cooldown_seconds`, a poll can see a change, a match or a recovery
+before it can send the notice. The next eligible poll compares the current
+observation with the last accepted baseline. A change that has already
+reverted produces no delayed notice. HTTP conditional requests use the
+validators of that baseline for the same URL and method. A full response
+replaces both validators, including when it omits one.
 
 ## Creating a watch without writing driver code
 

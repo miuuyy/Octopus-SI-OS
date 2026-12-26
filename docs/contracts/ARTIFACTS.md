@@ -220,11 +220,100 @@ That is binding data enforced at the boundary, not a kernel classifier. An
 artifact that does not satisfy it is refused with
 `policy.interface_binding_denied`.
 
-A checkpoint's `artifact_bindings` list the context artifacts the run reads  - 
-roles, grounding, skills, memory. The checkpoint layer does not need to know
-whether a referenced payload is JSON, audio, a vault directory, or a session
-log. It carries the reference; the interface on the active binding decides
-whether it can materialize that carrier.
+## Artifact bindings
+
+A checkpoint carries two kinds of bindings. An interface binding decides which
+arrival wakes the checkpoint and where its output may go. An artifact binding
+starts nothing. It names an artifact that goes along with whatever arrives.
+
+```json
+{
+  "interface_binding": {
+    "interface": "world_operator_chat_home",
+    "config": { "artifact_policy": { "mode": "all" } }
+  },
+  "artifact_bindings": [
+    { "id": "artifact-worker-role-operator-home" },
+    { "id": "artifact-large-goal" }
+  ],
+  "outbound_interface_bindings": [
+    {
+      "interface": "world_provider_codex_home",
+      "config": { "artifact_policy": { "mode": "all" } }
+    }
+  ]
+}
+```
+
+The binding holds an id and an access, read-only by default, never the text. At
+each arrival the runtime resolves every readable id to its current content and
+hands the references over with the arrival. An id it cannot resolve refuses the
+arrival. The runtime does not know what the artifact is for: a role, a guide, a
+skill and a memory catalogue are bound the same way. The interface on the active
+binding decides whether it can materialize the carrier, and a provider places
+the text in the model's context as described in
+[What is attached to a run](MEMORY_AND_SKILLS.md#what-is-attached-to-a-run).
+
+### What fills the list
+
+The lists are written when a run is composed or amended.
+
+| Source | Where it is declared | Example |
+| --- | --- | --- |
+| The worker | `role_artifacts` in its `policy.json` | The role and grounding texts |
+| An interface the run uses | `context_artifact_bindings`, `instruction_artifacts` or `publications` in the private configuration of its `interface.json` | `world_email` brings the guide to working with mail |
+| Whoever creates the run | The Pack's `workspace_setup` recipe, the client's defaults in `client.json`, or `context_artifacts` of `create_run` | Home's `artifact-large-goal` |
+| The run itself | `amend_current_run` | A text the run wants to keep in front of it |
+
+Sources are merged by id, so an artifact named by two of them is bound once. The
+record keeps the merged list and not where each entry came from.
+
+Declare on an interface only what a run needs in order to use that interface.
+What a run needs because of its goal belongs to the run, whichever trigger
+happens to wake it.
+
+### When a change takes effect
+
+- An edit to a bound artifact's text reaches every run that binds it at that
+  run's next checkpoint.
+- A change to a declaration reaches runs composed afterwards. An existing run
+  keeps its list until it is amended or composed again.
+
+### Handing an artifact on
+
+A new run does not inherit the artifacts of the run that creates it. The creating
+run names the ones to hand on in `context_artifacts` of `create_run`, by id. An
+id that is not bound to the creating run is refused. Which ones the new run needs
+is the model's judgment.
+
+### Example: the guide for a large goal
+
+`artifact-large-goal` tells the run that holds a large goal how to carry it:
+divide the goal, hand out whole tasks and stay out of the small work. It has to
+stay in view. A guide the model opens once leaves with the first compaction, and
+a helper with one bounded task should not be told that it is the centre.
+
+1. The Pack's recipe names the artifact in
+   `workspace_setup.home.context_artifact_bindings`. The recipe for ordinary
+   tasks does not. Home has the guide from its first message.
+2. Home takes on a goal that needs a run of its own. It gives the goal an EE and
+   hands the guide on:
+
+   ```json
+   {
+     "title": "Release 1.0",
+     "text": "Carry the release from the open issues to a published build.",
+     "ee_id": "ee_release",
+     "context_artifacts": ["artifact-large-goal"]
+   }
+   ```
+
+3. The new run creates helpers for bounded tasks and leaves the guide out. When
+   one of its tasks becomes a large goal, it hands the guide on in the same way.
+
+Nothing computes which run holds a goal, and no trigger has to bring the guide.
+A task that a person starts directly, or creates for a trigger, begins with the
+task recipe and does not carry it.
 
 ## Artifact tools
 

@@ -23,6 +23,14 @@ struct ResolvedInstructionArtifact {
 }
 
 impl ResolvedInstructionContext {
+    pub fn mark_reference_roles(&mut self, reference_roles: &[String]) {
+        for entry in &mut self.entries {
+            if reference_roles.iter().any(|id| id == &entry.id) {
+                entry.role = true;
+            }
+        }
+    }
+
     pub fn render(&self, inline_artifacts: &[String]) -> Result<Vec<String>, String> {
         let mut selected = BTreeSet::new();
         let mut emitted = BTreeSet::new();

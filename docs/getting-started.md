@@ -8,8 +8,8 @@ are in beta.
 On macOS, install a published binary as described below,
 or [build from source](#build-from-source). You finish setup inside the app:
 onboarding starts with **Sign in with ChatGPT** (no separate CLI login), and
-workspace setup includes both Antigravity (defaulting Home to Gemini 4 Neon)
-and Codex.
+you can choose Antigravity, Codex or OpenRouter for Home. The default is
+Gemini 4 Neon through Antigravity.
 
 For the terminal client and its independent build command, see
 [Terminal client](cli.md). Both clients use the same Home and runtime.
@@ -157,8 +157,12 @@ your machine:
   Antigravity, setup downloads the Antigravity ACP server and connects it in
   the browser before opening Home; if you pick Codex instead, only the
   lightweight Antigravity descriptor is installed and the Antigravity server is
-  not downloaded unless you connect it later in **Applications**. Review the
-  choices and select **Set up Octopus**. To start from someone else's setup
+  not downloaded unless you connect it later in **Applications**.
+  Choosing **OpenRouter** adds its package to the plan. Choose a model, review
+  your choices and select **Set up Octopus**. On the sign-in screen, choose
+  **Continue with OpenRouter** or **Use an API key instead**. The initial
+  ChatGPT sign-in still supplies voice and dictation.
+  To start from someone else's setup
   instead, see [Setup files](#setup-files).
 
 ![Local client lock screen asking for the Administrator or Test password](images/client/client-lock.png)

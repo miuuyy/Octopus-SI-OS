@@ -195,23 +195,28 @@ pub(crate) fn is_provider_turn_input(
     if let Some(peer) = admitted_peer_message(input, config.private_config.get("input_intake"))? {
         return Ok(peer.action != PeerAction::Interrupt);
     }
-    if is_explicit_turn_control_label(&manifest.label)
-        || manifest.label == PROVIDER_MODELS_LIST_LABEL
-        || is_undeclared_provider_operation(&manifest.label, false)
-        || configured_provider_operation(&config.private_config, &manifest.label)?.is_some()
-        || provider_operations_from_private_config(&config.private_config)?
-            .and_then(|operations| operations.thread_compact_start)
-            .is_some_and(|operation| operation.request_label == manifest.label)
-    {
-        return Ok(false);
-    }
-    let bytes = input.read_artifact_payload()?;
-    if decode_lifecycle_inbound(&manifest.label, &bytes)
-        .map_err(InterfaceDriverError::Protocol)?.is_some()
-    {
-        return Ok(false);
-    }
     if manifest.label == OPERATOR_MESSAGE_LABEL { return Ok(true); }
+    let bytes = input.read_artifact_payload()?;
+    Ok(external_turn_input(input, &manifest.label, &bytes, &config.private_config)?.is_some())
+}
+
+pub(crate) fn external_turn_input(
+    input: &InterfaceInvocationEnvelope,
+    label: &str,
+    bytes: &[u8],
+    config: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<Vec<UserInput>>, InterfaceDriverError> {
+    if is_explicit_turn_control_label(label)
+        || label == PROVIDER_MODELS_LIST_LABEL
+        || is_undeclared_provider_operation(label, false)
+        || configured_provider_operation(config, label)?.is_some()
+        || provider_operations_from_private_config(config)?
+            .and_then(|operations| operations.thread_compact_start)
+            .is_some_and(|operation| operation.request_label == label)
+        || decode_lifecycle_inbound(label, bytes).map_err(InterfaceDriverError::Protocol)?.is_some()
+    {
+        return Ok(None);
+    }
     let mut names = input.interface_affordance_specs()?.iter()
         .map(|spec| spec.name.as_str().to_string()).collect();
     let operations = extract_interface_operation_affordances(input, None, &mut names, &mut Vec::new())?;
@@ -222,5 +227,8 @@ pub(crate) fn is_provider_turn_input(
             "provider input has no admitted checkpoint binding snapshot".into(),
         ));
     }
-    Ok(matches!(decode_provider_input(&bytes, &manifest.label, source, &operations, None, &config.private_config)?, ProviderInput::Turn(_)))
+    Ok(match decode_provider_input(bytes, label, source, &operations, None, config)? {
+        ProviderInput::Turn(input) => Some(input),
+        _ => None,
+    })
 }

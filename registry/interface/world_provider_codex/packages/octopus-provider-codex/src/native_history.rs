@@ -38,6 +38,22 @@ pub(super) async fn read_native_turn(
     }
 }
 
+pub(super) async fn read_latest_native_turn(
+    handle: &AppServerRequestHandle,
+    request_ids: &std::sync::atomic::AtomicI64,
+    thread_id: &str,
+) -> Result<Option<octopus_appserver_proto::Turn>, InterfaceDriverError> {
+    let page = handle.request_typed::<ThreadTurnsListResponse>(ClientRequest::ThreadTurnsList {
+        request_id: RequestId::Integer(request_ids.fetch_add(1, std::sync::atomic::Ordering::SeqCst)),
+        params: ThreadTurnsListParams {
+            thread_id: thread_id.to_string(), cursor: None,
+            limit: Some(1), sort_direction: Some(SortDirection::Desc),
+            items_view: Some(TurnItemsView::NotLoaded),
+        },
+    }).await.map_err(typed_error)?;
+    Ok(page.data.into_iter().next())
+}
+
 pub(super) async fn read_native_turn_entries(
     handle: &AppServerRequestHandle,
     request_ids: &std::sync::atomic::AtomicI64,

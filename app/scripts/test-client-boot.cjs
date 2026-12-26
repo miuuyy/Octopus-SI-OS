@@ -85,6 +85,8 @@ export async function resumeClientSetup() { throw new Error("setup is outside th
 export function onClientSetupProgress() { return () => {}; }
 export async function openSetupFile() { return { opened: false }; }
 export async function probeApplicationConnection() { return { interfaces: [] }; }
+export async function connectApplicationInterface() { throw new Error("sign-in is outside this fixture"); }
+export async function cancelApplicationConnection() { throw new Error("sign-in is outside this fixture"); }
 export async function saveSetupFile() { return { saved: false }; }`,
   "../../projectionLive": `import { useState } from "react"; export function useProjectionStructureGeneration() { const [generation, setGeneration] = useState(0); globalThis.__boot.gate.change = () => setGeneration((value) => value + 1); return generation; }`,
   "../../account/useChatgptAccount": "export function useChatgptAccount() { return { account: null }; }",
@@ -283,7 +285,7 @@ test("runtime host state updates the topology status in place without another pr
   assert.deepEqual([boot.topology.projection.mode, boot.topology.projection.detail], ["error", "socket refused"]);
   assert.deepEqual(reads, ["projection.runtime.topology"], "a runtime state change is not a projection change");
   root.render(null);
-  await settle(5);
+  for (let turn = 0; bridge.listenerCount() && turn < 200; turn += 1) await settle(5);
   assert.equal(bridge.listenerCount(), 0);
 });
 

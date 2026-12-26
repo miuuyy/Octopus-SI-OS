@@ -3,13 +3,14 @@ const path = require("node:path");
 const { privateDirectorySync, preparePublicationLock } = require("../electron/windowsStorage.cjs");
 const { createHash, randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
+const { resolveConnectableApplication } = require("./connect.cjs");
 const { createClientSetupStore } = require("../electron/clientSetup.cjs");
 const { createWorkspaceDriverSetup } = require("../electron/workspaceDrivers.cjs");
 const { initializeWorkspace, readWorkspaceSetupState, withUnpublishedWorkspace, workspaceInitializeRequestDigest } = require("../electron/workspaceSetup.cjs");
 const { applyLocalApplicationPack, readLocalPackageCatalog, withLocalPackageInstallation, withInstalledAgentPreset } = require("../electron/localPackages.cjs");
 const { createOperatorChatClientLoader } = require("../electron/operatorChatClientContract.cjs");
 const { createApplicationConnectionHost, createRegistryConnectionTargets } = require("../electron/applicationConnection.cjs");
-const { createClientProviderMetadata, validateProviderModelSelection, providerSetupRequiredState, readProviderDescriptor } = require("../electron/clientProviderMetadata.cjs");
+const { createClientProviderMetadata, validateProviderModelSelection, providerSetupRequiredState, providerAuthEnvKey, readProviderDescriptor } = require("../electron/clientProviderMetadata.cjs");
 const { readProviderInterfaceDescriptors, mutateOctopusOsWorkspace, homeDeliveryArtifact, setupTriggerEntries, setupTriggerProof, armSetupTriggers, setupTriggerTaskPlanner } = require("../electron/projection.cjs");
 const { projectDefaultsProof, applyProjectDefaults } = require("../electron/setupProjectDefaults.cjs");
 const { planClientAgentTemplate } = require("../electron/clientAgentCatalog.cjs");
@@ -177,6 +178,7 @@ function createSetupOwners(environment, options = {}) {
       registryRoot: () => registryRoot,
       octopusHome: () => environment.home,
       launchEnvironment: () => runtimeChildEnv(environment),
+      requestCode: options.ui?.requestCode,
       openExternal: (url) => {
         if (typeof options.ui?.openExternal !== "function") {
           throw new Error("Sign-in requires ui.openExternal(url) to display the native sign-in address.");
@@ -192,6 +194,40 @@ function createSetupOwners(environment, options = {}) {
     accountClient: () => environment.accountClient(),
     connectionHost: getConnectionHost,
     reference: setupReference });
+
+  async function connectProviderKey(plan) {
+    if (options.nonInteractive && !options.signIn) return;
+    const id = plan.provider.interface_id;
+    const descriptor = await readProviderDescriptor(registryRoot, id);
+    const key = providerAuthEnvKey(descriptor);
+    if (!key || !descriptor.interface_driver_config.private_config?.client_connection
+      || environmentValue(environment, key) || await metadata.setupOwner.probe(plan)) return;
+    const { manifest } = await resolveConnectableApplication(registryRoot, id, id);
+    if (!manifest.connection.browser_sign_in) return;
+    const authMethod = options.nonInteractive ? "browser" : await choose(options, "provider_sign_in", `Connect ${manifest.name}`, [
+      { value: "browser", label: `Sign in with ${manifest.name}` },
+      { value: "api_key", label: "Use an API key" },
+    ], undefined, "browser");
+    const input = {};
+    if (authMethod === "api_key") {
+      const answer = await options.ui.ask({ id: "provider_credential", prompt: `Enter your ${manifest.name} API key`, secret: true });
+      if (!answer?.trim()) throw new Error("An API key is required.");
+      input[key] = answer.trim();
+    }
+    const operationId = `setup_${randomUUID()}`;
+    const host = getConnectionHost();
+    const cancel = () => host.cancel({ operationId });
+    checkCancelled(options.signal);
+    options.signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      const state = await host.connect({ operationId, applicationId: id, interfaceId: id, authMethod, input }, {
+        onProgress: ({ message }) => options.onProgress?.({ step: "provider", phase: "applying", detail: message }),
+      });
+      if (state.state !== "connected") throw new Error(state.message || `Could not connect ${manifest.name}.`);
+    } finally {
+      options.signal?.removeEventListener("abort", cancel);
+    }
+  }
 
   async function planSurface({ eeInstancesRoot, request }) {
     checkCancelled(options.signal);
@@ -390,6 +426,7 @@ function createSetupOwners(environment, options = {}) {
       async apply(plan) {
         checkCancelled(options.signal);
         if (plan.provider.required_state === "credential_configured") {
+          await connectProviderKey(plan);
           await metadata.setupOwner.apply(plan, {
             resolveValue: async ({ providerId, authEnvKey, targetFile }) => {
               const fromEnv = environmentValue(environment, authEnvKey);
@@ -571,7 +608,8 @@ async function collectChoices(environment, catalog, pack, options) {
     ? homeRecipe.default_model
     : models.find((row) => row.isDefault)?.model ?? models[0].model;
   const selection = setupModelSelection(providerDescriptor, options.model, models, environment);
-  const model = await choose(options, "model", "Choose a model for Home", models.map((row) => ({ value: row.model, label: row.displayName })),
+  const selectable = models.filter(row => row.model !== providerDescriptor.interface_driver_config.private_config?.opencodex?.model_env_slug || selection.modelOverride);
+  const model = await choose(options, "model", "Choose a model for Home", selectable.map((row) => ({ value: row.model, label: row.displayName })),
     selection.model, defaultModel);
   const modelRow = models.find((row) => row.model === model);
   if (!modelRow) throw new Error("Choose a model from the provider's current catalogue.");

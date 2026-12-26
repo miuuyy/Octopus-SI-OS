@@ -1,4 +1,5 @@
 import { supportsAdapter } from "../src/adapters.ts";
+import acpRelease from "../antigravity-acp.json" with { type: "json" };
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -7,6 +8,8 @@ import { fileURLToPath } from "node:url";
 type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 type CatalogModel = { slug: string; display_name: string; context_window?: number; input_modalities?: string[]; efforts: Effort[]; default_effort?: Effort };
+
+type ClientSignIn = { client_module: string; disclosure: string[] };
 
 type ProviderSpec = {
   interface: string;
@@ -24,11 +27,12 @@ type ProviderSpec = {
   input_modalities?: string[];
   allow_private_network?: boolean;
   headers?: Record<string, string>;
+  cache_retention?: "none" | "short" | "long";
   options?: Record<string, unknown>;
   native_stream_max_retries?: number;
-  key?: { env: string; label: string; header?: string; prefix?: string };
+  key?: { env: string; label: string; header?: string; prefix?: string; sign_in?: ClientSignIn };
   base_url?: { env: string; label: string };
-  model?: { env: string; label: string; slug: string; display_name: string; context_window?: number; efforts?: Effort[] };
+  model?: { env: string; label: string; slug: string; display_name: string; context_window?: number; efforts?: Effort[]; placeholder?: string; help?: string };
   cli?: {
     commands: string[];
     optional_commands?: string[];
@@ -37,7 +41,7 @@ type ProviderSpec = {
     optional_home_read?: string[];
     home_write: string[];
   };
-  account?: { provider: string; client_module: string; disclosure: string[] };
+  account?: ClientSignIn & { provider: string };
   endpoint?: string;
   models?: CatalogModel[];
   additional_models?: CatalogModel[];
@@ -77,7 +81,7 @@ const EFFORT_DESCRIPTIONS: Record<Effort, string> = {
 const THINKING_TOGGLE_DESCRIPTIONS: Partial<Record<Effort, string>> = { none: "Thinking off", high: "Thinking on" };
 const CODEX_ONLY_PRIVATE_CONFIG = ["provider_operations", "web_search", "client_metadata", "retained_tool_output", "service_tier"];
 const CODEX_ONLY_OVERRIDES = [/^model_context_window=/, /^model_auto_compact_token_limit=/];
-const DEFAULT_CONTEXT_WINDOW = 400000;
+const DEFAULT_CONTEXT_WINDOW = 500000;
 const LIFE_BIN = "interface://world_provider_codex/packages/octopus-provider-codex/life-bin/octopus-provider-opencodex-life";
 const BRIDGE_SUBPATH = "world_provider_codex/packages/octopus-provider-codex/opencodex-bridge/bin/octopus-opencodex-bridge";
 const MACHINE_AUTH_ENVS = ["OCTOPUS_MACHINE_CODEX_AUTH_FILE", "OCTOPUS_MACHINE_CODEX_AUTH_LOCK_FILE"];
@@ -184,7 +188,7 @@ function setupModel(spec: ProviderSpec): ModelRow[] {
     slug: spec.model!.slug,
     display_name: spec.model!.display_name,
     ...(spec.model!.context_window ? { context_window: spec.model!.context_window } : {}),
-    input_modalities: ["text"],
+    input_modalities: spec.input_modalities ?? ["text"],
     efforts: EFFORT_ORDER.filter((effort) => declared.includes(effort)),
     ...(declared.length ? { default_effort: "none" as const } : {}),
   }];
@@ -267,6 +271,7 @@ function descriptor(spec: ProviderSpec, template: any, rows: ModelRow[], adapter
   const privateConfig = config.private_config;
   for (const key of CODEX_ONLY_PRIVATE_CONFIG) delete privateConfig[key];
   const preferred = spec.model ? rows[0] : rows.find((row) => row.slug === spec.default_model) ?? rows[0];
+  const cacheRetention = spec.cache_retention ?? (adapter === "anthropic" ? "short" : undefined);
   const description = (row: ModelRow) => `${row.display_name} through ${spec.name}.`;
   privateConfig.model = preferred.slug;
   privateConfig.reasoning_effort = defaultEffort(preferred);
@@ -285,7 +290,7 @@ function descriptor(spec: ProviderSpec, template: any, rows: ModelRow[], adapter
     ...(spec.cli ? { bridge_env_names: spec.cli.env } : {}),
     allow_private_network: spec.local === true || spec.allow_private_network === true,
     options: { ...clone(spec.options ?? {}), summary_prefix: compaction.summary_prefix },
-    ...(adapter === "anthropic" ? { cache_retention: "short" } : {}),
+    ...(cacheRetention ? { cache_retention: cacheRetention } : {}),
     ...(spec.vertex ? { vertex: { location: spec.vertex.location, project_env: spec.vertex.project.env, credentials_file_env: spec.vertex.credentials.env } } : {}),
     limits: {
       max_request_bytes: 33554432,
@@ -294,9 +299,10 @@ function descriptor(spec: ProviderSpec, template: any, rows: ModelRow[], adapter
     },
     model_catalog: { models: rows.map((row, index) => codexModelInfo(row, index, description(row), spec.default_context_window ?? DEFAULT_CONTEXT_WINDOW)) },
   };
-  if (spec.account) {
-    privateConfig.client_connection = { schema_version: 1, module: `interface://${spec.interface}/${spec.account.client_module}` };
-    privateConfig.account_bridge = `interface://${BRIDGE_SUBPATH}`;
+  const signIn = spec.account ?? spec.key?.sign_in;
+  if (signIn) {
+    privateConfig.client_connection = { schema_version: 1, module: `interface://${spec.interface}/${signIn.client_module}` };
+    if (spec.account) privateConfig.account_bridge = `interface://${BRIDGE_SUBPATH}`;
   }
   config.transport = {
     base_url: baseUrl,
@@ -356,8 +362,17 @@ function life(spec: ProviderSpec, template: any) {
       { root_slot: "registry_interface_root", relative_path: BRIDGE_SUBPATH },
     ];
     if (spec.acp) {
-      authority.executable_root_slots = [...authority.executable_root_slots, "activation_secrets_home"];
-      authority.optional_executable_root_slots = [...(authority.optional_executable_root_slots ?? []), "provider_account_root"];
+      const programs = new Set(Object.values(acpRelease.assets).flatMap(asset => [
+        "executable" in asset ? asset.executable : acpRelease.executable,
+        "harness" in asset ? asset.harness : acpRelease.harness,
+      ]));
+      authority.optional_executable_root_subpaths = [
+        ...(authority.optional_executable_root_subpaths ?? []),
+        ...Array.from(programs, name => ({
+          root_slot: "activation_secrets_home",
+          relative_path: `opencodex-account/acp/${acpRelease.version}/${name}`,
+        })),
+      ];
     }
     if (spec.cli) {
       process.inherit_env = [...process.inherit_env, ...spec.cli.env.filter((name) => !process.inherit_env.includes(name))];
@@ -379,10 +394,11 @@ function life(spec: ProviderSpec, template: any) {
 }
 
 function application(spec: ProviderSpec, logos: { logo?: string; logo_dark?: string }) {
+  const signIn = spec.account ?? spec.key?.sign_in;
   const fields = [
-    ...(spec.key ? [{ interface: spec.interface, pointer: "/interface_driver_config/transport/auth_env_key", label: spec.key.label, kind: "secret", required: true }] : []),
+    ...(spec.key ? [{ interface: spec.interface, pointer: "/interface_driver_config/transport/auth_env_key", label: spec.key.label, kind: "secret", required: !spec.key.sign_in }] : []),
     ...(spec.base_url ? [{ interface: spec.interface, pointer: "/interface_driver_config/transport/base_url_env", label: spec.base_url.label, kind: "url", required: true }] : []),
-    ...(spec.model ? [{ interface: spec.interface, pointer: "/interface_driver_config/private_config/opencodex/model_env", label: spec.model.label, kind: "text", required: !spec.models }] : []),
+    ...(spec.model ? [{ interface: spec.interface, pointer: "/interface_driver_config/private_config/opencodex/model_env", label: spec.model.label, kind: "text", required: !spec.models, placeholder: spec.model.placeholder, help: spec.model.help }] : []),
     ...(spec.vertex ? [
       { interface: spec.interface, pointer: "/interface_driver_config/private_config/opencodex/vertex/project_env", label: spec.vertex.project.label, kind: "text", required: true },
       { interface: spec.interface, pointer: "/interface_driver_config/private_config/opencodex/vertex/credentials_file_env", label: spec.vertex.credentials.label, kind: "text", required: true },
@@ -400,7 +416,7 @@ function application(spec: ProviderSpec, logos: { logo?: string; logo_dark?: str
     ...logos,
     interfaces: [spec.interface],
     ...(fields.length || spec.account ? { setup: { fields } } : {}),
-    ...(spec.account ? { connection: { disclosure: spec.account.disclosure } } : {}),
+    ...(signIn ? { connection: { disclosure: signIn.disclosure, ...(spec.key?.sign_in ? { browser_sign_in: true } : {}) } } : {}),
   };
 }
 
@@ -468,9 +484,13 @@ for (const provider of spec.providers) {
   }
   if (provider.cli && provider.key) throw new Error(`${provider.interface}: a CLI provider keeps its sign-in inside the CLI`);
   if (provider.account && (provider.key || provider.cli || provider.local || provider.model)) throw new Error(`${provider.interface}: an account is the provider's only credential`);
-  if (provider.account && !/^packages\/[A-Za-z0-9_-]+\.cjs$/.test(provider.account.client_module)) throw new Error(`${provider.interface}: the account module is a .cjs file in the interface's packages folder`);
-  if (provider.account) {
-    const { disclosure } = provider.account;
+  const signIn = provider.account ?? provider.key?.sign_in;
+  if (provider.key?.sign_in && (provider.local || provider.base_url)) throw new Error(`${provider.interface}: browser-issued keys require a fixed remote endpoint`);
+  if (signIn) {
+    if (!/^packages\/[A-Za-z0-9_-]+\.cjs$/.test(signIn.client_module) || !fs.statSync(path.join(interfaceRoot, provider.interface, signIn.client_module)).isFile()) {
+      throw new Error(`${provider.interface}: the sign-in module must be a .cjs file in the interface's packages folder`);
+    }
+    const { disclosure } = signIn;
     if (!Array.isArray(disclosure) || disclosure.length > 4) throw new Error(`${provider.interface}: an account disclosure lists at most 4 statements`);
     disclosure.forEach((statement, index) => {
       if (typeof statement !== "string" || !statement.trim() || statement.trim() !== statement || statement.length > 160 || /[\u0000-\u001f\u007f]/u.test(statement)) {

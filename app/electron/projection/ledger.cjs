@@ -6,7 +6,7 @@ const path = require("node:path");
 const { blake3 } = require("@noble/hashes/blake3.js");
 const { artifactReadProjectionForLabel } = require("../boundedJsonProjection.cjs");
 const { verifiedArtifactFilesUnchanged } = require("../contentAddressedArtifact.cjs");
-const { ARTIFACT_PAYLOAD_READ_CONCURRENCY, ProjectionEvidenceError, RESOLVED_ARTIFACT_PAYLOAD_CACHE_MAX_BYTES, RESOLVED_ARTIFACT_PAYLOAD_CACHE_MAX_ENTRIES } = require("./constants.cjs");
+const { ARTIFACT_PAYLOAD_READ_CONCURRENCY, ProjectionEvidenceError, RESOLVED_ARTIFACT_PAYLOAD_CACHE_MAX_BYTES } = require("./constants.cjs");
 const { loadLedgerArtifactPayload, movementKindText, movementRunId, validateCanonicalMovement } = require("./movementRows.cjs");
 const { contentHashHex, ledgerArtifactId, ledgerArtifactLabel, stringValue } = require("./values.cjs");
 
@@ -235,13 +235,30 @@ function ledgerProjection(store) {
   async function resolveLedgerArtifactPayload(row, readOptions = {}) {
     const hex = contentHashHex(row && row.artifact && row.artifact.content);
     if (!hex || !row.source_file) return null;
-    const contract = Object.hasOwn(readOptions, "projection")
+    return observedPayload(await resolvedArtifactEntry(row, hex, readContract(row, readOptions), Boolean(readOptions.onVerifiedFiles)), readOptions);
+  }
+
+  function readContract(row, readOptions) {
+    return Object.hasOwn(readOptions, "projection")
       ? artifactReadProjectionForLabel(readOptions.projection, ledgerArtifactLabel(row)) : null;
+  }
+
+  async function requiredLedgerArtifactPayload(row, readOptions) {
+    const hash = contentHashHex(row?.artifact?.content);
+    if (!hash || !row.source_file) throw new Error(`Activity has no readable artifact receipt: ${ledgerArtifactId(row)}`);
+    const contract = readContract(row, readOptions);
+    const entry = await resolvedArtifactEntry(row, hash, contract, true);
+    const payload = await entry.promise;
+    if (entry.files) return payload;
+    return (await loadLedgerArtifactPayload(row, hash, true, contract)).payload;
+  }
+
+  async function resolvedArtifactEntry(row, hex, contract, recheckFiles) {
     const cacheKey = `${row.source_file}:${hex}:${contract ? JSON.stringify([contract, ledgerArtifactId(row)]) : "raw"}`;
     const cached = resolvedArtifactPayloads.get(cacheKey);
     if (cached) {
       await cached.promise;
-      if (readOptions.onVerifiedFiles && cached.files
+      if (recheckFiles && cached.files
         && !await verifiedArtifactFilesUnchanged(cached.files, path.join(path.dirname(row.source_file), "blobs"))) {
         removeResolvedArtifactPayload(cacheKey, cached);
       } else {
@@ -249,7 +266,7 @@ function ledgerProjection(store) {
           resolvedArtifactPayloads.delete(cacheKey);
           resolvedArtifactPayloads.set(cacheKey, cached);
         }
-        return observedPayload(cached, readOptions);
+        return cached;
       }
     }
     const entry = { promise: null, weight: 0, files: null };
@@ -258,7 +275,7 @@ function ledgerProjection(store) {
       if (!cacheable) {
         removeResolvedArtifactPayload(cacheKey, entry);
       } else if (resolvedArtifactPayloads.get(cacheKey) === entry) {
-        const weight = Math.max(1_024, retainedBytes * 4);
+        const weight = 1_024 + cacheKey.length + retainedBytes * 4;
         if (weight > RESOLVED_ARTIFACT_PAYLOAD_CACHE_MAX_BYTES) {
           removeResolvedArtifactPayload(cacheKey, entry);
         } else {
@@ -276,8 +293,7 @@ function ledgerProjection(store) {
     const replaced = resolvedArtifactPayloads.get(cacheKey);
     if (replaced) removeResolvedArtifactPayload(cacheKey, replaced);
     resolvedArtifactPayloads.set(cacheKey, entry);
-    trimResolvedArtifactPayloads();
-    return observedPayload(entry, readOptions);
+    return entry;
   }
 
   function observedPayload(entry, readOptions) {
@@ -295,10 +311,7 @@ function ledgerProjection(store) {
   }
 
   function trimResolvedArtifactPayloads() {
-    while (
-      resolvedArtifactPayloads.size > RESOLVED_ARTIFACT_PAYLOAD_CACHE_MAX_ENTRIES
-      || resolvedArtifactPayloadBytes > RESOLVED_ARTIFACT_PAYLOAD_CACHE_MAX_BYTES
-    ) {
+    while (resolvedArtifactPayloadBytes > RESOLVED_ARTIFACT_PAYLOAD_CACHE_MAX_BYTES) {
       const oldest = resolvedArtifactPayloads.entries().next().value;
       if (!oldest) break;
       removeResolvedArtifactPayload(oldest[0], oldest[1]);
@@ -315,13 +328,9 @@ function ledgerProjection(store) {
         next += 1;
         if (index >= unique.length) return;
         const row = unique[index];
-        if (required) {
-          const hash = contentHashHex(row?.artifact?.content);
-          if (!hash || !row.source_file) throw new Error(`Activity has no readable artifact receipt: ${ledgerArtifactId(row)}`);
-          const contract = Object.hasOwn(readOptions, "projection")
-            ? artifactReadProjectionForLabel(readOptions.projection, ledgerArtifactLabel(row)) : null;
-          payloads.set(row, (await loadLedgerArtifactPayload(row, hash, true, contract)).payload);
-        } else payloads.set(row, await resolveLedgerArtifactPayload(row, readOptions));
+        payloads.set(row, required
+          ? await requiredLedgerArtifactPayload(row, readOptions)
+          : await resolveLedgerArtifactPayload(row, readOptions));
       }
     });
     await Promise.all(workers);

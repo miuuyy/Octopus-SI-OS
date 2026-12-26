@@ -57,6 +57,13 @@ fn explicit_instruction_sources_preserve_order_deduplicate_and_refuse_leaks() {
     assert!(!resolved.instruction_sources(&["role".into()]).contains(&payloads[0].artifact));
     assert!(resolved.instruction_sources(&["role".into()]).contains(&payloads[1].artifact));
     assert!(resolved.attached(&["role".into(), "capability".into()]).is_empty());
+    let mut marked = resolve_instruction_context(&metadata, &payloads).unwrap();
+    marked.mark_reference_roles(&["capability".into()]);
+    assert!(marked.attached(&["role".into()]).is_empty());
+    assert!(marked.render(&["role".into()]).unwrap().join("\n").contains("Available reference artifacts\nRead a reference"));
+    assert!(marked.render(&["role".into()]).unwrap().join("\n").contains("- capability"));
+    assert!(!marked.render(&["role".into()]).unwrap().join("\n").contains("Use the declared room."));
+    assert!(marked.instruction_sources(&["role".into()]).contains(&payloads[0].artifact));
     assert!(!own_role.contains("Use the declared room."));
     assert!(resolved.render(&["unbound".into()]).is_err());
     assert!(resolved.render(&["role".into(), "role".into()]).is_err());

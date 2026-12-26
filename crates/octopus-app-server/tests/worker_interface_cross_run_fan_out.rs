@@ -1247,3 +1247,56 @@ async fn retained_fanout_recovers_only_original_unfinished_edges_after_restart()
     assert!(log.read_from(Seq(before as u64)).iter().any(|row| row.kind == MovementKind::InterfaceArrival
         && row.runtime().unwrap().checkpoint.as_str() == "first_1"));
 }
+
+#[tokio::test]
+async fn spent_sibling_does_not_mask_concurrent_run_rewrite_on_open_checkpoint() {
+    use octopus_ledger::{DeliveryVerdict, RefusedReason, VerifierPackagePin};
+    use octopus_marks::{Mark, PreparedVerification, RequiredVerifiedArtifact, VerificationInput, VerifiedArtifactAdmission, VerifiedArtifactError};
+    struct Hook { pin: VerifierPackagePin, on_verify: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> }
+    struct Run(Option<Box<dyn FnOnce() + Send>>, octopus_descriptors::VerifierId, VerifierPackagePin, VerificationInput);
+    impl PreparedVerification for Run {
+        fn run(mut self: Box<Self>) -> Result<Mark, VerifiedArtifactError> {
+            if let Some(write) = self.0.take() { write(); }
+            Ok(Mark::passed(self.3.mark, self.3.checkpoint, self.3.run, self.3.epoch, self.3.artifact, self.1, self.2, serde_json::json!({})))
+        }
+    }
+    impl VerifiedArtifactAdmission for Hook {
+        fn prepare_required_verified_artifact(&self, req: &RequiredVerifiedArtifact, input: VerificationInput) -> Result<Box<dyn PreparedVerification>, VerifiedArtifactError> {
+            Ok(Box::new(Run(self.on_verify.lock().unwrap().take(), req.verifier.clone(), self.pin.clone(), input)))
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let blobs: SharedBlobs = Arc::new(std::sync::Mutex::new(InMemoryBlobs::new()));
+    let embedded = support::build_test_spine(SpineRootConfig {
+        registry_root: registry_root(), run: RunId::new("run_race"), blobs: blobs.clone(),
+        interface_artifact_root: root.path().into(), run_records_root: root.path().join("runs"), ee_instances_root: root.path().join("ee_instances"),
+    }).await.unwrap();
+    let record = |ids: &[&str]| serde_json::json!({
+        "id": "run_race", "ee": "ee_existence", "worker": "system_worker_coder_max", "trace": "trace:run_race", "status": "running", "interface_state": {}, "active_checkpoints": ids,
+        "checkpoints": ids.iter().map(|id| serde_json::json!({
+            "id": id, "run": "run_race", "trace": format!("trace:run_race:{id}"), "epoch": 0,
+            "interface_binding": support::all_binding("world_operator_chat"), "outbound_interface_bindings": [],
+            "artifact_bindings": support::worker_role_artifact_bindings(&["system_worker_coder_max"]),
+            "required_verified_artifacts": [{ "mark": "coder.build.ok", "artifact_label": "coder.build.result", "verifier": "build_success", "params": {} }],
+        })).collect::<Vec<_>>(),
+    });
+    let (mut log, mut blob_handle, interface) = (LiveMovementLog::new(InMemoryLog::new()), SharedBlobHandle::new(blobs), InterfaceId::new("world_operator_chat"));
+    let art = |name| captured_boundary_artifact(root.path().join(name), "coder.build.result", &serde_json::to_vec(&build_success_payload()).unwrap());
+    write_run_record(root.path(), &embedded.runtime, &record(&["cp_1"]));
+    let pin = admit_interface_artifact_arrival(&embedded, &mut log, &mut blob_handle, &art("r1"), &interface).await.unwrap()
+        .admission.records[0].admitted_mark_outcome_movements[0].invocation_metadata.as_ref().unwrap().mark_outcome().unwrap().verifier_package.clone().unwrap();
+    let hook = Arc::new(Hook { pin, on_verify: std::sync::Mutex::new(None) });
+    embedded.runtime.set_verified_artifact_admission(hook.clone());
+    write_run_record(root.path(), &embedded.runtime, &record(&["cp_1", "cp_2"]));
+    let (dir, rt, retired) = (root.path().to_path_buf(), embedded.runtime.clone(), record(&["cp_2"]));
+    *hook.on_verify.lock().unwrap() = Some(Box::new(move || write_run_record(&dir, &rt, &retired)));
+    let ok = admit_interface_artifact_arrival(&embedded, &mut log, &mut blob_handle, &art("r2"), &interface).await.unwrap();
+    assert_eq!(ok.admission.records[0].checkpoint.as_str(), "cp_2");
+    let third = art("r3");
+    write_run_record(root.path(), &embedded.runtime, &record(&["cp_2", "cp_3"]));
+    let (dir, rt, rotated) = (root.path().to_path_buf(), embedded.runtime.clone(), record(&["cp_3_next"]));
+    *hook.on_verify.lock().unwrap() = Some(Box::new(move || write_run_record(&dir, &rt, &rotated)));
+    let err = admit_interface_artifact_arrival(&embedded, &mut log, &mut blob_handle, &third, &interface).await.unwrap_err();
+    assert!(matches!(err.verdict(), DeliveryVerdict::Refused { reason: RefusedReason::StaleEpoch, .. }) && err.verdict().awaits_current_source(), "got: {err}");
+    assert_eq!(admit_interface_artifact_arrival(&embedded, &mut log, &mut blob_handle, &third, &interface).await.unwrap().admission.records[0].checkpoint.as_str(), "cp_3_next");
+}

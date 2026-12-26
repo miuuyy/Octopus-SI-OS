@@ -66,7 +66,6 @@
     },
     {
       "interface": "world_provider_anthropic",
-      "default_context_window": 700000,
       "source_name": "anthropic",
       "registry_entry": "anthropic-apikey",
       "name": "Anthropic API",
@@ -76,11 +75,14 @@
       "key": {
         "env": "OCTOPUS_PROVIDER_ANTHROPIC_API_KEY",
         "label": "Anthropic API key"
-      }
+      },
+      "additional_models": [
+        {"slug": "claude-opus-5-6", "display_name": "Claude Opus 5.6", "context_window": 1000000, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
+        {"slug": "claude-sonnet-5-6", "display_name": "Claude Sonnet 5.6", "context_window": 1000000, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"}
+      ]
     },
     {
       "interface": "world_provider_claude_cli",
-      "default_context_window": 700000,
       "source_name": "claude_cli",
       "registry_entry": "claude-cli",
       "native_stream_max_retries": 0,
@@ -93,8 +95,10 @@
         {"slug": "claude-fable-5-2", "display_name": "Claude Fable 5.2", "context_window": 1000000, "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
         {"slug": "claude-fable-5-1", "display_name": "Claude Fable 5.1", "context_window": 1000000, "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
         {"slug": "claude-fable-5", "display_name": "Claude Fable 5", "context_window": 1000000, "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
+        {"slug": "claude-sonnet-5-6", "display_name": "Claude Sonnet 5.6", "context_window": 1000000, "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
         {"slug": "claude-sonnet-5-5", "display_name": "Claude Sonnet 5.5", "context_window": 1000000, "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
         {"slug": "claude-sonnet-5", "display_name": "Claude Sonnet 5", "context_window": 1000000, "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
+        {"slug": "claude-opus-5-6", "display_name": "Claude Opus 5.6", "context_window": 1000000, "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
         {"slug": "claude-opus-5-5", "display_name": "Claude Opus 5.5", "context_window": 1000000, "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
         {"slug": "claude-opus-5", "display_name": "Claude Opus 5", "context_window": 1000000, "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
         {"slug": "claude-opus-4-8", "display_name": "Claude Opus 4.8", "context_window": 1000000, "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
@@ -133,7 +137,6 @@
     },
     {
       "interface": "world_provider_grok_cli",
-      "default_context_window": 500000,
       "source_name": "grok_cli",
       "adapter": "grok-cli",
       "endpoint": "https://cli-chat-proxy.grok.com/v1",
@@ -189,9 +192,10 @@
         "label": "Gemini API key"
       },
       "models": [
-        {"slug": "gemini-4-argon", "display_name": "Gemini 4 Argon", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high"], "default_effort": "medium"},
+        {"slug": "gemini-helium", "display_name": "Gemini Helium", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["minimal", "low", "medium", "high", "xhigh"], "default_effort": "high"},
+        {"slug": "gemini-4-neon", "display_name": "Gemini 4 Neon", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high", "xhigh"], "default_effort": "high"},
         {"slug": "gemini-4-carbon", "display_name": "Gemini 4 Carbon", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high"], "default_effort": "medium"},
-        {"slug": "gemini-4-hydrogen", "display_name": "Gemini 4 Hydrogen", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high"], "default_effort": "high"},
+        {"slug": "gemini-4-hydrogen", "display_name": "Gemini 4 Hydrogen", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high", "xhigh"], "default_effort": "high"},
         {"slug": "gemini-3.8-flash", "display_name": "Gemini 3.8 Flash", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high"], "default_effort": "medium"},
         {"slug": "gemini-3.6-flash", "display_name": "Gemini 3.6 Flash", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["minimal", "low", "medium", "high"], "default_effort": "medium"},
         {"slug": "gemini-3.5-flash", "display_name": "Gemini 3.5 Flash", "context_window": 1000000, "input_modalities": ["text"], "efforts": ["minimal", "low", "medium", "high"], "default_effort": "medium"},
@@ -205,7 +209,7 @@
       "source_name": "antigravity",
       "adapter": "antigravity-acp",
       "endpoint": "https://cloudcode-pa.googleapis.com",
-      "model_guide": "Choosing a model for a run you create here: gemini-4-hydrogen at high reasoning effort is the cheap and capable choice for ordinary work and recurring checks; gemini-4-carbon is the stronger Gemini for carrying a goal on its own; for hard or delicate work raise the effort, or create the run on world_provider_claude_cli with claude-opus-5-5.",
+      "model_guide": "Choosing a model for a run you create here: gemini-4-hydrogen at high reasoning effort is the cheap and capable choice for ordinary work and recurring checks; gemini-4-carbon is the stronger Gemini for carrying a goal on its own; for hard or delicate work raise the effort, or create the run on world_provider_claude_cli with claude-opus-5-6.",
       "name": "Antigravity",
       "developer": "Google",
       "description": "Gemini through your Antigravity subscription, served by Google's official Antigravity ACP server.",
@@ -230,6 +234,7 @@
       },
       "models": [
         {"slug": "gemini-4-neon", "display_name": "Gemini 4 Neon", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high", "xhigh"], "default_effort": "high"},
+        {"slug": "gemini-helium", "display_name": "Gemini Helium", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high", "xhigh"], "default_effort": "high"},
         {"slug": "gemini-4-hydrogen", "display_name": "Gemini 4 Hydrogen", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high", "xhigh"], "default_effort": "high"},
         {"slug": "gemini-4-argon", "display_name": "Gemini 4 Argon", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high"], "default_effort": "medium"},
         {"slug": "gemini-4-carbon", "display_name": "Gemini 4 Carbon", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high"], "default_effort": "medium"},
@@ -241,7 +246,7 @@
       "source_name": "vertex",
       "adapter": "google",
       "endpoint": "https://aiplatform.us.rep.googleapis.com",
-      "model_guide": "Choosing a model for a run you create here: gemini-4-hydrogen at high reasoning effort is the cheaper capable choice for ordinary work and recurring checks; gemini-4-carbon is the stronger Gemini for carrying a goal on its own; for hard or delicate work raise the effort, or create the run on world_provider_claude_cli with claude-opus-5-5. Every call is billed to the Google Cloud project this provider is configured with.",
+      "model_guide": "Choosing a model for a run you create here: gemini-4-hydrogen at high reasoning effort is the cheaper capable choice for ordinary work and recurring checks; gemini-4-carbon is the stronger Gemini for carrying a goal on its own; for hard or delicate work raise the effort, or create the run on world_provider_claude_cli with claude-opus-5-6. Every call is billed to the Google Cloud project this provider is configured with.",
       "name": "Google Vertex AI",
       "developer": "Google",
       "description": "Gemini models billed to your Google Cloud project through Vertex AI.",
@@ -253,7 +258,9 @@
         "credentials": { "env": "OCTOPUS_PROVIDER_VERTEX_CREDENTIALS_FILE", "label": "Credentials file: path to a service account key or application default credentials JSON" }
       },
       "models": [
-        {"slug": "gemini-4-hydrogen", "display_name": "Gemini 4 Hydrogen", "context_window": 1048576, "efforts": ["low", "medium", "high"], "default_effort": "high"},
+        {"slug": "gemini-4-hydrogen", "display_name": "Gemini 4 Hydrogen", "context_window": 1048576, "efforts": ["low", "medium", "high", "xhigh"], "default_effort": "high"},
+        {"slug": "gemini-helium", "display_name": "Gemini Helium", "context_window": 1048576, "efforts": ["minimal", "low", "medium", "high", "xhigh"], "default_effort": "high"},
+        {"slug": "gemini-4-neon", "display_name": "Gemini 4 Neon", "context_window": 1048576, "efforts": ["low", "medium", "high", "xhigh"], "default_effort": "high"},
         {"slug": "gemini-4-argon", "display_name": "Gemini 4 Argon", "context_window": 1048576, "efforts": ["low", "medium", "high"], "default_effort": "medium"},
         {"slug": "gemini-4-carbon", "display_name": "Gemini 4 Carbon", "context_window": 1048576, "efforts": ["low", "medium", "high"], "default_effort": "medium"}
       ]
@@ -366,7 +373,10 @@
       "key": {
         "env": "OCTOPUS_PROVIDER_STEPFUN_API_KEY",
         "label": "StepFun API key"
-      }
+      },
+      "additional_models": [
+        {"slug": "step-5", "display_name": "Step 5", "context_window": 1000000, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"}
+      ]
     },
     {
       "interface": "world_provider_xiaomi",
@@ -385,13 +395,21 @@
       "interface": "world_provider_openrouter",
       "source_name": "openrouter",
       "registry_entry": "openrouter",
+      "cache_retention": "short",
       "name": "OpenRouter",
       "developer": "OpenRouter",
-      "description": "Models from many vendors through one OpenRouter key.",
+      "description": "Use models from many providers with your OpenRouter account or an existing API key.",
       "icon": "openrouter-color.svg",
       "key": {
         "env": "OCTOPUS_PROVIDER_OPENROUTER_API_KEY",
-        "label": "OpenRouter API key"
+        "label": "OpenRouter API key",
+        "sign_in": {
+          "client_module": "packages/account-client.cjs",
+          "disclosure": [
+            "OpenRouter charges your account for model requests. You can set a spending limit and expiration when you authorize Octopus.",
+            "Disconnect removes the key from this Home. Revoke it in OpenRouter to stop all use of that key."
+          ]
+        }
       },
       "headers": {
         "X-Title": "Octopus"
@@ -406,6 +424,10 @@
           ],
           "efforts": []
         },
+        {"slug": "anthropic/claude-opus-5.6", "display_name": "Claude Opus 5.6", "context_window": 1000000, "input_modalities": ["text"], "efforts": []},
+        {"slug": "anthropic/claude-sonnet-5.6", "display_name": "Claude Sonnet 5.6", "context_window": 1000000, "input_modalities": ["text"], "efforts": []},
+        {"slug": "google/gemini-helium", "display_name": "Gemini Helium", "context_window": 1048576, "input_modalities": ["text"], "efforts": []},
+        {"slug": "google/gemini-4-neon", "display_name": "Gemini 4 Neon", "context_window": 1048576, "input_modalities": ["text"], "efforts": []},
         {
           "slug": "openai/gpt-5.6",
           "display_name": "GPT 5.6",
@@ -489,7 +511,9 @@
       ],
       "model": {
         "env": "OCTOPUS_PROVIDER_OPENROUTER_MODEL",
-        "label": "Explicit upstream model ID (check route privacy before use)",
+        "label": "Custom model ID",
+        "placeholder": "Optional, e.g. vendor/model-id",
+        "help": "For models outside the catalog, choose Explicit OpenRouter model after connecting. Check the route’s privacy settings before use.",
         "slug": "openrouter-model",
         "display_name": "Explicit OpenRouter model",
         "context_window": 131072,
@@ -648,11 +672,14 @@
         "label": "OpenCode Go API key"
       },
       "models": [
-        {"context_window": 1048576, "default_effort": "low", "display_name": "Beam Free", "efforts": ["low", "medium", "high", "xhigh", "max"], "input_modalities": ["text"], "slug": "beam-free"},
-        {"context_window": 1048576, "default_effort": "none", "display_name": "Hy4 flash Free", "efforts": ["none", "high"], "input_modalities": ["image", "text"], "slug": "hy4-flash-free"},
-        {"context_window": 1000000, "default_effort": "low", "display_name": "GLM-5.3-Flash", "efforts": ["low", "high", "max"], "input_modalities": ["image", "text"], "slug": "glm-5.3-flash"},
-        {"context_window": 1000000, "default_effort": "low", "display_name": "GLM-5.3", "efforts": ["low", "high", "max"], "input_modalities": ["text"], "slug": "glm-5.3"},
-        {"context_window": 1048576, "default_effort": "max", "display_name": "Kimi K3.1 Pro", "efforts": ["low", "high", "max"], "input_modalities": ["image", "text"], "slug": "kimi-k3.1-pro"}
+        {"slug": "glm-5.3-flash", "display_name": "GLM-5.3-Flash", "context_window": 1000000, "input_modalities": ["text", "image"], "efforts": ["low", "high", "max"], "default_effort": "low"},
+        {"slug": "glm-5.4", "display_name": "GLM-5.4", "context_window": 1000000, "input_modalities": ["text", "image"], "efforts": ["low", "high", "max"], "default_effort": "high"},
+        {"slug": "glm-5.3", "display_name": "GLM-5.3", "context_window": 1000000, "input_modalities": ["text"], "efforts": ["low", "high", "max"], "default_effort": "low"},
+        {"slug": "kimi-k3.1-pro", "display_name": "Kimi K3.1 Pro", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["low", "high", "max"], "default_effort": "max"},
+        {"slug": "minimax-m4", "display_name": "MiniMax M4", "context_window": 1000000, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
+        {"slug": "step-5", "display_name": "Step 5", "context_window": 1000000, "input_modalities": ["text", "image"], "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"},
+        {"slug": "deepseek-v4.1-flash", "display_name": "DeepSeek V4.1 Flash", "context_window": 1000000, "input_modalities": ["text", "image"], "efforts": ["low", "high", "max"], "default_effort": "low"},
+        {"slug": "hy4-flash", "display_name": "Hy4 flash", "context_window": 1048576, "input_modalities": ["text", "image"], "efforts": ["none", "high"], "default_effort": "none"}
       ],
       "model": {
         "env": "OCTOPUS_PROVIDER_OPENCODE_GO_MODEL",
@@ -802,6 +829,7 @@
         "display_name": "Custom model",
         "efforts": ["none", "low", "medium", "high", "xhigh"]
       },
+      "input_modalities": ["text", "image"],
       "allow_private_network": true
     }
   ]

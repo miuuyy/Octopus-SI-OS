@@ -94,6 +94,7 @@ function requireClientSetupPack(catalog, plan) {
     !recipe
     || !taskRecipe
     || !allowedHomeProviders.includes(requestHome?.providerInterfaceId)
+    || !pack.components.some(component => component.product_id === requestHome.providerInterfaceId && selectedPackageIds.has(component.package_id))
     || plan.provider.interface_id !== requestHome?.providerInterfaceId
     || !validVoiceModel
     || requestHome?.workerInterfaceId !== recipe.worker_interface_id

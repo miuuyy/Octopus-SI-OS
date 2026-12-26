@@ -331,6 +331,7 @@ function configurationProjection(store) {
         ? match.manifest.connection.disclosure.find((entry) => typeof entry === "string" && entry.trim())?.trim() ?? ""
         : "";
       return {
+        ...(match.manifest.connection?.browser_sign_in ? { browserSignIn: true, label: match.manifest.name } : {}),
         ...(match.logo_data_url ? { logoDataUrl: match.logo_data_url } : {}),
         ...(match.logo_dark_data_url ? { logoDarkDataUrl: match.logo_dark_data_url } : {}),
         ...(disclosure ? { connectionSummary: disclosure } : {}),

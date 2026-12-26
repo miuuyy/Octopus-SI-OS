@@ -203,6 +203,8 @@ struct BridgeProvider {
     account: Option<BridgeAccount>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     model_aliases: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    model_efforts: BTreeMap<String, Vec<String>>,
     base_url: String,
     models: Vec<String>,
     default_model: String,
@@ -482,6 +484,7 @@ pub(crate) async fn connect_interface_driver(
             adapter: config.adapter.clone(),
             registry_entry: config.registry_entry.clone(),
             account,
+            model_efforts: declared_model_efforts(config, &models, &model_aliases),
             model_aliases,
             base_url,
             models,
@@ -906,6 +909,30 @@ fn resolve_vertex(
         location: vertex.location.clone(),
         credentials_file: file,
     }))
+}
+
+fn declared_model_efforts(
+    config: &OpenCodexDescriptorConfig,
+    models: &[String],
+    model_aliases: &BTreeMap<String, String>,
+) -> BTreeMap<String, Vec<String>> {
+    config
+        .model_catalog
+        .iter()
+        .flat_map(|catalog| &catalog.models)
+        .filter(|model| models.contains(&model.slug) && !model_aliases.contains_key(&model.slug))
+        .filter_map(|model| {
+            let efforts = model
+                .supported_reasoning_levels
+                .iter()
+                .map(|level| level.effort.to_string())
+                .collect::<Vec<_>>();
+            efforts
+                .iter()
+                .any(|effort| effort != "none")
+                .then(|| (model.slug.clone(), efforts))
+        })
+        .collect()
 }
 
 fn resolve_model_aliases(

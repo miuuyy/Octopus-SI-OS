@@ -1,5 +1,8 @@
 use super::*;
 
+pub(crate) const PROVIDER_ACCOUNT_ROOT_SLOT: &str = "provider_account_root";
+const PROVIDER_ACCOUNT_DIRECTORY: &str = "opencodex-account";
+
 pub(crate) fn plan_provider_interface(
     interface_root: &Path,
     config: &ClientConfig,
@@ -7,6 +10,7 @@ pub(crate) fn plan_provider_interface(
     provider: &ResolvedProvider,
     topology: &FormedCapabilityTopology,
     worker_role_artifacts: &[String],
+    reference_role_artifacts: &[String],
     inline_context_ids: &[String],
     interface_private_state_root: Option<&Path>,
     door_host_slots: &BTreeMap<String, BTreeMap<String, PathBuf>>,
@@ -30,6 +34,7 @@ pub(crate) fn plan_provider_interface(
         .unwrap_or_default();
     if driver_config.private_config.contains_key("instruction_artifacts") {
         driver_config.private_config.insert("worker_instruction_artifacts".into(), serde_json::json!(worker_role_artifacts));
+        driver_config.private_config.insert("reference_role_artifacts".into(), serde_json::json!(reference_role_artifacts));
     }
     collection_context::configure_inline_selection(&mut driver_config.private_config, inline_context_ids)?;
     if identity.surface_role == "home" {
@@ -382,7 +387,7 @@ pub(crate) fn configure_provider_owner_roots(
         let private_root = crate::canonical_directory(private_root)
             .map_err(|error| format!("provider private interfaces root is unavailable: {error}"))?;
         let owner = private_root.join(credential_owner);
-        let directory = owner.join("opencodex-account");
+        let directory = owner.join(PROVIDER_ACCOUNT_DIRECTORY);
         for path in [&owner, &directory] {
             let metadata = std::fs::symlink_metadata(path)
                 .map_err(|error| format!("provider '{source_interface_id}' requires a connected account at '{}': {error}", path.display()))?;
@@ -397,7 +402,7 @@ pub(crate) fn configure_provider_owner_roots(
         }
         if driver_config
             .host_slots
-            .get("provider_account_root")
+            .get(PROVIDER_ACCOUNT_ROOT_SLOT)
             .is_some_and(|slot| slot.path != directory || !slot.additional_paths.is_empty())
         {
             return Err(
@@ -405,15 +410,37 @@ pub(crate) fn configure_provider_owner_roots(
             );
         }
         driver_config.host_slots.insert(
-            "provider_account_root".to_string(),
+            PROVIDER_ACCOUNT_ROOT_SLOT.to_string(),
             octopus_interfaces::HostSlotOverride {
                 additional_paths: Vec::new(),
                 path: directory,
             },
         );
-        roots.push(("provider_account_root", true));
+        roots.push((PROVIDER_ACCOUNT_ROOT_SLOT, true));
     }
     Ok(roots)
+}
+
+pub(crate) fn bind_provider_account_executables(
+    authority: &mut octopus_descriptors::ProcessAuthoritySpec,
+) {
+    for paths in [
+        &mut authority.executable_root_subpaths,
+        &mut authority.optional_executable_root_subpaths,
+    ] {
+        *paths = std::mem::take(paths)
+            .into_iter()
+            .map(|mut binding| {
+                if binding.root_slot == octopus_interface_transport::ACTIVATION_SECRETS_HOME_SLOT {
+                    if let Some((PROVIDER_ACCOUNT_DIRECTORY, relative)) = binding.relative_path.split_once('/') {
+                        binding.root_slot = PROVIDER_ACCOUNT_ROOT_SLOT.into();
+                        binding.relative_path = relative.into();
+                    }
+                }
+                binding
+            })
+            .collect();
+    }
 }
 
 #[cfg(test)]

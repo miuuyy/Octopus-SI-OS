@@ -227,8 +227,9 @@ impl CodexAppServerInterfaceDriver {
         let (context_payloads, payload_selection) = admitted_payload_context(&admitted_record, &input)?;
         let continuity_sources = vec![input.artifact.clone()];
         let complete_context_payloads = context_payloads;
-        let instructions = resolve_instruction_context(input.metadata()?, &complete_context_payloads)
+        let mut instructions = resolve_instruction_context(input.metadata()?, &complete_context_payloads)
             .map_err(InterfaceDriverError::FailedClosed)?;
+        instructions.mark_reference_roles(&reference_role_artifact_selection(&self.interface_private_config)?);
         let context_payloads = &instructions.remaining_payloads;
         let bound_session_contexts = Self::resolve_bound_session_contexts(
             &context_payloads,
@@ -593,21 +594,25 @@ impl CodexAppServerInterfaceDriver {
             )));
         }
         if let Some(last_artifact_label) = interrupted_after_artifact.as_deref() {
-            let Some(recovered) = recovered.as_ref() else {
+            let Some(cut) = recovered.as_ref() else {
                 return Err(InterfaceDriverError::FailedClosed(
                     "Codex source recovery has no durable continuity evidence".to_string(),
                 ));
             };
             if !interrupted_result_recovery && !pending_result_recovery {
-                control.finish();
-                let mut authored = recovered.clone();
+                let mut authored = cut.clone();
                 authored.context_generation = context_generation;
-                authored.turn_input = Some(effective_source_artifact.clone());
-                sink.set_continuity(authored);
-                return sink.send(interrupted_transport_output(
-                    last_artifact_label,
-                    recovered.pending.as_ref(),
-                ));
+                if thread_compact_requested
+                    || !self.cut_between_calls(cut, last_artifact_label, &current_session_context, source_movement_seq).await?
+                {
+                    control.finish();
+                    let pending = cut.pending.clone();
+                    authored.turn_input = Some(effective_source_artifact.clone());
+                    sink.set_continuity(authored);
+                    return sink.send(interrupted_transport_output(last_artifact_label, pending.as_ref()));
+                }
+                recovered = Some(authored);
+                continuations.cut_turn = Some(CutTurn::BetweenCalls);
             }
         }
         let frame = ResultArrival {
@@ -631,7 +636,9 @@ impl CodexAppServerInterfaceDriver {
         if matches!(&provider_input, ProviderInput::ToolResult(_) | ProviderInput::InterfaceOperationResult(_) | ProviderInput::OperatorResponse(_)) {
             self.refresh_attachments(&scope, instructions.attached(&instruction_artifacts)).await?;
         }
-        if let Arrival::Settled = self.arrive(frame, &provider_input, &mut continuations).await? {
+        if continuations.cut_turn.is_none()
+            && let Arrival::Settled = self.arrive(frame, &provider_input, &mut continuations).await?
+        {
             return Ok(());
         }
         let ArrivalContinuations {
@@ -672,6 +679,8 @@ impl CodexAppServerInterfaceDriver {
             ProviderInput::Resume { control_id } => Some(control_id.clone()),
             _ => None,
         };
+        let opens_with_result = recovered_tool_continuation.is_some()
+            || matches!(cut_turn_continuation, Some(CutTurn::AwaitingResult(_)));
         let inspect_settled_history = matches!(&provider_input, ProviderInput::Turn(_))
             && revised_history.replaces.is_none()
             && !thread_compact_requested
@@ -693,7 +702,7 @@ impl CodexAppServerInterfaceDriver {
                         || resume_control_id.is_some()
                         || cut_turn_continuation.is_some(),
                     context_generation: invocation_context_generation,
-                    covered_context_generation: if recovered_tool_continuation.is_some() || cut_turn_continuation.is_some() {
+                    covered_context_generation: if opens_with_result {
                         source_context_generation
                     } else {
                         context_generation
@@ -809,7 +818,7 @@ impl CodexAppServerInterfaceDriver {
                 recovered_tool_continuation.as_ref(),
                 interrupted_after_artifact.as_deref(),
                 &recovered_handoff_artifacts,
-                &recovered_turn_start_dispatches,
+                if cut_turn_continuation.is_some() { &[] } else { &recovered_turn_start_dispatches },
                 &native_catalog.tool_names,
             )
             .await?;
@@ -817,9 +826,9 @@ impl CodexAppServerInterfaceDriver {
 
         let additional_context = if let Some(context) = resumed_additional_context {
             context
-        } else if let Some(cut) = cut_turn_continuation.as_ref() {
+        } else if let Some(CutTurn::AwaitingResult(cut)) = cut_turn_continuation.as_ref() {
             native_turn_context(Some(cut.context.clone()), obligations_grant_block, checkpoint_bindings_block)
-        } else if recovered_tool_continuation.is_some() || resume_control_id.is_some() {
+        } else if recovered_tool_continuation.is_some() || cut_turn_continuation.is_some() || resume_control_id.is_some() {
             BTreeMap::new()
         } else {
             native_turn_context(if cold_thread { conversation_block } else { recovered_result_context }, obligations_grant_block, checkpoint_bindings_block)
@@ -856,7 +865,7 @@ impl CodexAppServerInterfaceDriver {
                 return Ok(());
             }
         }
-        if first_turn_of_run && recovered_tool_continuation.is_none() && cut_turn_continuation.is_none() {
+        if first_turn_of_run && !opens_with_result {
             self.emit_hooks_catalog(&sink).await?;
         }
         if let Some(continuation) = recovered_tool_continuation.as_ref()
@@ -907,7 +916,10 @@ impl CodexAppServerInterfaceDriver {
         let turn_id = turn_response.turn.id;
         if let Some((activity, activity_already_admitted)) = recovered_tool_continuation
             .map(|continuation| (continuation.activity, continuation.activity_already_admitted))
-            .or(cut_turn_continuation.map(|cut| (cut.activity, cut.activity_already_admitted)))
+            .or(match cut_turn_continuation {
+                Some(CutTurn::AwaitingResult(cut)) => Some((cut.activity, cut.activity_already_admitted)),
+                _ => None,
+            })
         {
             if !activity_already_admitted && !live_stream_rules.enabled() {
                 sink.send(activity)?;

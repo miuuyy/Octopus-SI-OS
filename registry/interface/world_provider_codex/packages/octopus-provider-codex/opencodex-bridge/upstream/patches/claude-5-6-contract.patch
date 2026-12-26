@@ -1,0 +1,31 @@
+diff --git a/src/adapters/anthropic-model-contract.ts b/src/adapters/anthropic-model-contract.ts
+--- a/src/adapters/anthropic-model-contract.ts
++++ b/src/adapters/anthropic-model-contract.ts
+@@ -76,7 +76,7 @@ export function usesAdaptiveThinking(modelId: string): boolean {
+  */
+ export function usesBetweenToolsFloor(modelId: string): boolean {
+   const parsed = claudeFamilyVersion(modelId);
+-  return parsed?.family === "sonnet" && atLeast(parsed, [5, 5]);
++  return parsed?.family === "sonnet" && parsed.major === 5 && parsed.minor === 5;
+ }
+ 
+ /**
+@@ -106,7 +106,7 @@ export function supportsExplicitThinkingDisable(modelId: string): boolean {
+  */
+ export function rejectsForcedToolChoice(modelId: string): boolean {
+   const parsed = claudeFamilyVersion(modelId);
+-  if (parsed?.family === "opus") return parsed.major === 5 && parsed.minor === 5;
++  if (parsed?.family === "opus") return atLeast(parsed, [5, 5]);
+   if (parsed?.family === "fable") return atLeast(parsed, [5, 1]);
+   return parsed?.family === "sonnet" && atLeast(parsed, [5, 5]);
+ }
+@@ -148,7 +148,8 @@ export function rejectsCombinedSampling(modelId: string): boolean {
+ function hasNoThinkingOffSwitch(modelId: string): boolean {
+   const parsed = claudeFamilyVersion(modelId);
+   if (parsed?.family === "fable") return true;
+-  return parsed?.family === "opus" && parsed.major === 5 && parsed.minor === 5;
++  return (parsed?.family === "opus" && atLeast(parsed, [5, 5]))
++    || (parsed?.family === "sonnet" && atLeast(parsed, [5, 6]));
+ }
+ 
+ export type SidecarThinkingFields =

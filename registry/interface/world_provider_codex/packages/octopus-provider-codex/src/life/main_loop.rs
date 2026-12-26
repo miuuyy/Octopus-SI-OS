@@ -485,7 +485,7 @@ pub(crate) async fn codex_life(
                     .ok()
                     .flatten()
                     .is_some_and(|control| control_action(&control) == "resume");
-            if is_inflight_turn_control_candidate_label(&manifest.label, &descriptor)
+            if is_inflight_turn_control_candidate(&manifest.label, &descriptor, &envelope)
                 && control_journal_exists(&ctx, own.movement.seq.0)?
             {
                 match decode_admitted_turn_control(&ctx, &descriptor, &envelope) {
@@ -615,7 +615,7 @@ pub(crate) async fn codex_life(
                         }
                     }
                     Ok(None) => {}
-                    Err(error) if is_inflight_turn_control_candidate_label(&manifest.label, &descriptor) => {
+                    Err(error) if is_inflight_turn_control_candidate(&manifest.label, &descriptor, &envelope) => {
                         handle_malformed_control_source(
                             &ctx,
                             &descriptor,

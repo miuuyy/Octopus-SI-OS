@@ -114,3 +114,43 @@ test("startup destination validation skips local subprocess adapters and allows 
     ),
   ).rejects.toThrow(/metadata endpoint/);
 });
+
+test("a declared cache retention reaches a Chat Completions gateway as its automatic cache breakpoint", async () => {
+  const entry = getProviderRegistryEntry("openrouter")!;
+  const provider = { ...providerConfigSeed(entry), apiKey: "fixture-only" };
+  const modelId = "anthropic/claude-opus-5.5";
+  const build = async (cacheRetention?: "none" | "short" | "long") => {
+    const budget = createTranslatorBudget();
+    const request = new Request("http://127.0.0.1/v1/responses", { headers: { "thread-id": "cache" } });
+    const adapter = createProviderAdapter(provider, {
+      adapter: provider.adapter, providerId: entry.id, ownerId: "fixture-owner", modelId,
+      request, budget, maxRequestBytes: 1048576, requestTimeoutMs: 10000, cacheRetention,
+    });
+    const parsed = parseRequest({ model: modelId, instructions: "Be brief.", input: "hello", stream: false }, { preserveCallerContext: true });
+    return JSON.parse((await adapter.buildRequest(parsed, { headers: request.headers, providerName: entry.id, translatorBudget: budget })).body);
+  };
+  const { cache_control: short, ...rest } = await build("short");
+  expect(short).toEqual({ type: "ephemeral" });
+  expect((await build("long")).cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+  expect(await build("none")).toEqual(rest);
+  expect(await build()).toEqual(rest);
+});
+
+test("Claude 5.6 never receives a thinking switch or a forced tool choice it rejects", async () => {
+  const entry = getProviderRegistryEntry("anthropic-apikey")!;
+  const provider = { ...providerConfigSeed(entry), apiKey: "fixture-only" };
+  const tools = [{ type: "function", name: "inspect", parameters: { type: "object", properties: {} } }];
+  for (const [modelId, thinking] of [["claude-opus-5-6", undefined], ["claude-sonnet-5-6", undefined], ["claude-sonnet-5-5", { type: "between_tools" }]] as const) {
+    const budget = createTranslatorBudget();
+    const request = new Request("http://127.0.0.1/v1/responses");
+    const adapter = createProviderAdapter(provider, {
+      adapter: provider.adapter, providerId: entry.id, ownerId: "fixture-owner", modelId,
+      request, budget, maxRequestBytes: 1048576, requestTimeoutMs: 10000, cacheRetention: "none",
+    });
+    const parsed = parseRequest({ model: modelId, input: "hello", stream: false, reasoning: { effort: "none" }, tools, tool_choice: "required" }, { preserveCallerContext: true });
+    const body = JSON.parse((await adapter.buildRequest(parsed, { headers: request.headers, providerName: entry.id, translatorBudget: budget })).body);
+    expect(body.thinking).toEqual(thinking);
+    expect(body.tool_choice).toEqual({ type: "auto" });
+    budget.dispose();
+  }
+});

@@ -381,6 +381,11 @@ pub(crate) fn plan_operator_chat_topology_files_for_source(
             .chain(selected_context.iter()).cloned().collect(),
         native_metadata, existing: request.existing_run_record.as_ref(),
     }, &mut selected_context, &mut writes)?;
+    let reference_role_artifacts: Vec<String> = role_artifacts
+        .iter()
+        .filter(|id| !private_worker_role_artifacts.contains(*id))
+        .cloned()
+        .collect();
     plan_provider_interface(
         &interface_root,
         &config,
@@ -388,6 +393,7 @@ pub(crate) fn plan_operator_chat_topology_files_for_source(
         &provider,
         &topology,
         &private_worker_role_artifacts,
+        &reference_role_artifacts,
         &catalogue.inline_ids(),
         request.interface_private_state_root.as_deref(),
         &request.door_host_slots,

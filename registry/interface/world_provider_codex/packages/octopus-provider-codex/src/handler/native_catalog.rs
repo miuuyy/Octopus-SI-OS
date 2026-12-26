@@ -95,7 +95,12 @@ pub(crate) struct RecoveredToolContinuation {
     pub(crate) activity_already_admitted: bool,
 }
 
-pub(crate) struct CutTurnContinuation {
+pub(crate) enum CutTurn {
+    BetweenCalls,
+    AwaitingResult(LateResult),
+}
+
+pub(crate) struct LateResult {
     pub(crate) context: String,
     pub(crate) activity: CodexTurnOutput,
     pub(crate) activity_already_admitted: bool,

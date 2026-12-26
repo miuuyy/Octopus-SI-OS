@@ -1574,6 +1574,7 @@ export type OctopusProviderInterface = {
   runtimeHandlerRef?: string;
   sourceNames: string[];
   accountAuthKind?: "client_metadata" | "client_connection" | "credential";
+  apiKeyField?: string;
   logoDataUrl?: string;
   logoDarkDataUrl?: string;
   connectionSummary?: string;
@@ -1750,6 +1751,7 @@ export type OctopusApplicationConnectionRequest = {
   operationId: string;
   applicationId: string;
   interfaceId: string;
+  authMethod?: "browser" | "api_key";
   input: Record<string, string>;
 };
 

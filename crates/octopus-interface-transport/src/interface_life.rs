@@ -1954,6 +1954,24 @@ fn append_imported_life_dependency_fingerprints(
     Ok(())
 }
 
+fn validate_windows_environment_slots(
+    authority: &ProcessAuthoritySpec,
+    owner: Option<&str>,
+) -> Result<(), String> {
+    if authority.sandbox_mode == octopus_descriptors::ProcessSandboxMode::Enforced {
+        for slot in std::iter::once(crate::ACTIVATION_SECRETS_HOME_SLOT).chain(owner) {
+            if authority.executable_root_slots.contains(slot)
+                || authority.optional_executable_root_slots.contains(slot)
+            {
+                return Err(format!(
+                    "Windows cannot grant execution on private environment root '{slot}'. Declare executable files under that root with executable_root_subpaths or optional_executable_root_subpaths"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn parse_spawn_life_config(path: &Path, bytes: &[u8]) -> Result<SpawnLifeConfig, String> {
     let config: SpawnLifeConfig = serde_json::from_slice(bytes)
         .map_err(|e| format!("life sidecar '{}' is malformed: {e}", path.display()))?;
@@ -2008,6 +2026,10 @@ fn parse_spawn_life_config(path: &Path, bytes: &[u8]) -> Result<SpawnLifeConfig,
                 path.display()
             )
         })?;
+        if cfg!(windows) {
+            validate_windows_environment_slots(&process.authority, config.private_environment_root_slot.as_deref())
+                .map_err(|error| format!("life sidecar '{}' process '{}': {error}", path.display(), process.bin))?;
+        }
         if let Some(doctor) = &process.doctor {
             if doctor.timeout_ms == 0 || doctor.timeout_ms > 60_000 {
                 return Err(format!(
@@ -6324,6 +6346,17 @@ printf '%s\n' '{"kind":"asleep","through_seq":0}'"#;
         value["private_environment_root_slot"] = serde_json::json!(" ");
         assert!(parse_spawn_life_config(&source, &serde_json::to_vec(&value).unwrap())
             .unwrap_err().contains("invalid private_environment_root_slot"));
+    }
+
+    #[test]
+    fn windows_private_environment_roots_cannot_grant_execution() {
+        let mut authority = ProcessAuthoritySpec::default();
+        authority.executable_root_slots.insert(crate::ACTIVATION_SECRETS_HOME_SLOT.into());
+        assert!(validate_windows_environment_slots(&authority, None).is_err());
+        authority.executable_root_slots.clear();
+        authority.optional_executable_root_slots.insert("credential_owner".into());
+        assert!(validate_windows_environment_slots(&authority, None).is_ok());
+        assert!(validate_windows_environment_slots(&authority, Some("credential_owner")).is_err());
     }
 
     #[cfg(unix)]

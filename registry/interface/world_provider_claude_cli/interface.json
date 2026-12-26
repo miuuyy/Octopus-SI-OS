@@ -29,8 +29,10 @@
           "claude-fable-5-2",
           "claude-fable-5-1",
           "claude-fable-5",
+          "claude-sonnet-5-6",
           "claude-sonnet-5-5",
           "claude-sonnet-5",
+          "claude-opus-5-6",
           "claude-opus-5-5",
           "claude-opus-5",
           "claude-opus-4-8",
@@ -54,6 +56,7 @@
     "private_config": {
       "instruction_artifacts": [],
       "worker_instruction_artifacts": [],
+      "reference_role_artifacts": [],
       "model_tool_names": {},
       "native_thread_sandbox": "danger-full-access",
       "approval_policy": "on-request",
@@ -885,10 +888,8 @@
                     }
                   },
                   "context_artifacts": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/$defs/ref"
-                    }
+                    "$ref": "#/$defs/ids",
+                    "description": "Ids of artifacts attached to this run to attach to the new run too; they arrive with each of its checkpoints."
                   },
                   "worker_environment_kinds": {
                     "$ref": "#/$defs/ids"
@@ -1250,7 +1251,7 @@
             {
               "name": "create_run",
               "operation": "create_run",
-              "description": "Start a task: title and text are enough. The installation defaults choose the EE, worker, provider, model, rooms and tools, connect the new run to this one and return its result here. Add ee_id for a project, context_artifacts or publications for bound knowledge, and other fields only when the work needs them. Returns the new run and its admitted assignment; completion arrives later as the task's own return. authored takes a complete explicit run graph instead of the defaults and cannot be mixed with them. client_interface_id names an existing client destination to reuse; omit it to create a new client from the declared default template (it is not a client template or a display title). tools is the exact model-visible tool selection when nonempty; worker environment kinds add no tools to that list and required private authoring tools remain internal. worker_environment_kinds lists the allowed kinds for a nonempty tools list; when tools is empty it selects all permitted tools in those kinds. The new run's own run operations come from its tools list: without artifact.send it has none; with it, list_runs, wait_for_runs, send_message, followup_task and interrupt_run; adding file.write also gives create_run, preview_run, preview_revision and revise_run; adding file.read as well gives preview_current_run and amend_current_run. external_inputs, external_relays and model_outputs are exact authored route selections: omit one to use the declared creation defaults; an empty list selects no routes of that type. publications pins exact revisions of entries from readable bound collections; entry content adds context and grants no tools; omit it to use authored defaults, and an empty list selects no publications. output_selection: omit it to keep the defaults; when given, return_labels and record_labels are both nonempty and disjoint and together own every output label the provider declares, and a label that should not come back to the creator belongs in record_labels.",
+              "description": "Start a task: title and text are enough. The installation defaults choose the worker, provider, model, rooms and tools, connect the new run to this one and return its result here. ee_id places the task in the EE of the goal it serves; without it the task joins this run's own EE. Add context_artifacts or publications for bound knowledge, and other fields only when the work needs them. Returns the new run and its admitted assignment; completion arrives later as the task's own return. authored takes a complete explicit run graph instead of the defaults and cannot be mixed with them. client_interface_id names an existing client destination to reuse; omit it to create a new client from the declared default template (it is not a client template or a display title). tools is the exact model-visible tool selection when nonempty; worker environment kinds add no tools to that list and required private authoring tools remain internal. worker_environment_kinds lists the allowed kinds for a nonempty tools list; when tools is empty it selects all permitted tools in those kinds. The new run's own run operations come from its tools list: without artifact.send it has none; with it, list_runs, wait_for_runs, send_message, followup_task and interrupt_run; adding file.write also gives create_run, preview_run, preview_revision and revise_run; adding file.read as well gives preview_current_run and amend_current_run. external_inputs, external_relays and model_outputs are exact authored route selections: omit one to use the declared creation defaults; an empty list selects no routes of that type. publications pins exact revisions of entries from readable bound collections; entry content adds context and grants no tools; omit it to use authored defaults, and an empty list selects no publications. output_selection: omit it to keep the defaults; when given, return_labels and record_labels are both nonempty and disjoint and together own every output label the provider declares, and a label that should not come back to the creator belongs in record_labels.",
               "input_schema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -1277,7 +1278,7 @@
                   "ee_id": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Project EE for the task; omit for the default EE."
+                    "description": "EE of the goal this task serves; omitted, the task joins this run's own EE."
                   },
                   "worker_template_interface_id": {
                     "$ref": "#/$defs/s"
@@ -1304,10 +1305,8 @@
                     }
                   },
                   "context_artifacts": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/$defs/ref"
-                    }
+                    "$ref": "#/$defs/ids",
+                    "description": "Ids of artifacts attached to this run to attach to the new run too; they arrive with each of its checkpoints."
                   },
                   "worker_environment_kinds": {
                     "$ref": "#/$defs/ids"
@@ -2576,6 +2575,45 @@
           "show_in_picker": true
         },
         {
+          "model": "claude-sonnet-5-6",
+          "display_name": "Claude Sonnet 5.6",
+          "description": "Claude Sonnet 5.6 through Claude Code.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
           "model": "claude-sonnet-5-5",
           "display_name": "Claude Sonnet 5.5",
           "description": "Claude Sonnet 5.5 through Claude Code.",
@@ -2618,6 +2656,45 @@
           "model": "claude-sonnet-5",
           "display_name": "Claude Sonnet 5",
           "description": "Claude Sonnet 5 through Claude Code.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "claude-opus-5-6",
+          "display_name": "Claude Opus 5.6",
+          "description": "Claude Opus 5.6 through Claude Code.",
           "context_window": 1000000,
           "input_modalities": [
             "text",
@@ -3166,7 +3243,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 700000,
+              "context_window": 500000,
               "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3217,7 +3294,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 700000,
+              "context_window": 500000,
               "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3268,7 +3345,58 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 700000,
+              "context_window": 500000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "claude-sonnet-5-6",
+              "display_name": "Claude Sonnet 5.6",
+              "description": "Claude Sonnet 5.6 through Claude Code.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 3,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
               "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3309,7 +3437,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 3,
+              "priority": 4,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3319,7 +3447,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 700000,
+              "context_window": 500000,
               "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3360,7 +3488,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 4,
+              "priority": 5,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3370,7 +3498,58 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 700000,
+              "context_window": 500000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "claude-opus-5-6",
+              "display_name": "Claude Opus 5.6",
+              "description": "Claude Opus 5.6 through Claude Code.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 6,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
               "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3411,7 +3590,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 5,
+              "priority": 7,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3421,7 +3600,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 700000,
+              "context_window": 500000,
               "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3462,7 +3641,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 6,
+              "priority": 8,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3472,7 +3651,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 700000,
+              "context_window": 500000,
               "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3513,7 +3692,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 7,
+              "priority": 9,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3523,7 +3702,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 700000,
+              "context_window": 500000,
               "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3564,7 +3743,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 8,
+              "priority": 10,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3574,7 +3753,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 700000,
+              "context_window": 500000,
               "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3615,7 +3794,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 9,
+              "priority": 11,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3625,7 +3804,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 700000,
+              "context_window": 500000,
               "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3666,7 +3845,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 10,
+              "priority": 12,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3676,7 +3855,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 700000,
+              "context_window": 500000,
               "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3717,7 +3896,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 11,
+              "priority": 13,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
@@ -3727,7 +3906,7 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 700000,
+              "context_window": 500000,
               "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
@@ -3768,7 +3947,7 @@
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 12,
+              "priority": 14,
               "base_instructions": "",
               "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",

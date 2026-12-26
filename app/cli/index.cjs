@@ -198,6 +198,7 @@ async function main(argv = process.argv.slice(2), io = process) {
           words,
           signal: controller.signal,
           onProgress: (update) => progress(io, json, update.message),
+          requestCode: io.stdin.isTTY ? (signal) => signInCode(io, signal) : undefined,
           openExternal: (url) => { io.stderr.write(safeText(`\nOpen this address to sign in:\n${url}\n`)); },
         });
         if (json) report(result);
@@ -417,27 +418,52 @@ async function main(argv = process.argv.slice(2), io = process) {
   }
 }
 
+async function terminalQuestion(io, prompt, { secret = false, signal } = {}) {
+  const { createInterface } = require("node:readline/promises");
+  const { Writable } = require("node:stream");
+  const output = secret ? new Writable({ write(_chunk, _encoding, done) { done(); } }) : io.stdout;
+  const rl = createInterface({ input: io.stdin, output, terminal: true, historySize: 0 });
+  const stop = new AbortController();
+  const cancel = () => stop.abort();
+  rl.once("SIGINT", cancel);
+  rl.once("close", cancel);
+  try {
+    if (secret) io.stderr.write(prompt);
+    return await rl.question(secret ? "" : prompt, {
+      signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal,
+    });
+  } finally {
+    rl.removeListener("close", cancel);
+    rl.close();
+    if (secret) io.stderr.write("\n");
+  }
+}
+
+async function signInCode(io, signal) {
+  const code = await terminalQuestion(io, "One-time sign-in code (hidden): ", { secret: true, signal });
+  return code.trim();
+}
+
 function setupUI(io) {
-  const readline = require("node:readline/promises");
-  const rl = readline.createInterface({ input: io.stdin, output: io.stdout });
   return {
-    async ask({ prompt, defaultValue }) {
-      const answer = await rl.question(safeText(`${prompt}${defaultValue ? ` [${defaultValue}]` : ""}: `));
+    requestCode: (signal) => signInCode(io, signal),
+    async ask({ prompt, defaultValue, secret }) {
+      const answer = await terminalQuestion(io, safeText(`${prompt}${defaultValue ? ` [${defaultValue}]` : ""}: `), { secret });
       return answer || defaultValue || "";
     },
     async choose({ prompt, choices, defaultValue }) {
       io.stdout.write(safeText(`\n${prompt}\n${choices.map((row, index) => `  ${index + 1}. ${row.label}${row.description ? ` — ${row.description}` : ""}`).join("\n")}\n`));
       for (;;) {
-        const answer = await rl.question(`Choose${defaultValue ? " (Enter for default)" : ""}: `);
+        const answer = await terminalQuestion(io, `Choose${defaultValue ? " (Enter for default)" : ""}: `);
         if (!answer && defaultValue !== undefined) return defaultValue;
         const selected = choices[Number(answer) - 1];
         if (selected) return selected.value;
         io.stdout.write("Enter one of the listed numbers.\n");
       }
     },
-    openExternal(url) { io.stdout.write(safeText(`\nOpen this address to sign in:\n${url}\n`)); },
+    openExternal(url) { io.stderr.write(safeText(`\nOpen this address to sign in:\n${url}\n`)); },
     progress(value) { progress(io, false, value.label || value.phase || String(value)); },
-    close() { rl.close(); },
+    close() {},
   };
 }
 
@@ -499,10 +525,10 @@ Inspection does not run verifiers or retry deliveries.
   if (words[0] === "watch-stream") return require("./watch-stream.cjs").HELP;
   if (words[0] === "project") return `Octopus Projects\n\n  octopus project create "Project name" [--project <parent-id>] [--policy <id>]\n  octopus project policies [--project <parent-id>] [--json]\n  octopus project folders <project-id> <folder>... [--json]\n\nNew Projects use their parent's policy unless an allowed policy is selected.\nThe first folder is the Project's Primary folder; editing folders affects future tasks.\nUse 'octopus projects' to find existing Project IDs.\n`;
   if (words[0] === "agent") return `Octopus Agents\n\n  octopus agent create "Agent name" --project <id> --provider <id> --model <id> --effort <level> [--application <id>]...\n\nUse 'octopus projects --json' for Project IDs and 'octopus models --project <id> --json'\nfor the exact permitted provider, model, and reasoning choices.\nThe Agent uses that Project's configured Drivers and its default Applications;\n--application selects the Applications explicitly instead.\n`;
-  if (words[0] === "connect") return `Octopus connect\n\n  octopus connect <application-id> [interface-id] [--home <path>] [--json]\n  octopus connect status <application-id> [interface-id] [--home <path>] [--json]\n  octopus connect disconnect <application-id> [interface-id] [--home <path>] [--json]\n\nConnects, checks, or disconnects an installed client_connection Application (for example world_provider_antigravity).\nProgress and sign-in addresses are written to stderr.\n`;
+  if (words[0] === "connect") return `Octopus connect\n\n  octopus connect <application-id> [interface-id] [--home <path>] [--json]\n  octopus connect status <application-id> [interface-id] [--home <path>] [--json]\n  octopus connect disconnect <application-id> [interface-id] [--home <path>] [--json]\n\nConnect, check, or disconnect an installed Application. For world_provider_openrouter, open the link on any device and paste the one-time code into the interactive terminal.\nProgress and sign-in addresses are written to stderr.\n`;
   if (words[0] === "storage") return "Octopus storage\n\n  octopus storage [--home <path>] [--json]\n\nRead-only offline Home inventory; no daemon, SQLite opens, recovery or writes. Byte sizes are decimal strings in JSON; allocation is POSIX st_blocks * 512. Counts and sizes are per path including directories and symlinks; symlink targets are not followed. A live scan is not atomic. Inline amendment sizes are compact JSON UTF-8, not source spans. Exit 0: measured (or absent); 1: inspection errors.\n";
   if (words[0] === "packages") return "Octopus packages\n\n  octopus packages check [--home <path>] [--bundle <path>] [--json]\n\nRead-only installed receipt/file drift and target ownership-transfer preview. Exit 0: clean (updates may be available); 1: drift/issues or invalid invocation. Does not repair, recover transactions or start the runtime.\n";
-  if (words[0] === "setup") return `Octopus setup\n\n  octopus setup [--home <path>]\n  octopus setup --home <path> --non-interactive --pack <id> --workspace-name <name>\n    --project-name <name> [--provider <id>] --model <id> --effort <level> [--no-start]\n\nApplication packs: codex (desktop-capable defaults), headless (API-key server setup without browser/desktop/audio drivers).\nInteractive setup lists installed choices and guides provider sign-in or credentials.\nNoninteractive setup requires existing provider sign-in or credentials (for API-key providers, via the provider's auth_env_key or saved private environment.json). Configured Homes are preserved.\nUse --no-start to provision packages, provider credentials, and Home without starting the runtime daemon (for systemd/service managers).\nA provider with a declared model alias (for example OpenRouter) also accepts an explicit upstream --model ID; its private model environment is saved without widening the model policy to '*'.\n`;
+  if (words[0] === "setup") return `Octopus setup\n\n  octopus setup [--home <path>]\n  octopus setup --home <path> --non-interactive --pack <id> --workspace-name <name>\n    --project-name <name> [--provider <id>] --model <id> --effort <level> [--no-start]\n\nApplication packs: codex (desktop-capable defaults), headless (API-key server setup without browser/desktop/audio drivers).\nInteractive setup offers browser sign-in or an existing API key when supported by the provider.\nNoninteractive setup requires existing provider sign-in or credentials (for API-key providers, via the provider's auth_env_key or saved private environment.json). Configured Homes are preserved.\nUse --no-start to provision packages, provider credentials, and Home without starting the runtime daemon (for systemd/service managers).\nA provider with a declared model alias (for example OpenRouter) also accepts an explicit upstream --model ID; its private model environment is saved without widening the model policy to '*'.\n`;
   return HELP;
 }
 

@@ -1800,6 +1800,26 @@ fn amended_external_input_reaches_the_observer_projection_routes() {
     assert!(routes(&descriptor).contains(&"world_test_pulse".to_owned()));
     let rules = &descriptor["interface_driver_config"]["private_config"]["context_projection"]["input_rules"];
     assert!(rules.as_array().unwrap().iter().any(|rule| rule["labels"] == json!(["cron.current_time"]) && rule["whole_payload"] == true));
+    let target = RegistryCandidateWrite {
+        path: plan.run_write.path.clone(),
+        content: amendment.amendment.after.to_string(),
+        expected_before_hash: Some(ContentHash::of_bytes(plan.run_write.content.as_bytes()).to_hex()),
+    };
+    let revise = |writes| plan_authored_run_composition(&request.roots, &request.admitted_parent_record,
+        AuthoredRunComposition { run_id: plan.run_id.clone(), run_patch: None, writes,
+            outgoing_bindings: vec![], publication_read_refs: vec![], seed: None }, true);
+    let mut stale = descriptor;
+    stale["interface_driver_config"]["private_config"]["context_projection"]["input_routes"].as_array_mut().unwrap()
+        .retain(|route| route["interface_binding"]["interface"] != "world_test_pulse");
+    let missing = RegistryCandidateWrite { content: stale.to_string(), ..write.clone() };
+    let error = revise(vec![missing, target.clone()]).unwrap_err();
+    assert!(error.contains("input_routes") && error.contains("world_test_pulse"), "{error}");
+    let error = revise(vec![target.clone(), write.clone()]).unwrap_err();
+    assert!(error.contains("before writing run") && error.contains("world_test_pulse"), "{error}");
+    let complete = amendment.dependency_writes.iter().chain(&amendment.activation_writes)
+        .cloned().chain(std::iter::once(target)).collect();
+    let revised = revise(complete).unwrap();
+    assert!(revised.validation.safe_to_apply, "{:?}", revised.validation.regressions);
 }
 
 #[test]

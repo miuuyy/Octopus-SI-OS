@@ -861,6 +861,18 @@ struct PendingArrivalEdge {
     retries: usize,
 }
 
+fn record_edge_refusal(selected: &mut Option<ArrivalError>, error: ArrivalError) {
+    let replace = match selected.as_ref() {
+        None => true,
+        Some(existing) => {
+            !existing.verdict().awaits_current_source() && error.verdict().awaits_current_source()
+        }
+    };
+    if replace {
+        *selected = Some(error);
+    }
+}
+
 const ADMISSION_UNSTABLE_RETRY_ATTEMPTS: usize = 8;
 
 pub struct InterfaceArtifactArrivalFromInterface<'a> {
@@ -1257,7 +1269,7 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
     ) -> Result<(Vec<InterfaceArrivalRecord>, Option<ArrivalError>), ArrivalError> {
         let mut inflight = tokio::task::JoinSet::new();
         let mut records = Vec::new();
-        let mut first_refusal = None;
+        let mut selected_refusal = None;
         let mut seen = BTreeSet::new();
         loop {
             for mut edge in edges.drain(..) {
@@ -1269,7 +1281,7 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
                     edge.source.as_ref(),
                 ) {
                     if !matches!(error, ArrivalError::CheckpointSpent(_)) { return Err(error); }
-                    first_refusal.get_or_insert(error);
+                    record_edge_refusal(&mut selected_refusal, error);
                     continue;
                 }
                 if edge.pending.is_none() {
@@ -1307,14 +1319,26 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
             let result = match result {
                 Ok(prepared) => Ok(prepared),
                 Err(error)
-                    if error.refused_reason() == RefusedReason::RegistryUnstable
-                        && self.embedded.is_some()
-                        && edge.retries < ADMISSION_UNSTABLE_RETRY_ATTEMPTS =>
+                    if edge.retries < ADMISSION_UNSTABLE_RETRY_ATTEMPTS
+                        && (matches!(&error, RuntimeError::ArrivalTargetChanged { .. })
+                            || (error.refused_reason() == RefusedReason::RegistryUnstable
+                                && self.embedded.is_some())) =>
                 {
-                    let embedded = self.embedded.expect("checked embedded runtime");
-                    tokio::time::sleep(crate::spine_root::registry_retry_delay(edge.retries)).await;
-                    match embedded.reload_registry_snapshot_on_artifact_arrival().await {
-                        Ok(()) => match self
+                    let slept =
+                        error.refused_reason() == RefusedReason::RegistryUnstable || edge.retries > 0;
+                    if slept {
+                        tokio::time::sleep(crate::spine_root::registry_retry_delay(edge.retries))
+                            .await;
+                    }
+                    let reloaded = match self.embedded {
+                        Some(embedded) => embedded
+                            .reload_registry_snapshot_on_artifact_arrival()
+                            .await
+                            .is_ok(),
+                        None => true,
+                    };
+                    if reloaded {
+                        match self
                             .runtime
                             .refresh_retained_interface_arrival_target(&edge.target)
                         {
@@ -1328,13 +1352,26 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
                                 if refresh_error.refused_reason() == RefusedReason::RegistryUnstable
                                     && edge.retries + 1 < ADMISSION_UNSTABLE_RETRY_ATTEMPTS =>
                             {
+                                if !slept {
+                                    tokio::time::sleep(crate::spine_root::registry_retry_delay(
+                                        edge.retries,
+                                    ))
+                                    .await;
+                                }
                                 edge.retries += 1;
                                 edges.push(edge);
                                 continue;
                             }
-                            Err(refresh_error) => Err(refresh_error),
-                        },
-                        Err(_) => Err(error),
+                            Err(refresh_error) => {
+                                if edge.target.delivery_scope_seq.is_some() {
+                                    Err(refresh_error)
+                                } else {
+                                    Err(error)
+                                }
+                            }
+                        }
+                    } else {
+                        Err(error)
                     }
                 }
                 Err(error) => Err(error),
@@ -1359,11 +1396,11 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
                     records.push(record);
                 }
                 Err(error) => {
-                    first_refusal.get_or_insert(error);
+                    record_edge_refusal(&mut selected_refusal, error);
                 }
             }
         }
-        Ok((records, first_refusal))
+        Ok((records, selected_refusal))
     }
 
     async fn drive_relay_chain<M: std::borrow::Borrow<Movement>>(

@@ -51,6 +51,7 @@ export type ApplicationConfiguration = {
 };
 
 export type ApplicationConnectionPresentation = {
+  browser_sign_in?: boolean;
   disclosure: string[];
   help: { label: string; url: string } | null;
 };

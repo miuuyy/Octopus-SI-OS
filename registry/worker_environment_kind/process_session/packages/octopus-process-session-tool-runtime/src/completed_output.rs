@@ -826,6 +826,52 @@ pub fn prepare_tool_output_recovery(
     })
 }
 
+pub fn retained_completed_output(
+    ctx: &InterfaceLiftContext,
+    source_seq: u64,
+    source_artifact: &ArtifactRef,
+    reference: &ArtifactRef,
+) -> Result<Option<(octopus_interfaces::InterfaceArtifactManifest, Vec<u8>)>, String> {
+    let Some(receipt) = CompletedOutputs::load(ctx, source_seq)? else {
+        return Ok(None);
+    };
+    if receipt.input.sequence != source_seq || receipt.input.artifact != *source_artifact {
+        return Err("retained completed output belongs to another admitted source".into());
+    }
+    let limits = ctx.required_host_io_limits()?;
+    let mut selected = None;
+    for (index, output) in receipt.outputs.iter().enumerate() {
+        let identity = output.admission_identity();
+        if identity.manifest_hash != reference.content {
+            continue;
+        }
+        if reference.id.as_str() != format!("{}:{}", identity.label, identity.manifest_hash.to_hex()) {
+            return Err("retained completed output changed its exact artifact identity".into());
+        }
+        let artifact = if output.dispatch.is_some() {
+            identity.artifact(ctx)?
+        } else {
+            receipt.output(ctx, index)?
+        };
+        let captured = artifact
+            .read_bounded(limits.max_manifest_bytes, limits.max_payload_bytes)
+            .map_err(|error| error.to_string())?;
+        if ContentHash::of_bytes(&captured.manifest_bytes) != reference.content
+            || ContentHash::of_bytes(&captured.payload_bytes) != identity.payload_hash
+            || captured.manifest.label != identity.label
+        {
+            return Err("retained completed output changed its exact manifest or payload".into());
+        }
+        if selected
+            .replace((captured.manifest, captured.payload_bytes))
+            .is_some()
+        {
+            return Err("retained completed output has ambiguous private carriers".into());
+        }
+    }
+    Ok(selected)
+}
+
 fn sync_completed_output_parent(parent: &Path) -> Result<(), String> {
     octopus_file_storage::sync_directory_ordered(parent)
         .map_err(|error| format!("completed output directory '{}' cannot be synced: {error}", parent.display()))

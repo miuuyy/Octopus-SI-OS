@@ -971,11 +971,11 @@ class Watcher:
             and pending["candidate"].get("schema_version") == 1
             and pending["candidate"].get("identity") == identity
         ):
-            return json.loads(json.dumps(pending["candidate"])), False
+            return pending["candidate"]
         previous = self.read("state")
         if previous is not None and previous.get("schema_version") == 1 and previous.get("identity") == identity:
-            return json.loads(json.dumps(previous)), False
-        fresh = {
+            return previous
+        return {
             "schema_version": 1,
             "identity": identity,
             "seeded_at": observed_at,
@@ -990,7 +990,15 @@ class Watcher:
             "in_error": False,
             "http": {},
         }
-        return fresh, True
+
+    def _save_observation(self, candidate):
+        with self.lock, self.db:
+            pending = self.read("pending")
+            if pending is None:
+                self.write("state", candidate)
+            else:
+                pending["candidate"] = candidate
+                self.write("pending", pending)
 
     def _cooldown_ready(self, state, now_unix):
         cooldown = self.c["trigger"]["cooldown_seconds"]
@@ -1138,23 +1146,17 @@ class Watcher:
         self.b.reclaim_staging_pairs(completed, protected)
 
     def _prepare_observation(self, observation, observed_at, now_unix):
-        candidate, is_first = self._base_state(observed_at)
+        candidate = self._base_state(observed_at)
+        is_first = candidate["last_digest"] is None
         previous_digest = candidate["last_digest"]
         previous_value = candidate["last_value"]
         previous_matched = candidate["last_matched"]
         was_in_error = bool(candidate.get("in_error"))
         candidate["generation"] = candidate.get("generation", 0) + 1
         candidate["last_poll_at"] = observed_at
-        candidate["in_error"] = False
-        if observation["kind"] == "http":
-            http_cache = dict(candidate.get("http") or {})
-            if observation.get("etag"):
-                http_cache["etag"] = observation["etag"]
-            if observation.get("last_modified"):
-                http_cache["last_modified"] = observation["last_modified"]
-            candidate["http"] = http_cache
-
-        if observation.get("not_modified") and not is_first:
+        if observation.get("not_modified"):
+            if is_first or not candidate["http"]:
+                raise ProbeError("unexpected_not_modified", "HTTP 304 without a validated observation")
             raw_value = previous_value
             value = previous_value
             value_truncated = bool(candidate.get("last_value_truncated"))
@@ -1172,65 +1174,55 @@ class Watcher:
 
         trigger = self.c["trigger"]
         mode = trigger["mode"]
-        cooldown_ready = self._cooldown_ready(candidate, now_unix)
         reason = None
         matched = None
-
         if mode == "on_change":
-            if is_first:
-                if trigger["fire_on_first"]:
-                    reason = "initial"
-            elif changed and cooldown_ready:
+            if is_first and trigger["fire_on_first"]:
+                reason = "initial"
+            elif changed:
                 reason = "changed"
-            if is_first or not changed or reason is not None:
-                candidate["last_digest"] = digest
-                candidate["last_value"] = value
-                candidate["last_value_truncated"] = value_truncated
-                candidate["last_status_code"] = status_code
-                candidate["last_exists"] = exists
         elif mode == "on_match":
-            if observation.get("not_modified") and not is_first and previous_matched is not None:
+            if observation.get("not_modified") and previous_matched is not None:
                 matched = previous_matched
             else:
                 matched = evaluate_condition(trigger["condition"], raw_value, status_code, exists)
             if is_first:
                 if matched and trigger["fire_on_first"]:
                     reason = "matched"
-            elif trigger["edge_triggered"]:
-                if not previous_matched and matched and cooldown_ready:
-                    reason = "matched"
-                elif previous_matched and not matched and trigger["notify_on_recovery"] and cooldown_ready:
-                    reason = "recovered"
-            else:
-                if matched and cooldown_ready:
-                    reason = "matched"
-                elif previous_matched and not matched and trigger["notify_on_recovery"] and cooldown_ready:
-                    reason = "recovered"
-            candidate["last_digest"] = digest
-            candidate["last_value"] = value
-            candidate["last_value_truncated"] = value_truncated
-            candidate["last_status_code"] = status_code
-            candidate["last_exists"] = exists
-            if reason is not None or not (
-                (not previous_matched and matched and not cooldown_ready)
-                or (previous_matched and not matched and trigger["notify_on_recovery"] and not cooldown_ready)
-            ):
-                candidate["last_matched"] = matched
-        else:
-            if (is_first and trigger["fire_on_first"]) or (not is_first and cooldown_ready):
-                reason = "push" if observation["kind"] == "webhook" else "periodic"
-            candidate["last_digest"] = digest
-            candidate["last_value"] = value
-            candidate["last_value_truncated"] = value_truncated
-            candidate["last_status_code"] = status_code
-            candidate["last_exists"] = exists
+            elif matched and (not trigger["edge_triggered"] or not previous_matched):
+                reason = "matched"
+            elif previous_matched and not matched and trigger["notify_on_recovery"]:
+                reason = "recovered"
+        elif not is_first or trigger["fire_on_first"]:
+            reason = "push" if observation["kind"] == "webhook" else "periodic"
 
-        if reason is None and was_in_error and trigger["notify_on_error"] and cooldown_ready:
+        cooldown_ready = self._cooldown_ready(candidate, now_unix)
+        if reason and not cooldown_ready and mode != "always":
+            self._save_observation(candidate)
+            return False, None
+
+        candidate.update(
+            last_digest=digest,
+            last_value=value,
+            last_value_truncated=value_truncated,
+            last_status_code=status_code,
+            last_exists=exists,
+            last_matched=matched,
+        )
+        if observation["kind"] == "http":
+            validators = candidate["http"] if observation.get("not_modified") else {}
+            for key in ("etag", "last_modified"):
+                if observation.get(key):
+                    validators[key] = observation[key]
+            candidate["http"] = validators
+
+        if not cooldown_ready:
+            reason = None
+        elif was_in_error and trigger["notify_on_error"] and reason is None:
             reason = "error_recovered"
-
+        candidate["in_error"] = was_in_error and trigger["notify_on_error"] and not cooldown_ready
         if reason is None:
-            with self.db:
-                self.write("state", candidate)
+            self._save_observation(candidate)
             return False, None
 
         candidate["last_fired_at_unix"] = now_unix
@@ -1258,15 +1250,16 @@ class Watcher:
         return True, reason
 
     def _prepare_error(self, error, observed_at, now_unix):
-        candidate, _ = self._base_state(observed_at)
+        candidate = self._base_state(observed_at)
         was_in_error = bool(candidate.get("in_error"))
         candidate["generation"] = candidate.get("generation", 0) + 1
         candidate["last_poll_at"] = observed_at
-        candidate["in_error"] = True
-        if not self.c["trigger"]["notify_on_error"] or was_in_error or not self._cooldown_ready(candidate, now_unix):
-            with self.db:
-                self.write("state", candidate)
+        notify = self.c["trigger"]["notify_on_error"]
+        if not notify or was_in_error or not self._cooldown_ready(candidate, now_unix):
+            candidate["in_error"] = notify and was_in_error
+            self._save_observation(candidate)
             return False
+        candidate["in_error"] = True
         candidate["last_fired_at_unix"] = now_unix
         payload = {
             "schema_version": 1,
@@ -1291,7 +1284,7 @@ class Watcher:
         if delivery == "refused":
             return self.c["poll_seconds"]
         observed_at = now_iso()
-        prior = self.read("state") or {}
+        prior = self._base_state(observed_at)
         try:
             observation = probe.fetch(prior.get("http"))
             staged, reason = self._prepare_observation(observation, observed_at, now_unix)

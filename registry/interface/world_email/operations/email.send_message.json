@@ -83,7 +83,7 @@
       },
       "attachments": {
         "type": "array",
-        "description": "Files to attach. Each gives exactly one of path (an attachment path from an email.event or email.read_message), artifact (an artifact id or payload content hash), text with filename, or content_base64 with filename; filename and media_type are optional otherwise.",
+        "description": "Files to attach. Each gives exactly one of path (an attachment path from an email.event or email.read_message), artifact (an admitted ledger artifact id or manifest hash, not an unadmitted payload_content_hash), text with filename, or content_base64 with filename (use this for local files); filename and media_type are optional otherwise.",
         "items": {
           "type": "object",
           "properties": {
