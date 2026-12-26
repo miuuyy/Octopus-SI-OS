@@ -1519,9 +1519,9 @@ mod tests {
         };
         let loud = run("loud", "#!/bin/sh\ni=0\nwhile [ $i -lt 4000 ]; do printf '%064d\\n' 0 >&2; i=$((i+1)); done\nprintf '{\"passed\":true}'\n");
         assert!(loud.passed, "{}", loud.details);
-        let non_utf8_stderr = run("non_utf8_stderr", "#!/bin/sh\nprintf '\\377\\376bad\\n' >&2\nprintf '{\"passed\":true}'\n");
+        let non_utf8_stderr = run("non_utf8_stderr", "#!/bin/sh\ncat >/dev/null\nprintf '\\377\\376bad\\n' >&2\nprintf '{\"passed\":true}'\n");
         assert!(non_utf8_stderr.passed, "{}", non_utf8_stderr.details);
-        let non_utf8_stdout = run("non_utf8_stdout", "#!/bin/sh\nprintf '{\"passed\":true,\"details\":\"\\377\"}'\n");
+        let non_utf8_stdout = run("non_utf8_stdout", "#!/bin/sh\ncat >/dev/null\nprintf '{\"passed\":true,\"details\":\"\\377\"}'\n");
         assert!(!non_utf8_stdout.passed);
         assert_eq!(non_utf8_stdout.details["error"], "verifier script stdout was not valid UTF-8");
         let flag = cancelled.clone();

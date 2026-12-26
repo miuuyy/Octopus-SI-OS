@@ -247,7 +247,7 @@ function verifyDirectoryPublicationResult(result, operationId, moves, {
       const observed = directoryReceipt(receipt);
       if (observed.operation_id !== operationId || observed.index !== index || observed.plan_hash !== planHash
         || JSON.stringify(observed.movement) !== JSON.stringify(moves[index])
-        || receipts.some(prior => prior.outcome !== "applied")) {
+        || observed.outcome === "applied" && receipts.some(prior => prior.outcome !== "applied")) {
         throw new Error("directory receipt differs from its exact submitted batch");
       }
       receipts.push(observed);
