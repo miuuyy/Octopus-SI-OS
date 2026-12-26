@@ -1,8 +1,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 const { cloneFiles } = require("./copy-macos.cjs");
+const { hashRegularFileNoFollow: sha256File } = require("./package-copy.cjs");
 const { noticeFiles } = require("./desktop-notices.cjs");
 
 const appRoot = path.resolve(__dirname, "..");
@@ -211,22 +211,6 @@ function renderNotes(output, version, architecture) {
   const file = path.join(path.dirname(output), `${path.basename(output)}-notes.md`);
   fs.writeFileSync(file, notes);
   return file;
-}
-
-function sha256File(file) {
-  const hash = crypto.createHash("sha256");
-  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  const buffer = Buffer.allocUnsafe(1024 * 1024);
-  try {
-    for (;;) {
-      const count = fs.readSync(descriptor, buffer, 0, buffer.length, null);
-      if (!count) break;
-      hash.update(buffer.subarray(0, count));
-    }
-  } finally {
-    fs.closeSync(descriptor);
-  }
-  return hash.digest("hex");
 }
 
 function run(command, args) {

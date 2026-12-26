@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { OcButton, OcMenuItem, OcTextArea } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
+import { array as arrayValue, plainRecord as recordValue, trimmedString as stringValue } from "../../runtimeFormat";
 import { operatorPermissionOffer, type OperatorPermissionChoice } from "./operator-permissions";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import { useWindowsComputerUse } from "../shell/WindowsComputerUse";
@@ -604,6 +605,7 @@ function initialSchemaValues(properties: Record<string, unknown>): Record<string
 
 function parseSchemaValue(value: string, type: string): unknown {
   if (type === "number" || type === "integer") {
+    if (!value.trim()) return "";
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : value;
   }
@@ -636,18 +638,6 @@ function resolvedSummary(value: unknown): string {
 function commandValue(value: unknown): string {
   if (typeof value === "string") return value.trim();
   return arrayValue(value).map(stringValue).filter(Boolean).join(" ");
-}
-
-function recordValue(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function arrayValue(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-function stringValue(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
 }
 
 function numberValue(value: unknown): number {

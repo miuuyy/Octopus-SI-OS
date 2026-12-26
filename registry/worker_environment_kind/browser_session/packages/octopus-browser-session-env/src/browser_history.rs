@@ -5,7 +5,6 @@ use octopus_interfaces::{ArtifactRef, InterfaceInvocationEnvelope};
 use octopus_worker_env::WorkerEnvironmentFormation;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 const SOURCE_BYTES: usize = 65536;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -184,36 +183,22 @@ pub(crate) struct Pending {
 
 impl Pending {
     pub(crate) fn prepare(decoded: &DecodedRoomInvocation, config: &HistoryAccess,
-        source: &CapturedSource, native: &NativeSourceIdentity) -> Result<Self, String> {
-        let (reference, query) = Query::from_arguments(&decoded.call.arguments)?;
-        if reference != source.reference { return Err("History query selected another source".into()); }
-        query.validate(&source.definition.query_policy)?;
-        source.same_source(native, &query)?;
+        source: &CapturedSource, query: Query, native: &NativeSourceIdentity, offer: &Offer) -> Result<Self, String> {
         let tool = decoded.call.tool_id.as_str();
-        let unique: std::collections::BTreeSet<_> = config.request_tools.iter().collect();
         let metadata = decoded.envelope.metadata().map_err(|error| error.to_string())?;
         let bindings = metadata.checkpoint_binding_policy.as_ref().ok_or("History request has no exact binding snapshot")?;
-        if config.request_tools.is_empty() || unique.len() != config.request_tools.len()
-            || config.request_tools.iter().any(|id| id.trim().is_empty() || id == &config.resume_tool)
-            || config.request_tools.iter().filter(|id| id.as_str() == tool).count() != 1
-            || !metadata.grant.interfaces.contains(&config.operator_interface.to_string())
-            || [&config.resume_tool, &decoded.call.tool_id].into_iter().any(|id| !metadata.grant.tools.contains(id)
-                || metadata.grant.hard_blocked_tools.contains(id) || !decoded.formation.granted_tools.contains(id))
-            || ["operator.approval", "operator.input.provided"].into_iter().any(|mark| !metadata.grant.mark_outcomes.iter().any(|id| id == mark))
-            || decoded.source_movement_seq == 0 || decoded.source_movement_seq > MAX_SAFE_INTEGER {
+        if decoded.source_movement_seq == 0 || decoded.source_movement_seq > MAX_SAFE_INTEGER {
             return Err("History request and private resume lack their exact current declared authority".into());
         }
         let correlation = decoded.correlation_id.clone().filter(|id| !id.trim().is_empty()).ok_or("History request has no exact original call id")?;
         let original = OriginalCall {run:decoded.formation.run.clone(), ee:decoded.formation.ee.clone(), worker:decoded.formation.worker.clone(),
             door_interface:decoded.formation.door_interface.clone(), tool:tool.into(), correlation_id:correlation.clone(), arguments:decoded.call.arguments.clone(),
             source_movement_seq:decoded.source_movement_seq, source_artifact:decoded.envelope.artifact.clone()};
-        let offer = config.permission_policy.offer(&config.operator_interface)?;
         let mut request = Request {schema_version:1, request_id:String::new(), call_id:correlation, original,
             scope:Scope {worker_environment_id:decoded.formation.worker_environment_id.to_string(), formation_pin:decoded.formation.formation_pin.clone(), host_generation:native.host_generation.clone()},
             approval_scope:"browser_history_read".into(), history:History {source:source.reference.clone(), source_payload_digest:source.payload_digest.clone(), source_epoch:native.source_epoch.clone(), query},
-            resume:Resume {tool:config.resume_tool.clone(), correlation_id:String::new()}, permission_offer:offer};
+            resume:Resume {tool:config.resume_tool.clone(), correlation_id:String::new()}, permission_offer:offer.clone()};
         let digest = request.commitment(); request.request_id = format!("sha256:{digest}"); request.resume.correlation_id = format!("browser-history-resume:{digest}");
-        request.validate(&config.permission_policy.offer(&config.operator_interface)?)?;
         Ok(Self {request, formation:decoded.formation.clone(), operator_interface:config.operator_interface.clone(), provider_interface:bindings.inbound.interface.clone()})
     }
 }
@@ -280,31 +265,18 @@ struct StandardQueryEvidence {
 #[serde(deny_unknown_fields)]
 struct StandardHistoryRetention { max_entries: usize, max_bytes: usize }
 
-fn hash(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
 fn hex(value: &str, length: usize) -> bool { value.len() == length && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) }
 fn uuid(value: &str) -> bool { value.len() == 36 && value.split('-').map(str::len).eq([8,4,4,4,12]) && value.split('-').all(|part| hex(part, part.len())) }
 
 use super::{BrowserRoom, BrowserTransport};
-use super::filechooser::{create_record, create_record_bounded, digest_id, private_directory, read_record, read_record_bounded, response, Decision, RESPONSE};
+use super::filechooser::{claim_resume_consumption, create_record, create_record_bounded, digest_id, hash, private_directory, read_record, response, verify_resume_authority, Decision, ResumeAuthority};
 
 const RESULT_RECORD_BYTES: usize = (96 + 16) * 1024 * 1024;
 use base64::Engine;
 use octopus_interfaces::InterfaceArtifactFile;
 use octopus_tool_door_runtime::ToolProcessError;
-use octopus_tool_handlers::{ToolCallArtifact, ToolResultArtifact, ToolResultError};
-use std::collections::BTreeMap;
+use octopus_tool_handlers::{ToolResultArtifact, ToolResultError};
 use std::time::Duration;
-
-#[derive(Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-struct Consumption { response_artifact: ArtifactRef, decision: Decision }
-
-pub(crate) fn decoded_response(envelope: &InterfaceInvocationEnvelope, tool: &str) -> Result<ToolCallArtifact, String> {
-    let response = response(envelope)?;
-    Ok(ToolCallArtifact {tool:tool.into(), arguments:json!({"request_id":response.request_id}),
-        correlation_id:Some(format!("browser-history-resume:{}", digest_id(&response.request_id)?)),
-        label:None, source_interface_evidence:BTreeMap::new()})
-}
 
 impl HistoryAccess {
     fn offered(&self, decoded: &DecodedRoomInvocation) -> Result<Offer, String> {
@@ -358,7 +330,7 @@ impl BrowserRoom {
             let native: NativeSourceIdentity = serde_json::from_value(value).map_err(|error| error.to_string())?;
             source.same_source(&native, &query)?;
             if native.host_generation != connection.generation { return Err("History preparation returned another native boot generation".into()); }
-            let pending = Pending::prepare(decoded, config, &source, &native)?;
+            let pending = Pending::prepare(decoded, config, &source, query, &native, offer)?;
             pending.request.validate(offer)?;
             let prepared = connection.request("OctopusBrowser.stageHistoryRequest", json!({"request":pending.request}), transport.request_timeout).await?;
             if prepared != json!({"status":"prepared","request_id":pending.request.request_id,"source_epoch":native.source_epoch,"host_generation":native.host_generation}) {
@@ -409,46 +381,30 @@ impl BrowserRoom {
         let pending: Pending = read_record(&root.join(format!("{digest}.request.json")))?;
         let request = &pending.request;
         request.validate(offer)?;
-        let metadata = decoded.envelope.metadata().map_err(|error| error.to_string())?;
-        let runtime = decoded.envelope.runtime().map_err(|error| error.to_string())?;
-        let bindings = metadata.checkpoint_binding_policy.as_ref().ok_or("History resume lost its binding snapshot")?;
-        let admission = metadata.checkpoint_admission.as_ref().ok_or("History resume has no checkpoint admission")?;
-        let (mark, verifier) = match response.decision { Decision::Accept => ("operator.approval","operator_approval"), Decision::Decline | Decision::Cancel => ("operator.input.provided","operator_input") };
-        if pending.formation != decoded.formation
-            || response.request_id != request.request_id || response.call_id != request.call_id
-            || decoded.source_movement_seq <= request.original.source_movement_seq || request.resume.tool != decoded.call.tool_id
-            || request.resume.tool != config.resume_tool || !config.request_tools.contains(&request.original.tool)
-            || pending.operator_interface != config.operator_interface || runtime.interface != pending.formation.door_interface
-            || runtime.worker != request.original.worker || runtime.run.as_str() != request.original.run || runtime.ee.as_str() != request.original.ee
-            || bindings.inbound.interface != pending.operator_interface || !metadata.grant.interfaces.contains(&pending.operator_interface.to_string())
-            || !metadata.grant.interfaces.contains(&pending.formation.door_interface.to_string())
-            || !admission.complete || admission.artifact_label != RESPONSE || admission.required_artifact_labels != [RESPONSE]
-            || metadata.verification_failure.is_some() || metadata.required_verified_artifacts.len() != 1
-            || metadata.required_verified_artifacts[0].mark.as_str() != mark || metadata.required_verified_artifacts[0].verifier.as_str() != verifier
-            || metadata.required_verified_artifacts[0].artifact_label != RESPONSE
-            || metadata.required_verified_artifacts[0].params != consent::params(&request.request_id,&request.call_id,Some(&request.permission_offer))
-            || !metadata.grant.mark_outcomes.iter().any(|value| value == mark)
-            || metadata.outbound_interface_bindings != [pending.provider_interface.clone(),pending.formation.door_interface.clone()]
-            || bindings.outbound.iter().map(|binding| &binding.interface).collect::<Vec<_>>() != [&pending.provider_interface,&pending.formation.door_interface]
-            || [&request.original.tool,&request.resume.tool].into_iter().any(|tool| !metadata.grant.tools.contains(tool)
-                || metadata.grant.hard_blocked_tools.contains(tool) || !decoded.formation.granted_tools.contains(tool)) {
+        if !config.request_tools.contains(&request.original.tool) {
             return Err("History decision differs from the exact verifier-admitted request and formed room".into());
         }
+        verify_resume_authority(decoded, &response, &ResumeAuthority {
+            formation: &pending.formation, operator_interface: &pending.operator_interface,
+            provider_interface: &pending.provider_interface, config_operator: &config.operator_interface,
+            config_resume_tool: &config.resume_tool, request_id: &request.request_id, call_id: &request.call_id,
+            resume_tool: &request.resume.tool, original_tool: &request.original.tool,
+            original_worker: &request.original.worker, original_run: &request.original.run,
+            original_ee: &request.original.ee, original_movement_seq: request.original.source_movement_seq,
+            permission_offer: Some(&request.permission_offer),
+        }, true, "History decision differs from the exact verifier-admitted request and formed room")?;
         response.validate(&request.request_id,&request.call_id,Some(&request.permission_offer))?;
         let source = CapturedSource::from_envelope(&decoded.envelope, &request.history.source)?;
         if source.payload_digest != request.history.source_payload_digest { return Err("Approved history source bytes changed".into()); }
         request.history.query.validate(&source.definition.query_policy)?;
-        let consumption = Consumption {response_artifact:decoded.envelope.artifact.clone(),decision:response.decision};
-        let consumed = root.join(format!("{digest}.consumed.json"));
-        let result_path = root.join(format!("{digest}.result.json"));
-        if consumed.try_exists().map_err(|error| error.to_string())? {
-            if read_record::<Consumption>(&consumed)? != consumption { return Err("History request consumed another response".into()); }
-            if result_path.try_exists().map_err(|error| error.to_string())? { return read_record_bounded(&result_path, RESULT_RECORD_BYTES); }
-            let original = ToolResultArtifact::failure(&request.original.tool,Some(request.call_id.clone()),ToolResultError::new("history_read_uncertain",
-                "History request was consumed without a recorded terminal result; the read will not be repeated"));
-            return Ok(json!({"request_id":request.request_id,"original_result":original}));
-        }
-        create_record(&consumed, &consumption)?;
+        let (replayed, result_path) = claim_resume_consumption(
+            &root, digest, decoded, response.decision, &request.request_id, &request.call_id,
+            &request.original.tool, RESULT_RECORD_BYTES,
+            "History request consumed another response",
+            "history_read_uncertain",
+            "History request was consumed without a recorded terminal result; the read will not be repeated",
+        )?;
+        if let Some(replayed) = replayed { return Ok(replayed); }
         let applied = async {
             let BrowserTransport::Native(transport) = &self.transport else { return Err("History resume has no native transport".into()); };
             let mut connection = transport.connect(None).await?;

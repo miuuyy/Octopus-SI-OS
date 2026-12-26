@@ -346,6 +346,7 @@ export function useChatDraftState(input: {
 
   function onFilesPicked(files: FileList | readonly (File | OctopusClientAttachmentStageHandle)[] | null) {
     const tooLarge: string[] = [];
+    const incomplete: string[] = [];
     const picked: ChatAttachment[] = Array.from(files ?? []).flatMap<ChatAttachment>((value) => {
       if (value.size > MAX_ATTACHMENT_BYTES) {
         tooLarge.push(value.name);
@@ -353,7 +354,7 @@ export function useChatDraftState(input: {
       }
       if (!(value instanceof File)) {
         if (!value.contentHash) {
-          tooLarge.push(value.name);
+          incomplete.push(value.name);
           return [];
         }
         return [{
@@ -377,6 +378,7 @@ export function useChatDraftState(input: {
       }];
     });
     if (tooLarge.length) input.onError(`Attachment too large: ${tooLarge.join(", ")}`);
+    if (incomplete.length) input.onError(`Attachment staging did not complete: ${incomplete.join(", ")}`);
     if (picked.length === 0) return;
     if (
       messageId

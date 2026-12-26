@@ -933,13 +933,11 @@ impl DesktopHost {
             )
             .to_hex()
             .to_string();
-            if operation != "view" {
-                self.state
-                    .lock()
-                    .map_err(|_| "desktop control lock poisoned")?
-                    .observations
-                    .insert(request.worker_environment_id.clone(), observation.clone());
-            }
+            self.state
+                .lock()
+                .map_err(|_| "desktop control lock poisoned")?
+                .observations
+                .insert(request.worker_environment_id.clone(), observation.clone());
             let mut evidence = self.status_from_native(&native)?;
             evidence.observation = Some(observation);
             return Ok(evidence);

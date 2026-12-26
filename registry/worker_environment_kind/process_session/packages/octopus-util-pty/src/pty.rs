@@ -170,12 +170,14 @@ pub async fn spawn_process_with_inherited_fds(
     crate::win::validate_launch(program, arg0.as_deref(), inherited_fds)?;
 
     #[cfg(unix)]
-    if !inherited_fds.is_empty() {
+    if !inherited_fds.is_empty()
+        || arg0.as_deref().is_some_and(|override_arg0| override_arg0 != program)
+    {
         return spawn_process_preserving_fds(program, args, cwd, env, arg0, size, inherited_fds)
             .await;
     }
 
-    spawn_process_portable(program, args, cwd, env, arg0, size).await
+    spawn_process_portable(program, args, cwd, env, size).await
 }
 
 async fn spawn_process_portable(
@@ -183,7 +185,6 @@ async fn spawn_process_portable(
     args: &[String],
     cwd: &Path,
     env: &HashMap<String, String>,
-    arg0: &Option<String>,
     size: TerminalSize,
 ) -> Result<SpawnedProcess> {
     let pty_system = platform_native_pty_system();
@@ -195,7 +196,7 @@ async fn spawn_process_portable(
             .ok_or_else(|| anyhow::anyhow!("PTY master has no file descriptor"))?,
     )?;
 
-    let mut command_builder = CommandBuilder::new(arg0.as_ref().unwrap_or(&program.to_string()));
+    let mut command_builder = CommandBuilder::new(program);
     command_builder.cwd(cwd);
     command_builder.env_clear();
     for arg in args {
@@ -358,6 +359,11 @@ async fn spawn_process_preserving_fds(
     let stdin = slave.try_clone()?;
     let stdout = slave.try_clone()?;
     let stderr = slave.try_clone()?;
+    let stdin_close = if inherited_fds.is_empty() {
+        crate::unix_io::StdinCloseBehavior::SendEof
+    } else {
+        crate::unix_io::StdinCloseBehavior::NoEof
+    };
     let inherited_fds = inherited_fds.to_vec();
 
     unsafe {
@@ -406,11 +412,7 @@ async fn spawn_process_preserving_fds(
     let (writer_tx, writer_rx) = mpsc::channel::<Vec<u8>>(128);
     let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(128);
     let (_stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>(1);
-    let (reader_handle, writer_handle) = io.spawn(
-        stdout_tx,
-        writer_rx,
-        crate::unix_io::StdinCloseBehavior::NoEof,
-    );
+    let (reader_handle, writer_handle) = io.spawn(stdout_tx, writer_rx, stdin_close);
 
     let (exit_tx, exit_rx) = oneshot::channel::<i32>();
     let exit_status = Arc::new(AtomicBool::new(false));

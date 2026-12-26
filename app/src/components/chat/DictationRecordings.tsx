@@ -157,7 +157,7 @@ function DictationRecordingRow({ entry, selected, disabled, transcribing, playba
   const timestamp = new Date(entry.createdAtMs).toLocaleString(undefined, { day: "numeric", hour: "numeric", minute: "2-digit", month: "short" });
   const playing = playbackStatus !== "idle";
   const loadingPlayback = playbackStatus === "loading";
-  const canPlay = entry.byteLength > 0 && (entry.status as string) !== "recording";
+  const canPlay = entry.byteLength > 0;
   const playbackLabel = playing
     ? `Stop playing recording from ${timestamp}`
     : `Play recording from ${timestamp}`;

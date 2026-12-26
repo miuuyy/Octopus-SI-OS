@@ -45,7 +45,6 @@ pub fn find_uuids(s: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-#[allow(warnings, clippy::all)]
 mod tests {
     use super::find_uuids;
     use super::sanitize_metric_tag_value;

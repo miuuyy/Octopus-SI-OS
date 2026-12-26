@@ -3,7 +3,6 @@ use crate::bwrap::WSL1_BWRAP_WARNING;
 #[cfg(target_os = "linux")]
 use crate::bwrap::is_wsl1;
 use crate::landlock::CODEX_LINUX_SANDBOX_ARG0;
-use crate::landlock::allow_network_for_proxy;
 use crate::landlock::create_linux_sandbox_command_args_for_permission_profile;
 use crate::network_proxy::NetworkProxy;
 use crate::policy_transforms::effective_permission_profile;
@@ -352,7 +351,7 @@ impl SandboxManager {
                 let pending = pending_sandboxed_request?;
                 let exe = codex_linux_sandbox_exe
                     .ok_or(SandboxTransformError::MissingLinuxSandboxExecutable)?;
-                let allow_proxy_network = allow_network_for_proxy(enforce_managed_network);
+                let allow_proxy_network = enforce_managed_network;
                 #[cfg(target_os = "linux")]
                 ensure_linux_bubblewrap_is_supported(
                     &pending.effective_file_system_policy,
@@ -377,13 +376,6 @@ impl SandboxManager {
                     Some(pending),
                 )
             }
-            #[cfg(target_os = "windows")]
-            SandboxType::WindowsRestrictedToken => (
-                os_argv_to_strings(argv),
-                None,
-                Some(pending_sandboxed_request?),
-            ),
-            #[cfg(not(target_os = "windows"))]
             SandboxType::WindowsRestrictedToken => (
                 os_argv_to_strings(argv),
                 None,
@@ -430,7 +422,7 @@ impl SandboxManager {
     ) -> Result<SandboxExecRequest, SandboxTransformError> {
         #[cfg(target_os = "windows")]
         {
-            let codex_home = crate::windows_sandbox_inline::find_codex_home()
+            let codex_home = octopus_network_proxy::find_codex_home()
                 .map_err(|err| SandboxTransformError::WindowsSandboxPreparation(err.to_string()))?;
             self.transform_for_direct_spawn_with_codex_home(request, codex_home.as_path())
         }

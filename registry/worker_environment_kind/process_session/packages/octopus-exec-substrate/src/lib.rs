@@ -34,6 +34,8 @@ mod rpc;
 mod runtime_paths;
 mod sandboxed_file_system;
 mod server;
+#[cfg(test)]
+mod test_support;
 
 pub use client::ExecServerClient;
 pub use client::ExecServerError;

@@ -67,8 +67,6 @@ export type OctopusWindowsComputerUseState = {
   error: string | null;
 };
 
-export {};
-
 export type OctopusClientWindowCloseGuard = { windowId: string; generation: number };
 export type OctopusClientWindowCloseRequest = OctopusClientWindowCloseGuard & { requestId: string; reason: "close" | "quit" | "logout" };
 export type OctopusClientWindowCloseCancelled = OctopusClientWindowCloseGuard & { requestId: string; reason: "cancelled" | "invalidated" };

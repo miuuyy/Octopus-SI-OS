@@ -791,6 +791,20 @@ async function verifyGitIndexMutation() {
     await fs.writeFile(filePath, "changed concurrently\n");
     await assert.rejects(actions.perform(request(snapshot, "stage")), /changed since this review was loaded/);
     assert.equal((await git("diff", "--cached", "--name-only")).stdout, "");
+
+    // Empty-file edits stay modified (not added/deleted) and staged renames unstage both paths on revert.
+    await fs.writeFile(filePath, "");
+    snapshot = await actions.inspect({ runId, surfaceId, workerEnvironmentId });
+    await actions.perform(request(snapshot, "revert"));
+    assert.equal(await fs.readFile(filePath, "utf8"), "before\n");
+    await actions.perform(request(snapshot, "apply"));
+    assert.equal(await fs.readFile(filePath, "utf8"), "");
+    await actions.perform(request(snapshot, "revert"));
+    await git("mv", "sample.txt", "renamed.txt");
+    snapshot = await actions.inspect({ runId, surfaceId, workerEnvironmentId });
+    await actions.perform({ ...request(snapshot, "revert"), paths: ["renamed.txt"] });
+    assert.equal(await fs.readFile(filePath, "utf8"), "before\n");
+    assert.equal((await git("status", "--porcelain")).stdout, "");
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

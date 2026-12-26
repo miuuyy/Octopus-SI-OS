@@ -77,16 +77,14 @@ function isStandaloneCliTarget(layout) {
 
 function resolveCliBundlePaths(bundle) {
   const standaloneCli = path.join(bundle, "app", "build", "cli");
-  const standaloneReceipt = path.join(standaloneCli, "runtime", "runtime-build-receipt.json");
-  const standaloneShared = path.join(standaloneCli, "shared.cjs");
-  if (fs.existsSync(standaloneReceipt) || fs.existsSync(standaloneShared) || fs.existsSync(standaloneCli)) {
+  if (fs.existsSync(standaloneCli)) {
     return {
       mode: "standalone",
       cliDir: standaloneCli,
       runtimeRoot: path.join(standaloneCli, "runtime"),
       electronDir: path.join(bundle, "app", "electron"),
       launcher: path.join(bundle, "octopus"),
-      sharedEntry: standaloneShared,
+      sharedEntry: path.join(standaloneCli, "shared.cjs"),
     };
   }
   return {
@@ -796,42 +794,6 @@ function runtimeEnv(bundle, home, layout = null) {
 function octopus(bundle, home, args, options = {}, layout = null) {
   return spawnSync(runtimeBinary(bundle, layout), args, { env: runtimeEnv(bundle, home, layout), encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...options });
 }
-
-async function readClientTurns(bundle, home, layout = null) {
-  const root = installation(bundle, layout);
-  const electronDir = electronRoot(bundle, layout);
-  const { createProjectionStore } = require(path.join(electronDir, "projection.cjs"));
-  const { projectionReadRequest } = require(path.join(electronDir, "projectionReadContract.cjs"));
-  const store = createProjectionStore({
-    resolveRepoRoot: () => repoRoot,
-    sourceRegistry: () => path.join(root, "registry"),
-    localPackageRegistry: () => path.join(root, "local-packages", "registry"),
-    localPackageLibrary: () => path.join(root, "local-packages"),
-    octopusHome: () => home,
-    projectEePolicies: async () => JSON.parse(octopus(bundle, home, ["project-ee-policies"], {}, layout).stdout),
-  });
-  try {
-    const scope = await store.read(projectionReadRequest("projection.operator.os.scope"));
-    if (!Array.isArray(scope.client_runs) || scope.client_runs.some((row) => !nonempty(row?.run_id))) {
-      throw new Error("client turn scope is unavailable");
-    }
-    const runIds = scope.client_runs.map((row) => row.run_id), scopedRuns = new Set(runIds);
-    const status = await store.read(projectionReadRequest("projection.operator.chats.status", { run_ids: runIds }));
-    if (!Array.isArray(status.chats)) throw new Error("client turn status is unavailable");
-    const chats = status.chats.filter((chat) => scopedRuns.has(chat?.run_id))
-      .map((chat) => {
-        if (typeof chat.turn_open !== "boolean") throw new Error("client turn status is malformed");
-        return { run_id: chat.run_id, turn_open: chat.turn_open, turn_state: chat.turn_state,
-          opened_movement_seq: chat.turn_opened_movement_seq ?? null };
-      });
-    if (new Set(chats.map((chat) => chat.run_id)).size !== runIds.length || chats.length !== runIds.length) {
-      throw new Error("client turn status does not cover the complete scope");
-    }
-    return { chats, clientRunIds: runIds };
-  } finally { await store.close?.(); }
-}
-
-const readChatTurns = async (bundle, home, layout = null) => (await readClientTurns(bundle, home, layout)).chats;
 
 const TURN_DISPATCH_LABEL = "provider.transport.dispatch";
 const TURN_STARTED_LABEL = "turn.started";
@@ -2563,7 +2525,7 @@ async function main(argv) {
 
 module.exports = { bundles, resolveLayoutOptions, isCliLayout, isStandaloneCliTarget, resolveCliBundlePaths, cliReceipt, electronRoot, runtimeBinary,
   buildInfo, buildStaging, verifyStaging, isValidRuntimeUsageOutput, checkCliLayoutParity, status, checkBuildDiskSpace, resolveMinFreeGb, pruneBuildArtifacts,
-  swapBundles, rollbackBundles, control, isReady, readChatTurns, readLedgerTurns, readTurnsInFlight, blockingTurns,
+  swapBundles, rollbackBundles, control, isReady, readLedgerTurns, readTurnsInFlight, blockingTurns,
   newInterfaceFailures, packageAction, availablePackages, installPackages, restartRuntime, parseArgs, resolveQuietWaitOptions, resolveRestartTimeoutMs,
   readRuntimeInstanceState, parseLaunchdService, inspectLaunchdService,
   parseSystemctlShow, parseSystemctlExecStart, parseSystemctlEnvironment, inspectSystemdService, isSystemdUnitFailedOrCrashLooping, restartSystemdService,

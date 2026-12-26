@@ -1,4 +1,5 @@
 const { WebSocket } = require("ws");
+const { requiredString, stringValue } = require("./projection/values.cjs");
 
 const CONNECT_TIMEOUT_MS = 7_000;
 const COMMAND_TIMEOUT_MS = 7_000;
@@ -672,12 +673,6 @@ function requiredId(value, label) {
   return text;
 }
 
-function requiredString(value, label) {
-  const text = stringValue(value);
-  if (!text) throw new Error(`${label} is required`);
-  return text;
-}
-
 function boundedString(value, maxLength) {
   const text = typeof value === "string" ? value : "";
   if (text.length > maxLength) throw new Error("CDP input field is too large");
@@ -692,10 +687,6 @@ function finiteNumber(value, minimum, maximum) {
 
 function objectOrEmpty(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-
-function stringValue(value) {
-  return typeof value === "string" ? value.trim() : "";
 }
 
 function formatError(error) {

@@ -483,8 +483,6 @@ pub fn effective_network_sandbox_policy(
         .is_some_and(|permissions| merge_network_access(network_policy.is_enabled(), permissions))
     {
         NetworkSandboxPolicy::Enabled
-    } else if additional_permissions.is_some() {
-        NetworkSandboxPolicy::Restricted
     } else {
         network_policy
     }

@@ -80,6 +80,7 @@ pub trait Verifier {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct InterfaceArtifactManifestEvidence {
     label: String,
     payload_path: PathBuf,
@@ -378,6 +379,30 @@ mod tests {
         assert_eq!(
             error.get("error").and_then(serde_json::Value::as_str),
             Some("artifact manifest has no pinned payload content hash")
+        );
+    }
+
+    #[test]
+    fn inline_json_with_extra_fields_is_not_misclassified_as_a_carrier_manifest() {
+        let mut blobs = InMemoryBlobs::new();
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "label": "tool.output",
+            "payload_path": "relative/not-a-manifest.json",
+            "extra": true
+        }))
+        .unwrap();
+        let payload_hash = blobs.put(&payload);
+        let input = verification_input(ArtifactRef {
+            id: octopus_descriptors::ArtifactId::new(format!(
+                "tool.output:{}",
+                payload_hash.to_hex()
+            )),
+            content: payload_hash,
+        });
+
+        assert_eq!(
+            verified_artifact_payload_bytes(&input, &blobs, "test").unwrap(),
+            payload
         );
     }
 }

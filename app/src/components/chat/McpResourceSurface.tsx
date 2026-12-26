@@ -3,7 +3,7 @@ import { Glyph } from "../IconGlyphs";
 import { CadencedShimmerText } from "../CadencedShimmerText";
 import { OcButton, OcDialog, OcIconButton } from "../../design-system/components";
 import { MCP_RESOURCE_ACTION_EVENT, type McpResourceActionDetail } from "../../clientEvents";
-import { copyText } from "../../runtimeFormat";
+import { array, copyText, plainRecord as record, trimmedString as text } from "../../runtimeFormat";
 import type { ChatRenderMessage } from "./types";
 import "./mcp-resource.css";
 
@@ -731,18 +731,6 @@ function endpointInterface(value: unknown): string {
 }
 
 
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function array(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-function text(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
 
 function number(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;

@@ -18,7 +18,6 @@ export type WorkerEnvironmentPanelKind =
 type SurfaceDefinition = {
   aliases: string[];
   glyph: GlyphName;
-  launchable: boolean;
   panelKind: Exclude<WorkerEnvironmentPanelKind, "file" | "overview">;
   previewRank: number;
 };
@@ -26,23 +25,22 @@ type SurfaceDefinition = {
 const PREVIEW_SURFACE_ALIASES = ["preview", "site_preview", "http_preview", "site_test", "site-test"];
 
 const SURFACE_DEFINITIONS: SurfaceDefinition[] = [
-  { aliases: ["browser"], glyph: "browser", launchable: true, panelKind: "browser", previewRank: 10 },
-  { aliases: ["downloads"], glyph: "download", launchable: true, panelKind: "browser", previewRank: 15 },
-  { aliases: ["desktop", "computer_use"], glyph: "desktop", launchable: true, panelKind: "desktop", previewRank: 12 },
-  { aliases: PREVIEW_SURFACE_ALIASES, glyph: "sites", launchable: true, panelKind: "browser", previewRank: 14 },
-  { aliases: ["review", "changes", "diff", "pull_request", "pull-request", "pr"], glyph: "changes", launchable: true, panelKind: "changes", previewRank: 8 },
-  { aliases: ["terminal", "shell"], glyph: "terminal", launchable: true, panelKind: "terminal", previewRank: 30 },
-  { aliases: ["files", "filesystem"], glyph: "folder", launchable: true, panelKind: "files", previewRank: 32 },
-  { aliases: ["container", "linux"], glyph: "ee", launchable: true, panelKind: "container", previewRank: 180 },
-  { aliases: ["runtime", "mcp", "code_mode", "code-mode"], glyph: "pulse", launchable: true, panelKind: "runtime", previewRank: 182 },
-  { aliases: ["worktree", "worktree_status", "worktree-status", "setup_status"], glyph: "worktree", launchable: true, panelKind: "worktree", previewRank: 184 },
-  { aliases: ["connection", "attach", "viewer_connection"], glyph: "interfaces", launchable: true, panelKind: "connection", previewRank: 190 },
+  { aliases: ["browser"], glyph: "browser", panelKind: "browser", previewRank: 10 },
+  { aliases: ["downloads"], glyph: "download", panelKind: "browser", previewRank: 15 },
+  { aliases: ["desktop", "computer_use"], glyph: "desktop", panelKind: "desktop", previewRank: 12 },
+  { aliases: PREVIEW_SURFACE_ALIASES, glyph: "sites", panelKind: "browser", previewRank: 14 },
+  { aliases: ["review", "changes", "diff", "pull_request", "pull-request", "pr"], glyph: "changes", panelKind: "changes", previewRank: 8 },
+  { aliases: ["terminal", "shell"], glyph: "terminal", panelKind: "terminal", previewRank: 30 },
+  { aliases: ["files", "filesystem"], glyph: "folder", panelKind: "files", previewRank: 32 },
+  { aliases: ["container", "linux"], glyph: "ee", panelKind: "container", previewRank: 180 },
+  { aliases: ["runtime", "mcp", "code_mode", "code-mode"], glyph: "pulse", panelKind: "runtime", previewRank: 182 },
+  { aliases: ["worktree", "worktree_status", "worktree-status", "setup_status"], glyph: "worktree", panelKind: "worktree", previewRank: 184 },
+  { aliases: ["connection", "attach", "viewer_connection"], glyph: "interfaces", panelKind: "connection", previewRank: 190 },
 ];
 
 const FALLBACK_DEFINITION: SurfaceDefinition = {
   aliases: [],
   glyph: "plugins",
-  launchable: true,
   panelKind: "custom",
   previewRank: 160,
 };
@@ -66,17 +64,12 @@ export function workerEnvironmentSurfaceGlyph(surface: Pick<WorkerEnvironmentSur
   return workerEnvironmentSurfaceDefinition(surface).glyph;
 }
 
-export function workerEnvironmentSurfaceIsLaunchable(surface: Pick<WorkerEnvironmentSurfaceProjection, "kind" | "protocol">): boolean {
-  return workerEnvironmentSurfaceDefinition(surface).launchable;
-}
-
 export function workerEnvironmentSurfaceIsPreview(surface: Pick<WorkerEnvironmentSurfaceProjection, "kind">): boolean {
   return PREVIEW_SURFACE_ALIASES.includes(surface.kind.trim().toLowerCase());
 }
 
 export function workerEnvironmentProductSurfaces(surfaces: WorkerEnvironmentSurfaceProjection[]): WorkerEnvironmentSurfaceProjection[] {
-  const launchable = surfaces.filter(workerEnvironmentSurfaceIsLaunchable);
-  const directReviewRoots = [...new Set(launchable.flatMap((surface) => (
+  const directReviewRoots = [...new Set(surfaces.flatMap((surface) => (
     workerEnvironmentPanelKind(surface) === "changes"
     && surface.mode === "direct"
     && surface.protocol.trim().toLowerCase() === "git.worktree"
@@ -85,7 +78,7 @@ export function workerEnvironmentProductSurfaces(surfaces: WorkerEnvironmentSurf
       : []
   )))];
   const reviewGroups = new Map<string, WorkerEnvironmentSurfaceProjection[]>();
-  for (const surface of launchable) {
+  for (const surface of surfaces) {
     if (workerEnvironmentPanelKind(surface) !== "changes") continue;
     const root = surface.root.trim();
     const key = root || (directReviewRoots.length === 1 ? directReviewRoots[0] : "__unscoped_review__");
@@ -99,8 +92,8 @@ export function workerEnvironmentProductSurfaces(surfaces: WorkerEnvironmentSurf
     selectedIds.set(group[0].id, selected.id);
     for (const surface of group) hiddenIds.add(surface.id);
   }
-  const byId = new Map(launchable.map((surface) => [surface.id, surface]));
-  return launchable.flatMap((surface) => {
+  const byId = new Map(surfaces.map((surface) => [surface.id, surface]));
+  return surfaces.flatMap((surface) => {
     const selectedId = selectedIds.get(surface.id);
     if (selectedId) return byId.get(selectedId) ?? [];
     return hiddenIds.has(surface.id) ? [] : [surface];

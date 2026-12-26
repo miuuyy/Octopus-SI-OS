@@ -28,7 +28,7 @@ export function useExtensionReviewPrompt(
     }
     const refused = new Map<string, string>();
     for (const error of registry.errors) {
-      const match = /^packages\/([a-z0-9][a-z0-9._-]{1,63})\/extension\.json: (.+)$/s.exec(error);
+      const match = /^packages[\\/]([a-z0-9][a-z0-9._-]{1,63})[\\/]extension\.json: (.+)$/s.exec(error);
       if (match && !refused.has(match[1])) refused.set(match[1], match[2]);
     }
     for (const [id, reason] of refused) {

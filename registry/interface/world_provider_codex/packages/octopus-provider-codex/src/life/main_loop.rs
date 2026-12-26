@@ -5,7 +5,7 @@ pub(crate) async fn codex_life(
     expectation: ProviderLifeExpectation,
 ) -> Result<(), String> {
     crate::handler::bind_emitted_payload_limit(ctx.required_host_io_limits()?.max_payload_bytes)?;
-    let descriptor = load_own_descriptor(&ctx)?;
+    let descriptor = ctx.resolved_interface_descriptor()?;
     let connection_mode = validate_provider_descriptor_contract(&descriptor, expectation)?;
     let provider_home = ctx.interface_var_dir().join("codex-home");
     let auth_store_home = resolve_provider_auth_store(&ctx, &descriptor, &connection_mode)?;
@@ -303,68 +303,43 @@ pub(crate) async fn codex_life(
                 last_work = tokio::time::Instant::now();
                 continue;
             }
-            if let Some(deadline) = driver_idle_deadline {
-                tokio::select! {
-                    result = &mut control_task => {
-                        let result = flatten_control_task(result);
-                        finish_active_controls(&active_controls).await;
-                        shutdown_driver(&ctx, &mut driver).await?;
-                        return result;
+            tokio::select! {
+                result = &mut control_task => {
+                    let result = flatten_control_task(result);
+                    finish_active_controls(&active_controls).await;
+                    shutdown_driver(&ctx, &mut driver).await?;
+                    return result;
+                }
+                _ = ctx.cancel.cancelled() => {
+                    finish_active_controls(&active_controls).await;
+                    control_task.abort();
+                    let _ = control_task.await;
+                    shutdown_driver(&ctx, &mut driver).await?;
+                    return Ok(());
+                }
+                _ = late_call_arrival(&mut late_arrivals) => {}
+                _ = async {
+                    if let Some(deadline) = driver_idle_deadline {
+                        tokio::time::sleep_until(deadline).await;
                     }
-                    _ = ctx.cancel.cancelled() => {
-                        finish_active_controls(&active_controls).await;
+                }, if driver_idle_deadline.is_some() => {
+                    if release_driver_if_quiescent(&ctx, &active_controls, &mut driver).await? {
+                        driver_idle_deadline = None;
+                    } else {
+                        driver_idle_deadline = idle_disconnect
+                            .map(|idle| tokio::time::Instant::now() + idle);
+                    }
+                }
+                _ = tokio::time::sleep_until(last_work + IDLE_BEFORE_SLEEP), if !keep_ready_connected => {
+                    if provider_may_sleep(&ctx, &deferred_turns, &active_controls, &mut driver).await? {
                         control_task.abort();
                         let _ = control_task.await;
-                        shutdown_driver(&ctx, &mut driver).await?;
+                        ctx.fall_asleep(reader.next_seq())?;
                         return Ok(());
                     }
-                    _ = late_call_arrival(&mut late_arrivals) => {}
-                    _ = tokio::time::sleep_until(deadline) => {
-                        if release_driver_if_quiescent(&ctx, &active_controls, &mut driver).await? {
-                            driver_idle_deadline = None;
-                        } else {
-                            driver_idle_deadline = idle_disconnect
-                                .map(|idle| tokio::time::Instant::now() + idle);
-                        }
-                    }
-                    _ = tokio::time::sleep_until(last_work + IDLE_BEFORE_SLEEP), if !keep_ready_connected => {
-                        if provider_may_sleep(&ctx, &deferred_turns, &active_controls, &mut driver).await? {
-                            control_task.abort();
-                            let _ = control_task.await;
-                            ctx.fall_asleep(reader.next_seq())?;
-                            return Ok(());
-                        }
-                        last_work = tokio::time::Instant::now();
-                    }
-                    result = reader.wait_for_change(&ctx.cancel) => result?,
+                    last_work = tokio::time::Instant::now();
                 }
-            } else {
-                tokio::select! {
-                    result = &mut control_task => {
-                        let result = flatten_control_task(result);
-                        finish_active_controls(&active_controls).await;
-                        shutdown_driver(&ctx, &mut driver).await?;
-                        return result;
-                    }
-                    _ = ctx.cancel.cancelled() => {
-                        finish_active_controls(&active_controls).await;
-                        control_task.abort();
-                        let _ = control_task.await;
-                        shutdown_driver(&ctx, &mut driver).await?;
-                        return Ok(());
-                    }
-                    _ = late_call_arrival(&mut late_arrivals) => {}
-                    _ = tokio::time::sleep_until(last_work + IDLE_BEFORE_SLEEP), if !keep_ready_connected => {
-                        if provider_may_sleep(&ctx, &deferred_turns, &active_controls, &mut driver).await? {
-                            control_task.abort();
-                            let _ = control_task.await;
-                            ctx.fall_asleep(reader.next_seq())?;
-                            return Ok(());
-                        }
-                        last_work = tokio::time::Instant::now();
-                    }
-                    result = reader.wait_for_change(&ctx.cancel) => result?,
-                }
+                result = reader.wait_for_change(&ctx.cancel) => result?,
             }
             continue;
         }

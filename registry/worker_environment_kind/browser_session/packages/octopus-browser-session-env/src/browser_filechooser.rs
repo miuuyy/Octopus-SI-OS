@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser_consent::{self as consent, Offer, BrowserOriginConsentPolicy};
+use crate::browser_consent::{self as consent, BrowserOriginConsentPolicy, BrowserOriginConsentPolicyExt as _, Offer};
 pub(crate) use crate::browser_consent::{Response, Decision};
 use octopus_descriptors::InterfaceId;
 use octopus_interfaces::{ArtifactRef, InterfaceInvocationEnvelope};
@@ -71,9 +71,9 @@ struct Pending { request: Request, formation: WorkerEnvironmentFormation, operat
 struct ResponseBody { operator_approval_response: Response }
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Consumption { response_artifact: ArtifactRef, decision: Decision }
+pub(crate) struct Consumption { pub(crate) response_artifact: ArtifactRef, pub(crate) decision: Decision }
 
-fn hash(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
+pub(crate) fn hash(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
 pub(crate) fn digest_id(id: &str) -> Result<&str, String> { id.strip_prefix("sha256:").filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))).ok_or("Upload request must carry an exact SHA256 identity".into()) }
 fn native_id(id: &str) -> Result<(), String> { if id.len() != 32 || !id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) { return Err("File chooser requires an exact native identity".into()); } Ok(()) }
 fn validate_filename(value: &str) -> Result<(), String> { if value.is_empty() || value.len() > 255 || matches!(value,"."|"..") || (value.contains('\0') || value.contains('/') || value.contains('\\')) { return Err("Upload filename must be one bounded basename".into()); } Ok(()) }
@@ -84,9 +84,9 @@ pub(crate) fn response(envelope: &InterfaceInvocationEnvelope) -> Result<Respons
     if body.operator_approval_response.call_id.is_empty() || body.operator_approval_response.call_id.trim() != body.operator_approval_response.call_id { return Err("Upload response lost its exact call identity".into()); }
     Ok(body.operator_approval_response)
 }
-pub(crate) fn decoded_response(envelope: &InterfaceInvocationEnvelope, tool: &str) -> Result<ToolCallArtifact, String> {
+pub(crate) fn decoded_response(envelope: &InterfaceInvocationEnvelope, tool: &str, prefix: &str) -> Result<ToolCallArtifact, String> {
     let value = response(envelope)?;
-    Ok(ToolCallArtifact { tool: tool.into(), arguments: json!({"request_id":value.request_id}), correlation_id: Some(format!("browser-upload-resume:{}",digest_id(&value.request_id)?)), label: None, source_interface_evidence: BTreeMap::new() })
+    Ok(ToolCallArtifact { tool: tool.into(), arguments: json!({"request_id":value.request_id}), correlation_id: Some(format!("{prefix}{}",digest_id(&value.request_id)?)), label: None, source_interface_evidence: BTreeMap::new() })
 }
 pub fn decode_filechooser_door_artifact(ctx: &octopus_tool_door_runtime::InterfaceLiftContext, envelope: &InterfaceInvocationEnvelope, purpose: octopus_tool_door_runtime::ToolDoorArtifactDecodePurpose) -> Result<Option<ToolCallArtifact>, octopus_tool_door_runtime::ToolDoorArtifactDecodeError> {
     let file = ctx.interface_registry_dir().join("interface.json");
@@ -143,8 +143,8 @@ pub fn decode_filechooser_door_artifact(ctx: &octopus_tool_door_runtime::Interfa
             }
         }
         let (tool,scope)=matched.ok_or("Browser response has no retained original request")?;
-        return if scope == "browser_history_read" { history::decoded_response(envelope,&tool).map(Some).map_err(Into::into) }
-            else { decoded_response(envelope,&tool).map(Some).map_err(Into::into) };
+        let prefix = if scope == "browser_history_read" { "browser-history-resume:" } else { "browser-upload-resume:" };
+        return decoded_response(envelope, &tool, prefix).map(Some).map_err(Into::into);
     }
     let call = octopus_tool_door_runtime::default_tool_door_artifact_decoder(ctx, envelope, purpose)?;
     if call.as_ref().is_some_and(|call| approval.as_ref().is_some_and(|approval| approval.resume_tool == call.tool)
@@ -197,6 +197,47 @@ pub(crate) fn create_record_bounded(path: &Path, value: &impl Serialize, limit: 
     let mut file = crate::browser_fs::create(path).map_err(|error| error.to_string())?;
     file.write_all(&bytes).and_then(|()| file.sync_all()).map_err(|error| error.to_string())?;
     octopus_file_storage::sync_directory_all(path.parent().ok_or("Browser pending record has no parent")?).map_err(|error| error.to_string())
+}
+
+pub(crate) struct ResumeAuthority<'a> {
+    pub formation: &'a WorkerEnvironmentFormation, pub operator_interface: &'a InterfaceId, pub provider_interface: &'a InterfaceId,
+    pub config_operator: &'a InterfaceId, pub config_resume_tool: &'a str, pub request_id: &'a str, pub call_id: &'a str,
+    pub resume_tool: &'a str, pub original_tool: &'a str, pub original_worker: &'a InterfaceId,
+    pub original_run: &'a str, pub original_ee: &'a str, pub original_movement_seq: u64, pub permission_offer: Option<&'a Offer>,
+}
+
+pub(crate) fn verify_resume_authority(decoded: &DecodedRoomInvocation, response: &Response, auth: &ResumeAuthority<'_>, check_formation_tools: bool, error_message: &str) -> Result<(), String> {
+    let metadata = decoded.envelope.metadata().map_err(|error| error.to_string())?;
+    let runtime = decoded.envelope.runtime().map_err(|error| error.to_string())?;
+    let bindings = metadata.checkpoint_binding_policy.as_ref().ok_or("Resume lost its current binding snapshot")?;
+    let admission = metadata.checkpoint_admission.as_ref().ok_or("Resume has no checkpoint admission")?;
+    let (mark, verifier) = match response.decision { Decision::Accept => ("operator.approval", "operator_approval"), Decision::Decline | Decision::Cancel => ("operator.input.provided", "operator_input") };
+    if decoded.source_movement_seq <= auth.original_movement_seq || auth.formation != &decoded.formation || response.request_id != auth.request_id || response.call_id != auth.call_id
+        || auth.resume_tool != decoded.call.tool_id || auth.resume_tool != auth.config_resume_tool || auth.operator_interface != auth.config_operator
+        || runtime.interface != auth.formation.door_interface || runtime.worker != *auth.original_worker || runtime.run.as_str() != auth.original_run || runtime.ee.as_str() != auth.original_ee
+        || bindings.inbound.interface != *auth.operator_interface || !metadata.grant.interfaces.contains(&auth.operator_interface.to_string()) || !metadata.grant.interfaces.contains(&auth.formation.door_interface.to_string())
+        || !admission.complete || admission.artifact_label != RESPONSE || admission.required_artifact_labels != [RESPONSE]
+        || metadata.verification_failure.is_some() || metadata.required_verified_artifacts.len() != 1 || metadata.required_verified_artifacts[0].mark.as_str() != mark || metadata.required_verified_artifacts[0].verifier.as_str() != verifier
+        || metadata.required_verified_artifacts[0].artifact_label != RESPONSE || metadata.required_verified_artifacts[0].params != consent::params(auth.request_id, auth.call_id, auth.permission_offer)
+        || !metadata.grant.mark_outcomes.iter().any(|value| value == mark) || metadata.outbound_interface_bindings != [auth.provider_interface.clone(), auth.formation.door_interface.clone()]
+        || bindings.outbound.iter().map(|binding| &binding.interface).collect::<Vec<_>>() != [auth.provider_interface, &auth.formation.door_interface]
+        || [auth.original_tool, auth.resume_tool].into_iter().any(|tool| !metadata.grant.tools.iter().any(|item| item == tool) || metadata.grant.hard_blocked_tools.iter().any(|item| item == tool) || (check_formation_tools && !decoded.formation.granted_tools.iter().any(|item| item == tool))) {
+        return Err(error_message.into());
+    }
+    Ok(())
+}
+
+pub(crate) fn claim_resume_consumption(root: &Path, digest: &str, decoded: &DecodedRoomInvocation, decision: Decision, request_id: &str, call_id: &str, original_tool: &str, result_limit: usize, conflict_error: &str, uncertain_code: &str, uncertain_message: &str) -> Result<(Option<Value>, PathBuf), String> {
+    let consumption = Consumption { response_artifact: decoded.envelope.artifact.clone(), decision };
+    let (consumed, result_path) = (root.join(format!("{digest}.consumed.json")), root.join(format!("{digest}.result.json")));
+    if consumed.try_exists().map_err(|error| error.to_string())? {
+        if read_record::<Consumption>(&consumed)? != consumption { return Err(conflict_error.into()); }
+        if result_path.try_exists().map_err(|error| error.to_string())? { return Ok((Some(read_record_bounded(&result_path, result_limit)?), result_path)); }
+        let original = ToolResultArtifact::failure(original_tool, Some(call_id.to_string()), ToolResultError::new(uncertain_code, uncertain_message));
+        return Ok((Some(json!({"request_id": request_id, "original_result": original})), result_path));
+    }
+    create_record(&consumed, &consumption)?;
+    Ok((None, result_path))
 }
 
 impl BrowserRoom {
@@ -292,32 +333,26 @@ impl BrowserRoom {
         let root = private_directory(&self.state_dir,&["upload-pending"])?;
         let pending: Pending = read_record(&root.join(format!("{digest}.request.json")))?;
         let request = &pending.request; request.validate()?;
-        let metadata = decoded.envelope.metadata().map_err(|error| error.to_string())?;
-        let runtime = decoded.envelope.runtime().map_err(|error| error.to_string())?;
-        let bindings = metadata.checkpoint_binding_policy.as_ref().ok_or("Upload approval lost its current binding snapshot")?;
-        let admission = metadata.checkpoint_admission.as_ref().ok_or("Upload approval has no checkpoint admission")?;
-        let (mark,verifier) = match response.decision { Decision::Accept => ("operator.approval","operator_approval"), Decision::Decline | Decision::Cancel => ("operator.input.provided","operator_input") };
-        if decoded.source_movement_seq <= request.original.source_movement_seq || pending.formation != decoded.formation || response.request_id != request.request_id || response.call_id != request.call_id || request.resume.tool != decoded.call.tool_id || request.resume.tool != config.resume_tool || pending.operator_interface != config.operator_interface
-            || runtime.interface != pending.formation.door_interface || runtime.worker != request.original.worker || runtime.run.as_str() != request.original.run || runtime.ee.as_str() != request.original.ee
-            || bindings.inbound.interface != pending.operator_interface || !metadata.grant.interfaces.contains(&pending.operator_interface.to_string()) || !metadata.grant.interfaces.contains(&pending.formation.door_interface.to_string()) || !admission.complete || admission.artifact_label != RESPONSE || admission.required_artifact_labels != [RESPONSE]
-            || metadata.verification_failure.is_some() || metadata.required_verified_artifacts.len() != 1 || metadata.required_verified_artifacts[0].mark.as_str() != mark || metadata.required_verified_artifacts[0].verifier.as_str() != verifier || metadata.required_verified_artifacts[0].artifact_label != RESPONSE
-            || metadata.required_verified_artifacts[0].params != consent::params(&request.request_id,&request.call_id,request.permission_offer.as_ref()) || !metadata.grant.mark_outcomes.iter().any(|value| value == mark)
-            || metadata.outbound_interface_bindings != [pending.provider_interface.clone(),pending.formation.door_interface.clone()] || bindings.outbound.iter().map(|binding| &binding.interface).collect::<Vec<_>>() != [&pending.provider_interface,&pending.formation.door_interface]
-            || [&request.original.tool,&request.resume.tool].into_iter().any(|tool| !metadata.grant.tools.contains(tool) || metadata.grant.hard_blocked_tools.contains(tool)) {
-            return Err("Upload decision differs from the exact verifier-admitted request and formed room".into());
-        }
+        verify_resume_authority(decoded, &response, &ResumeAuthority {
+            formation: &pending.formation, operator_interface: &pending.operator_interface,
+            provider_interface: &pending.provider_interface, config_operator: &config.operator_interface,
+            config_resume_tool: &config.resume_tool, request_id: &request.request_id, call_id: &request.call_id,
+            resume_tool: &request.resume.tool, original_tool: &request.original.tool,
+            original_worker: &request.original.worker, original_run: &request.original.run,
+            original_ee: &request.original.ee, original_movement_seq: request.original.source_movement_seq,
+            permission_offer: request.permission_offer.as_ref(),
+        }, false, "Upload decision differs from the exact verifier-admitted request and formed room")?;
         let current_offer=config.permission_policy.as_ref().map(|policy| policy.offer(&config.operator_interface,&request.upload.top_level_origin)).transpose()?;
         consent::validate_offer(request.permission_offer.as_ref(),current_offer.as_ref())?;
         response.validate(&request.request_id,&request.call_id,request.permission_offer.as_ref())?;
-        let consumption = Consumption { response_artifact:decoded.envelope.artifact.clone(), decision:response.decision };
-        let consumed = root.join(format!("{digest}.consumed.json")); let result_path = root.join(format!("{digest}.result.json"));
-        if consumed.try_exists().map_err(|error| error.to_string())? {
-            if read_record::<Consumption>(&consumed)? != consumption { return Err("Upload request already consumed a different response".into()); }
-            if result_path.try_exists().map_err(|error| error.to_string())? { return read_record(&result_path); }
-            let original = ToolResultArtifact::failure(&request.original.tool,Some(request.call_id.clone()),ToolResultError::new("upload_execution_uncertain","Upload consumption was recorded without a completed result; the native effect will not be repeated"));
-            return Ok(json!({"request_id":request.request_id,"original_result":original}));
-        }
-        create_record(&consumed,&consumption)?;
+        let (replayed, result_path) = claim_resume_consumption(
+            &root, digest, decoded, response.decision, &request.request_id, &request.call_id,
+            &request.original.tool, RECORD_LIMIT,
+            "Upload request already consumed a different response",
+            "upload_execution_uncertain",
+            "Upload consumption was recorded without a completed result; the native effect will not be repeated",
+        )?;
+        if let Some(replayed) = replayed { return Ok(replayed); }
         let mut applied = async {
             if response.decision == Decision::Accept {
                 for file in &request.upload.files { let selection = FileSelection { artifact_ref:file.artifact_ref.clone(),filename:file.filename.clone() }; let bytes = admitted_bytes(&decoded.envelope,&selection)?; if bytes.len() as u64 != file.size_bytes || hash(&bytes) != file.payload_sha256 { return Err("Approved upload lost its exact currently admitted file bytes".into()); } }

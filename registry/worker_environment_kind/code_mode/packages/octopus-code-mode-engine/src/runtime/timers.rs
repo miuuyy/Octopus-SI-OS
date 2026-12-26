@@ -1,12 +1,158 @@
-use std::thread;
-use std::time::Duration;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashSet};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use super::RuntimeCommand;
 use super::RuntimeState;
 use super::value::value_to_error_text;
 
+const MAX_WAIT_SLICE: Duration = Duration::from_secs(3600);
+
 pub(super) struct ScheduledTimeout {
     callback: v8::Global<v8::Function>,
+}
+
+struct TimerQueueState {
+    deadlines: BinaryHeap<Reverse<(Instant, u64)>>,
+    active: HashSet<u64>,
+    shutdown: bool,
+}
+
+pub(super) struct TimerScheduler {
+    shared: Arc<(Mutex<TimerQueueState>, Condvar)>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Default for TimerScheduler {
+    fn default() -> Self {
+        Self {
+            shared: Arc::new((
+                Mutex::new(TimerQueueState {
+                    deadlines: BinaryHeap::new(),
+                    active: HashSet::new(),
+                    shutdown: false,
+                }),
+                Condvar::new(),
+            )),
+            worker: None,
+        }
+    }
+}
+
+impl TimerScheduler {
+    pub(super) fn schedule(
+        &mut self,
+        timeout_id: u64,
+        delay_ms: u64,
+        runtime_command_tx: std::sync::mpsc::Sender<RuntimeCommand>,
+    ) {
+        let Some(deadline) = Instant::now().checked_add(Duration::from_millis(delay_ms)) else {
+            let mut state = self
+                .shared
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.active.insert(timeout_id);
+            return;
+        };
+        if self.worker.is_none() {
+            let shared = Arc::clone(&self.shared);
+            self.worker = Some(thread::spawn(move || {
+                run_timer_worker(shared, runtime_command_tx);
+            }));
+        }
+        let mut state = self
+            .shared
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.active.insert(timeout_id);
+        state.deadlines.push(Reverse((deadline, timeout_id)));
+        self.shared.1.notify_one();
+    }
+
+    pub(super) fn cancel(&self, timeout_id: u64) {
+        let mut state = self
+            .shared
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.active.remove(&timeout_id) {
+            self.shared.1.notify_one();
+        }
+    }
+}
+
+impl Drop for TimerScheduler {
+    fn drop(&mut self) {
+        {
+            let mut state = self
+                .shared
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.shutdown = true;
+            state.active.clear();
+            state.deadlines.clear();
+        }
+        self.shared.1.notify_one();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn run_timer_worker(
+    shared: Arc<(Mutex<TimerQueueState>, Condvar)>,
+    runtime_command_tx: std::sync::mpsc::Sender<RuntimeCommand>,
+) {
+    let (mutex, cvar) = &*shared;
+    let mut state = mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    loop {
+        if state.shutdown {
+            break;
+        }
+        while let Some(&Reverse((_, id))) = state.deadlines.peek() {
+            if !state.active.contains(&id) {
+                state.deadlines.pop();
+            } else {
+                break;
+            }
+        }
+        let Some(&Reverse((next_deadline, next_id))) = state.deadlines.peek() else {
+            state = cvar
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            continue;
+        };
+        let now = Instant::now();
+        if next_deadline <= now {
+            state.deadlines.pop();
+            state.active.remove(&next_id);
+            drop(state);
+            if runtime_command_tx
+                .send(RuntimeCommand::TimeoutFired { id: next_id })
+                .is_err()
+            {
+                break;
+            }
+            state = mutex
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            continue;
+        }
+        let wait_duration = next_deadline
+            .saturating_duration_since(now)
+            .min(MAX_WAIT_SLICE);
+        let (next_state, _) = cvar
+            .wait_timeout(state, wait_duration)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state = next_state;
+    }
 }
 
 pub(super) fn schedule_timeout(
@@ -36,10 +182,9 @@ pub(super) fn schedule_timeout(
     state
         .pending_timeouts
         .insert(timeout_id, ScheduledTimeout { callback });
-    thread::spawn(move || {
-        thread::sleep(Duration::from_millis(delay_ms));
-        let _ = runtime_command_tx.send(RuntimeCommand::TimeoutFired { id: timeout_id });
-    });
+    state
+        .timer_scheduler
+        .schedule(timeout_id, delay_ms, runtime_command_tx);
 
     Ok(timeout_id)
 }
@@ -56,6 +201,7 @@ pub(super) fn clear_timeout(
         return Err("runtime state unavailable".to_string());
     };
     state.pending_timeouts.remove(&timeout_id);
+    state.timer_scheduler.cancel(timeout_id);
     Ok(())
 }
 

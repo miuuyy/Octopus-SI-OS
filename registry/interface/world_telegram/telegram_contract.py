@@ -660,7 +660,7 @@ def validate_buttons(value, config):
                     raise ValueError(f"{name}.data exceeds Telegram's 64-byte callback limit")
                 rendered.append({"text": text, "callback_data": data})
             else:
-                url = safe_link_url(button["url"])
+                url = safe_link_url(button["url"], allow_mailto=False)
                 if url is None:
                     raise ValueError(f"{name}.url must be an http, https or tg link")
                 rendered.append({"text": text, "url": url})

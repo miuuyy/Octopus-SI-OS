@@ -55,11 +55,6 @@ impl JsonRpcMessageDecoder {
             self.buffered.drain(..framed_len);
         }
 
-        if self.buffered.len() > LENGTH_PREFIX_BYTES + MAX_NOISE_JSONRPC_MESSAGE_LEN {
-            return Err(ExecServerError::Protocol(
-                "Noise relay JSON-RPC reassembly buffer exceeds maximum length".to_string(),
-            ));
-        }
         Ok(messages)
     }
 }

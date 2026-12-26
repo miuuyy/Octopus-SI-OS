@@ -270,10 +270,6 @@ impl RuntimeInterfaceCatalog {
         }
     }
 
-    pub fn insert_class(&mut self, id: InterfaceId, class: InterfaceClass) {
-        self.classes.write().unwrap().insert(id, class);
-    }
-
     pub fn replace_classes(
         &self,
         entries: impl IntoIterator<Item = (InterfaceId, InterfaceClass)>,
@@ -334,13 +330,16 @@ struct ResolvedRunGrant {
     metadata_projection: iface::GrantProjection,
 }
 
+#[cfg(test)]
 struct RunAuthority {
     grant: Arc<FormedPolicy>,
     epoch: GrantEpoch,
 }
 
 struct RuntimeGate {
+    #[cfg(test)]
     authorities: Mutex<HashMap<RunId, RunAuthority>>,
+    #[cfg(test)]
     admitted: Mutex<Vec<Mark>>,
     verified_artifact_admission: RwLock<Arc<dyn VerifiedArtifactAdmission + Send + Sync>>,
 }
@@ -370,6 +369,7 @@ fn ensure_interface_in_grant(
 }
 
 impl RuntimeGate {
+    #[cfg(test)]
     pub fn set_authority(&self, run: RunId, grant: Arc<FormedPolicy>, epoch: GrantEpoch) {
         self.authorities
             .lock()
@@ -377,6 +377,7 @@ impl RuntimeGate {
             .insert(run, RunAuthority { grant, epoch });
     }
 
+    #[cfg(test)]
     pub fn run_authority_pin(&self, run: &RunId) -> Option<(Arc<FormedPolicy>, GrantEpoch)> {
         self.authorities
             .lock()
@@ -385,6 +386,7 @@ impl RuntimeGate {
             .map(|a| (a.grant.clone(), a.epoch))
     }
 
+    #[cfg(test)]
     pub fn admitted_mark_outcomes(&self) -> Vec<Mark> {
         self.admitted.lock().unwrap().clone()
     }
@@ -763,6 +765,7 @@ impl PreparedInterfaceCheckpointAdmission {
             source_guard: _source_guard,
             run_guard: _run_guard,
         } = self;
+        #[cfg(test)]
         reservation.inner.gate.admitted.lock().unwrap()
             .extend(observation.admitted_mark_outcomes.iter().cloned());
         reservation.commit(admitted, checkpoint_complete, standing_route);
@@ -842,7 +845,9 @@ impl std::fmt::Debug for Runtime {
 impl Runtime {
     pub fn open(services: RuntimeServices) -> Result<Runtime, RuntimeError> {
         let gate = Arc::new(RuntimeGate {
+            #[cfg(test)]
             authorities: Mutex::new(HashMap::new()),
+            #[cfg(test)]
             admitted: Mutex::new(Vec::new()),
             verified_artifact_admission: RwLock::new(Arc::new(FailClosedVerifiedArtifactAdmission)),
         });
@@ -982,8 +987,8 @@ impl Runtime {
                 .map_err(|error| RuntimeError::InterfaceBoundaryFailed(error.to_string()))?;
         self.reset_checkpoint_admission();
         for movement in &movements {
-            if self.durable_arrival_is_committed(movement, &mark_proofs)? {
-                self.note_checkpoint_admission_from_movement(movement)?;
+            if let Some(arrival) = self.parse_committed_durable_arrival(movement, &mark_proofs)? {
+                self.note_checkpoint_admission_from_arrival(arrival)?;
             }
         }
         Ok(())
@@ -1001,13 +1006,13 @@ impl Runtime {
         self.reconstruct_spent_checkpoints_from_movements(&movements)
     }
 
-    fn durable_arrival_is_committed(
+    fn parse_committed_durable_arrival<'a>(
         &self,
-        movement: &Movement,
+        movement: &'a Movement,
         mark_proofs: &ledger::InterfaceArrivalMarkProofIndex,
-    ) -> Result<bool, RuntimeError> {
+    ) -> Result<Option<CommittedDurableArrival<'a>>, RuntimeError> {
         if movement.kind != MovementKind::InterfaceArrival {
-            return Ok(true);
+            return Ok(None);
         }
         let run = movement.run().ok_or_else(|| {
             RuntimeError::InterfaceBoundaryFailed("durable arrival has no run provenance".into())
@@ -1039,18 +1044,25 @@ impl Runtime {
                 run.as_str()
             )));
         }
-        if movement.artifact.is_none() {
-            return Err(RuntimeError::InterfaceBoundaryFailed(format!(
+        let artifact = movement.artifact.as_ref().ok_or_else(|| {
+            RuntimeError::InterfaceBoundaryFailed(format!(
                 "durable admission for run '{}' checkpoint '{}' has no artifact",
                 run.as_str(),
                 runtime.checkpoint.as_str()
-            )));
-        }
+            ))
+        })?;
         if metadata.verification_failure.is_some() {
-            return Ok(true);
+            return Ok(None);
         }
         let Some(admission) = metadata.checkpoint_admission.as_ref() else {
-            return Ok(true);
+            return Ok(Some(CommittedDurableArrival {
+                run,
+                metadata,
+                runtime,
+                artifact,
+                admission: None,
+                required: BTreeSet::new(),
+            }));
         };
         if admission.required_artifact_labels.is_empty() {
             if !admission.complete || admission.artifact_label.trim().is_empty() {
@@ -1060,7 +1072,14 @@ impl Runtime {
                     runtime.checkpoint.as_str()
                 )));
             }
-            return Ok(true);
+            return Ok(Some(CommittedDurableArrival {
+                run,
+                metadata,
+                runtime,
+                artifact,
+                admission: Some(admission),
+                required: BTreeSet::new(),
+            }));
         }
         let required_labels: BTreeSet<&str> = admission
             .required_artifact_labels
@@ -1083,7 +1102,29 @@ impl Runtime {
                 run.as_str()
             )));
         }
-        Ok(mark_proofs.proof_lamport(movement).is_some())
+        if mark_proofs.proof_lamport(movement).is_none() {
+            return Ok(None);
+        }
+        let mut required = BTreeSet::new();
+        if admission
+            .required_artifact_labels
+            .iter()
+            .any(|label| label.trim().is_empty() || !required.insert(label.clone()))
+        {
+            return Err(RuntimeError::InterfaceBoundaryFailed(format!(
+                "durable admission for run '{}' checkpoint '{}' has malformed checkpoint obligation metadata",
+                run.as_str(),
+                runtime.checkpoint.as_str()
+            )));
+        }
+        Ok(Some(CommittedDurableArrival {
+            run,
+            metadata,
+            runtime,
+            artifact,
+            admission: Some(admission),
+            required,
+        }))
     }
 
     fn load_run_record_with_hash(
@@ -1407,40 +1448,36 @@ impl Runtime {
             });
         }
 
+        let expected_runtime = octopus_ledger::RuntimeInvocationMetadata {
+            run: inv.run.clone(),
+            checkpoint: checkpoint.clone(),
+            ee: ee.clone(),
+            worker: worker.clone(),
+            interface: inv.interface.clone(),
+            epoch: inv.epoch.0,
+            run_record_hash: None,
+        };
         for prior in admitted.values() {
-            let Some(runtime) = prior.invocation_metadata.runtime.as_ref() else {
+            if prior.invocation_metadata.runtime.is_none() {
                 return Err(RuntimeError::InterfaceBoundaryFailed(format!(
                     "durable partial admission '{}' for run '{}' checkpoint '{}' has no runtime coordinates",
                     prior.artifact_label,
                     inv.run.as_str(),
                     checkpoint.as_str()
                 )));
-            };
-            let prior_required_labels = prior
-                .invocation_metadata
-                .checkpoint_admission
-                .as_ref()
-                .map(|admission| admission.required_artifact_labels.as_slice())
-                .unwrap_or_default();
-            if !runtime.same_checkpoint_coordinates(&octopus_ledger::RuntimeInvocationMetadata {
-                run: inv.run.clone(),
-                checkpoint: checkpoint.clone(),
-                ee: ee.clone(),
-                worker: worker.clone(),
-                interface: inv.interface.clone(),
-                epoch: inv.epoch.0,
-                run_record_hash: None,
-            })
-                || prior_required_labels != required_artifact_labels.as_slice()
-                || prior.invocation_metadata.grant != *metadata_projection
-                || prior.invocation_metadata.artifact_binding_refs != artifact_binding_refs
-                || prior.invocation_metadata.required_verified_artifacts
-                    != required_verified_artifacts
-                || prior.invocation_metadata.outbound_interface_bindings != outbound_interface_ids
-                || prior.invocation_metadata.checkpoint_binding_policy.as_ref()
-                    != Some(&binding_policy_snapshot)
-                || prior.invocation_metadata.verification_failure.is_some()
-            {
+            }
+            if !same_checkpoint_admission_snapshot(
+                &prior.invocation_metadata,
+                &CheckpointAdmissionSnapshot {
+                    runtime: &expected_runtime,
+                    grant: metadata_projection,
+                    artifact_binding_refs: &artifact_binding_refs,
+                    required_verified_artifacts: &required_verified_artifacts,
+                    outbound_interface_bindings: &outbound_interface_ids,
+                    checkpoint_binding_policy: Some(&binding_policy_snapshot),
+                    required_artifact_labels: &required_artifact_labels,
+                },
+            ) {
                 return Err(RuntimeError::DescriptorDrift {
                     reason: RefusedReason::StaleEpoch,
                     detail: format!(
@@ -1468,59 +1505,24 @@ impl Runtime {
         ))
     }
 
-    fn note_checkpoint_admission_from_movement(
+    fn note_checkpoint_admission_from_arrival(
         &self,
-        movement: &Movement,
+        arrival: CommittedDurableArrival<'_>,
     ) -> Result<(), RuntimeError> {
-        if movement.kind != MovementKind::InterfaceArrival {
-            return Ok(());
-        }
-        let run = movement.run().ok_or_else(|| {
-            RuntimeError::InterfaceBoundaryFailed("durable arrival has no run provenance".into())
-        })?;
-        let metadata = movement
-            .invocation_metadata
-            .as_ref()
-            .and_then(|metadata| metadata.invocation())
-            .ok_or_else(|| {
-                RuntimeError::InterfaceBoundaryFailed(format!(
-                    "durable InterfaceArrival into run '{}' has no typed invocation metadata",
-                    run.as_str()
-                ))
-            })?;
-        let runtime = metadata.runtime.as_ref().ok_or_else(|| {
-            RuntimeError::InterfaceBoundaryFailed(format!(
-                "durable InterfaceArrival into run '{}' has no runtime provenance",
-                run.as_str()
-            ))
-        })?;
-        if movement.to != Endpoint::Interface(runtime.worker.clone())
-            || !matches!(
-                &movement.from,
-                Endpoint::Interface(interface) if interface == &runtime.interface
-            )
-        {
-            return Err(RuntimeError::InterfaceBoundaryFailed(format!(
-                "durable InterfaceArrival into run '{}' has mismatched runtime provenance",
-                run.as_str()
-            )));
-        }
-        let artifact = movement.artifact.clone().ok_or_else(|| {
-            RuntimeError::InterfaceBoundaryFailed(format!(
-                "durable admission for run '{}' checkpoint '{}' has no artifact",
-                run.as_str(),
-                runtime.checkpoint.as_str()
-            ))
-        })?;
-        if metadata.verification_failure.is_some() {
-            return Ok(());
-        }
+        let CommittedDurableArrival {
+            run,
+            metadata,
+            runtime,
+            artifact,
+            admission,
+            required,
+        } = arrival;
         let key = CheckpointAdmissionKey {
             run: run.clone(),
             checkpoint: runtime.checkpoint.clone(),
             epoch: runtime.epoch,
         };
-        let Some(admission) = metadata.checkpoint_admission.as_ref() else {
+        let Some(admission) = admission else {
             self.inner
                 .checkpoint_admission
                 .lock()
@@ -1529,22 +1531,6 @@ impl Runtime {
                 .insert(key);
             return Ok(());
         };
-        let mut required = BTreeSet::new();
-        if admission.artifact_label.trim().is_empty()
-            || admission
-                .required_artifact_labels
-                .iter()
-                .any(|label| label.trim().is_empty() || !required.insert(label.clone()))
-            || (!admission.required_artifact_labels.is_empty()
-                && !required.contains(&admission.artifact_label))
-            || (admission.required_artifact_labels.is_empty() && !admission.complete)
-        {
-            return Err(RuntimeError::InterfaceBoundaryFailed(format!(
-                "durable admission for run '{}' checkpoint '{}' has malformed checkpoint obligation metadata",
-                run.as_str(),
-                runtime.checkpoint.as_str()
-            )));
-        }
 
         if admission.required_artifact_labels.is_empty() {
             let mut state = self.inner.checkpoint_admission.lock().unwrap();
@@ -1582,33 +1568,25 @@ impl Runtime {
 
         let admitted = AdmittedCheckpointArtifact {
             artifact_label: admission.artifact_label.clone(),
-            artifact,
+            artifact: artifact.clone(),
             from_interface: runtime.interface.clone(),
             invocation_metadata: metadata.clone(),
         };
         let mut progress = self.inner.admitted_checkpoint_artifacts.lock().unwrap();
         let checkpoint_progress = progress.entry(key.clone()).or_default();
         if let Some(prior) = checkpoint_progress.values().next() {
-            let prior_required_labels = prior
-                .invocation_metadata
-                .checkpoint_admission
-                .as_ref()
-                .map(|prior| prior.required_artifact_labels.as_slice())
-                .unwrap_or_default();
-            if !prior.invocation_metadata.runtime.as_ref()
-                .is_some_and(|prior| prior.same_checkpoint_coordinates(runtime))
-                || prior.invocation_metadata.grant != metadata.grant
-                || prior.invocation_metadata.artifact_binding_refs != metadata.artifact_binding_refs
-                || prior.invocation_metadata.required_verified_artifacts
-                    != metadata.required_verified_artifacts
-                || prior.invocation_metadata.outbound_interface_bindings
-                    != metadata.outbound_interface_bindings
-                || prior.invocation_metadata.checkpoint_binding_policy
-                    != metadata.checkpoint_binding_policy
-                || prior.invocation_metadata.verification_failure.is_some()
-                || metadata.verification_failure.is_some()
-                || prior_required_labels != admission.required_artifact_labels.as_slice()
-            {
+            if !same_checkpoint_admission_snapshot(
+                &prior.invocation_metadata,
+                &CheckpointAdmissionSnapshot {
+                    runtime,
+                    grant: &metadata.grant,
+                    artifact_binding_refs: &metadata.artifact_binding_refs,
+                    required_verified_artifacts: &metadata.required_verified_artifacts,
+                    outbound_interface_bindings: &metadata.outbound_interface_bindings,
+                    checkpoint_binding_policy: metadata.checkpoint_binding_policy.as_ref(),
+                    required_artifact_labels: &admission.required_artifact_labels,
+                },
+            ) {
                 return Err(RuntimeError::DescriptorDrift {
                     reason: RefusedReason::StaleEpoch,
                     detail: format!(
@@ -2360,25 +2338,60 @@ impl Runtime {
         .await
     }
 
+    #[cfg(test)]
     pub fn set_run_authority(&self, run: RunId, grant: Arc<FormedPolicy>, epoch: GrantEpoch) {
         self.inner.gate.set_authority(run, grant, epoch);
     }
 
-    pub fn run_authority_pin(&self, run: &RunId) -> Option<(Arc<FormedPolicy>, GrantEpoch)> {
-        self.inner.gate.run_authority_pin(run)
-    }
-
+    #[cfg(test)]
     pub fn admitted_mark_outcomes(&self) -> Vec<Mark> {
         self.inner.gate.admitted_mark_outcomes()
     }
 }
 
+struct CommittedDurableArrival<'a> {
+    run: &'a RunId,
+    metadata: &'a iface::InvocationMetadata,
+    runtime: &'a octopus_ledger::RuntimeInvocationMetadata,
+    artifact: &'a ArtifactRef,
+    admission: Option<&'a iface::CheckpointAdmissionMetadata>,
+    required: BTreeSet<String>,
+}
+
+struct CheckpointAdmissionSnapshot<'a> {
+    runtime: &'a octopus_ledger::RuntimeInvocationMetadata,
+    grant: &'a octopus_ledger::GrantProjection,
+    artifact_binding_refs: &'a [ArtifactRef],
+    required_verified_artifacts: &'a [iface::RequiredVerifiedArtifact],
+    outbound_interface_bindings: &'a [InterfaceId],
+    checkpoint_binding_policy: Option<&'a iface::CheckpointBindingPolicySnapshot>,
+    required_artifact_labels: &'a [String],
+}
+
+fn same_checkpoint_admission_snapshot(
+    prior: &iface::InvocationMetadata,
+    expected: &CheckpointAdmissionSnapshot<'_>,
+) -> bool {
+    let prior_required_labels = prior
+        .checkpoint_admission
+        .as_ref()
+        .map(|admission| admission.required_artifact_labels.as_slice())
+        .unwrap_or_default();
+    prior
+        .runtime
+        .as_ref()
+        .is_some_and(|prior_runtime| prior_runtime.same_checkpoint_coordinates(expected.runtime))
+        && prior_required_labels == expected.required_artifact_labels
+        && prior.grant == *expected.grant
+        && prior.artifact_binding_refs == expected.artifact_binding_refs
+        && prior.required_verified_artifacts == expected.required_verified_artifacts
+        && prior.outbound_interface_bindings == expected.outbound_interface_bindings
+        && prior.checkpoint_binding_policy.as_ref() == expected.checkpoint_binding_policy
+        && prior.verification_failure.is_none()
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeError {
-    #[error("interface binding required/denied: {0}")]
-    InterfaceBindingDenied(InterfaceId),
-    #[error("outward output mode denied")]
-    OutwardOutputDenied,
     #[error("required verified artifact rejected at admission: {error}")]
     VerifiedArtifactRejected {
         error: VerifiedArtifactError,
@@ -2404,8 +2417,6 @@ pub enum RuntimeError {
 impl RuntimeError {
     pub fn refused_reason(&self) -> RefusedReason {
         match self {
-            RuntimeError::InterfaceBindingDenied(_) => RefusedReason::Policy,
-            RuntimeError::OutwardOutputDenied => RefusedReason::Policy,
             RuntimeError::VerifiedArtifactRejected { .. } => RefusedReason::VerificationFailed,
             RuntimeError::UnknownInterface(_) => RefusedReason::UnknownInterface,
             RuntimeError::InterfaceBoundaryFailed(_) => RefusedReason::Policy,
@@ -2416,10 +2427,6 @@ impl RuntimeError {
 
     pub fn refusal_detail(&self) -> serde_json::Value {
         match self {
-            RuntimeError::InterfaceBindingDenied(interface) => serde_json::json!({
-                "message": self.to_string(),
-                "interface": interface.as_str(),
-            }),
             RuntimeError::UnknownInterface(interface) => serde_json::json!({
                 "message": self.to_string(),
                 "interface": interface.as_str(),
@@ -2445,9 +2452,6 @@ impl RuntimeError {
             }),
             RuntimeError::InterfaceBoundaryFailed(message) => serde_json::json!({
                 "message": message,
-            }),
-            RuntimeError::OutwardOutputDenied => serde_json::json!({
-                "message": self.to_string(),
             }),
         }
     }
@@ -2712,14 +2716,12 @@ mod tests {
         dir: &std::path::Path,
         run: &RunId,
         interface: &InterfaceId,
-        grant: &Arc<FormedPolicy>,
     ) -> std::path::PathBuf {
         literal_boundary_run_record_fixture_at_checkpoint(
             dir,
             run,
             interface,
             &CheckpointId::new("c1"),
-            grant,
         )
     }
 
@@ -2728,14 +2730,12 @@ mod tests {
         run: &RunId,
         interface: &InterfaceId,
         checkpoint: &CheckpointId,
-        grant: &Arc<FormedPolicy>,
     ) -> std::path::PathBuf {
         literal_boundary_run_record_fixture_at_checkpoint_with_outbound(
             dir,
             run,
             interface,
             checkpoint,
-            grant,
             &[],
         )
     }
@@ -2745,7 +2745,6 @@ mod tests {
         run: &RunId,
         interface: &InterfaceId,
         checkpoint: &CheckpointId,
-        _grant: &Arc<FormedPolicy>,
         outbound_bindings: &[InterfaceId],
     ) -> std::path::PathBuf {
         let path = dir.join(format!("{}.json", run.as_str()));
@@ -2915,7 +2914,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
         set_required_verified_artifacts(
             &record_path,
@@ -2960,7 +2958,6 @@ mod tests {
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
             &CheckpointId::new("c1"),
-            &grant,
             &[InterfaceId::new("world_client")],
         );
         set_required_verified_artifacts(
@@ -3114,7 +3111,6 @@ mod tests {
         dir: &std::path::Path,
         run: &RunId,
         interface: &InterfaceId,
-        _grant: &Arc<FormedPolicy>,
         bindings: serde_json::Value,
     ) -> std::path::PathBuf {
         let path = dir.join(format!("{}.json", run.as_str()));
@@ -3168,7 +3164,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
             serde_json::json!([
                 { "id": "artifact-readable" },
                 { "id": "artifact-writeonly", "access": { "read": false, "create": true } }
@@ -3203,7 +3198,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
         set_required_verified_artifacts(
             &record_path,
@@ -3238,7 +3232,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
         set_required_verified_artifacts(
             &record_path,
@@ -3321,7 +3314,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
         set_required_verified_artifacts(
             &record_path,
@@ -3400,7 +3392,6 @@ mod tests {
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
             &CheckpointId::new("c1"),
-            &grant,
             &[InterfaceId::new("world_client")],
         );
         set_required_verified_artifacts(
@@ -3485,7 +3476,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
         add_second_active_checkpoint_for_interface(
             &record_path,
@@ -3523,14 +3513,12 @@ mod tests {
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
             &CheckpointId::new("c1"),
-            &grant,
         );
         literal_boundary_run_record_fixture_at_checkpoint(
             &dir,
             &RunId::new("r2"),
             &InterfaceId::new("world_client"),
             &CheckpointId::new("c2"),
-            &grant,
         );
 
         let admitted_artifact = test_artifact_ref("turn.input", br#"{"hello":true}"#);
@@ -3602,12 +3590,10 @@ mod tests {
             current: current.clone(),
         }));
 
-        let broad_grant = Arc::new(broad_grant);
         literal_boundary_run_record_fixture(
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &broad_grant,
         );
         let artifact = test_artifact_ref("turn.input", br#"{"hello":true}"#);
         let target = runtime
@@ -3726,7 +3712,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
         add_second_active_checkpoint(&record_path, "c2");
 
@@ -3776,7 +3761,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
         let inv = InterfaceArtifactAdmission {
             run: RunId::new("r1"),
@@ -3816,7 +3800,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
 
         let first = runtime
@@ -3858,7 +3841,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
         add_pre_existing_checkpoint(&record_path, "c0");
         let inv = interface_artifact_admission();
@@ -3892,7 +3874,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
         let inv = interface_artifact_admission();
 
@@ -3967,7 +3948,6 @@ mod tests {
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
             &CheckpointId::new("c1"),
-            &grant,
             &[
                 InterfaceId::new("world_client"),
                 InterfaceId::new("world_denied"),
@@ -4053,7 +4033,6 @@ mod tests {
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
             &CheckpointId::new("c1"),
-            &grant,
             &[InterfaceId::new("world_not_loaded")],
         );
 
@@ -4079,7 +4058,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
         let inv = interface_artifact_admission();
 
@@ -4150,7 +4128,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
         add_second_active_checkpoint(&record_path, "c2");
 
@@ -4204,7 +4181,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
 
         let pre_coma = runtime_with_interface_catalog();
@@ -4278,7 +4254,6 @@ mod tests {
             &dir,
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
-            &grant,
         );
         let mut record: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&record_path).expect("run record reads"))
@@ -4344,7 +4319,6 @@ mod tests {
             &RunId::new("r1"),
             &InterfaceId::new("world_test"),
             &CheckpointId::new("c1"),
-            &grant,
             &[InterfaceId::new("system_target")],
         );
         let mut record: serde_json::Value =

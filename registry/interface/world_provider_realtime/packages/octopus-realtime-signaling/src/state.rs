@@ -39,8 +39,6 @@ pub struct Call {
     pub stops: BTreeMap<String, Operation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_context: Option<Vec<crate::ClientContextEntry>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_configuration: Option<Value>,
 }
 
 impl Call {

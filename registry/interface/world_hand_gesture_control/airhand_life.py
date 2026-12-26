@@ -12,7 +12,6 @@ from octopus_content_hash import octopus_content_hash
 
 
 INTERFACE_ID = os.environ["OCTOPUS_INTERFACE_ID"]
-INTERFACE_DIR = os.environ["OCTOPUS_INTERFACE_DIR"]
 VAR_DIR = os.environ["OCTOPUS_VAR_DIR"]
 MOVEMENTS_JSONL = os.environ["OCTOPUS_MOVEMENTS_JSONL"]
 BLOBS_DIR = os.environ["OCTOPUS_BLOBS_DIR"]
@@ -486,7 +485,7 @@ class BridgeLife:
 
     def register_read(self, descriptor):
         self.kqueue.control(
-            [select.kevent(descriptor, filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE | select.KQ_EV_CLEAR)],
+            [select.kevent(descriptor, filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE)],
             0,
             0,
         )
@@ -597,6 +596,8 @@ class BridgeLife:
                 self.client = None
                 self.client_hello = False
                 self.client_buffer.clear()
+                if self.pending_command is not None and self.pending_command.get("state") == "pending":
+                    self.pending_command["dispatched"] = False
         self.write_state("listening")
 
     def accept_client(self):
@@ -655,7 +656,11 @@ class BridgeLife:
         if message["protocol"] != 1:
             fail("unsupported command result protocol")
         source_seq = strict_integer(message["source_movement_seq"], "source_movement_seq")
-        if self.pending_command is None or self.pending_command["movement_seq"] != source_seq:
+        if (
+            self.pending_command is None
+            or self.pending_command["movement_seq"] != source_seq
+            or self.pending_command.get("state") != "pending"
+        ):
             fail("command result does not match the pending outbound movement")
         if message["status"] not in {"accepted", "failed"}:
             fail("command result status must be accepted or failed")
@@ -674,6 +679,7 @@ class BridgeLife:
         if "error" in message:
             payload["error"] = message["error"]
         manifest = artifact_file(CONTRACT["command_result_label"], payload, f"command-result-{source_seq}")
+        self.pending_command["state"] = "awaiting_verdict"
         self.emit_arrival(
             manifest,
             {
@@ -772,6 +778,8 @@ class BridgeLife:
             "cursor_offset": cursor_offset,
             "next_seq": next_seq,
             "command": {"command": "boundary.failure"},
+            "state": "awaiting_verdict",
+            "dispatched": False,
         }
         self.emit_arrival(
             manifest,
@@ -783,9 +791,14 @@ class BridgeLife:
         )
 
     def send_pending_command(self):
-        if self.pending_command is None or not self.client_hello:
+        if (
+            self.pending_command is None
+            or not self.client_hello
+            or self.pending_command.get("state") != "pending"
+            or self.pending_command.get("dispatched")
+        ):
             return
-        self.send_client(
+        if self.send_client(
             {
                 "type": "command",
                 "protocol": 1,
@@ -793,7 +806,8 @@ class BridgeLife:
                 "command": self.pending_command["command"]["command"],
                 "arguments": self.pending_command["command"]["arguments"],
             }
-        )
+        ):
+            self.pending_command["dispatched"] = True
 
     def scan_ledger(self):
         if self.pending_command is not None:
@@ -851,6 +865,8 @@ class BridgeLife:
                     "cursor_offset": end,
                     "next_seq": next_seq,
                     "command": command,
+                    "state": "pending",
+                    "dispatched": False,
                 }
                 self.write_state("connected" if self.client_hello else "waiting_for_app")
                 self.send_pending_command()

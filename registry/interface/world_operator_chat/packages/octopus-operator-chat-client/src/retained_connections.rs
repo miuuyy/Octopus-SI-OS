@@ -151,12 +151,15 @@ pub(super) fn selected(
     Ok(retained)
 }
 
-pub(super) fn policy(
+fn retained_system_policies<'a>(
     interface_root: &Path,
     identity: &PlannedIdentity,
-    retained: &[RetainedConnection],
+    targets: impl IntoIterator<Item = &'a InterfaceId>,
+    ceiling_label: &str,
+    entry_label: &str,
 ) -> Result<octopus_policy::InterfacePolicyOverrideLayer, String> {
-    if retained.is_empty() {
+    let mut targets = targets.into_iter().peekable();
+    if targets.peek().is_none() {
         return Ok(BTreeMap::new());
     }
     let path = interface_root
@@ -164,21 +167,20 @@ pub(super) fn policy(
         .join("policy.json");
     let current: WorkerInterfacePolicy = serde_json::from_slice(
         &std::fs::read(&path)
-            .map_err(|e| format!("retained connection ceiling '{}': {e}", path.display()))?,
+            .map_err(|e| format!("{ceiling_label} '{}': {e}", path.display()))?,
     )
     .map_err(|e| e.to_string())?;
     if current.id.as_str() != identity.worker_interface_id {
-        return Err("retained connection ceiling changed its exact worker identity".into());
+        return Err(format!("{ceiling_label} changed its exact worker identity"));
     }
     let mut policies = BTreeMap::new();
-    for connection in retained {
-        let id = &connection.template.outbound_interface_bindings[0].interface;
+    for id in targets {
         let descriptor = load_interface_descriptor(interface_root, id.as_str())?;
         if descriptor.interface_type != octopus_interfaces::InterfaceType::System
             || !current.ceiling.interfaces.contains(id)
         {
             return Err(format!(
-                "retained connection '{id}' is not an existing exact System ceiling entry"
+                "{entry_label} '{id}' is not an existing exact System ceiling entry"
             ));
         }
         policies.insert(
@@ -192,6 +194,22 @@ pub(super) fn policy(
         );
     }
     Ok(policies)
+}
+
+pub(super) fn policy(
+    interface_root: &Path,
+    identity: &PlannedIdentity,
+    retained: &[RetainedConnection],
+) -> Result<octopus_policy::InterfacePolicyOverrideLayer, String> {
+    retained_system_policies(
+        interface_root,
+        identity,
+        retained
+            .iter()
+            .map(|connection| &connection.template.outbound_interface_bindings[0].interface),
+        "retained connection ceiling",
+        "retained connection",
+    )
 }
 
 pub(super) fn preserve_policy(
@@ -373,39 +391,11 @@ pub(super) fn artifact_output_return_policy(
             id.as_str() != identity.chat_interface_id && Some(id.as_str()) != observer_relay
         })
         .collect::<BTreeSet<_>>();
-    if targets.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let path = interface_root
-        .join(&identity.worker_interface_id)
-        .join("policy.json");
-    let current: WorkerInterfacePolicy = serde_json::from_slice(
-        &std::fs::read(&path)
-            .map_err(|e| format!("retained output ceiling '{}': {e}", path.display()))?,
+    retained_system_policies(
+        interface_root,
+        identity,
+        targets,
+        "retained output ceiling",
+        "retained return interface",
     )
-    .map_err(|e| e.to_string())?;
-    if current.id.as_str() != identity.worker_interface_id {
-        return Err("retained output ceiling changed its exact worker identity".into());
-    }
-    let mut policies = BTreeMap::new();
-    for id in targets {
-        let descriptor = load_interface_descriptor(interface_root, id.as_str())?;
-        if descriptor.interface_type != octopus_interfaces::InterfaceType::System
-            || !current.ceiling.interfaces.contains(id)
-        {
-            return Err(format!(
-                "retained return interface '{id}' is not an existing exact System ceiling entry"
-            ));
-        }
-        policies.insert(
-            id.clone(),
-            current
-                .ceiling
-                .interface_policy
-                .get(id)
-                .cloned()
-                .unwrap_or_default(),
-        );
-    }
-    Ok(policies)
 }

@@ -3,6 +3,7 @@ const { openPlainFile, syncDirectory, createPrivateDirectory } = require("./wind
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { projectionReadRequest } = require("./projectionReadContract.cjs");
+const { requiredString } = require("./projection/values.cjs");
 
 const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
 const MAX_STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
@@ -147,6 +148,11 @@ function createClientArtifactStreamStore(options) {
     const entry = ownedStream(streams, owner, streamId);
     if (entry.closed) throw new Error("Artifact stream is already closing.");
     entry.closed = true;
+    entry.finalization = finalizeStream(streamId, entry, request?.timeoutMs);
+    return entry.finalization;
+  }
+
+  async function finalizeStream(streamId, entry, timeoutMs) {
     try {
       await entry.queue;
       if (entry.failure) throw entry.failure;
@@ -170,7 +176,7 @@ function createClientArtifactStreamStore(options) {
             size: entry.bytes,
           },
         },
-        timeoutMs: request?.timeoutMs,
+        timeoutMs,
       });
       return { ...outcome, mediaType: entry.mediaType, mediaContentHash: digest, mediaBytes: entry.bytes };
     } finally {
@@ -198,13 +204,21 @@ function createClientArtifactStreamStore(options) {
 
   async function abortOwner(owner) {
     const ownerId = String(owner ?? "");
-    const ids = [...streams.entries()].filter(([, entry]) => entry.ownerId === ownerId).map(([id]) => id);
-    await Promise.all(ids.map((streamId) => abort(ownerId, { streamId })));
+    await cleanupStreams((entry) => entry.ownerId === ownerId);
   }
 
   async function abortAll() {
-    const entries = [...streams.entries()].map(([streamId, entry]) => ({ streamId, ownerId: entry.ownerId }));
-    await Promise.all(entries.map(({ streamId, ownerId }) => abort(ownerId, { streamId })));
+    await cleanupStreams(() => true);
+  }
+
+  async function cleanupStreams(matches) {
+    const pending = [...streams.entries()].filter(([, entry]) => matches(entry));
+    const outcomes = await Promise.allSettled(pending.map(async ([streamId, entry]) => {
+      if (entry.finalization) await entry.finalization.catch(() => {});
+      if (streams.get(streamId) === entry && !entry.closed) await abort(entry.ownerId, { streamId });
+    }));
+    const failures = outcomes.filter((result) => result.status === "rejected").map((result) => result.reason);
+    if (failures.length) throw new AggregateError(failures, "Artifact stream cleanup failed.");
   }
 
   return { abort, abortAll, abortOwner, append, begin, finalize };
@@ -289,12 +303,6 @@ function requiredSegment(value, field) {
   if (output.length > 96 || !/^[A-Za-z0-9_-]+$/.test(output)) {
     throw new Error(`${field} must contain only letters, digits, underscore, or hyphen.`);
   }
-  return output;
-}
-
-function requiredString(value, field) {
-  const output = typeof value === "string" ? value.trim() : "";
-  if (!output) throw new Error(`${field} is required.`);
   return output;
 }
 

@@ -587,7 +587,6 @@ class AuthorTest(unittest.TestCase):
     def test_authoring_order_contents_and_refusal_without_replace(self):
         with open(os.path.join(self.home, "registry", "interface", "world_email", "config.json")) as handle:
             text_before = handle.read()
-        config_before = json.loads(text_before)
         completed = self.author("--project-access")
         self.assertEqual(completed.returncode, 0, completed.stderr)
         with open(self.observation) as handle:

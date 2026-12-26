@@ -332,14 +332,10 @@ async function CI(e, t, r, n) { let o = yn.get(e); if (o == null)
 
 async function TI(e, t, r, n) { let o = yn.get(e); if (o == null)
     throw new Error(`Missing DOM CUA frame ${r}`); let i = o.framesById.get(r); if (i == null)
-    throw new Error(`Missing DOM CUA frame ${r}`); let s = n; for (; i.parentFrameId != null;) {
-    let a = o.framesById.get(i.parentFrameId);
-    if (a == null)
-        throw new Error(`Missing parent DOM CUA frame ${i.frameId}`);
-    if (!II(i.target, a.target))
-        break;
-    s = EI(s, i, await SI(t, a.target, i.frameId), r), i = a;
-} return s; }
+    throw new Error(`Missing DOM CUA frame ${r}`); if (i.parentFrameId == null)
+    return n; let a = o.framesById.get(i.parentFrameId); if (a == null)
+    throw new Error(`Missing parent DOM CUA frame ${i.frameId}`); if (!II(i.target, a.target))
+    return n; return EI(n, i, await SI(t, a.target, i.frameId), r); }
 
 function db(e, t) { let r = { bottom: Math.min(e.bottom, t.bottom), left: Math.max(e.left, t.left), right: Math.min(e.right, t.right), top: Math.max(e.top, t.top) }; return r.right > r.left && r.bottom > r.top ? r : null; }
 
@@ -1058,7 +1054,7 @@ const wm = class e {
             if (uD(a))
                 o == null ? this.clearPlaywrightStateForTarget(t) : this.deletePlaywrightFrameWorld(t, o);
             else {
-                if (o == null || !lD(a))
+                if (o == null || !bW(a))
                     return s.result;
                 this.deletePlaywrightFrameWorld(t, o);
             }
@@ -1068,7 +1064,7 @@ const wm = class e {
             if (uD(s))
                 o == null ? this.clearPlaywrightStateForTarget(t) : this.deletePlaywrightFrameWorld(t, o);
             else {
-                if (o == null || !lD(s))
+                if (o == null || !bW(s))
                     throw s;
                 this.deletePlaywrightFrameWorld(t, o);
             }
@@ -1131,24 +1127,6 @@ function sliceParsedSelector(parsedSelector, startIndex, endIndex) {
   }
 
   return sliced;
-}
-
-function frameContentSize(frameElement) {
-  const rect = frameElement.getBoundingClientRect();
-  if (!rect || rect.width <= 0 || rect.height <= 0) {
-    throw new Error("Frame does not have an actionable bounding box");
-  }
-
-  const clientWidth = Number(frameElement.clientWidth) || rect.width;
-  const clientHeight = Number(frameElement.clientHeight) || rect.height;
-  if (clientWidth <= 0 || clientHeight <= 0) {
-    throw new Error("Frame does not have an actionable bounding box");
-  }
-
-  return {
-    height: clientHeight,
-    width: clientWidth,
-  };
 }
 
 function frameContentGeometry(frameElement) {
@@ -1359,8 +1337,6 @@ function querySelectorStrictWithVisibleFallback(injected, parsedSelector, root, 
 
 function Sw(e) { return JSON.stringify(e) ?? "undefined"; }
 
-function lD(e) { let t = e instanceof Error ? e.message : String(e); return /Cannot find context|Execution context was destroyed|context.*destroyed|context.*not found/i.test(t); }
-
 const Du = " >> internal:control=enter-frame >> ";
 
 function bm(e) { return { oopifFrameChain: [], target: { tabId: H(e) } }; }
@@ -1408,11 +1384,13 @@ const PK = 20;
 
 const RK = "octopus.browser.actions";
 
-const kK = /\bimport\b(?:(?:\s+)|(?:\/\/[^\n\r]*(?:\r?\n|$))|(?:\/\*[\s\S]*?\*\/))*\(/;
+const kK = /\bimport\b(?:(?:\s+)|(?:(?:\/\/|<!--|-->)[^\n\r\u2028\u2029]*(?:\r?\n|[\r\u2028\u2029]|$))|(?:\/\*[\s\S]*?\*\/))*\(/;
+
+const dK = Object.getPrototypeOf(async function () { }).constructor;
 
 const Lo = new Map;
 
-const DK = 0;
+let DK = 0;
 
 const gD = async (e, t) => { let r = H(e.tab_id), n = Me(e), o = Date.now() + n; _D(e.script); let i; if (e.selector_mode === "all") {
     if (e.selector == null)
@@ -1429,7 +1407,7 @@ async function BK(e, t, r, n, o, i) { let s = i?.target ?? { tabId: t }, a = { f
     c = await Pw(e, a, l.executionContextId, r, n, o, i?.expression);
 }
 catch (p) {
-    if (!wD(p))
+    if (!bW(p))
         throw p;
     Lo.delete(Rw(a.target, a.frameId)), l = await Iw(e, a, n, o), c = await Pw(e, a, l.executionContextId, r, n, o, i?.expression);
 } return { evaluationTarget: a, runtimeResult: c }; }
@@ -1445,7 +1423,7 @@ async function MK(e, t, r, n, o, i) { let s = e.commandTiming.startLocatorRetry(
     catch (l) {
         if (_m(l))
             throw l;
-        if (a != null && wD(l) && Lo.delete(Rw(a.target, a.frameId)), s.attemptFailed(), Date.now() >= o) {
+        if (a != null && bW(l) && Lo.delete(Rw(a.target, a.frameId)), s.attemptFailed(), Date.now() >= o) {
             s.finish("timeout");
             let c = l instanceof Error ? l.message : String(l);
             throw new Error(`Timed out after ${i}ms evaluating selector ${r}: ${c}`, { cause: l });
@@ -1460,7 +1438,7 @@ async function Iw(e, t, r, n) { let { frameId: o, target: i } = t, s = Rw(i, o),
     p != null && Lo.delete(p);
 } return c; }
 
-async function Pw(e, t, r, n, o, i, s) { let a = { deadlineMs: o, telemetryAttrs: { "browser_use.cdp.eval.kind": "readonly_live_dom" }, timeoutMs: i }; s != null && await Gr(e, t.target, "Runtime.evaluate", { ...gm, contextId: r, timeout: hD(o, i) }, a); let l = t.backendNodeId == null ? void 0 : await OK(e, t.target, t.backendNodeId, r, a), c = s ?? (l == null ? NK(n) : kw(n, `rawWindow[${JSON.stringify(l)}]`)); try {
+async function Pw(e, t, r, n, o, i, s) { let a = { deadlineMs: o, telemetryAttrs: { "browser_use.cdp.eval.kind": "readonly_live_dom" }, timeoutMs: i }; s != null && await Gr(e, t.target, "Runtime.evaluate", { ...gm, contextId: r, timeout: hD(o, i) }, a); let l = t.backendNodeId == null ? void 0 : await OK(e, t.target, t.backendNodeId, r, a), c = s ?? (l == null ? kw(n) : kw(n, `rawWindow[${JSON.stringify(l)}]`)); try {
     return await Gr(e, t.target, "Runtime.evaluate", { awaitPromise: !0, contextId: r, expression: c, returnByValue: !0, timeout: hD(o, i) }, a);
 }
 finally {
@@ -1492,10 +1470,6 @@ function hD(e, t) { let r = e - Date.now(); if (r <= 0)
 async function Gr(e, t, r, n, o) { return t.sessionId != null || t.targetId != null ? await e.cdp.callTarget(t, r, n, o) : await e.cdp.call(t.tabId, r, n, o); }
 
 function Rw(e, t) { let r = e.sessionId ?? e.targetId; return r == null ? `${e.tabId}:${t}` : `${e.tabId}:${r}:${t}`; }
-
-function wD(e) { let t = e instanceof Error ? e.message : String(e); return /Cannot find context|Execution context was destroyed|context.*destroyed|context.*not found/i.test(t); }
-
-function NK(e) { return kw(e); }
 
 function kw(e, t, r, n = "globalThis") {
     return _D(e), `(() => {
@@ -4193,8 +4167,9 @@ ${e}
 })()`;
 }
 
-function _D(e) { if (kK.test(e))
-    throw new Error("module loading is not available in playwright.evaluate"); }
+function _D(e) { if (typeof e !== "string")
+    throw new TypeError("playwright.evaluate script must be a string"); if (kK.test(e))
+    throw new Error("module loading is not available in playwright.evaluate"); new dK(`"use strict";\n${e}\n`); }
 
 function vD(e) { let t = e.frameTree.frame.id; if (!t)
     throw new Error("playwright.evaluate could not find a frame"); return t; }

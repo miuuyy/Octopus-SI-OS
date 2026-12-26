@@ -63,9 +63,6 @@ CGRect Rect(napi_env env, napi_value object) {
 napi_value Text(napi_env env, const std::string& text) {
   napi_value value; Check(napi_create_string_utf8(env, text.data(), text.size(), &value)); return value;
 }
-void Set(napi_env env, napi_value object, const char* key, napi_value value) {
-  Check(napi_set_named_property(env, object, key, value));
-}
 napi_value Numeric(napi_env env, double number) {
   napi_value value; Check(napi_create_double(env, number, &value)); return value;
 }

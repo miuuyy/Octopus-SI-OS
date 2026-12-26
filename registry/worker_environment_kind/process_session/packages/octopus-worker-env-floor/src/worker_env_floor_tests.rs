@@ -33,18 +33,6 @@ fn has_entry(
     })
 }
 
-fn has_writable_entry(
-    policy: &octopus_substrate_contract::permissions::FileSystemSandboxPolicy,
-    abs_path: &str,
-) -> bool {
-    policy.entries.iter().any(|e| match &e.path {
-        FileSystemPath::Path { path } => {
-            path.as_path().to_string_lossy() == abs_path && e.access == FileSystemAccessMode::Write
-        }
-        _ => false,
-    })
-}
-
 #[test]
 fn writable_only_at_projected_root_protected_subpath_read_only() {
     let projected = worktree_projection();
@@ -72,7 +60,7 @@ fn writable_only_at_projected_root_protected_subpath_read_only() {
         ".git protected subpath is read-only in the OS policy"
     );
     assert!(
-        !has_writable_entry(&policy, "/tmp/wt/.git"),
+        !has_entry(&policy, "/tmp/wt/.git", FileSystemAccessMode::Write),
         ".git is never writable (constitution-lock guard survives translation)"
     );
 
@@ -81,8 +69,7 @@ fn writable_only_at_projected_root_protected_subpath_read_only() {
         "declared readable root is readable"
     );
 
-    let profile =
-        permission_profile_for_projected_sandbox(&projected, Path::new("/tmp/wt")).unwrap();
+    let profile = permission_profile_for_projected_sandbox(&projected).unwrap();
     assert_eq!(
         profile.network_sandbox_policy(),
         NetworkSandboxPolicy::Restricted,
@@ -118,8 +105,7 @@ fn read_only_projection_is_strict_no_ambient_default() {
         "read-only floor never grants full-disk write"
     );
 
-    let profile =
-        permission_profile_for_projected_sandbox(&projected, Path::new("/tmp/wt")).unwrap();
+    let profile = permission_profile_for_projected_sandbox(&projected).unwrap();
     assert_eq!(
         profile.network_sandbox_policy(),
         NetworkSandboxPolicy::Restricted,
@@ -135,4 +121,23 @@ fn determinism_same_projection_same_policy() {
         a, b,
         "same projection → byte-identical OS policy (replay coherence)"
     );
+}
+
+#[test]
+fn empty_roots_projection_fails_closed_without_full_disk_read() {
+    let projected = ProjectedSandbox::from_parts(
+        vec![],
+        vec![abs("/tmp/protected")],
+        vec![],
+        NetworkCeiling::Denied,
+    );
+
+    let policy = sandbox_policy_for_projected_sandbox(&projected).unwrap();
+    assert_eq!(policy.kind, FileSystemSandboxKind::Restricted);
+    assert!(!policy.has_full_disk_read_access());
+    assert!(!policy.has_full_disk_write_access());
+    assert!(policy.include_platform_defaults());
+    assert!(policy.get_readable_roots_with_cwd(Path::new("/")).is_empty());
+    assert!(policy.get_writable_roots_with_cwd(Path::new("/")).is_empty());
+    assert!(!has_entry(&policy, "/tmp/protected", FileSystemAccessMode::Read));
 }

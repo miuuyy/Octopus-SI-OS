@@ -335,10 +335,6 @@ pub(crate) async fn door_life(ctx: InterfaceLiftContext) -> Result<(), String> {
                 SESSION_UPDATE_LABEL => {
                     match serde_json::from_value::<SessionUpdate>(raw.clone()) {
                         Ok(update) => {
-                            if let Some(call) = store.state.calls.get_mut(&update.correlation_id) {
-                                handoffs.insert(own.movement.seq.0, handoff.clone());
-                                call.source_seq = own.movement.seq.0;
-                            }
                             update_call(
                                 &config,
                                 &mut store,
@@ -346,6 +342,7 @@ pub(crate) async fn door_life(ctx: InterfaceLiftContext) -> Result<(), String> {
                                 &mut events_rx,
                                 update,
                                 blake3::hash(&payload).to_hex().to_string(),
+                                own.movement.seq.0,
                             )
                             .await
                         }
@@ -354,10 +351,6 @@ pub(crate) async fn door_life(ctx: InterfaceLiftContext) -> Result<(), String> {
                 }
                 SESSION_STOP_LABEL => match serde_json::from_value::<SessionStop>(raw.clone()) {
                     Ok(stop) => {
-                        if let Some(call) = store.state.calls.get_mut(&stop.correlation_id) {
-                            handoffs.insert(own.movement.seq.0, handoff.clone());
-                            call.source_seq = own.movement.seq.0;
-                        }
                         stop_call(
                             &config,
                             &mut store,
@@ -366,6 +359,7 @@ pub(crate) async fn door_life(ctx: InterfaceLiftContext) -> Result<(), String> {
                             &mut events_rx,
                             stop,
                             blake3::hash(&payload).to_hex().to_string(),
+                            own.movement.seq.0,
                         )
                         .await
                     }
@@ -659,10 +653,6 @@ async fn offer_call(
         &offer.session,
         &config.private.model,
     )?;
-    let mut session_configuration = session.clone();
-    let configuration = session_configuration.as_object_mut().ok_or("voice session must be an object")?;
-    configuration.remove("model");
-    configuration.remove("initial_items");
     crate::client_context::validate(offer.client_context.as_deref())?;
     if let Some(call) = store.state.calls.get(&offer.correlation_id) {
         if call.offer_digest != digest {
@@ -718,7 +708,6 @@ async fn offer_call(
             updates: BTreeMap::new(),
             stops: BTreeMap::new(),
             client_context: offer.client_context,
-            session_configuration: Some(session_configuration),
         },
     );
     store.save()?;
@@ -792,6 +781,7 @@ async fn update_call(
     events: &mut mpsc::Receiver<SidebandEvent>,
     update: SessionUpdate,
     digest: String,
+    source_seq: u64,
 ) -> Result<(), String> {
     validate_identity(&update.update_id, "update identity")?;
     validate_identity(&update.correlation_id, "update correlation identity")?;
@@ -824,6 +814,7 @@ async fn update_call(
             .result
             .clone()
             .ok_or("voice update outcome unknown; refusing to replay")?;
+        call.source_seq = source_seq;
         queue(
             store,
             &update.correlation_id,
@@ -849,6 +840,7 @@ async fn update_call(
             return Err("client_context updates require channel=context, no delegation and no text".into());
         }
         let body = call.event_body(json!({"update_id":update.update_id,"delegation_id":null,"status":"context_retained","heard_audio":false,"ok":true}));
+        call.source_seq = source_seq;
         call.client_context = Some(context);
         call.updates.insert(update.update_id, Operation { digest, result: Some(body.clone()) });
         queue(store, &update.correlation_id, "realtime.session.updated", body, false, false)?;
@@ -858,6 +850,7 @@ async fn update_call(
     let control = controls
         .get(&update.call_id)
         .ok_or("voice sideband is unavailable")?;
+    call.source_seq = source_seq;
     call.updates.insert(
         update.update_id.clone(),
         Operation {
@@ -910,6 +903,7 @@ async fn stop_call(
     events: &mut mpsc::Receiver<SidebandEvent>,
     stop: SessionStop,
     digest: String,
+    source_seq: u64,
 ) -> Result<(), String> {
     validate_identity(&stop.stop_id, "stop identity")?;
     validate_identity(&stop.correlation_id, "stop correlation identity")?;
@@ -946,6 +940,7 @@ async fn stop_call(
                 .ok_or("stop disappeared")?
                 .result = Some(body.clone());
         }
+        call.source_seq = source_seq;
         queue(
             store,
             &stop.correlation_id,
@@ -957,6 +952,7 @@ async fn stop_call(
         return Ok(());
     }
     let already_closed = call.remote_closed();
+    call.source_seq = source_seq;
     call.stops.insert(
         stop.stop_id.clone(),
         Operation {

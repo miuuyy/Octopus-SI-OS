@@ -458,7 +458,7 @@ export function applyAppearance(settings: AppearanceSettings = current): void {
   root.style.setProperty("--oc-color-border", octopusTheme.border);
   root.style.setProperty("--oc-color-border-strong", octopusTheme.borderHeavy);
   root.style.setProperty("--oc-color-accent", palette.accent);
-  root.style.setProperty("--oc-color-accent-hover", mixHex(palette.accent, palette.foreground, 0.12));
+  root.style.setProperty("--oc-color-accent-hover", colorHex(mixRgb(rgbColor(palette.accent), rgbColor(palette.foreground), 0.12)));
   root.style.setProperty("--oc-color-danger", theme === "dark" ? "#FF6764" : "#E02E2A");
   root.style.setProperty("--oc-focus-color", "var(--color-ring)");
   root.style.setProperty("--bg", palette.background);
@@ -796,12 +796,10 @@ function octopusLightColors(surface: RgbColor, ink: RgbColor, accent: RgbColor, 
     elevatedPrimaryOpaque: rgbString(elevatedPrimary),
     elevatedSecondary: colorAlpha(elevatedSecondary, 0.96),
     elevatedSecondaryOpaque: rgbString(elevatedSecondary),
-    iconAccent: colorHex(accent),
     iconPrimary: colorHex(ink),
     iconSecondary: colorAlpha(ink, 0.65 + contrast * 0.1),
     iconTertiary: colorAlpha(ink, 0.45 + contrast * 0.1),
     simpleScrim: colorAlpha({ red: 0, green: 0, blue: 0 }, 0.08 + contrast * 0.04),
-    textAccent: colorHex(accent),
     textButtonPrimary: colorHex(surface),
     textButtonSecondary: colorHex(ink),
     textButtonTertiary: colorAlpha(ink, 0.45 + contrast * 0.1),
@@ -843,12 +841,10 @@ function octopusDarkColors(surface: RgbColor, ink: RgbColor, accent: RgbColor, c
     elevatedPrimaryOpaque: rgbString(elevatedPrimary),
     elevatedSecondary: colorAlpha(ink, 0.02 + contrast * 0.02),
     elevatedSecondaryOpaque: colorHex(mixRgb(surface, ink, 0.04 + contrast * 0.05)),
-    iconAccent: rgbString(tunedAccent),
     iconPrimary: colorAlpha(ink, 0.82 + contrast * 0.14),
     iconSecondary: colorAlpha(ink, 0.65 + contrast * 0.1),
     iconTertiary: colorAlpha(ink, 0.45 + contrast * 0.1),
     simpleScrim: colorAlpha(ink, 0.08 + contrast * 0.04),
-    textAccent: rgbString(tunedAccent),
     textButtonPrimary: rgbString(primaryButton),
     textButtonSecondary: colorHex(mixRgb(ink, surface, 0.7 + contrast * 0.1)),
     textButtonTertiary: colorAlpha(ink, 0.45 + contrast * 0.1),
@@ -1309,14 +1305,6 @@ function hexRgb(value: string): [number, number, number] {
     Number.parseInt(normalized.slice(2, 4), 16),
     Number.parseInt(normalized.slice(4, 6), 16),
   ];
-}
-
-function mixHex(background: string, foreground: string, foregroundRatio: number): string {
-  const from = hexRgb(background);
-  const to = hexRgb(foreground);
-  const ratio = Math.min(1, Math.max(0, foregroundRatio));
-  const mixed = from.map((channel, index) => Math.round(channel + (to[index] - channel) * ratio));
-  return `#${mixed.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
 function rgba([red, green, blue]: [number, number, number], alpha: number): string {

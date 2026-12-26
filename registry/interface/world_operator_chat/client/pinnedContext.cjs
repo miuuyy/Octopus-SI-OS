@@ -75,7 +75,6 @@ async function updateOperatorChatPins(options, request) {
     state.pinned_artifact_bindings = next;
     state.pinned_context_items = nextItems;
     const content = `${JSON.stringify(document.value, null, 2)}\n`;
-    // notes2 2026-07-16: client administrative edits stay outside runtime evidence; the owner may revisit this boundary.
     const clientWrites = await commitClientWrites([{
       filePath: chatRunPath,
       content,

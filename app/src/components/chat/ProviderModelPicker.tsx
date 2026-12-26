@@ -588,9 +588,7 @@ function PowerSlider({ efforts, value, onChange, reducedMotion, onComplete, onUl
   };
   const keyboard = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter") { event.preventDefault(); onComplete(); return; }
-    const composerNavigation = event.code === "ComposerNavigation";
-    const step = event.key === "ArrowRight" || composerNavigation && event.key === "ArrowDown" ? 1
-      : event.key === "ArrowLeft" || composerNavigation && event.key === "ArrowUp" ? -1 : 0;
+    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (step) {
       event.preventDefault();
       select(index + step);

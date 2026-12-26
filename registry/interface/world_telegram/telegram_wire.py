@@ -257,10 +257,10 @@ def read_response(sock, maximum, method):
                     raise TelegramWireError("malformed_response", f"Telegram response to {method} has a malformed chunk", method=method)
             line, _, rest = bytes(body).partition(b"\r\n")
             body = bytearray(rest)
-            try:
-                size = int(line.split(b";", 1)[0].strip(), 16)
-            except ValueError as error:
-                raise TelegramWireError("malformed_response", f"Telegram response to {method} has a malformed chunk size", method=method) from error
+            chunk_size = line.split(b";", 1)[0].strip()
+            if re.fullmatch(rb"[0-9A-Fa-f]+", chunk_size) is None:
+                raise TelegramWireError("malformed_response", f"Telegram response to {method} has a malformed chunk size", method=method)
+            size = int(chunk_size, 16)
             if size == 0:
                 break
             if len(decoded) + size > maximum:
@@ -278,6 +278,8 @@ def read_response(sock, maximum, method):
             raise TelegramWireError("response_too_large", f"Telegram response to {method} declares {length} bytes", method=method)
         fill(length)
         return int(status.group(1)), headers, bytes(body[:length])
+    if len(body) > maximum:
+        raise TelegramWireError("response_too_large", f"Telegram response to {method} exceeds {maximum} bytes", method=method)
     while True:
         chunk = sock.recv(65536)
         if not chunk:

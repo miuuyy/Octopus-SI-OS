@@ -611,12 +611,9 @@ impl McpInterfaceProcess {
                         result = operation.invoke(&client, &call.arguments).await;
                     }
                     Err(error) => {
-                        disposition = "reconnect_failed".to_string();
                         result = Err(error);
                     }
                 }
-            } else {
-                disposition = "replay_refused_effectful_operation".to_string();
             }
         }
         match result {
@@ -632,6 +629,8 @@ impl McpInterfaceProcess {
     async fn acquire_client(&self) -> Result<(Arc<McpClient>, String), McpClientError> {
         loop {
             let notified = self.client_changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let connect = {
                 let mut state = self.client.lock().await;
                 if let Some(client) = state.client.as_ref() {
@@ -731,6 +730,8 @@ impl McpInterfaceProcess {
     async fn close_current(&self) -> Result<Value, McpClientError> {
         loop {
             let notified = self.client_changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let client = {
                 let mut state = self.client.lock().await;
                 if state.transition.is_some() {
@@ -771,6 +772,8 @@ impl McpInterfaceProcess {
     async fn reset_current(&self) {
         loop {
             let notified = self.client_changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let current = {
                 let state = self.client.lock().await;
                 if state.transition.is_some() {
@@ -891,6 +894,49 @@ fn closed_body(label: &str, operation: &str, correlation_id: Option<&str>, error
     })
 }
 
+async fn collect_catalog_pages<F, Fut>(
+    config: &McpInterfaceConfig,
+    method: &str,
+    field: &str,
+    mut fetch: F,
+) -> Result<Vec<Value>, McpProjectionError>
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, McpClientError>>,
+{
+    let mut items = Vec::new();
+    let mut item_bytes = 0;
+    let mut cursor = None;
+    let mut seen_cursors = std::collections::BTreeSet::new();
+    for _ in 0..config.max_catalog_pages {
+        let page = fetch(cursor.clone()).await?;
+        extend_catalog(
+            &mut items,
+            &mut item_bytes,
+            required_array(&page, method, field)?,
+            method,
+            config.max_catalog_bytes,
+        )?;
+        enforce_catalog_bound(method, items.len(), config.max_catalog_items)?;
+        cursor = next_cursor(&page, method)?;
+        let Some(next) = cursor.as_ref() else {
+            break;
+        };
+        if !seen_cursors.insert(next.clone()) {
+            return Err(McpProjectionError::Contract(format!(
+                "{method} repeated cursor '{next}'"
+            )));
+        }
+    }
+    if cursor.is_some() {
+        return Err(McpProjectionError::Contract(format!(
+            "{method} exceeded the {}-page boundary",
+            config.max_catalog_pages
+        )));
+    }
+    Ok(items)
+}
+
 pub(crate) async fn emit_catalog_as_inbound_artifacts(
     ctx: &InterfaceLiftContext,
     config: &McpInterfaceConfig,
@@ -908,36 +954,10 @@ pub(crate) async fn emit_catalog_as_inbound_artifacts(
     .await?;
 
     if client.capabilities().tools {
-        let mut tools = Vec::new();
-        let mut tool_bytes = 0;
-        let mut cursor = None;
-        let mut seen_cursors = std::collections::BTreeSet::new();
-        for _ in 0..config.max_catalog_pages {
-            let page = client.list_tools(cursor.as_deref()).await?;
-            extend_catalog(
-                &mut tools,
-                &mut tool_bytes,
-                required_array(&page, "tools/list", "tools")?,
-                "tools/list",
-                config.max_catalog_bytes,
-            )?;
-            enforce_catalog_bound("tools/list", tools.len(), config.max_catalog_items)?;
-            cursor = next_cursor(&page, "tools/list")?;
-            let Some(next) = cursor.as_ref() else {
-                break;
-            };
-            if !seen_cursors.insert(next.clone()) {
-                return Err(McpProjectionError::Contract(format!(
-                    "tools/list repeated cursor '{next}'"
-                )));
-            }
-        }
-        if cursor.is_some() {
-            return Err(McpProjectionError::Contract(format!(
-                "tools/list exceeded the {}-page boundary",
-                config.max_catalog_pages
-            )));
-        }
+        let tools = collect_catalog_pages(config, "tools/list", "tools", |cursor| async move {
+            client.list_tools(cursor.as_deref()).await
+        })
+        .await?;
         emit_inbound_value(
             ctx,
             "tool-catalog",
@@ -948,40 +968,13 @@ pub(crate) async fn emit_catalog_as_inbound_artifacts(
     }
 
     if client.capabilities().resources && config.tool_filter.is_none() {
-        let mut templates = Vec::new();
-        let mut template_bytes = 0;
-        let mut cursor = None;
-        let mut seen_cursors = std::collections::BTreeSet::new();
-        for _ in 0..config.max_catalog_pages {
-            let page = client.list_resource_templates(cursor.as_deref()).await?;
-            extend_catalog(
-                &mut templates,
-                &mut template_bytes,
-                required_array(&page, "resources/templates/list", "resourceTemplates")?,
-                "resources/templates/list",
-                config.max_catalog_bytes,
-            )?;
-            enforce_catalog_bound(
-                "resources/templates/list",
-                templates.len(),
-                config.max_catalog_items,
-            )?;
-            cursor = next_cursor(&page, "resources/templates/list")?;
-            let Some(next) = cursor.as_ref() else {
-                break;
-            };
-            if !seen_cursors.insert(next.clone()) {
-                return Err(McpProjectionError::Contract(format!(
-                    "resources/templates/list repeated cursor '{next}'"
-                )));
-            }
-        }
-        if cursor.is_some() {
-            return Err(McpProjectionError::Contract(format!(
-                "resources/templates/list exceeded the {}-page boundary",
-                config.max_catalog_pages
-            )));
-        }
+        let templates = collect_catalog_pages(
+            config,
+            "resources/templates/list",
+            "resourceTemplates",
+            |cursor| async move { client.list_resource_templates(cursor.as_deref()).await },
+        )
+        .await?;
         emit_inbound_value(
             ctx,
             "resource-templates",
@@ -993,36 +986,11 @@ pub(crate) async fn emit_catalog_as_inbound_artifacts(
         )
         .await?;
 
-        let mut resources = Vec::new();
-        let mut resource_bytes = 0;
-        let mut cursor = None;
-        let mut seen_cursors = std::collections::BTreeSet::new();
-        for _ in 0..config.max_catalog_pages {
-            let page = client.list_resources(cursor.as_deref()).await?;
-            extend_catalog(
-                &mut resources,
-                &mut resource_bytes,
-                required_array(&page, "resources/list", "resources")?,
-                "resources/list",
-                config.max_catalog_bytes,
-            )?;
-            enforce_catalog_bound("resources/list", resources.len(), config.max_catalog_items)?;
-            cursor = next_cursor(&page, "resources/list")?;
-            let Some(next) = cursor.as_ref() else {
-                break;
-            };
-            if !seen_cursors.insert(next.clone()) {
-                return Err(McpProjectionError::Contract(format!(
-                    "resources/list repeated cursor '{next}'"
-                )));
-            }
-        }
-        if cursor.is_some() {
-            return Err(McpProjectionError::Contract(format!(
-                "resources/list exceeded the {}-page boundary",
-                config.max_catalog_pages
-            )));
-        }
+        let resources =
+            collect_catalog_pages(config, "resources/list", "resources", |cursor| async move {
+                client.list_resources(cursor.as_deref()).await
+            })
+            .await?;
         for resource in &resources {
             resource
                 .get("uri")
@@ -1047,36 +1015,11 @@ pub(crate) async fn emit_catalog_as_inbound_artifacts(
         .await?;
     }
     if client.capabilities().prompts && config.tool_filter.is_none() {
-        let mut prompts = Vec::new();
-        let mut prompt_bytes = 0;
-        let mut cursor = None;
-        let mut seen_cursors = std::collections::BTreeSet::new();
-        for _ in 0..config.max_catalog_pages {
-            let page = client.list_prompts(cursor.as_deref()).await?;
-            extend_catalog(
-                &mut prompts,
-                &mut prompt_bytes,
-                required_array(&page, "prompts/list", "prompts")?,
-                "prompts/list",
-                config.max_catalog_bytes,
-            )?;
-            enforce_catalog_bound("prompts/list", prompts.len(), config.max_catalog_items)?;
-            cursor = next_cursor(&page, "prompts/list")?;
-            let Some(next) = cursor.as_ref() else {
-                break;
-            };
-            if !seen_cursors.insert(next.clone()) {
-                return Err(McpProjectionError::Contract(format!(
-                    "prompts/list repeated cursor '{next}'"
-                )));
-            }
-        }
-        if cursor.is_some() {
-            return Err(McpProjectionError::Contract(format!(
-                "prompts/list exceeded the {}-page boundary",
-                config.max_catalog_pages
-            )));
-        }
+        let prompts =
+            collect_catalog_pages(config, "prompts/list", "prompts", |cursor| async move {
+                client.list_prompts(cursor.as_deref()).await
+            })
+            .await?;
         emit_inbound_value(
             ctx,
             "prompt-catalog",

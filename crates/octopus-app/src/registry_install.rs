@@ -349,10 +349,10 @@ pub fn install_registry_with_progress(
         });
     }
 
-    validate_tree_entries(&active_registry, &active_registry, true)?;
+    validate_tree_entries(&active_registry, &active_registry)?;
     let source_id = load_source_identity(&source_registry)?;
     let manifest_path = active_registry.join(INSTALL_MANIFEST_FILE);
-    if let Some((installed, _)) = load_manifest(&manifest_path)? {
+    if let Some(installed) = load_manifest(&manifest_path)? {
         if installed.source_id != source_id {
             return Err(RegistryInstallError::SourceChanged {
                 manifest: manifest_path,
@@ -440,7 +440,7 @@ pub fn install_registry_with_progress(
         source_registry,
         files: source_files,
     };
-    write_manifest(&manifest_path, &manifest, None)?;
+    write_manifest(&manifest_path, &manifest)?;
     Ok(InstalledRegistry {
         root: active_registry,
         copied,
@@ -572,7 +572,6 @@ fn collect_source_directory(
 fn validate_tree_entries(
     root: &Path,
     directory: &Path,
-    allow_manifest: bool,
 ) -> Result<(), RegistryInstallError> {
     let entries =
         std::fs::read_dir(directory).map_err(|source| RegistryInstallError::ReadDirectory {
@@ -595,12 +594,9 @@ fn validate_tree_entries(
                 source,
             })?;
         if file_type.is_dir() {
-            validate_tree_entries(root, &path, allow_manifest)?;
+            validate_tree_entries(root, &path)?;
         } else if file_type.is_file() {
-            let relative = relative_key(root, &path)?;
-            if !allow_manifest && relative == INSTALL_MANIFEST_FILE {
-                return Err(RegistryInstallError::ReservedSourcePath { path });
-            }
+            relative_key(root, &path)?;
         } else {
             return Err(RegistryInstallError::UnsupportedEntry { path });
         }
@@ -725,9 +721,7 @@ fn file_mode(_metadata: &std::fs::Metadata) -> Option<u32> {
     None
 }
 
-fn load_manifest(
-    path: &Path,
-) -> Result<Option<(InstallManifest, InstalledFile)>, RegistryInstallError> {
+fn load_manifest(path: &Path) -> Result<Option<InstallManifest>, RegistryInstallError> {
     let mut file = match File::open(path) {
         Ok(file) => file,
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -738,19 +732,12 @@ fn load_manifest(
             });
         }
     };
-    let metadata = file
-        .metadata()
-        .map_err(|source| RegistryInstallError::EntryType {
-            path: path.to_path_buf(),
-            source,
-        })?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)
         .map_err(|source| RegistryInstallError::ReadFile {
             path: path.to_path_buf(),
             source,
         })?;
-    let previous = installed_bytes(&bytes, &metadata);
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|source| RegistryInstallError::ManifestParse {
             path: path.to_path_buf(),
@@ -763,7 +750,7 @@ fn load_manifest(
         .unwrap_or(0);
     match version {
         INSTALL_MANIFEST_VERSION => serde_json::from_value(value)
-            .map(|manifest| Some((manifest, previous)))
+            .map(Some)
             .map_err(|source| RegistryInstallError::ManifestParse {
                 path: path.to_path_buf(),
                 source,
@@ -855,14 +842,6 @@ fn prepare_copy_with_sync(
         });
     }
     prepare_bytes_with_sync(target, &bytes, Some(&source_metadata), sync)
-}
-
-fn prepare_bytes(
-    target: &Path,
-    bytes: &[u8],
-    source_metadata: Option<&std::fs::Metadata>,
-) -> Result<PreparedCopy, RegistryInstallError> {
-    prepare_bytes_with_sync(target, bytes, source_metadata, true)
 }
 
 fn prepare_bytes_with_sync(
@@ -969,6 +948,45 @@ fn installed_bytes(bytes: &[u8], metadata: &std::fs::Metadata) -> InstalledFile 
     }
 }
 
+fn read_verified_staged_bytes(copy: &PreparedCopy) -> Result<Vec<u8>, RegistryInstallError> {
+    if !std::fs::symlink_metadata(&copy.staged)
+        .map_err(|source| RegistryInstallError::ReadFile {
+            path: copy.staged.clone(),
+            source,
+        })?
+        .is_file()
+    {
+        return Err(RegistryInstallError::UnsupportedEntry {
+            path: copy.staged.clone(),
+        });
+    }
+    let mut file =
+        File::open(&copy.staged).map_err(|source| RegistryInstallError::ReadFile {
+            path: copy.staged.clone(),
+            source,
+        })?;
+    let metadata = file
+        .metadata()
+        .map_err(|source| RegistryInstallError::EntryType {
+            path: copy.staged.clone(),
+            source,
+        })?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|source| RegistryInstallError::ReadFile {
+            path: copy.staged.clone(),
+            source,
+        })?;
+    if installed_bytes(&bytes, &metadata) != copy.installed || bytes.len() as u64 != copy.bytes {
+        return Err(RegistryInstallError::Conflict {
+            path: copy.staged.clone(),
+            reason: "the prepared source bytes or permissions changed before publication"
+                .to_string(),
+        });
+    }
+    Ok(bytes)
+}
+
 fn commit_prepared_batch(
     active_registry: &Path,
     prepared: &[(&String, PreparedCopy)],
@@ -981,43 +999,7 @@ fn commit_prepared_batch(
         let mut payloads = Vec::with_capacity(chunk.len());
         for (relative, copy) in chunk {
             let target = active_registry.join(safe_relative_path(relative)?);
-            if !std::fs::symlink_metadata(&copy.staged)
-                .map_err(|source| RegistryInstallError::ReadFile {
-                    path: copy.staged.clone(),
-                    source,
-                })?
-                .is_file()
-            {
-                return Err(RegistryInstallError::UnsupportedEntry {
-                    path: copy.staged.clone(),
-                });
-            }
-            let mut file =
-                File::open(&copy.staged).map_err(|source| RegistryInstallError::ReadFile {
-                    path: copy.staged.clone(),
-                    source,
-                })?;
-            let metadata = file
-                .metadata()
-                .map_err(|source| RegistryInstallError::EntryType {
-                    path: copy.staged.clone(),
-                    source,
-                })?;
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)
-                .map_err(|source| RegistryInstallError::ReadFile {
-                    path: copy.staged.clone(),
-                    source,
-                })?;
-            if installed_bytes(&bytes, &metadata) != copy.installed
-                || bytes.len() as u64 != copy.bytes
-            {
-                return Err(RegistryInstallError::Conflict {
-                    path: copy.staged.clone(),
-                    reason: "the prepared source bytes or permissions changed before publication"
-                        .to_string(),
-                });
-            }
+            let bytes = read_verified_staged_bytes(copy)?;
             targets.push(target);
             payloads.push(bytes);
         }
@@ -1076,42 +1058,7 @@ fn commit_prepared_copy(
     let receipt = if let Some(receipt) = historical {
         receipt
     } else {
-        if !std::fs::symlink_metadata(&copy.staged)
-            .map_err(|source| RegistryInstallError::ReadFile {
-                path: copy.staged.clone(),
-                source,
-            })?
-            .is_file()
-        {
-            return Err(RegistryInstallError::UnsupportedEntry {
-                path: copy.staged.clone(),
-            });
-        }
-        let mut file =
-            File::open(&copy.staged).map_err(|source| RegistryInstallError::ReadFile {
-                path: copy.staged.clone(),
-                source,
-            })?;
-        let metadata = file
-            .metadata()
-            .map_err(|source| RegistryInstallError::EntryType {
-                path: copy.staged.clone(),
-                source,
-            })?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)
-            .map_err(|source| RegistryInstallError::ReadFile {
-                path: copy.staged.clone(),
-                source,
-            })?;
-        if installed_bytes(&bytes, &metadata) != copy.installed || bytes.len() as u64 != copy.bytes
-        {
-            return Err(RegistryInstallError::Conflict {
-                path: copy.staged.clone(),
-                reason: "the prepared source bytes or permissions changed before publication"
-                    .to_string(),
-            });
-        }
+        let bytes = read_verified_staged_bytes(copy)?;
         guard
             .publish_retained(
                 &copy.operation_id,
@@ -1195,7 +1142,6 @@ fn check_publication(
 fn write_manifest(
     path: &Path,
     manifest: &InstallManifest,
-    previous: Option<&InstalledFile>,
 ) -> Result<PublicationReceipt, RegistryInstallError> {
     let mut bytes = serde_json::to_vec_pretty(manifest).map_err(|source| {
         RegistryInstallError::EncodeManifest {
@@ -1204,8 +1150,8 @@ fn write_manifest(
         }
     })?;
     bytes.push(b'\n');
-    let copy = prepare_bytes(path, &bytes, None)?;
-    commit_prepared_copy(&copy, path, previous)
+    let copy = prepare_bytes_with_sync(path, &bytes, None, true)?;
+    commit_prepared_copy(&copy, path, None)
 }
 
 fn temp_path(path: &Path, attempt: &str) -> PathBuf {

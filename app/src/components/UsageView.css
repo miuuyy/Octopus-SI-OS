@@ -600,8 +600,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .usage-refresh.is-loading .glyph,
-  .usage-provider-track > span {
+  :root:not(.full-motion) .usage-refresh.is-loading .glyph,
+  :root:not(.full-motion) .usage-provider-track > span {
+    animation: none;
     transition: none;
   }
 }

@@ -469,5 +469,58 @@ class SlackLifeTests(unittest.TestCase):
             self.life.read_ledger(8, 128, 1024)
 
 
+    def test_outbound_loop_survives_read_and_cursor_errors_and_ws_closes_on_failure(self):
+        class StopLoop(BaseException):
+            pass
+
+        calls = {"read": 0, "commit": 0, "process": 0}
+
+        def flaky_read(next_seq, config=None):
+            calls["read"] += 1
+            if calls["read"] == 1:
+                raise RuntimeError("partial ledger row")
+            if calls["read"] == 2:
+                return [(0, None, "run_a")]
+            raise StopLoop
+
+        def flaky_commit(next_seq):
+            calls["commit"] += 1
+            if calls["commit"] == 1:
+                raise OSError("transient disk error")
+
+        def process(api, config, seq, content, run):
+            calls["process"] += 1
+
+        with mock.patch.object(self.life, "load_cursor", return_value=0), \
+             mock.patch.object(self.life, "read_outbound", side_effect=flaky_read), \
+             mock.patch.object(self.life, "process_request", side_effect=process), \
+             mock.patch.object(self.life, "commit_cursor", side_effect=flaky_commit), \
+             mock.patch.object(self.life.time, "sleep", return_value=None):
+            with self.assertRaises(StopLoop):
+                self.life.outbound_loop(object(), self.config)
+        self.assertEqual(calls, {"read": 3, "commit": 2, "process": 1})
+
+        class FakeSock:
+            def __init__(self):
+                self.closed = False
+            def sendall(self, data):
+                pass
+            def recv(self, size):
+                return b"HTTP/1.1 500 Fail\r\n\r\n"
+            def close(self):
+                self.closed = True
+
+        import slack_wire
+        fake_raw = FakeSock()
+        fake_tls = FakeSock()
+        fake_ctx = mock.Mock()
+        fake_ctx.wrap_socket.return_value = fake_tls
+        with mock.patch.object(slack_wire.socket, "create_connection", return_value=fake_raw), \
+             mock.patch.object(slack_wire.ssl, "create_default_context", return_value=fake_ctx):
+            with self.assertRaises(SlackWireError):
+                WebSocket("wss://example.slack.com/link", 1000, 65536).connect()
+        self.assertTrue(fake_tls.closed)
+
+
 if __name__ == "__main__":
     unittest.main()

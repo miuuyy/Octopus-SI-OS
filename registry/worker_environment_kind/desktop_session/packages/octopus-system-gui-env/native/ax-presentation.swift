@@ -410,7 +410,7 @@ struct DesktopAXRenderedTree {
             let positions = after.compactMap { node in prior[node.id].map { (node.id, $0.0) } }
             let retained = Self.orderedSubset(positions)
             for (offset, node) in after.enumerated() {
-                if let (_, previous) = prior.removeValue(forKey: node.id), retained.contains(node.id) {
+                if retained.contains(node.id), let (_, previous) = prior.removeValue(forKey: node.id) {
                     changes.append(Change(path: parent + [offset], priority: previous.text == node.text ? 0 : 3, node: node))
                     queue.append((parent + [offset], previous.children, node.children))
                 } else { changes.append(Change(path: parent + [offset], priority: 2, node: node)) }

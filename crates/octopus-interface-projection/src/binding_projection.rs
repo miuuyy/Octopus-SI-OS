@@ -5,14 +5,6 @@ use octopus_interfaces::{Direction, InterfaceDescriptor};
 pub use octopus_ledger::AttachedInterfaceBinding;
 use octopus_policy::FormedPolicy;
 
-pub fn direction_accepts_inbound(direction: Direction) -> bool {
-    matches!(direction, Direction::Inbound | Direction::Bidirectional)
-}
-
-pub fn direction_accepts_outbound(direction: Direction) -> bool {
-    matches!(direction, Direction::Outbound | Direction::Bidirectional)
-}
-
 pub fn interface_map(
     interfaces: &[(DescriptorName, InterfaceDescriptor)],
 ) -> BTreeMap<InterfaceId, InterfaceDescriptor> {

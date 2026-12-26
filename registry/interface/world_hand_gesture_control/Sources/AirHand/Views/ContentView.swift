@@ -55,9 +55,6 @@ struct ContentView: View {
         if InputSource(rawValue: model.settings.inputSource) == .phone,
            let image = model.phoneStream.lastFrame {
             frameImage(image)
-        } else if InputSource(rawValue: model.settings.inputSource) == .camera {
-            CameraPreview(session: model.camera.session, mirrorX: model.settings.previewMirrorX)
-                .background(Color.black)
         } else {
             CameraPreview(session: model.camera.session, mirrorX: model.settings.previewMirrorX)
                 .background(Color.black)
@@ -423,33 +420,6 @@ struct SliderRow: View {
             }
             Slider(value: $value, in: range)
         }
-    }
-}
-
-struct CurlBars: View {
-    var curls: FingerCurls
-
-    var body: some View {
-        VStack(spacing: 6) {
-            bar("Thumb", curls.thumb)
-            bar("Index", curls.index)
-            bar("Middle", curls.middle)
-            bar("Ring", curls.ring)
-            bar("Little", curls.little)
-        }
-    }
-
-    private func bar(_ title: String, _ value: Double) -> some View {
-        HStack {
-            Text(title)
-                .frame(width: 52, alignment: .leading)
-            ProgressView(value: value)
-            Text(String(format: "%.2f", value))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 38, alignment: .trailing)
-        }
-        .font(.caption)
     }
 }
 

@@ -8,6 +8,7 @@ const fixtureConnectionModule = require("./fixtureConnectionModule.cjs");
 const { applicationInterfaceUsage, applicationUsage } = require("./projection/applicationCatalog.cjs");
 const { summarizeMovementRows } = require("./projection/movementSummary.cjs");
 const { resolveJsonPointer } = require("./projection/privateConfiguration.cjs");
+const { requiredString } = require("./projection/values.cjs");
 
 const FIXTURE_ROOT_EE_ID = "lab_ee_home";
 const FIXTURE_PRIMARY_PROJECT_ID = "lab_project_lumen";
@@ -418,6 +419,8 @@ function createFixtureProjectionStore(options = {}) {
         writable: true,
         os_root_ee_id: FIXTURE_ROOT_EE_ID,
         turn_open: false,
+        turn_state: "idle",
+        last_movement_seq: 0,
         ee_id: String(request?.eeId || data.eeInstances[0]?.ee_id || ""),
         ee_goal: String(data.eeInstances.find((environment) => environment.ee_id === request?.eeId)?.goal || ""),
         ee_template_name: String(data.eeInstances.find((environment) => environment.ee_id === request?.eeId)?.template_name || ""),
@@ -448,6 +451,8 @@ function createFixtureProjectionStore(options = {}) {
     const turnId = events.turnId(messageId);
     messages.push(events.user({ id: messageId, text, createdAtMs: now, seq, attachments: fixtureChatAttachments(request?.attachments) }));
     chat.turn_open = true;
+    chat.turn_state = "waiting";
+    chat.last_movement_seq = seq;
     chat.updated_at_ms = now;
     chat.message_count = messages.length;
     generation += 1;
@@ -457,7 +462,8 @@ function createFixtureProjectionStore(options = {}) {
         if (!pendingChatReplies.has(runId)) return;
         const createdAtMs = Date.now();
         const id = `${messageId}-${activity.suffix}`;
-        const base = { id, turnId, createdAtMs, seq: nextFixtureChatSeq(data) };
+        const activitySeq = nextFixtureChatSeq(data);
+        const base = { id, turnId, createdAtMs, seq: activitySeq };
         messages.push(activity.kind === "turn_started"
           ? events.turnStarted(base)
           : activity.kind === "reasoning"
@@ -467,6 +473,8 @@ function createFixtureProjectionStore(options = {}) {
               : activity.kind === "file_change"
                 ? events.fileChange({ ...base, changes: activity.changes })
                 : events.tool({ ...base, tool: activity.tool, args: activity.args, body: activity.body }));
+        chat.turn_state = "working";
+        chat.last_movement_seq = activitySeq;
         chat.updated_at_ms = createdAtMs;
         chat.message_count = messages.length;
         generation += 1;
@@ -485,8 +493,11 @@ function createFixtureProjectionStore(options = {}) {
       const previous = messages.findLast((message) => message.event_data?.context_window_usage);
       const contextTokens = (Number(previous?.event_data?.context_window_usage?.used_tokens) || 18_000) + 7_400;
       messages.push(events.finalAnswer({ id: `${messageId}-final`, turnId, text: finalText, createdAtMs: replyAt, seq: nextFixtureChatSeq(data), contextTokens, latencyMs: replyAt - now }));
-      messages.push(events.turnCompleted({ id: `${messageId}-turn-completed`, turnId, startedAtMs: now, finalId: `${messageId}-final`, finalText, createdAtMs: replyAt + 1, seq: nextFixtureChatSeq(data) }));
+      const completedSeq = nextFixtureChatSeq(data);
+      messages.push(events.turnCompleted({ id: `${messageId}-turn-completed`, turnId, startedAtMs: now, finalId: `${messageId}-final`, finalText, createdAtMs: replyAt + 1, seq: completedSeq }));
       chat.turn_open = false;
+      chat.turn_state = "idle";
+      chat.last_movement_seq = completedSeq;
       chat.updated_at_ms = replyAt;
       chat.message_count = messages.length;
       generation += 1;
@@ -537,9 +548,11 @@ function createFixtureProjectionStore(options = {}) {
     const previous = messages.findLast((message) => message.event_data?.context_window_usage);
     const contextTokens = (Number(previous?.event_data?.context_window_usage?.used_tokens) || 18_000) + 3_200;
     messages.push(events.finalAnswer({ id: `${requestId}-final`, turnId, text: finalText, createdAtMs: now + 1, seq: nextFixtureChatSeq(data), contextTokens, latencyMs: now - pending.created_at_ms }));
-    messages.push(events.turnCompleted({ id: `${requestId}-turn-completed`, turnId, startedAtMs: pending.created_at_ms, finalId: `${requestId}-final`, finalText, createdAtMs: now + 2, seq: nextFixtureChatSeq(data) }));
+    const completedSeq = nextFixtureChatSeq(data);
+    messages.push(events.turnCompleted({ id: `${requestId}-turn-completed`, turnId, startedAtMs: pending.created_at_ms, finalId: `${requestId}-final`, finalText, createdAtMs: now + 2, seq: completedSeq }));
     chat.turn_open = false;
     chat.turn_state = "idle";
+    chat.last_movement_seq = completedSeq;
     chat.updated_at_ms = now;
     chat.message_count = messages.length;
     generation += 1;
@@ -580,6 +593,7 @@ function createFixtureProjectionStore(options = {}) {
       error: false,
       terminal: true,
     }));
+    chat.last_movement_seq = seq;
     chat.updated_at_ms = createdAtMs;
     chat.message_count = data.chatMessages[runId].length;
     generation += 1;
@@ -616,7 +630,7 @@ function createFixtureProjectionStore(options = {}) {
       ? Array.from(new Set([...current, pinnedId]))
       : current.filter((id) => id !== artifactId);
     chat.pinned_context_items = request.pinned && request.excerpt
-      ? [...currentItems, {
+      ? [...currentItems.filter((item) => item.artifact_id !== pinnedId), {
           artifact_id: pinnedId,
           source_artifact_id: artifactId,
           source_message_id: request.excerpt.sourceMessageId,
@@ -1067,8 +1081,6 @@ function buildFixtureProjection() {
     warning_count: 0,
     descriptor_filename: row.descriptor_filename,
   }));
-  const runtimeDescriptors = [fixtureRow({ descriptor_id: "lab_runtime_voice_widget", kind: "client_surface", name: "voice_status", created_by_ee: eeInstances[0].ee_id, accepted_at: at(1) })];
-  const descriptorMutations = [fixtureRow({ mutation_id: "lab_mutation_1", status: "accepted", kind: "client_surface", name: "voice_status", descriptor_id: runtimeDescriptors[0].descriptor_id })];
   const transferTargets = bindings.filter((item) => item.direction === "inbound").map((binding) => fixtureRow({
     target_id: `${binding.interface_id}:${binding.run_id}:${binding.checkpoint_id}`,
     interface_id: binding.interface_id,
@@ -1245,8 +1257,6 @@ function buildFixtureProjection() {
     verifiers,
     policy,
     descriptorInventory,
-    runtimeDescriptors,
-    descriptorMutations,
     descriptorKinds,
     artifactLabels,
     markKinds,
@@ -2899,12 +2909,6 @@ function limitRows(rows, params) {
 
 function fixtureRow(value) {
   return { ...value, projection_source: "lab" };
-}
-
-function requiredString(value, field) {
-  const text = typeof value === "string" ? value.trim() : "";
-  if (!text) throw new Error(`${field} is required`);
-  return text;
 }
 
 function fixtureChatSearch(data, params) {

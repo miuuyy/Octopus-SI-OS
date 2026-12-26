@@ -4,16 +4,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-pub use octopus_interface_transport::capture_spawned_artifact;
+pub use octopus_interface_transport::{
+    BoundedJsonLineReader, capture_spawned_artifact, interface_descriptor_from_process_env,
+    serialize_bounded_json_line,
+};
 use octopus_interfaces::ledger_wake::{HostedLedgerWake, LedgerWakeSource};
 #[cfg(not(target_os = "macos"))]
-use octopus_interfaces::ledger_wake::LedgerChangeWatch;
+pub use octopus_interfaces::ledger_wake::LedgerChangeWatch;
 use octopus_descriptors::InterfaceId;
 use octopus_interface_transport::{
     ActivationStart, ActivationStartFn, InterfaceActivationArrival, InterfaceHostIoLimits,
-    InterfaceLiftContext, InterfaceLiftFn, SystemInterfaceEmission,
-    SystemInterfaceEmissionArtifact, INTERFACE_HOST_IO_LIMITS_ENV,
-    RESOLVED_INTERFACE_DESCRIPTOR_ENV,
+    InterfaceLiftContext, InterfaceLiftFn, SpawnedEvidenceLine, SpawnedLifeEmissionArtifact,
+    SpawnedLifeInput, SpawnedLifeOutput, SystemInterfaceEmission, SystemInterfaceEmissionArtifact,
+    INTERFACE_HOST_IO_LIMITS_ENV, RESOLVED_INTERFACE_DESCRIPTOR_ENV, read_bounded_line,
+    validate_retained_delivery_id,
 };
 use octopus_interfaces::{
     ArtifactBindingPayload, ArtifactBindingPayloadSet, DeliveryVerdict, InterfaceArtifactFile,
@@ -21,7 +25,7 @@ use octopus_interfaces::{
     InvocationMetadata,
 };
 use octopus_ledger::{
-    decode_durable_movement_route, ArtifactRef, Endpoint, Movement, MovementKind,
+    decode_durable_movement_route, ArtifactRef, ContentHash, Endpoint, Movement, MovementKind,
 };
 use octopus_ledger_index::{LedgerSqliteReader, AUTHORITATIVE_LEDGER_SCAN_MOVEMENT_BUDGET};
 use octopus_ledger_store::DurableMovementDecoder;
@@ -115,100 +119,8 @@ pub async fn run_descriptor_activation_life(
     Ok(())
 }
 
-fn validate_host_io_limits(limits: InterfaceHostIoLimits) -> Result<(), String> {
-    limits.validate()
-}
-
-pub struct BoundedJsonLineReader<R> {
-    reader: tokio::io::BufReader<R>,
-    buffer: Vec<u8>,
-    maximum_bytes: usize,
-}
-
-impl<R> BoundedJsonLineReader<R>
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    pub fn new(reader: R, maximum_bytes: u64) -> Result<Self, String> {
-        let maximum_bytes = usize::try_from(maximum_bytes)
-            .map_err(|_| "protocol frame ceiling exceeds host address space".to_string())?;
-        if maximum_bytes == 0 {
-            return Err("protocol frame ceiling must be positive".to_string());
-        }
-        Ok(Self {
-            reader: tokio::io::BufReader::new(reader),
-            buffer: Vec::new(),
-            maximum_bytes,
-        })
-    }
-
-    pub async fn next_line(&mut self) -> Result<Option<String>, String> {
-        use tokio::io::AsyncBufReadExt;
-
-        self.buffer.clear();
-        loop {
-            let available = self
-                .reader
-                .fill_buf()
-                .await
-                .map_err(|error| format!("protocol output read failed: {error}"))?;
-            if available.is_empty() {
-                if self.buffer.is_empty() {
-                    return Ok(None);
-                }
-                return Err("protocol output ended with an unterminated frame".to_string());
-            }
-            let newline = available.iter().position(|byte| *byte == b'\n');
-            let take = newline.map_or(available.len(), |index| index + 1);
-            if take > self.maximum_bytes.saturating_sub(self.buffer.len()) {
-                return Err(format!(
-                    "protocol output frame exceeds declared ceiling of {} bytes",
-                    self.maximum_bytes
-                ));
-            }
-            self.buffer.extend_from_slice(&available[..take]);
-            self.reader.consume(take);
-            if newline.is_some() {
-                if self.buffer.last() == Some(&b'\n') {
-                    self.buffer.pop();
-                }
-                if self.buffer.last() == Some(&b'\r') {
-                    self.buffer.pop();
-                }
-                return self.finish_line().map(Some);
-            }
-        }
-    }
-
-    fn finish_line(&mut self) -> Result<String, String> {
-        String::from_utf8(std::mem::take(&mut self.buffer))
-            .map_err(|error| format!("protocol output is not UTF-8: {error}"))
-    }
-}
-
-pub fn serialize_bounded_json_line<T: serde::Serialize>(
-    value: &T,
-    maximum_bytes: u64,
-    name: &str,
-) -> Result<Vec<u8>, String> {
-    let maximum_bytes = usize::try_from(maximum_bytes)
-        .map_err(|_| "protocol frame ceiling exceeds host address space".to_string())?;
-    if maximum_bytes == 0 {
-        return Err("protocol frame ceiling must be positive".to_string());
-    }
-    let mut bytes =
-        serde_json::to_vec(value).map_err(|error| format!("{name} did not serialize: {error}"))?;
-    bytes.push(b'\n');
-    if bytes.len() > maximum_bytes {
-        return Err(format!(
-            "{name} exceeds declared ceiling of {maximum_bytes} bytes"
-        ));
-    }
-    Ok(bytes)
-}
-
 pub async fn drain_bounded_stderr<R>(
-    mut reader: R,
+    reader: R,
     maximum_bytes: u64,
     interface: InterfaceId,
     process_name: &'static str,
@@ -216,136 +128,14 @@ pub async fn drain_bounded_stderr<R>(
 where
     R: tokio::io::AsyncRead + Unpin,
 {
-    use tokio::io::AsyncReadExt;
-
-    let mut observed = 0_u64;
-    let mut digest = blake3::Hasher::new();
-    let mut buffer = [0_u8; 8192];
-    loop {
-        let read = match reader.read(&mut buffer).await {
-            Ok(0) => break,
-            Ok(read) => read,
-            Err(error) => {
-                return Err(format!(
-                    "interface '{}' {process_name} stderr read failed: {error}",
-                    interface.as_str()
-                ));
-            }
-        };
-        observed = observed.checked_add(read as u64).ok_or_else(|| {
-            format!(
-                "interface '{}' {process_name} stderr byte count overflowed",
-                interface.as_str()
-            )
-        })?;
-        digest.update(&buffer[..read]);
-        if observed > maximum_bytes {
-            return Err(format!(
-                "interface '{}' {process_name} stderr exceeded declared ceiling of {maximum_bytes} bytes after {observed} bytes (digest {})",
-                interface.as_str(),
-                digest.finalize().to_hex()
-            ));
-        }
-    }
-    if observed > 0 {
-        let digest = digest.finalize().to_hex().to_string();
-        tracing::warn!(
-            interface = interface.as_str(),
-            process = process_name,
-            stderr_digest = digest,
-            observed_bytes = observed,
-            "spawned process wrote private stderr diagnostics"
-        );
-    }
-    Ok(())
-}
-
-pub fn interface_descriptor_from_process_env(
-    interface: &InterfaceId,
-) -> Result<Option<octopus_interfaces::InterfaceDescriptor>, String> {
-    let Some(bytes) = std::env::var_os(RESOLVED_INTERFACE_DESCRIPTOR_ENV) else {
-        return Ok(None);
-    };
-    let bytes = bytes.into_string().map_err(|_| {
-        format!(
-            "{RESOLVED_INTERFACE_DESCRIPTOR_ENV} is not valid UTF-8 for interface '{}'",
-            interface.as_str()
-        )
-    })?;
-    let descriptor = octopus_descriptors::parse_strict::<octopus_interfaces::InterfaceDescriptor>(
-        bytes.as_bytes(),
+    octopus_interface_transport::drain_bounded_stderr(
+        reader,
+        maximum_bytes,
+        interface,
+        process_name,
+        None,
     )
-    .map_err(|error| {
-        format!(
-            "{RESOLVED_INTERFACE_DESCRIPTOR_ENV} is malformed for interface '{}': {error}",
-            interface.as_str()
-        )
-    })?;
-    if descriptor.id != *interface || !descriptor.has_interface_driver() {
-        return Err(format!(
-            "{RESOLVED_INTERFACE_DESCRIPTOR_ENV} does not describe executable interface '{}'",
-            interface.as_str()
-        ));
-    }
-    Ok(Some(descriptor))
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SpawnedEvidenceLine {
-    interface_id: String,
-    artifact_id: String,
-    label: String,
-    bytes: Vec<u8>,
-}
-
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum SpawnedLifeOutput {
-    Ready,
-    WaitForLedger,
-    Arrival {
-        request_id: Option<u64>,
-        artifact_manifest_path: PathBuf,
-        evidence: Vec<SpawnedEvidenceLine>,
-    },
-    RetainedArrival {
-        request_id: u64,
-        delivery_id: String,
-        artifact_manifest_path: PathBuf,
-        evidence: Vec<SpawnedEvidenceLine>,
-    },
-    SystemEmission {
-        request_id: u64,
-        artifact: SpawnedLifeEmissionArtifact,
-        source_movement_seq: u64,
-        to_interface: String,
-    },
-    Asleep {
-        through_seq: Option<u64>,
-        sockets: Vec<PathBuf>,
-    },
-}
-
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "carrier", rename_all = "snake_case", deny_unknown_fields)]
-enum SpawnedLifeEmissionArtifact {
-    Materialized { artifact_manifest_path: PathBuf },
-    Reference { artifact: ArtifactRef },
-}
-
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum SpawnedLifeInput {
-    LedgerChanged,
-    DeliveryVerdict {
-        request_id: u64,
-        verdict: DeliveryVerdict,
-    },
-    RetainedDelivery {
-        request_id: u64,
-        delivery: Result<octopus_ledger::ArtifactDelivery, String>,
-    },
+    .await
 }
 
 pub async fn run_spawned_interface_life(life: InterfaceLiftFn) -> Result<(), String> {
@@ -411,7 +201,7 @@ fn optional_spawned_env_path(name: &str) -> PathBuf {
         .unwrap_or_default()
 }
 
-fn spawned_context_from_env(
+pub fn spawned_context_from_env(
     arrivals: tokio::sync::mpsc::Sender<InterfaceActivationArrival>,
     emissions: tokio::sync::mpsc::Sender<SystemInterfaceEmission>,
 ) -> Result<InterfaceLiftContext, String> {
@@ -519,29 +309,7 @@ async fn pump_spawned_life_outputs_to(
             emission = emissions.recv() => {
                 let emission = emission
                     .ok_or_else(|| "spawned life system-emission channel closed".to_string())?;
-                let (artifact, _from_interface, source_movement_seq, to_interface, verdict_tx) =
-                    emission.into_parts();
-                let request_id = register_required_spawned_verdict(
-                    &pending,
-                    &mut next_request_id,
-                    verdict_tx,
-                )
-                .await?;
-                SpawnedLifeOutput::SystemEmission {
-                    request_id,
-                    artifact: match artifact {
-                        SystemInterfaceEmissionArtifact::Materialized(artifact) => {
-                            SpawnedLifeEmissionArtifact::Materialized {
-                                artifact_manifest_path: artifact.manifest_path().to_path_buf(),
-                            }
-                        }
-                        SystemInterfaceEmissionArtifact::Reference(artifact) => {
-                            SpawnedLifeEmissionArtifact::Reference { artifact }
-                        }
-                    },
-                    source_movement_seq,
-                    to_interface: to_interface.as_str().to_string(),
-                }
+                spawned_system_emission_output(emission, &pending, &mut next_request_id).await?
             }
         };
         let bytes =
@@ -553,6 +321,32 @@ async fn pump_spawned_life_outputs_to(
         }
         written?;
     }
+}
+
+async fn spawned_system_emission_output(
+    emission: SystemInterfaceEmission,
+    pending: &PendingRequests,
+    next_request_id: &mut u64,
+) -> Result<SpawnedLifeOutput, String> {
+    let (artifact, _from_interface, source_movement_seq, to_interface, verdict_tx) =
+        emission.into_parts();
+    let request_id =
+        register_required_spawned_verdict(pending, next_request_id, verdict_tx).await?;
+    Ok(SpawnedLifeOutput::SystemEmission {
+        request_id,
+        artifact: match artifact {
+            SystemInterfaceEmissionArtifact::Materialized(artifact) => {
+                SpawnedLifeEmissionArtifact::Materialized {
+                    artifact_manifest_path: artifact.manifest_path().to_path_buf(),
+                }
+            }
+            SystemInterfaceEmissionArtifact::Reference(artifact) => {
+                SpawnedLifeEmissionArtifact::Reference { artifact }
+            }
+        },
+        source_movement_seq,
+        to_interface: to_interface.as_str().to_string(),
+    })
 }
 
 async fn spawned_arrival_output(
@@ -570,6 +364,7 @@ async fn spawned_arrival_output(
     }).collect();
     match (verdict_tx, retained) {
         (None, Some(retained)) => {
+            validate_retained_delivery_id(&retained.id)?;
             let request_id = register_spawned_reply(pending, next_request_id, SpawnedReply::Retained(retained.reply)).await?;
             Ok(SpawnedLifeOutput::RetainedArrival { request_id, delivery_id: retained.id, artifact_manifest_path, evidence })
         }
@@ -716,29 +511,7 @@ fn read_bounded_ledger_line<R: BufRead>(
     buffer: &mut Vec<u8>,
     maximum_bytes: u64,
 ) -> Result<usize, String> {
-    let maximum_bytes = usize::try_from(maximum_bytes)
-        .map_err(|_| "ledger row ceiling exceeds host address space".to_string())?;
-    buffer.clear();
-    loop {
-        let available = reader
-            .fill_buf()
-            .map_err(|error| format!("ledger read failed: {error}"))?;
-        if available.is_empty() {
-            return Ok(buffer.len());
-        }
-        let newline = available.iter().position(|byte| *byte == b'\n');
-        let take = newline.map_or(available.len(), |index| index + 1);
-        if take > maximum_bytes.saturating_sub(buffer.len()) {
-            return Err(format!(
-                "ledger row exceeds declared interface ceiling of {maximum_bytes} bytes"
-            ));
-        }
-        buffer.extend_from_slice(&available[..take]);
-        reader.consume(take);
-        if newline.is_some() {
-            return Ok(buffer.len());
-        }
-    }
+    read_bounded_line(reader, buffer, maximum_bytes, "ledger row")
 }
 
 fn complete_ledger_json_line(line: &[u8]) -> Option<&[u8]> {
@@ -803,6 +576,7 @@ impl LedgerReplayReader {
             false,
             maximum_movements,
             Some(self.end_offset),
+            false,
         )?;
         self.exhausted = !self.reader.resume_without_wait;
         Ok(Some(batch))
@@ -821,32 +595,12 @@ impl LedgerReplayReader {
         &self,
         movement: Movement,
     ) -> Result<InterfaceInvocationEnvelope, String> {
-        if movement.kind != MovementKind::InterfaceOutbound
-            || movement.to != Endpoint::Interface(self.reader.interface.clone())
-        {
-            return Err("replayed movement is not an outbound to this interface".into());
-        }
-        let metadata = movement
-            .invocation_metadata
-            .as_ref()
-            .and_then(|value| value.invocation())
-            .cloned()
-            .filter(|metadata| {
-                metadata
-                    .runtime()
-                    .is_some_and(|runtime| runtime.interface == self.reader.interface)
-            })
-            .ok_or("replayed movement carries mismatched invocation coordinates")?;
-        self.reader.envelope(&OwnOutboundMovement {
-            movement,
-            metadata: Ok(metadata),
-            cursor: TailCursor::default(),
-        })
+        self.reader.envelope_for_movement(&movement)
     }
 }
 
 #[cfg(target_os = "macos")]
-struct LedgerChangeWatch {
+pub struct LedgerChangeWatch {
     events: tokio::sync::mpsc::UnboundedReceiver<Result<(), String>>,
     queue: std::os::fd::RawFd,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -910,7 +664,7 @@ impl LedgerTailReader {
                 ctx.interface.as_str()
             ));
         }
-        validate_host_io_limits(host_io_limits)?;
+        host_io_limits.validate()?;
         let var_dir = ctx.interface_var_dir();
         #[cfg(unix)]
         std::fs::create_dir_all(&var_dir).map_err(|e| {
@@ -977,7 +731,7 @@ impl LedgerTailReader {
         if !ctx.movements_path.is_absolute() || !ctx.blobs_dir.is_absolute() {
             return Err("ledger reader requires absolute ledger and blob read handles".into());
         }
-        validate_host_io_limits(host_io_limits)?;
+        host_io_limits.validate()?;
         let decoder = DurableMovementDecoder::for_log(&ctx.movements_path);
         Ok(Self {
             interface: ctx.interface.clone(),
@@ -1003,7 +757,7 @@ impl LedgerTailReader {
     }
 
     pub fn read_new(&mut self) -> Result<Vec<OwnOutboundMovement>, String> {
-        self.read_from(self.cursor, true, usize::MAX, None)
+        self.read_from(self.cursor, true, usize::MAX, None, false)
     }
 
     pub fn read_new_uncommitted_limit(
@@ -1013,7 +767,17 @@ impl LedgerTailReader {
         if maximum_movements == 0 {
             return Ok(Vec::new());
         }
-        self.read_from(self.pending_cursor, false, maximum_movements, None)
+        self.read_from(self.pending_cursor, false, maximum_movements, None, false)
+    }
+
+    pub fn read_new_uncommitted_with_refusals_limit(
+        &mut self,
+        maximum_movements: usize,
+    ) -> Result<Vec<OwnOutboundMovement>, String> {
+        if maximum_movements == 0 {
+            return Ok(Vec::new());
+        }
+        self.read_from(self.pending_cursor, false, maximum_movements, None, true)
     }
 
     fn read_from(
@@ -1022,6 +786,7 @@ impl LedgerTailReader {
         advance_empty_scan: bool,
         maximum_movements: usize,
         end_offset: Option<u64>,
+        include_refusals: bool,
     ) -> Result<Vec<OwnOutboundMovement>, String> {
         let file = match std::fs::File::open(&self.movements_path) {
             Ok(file) => file,
@@ -1093,7 +858,11 @@ impl LedgerTailReader {
         while scanned_rows < AUTHORITATIVE_LEDGER_SCAN_MOVEMENT_BUDGET
             && scanned.offset < ledger_len
         {
-            if let Some((seq, offset)) = prefix.and_then(|p| p.foreign_gap(scanned.seq, scanned.offset, ledger_len)) {
+            if let Some((seq, offset)) = (!include_refusals)
+                .then_some(prefix)
+                .flatten()
+                .and_then(|p| p.foreign_gap(scanned.seq, scanned.offset, ledger_len))
+            {
                 // Check the cursor/offset pair in authoritative bytes; an old or
                 // malformed cursor must not turn a future delivery into an empty scan.
                 read_bounded_ledger_line(&mut reader, &mut line, self.host_io_limits.max_control_frame_bytes)?;
@@ -1150,7 +919,10 @@ impl LedgerTailReader {
             let addressed_here = route.kind == MovementKind::InterfaceOutbound
                 && matches!(&route.from, Endpoint::Interface(_))
                 && matches!(&route.to, Endpoint::Interface(target) if target == &self.interface);
-            if !addressed_here {
+            let refused_here = include_refusals
+                && route.kind == MovementKind::DeliveryRefused
+                && matches!(&route.from, Endpoint::Interface(source) if source == &self.interface);
+            if !addressed_here && !refused_here {
                 continue;
             }
             let movement = self
@@ -1162,38 +934,7 @@ impl LedgerTailReader {
                         self.interface.as_str()
                     )
                 })?;
-            let metadata = movement
-                .invocation_metadata
-                .as_ref()
-                .ok_or_else(|| {
-                    format!(
-                        "outbound movement seq {} for interface '{}' carries no invocation metadata",
-                        movement.seq.0,
-                        self.interface.as_str()
-                    )
-                })
-                .and_then(|value| {
-                    value.invocation().cloned().ok_or_else(|| {
-                        format!(
-                            "outbound movement seq {} for interface '{}' carries non-invocation metadata",
-                            movement.seq.0,
-                            self.interface.as_str()
-                        )
-                    })
-                })
-                .and_then(|metadata| {
-                    let matches_interface = metadata
-                        .runtime()
-                        .is_some_and(|runtime| runtime.interface == self.interface);
-                    if !matches_interface {
-                        return Err(format!(
-                            "outbound movement seq {} for interface '{}' carries mismatched runtime coordinates",
-                            movement.seq.0,
-                            self.interface.as_str()
-                        ));
-                    }
-                    Ok(metadata)
-                });
+            let metadata = strict_interface_outbound_metadata(&movement, &self.interface);
             let movement_seq = movement.seq.0;
             own.push(OwnOutboundMovement {
                 movement,
@@ -1228,7 +969,7 @@ impl LedgerTailReader {
         self.advance_scanned()
     }
 
-    fn advance_scanned(&mut self) -> Result<(), String> {
+    pub fn advance_scanned(&mut self) -> Result<(), String> {
         if self.resume_without_wait {
             if self.cursor != self.pending_cursor {
                 self.foreign_catch_up_pending = true;
@@ -1361,63 +1102,125 @@ impl LedgerTailReader {
         &self,
         own: &OwnOutboundMovement,
     ) -> Result<InterfaceInvocationEnvelope, String> {
-        let metadata = own.metadata()?;
-        let artifact = own.movement.artifact.clone().ok_or_else(|| {
-            format!(
-                "outbound movement seq {} for interface '{}' carries no artifact",
-                own.movement.seq.0,
-                self.interface.as_str()
-            )
-        })?;
-        let manifest_path = self.blobs_dir.join(artifact.content.to_hex());
-        let artifact_file = InterfaceArtifactFile::new(&manifest_path)
-            .map_err(|e| {
-                format!(
-                    "outbound artifact manifest blob '{}' cannot be opened as a manifest: {e}",
-                    manifest_path.display()
-                )
-            })?
-            .with_payload_cache_root(&self.blobs_dir);
-        let captured = artifact_file
-            .read_bounded(
-                self.host_io_limits.max_manifest_bytes,
-                self.host_io_limits.max_payload_bytes,
-            )
-            .map_err(|error| {
-                format!(
-                    "outbound artifact manifest blob '{}' cannot be captured: {error}",
-                    manifest_path.display()
-                )
-            })?;
-        let artifact_file = InterfaceArtifactFile::from_captured_snapshot(
-            manifest_path.clone(),
-            captured.manifest_bytes,
-            captured.payload_bytes,
+        own.metadata()?;
+        self.envelope_for_movement(&own.movement)
+    }
+
+    pub fn envelope_for_movement(
+        &self,
+        movement: &Movement,
+    ) -> Result<InterfaceInvocationEnvelope, String> {
+        capture_envelope(&self.interface, &self.blobs_dir, self.host_io_limits, movement)
+    }
+}
+
+pub fn capture_envelope(
+    interface: &InterfaceId,
+    blobs_dir: &Path,
+    limits: InterfaceHostIoLimits,
+    movement: &Movement,
+) -> Result<InterfaceInvocationEnvelope, String> {
+    let metadata = strict_interface_outbound_metadata(movement, interface)?;
+    let artifact = movement.artifact.clone().ok_or_else(|| {
+        format!(
+            "outbound movement seq {} for interface '{}' carries no artifact",
+            movement.seq.0,
+            interface.as_str()
         )
+    })?;
+    let manifest_path = blobs_dir.join(artifact.content.to_hex());
+    let artifact_file = InterfaceArtifactFile::new(&manifest_path)
+        .map_err(|e| {
+            format!(
+                "outbound artifact manifest blob '{}' cannot be opened as a manifest: {e}",
+                manifest_path.display()
+            )
+        })?
+        .with_payload_cache_root(blobs_dir);
+    let captured = artifact_file
+        .read_bounded(limits.max_manifest_bytes, limits.max_payload_bytes)
         .map_err(|error| {
             format!(
-                "outbound artifact manifest blob '{}' cannot be pinned as a captured carrier: {error}",
+                "outbound artifact manifest blob '{}' cannot be captured: {error}",
                 manifest_path.display()
             )
         })?;
-        let mut artifact_binding_payloads: ArtifactBindingPayloadSet = Vec::new();
-        for binding_ref in &metadata.artifact_binding_refs {
-            let binding_blob_path = self.blobs_dir.join(binding_ref.content.to_hex());
-            let bytes = resolve_artifact_binding_payload(&binding_blob_path, self.host_io_limits)?;
-            artifact_binding_payloads.push(ArtifactBindingPayload::new(binding_ref.clone(), bytes));
-        }
-        Ok(InterfaceInvocationEnvelope {
-            artifact,
-            artifact_file,
-            artifact_binding_payloads,
-            metadata: Some(metadata.clone()),
-        })
+    let artifact_file = InterfaceArtifactFile::from_captured_snapshot(
+        manifest_path.clone(),
+        captured.manifest_bytes,
+        captured.payload_bytes,
+    )
+    .map_err(|error| {
+        format!(
+            "outbound artifact manifest blob '{}' cannot be pinned as a captured carrier: {error}",
+            manifest_path.display()
+        )
+    })?;
+    let mut remaining = limits.max_payload_bytes;
+    let mut artifact_binding_payloads: ArtifactBindingPayloadSet = Vec::new();
+    for binding_ref in &metadata.artifact_binding_refs {
+        let binding_blob_path = blobs_dir.join(binding_ref.content.to_hex());
+        artifact_binding_payloads.push(resolve_artifact_binding_payload(
+            &binding_blob_path,
+            binding_ref,
+            limits,
+            &mut remaining,
+        )?);
     }
+    Ok(InterfaceInvocationEnvelope {
+        artifact,
+        artifact_file,
+        artifact_binding_payloads,
+        metadata: Some(metadata),
+    })
+}
+
+fn strict_interface_outbound_metadata(
+    movement: &Movement,
+    interface: &InterfaceId,
+) -> Result<InvocationMetadata, String> {
+    if movement.kind != MovementKind::InterfaceOutbound
+        || !matches!(&movement.from, Endpoint::Interface(_))
+        || !matches!(&movement.to, Endpoint::Interface(target) if target == interface)
+    {
+        return Err(format!(
+            "movement seq {} is not outbound to interface '{}'",
+            movement.seq.0,
+            interface.as_str()
+        ));
+    }
+    let metadata = movement
+        .invocation_metadata
+        .as_ref()
+        .and_then(|metadata| metadata.invocation())
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "outbound movement seq {} for interface '{}' carries no invocation metadata",
+                movement.seq.0,
+                interface.as_str()
+            )
+        })?;
+    let runtime = metadata.runtime().ok_or_else(|| {
+        format!(
+            "outbound movement seq {} for interface '{}' carries no runtime coordinates",
+            movement.seq.0,
+            interface.as_str()
+        )
+    })?;
+    if &runtime.interface != interface {
+        return Err(format!(
+            "outbound movement seq {} for interface '{}' carries mismatched runtime coordinates",
+            movement.seq.0,
+            interface.as_str()
+        ));
+    }
+    Ok(metadata)
 }
 
 #[cfg(target_os = "macos")]
 impl LedgerChangeWatch {
-    async fn wait(&mut self, cancel: &CancellationToken, path: &Path) -> Result<(), String> {
+    pub async fn wait(&mut self, cancel: &CancellationToken, path: &Path) -> Result<(), String> {
         let event = tokio::select! {
             _ = cancel.cancelled() => return Ok(()),
             event = self.events.recv() => event,
@@ -1433,12 +1236,12 @@ impl LedgerChangeWatch {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn ledger_change_watch(path: &Path, source: &LedgerWakeSource) -> Result<LedgerChangeWatch, String> {
+pub fn ledger_change_watch(path: &Path, source: &LedgerWakeSource) -> Result<LedgerChangeWatch, String> {
     source.subscribe(path)
 }
 
 #[cfg(target_os = "macos")]
-fn ledger_change_watch(path: &Path, _source: &LedgerWakeSource) -> Result<LedgerChangeWatch, String> {
+pub fn ledger_change_watch(path: &Path, _source: &LedgerWakeSource) -> Result<LedgerChangeWatch, String> {
     use std::os::fd::AsRawFd;
 
     let file = std::fs::File::open(path).map_err(|error| {
@@ -1488,10 +1291,13 @@ fn ledger_change_watch(path: &Path, _source: &LedgerWakeSource) -> Result<Ledger
         )
     };
     if result < 0 {
+        let error = std::io::Error::last_os_error();
+        unsafe {
+            libc::close(queue);
+        }
         return Err(format!(
-            "ledger '{}' kqueue watch cannot be registered: {}",
+            "ledger '{}' kqueue watch cannot be registered: {error}",
             path.display(),
-            std::io::Error::last_os_error()
         ));
     }
     let (tx, events) = tokio::sync::mpsc::unbounded_channel();
@@ -1562,80 +1368,68 @@ fn ledger_change_watch(path: &Path, _source: &LedgerWakeSource) -> Result<Ledger
     })
 }
 
-fn resolve_artifact_binding_payload(
+pub fn resolve_artifact_binding_payload(
     blob_path: &Path,
+    reference: &ArtifactRef,
     limits: InterfaceHostIoLimits,
-) -> Result<Vec<u8>, String> {
-    let carrier_maximum = limits.max_manifest_bytes.max(limits.max_payload_bytes);
-    let bytes = octopus_interfaces::read_artifact_carrier_file_bounded(blob_path, carrier_maximum)
-        .map_err(|error| {
-            format!(
-                "artifact-binding blob '{}' cannot be captured: {error}",
-                blob_path.display()
-            )
-        })?;
+    remaining: &mut u64,
+) -> Result<ArtifactBindingPayload, String> {
+    let bytes = octopus_interfaces::read_artifact_carrier_file_bounded(
+        blob_path,
+        limits
+            .max_manifest_bytes
+            .max(limits.max_payload_bytes.min(*remaining)),
+    )
+    .map_err(|error| error.to_string())?;
+    if ContentHash::of_bytes(&bytes) != reference.content {
+        return Err("artifact-binding carrier differs from its exact admitted reference".into());
+    }
+    let cache_root = octopus_file_storage::canonicalize(
+        blob_path
+            .parent()
+            .ok_or("artifact-binding blob has no cache root")?,
+    )
+    .map_err(|error| error.to_string())?;
     match serde_json::from_slice::<InterfaceArtifactManifest>(&bytes) {
         Ok(manifest) if !manifest.payload_path.as_os_str().is_empty() => {
-            let manifest_size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-            if manifest_size > limits.max_manifest_bytes {
-                return Err(format!(
-                    "artifact-binding manifest blob '{}' is {manifest_size} bytes, above the declared ceiling {}",
-                    blob_path.display(),
-                    limits.max_manifest_bytes
-                ));
+            if bytes.len() as u64 > limits.max_manifest_bytes {
+                return Err("artifact-binding manifest exceeds its declared ceiling".into());
             }
             if manifest.label.trim().is_empty() || !manifest.payload_path.is_absolute() {
-                return Err(format!(
-                    "artifact-binding manifest blob '{}' has an empty label or non-absolute payload path",
-                    blob_path.display()
-                ));
+                return Err(
+                    "artifact-binding manifest has an empty label or non-absolute payload path"
+                        .into(),
+                );
             }
-            let cache_root = blob_path
-                .parent()
-                .ok_or_else(|| "artifact-binding blob has no cache root".to_string())?;
-            let payload_path = match manifest.payload_content_hash.as_deref() {
+            match manifest.payload_content_hash.as_deref() {
                 Some(hash) => {
-                    if octopus_ledger::ContentHash::from_hex(hash).is_none() {
-                        return Err(format!(
-                            "artifact-binding manifest blob '{}' has an invalid payload content hash",
-                            blob_path.display()
-                        ));
-                    }
-                    cache_root.join(hash)
+                    let hash = ContentHash::from_hex(hash)
+                        .ok_or("artifact-binding manifest has an invalid payload hash")?;
+                    ArtifactBindingPayload::from_pinned_file(
+                        reference.clone(),
+                        cache_root.join(hash.to_hex()),
+                        hash,
+                        limits.max_payload_bytes,
+                    )
+                    .map_err(|error| error.to_string())
                 }
-                None => manifest.payload_path.clone(),
-            };
-            let payload_bytes = octopus_interfaces::read_artifact_carrier_file_bounded(
-                &payload_path,
-                limits.max_payload_bytes,
-            )
-            .map_err(|error| {
-                format!(
-                    "artifact-binding payload for manifest blob '{}' cannot be captured: {error}",
-                    blob_path.display()
-                )
-            })?;
-            if let Some(expected) = manifest.payload_content_hash.as_deref() {
-                let actual = octopus_ledger::ContentHash::of_bytes(&payload_bytes).to_hex();
-                if expected != actual {
-                    return Err(format!(
-                        "artifact-binding payload for manifest blob '{}' has content hash {actual}, expected {expected}",
-                        blob_path.display()
-                    ));
+                None => {
+                    let bytes = octopus_interfaces::read_artifact_carrier_file_bounded(
+                        &manifest.payload_path,
+                        limits.max_payload_bytes.min(*remaining),
+                    )
+                    .map_err(|error| error.to_string())?;
+                    *remaining -= bytes.len() as u64;
+                    Ok(ArtifactBindingPayload::new(reference.clone(), bytes))
                 }
             }
-            Ok(payload_bytes)
         }
-        _ => {
-            let payload_size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-            if payload_size > limits.max_payload_bytes {
-                return Err(format!(
-                    "artifact-binding blob '{}' is {payload_size} bytes, above the declared payload ceiling {}",
-                    blob_path.display(),
-                    limits.max_payload_bytes
-                ));
-            }
-            Ok(bytes)
-        }
+        _ => ArtifactBindingPayload::from_pinned_file(
+            reference.clone(),
+            cache_root.join(reference.content.to_hex()),
+            reference.content,
+            limits.max_payload_bytes,
+        )
+        .map_err(|error| error.to_string()),
     }
 }

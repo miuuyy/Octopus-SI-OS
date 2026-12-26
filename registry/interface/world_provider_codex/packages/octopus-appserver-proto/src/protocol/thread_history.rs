@@ -449,16 +449,23 @@ impl ThreadHistoryBuilder {
         self.push_item_in_current_turn(ThreadItem::AgentMessage { id, text, phase, delivery, moderation: None });
     }
 
-    fn handle_agent_reasoning(&mut self, payload: &AgentReasoningEvent) {
-        if payload.text.is_empty() {
+    fn push_agent_reasoning_text(&mut self, text: &str, raw_content: bool) {
+        if text.is_empty() {
             return;
         }
 
         let existing_item_change = {
             let tracking_changes = self.is_tracking_changes();
             let turn = self.ensure_turn();
-            if let Some(ThreadItem::Reasoning { summary, .. }) = turn.items.last_mut() {
-                summary.push(payload.text.clone());
+            if let Some(ThreadItem::Reasoning {
+                summary, content, ..
+            }) = turn.items.last_mut()
+            {
+                if raw_content {
+                    content.push(text.to_string());
+                } else {
+                    summary.push(text.to_string());
+                }
                 let changed_item = if tracking_changes {
                     turn.items
                         .last()
@@ -480,111 +487,61 @@ impl ThreadHistoryBuilder {
         }
 
         let id = self.next_item_id();
+        let (summary, content) = if raw_content {
+            (Vec::new(), vec![text.to_string()])
+        } else {
+            (vec![text.to_string()], Vec::new())
+        };
         self.push_item_in_current_turn(ThreadItem::Reasoning {
             id,
-            summary: vec![payload.text.clone()],
-            content: Vec::new(),
+            summary,
+            content,
         });
+    }
+
+    fn handle_agent_reasoning(&mut self, payload: &AgentReasoningEvent) {
+        self.push_agent_reasoning_text(&payload.text, false);
     }
 
     fn handle_agent_reasoning_raw_content(&mut self, payload: &AgentReasoningRawContentEvent) {
-        if payload.text.is_empty() {
-            return;
-        }
+        self.push_agent_reasoning_text(&payload.text, true);
+    }
 
-        let existing_item_change = {
-            let tracking_changes = self.is_tracking_changes();
-            let turn = self.ensure_turn();
-            if let Some(ThreadItem::Reasoning { content, .. }) = turn.items.last_mut() {
-                content.push(payload.text.clone());
-                let changed_item = if tracking_changes {
-                    turn.items
-                        .last()
-                        .cloned()
-                        .map(|item| (turn.id.clone(), item))
-                } else {
-                    None
-                };
-                Some(changed_item)
-            } else {
-                None
+    fn handle_turn_item_lifecycle(
+        &mut self,
+        turn_id: &str,
+        item: &octopus_protocol::items::TurnItem,
+    ) {
+        match item {
+            octopus_protocol::items::TurnItem::Plan(plan) => {
+                if plan.text.is_empty() {
+                    return;
+                }
+                self.upsert_item_in_turn_id(turn_id, ThreadItem::from(item.clone()));
             }
-        };
-        if let Some(changed_item) = existing_item_change {
-            if let Some((turn_id, item)) = changed_item {
-                self.record_changed_item(turn_id, item);
+            octopus_protocol::items::TurnItem::FunctionCallOutput(_)
+            | octopus_protocol::items::TurnItem::Sleep(_) => {
+                self.upsert_item_in_turn_id(turn_id, ThreadItem::from(item.clone()));
             }
-            return;
+            octopus_protocol::items::TurnItem::UserMessage(_)
+            | octopus_protocol::items::TurnItem::HookPrompt(_)
+            | octopus_protocol::items::TurnItem::AgentMessage(_)
+            | octopus_protocol::items::TurnItem::Reasoning(_)
+            | octopus_protocol::items::TurnItem::WebSearch(_)
+            | octopus_protocol::items::TurnItem::ImageView(_)
+            | octopus_protocol::items::TurnItem::ImageGeneration(_)
+            | octopus_protocol::items::TurnItem::FileChange(_)
+            | octopus_protocol::items::TurnItem::McpToolCall(_)
+            | octopus_protocol::items::TurnItem::ContextCompaction(_) => {}
         }
-
-        let id = self.next_item_id();
-        self.push_item_in_current_turn(ThreadItem::Reasoning {
-            id,
-            summary: Vec::new(),
-            content: vec![payload.text.clone()],
-        });
     }
 
     fn handle_item_started(&mut self, payload: &ItemStartedEvent) {
-        match &payload.item {
-            octopus_protocol::items::TurnItem::Plan(plan) => {
-                if plan.text.is_empty() {
-                    return;
-                }
-                self.upsert_item_in_turn_id(
-                    &payload.turn_id,
-                    ThreadItem::from(payload.item.clone()),
-                );
-            }
-            octopus_protocol::items::TurnItem::FunctionCallOutput(_)
-            | octopus_protocol::items::TurnItem::Sleep(_) => {
-                self.upsert_item_in_turn_id(
-                    &payload.turn_id,
-                    ThreadItem::from(payload.item.clone()),
-                );
-            }
-            octopus_protocol::items::TurnItem::UserMessage(_)
-            | octopus_protocol::items::TurnItem::HookPrompt(_)
-            | octopus_protocol::items::TurnItem::AgentMessage(_)
-            | octopus_protocol::items::TurnItem::Reasoning(_)
-            | octopus_protocol::items::TurnItem::WebSearch(_)
-            | octopus_protocol::items::TurnItem::ImageView(_)
-            | octopus_protocol::items::TurnItem::ImageGeneration(_)
-            | octopus_protocol::items::TurnItem::FileChange(_)
-            | octopus_protocol::items::TurnItem::McpToolCall(_)
-            | octopus_protocol::items::TurnItem::ContextCompaction(_) => {}
-        }
+        self.handle_turn_item_lifecycle(&payload.turn_id, &payload.item);
     }
 
     fn handle_item_completed(&mut self, payload: &ItemCompletedEvent) {
-        match &payload.item {
-            octopus_protocol::items::TurnItem::Plan(plan) => {
-                if plan.text.is_empty() {
-                    return;
-                }
-                self.upsert_item_in_turn_id(
-                    &payload.turn_id,
-                    ThreadItem::from(payload.item.clone()),
-                );
-            }
-            octopus_protocol::items::TurnItem::FunctionCallOutput(_)
-            | octopus_protocol::items::TurnItem::Sleep(_) => {
-                self.upsert_item_in_turn_id(
-                    &payload.turn_id,
-                    ThreadItem::from(payload.item.clone()),
-                );
-            }
-            octopus_protocol::items::TurnItem::UserMessage(_)
-            | octopus_protocol::items::TurnItem::HookPrompt(_)
-            | octopus_protocol::items::TurnItem::AgentMessage(_)
-            | octopus_protocol::items::TurnItem::Reasoning(_)
-            | octopus_protocol::items::TurnItem::WebSearch(_)
-            | octopus_protocol::items::TurnItem::ImageView(_)
-            | octopus_protocol::items::TurnItem::ImageGeneration(_)
-            | octopus_protocol::items::TurnItem::FileChange(_)
-            | octopus_protocol::items::TurnItem::McpToolCall(_)
-            | octopus_protocol::items::TurnItem::ContextCompaction(_) => {}
-        }
+        self.handle_turn_item_lifecycle(&payload.turn_id, &payload.item);
     }
 
     fn handle_web_search_begin(&mut self, payload: &WebSearchBeginEvent) {
@@ -977,96 +934,107 @@ impl ThreadHistoryBuilder {
         });
     }
 
-    fn handle_collab_close_begin(
+    fn handle_collab_single_receiver_begin(
         &mut self,
-        payload: &octopus_protocol::protocol::CollabCloseBeginEvent,
+        tool: CollabAgentTool,
+        call_id: &str,
+        sender_thread_id: &impl std::fmt::Display,
+        receiver_thread_id: &impl std::fmt::Display,
     ) {
         let item = ThreadItem::CollabAgentToolCall {
-            id: payload.call_id.clone(),
-            tool: CollabAgentTool::CloseAgent,
+            id: call_id.to_string(),
+            tool,
             status: CollabAgentToolCallStatus::InProgress,
-            sender_thread_id: payload.sender_thread_id.to_string(),
-            receiver_thread_ids: vec![payload.receiver_thread_id.to_string()],
+            sender_thread_id: sender_thread_id.to_string(),
+            receiver_thread_ids: vec![receiver_thread_id.to_string()],
             prompt: None,
             model: None,
             reasoning_effort: None,
             agents_states: HashMap::new(),
         };
         self.upsert_item_in_current_turn(item);
+    }
+
+    fn handle_collab_single_receiver_end(
+        &mut self,
+        tool: CollabAgentTool,
+        call_id: &str,
+        sender_thread_id: &impl std::fmt::Display,
+        receiver_thread_id: &impl std::fmt::Display,
+        agent_status: &AgentStatus,
+    ) {
+        let status = match agent_status {
+            AgentStatus::Errored(_) | AgentStatus::NotFound => CollabAgentToolCallStatus::Failed,
+            _ => CollabAgentToolCallStatus::Completed,
+        };
+        let receiver_id = receiver_thread_id.to_string();
+        let agents_states = [(
+            receiver_id.clone(),
+            CollabAgentState::from(agent_status.clone()),
+        )]
+        .into_iter()
+        .collect();
+        self.upsert_item_in_current_turn(ThreadItem::CollabAgentToolCall {
+            id: call_id.to_string(),
+            tool,
+            status,
+            sender_thread_id: sender_thread_id.to_string(),
+            receiver_thread_ids: vec![receiver_id],
+            prompt: None,
+            model: None,
+            reasoning_effort: None,
+            agents_states,
+        });
+    }
+
+    fn handle_collab_close_begin(
+        &mut self,
+        payload: &octopus_protocol::protocol::CollabCloseBeginEvent,
+    ) {
+        self.handle_collab_single_receiver_begin(
+            CollabAgentTool::CloseAgent,
+            &payload.call_id,
+            &payload.sender_thread_id,
+            &payload.receiver_thread_id,
+        );
     }
 
     fn handle_collab_close_end(
         &mut self,
         payload: &octopus_protocol::protocol::CollabCloseEndEvent,
     ) {
-        let status = match &payload.status {
-            AgentStatus::Errored(_) | AgentStatus::NotFound => CollabAgentToolCallStatus::Failed,
-            _ => CollabAgentToolCallStatus::Completed,
-        };
-        let receiver_id = payload.receiver_thread_id.to_string();
-        let agents_states = [(
-            receiver_id.clone(),
-            CollabAgentState::from(payload.status.clone()),
-        )]
-        .into_iter()
-        .collect();
-        self.upsert_item_in_current_turn(ThreadItem::CollabAgentToolCall {
-            id: payload.call_id.clone(),
-            tool: CollabAgentTool::CloseAgent,
-            status,
-            sender_thread_id: payload.sender_thread_id.to_string(),
-            receiver_thread_ids: vec![receiver_id],
-            prompt: None,
-            model: None,
-            reasoning_effort: None,
-            agents_states,
-        });
+        self.handle_collab_single_receiver_end(
+            CollabAgentTool::CloseAgent,
+            &payload.call_id,
+            &payload.sender_thread_id,
+            &payload.receiver_thread_id,
+            &payload.status,
+        );
     }
 
     fn handle_collab_resume_begin(
         &mut self,
         payload: &octopus_protocol::protocol::CollabResumeBeginEvent,
     ) {
-        let item = ThreadItem::CollabAgentToolCall {
-            id: payload.call_id.clone(),
-            tool: CollabAgentTool::ResumeAgent,
-            status: CollabAgentToolCallStatus::InProgress,
-            sender_thread_id: payload.sender_thread_id.to_string(),
-            receiver_thread_ids: vec![payload.receiver_thread_id.to_string()],
-            prompt: None,
-            model: None,
-            reasoning_effort: None,
-            agents_states: HashMap::new(),
-        };
-        self.upsert_item_in_current_turn(item);
+        self.handle_collab_single_receiver_begin(
+            CollabAgentTool::ResumeAgent,
+            &payload.call_id,
+            &payload.sender_thread_id,
+            &payload.receiver_thread_id,
+        );
     }
 
     fn handle_collab_resume_end(
         &mut self,
         payload: &octopus_protocol::protocol::CollabResumeEndEvent,
     ) {
-        let status = match &payload.status {
-            AgentStatus::Errored(_) | AgentStatus::NotFound => CollabAgentToolCallStatus::Failed,
-            _ => CollabAgentToolCallStatus::Completed,
-        };
-        let receiver_id = payload.receiver_thread_id.to_string();
-        let agents_states = [(
-            receiver_id.clone(),
-            CollabAgentState::from(payload.status.clone()),
-        )]
-        .into_iter()
-        .collect();
-        self.upsert_item_in_current_turn(ThreadItem::CollabAgentToolCall {
-            id: payload.call_id.clone(),
-            tool: CollabAgentTool::ResumeAgent,
-            status,
-            sender_thread_id: payload.sender_thread_id.to_string(),
-            receiver_thread_ids: vec![receiver_id],
-            prompt: None,
-            model: None,
-            reasoning_effort: None,
-            agents_states,
-        });
+        self.handle_collab_single_receiver_end(
+            CollabAgentTool::ResumeAgent,
+            &payload.call_id,
+            &payload.sender_thread_id,
+            &payload.receiver_thread_id,
+            &payload.status,
+        );
     }
 
     fn handle_context_compacted(&mut self, _payload: &ContextCompactedEvent) {

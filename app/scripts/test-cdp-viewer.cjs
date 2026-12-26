@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { createRequire } = require("node:module");
 const path = require("node:path");
 const vm = require("node:vm");
 const { EventEmitter } = require("node:events");
@@ -35,8 +36,9 @@ function fixture(sourcePath = path.join(__dirname, "../electron/cdpViewer.cjs"),
       } }));
     }
   }
+  const sourceRequire = createRequire(sourcePath);
   const context = {
-    require: (name) => name === "ws" ? { WebSocket: Socket } : require(name),
+    require: (name) => name === "ws" ? { WebSocket: Socket } : sourceRequire(name),
     module: { exports: {} }, Buffer, URL, AbortController, setTimeout, clearTimeout,
     Date: class extends Date { static now() { now += clockStep; return now; } },
     fetch: async () => ({ ok: true, headers: { get: () => null }, text: async () => JSON.stringify([

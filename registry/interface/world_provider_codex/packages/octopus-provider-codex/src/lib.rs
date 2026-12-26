@@ -21,7 +21,6 @@ mod remote;
 mod result_media;
 mod run_affordances;
 mod run_observation;
-mod rustls_provider;
 mod spawn;
 mod uds;
 
@@ -38,21 +37,17 @@ use octopus_appserver_proto::RequestId;
 use octopus_appserver_proto::Result as JsonRpcResult;
 use octopus_appserver_proto::ServerNotification;
 use octopus_appserver_proto::ServerRequest;
-use octopus_util_abspath::AbsolutePathBuf;
 use serde::de::DeserializeOwned;
 
 pub use crate::compatibility::{CodexCompatibilityEvidence, CodexCompatibilityRequirements, CODEX_SCHEMA_BASELINE};
 pub use crate::managed_cli::{verify_managed_cli, ManagedCliImport, ManagedCliReceipt, ManagedCliSigning, MANAGED_CLI_RECEIPT};
 pub use crate::config::{
     AppServerSource, CodexInstanceConfig, ConfigError, CuratedHomeError, ENV_APP_SERVER_SOCKET,
-    ENV_APP_SERVER_SPAWN, ENV_APP_SERVER_SPAWN_ARGS, ENV_APP_SERVER_TOKEN, ENV_APP_SERVER_URL,
-    ENV_CODEX_HOME, InstanceConfigError, IsolatedCwdError, SPAWN_DEFAULT_BIN,
-    SPAWN_DEFAULT_SUBCOMMAND, SPAWN_ISOLATED_CWD, SPAWN_ISOLATION_CONFIG_OVERRIDES, SpawnArgsError,
-    auth_manager_from_provider_home, build_curated_codex_home, connect_from_descriptor_with_auth,
-    connect_from_env, connect_from_env_with_auth,
-    connect_interface_driver_from_descriptor_with_auth,
+    ENV_APP_SERVER_SPAWN, ENV_APP_SERVER_SPAWN_ARGS, ENV_APP_SERVER_URL, ENV_CODEX_HOME,
+    InstanceConfigError, IsolatedCwdError, SPAWN_DEFAULT_BIN, SPAWN_DEFAULT_SUBCOMMAND,
+    SPAWN_ISOLATED_CWD, SPAWN_ISOLATION_CONFIG_OVERRIDES, SpawnArgsError,
+    auth_manager_from_provider_home, build_curated_codex_home,
     connect_interface_driver_from_descriptor_with_auth_and_secrets,
-    connect_interface_driver_from_env_with_auth,
 };
 pub use crate::handler::{
     CODEX_APP_SERVER_INTERFACE_DRIVER_REF, CodexAppServerInterfaceDriver, into_interface_driver,
@@ -265,14 +260,6 @@ impl AppServerClient {
         match self {
             Self::Remote(client) => client.codex_home(),
             Self::Spawn(client) => client.codex_home(),
-        }
-    }
-
-    pub fn codex_home(&self, local_codex_home: &AbsolutePathBuf) -> Option<AppServerPath> {
-        let _ = &local_codex_home;
-        match self {
-            Self::Remote(client) => client.codex_home().map(AppServerPath::from_app_server),
-            Self::Spawn(client) => client.codex_home().map(AppServerPath::from_app_server),
         }
     }
 

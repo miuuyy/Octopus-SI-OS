@@ -6,11 +6,7 @@ const { stableJson } = require("./jsonFiles.cjs");
 const { exactObjectKeys, stringValue } = require("./values.cjs");
 
 function activationDriverRef(activation) {
-  return stringValue(
-    activation?.activation_driver_ref
-    ?? activation?.handler_ref
-    ?? activation?.activation_transport_ref,
-  );
+  return stringValue(activation?.activation_driver_ref);
 }
 
 function scheduledInterfaceDisplayName(interfaceId) {

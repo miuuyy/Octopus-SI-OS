@@ -238,14 +238,6 @@ pub fn verify_source_bound_entry(
     Ok(())
 }
 
-pub fn read_source_artifact(
-    ctx: &InterfaceLiftContext,
-    reference: &ArtifactRef,
-    max_bytes: u64,
-) -> Result<serde_json::Value, String> {
-    read_labeled_source_artifact(ctx, reference, max_bytes).map(|(_, payload)| payload)
-}
-
 pub fn read_labeled_source_artifact(
     ctx: &InterfaceLiftContext,
     reference: &ArtifactRef,

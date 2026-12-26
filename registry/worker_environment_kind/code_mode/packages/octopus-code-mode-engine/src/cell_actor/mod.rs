@@ -153,9 +153,6 @@ async fn run_cell<H: CellHost>(
                         &runtime_terminate_handle,
                         &cancellation_token,
                     );
-                    if runtime_closed {
-                        break;
-                    }
                     continue;
                 };
                 match command {
@@ -198,22 +195,6 @@ async fn run_cell<H: CellHost>(
                             &runtime_terminate_handle,
                             &cancellation_token,
                         );
-                        if runtime_closed {
-                            finish_callbacks(
-                                &cancellation_token,
-                                &mut notification_tasks,
-                                &mut tool_tasks,
-                                CallbackCompletion::Cancel,
-                            ).await;
-                            send_termination_events(
-                                observer.take(),
-                                termination.take(),
-                                CellEvent::Terminated {
-                                    content_items: std::mem::take(&mut content_items),
-                                },
-                            );
-                            break;
-                        }
                     }
                 }
             }

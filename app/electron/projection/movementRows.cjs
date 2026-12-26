@@ -1,4 +1,4 @@
-module.exports = { artifactAttachmentBytes, artifactMovementCoordinates, artifactPayloadFilename, artifactPayloadMimeType, compareArtifactMovementNewest, compareMovementOrder, escapeSqlLike, filterByEnvelopeKind, filterInterfaceArtifactTransferTargets, formatCanonicalSchemaErrors, immutableClientAction, indexedEndpoint, indexedMovementRunId, indexedUnsignedInteger, interfaceArtifactTransferTargetRow, interfaceEndpointName, isClientSurfaceDocumentPayload, ledgerRowsForRun, loadLedgerArtifactPayload, matchesMovementPage, movementBaseKind, movementBelongsToRun, movementBoundaryInterface, movementEndpoint, movementKindText, movementPageRequiresIndex, movementPayloadPreview, movementRows, movementRunId, nestedArtifactMedia, normalizeIndexedProjectionMovement, normalizedMovementKindFilter, openValidatedLedgerIndex, optionalActivityAfterSeq, optionalUnsignedInteger, pendingArtifactRows, projectMovementRows, projectedTextFile, projectionLedgerSourceCursor, projectionRequiresFullLedger, rawMovement, readChangeJournal, readIndexedTaskSearchCandidates, readStableArtifactBytes, readStableContentAddressedArtifactBytes, recentMovementRows, summarizeInterfaceArtifactTransferTargets, taskSearchSnippet, validateCanonicalMovement };
+module.exports = { artifactAttachmentBytes, artifactMovementCoordinates, artifactPayloadFilename, artifactPayloadMimeType, compareArtifactMovementNewest, compareMovementOrder, escapeSqlLike, filterByEnvelopeKind, filterInterfaceArtifactTransferTargets, formatCanonicalSchemaErrors, immutableClientAction, indexedEndpoint, indexedMovementRunId, indexedUnsignedInteger, interfaceArtifactTransferTargetRow, interfaceEndpointName, isClientSurfaceDocumentPayload, ledgerRowsForRun, loadLedgerArtifactPayload, matchesMovementPage, movementBaseKind, movementBelongsToRun, movementBoundaryInterface, movementEndpoint, movementKindText, movementPageRequiresIndex, movementPayloadPreview, movementRows, movementRunId, nestedArtifactMedia, normalizeIndexedProjectionMovement, normalizedMovementKindFilter, openValidatedLedgerIndex, optionalActivityAfterSeq, optionalUnsignedInteger, pendingArtifactRows, projectMovementRows, projectTailMovementRow, projectedTextFile, projectionLedgerSourceCursor, projectionRequiresFullLedger, rawMovement, readChangeJournal, readIndexedTaskSearchCandidates, readStableArtifactBytes, readStableContentAddressedArtifactBytes, recentMovementRows, scanMovementLedgerTail, summarizeInterfaceArtifactTransferTargets, taskSearchSnippet, validateCanonicalMovement };
 
 const { readContentAddressedArtifactProjection } = require("../contentAddressedArtifact.cjs");
 const { setImmediate: yieldToClient } = require("node:timers/promises");
@@ -186,6 +186,50 @@ async function openValidatedLedgerIndex(projection) {
     database?.close();
     return null;
   }
+}
+
+function projectTailMovementRow(movement, ledgerPath, seq) {
+  return {
+    ...movement,
+    kind: movementKindText(movement.kind),
+    envelope_id: stringValue(movement.envelope_id ?? movement.id) || `movements:${seq + 1}`,
+    source_file: ledgerPath,
+    source_line: seq + 1,
+  };
+}
+
+async function scanMovementLedgerTail(
+  store,
+  ledgerPath,
+  startOffset,
+  expectedSeq,
+  onMovement,
+  { boundToStatSize = false } = {},
+) {
+  const stat = await fs.stat(ledgerPath);
+  if (stat.size < startOffset) return null;
+  if (stat.size === startOffset) return expectedSeq;
+  let pending = Buffer.alloc(0);
+  const streamOptions = boundToStatSize ? { start: startOffset, end: stat.size - 1 } : { start: startOffset };
+  for await (const chunk of fsSync.createReadStream(ledgerPath, streamOptions)) {
+    const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+    let recordStart = 0;
+    for (;;) {
+      const newline = bytes.indexOf(0x0a, recordStart);
+      if (newline < 0) break;
+      const end = newline > recordStart && bytes[newline - 1] === 0x0d ? newline - 1 : newline;
+      const raw = bytes.subarray(recordStart, end);
+      recordStart = newline + 1;
+      if (!raw.length) continue;
+      const movement = store.parseCanonicalMovement(raw, ledgerPath, expectedSeq + 1);
+      const seq = indexedUnsignedInteger(movement?.seq);
+      if (seq === null || seq !== expectedSeq) return null;
+      expectedSeq += 1;
+      onMovement(movement, seq);
+    }
+    pending = bytes.subarray(recordStart);
+  }
+  return expectedSeq;
 }
 
 async function projectionLedgerSourceCursor(projection, primarySeq) {

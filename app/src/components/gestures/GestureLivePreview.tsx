@@ -32,7 +32,10 @@ export function GestureLiveStatus({ cameraLive, idleNote, mappings }: {
   useEffect(() => {
     if (!latestAt) return;
     setNow(Date.now());
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, latestAt + RECOGNIZED_GESTURE_MS - Date.now()));
+    const timer = window.setTimeout(
+      () => setNow(Math.max(Date.now(), latestAt + RECOGNIZED_GESTURE_MS)),
+      Math.max(0, latestAt + RECOGNIZED_GESTURE_MS - Date.now()),
+    );
     return () => window.clearTimeout(timer);
   }, [latestAt]);
   const activity = recentActivity(command, focus.last, mappings, now);
@@ -79,10 +82,10 @@ function recentActivity(
   now: number,
 ): string {
   if (command && command.at >= (focus?.at ?? 0)) {
-    if (now - command.at > RECOGNIZED_GESTURE_MS) return "";
+    if (now - command.at >= RECOGNIZED_GESTURE_MS) return "";
     return `${gestureCommandActivity(command.gesture, mappings[command.gesture])} · runs when Settings is closed`;
   }
-  if (!focus || now - focus.at > RECOGNIZED_GESTURE_MS) return "";
+  if (!focus || now - focus.at >= RECOGNIZED_GESTURE_MS) return "";
   return `${focus.gesture} → ${focus.outcome}`;
 }
 

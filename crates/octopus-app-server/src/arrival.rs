@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
 
 use octopus_descriptors::{CheckpointId, InterfaceId};
 use octopus_interfaces::{
@@ -27,17 +26,13 @@ pub struct InterfaceArrivalRecord {
     pub admitted_mark_outcome_movements: Vec<Movement>,
     pub outbound_transfer_movements: Vec<Movement>,
     pub outbound_refusal_movements: Vec<Movement>,
-    pub artifact_root: PathBuf,
     pub outbound_transfers: Vec<InterfaceOutboundArtifactTransfer>,
-    pub gated: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct PinnedInterfaceArtifactPayload {
     pub artifact: ArtifactRef,
     pub artifact_label: String,
-    pub payload_bytes: Vec<u8>,
-    pub artifact_root: PathBuf,
 }
 
 pub(crate) struct InterfaceArrivalDispatch {
@@ -113,21 +108,15 @@ pub fn pin_interface_artifact_payload_from_interface(
         ));
     }
     let loaded = artifact_file.load_into_blob(blobs)?;
-    let artifact_root = artifact_file
-        .manifest_path()
-        .parent()
-        .ok_or_else(|| {
-            ArrivalError::Malformed(format!(
-                "interface artifact manifest path has no parent: {}",
-                artifact_file.manifest_path().display()
-            ))
-        })?
-        .to_path_buf();
+    artifact_file.manifest_path().parent().ok_or_else(|| {
+        ArrivalError::Malformed(format!(
+            "interface artifact manifest path has no parent: {}",
+            artifact_file.manifest_path().display()
+        ))
+    })?;
     Ok(PinnedInterfaceArtifactPayload {
         artifact: loaded.artifact,
         artifact_label: loaded.manifest.label,
-        payload_bytes: loaded.payload_bytes,
-        artifact_root,
     })
 }
 
@@ -211,21 +200,15 @@ pub fn pin_interface_artifact_payload_from_reference(
             observed_payload_hash.to_hex()
         )));
     }
-    let artifact_root = manifest
-        .payload_path
-        .parent()
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            ArrivalError::Malformed(format!(
-                "artifact reference '{}' manifest payload path has no parent",
-                artifact.id.as_str()
-            ))
-        })?;
+    manifest.payload_path.parent().ok_or_else(|| {
+        ArrivalError::Malformed(format!(
+            "artifact reference '{}' manifest payload path has no parent",
+            artifact.id.as_str()
+        ))
+    })?;
     Ok(PinnedInterfaceArtifactPayload {
         artifact: artifact.clone(),
         artifact_label: manifest.label,
-        payload_bytes,
-        artifact_root,
     })
 }
 
@@ -264,22 +247,10 @@ impl ArrivalError {
     }
 }
 
-impl From<octopus_interface_projection::InterfaceArrivalPayloadError> for ArrivalError {
-    fn from(error: octopus_interface_projection::InterfaceArrivalPayloadError) -> Self {
-        Self::Malformed(error.to_string())
-    }
-}
-
 impl From<InterfaceArtifactFileError> for ArrivalError {
     fn from(error: InterfaceArtifactFileError) -> Self {
         Self::Malformed(error.to_string())
     }
-}
-
-fn admitted_invocation_metadata(
-    observation: &octopus_runtime::Observation,
-) -> octopus_interfaces::InvocationMetadata {
-    observation.invocation_metadata.clone()
 }
 
 fn ensure_checkpoint_not_already_admitted(
@@ -854,7 +825,6 @@ struct PendingArrivalEdge {
     interface: InterfaceId,
     artifact: ArtifactRef,
     artifact_label: String,
-    artifact_root: PathBuf,
     target: InterfaceArrivalTarget,
     source: Option<Movement>,
     pending: Option<Movement>,
@@ -917,9 +887,20 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
         to: Endpoint,
         artifact: Option<ArtifactRef>,
     ) -> ArrivalError {
+        self.record_delivery_refusal_with_trace(self.trace.clone(), error, from, to, artifact)
+    }
+
+    fn record_delivery_refusal_with_trace(
+        &mut self,
+        trace: TraceId,
+        error: ArrivalError,
+        from: Endpoint,
+        to: Endpoint,
+        artifact: Option<ArtifactRef>,
+    ) -> ArrivalError {
         let verdict = error.verdict();
         self.log.append(MovementDraft {
-            trace: self.trace.clone(),
+            trace,
             kind: MovementKind::DeliveryRefused,
             from,
             to,
@@ -1070,7 +1051,6 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
             interface,
             artifact,
             artifact_label: _,
-            artifact_root,
             target,
             source,
             pending,
@@ -1130,7 +1110,7 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
         if let Err(error) = prepared.validate_commit() {
             return Err(self.record_target_refusal(ArrivalError::Gate(error), arriving_interface, artifact, &target, source));
         }
-        let arrival_metadata = admitted_invocation_metadata(prepared.observation());
+        let arrival_metadata = prepared.observation().invocation_metadata.clone();
         let draft = MovementDraft {
             trace: target_trace.clone(), kind: MovementKind::InterfaceArrival,
             from: Endpoint::Interface(arriving_interface.clone()),
@@ -1198,9 +1178,7 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
             admitted_mark_outcome_movements,
             outbound_transfer_movements,
             outbound_refusal_movements,
-            artifact_root: artifact_root.clone(),
             outbound_transfers: observation.outbound_artifact_transfers.clone(),
-            gated: true,
         })
     }
 
@@ -1247,7 +1225,6 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
                 interface: self.interface.clone(),
                 artifact: pinned.artifact.clone(),
                 artifact_label: pinned.artifact_label.clone(),
-                artifact_root: pinned.artifact_root.clone(),
                 target,
                 source: None,
                 pending: None,
@@ -1383,7 +1360,8 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
                             match self.relay_edges(source) {
                                 Ok(next) => edges.extend(next),
                                 Err(error) => {
-                                    self.record_delivery_refusal(
+                                    self.record_delivery_refusal_with_trace(
+                                        source.trace.clone(),
                                         error,
                                         source.to.clone(),
                                         source.to.clone(),
@@ -1414,7 +1392,8 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
             match self.relay_edges(source) {
                 Ok(next) => edges.extend(next),
                 Err(error) => {
-                    self.record_delivery_refusal(
+                    self.record_delivery_refusal_with_trace(
+                        source.trace.clone(),
                         error,
                         source.to.clone(),
                         source.to.clone(),
@@ -1457,10 +1436,11 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
                 source.seq.0
             )));
         }
-        let label = match pin_interface_artifact_payload_from_reference(self.blobs, to_interface, artifact) {
-            Ok(pinned) => pinned.artifact_label,
+        let pinned = match pin_interface_artifact_payload_from_reference(self.blobs, to_interface, artifact) {
+            Ok(pinned) => pinned,
             Err(error) => {
-                self.record_delivery_refusal(
+                self.record_delivery_refusal_with_trace(
+                    source.trace.clone(),
                     error,
                     Endpoint::Interface(to_interface.clone()),
                     Endpoint::Interface(to_interface.clone()),
@@ -1474,7 +1454,7 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
             .resolve_runtime_relay_cross_run_arrival_targets(
                 to_interface,
                 artifact,
-                &label,
+                &pinned.artifact_label,
                 octopus_runtime::SystemInterfaceEmitter {
                     run: &runtime.run,
                     checkpoint: &runtime.checkpoint,
@@ -1508,28 +1488,10 @@ impl<'a> InterfaceArtifactArrivalFromInterface<'a> {
                 }
                 octopus_ledger_index::RelayArrivalState::Unseen => None,
             };
-            let pinned = match pin_interface_artifact_payload_from_reference(
-                self.blobs,
-                to_interface,
-                artifact,
-            ) {
-                Ok(pinned) => pinned,
-                Err(error) => {
-                    self.record_target_refusal(
-                        error,
-                        to_interface,
-                        artifact,
-                        &target,
-                        Some(source),
-                    );
-                    continue;
-                }
-            };
             records.push(PendingArrivalEdge {
                 interface: to_interface.clone(),
                 artifact: artifact.clone(),
-                artifact_label: pinned.artifact_label,
-                artifact_root: pinned.artifact_root,
+                artifact_label: pinned.artifact_label.clone(),
                 target: target.with_source_movement_seq(source.seq.0),
                 source: Some(source.clone()),
                 pending,

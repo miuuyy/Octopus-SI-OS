@@ -148,10 +148,10 @@ function publicationNumber(value, maximum = Number.MAX_SAFE_INTEGER) {
 }
 
 function directoryPath(value, relative = false) {
-  if (typeof value !== "string" || !value || value.includes("\0") || Buffer.from(value).toString() !== value
+  if (typeof value !== "string" || !value || /\p{Cc}/u.test(value) || Buffer.from(value).toString() !== value
     || path.isAbsolute(value) === relative || (relative ? path.posix : path).normalize(value) !== value
     || (relative && value.includes("\\"))
-    || (!relative && process.platform === "win32" && !/^[a-z]:\\/i.test(value))
+    || (!relative && (process.platform === "win32" ? !/^[a-z]:\\/i.test(value) : value.includes("\\")))
     || value.split(relative ? "/" : path.sep).some(part => [".", "..", ".octopus-publication"].includes(part))
     || (relative && process.platform === "win32" && value.split("/").some(part => /[:<>|"?*]|[. ]$/.test(part)))
     || (relative ? value.split("/").some(part => !part) : value !== path.resolve(value) || value === path.parse(value).root)) {
@@ -233,27 +233,24 @@ async function snapshotDirectory(target, publish) {
   return directoryPreimage(result.preimage);
 }
 
-async function publishDirectoryMoves(operationId, movements, publish) {
-  if (typeof operationId !== "string" || !operationId || operationId.trim() !== operationId
-    || Buffer.byteLength(operationId) > 256 || /\p{Cc}/u.test(operationId)) throw new Error("directory publication operation id is invalid");
-  if (!Array.isArray(movements) || !movements.length || movements.length > 128) throw new Error("directory publication exceeds its move bound");
-  const request = { operation_id: operationId, moves: movements.map(directoryMovement) };
-  if (request.moves.reduce((count, movement) => count + movement.expected.entries.length, 0) > 16384) throw new Error("directory publication exceeds its entry bound");
-  const planHash = hash(JSON.stringify(request.moves)), receipts = [];
-  let publicationResult;
+function verifyDirectoryPublicationResult(result, operationId, moves, {
+  errorCode = "client_publication_failed",
+  errorPrefix = "",
+  publicationRequests,
+} = {}) {
+  const planHash = hash(JSON.stringify(moves)), receipts = [];
   try {
-    const result = publicationResult = await directoryTransport(request, publish);
     publicationObject(result, ["receipts", "error"], "directory publication result");
-    if (!Array.isArray(result.receipts) || result.receipts.length > request.moves.length
+    if (!Array.isArray(result.receipts) || result.receipts.length > moves.length
       || result.error !== null && (typeof result.error !== "string" || !result.error)) throw new Error("directory publication returned a malformed result");
     for (const [index, receipt] of result.receipts.entries()) {
       const observed = directoryReceipt(receipt);
       if (observed.operation_id !== operationId || observed.index !== index || observed.plan_hash !== planHash
-        || JSON.stringify(observed.movement) !== JSON.stringify(request.moves[index])
-        || observed.outcome === "applied" && receipts.some(prior => prior.outcome !== "applied")) {
+        || JSON.stringify(observed.movement) !== JSON.stringify(moves[index])
+        || receipts.some(prior => prior.outcome !== "applied")) {
         throw new Error("directory receipt differs from its exact submitted batch");
       }
-      receipts.push(receipt);
+      receipts.push(observed);
     }
     const refused = receipts.find(receipt => receipt.outcome !== "applied");
     if (refused) {
@@ -261,15 +258,35 @@ async function publishDirectoryMoves(operationId, movements, publish) {
       throw new Error(`directory publication ${refused.outcome} for '${refused.movement.source}' -> '${refused.movement.destination}': ${details || "movement was not applied"}`);
     }
     if (result.error !== null) throw new Error(`directory publication failed: ${result.error}`);
-    if (receipts.length !== request.moves.length) throw new Error("directory publication omitted a submitted movement");
+    if (receipts.length !== moves.length) throw new Error("directory publication omitted a submitted movement");
     return receipts;
   } catch (error) {
     const failure = error instanceof Error ? error : new Error(String(error));
-    failure.code = "client_publication_failed";
-    failure.publicationReceipts = receipts; failure.publicationRequests = request;
-    failure.publicationResult = publicationResult ?? null;
+    if (errorPrefix && !failure.message.startsWith(errorPrefix)) failure.message = `${errorPrefix} ${failure.message}`;
+    failure.code = errorCode;
+    failure.publicationReceipts = receipts;
+    if (publicationRequests !== undefined) failure.publicationRequests = publicationRequests;
+    failure.publicationResult = result ?? null;
     throw failure;
   }
+}
+
+async function publishDirectoryMoves(operationId, movements, publish) {
+  if (typeof operationId !== "string" || !operationId || operationId.trim() !== operationId
+    || Buffer.byteLength(operationId) > 256 || /\p{Cc}/u.test(operationId)) throw new Error("directory publication operation id is invalid");
+  if (!Array.isArray(movements) || !movements.length || movements.length > 128) throw new Error("directory publication exceeds its move bound");
+  const request = { operation_id: operationId, moves: movements.map(directoryMovement) };
+  if (request.moves.reduce((count, movement) => count + movement.expected.entries.length, 0) > 16384) throw new Error("directory publication exceeds its entry bound");
+  let result;
+  try {
+    result = await directoryTransport(request, publish);
+  } catch (error) {
+    const failure = error instanceof Error ? error : new Error(String(error));
+    failure.code = "client_publication_failed";
+    failure.publicationReceipts = []; failure.publicationRequests = request; failure.publicationResult = null;
+    throw failure;
+  }
+  return verifyDirectoryPublicationResult(result, operationId, request.moves, { publicationRequests: request });
 }
 
 async function reclaimDirectory(tombstone, publication, expected, publish) {
@@ -299,4 +316,4 @@ function createStoragePublisher(binary, runCommand) {
   });
 }
 
-module.exports = { createStoragePublisher, publicationCondition, publishFiles, publishClientWrites, snapshotDirectory, publishDirectoryMoves, reclaimDirectory };
+module.exports = { createStoragePublisher, directoryIdentity, directoryMovement, directoryPreimage, directoryReceipt, publicationCondition, publishFiles, publishClientWrites, snapshotDirectory, publishDirectoryMoves, reclaimDirectory, verifyDirectoryPublicationResult };

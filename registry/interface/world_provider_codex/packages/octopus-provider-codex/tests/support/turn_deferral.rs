@@ -87,7 +87,7 @@ async fn deferred_message_uses_the_same_snapshot_chain_after_restart() {
     let mut metadata = runtime_metadata();
     metadata.artifact_binding_refs = vec![bound.source_artifact.clone(), parent.source_artifact.clone()];
     let bindings = metadata.artifact_binding_refs.iter().map(|reference| {
-        let bytes = read_deferred_artifact_payload(&ctx, reference).unwrap();
+        let bytes = read_pinned_provider_artifact_payload(&ctx, reference, "deferred session carrier").unwrap();
         octopus_interfaces::ArtifactBindingPayload::new(reference.clone(), bytes)
     }).collect();
     let turn = QueuedTurn { seq:2, envelope:InterfaceInvocationEnvelope {

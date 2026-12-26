@@ -224,6 +224,7 @@ function invalidationProjection(store) {
   async function cachedFileProjection(repoRoot, includeLedger) {
     ensureProjectionWatchers();
     const scope = fileProjectionScope(repoRoot);
+    const requiredStructureGeneration = projectionStructureGeneration;
     for (;;) {
       let build;
       if (projectionBuild && projectionBuild.structureGeneration === projectionStructureGeneration && projectionBuild.scope === scope) {
@@ -245,7 +246,8 @@ function invalidationProjection(store) {
       }
       const projection = await build.promise;
       if (scope !== fileProjectionScope(repoRoot)) throw new Error("Projection Home changed during read");
-      if (build.configurationGeneration !== projectionConfigurationGeneration) continue;
+      if (build.configurationGeneration !== projectionConfigurationGeneration
+        || build.structureGeneration < requiredStructureGeneration) continue;
       if (!includeLedger) return projection;
       return refreshLedgerProjection(projection);
     }

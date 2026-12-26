@@ -621,7 +621,15 @@ fn script_verifier_request(
     })
 }
 
-fn script_verdict(stdout: &str, stderr: &str) -> Result<VerificationVerdict, serde_json::Value> {
+fn script_verdict(stdout: &[u8], stderr: &str) -> Result<VerificationVerdict, serde_json::Value> {
+    let stdout = std::str::from_utf8(stdout).map_err(|e| {
+        serde_json::json!({
+            "runner": "package_process",
+            "error": "verifier script stdout was not valid UTF-8",
+            "stderr": stderr.trim(),
+            "source": e.to_string()
+        })
+    })?;
     let value: serde_json::Value = serde_json::from_str(stdout.trim()).map_err(|e| {
         serde_json::json!({
             "runner": "package_process",
@@ -672,18 +680,31 @@ fn materialize_pinned_package(ctx: &PinnedVerifierPackage) -> Result<PathBuf, se
     let root = ctx.scratch_root.join(PINNED_PACKAGES_DIRECTORY);
     std::fs::create_dir_all(&root)
         .map_err(|error| failure("pinned verifier package root cannot be created", error.to_string()))?;
-    let package_dir = root.join(octopus_ledger::ContentHash::of_bytes(&ctx.closure_bytes()).to_hex());
+    let key = octopus_ledger::ContentHash::of_bytes(&ctx.closure_bytes()).to_hex();
+    let package_dir = root.join(&key);
     if !pinned_package_matches(ctx, &package_dir) {
-        let staging = private_tempdir(&root, ".staging-")
-            .map_err(|error| failure("pinned verifier staging directory cannot be created", error.to_string()))?;
-        write_pinned_package(ctx, staging.path())
-            .map_err(|error| failure("pinned verifier package cannot be materialized", error))?;
-        if std::fs::rename(staging.path(), &package_dir).is_err()
-            && !pinned_package_matches(ctx, &package_dir)
+        let lock_path = root.join(format!(".{key}.lock"));
+        let mut lock_options = std::fs::OpenOptions::new();
+        lock_options.create(true).read(true).write(true);
+        #[cfg(unix)]
         {
-            let stale = private_tempdir(&root, ".stale-")
-                .map_err(|error| failure("pinned verifier retirement directory cannot be created", error.to_string()))?;
-            if package_dir.exists() {
+            use std::os::unix::fs::OpenOptionsExt;
+            lock_options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let lock_file = lock_options
+            .open(&lock_path)
+            .map_err(|error| failure("pinned verifier package lock cannot be opened", error.to_string()))?;
+        lock_file
+            .lock()
+            .map_err(|error| failure("pinned verifier package lock cannot be acquired", error.to_string()))?;
+        if !pinned_package_matches(ctx, &package_dir) {
+            let staging = private_tempdir(&root, ".staging-")
+                .map_err(|error| failure("pinned verifier staging directory cannot be created", error.to_string()))?;
+            write_pinned_package(ctx, staging.path())
+                .map_err(|error| failure("pinned verifier package cannot be materialized", error))?;
+            if std::fs::symlink_metadata(&package_dir).is_ok() {
+                let stale = private_tempdir(&root, ".stale-")
+                    .map_err(|error| failure("pinned verifier retirement directory cannot be created", error.to_string()))?;
                 std::fs::rename(&package_dir, stale.path().join("package")).map_err(|error| {
                     failure("mismatched pinned verifier package cannot be replaced", error.to_string())
                 })?;
@@ -691,12 +712,12 @@ fn materialize_pinned_package(ctx: &PinnedVerifierPackage) -> Result<PathBuf, se
             std::fs::rename(staging.path(), &package_dir).map_err(|error| {
                 failure("pinned verifier package cannot be installed", error.to_string())
             })?;
-        }
-        if !pinned_package_matches(ctx, &package_dir) {
-            return Err(failure(
-                "materialized verifier package differs from its pinned bytes",
-                package_dir.display().to_string(),
-            ));
+            if !pinned_package_matches(ctx, &package_dir) {
+                return Err(failure(
+                    "materialized verifier package differs from its pinned bytes",
+                    package_dir.display().to_string(),
+                ));
+            }
         }
     }
     octopus_file_storage::canonicalize(package_dir.join(&ctx.descriptor.script))
@@ -991,7 +1012,7 @@ fn run_process_with_timeout(
     timeout: Option<Duration>,
     cancelled: &dyn Fn() -> bool,
     stdin_bytes: Option<&[u8]>,
-) -> Result<(bool, String, String), serde_json::Value> {
+) -> Result<(bool, Vec<u8>, String), serde_json::Value> {
     let executable = prepared.executable.display().to_string();
     let mut command = prepared.command();
     #[cfg(unix)]
@@ -1035,17 +1056,19 @@ fn run_process_with_timeout(
     }))?;
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
-            let mut text = String::new();
+            let mut bytes = Vec::new();
             if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_string(&mut text);
+                let _ = pipe.read_to_end(&mut bytes);
             }
-            text
+            bytes
         })
     };
     let stdout = drain(child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
     let stderr = drain(child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
-    let collect = |stdout: std::thread::JoinHandle<String>, stderr: std::thread::JoinHandle<String>| {
-        (stdout.join().unwrap_or_default(), stderr.join().unwrap_or_default())
+    let collect = |stdout: std::thread::JoinHandle<Vec<u8>>, stderr: std::thread::JoinHandle<Vec<u8>>| {
+        let stdout = stdout.join().unwrap_or_default();
+        let stderr = String::from_utf8_lossy(&stderr.join().unwrap_or_default()).into_owned();
+        (stdout, stderr)
     };
 
     let stdin = child.stdin.take().zip(stdin_bytes.map(<[u8]>::to_vec)).map(|(mut stdin, bytes)| {
@@ -1294,6 +1317,18 @@ mod tests {
         std::fs::write(materialized.with_file_name("planted.sh"), "#!/bin/sh\n").unwrap();
         assert!(run_pinned_verifier_process(&pinned, &input, b"payload".to_vec()).passed);
         assert!(!materialized.with_file_name("planted.sh").exists());
+
+        let package_dir = materialized.parent().unwrap();
+        std::fs::remove_dir_all(package_dir).unwrap();
+        std::os::unix::fs::symlink(scratch.path().join("missing-target"), package_dir).unwrap();
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| materialize_pinned_package(&pinned).unwrap()))
+                .collect();
+            for handle in handles {
+                assert_eq!(handle.join().unwrap(), octopus_file_storage::canonicalize(&materialized).unwrap());
+            }
+        });
     }
 
     #[cfg(target_os = "macos")]
@@ -1484,6 +1519,11 @@ mod tests {
         };
         let loud = run("loud", "#!/bin/sh\ni=0\nwhile [ $i -lt 4000 ]; do printf '%064d\\n' 0 >&2; i=$((i+1)); done\nprintf '{\"passed\":true}'\n");
         assert!(loud.passed, "{}", loud.details);
+        let non_utf8_stderr = run("non_utf8_stderr", "#!/bin/sh\nprintf '\\377\\376bad\\n' >&2\nprintf '{\"passed\":true}'\n");
+        assert!(non_utf8_stderr.passed, "{}", non_utf8_stderr.details);
+        let non_utf8_stdout = run("non_utf8_stdout", "#!/bin/sh\nprintf '{\"passed\":true,\"details\":\"\\377\"}'\n");
+        assert!(!non_utf8_stdout.passed);
+        assert_eq!(non_utf8_stdout.details["error"], "verifier script stdout was not valid UTF-8");
         let flag = cancelled.clone();
         let canceller = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));

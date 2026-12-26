@@ -1,10 +1,5 @@
 use super::*;
 
-#[cfg(test)]
-pub(crate) fn checkpoint_declares_tool_route(required: &RequiredVerifiedArtifact) -> bool {
-    required.verifier.as_str() == TOOL_ROUTE_VERIFIER
-}
-
 pub(crate) fn checkpoint_tool_ids(checkpoint: &RunAuthoringCheckpoint) -> Result<BTreeSet<String>, String> {
     if checkpoint.required_verified_artifacts.len() != 1 {
         return Err(format!(
@@ -521,13 +516,9 @@ pub(crate) fn replace_owned_frontier(
     Ok(())
 }
 
-pub(crate) fn replace_context_checkpoints(
-    root: &mut serde_json::Map<String, serde_json::Value>,
-    config: &RunAuthoringConfig,
-    run: &RunId,
-    checkpoint_prefix: &str,
-    artifact_bindings: &[serde_json::Value],
-) -> Result<(), String> {
+fn parse_unique_active_ids(
+    root: &serde_json::Map<String, serde_json::Value>,
+) -> Result<BTreeSet<String>, String> {
     let active_values = root
         .get("active_checkpoints")
         .and_then(serde_json::Value::as_array)
@@ -544,6 +535,12 @@ pub(crate) fn replace_context_checkpoints(
             ));
         }
     }
+    Ok(active_ids)
+}
+
+fn parse_unique_checkpoints(
+    root: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(&[serde_json::Value], BTreeSet<String>), String> {
     let checkpoint_values = root
         .get("checkpoints")
         .and_then(serde_json::Value::as_array)
@@ -558,35 +555,64 @@ pub(crate) fn replace_context_checkpoints(
             ));
         }
     }
+    Ok((checkpoint_values, existing_ids))
+}
+
+fn single_active_template_match<'a>(
+    checkpoint_values: &'a [serde_json::Value],
+    active_ids: &BTreeSet<String>,
+    template: &RunAuthoringCheckpoint,
+    run: &RunId,
+    kind: &str,
+) -> Result<&'a serde_json::Value, String> {
+    let matches = checkpoint_values
+        .iter()
+        .filter(|checkpoint| {
+            checkpoint_value_id(checkpoint)
+                .ok()
+                .is_some_and(|id| active_ids.contains(id))
+        })
+        .filter_map(
+            |checkpoint| match checkpoint_matches_template(checkpoint, template, run) {
+                Ok(true) => Some(Ok(checkpoint)),
+                Ok(false) => None,
+                Err(error) => Some(Err(error)),
+            },
+        )
+        .collect::<Result<Vec<_>, _>>()?;
+    if matches.len() != 1 {
+        return Err(format!(
+            "provider {kind} template '{}' matches {} active checkpoints",
+            template.name,
+            matches.len()
+        ));
+    }
+    Ok(matches[0])
+}
+
+pub(crate) fn replace_context_checkpoints(
+    root: &mut serde_json::Map<String, serde_json::Value>,
+    config: &RunAuthoringConfig,
+    run: &RunId,
+    checkpoint_prefix: &str,
+    artifact_bindings: &[serde_json::Value],
+) -> Result<(), String> {
+    let active_ids = parse_unique_active_ids(root)?;
+    let (checkpoint_values, existing_ids) = parse_unique_checkpoints(root)?;
 
     let mut replaced_ids = BTreeSet::new();
     let mut replacements = Vec::new();
     for template in config.checkpoints.iter().filter(|template| {
         template.role == RunAuthoringCheckpointRole::Stable && template.include_context
     }) {
-        let matches = checkpoint_values
-            .iter()
-            .filter(|checkpoint| {
-                checkpoint_value_id(checkpoint)
-                    .ok()
-                    .is_some_and(|id| active_ids.contains(id))
-            })
-            .filter_map(
-                |checkpoint| match checkpoint_matches_template(checkpoint, template, run) {
-                    Ok(true) => Some(Ok(checkpoint)),
-                    Ok(false) => None,
-                    Err(error) => Some(Err(error)),
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()?;
-        if matches.len() != 1 {
-            return Err(format!(
-                "provider context template '{}' matches {} active checkpoints",
-                template.name,
-                matches.len()
-            ));
-        }
-        let previous_id = checkpoint_value_id(matches[0])?.to_string();
+        let matched = single_active_template_match(
+            checkpoint_values,
+            &active_ids,
+            template,
+            run,
+            "context",
+        )?;
+        let previous_id = checkpoint_value_id(matched)?.to_string();
         if !replaced_ids.insert(previous_id.clone()) {
             return Err(format!(
                 "provider context templates resolve the same checkpoint '{}'",
@@ -609,62 +635,8 @@ pub(crate) fn replace_context_checkpoints(
         return Err("run_authoring has no context-bearing stable checkpoints".to_string());
     }
 
-    let checkpoints = root
-        .get_mut("checkpoints")
-        .and_then(serde_json::Value::as_array_mut)
-        .ok_or_else(|| "provider run checkpoints are not an array".to_string())?;
-    let mut retained = Vec::with_capacity(checkpoints.len() + replacements.len());
-    let mut removed = BTreeSet::new();
-    for checkpoint in std::mem::take(checkpoints) {
-        let id = checkpoint_value_id(&checkpoint)?;
-        if replaced_ids.contains(id) {
-            removed.insert(id.to_string());
-        } else {
-            retained.push(checkpoint);
-        }
-    }
-    if removed != replaced_ids {
-        return Err(format!(
-            "provider context checkpoint set drifted: expected={:?}, removed={:?}",
-            replaced_ids, removed
-        ));
-    }
-    retained.extend(
-        replacements
-            .iter()
-            .map(|(_, checkpoint)| checkpoint.clone()),
-    );
-    *checkpoints = retained;
-
-    let active = root
-        .get_mut("active_checkpoints")
-        .and_then(serde_json::Value::as_array_mut)
-        .ok_or_else(|| "provider run active_checkpoints are not an array".to_string())?;
-    let mut retained_active = Vec::with_capacity(active.len() + replacements.len());
-    let mut removed_active = BTreeSet::new();
-    for checkpoint in std::mem::take(active) {
-        let id = checkpoint.as_str().ok_or_else(|| {
-            "provider run active_checkpoints contains a non-string id".to_string()
-        })?;
-        if replaced_ids.contains(id) {
-            removed_active.insert(id.to_string());
-        } else {
-            retained_active.push(checkpoint);
-        }
-    }
-    if removed_active != replaced_ids {
-        return Err(format!(
-            "provider active context checkpoint set drifted: expected={:?}, removed={:?}",
-            replaced_ids, removed_active
-        ));
-    }
-    retained_active.extend(
-        replacements
-            .iter()
-            .map(|(id, _)| serde_json::Value::String(id.clone())),
-    );
-    *active = retained_active;
-    Ok(())
+    let (next_ids, next_checkpoints): (Vec<_>, Vec<_>) = replacements.into_iter().unzip();
+    replace_owned_frontier(root, &replaced_ids, next_checkpoints, &next_ids)
 }
 
 pub(crate) fn checkpoint_artifact_binding_set(
@@ -693,109 +665,36 @@ pub(crate) fn replace_consumed_independent_input_checkpoint(
             "provider can re-arm only a consumed context-free independent input".to_string(),
         );
     }
-    let active_values = root
-        .get("active_checkpoints")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| "provider run active_checkpoints are not an array".to_string())?;
-    let active_ids = active_values
-        .iter()
-        .map(|value| {
-            value.as_str().map(str::to_string).ok_or_else(|| {
-                "provider run active_checkpoints contains a non-string id".to_string()
-            })
-        })
-        .collect::<Result<BTreeSet<_>, _>>()?;
-    if active_ids.len() != active_values.len() {
-        return Err("provider run active_checkpoints repeats an id".to_string());
-    }
-    let checkpoint_values = root
-        .get("checkpoints")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| "provider run checkpoints are not an array".to_string())?;
-    let matches = checkpoint_values
-        .iter()
-        .filter(|checkpoint| {
-            checkpoint_value_id(checkpoint)
-                .ok()
-                .is_some_and(|id| active_ids.contains(id))
-        })
-        .filter_map(
-            |checkpoint| match checkpoint_matches_template(checkpoint, template, run) {
-                Ok(true) => Some(Ok(checkpoint)),
-                Ok(false) => None,
-                Err(error) => Some(Err(error)),
-            },
-        )
-        .collect::<Result<Vec<_>, _>>()?;
-    if matches.len() != 1 {
-        return Err(format!(
-            "provider consumed independent-input template '{}' matches {} active checkpoints",
-            template.name,
-            matches.len()
-        ));
-    }
+    let active_ids = parse_unique_active_ids(root)?;
+    let (checkpoint_values, existing_ids) = parse_unique_checkpoints(root)?;
+    let matched = single_active_template_match(
+        checkpoint_values,
+        &active_ids,
+        template,
+        run,
+        "consumed independent-input",
+    )?;
     let replacement_id = format!("{checkpoint_prefix}_independent_input_{}", template.name);
     let replacement = materialize_checkpoint(template, &replacement_id, run, artifact_bindings);
-    if checkpoint_artifact_binding_set(matches[0])? != checkpoint_artifact_binding_set(&replacement)? {
+    if checkpoint_artifact_binding_set(matched)? != checkpoint_artifact_binding_set(&replacement)? {
         return Err(format!(
             "provider consumed context-free independent input '{}' differs from its mandatory role bindings",
             template.name
         ));
     }
-    let previous_id = checkpoint_value_id(matches[0])?.to_string();
-    if checkpoint_values.iter().any(|checkpoint| {
-        checkpoint_value_id(checkpoint).ok() == Some(replacement_id.as_str())
-            && checkpoint_value_id(checkpoint).ok() != Some(previous_id.as_str())
-    }) {
+    let previous_id = checkpoint_value_id(matched)?.to_string();
+    if existing_ids.contains(&replacement_id) && replacement_id != previous_id {
         return Err(format!(
             "provider independent-input replacement checkpoint '{}' already exists",
             replacement_id
         ));
     }
-    let checkpoints = root
-        .get_mut("checkpoints")
-        .and_then(serde_json::Value::as_array_mut)
-        .ok_or_else(|| "provider run checkpoints are not an array".to_string())?;
-    let mut retained = Vec::with_capacity(checkpoints.len());
-    let mut removed = 0usize;
-    for checkpoint in std::mem::take(checkpoints) {
-        if checkpoint_value_id(&checkpoint)? == previous_id {
-            removed += 1;
-        } else {
-            retained.push(checkpoint);
-        }
-    }
-    if removed != 1 {
-        return Err(format!(
-            "provider independent-input checkpoint '{}' was removed {} times",
-            previous_id, removed
-        ));
-    }
-    retained.push(replacement);
-    *checkpoints = retained;
-
-    let active = root
-        .get_mut("active_checkpoints")
-        .and_then(serde_json::Value::as_array_mut)
-        .ok_or_else(|| "provider run active_checkpoints are not an array".to_string())?;
-    let mut retained_active = Vec::with_capacity(active.len());
-    let mut removed_active = 0usize;
-    for checkpoint in std::mem::take(active) {
-        if checkpoint.as_str() == Some(previous_id.as_str()) {
-            removed_active += 1;
-        } else {
-            retained_active.push(checkpoint);
-        }
-    }
-    if removed_active != 1 {
-        return Err(format!(
-            "provider active independent-input checkpoint '{}' was removed {} times",
-            previous_id, removed_active
-        ));
-    }
-    retained_active.push(serde_json::Value::String(replacement_id));
-    *active = retained_active;
-    Ok(())
+    replace_owned_frontier(
+        root,
+        &BTreeSet::from([previous_id]),
+        vec![replacement],
+        &[replacement_id],
+    )
 }
 
 pub(crate) fn replace_verified_input_checkpoints(
@@ -806,35 +705,8 @@ pub(crate) fn replace_verified_input_checkpoints(
     checkpoint_prefix: &str,
     artifact_bindings: &[serde_json::Value],
 ) -> Result<(), String> {
-    let active_values = root
-        .get("active_checkpoints")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| "provider run active_checkpoints are not an array".to_string())?;
-    let active_ids = active_values
-        .iter()
-        .map(|value| {
-            value.as_str().map(str::to_string).ok_or_else(|| {
-                "provider run active_checkpoints contains a non-string id".to_string()
-            })
-        })
-        .collect::<Result<BTreeSet<_>, _>>()?;
-    if active_ids.len() != active_values.len() {
-        return Err("provider run active_checkpoints repeats an id".to_string());
-    }
-    let checkpoint_values = root
-        .get("checkpoints")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| "provider run checkpoints are not an array".to_string())?;
-    let mut existing_ids = BTreeSet::new();
-    for checkpoint in checkpoint_values {
-        let id = checkpoint_value_id(checkpoint)?;
-        if !existing_ids.insert(id.to_string()) {
-            return Err(format!(
-                "provider run checkpoints repeats checkpoint '{}'",
-                id
-            ));
-        }
-    }
+    let active_ids = parse_unique_active_ids(root)?;
+    let (checkpoint_values, existing_ids) = parse_unique_checkpoints(root)?;
 
     let mut removed_ids = BTreeSet::new();
     for template in current_config
@@ -842,29 +714,14 @@ pub(crate) fn replace_verified_input_checkpoints(
         .iter()
         .filter(|template| template.role == RunAuthoringCheckpointRole::VerifiedInput)
     {
-        let matches = checkpoint_values
-            .iter()
-            .filter(|checkpoint| {
-                checkpoint_value_id(checkpoint)
-                    .ok()
-                    .is_some_and(|id| active_ids.contains(id))
-            })
-            .filter_map(
-                |checkpoint| match checkpoint_matches_template(checkpoint, template, run) {
-                    Ok(true) => Some(Ok(checkpoint)),
-                    Ok(false) => None,
-                    Err(error) => Some(Err(error)),
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()?;
-        if matches.len() != 1 {
-            return Err(format!(
-                "provider verified-input template '{}' matches {} active checkpoints",
-                template.name,
-                matches.len()
-            ));
-        }
-        let id = checkpoint_value_id(matches[0])?.to_string();
+        let matched = single_active_template_match(
+            checkpoint_values,
+            &active_ids,
+            template,
+            run,
+            "verified-input",
+        )?;
+        let id = checkpoint_value_id(matched)?.to_string();
         if !removed_ids.insert(id.clone()) {
             return Err(format!(
                 "provider verified-input templates resolve the same checkpoint '{}'",
@@ -892,62 +749,8 @@ pub(crate) fn replace_verified_input_checkpoints(
         ));
     }
 
-    let checkpoints = root
-        .get_mut("checkpoints")
-        .and_then(serde_json::Value::as_array_mut)
-        .ok_or_else(|| "provider run checkpoints are not an array".to_string())?;
-    let mut retained = Vec::with_capacity(checkpoints.len() + replacements.len());
-    let mut removed = BTreeSet::new();
-    for checkpoint in std::mem::take(checkpoints) {
-        let id = checkpoint_value_id(&checkpoint)?;
-        if removed_ids.contains(id) {
-            removed.insert(id.to_string());
-        } else {
-            retained.push(checkpoint);
-        }
-    }
-    if removed != removed_ids {
-        return Err(format!(
-            "provider verified-input checkpoint set drifted: expected={:?}, removed={:?}",
-            removed_ids, removed
-        ));
-    }
-    retained.extend(
-        replacements
-            .iter()
-            .map(|(_, checkpoint)| checkpoint.clone()),
-    );
-    *checkpoints = retained;
-
-    let active = root
-        .get_mut("active_checkpoints")
-        .and_then(serde_json::Value::as_array_mut)
-        .ok_or_else(|| "provider run active_checkpoints are not an array".to_string())?;
-    let mut retained_active = Vec::with_capacity(active.len() + replacements.len());
-    let mut removed_active = BTreeSet::new();
-    for checkpoint in std::mem::take(active) {
-        let id = checkpoint.as_str().ok_or_else(|| {
-            "provider run active_checkpoints contains a non-string id".to_string()
-        })?;
-        if removed_ids.contains(id) {
-            removed_active.insert(id.to_string());
-        } else {
-            retained_active.push(checkpoint);
-        }
-    }
-    if removed_active != removed_ids {
-        return Err(format!(
-            "provider active verified-input set drifted: expected={:?}, removed={:?}",
-            removed_ids, removed_active
-        ));
-    }
-    retained_active.extend(
-        replacements
-            .iter()
-            .map(|(id, _)| serde_json::Value::String(id.clone())),
-    );
-    *active = retained_active;
-    Ok(())
+    let (next_ids, next_checkpoints): (Vec<_>, Vec<_>) = replacements.into_iter().unzip();
+    replace_owned_frontier(root, &removed_ids, next_checkpoints, &next_ids)
 }
 
 pub(crate) fn checkpoint_matches_template(

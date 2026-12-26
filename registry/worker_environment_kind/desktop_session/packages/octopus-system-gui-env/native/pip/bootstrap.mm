@@ -15,6 +15,7 @@
 #include <deque>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <tuple>
@@ -175,12 +176,26 @@ bool EqualProof(NSData* left, NSData* right) {
 }
 struct Rendezvous {
   NSMachPort* __strong port = nil;
+  std::mutex mutex;
   std::atomic<bool> cancelled{false};
   bool owns_send_right = false;
+  mach_port_t RetainSendRight() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (cancelled.load() || !owns_send_right || !MACH_PORT_VALID(port.machPort)) return MACH_PORT_NULL;
+    mach_port_t name = port.machPort;
+    if (mach_port_mod_refs(mach_task_self(),name,MACH_PORT_RIGHT_SEND,1) != KERN_SUCCESS) return MACH_PORT_NULL;
+    return name;
+  }
   void Cancel() {
-    if (cancelled.exchange(true)) return;
-    if (owns_send_right && MACH_PORT_VALID(port.machPort)) mach_port_deallocate(mach_task_self(),port.machPort);
-    owns_send_right = false; [port invalidate];
+    NSMachPort* target = nil;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      if (cancelled.exchange(true)) return;
+      if (owns_send_right && MACH_PORT_VALID(port.machPort)) mach_port_deallocate(mach_task_self(),port.machPort);
+      owns_send_right = false;
+      target = port;
+    }
+    [target invalidate];
   }
   ~Rendezvous() { Cancel(); }
 };
@@ -257,7 +272,7 @@ struct ReceiverBootstrap::Impl {
     auto found = pending.find(item->request); return !stopped && found != pending.end() && found->second == item && item->phase != Pending::Phase::Cancelled;
   }
   void RequirePending(const std::shared_ptr<Pending>& item, const std::shared_ptr<Channel>& channel) {
-    Require(Current(item) && item->phase != Pending::Phase::Active && !channel->closed && item->channel.lock() == channel && channel->connection && channel->connection.processIdentifier == channel->producer,
+    Require(Current(item) && item->phase != Pending::Phase::Active && item->phase != Pending::Phase::Ending && !channel->closed && item->channel.lock() == channel && channel->connection && channel->connection.processIdentifier == channel->producer,
             "Native PiP pending source or peer is no longer current"); NanosecondsLeft(item->deadline);
   }
   void ResolveInvalidations(const std::shared_ptr<Pending>& item, NSError* error) {
@@ -310,6 +325,11 @@ struct ReceiverBootstrap::Impl {
         if (found == state.receivers.end() || found->second.source != item) return;
         state.receivers.erase(found); state.pending.erase(item->request); item->phase = Pending::Phase::Cancelled;
         state.ResolveInvalidations(item,nil); state.SourceEvent(item,@"source-ended"); state.RemovePermission(item->request);
+        if (!channel->closed) {
+          bool was_front = !channel->queue.empty() && channel->queue.front() == item;
+          std::erase(channel->queue,item);
+          if (was_front) { channel->authenticating = false; state.Authenticate(channel); }
+        }
         if (!channel->closed && channel->connection) {
           id<OCTPIPPublisher> peer = [channel->connection remoteObjectProxyWithErrorHandler:^(NSError*) {}];
           [peer didEndPresentation:IdentityObject(item->identity) reply:^(NSError*) {}];
@@ -350,14 +370,22 @@ struct ReceiverBootstrap::Impl {
                       receiver->InstallAuthenticatedConnection(channel->connection,item->identity,state.stack,state.hosts,item->expected[@"groupId"],item->expected[@"batchId"]);
                       state.receivers.emplace(Key(item->identity),Entry{receiver,item,channel});
                       id<OCTPIPPublisher> active = [channel->connection remoteObjectProxyWithErrorHandler:^(NSError*) {
-                        dispatch_async(dispatch_get_main_queue(), ^{ if (auto live = weak.lock()) live->impl_->Fail(item); });
+                        dispatch_async(dispatch_get_main_queue(), ^{ if (auto live = weak.lock()) if (item->phase != Pending::Phase::Ending) live->impl_->Fail(item); });
                       }];
                       [active activateSource:item->bootstrap reply:^(NSError* activation_error) {
                         dispatch_async(dispatch_get_main_queue(), ^{
                           if (auto current = weak.lock()) {
                             auto& state = *current->impl_;
+                            if (item->phase == Pending::Phase::Ending) {
+                              if (!channel->closed) {
+                                bool was_front = !channel->queue.empty() && channel->queue.front() == item;
+                                std::erase(channel->queue,item);
+                                if (was_front) { channel->authenticating = false; state.Authenticate(channel); }
+                              }
+                              return;
+                            }
                             try {
-                              state.RequirePending(item,channel); Require(!activation_error, "Native PiP source activation failed");
+                              state.RequirePending(item,channel); Require(item->phase == Pending::Phase::Activating && !activation_error, "Native PiP source activation failed");
                               item->phase = Pending::Phase::Active; item->bytes = nil; channel->established = true;
                               Require(!channel->queue.empty() && channel->queue.front() == item, "Native PiP authentication queue changed");
                               channel->queue.pop_front(); channel->authenticating = false; state.SourceEvent(item,@"source-authenticated"); state.Authenticate(channel);
@@ -438,10 +466,15 @@ struct ReceiverBootstrap::Impl {
         bool failed = true; bool permission_required = false;
         try {
           double seconds = static_cast<double>(NanosecondsLeft(item->deadline))/1e9;
-          if (!rendezvous->cancelled.load()) {
+          mach_port_t send_port = rendezvous->RetainSendRight();
+          if (MACH_PORT_VALID(send_port)) {
+            struct SendRightGuard {
+              mach_port_t port;
+              ~SendRightGuard() { if (MACH_PORT_VALID(port)) mach_port_deallocate(mach_task_self(),port); }
+            } guard{send_port};
             NSAppleEventDescriptor* event = [NSAppleEventDescriptor appleEventWithEventClass:'OcPi' eventID:'BtV1' targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:channel->producer] returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
             [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:item->bootstrap] forKeyword:'BtID'];
-            [event setAttributeDescriptor:[NSAppleEventDescriptor descriptorWithDescriptorType:'port' bytes:&port length:sizeof(port)] forKeyword:'repp'];
+            [event setAttributeDescriptor:[NSAppleEventDescriptor descriptorWithDescriptorType:'port' bytes:&send_port length:sizeof(send_port)] forKeyword:'repp'];
             NSError* error = nil;
             const auto options = static_cast<NSAppleEventSendOptions>(NSAppleEventSendWaitForReply | NSAppleEventSendNeverInteract | kAEDoNotPromptForUserConsent);
             [event sendEventWithOptions:options timeout:seconds error:&error]; failed = error != nil;
@@ -503,7 +536,6 @@ void ReceiverBootstrap::Initialize(OCTPIPStackControlText* text, NSURL* asset, O
   callbacks.hostChanged = ^(NSString* host) { if (auto self = weak.lock()) self->impl_->Emit(@{@"type":@"host-changed",@"hostId":host ?: (id)NSNull.null}); };
   callbacks.anchorCommitted = ^(NSString* host, OCTPIPStackAlignment alignment) { if (auto self = weak.lock()) self->impl_->Emit(@{@"type":@"anchor-committed",@"hostId":host,@"alignment":@(alignment)}); };
   callbacks.restSizeChanged = ^(CGSize size) { if (auto self = weak.lock()) self->impl_->Emit(@{@"type":@"rest-size",@"width":@(size.width),@"height":@(size.height)}); };
-  callbacks.lookTargetChanged = ^(CGPoint point, BOOL available) { if (auto self = weak.lock()) self->impl_->Emit(@{@"type":@"look-target",@"x":@(point.x),@"y":@(point.y),@"available":@(available)}); };
   callbacks.interrupted = ^(OCTPIPStackIdentity* identity, NSError*) { if (auto self = weak.lock()) self->impl_->Emit(@{@"type":@"presentation-interrupted",@"identity":identity ? IdentityObject(ReadIdentity(identity)) : (id)NSNull.null}); };
   NSError* error = nil; impl_->stack = [[OCTPIPStack alloc] initWithCallbacks:callbacks controlText:text placementAssetURL:asset error:&error];
   Require(impl_->stack && !error, "Native PiP stack construction failed"); impl_->hosts = std::make_shared<StackHostOwner>(impl_->stack);

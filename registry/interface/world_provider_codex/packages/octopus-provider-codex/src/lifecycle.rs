@@ -681,21 +681,13 @@ impl LifecycleBinding {
         if !trigger.data.is_object() {
             return Err("lifecycle trigger data must be a JSON object".to_string());
         }
-        let mut selected = self
-            .connection
-            .handlers
-            .iter()
-            .filter(|handler| {
-                handler.enabled
-                    && handler.emitter_run == emitter_run
-                    && handler.event == trigger.event
-            })
-            .filter(|handler| matcher_matches(handler, &trigger.match_values).unwrap_or(false))
-            .collect::<Vec<_>>();
+        let mut selected = Vec::new();
         for handler in self.connection.handlers.iter().filter(|handler| {
             handler.enabled && handler.emitter_run == emitter_run && handler.event == trigger.event
         }) {
-            matcher_matches(handler, &trigger.match_values)?;
+            if matcher_matches(handler, &trigger.match_values)? {
+                selected.push(handler);
+            }
         }
         selected.sort_by_key(|handler| (handler.order, handler.id.as_str()));
         let sync_count = selected
@@ -718,24 +710,16 @@ impl LifecycleBinding {
         }
         let mut plan = LifecycleTriggerPlan::default();
         for handler in selected {
-            let continuation = if handler.mode == LifecycleMode::Sync {
-                trigger.continuation.clone().ok_or_else(|| {
+            let event_continuation = if handler.mode == LifecycleMode::Sync {
+                Some(trigger.continuation.clone().ok_or_else(|| {
                     format!(
                         "sync lifecycle event '{}' has no held continuation",
                         trigger.event.as_str()
                     )
-                })?
+                })?)
             } else {
-                trigger
-                    .continuation
-                    .clone()
-                    .unwrap_or(LifecycleContinuation::ProviderInput {
-                        manifest_label: LIFECYCLE_EVENT_LABEL.to_string(),
-                        payload: serde_json::json!({}),
-                        source_artifact: trigger.subject_artifact.clone(),
-                    })
+                None
             };
-            let event_continuation = (handler.mode == LifecycleMode::Sync).then_some(continuation);
             let event_id = lifecycle_event_id(
                 &self.connection.connection_id,
                 &self.artifact,
@@ -1608,11 +1592,20 @@ fn render_template_value(
             if tokens.len() == 1 && *template == format!("${{{}}}", tokens[0]) {
                 return template_lookup(event, &tokens[0]).cloned();
             }
-            let mut rendered = template.clone();
-            for token in tokens {
-                let replacement = template_scalar(template_lookup(event, &token)?)?;
-                rendered = rendered.replace(&format!("${{{token}}}"), &replacement);
+            let mut rendered = String::with_capacity(template.len());
+            let mut remaining = template.as_str();
+            while let Some(start) = remaining.find("${") {
+                rendered.push_str(&remaining[..start]);
+                let after = &remaining[start + 2..];
+                let end = after
+                    .find('}')
+                    .ok_or_else(|| "lifecycle template has an unterminated field".to_string())?;
+                let token = &after[..end];
+                let replacement = template_scalar(template_lookup(event, token)?)?;
+                rendered.push_str(&replacement);
+                remaining = &after[end + 1..];
             }
+            rendered.push_str(remaining);
             Ok(serde_json::Value::String(rendered))
         }
         value => Ok(value.clone()),
@@ -2016,5 +2009,19 @@ mod tests {
             )
             .unwrap_err();
         assert!(error.contains("aggregate decision edge"));
+    }
+
+    #[test]
+    fn render_template_value_does_not_reexpand_substituted_tokens() {
+        let event = serde_json::json!({
+            "data": {"turn_input": "literal ${secret}"},
+            "secret": "SENSITIVE"
+        });
+        let rendered = render_template_value(
+            &serde_json::json!("input=${data.turn_input} tag=${secret}"),
+            &event,
+        )
+        .unwrap();
+        assert_eq!(rendered, serde_json::json!("input=literal ${secret} tag=SENSITIVE"));
     }
 }

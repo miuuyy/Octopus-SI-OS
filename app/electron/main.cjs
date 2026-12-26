@@ -10,6 +10,7 @@ const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { NATIVE_CONTROL_INSET, nativeTrafficLightPosition, nativeControlInset } = require("./windowChrome.cjs");
 const { resolveClientLaunchSelection, saveClientLaunchSelection } = require("./clientLaunchSelection.cjs");
 const { writeJsonFileAtomicallySync } = require("./atomicJsonFile.cjs");
+const { requiredString, stringValue } = require("./projection/values.cjs");
 
 const isWindows = process.platform === "win32";
 const windows = require("./windowsShell.cjs");
@@ -456,6 +457,8 @@ const WORKER_ENVIRONMENT_PANEL_KINDS = new Set([
   "container",
   "runtime",
   "worktree",
+  "files",
+  "terminal",
   "changes",
   "desktop",
   "custom",
@@ -546,18 +549,14 @@ function readTouchIdPreference() {
 }
 
 function writeTouchIdPreference() {
-  const temporary = `${touchIdPreferencePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify({ version: 1, prompted: true })}\n`, { mode: 0o600, flag: "wx" });
-  fs.renameSync(temporary, touchIdPreferencePath);
-  fs.chmodSync(touchIdPreferencePath, 0o600);
+  writeJsonFileAtomicallySync(touchIdPreferencePath, { version: 1, prompted: true });
 }
 
 function readTouchIdEnrollmentRecord() {
   let stat;
   try {
     stat = fs.lstatSync(touchIdEnrollmentPath);
-  } catch (error) {
-    if (error && error.code === "ENOENT") return null;
+  } catch {
     return null;
   }
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > 16 * 1024) return null;
@@ -623,10 +622,7 @@ async function writeTouchIdEnrollment() {
 }
 
 function sealTouchIdEnrollment(credentialFingerprint, sealedVerifier) {
-  const temporary = `${touchIdEnrollmentPath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify({ version: 1, credentialFingerprint, sealedVerifier })}\n`, { mode: 0o600, flag: "wx" });
-  fs.renameSync(temporary, touchIdEnrollmentPath);
-  fs.chmodSync(touchIdEnrollmentPath, 0o600);
+  writeJsonFileAtomicallySync(touchIdEnrollmentPath, { version: 1, credentialFingerprint, sealedVerifier });
 }
 
 function clearTouchIdEnrollment() {
@@ -766,30 +762,30 @@ async function prepareLiveProjectionRead() {
   await initializeRuntimeHost();
 }
 
-async function taskRetirementBarrier(octopusHome) {
-  if (resolveOctopusHome() !== octopusHome) throw new Error("Home changed during task retirement");
-  const client = await getOperatorChatClientLoader().load();
-  return (await client.loadOperatorTaskLifecycle({
-    octopusHome: () => octopusHome, registryRoot: () => path.join(octopusHome, "registry"), installationRoot: resolveInstallationRoot,
-  })).retirementBarrier;
+function taskRetirementBarrier(octopusHome) {
+  const load = async () => {
+    if (resolveOctopusHome() !== octopusHome) throw new Error("Home changed during task retirement");
+    const client = await getOperatorChatClientLoader().load();
+    return (await client.loadOperatorTaskLifecycle({
+      octopusHome: () => octopusHome, registryRoot: () => path.join(octopusHome, "registry"), installationRoot: resolveInstallationRoot,
+    })).retirementBarrier;
+  };
+  return {
+    verifyBefore: (context) => load().then((barrier) => barrier.verifyBefore(context)),
+    withHeldProof: (context, operation) => load().then((barrier) => barrier.withHeldProof(context, operation)),
+  };
 }
 
 function readWorkspaceSetupState(options) {
   const octopusHome = options.octopusHomeRoot;
   return readWorkspaceSetupStateTransaction({ ...options,
-    publication: workspaceStorage(octopusHome), retirementBarrier: {
-    verifyBefore: (context) => taskRetirementBarrier(octopusHome).then((barrier) => barrier.verifyBefore(context)),
-    withHeldProof: (context, operation) => taskRetirementBarrier(octopusHome).then((barrier) => barrier.withHeldProof(context, operation)),
-  } });
+    publication: workspaceStorage(octopusHome), retirementBarrier: taskRetirementBarrier(octopusHome) });
 }
 
 function commitProjectionClientAuthoring(octopusHome, registryRoot, request) {
   return commitProjectionClientAuthoringTransaction(octopusHome, registryRoot, request, {
     publication: workspaceStorage(octopusHome),
-    retirementBarrier: {
-      verifyBefore: (context) => taskRetirementBarrier(octopusHome).then((barrier) => barrier.verifyBefore(context)),
-      withHeldProof: (context, operation) => taskRetirementBarrier(octopusHome).then((barrier) => barrier.withHeldProof(context, operation)),
-    },
+    retirementBarrier: taskRetirementBarrier(octopusHome),
   });
 }
 
@@ -804,7 +800,7 @@ function workspaceStorage(octopusHome) {
 
 function getCdpViewerManager() {
   if (!cdpViewerManager) {
-    cdpViewerManager = createCdpViewerManager({ resolveSurface: resolveProjectedCdpSurface });
+    cdpViewerManager = createCdpViewerManager({ resolveSurface: resolveProjectedWorkerEnvironmentSurface });
   }
   return cdpViewerManager;
 }
@@ -1392,10 +1388,6 @@ async function resolveProjectedWorkerEnvironmentSurface(workerEnvironmentId, sur
   };
 }
 
-async function resolveProjectedCdpSurface(workerEnvironmentId, surfaceId) {
-  return resolveProjectedWorkerEnvironmentSurface(workerEnvironmentId, surfaceId);
-}
-
 function getClientSurfaceDocumentStore() {
   if (!clientSurfaceDocumentStore) {
     clientSurfaceDocumentStore = createClientSurfaceDocumentStore({
@@ -1526,10 +1518,7 @@ function createClientSetupOwners() {
               octopusHomeRoot: octopusHome,
               registryRoot,
               publication: workspaceStorage(octopusHome),
-              retirementBarrier: {
-                verifyBefore: (context) => taskRetirementBarrier(octopusHome).then((barrier) => barrier.verifyBefore(context)),
-                withHeldProof: (context, operation) => taskRetirementBarrier(octopusHome).then((barrier) => barrier.withHeldProof(context, operation)),
-              },
+              retirementBarrier: taskRetirementBarrier(octopusHome),
               request: plan.workspace.request,
               planOperatorSurface: planWorkspaceHomeSurface,
               ...workspaceDriverSetup,
@@ -1792,8 +1781,7 @@ function loadAppZoomFactor() {
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024) return DEFAULT_APP_ZOOM_FACTOR;
     const parsed = JSON.parse(fs.readFileSync(clientZoomPath, "utf8"));
     return normalizeAppZoomFactor(parsed?.factor);
-  } catch (error) {
-    if (error && error.code === "ENOENT") return DEFAULT_APP_ZOOM_FACTOR;
+  } catch {
     return DEFAULT_APP_ZOOM_FACTOR;
   }
 }
@@ -2387,6 +2375,7 @@ function loadWindowState() {
   } catch {
     return fallback;
   }
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return fallback;
   const bounds = objectOrEmpty(saved.bounds);
   const width = Math.max(MIN_WINDOW_BOUNDS.width, numberValue(bounds.width, DEFAULT_WINDOW_BOUNDS.width));
   const height = Math.max(MIN_WINDOW_BOUNDS.height, numberValue(bounds.height, DEFAULT_WINDOW_BOUNDS.height));
@@ -2837,10 +2826,7 @@ async function initializeRuntimeHost() {
           const registryRoot = path.join(octopusHome, "registry");
           await recoverWorkspaceTransactions({ octopusHomeRoot: octopusHome, registryRoot,
             publication: workspaceStorage(octopusHome),
-            retirementBarrier: {
-              verifyBefore: (context) => taskRetirementBarrier(octopusHome).then((barrier) => barrier.verifyBefore(context)),
-              withHeldProof: (context, operation) => taskRetirementBarrier(octopusHome).then((barrier) => barrier.withHeldProof(context, operation)),
-            },
+            retirementBarrier: taskRetirementBarrier(octopusHome),
           });
         }
       } finally {
@@ -4640,10 +4626,7 @@ ipcMain.handle("octopus:os-workspace-mutate", async (event, token, request) => {
         octopusHomeRoot: octopusHome,
         registryRoot,
         publication: workspaceStorage(octopusHome),
-        retirementBarrier: {
-          verifyBefore: (context) => taskRetirementBarrier(octopusHome).then((barrier) => barrier.verifyBefore(context)),
-          withHeldProof: (context, operation) => taskRetirementBarrier(octopusHome).then((barrier) => barrier.withHeldProof(context, operation)),
-        },
+        retirementBarrier: taskRetirementBarrier(octopusHome),
         request,
         planOperatorSurface: planWorkspaceHomeSurface,
         ...workspaceDriverSetup,
@@ -4677,10 +4660,7 @@ ipcMain.handle("octopus:os-workspace-mutate", async (event, token, request) => {
             octopusHomeRoot: octopusHome,
             registryRoot,
             publication: workspaceStorage(octopusHome),
-            retirementBarrier: {
-              verifyBefore: (context) => taskRetirementBarrier(octopusHome).then((barrier) => barrier.verifyBefore(context)),
-              withHeldProof: (context, operation) => taskRetirementBarrier(octopusHome).then((barrier) => barrier.withHeldProof(context, operation)),
-            },
+            retirementBarrier: taskRetirementBarrier(octopusHome),
             scope: projectScope,
             request: projectRequest,
             planOperatorSurface: planWorkspaceHomeSurface,
@@ -4774,15 +4754,20 @@ ipcMain.handle("octopus:browser-saved-permissions", async (event, token, request
   return getNativeBrowserSurface().permissions(token, event.sender, request);
 });
 
-ipcMain.handle("octopus:desktop-saved-application-permissions", async (event, token, request) => {
+function desktopWindowOwner(event, token, lostMessage) {
   const win = BrowserWindow.fromWebContents(event.sender), home = resolveOctopusHome();
   const current = () => {
     getClientAccessController().requireSession(token, ["live"]);
     if (!win || win.isDestroyed() || event.sender.isDestroyed() || win.webContents !== event.sender
-      || event.senderFrame !== event.sender.mainFrame || resolveOctopusHome() !== home) throw new Error("Application Settings lost their exact live client window and Home.");
+      || event.senderFrame !== event.sender.mainFrame || resolveOctopusHome() !== home) throw new Error(lostMessage);
   };
   current(); getDesktopSurfaceHost(event.sender);
-  return getNativeDesktopSettings().applicationPermissions(request, { id: event.sender.id, current,
+  return { win, id: event.sender.id, current, windowHandle: () => { current(); return win.getNativeWindowHandle(); } };
+}
+
+ipcMain.handle("octopus:desktop-saved-application-permissions", async (event, token, request) => {
+  const { id, current } = desktopWindowOwner(event, token, "Application Settings lost their exact live client window and Home.");
+  return getNativeDesktopSettings().applicationPermissions(request, { id, current,
     identity: createHash("sha256").update(token).digest("hex") });
 });
 
@@ -4790,14 +4775,8 @@ ipcMain.handle("octopus:desktop-computer-use-settings", async (event, token, req
   if (!request || typeof request !== "object" || Array.isArray(request) || !["status", "setup", "set_enabled"].includes(request.operation)
     || Object.keys(request).some(key => !["operation", "enabled"].includes(key))
     || (request.operation === "set_enabled" ? typeof request.enabled !== "boolean" || Object.keys(request).length !== 2 : Object.keys(request).length !== 1)) throw new Error("Invalid Computer Use Settings request.");
-  const win = BrowserWindow.fromWebContents(event.sender), home = resolveOctopusHome();
-  const current = () => {
-    getClientAccessController().requireSession(token, ["live"]);
-    if (!win || win.isDestroyed() || event.sender.isDestroyed() || win.webContents !== event.sender
-      || event.senderFrame !== event.sender.mainFrame || resolveOctopusHome() !== home) throw new Error("Computer Use Settings lost its current window or Home.");
-  };
-  current(); getDesktopSurfaceHost(event.sender);
-  const owner = { id: event.sender.id, current, windowHandle: () => { current(); return win.getNativeWindowHandle(); } };
+  const { id, current, windowHandle } = desktopWindowOwner(event, token, "Computer Use Settings lost its current window or Home.");
+  const owner = { id, current, windowHandle };
   if (request.operation === "setup") return getNativeDesktopPermissions().open({ setup: true }, owner);
   const source = await getNativeDesktopSettings().source(owner);
   const preference = await source.preference(request.operation === "set_enabled" ? request.enabled : undefined);
@@ -4812,14 +4791,8 @@ ipcMain.handle("octopus:desktop-computer-use-settings", async (event, token, req
 });
 
 ipcMain.handle("octopus:desktop-permissions-open", async (event, token, request) => {
-  const win = BrowserWindow.fromWebContents(event.sender), capturedHome = resolveOctopusHome();
-  const current = () => {
-    getClientAccessController().requireSession(token, ["live"]);
-    if (!win || win.isDestroyed() || event.sender.isDestroyed() || win.webContents !== event.sender
-      || event.senderFrame !== event.sender.mainFrame || resolveOctopusHome() !== capturedHome) throw new Error("Native permissions require the exact live client window and Home.");
-  };
-  current(); getDesktopSurfaceHost(event.sender);
-  return getNativeDesktopPermissions().open(request, { id: event.sender.id, current, windowHandle: () => { current(); return win.getNativeWindowHandle(); } });
+  const { id, current, windowHandle } = desktopWindowOwner(event, token, "Native permissions require the exact live client window and Home.");
+  return getNativeDesktopPermissions().open(request, { id, current, windowHandle });
 });
 
 ipcMain.handle("octopus:desktop-surface-request", async (event, token, request) => {
@@ -4830,13 +4803,7 @@ ipcMain.handle("octopus:desktop-surface-request", async (event, token, request) 
 });
 
 ipcMain.handle("octopus:desktop-application-view", async (event, token, request) => {
-  const win = BrowserWindow.fromWebContents(event.sender), home = resolveOctopusHome();
-  const current = () => {
-    getClientAccessController().requireSession(token, ["live"]);
-    if (!win || win.isDestroyed() || event.sender.isDestroyed() || win.webContents !== event.sender
-      || event.senderFrame !== event.sender.mainFrame || resolveOctopusHome() !== home) throw new Error("Application view lost its owning client window or Home.");
-  };
-  current(); getDesktopSurfaceHost(event.sender);
+  const { win, id, current, windowHandle } = desktopWindowOwner(event, token, "Application view lost its owning client window or Home.");
   let input = request;
   if (request?.operation === "attach") {
     const rect = request.rect, zoom = event.sender.getZoomFactor(), [width, height] = win.getContentSize();
@@ -4845,9 +4812,8 @@ ipcMain.handle("octopus:desktop-application-view", async (event, token, request)
       || (rect.x + rect.width) * zoom > width + 0.5 || (rect.y + rect.height) * zoom > height + 0.5 || !win.isVisible() || win.isMinimized()) throw new Error("Application view requires its visible client rectangle.");
     input = { ...request, rect: Object.fromEntries(Object.entries(rect).map(([key, value]) => [key, value * zoom])) };
   }
-  return getNativeDesktopPresentations().applicationView(input, { id: event.sender.id, current,
-    windowHandle: () => { current(); return win.getNativeWindowHandle(); },
-    hostIdentity: () => { current(); const owner = nativeDesktopWindowHosts.get(event.sender.id); if (!owner) throw new Error("Application view has no registered native window."); return owner; } });
+  return getNativeDesktopPresentations().applicationView(input, { id, current, windowHandle,
+    hostIdentity: () => { current(); const owner = nativeDesktopWindowHosts.get(id); if (!owner) throw new Error("Application view has no registered native window."); return owner; } });
 });
 
 ipcMain.handle("octopus:cdp-viewer-action", async (event, token, request) => {
@@ -5054,33 +5020,38 @@ ipcMain.handle("octopus:provider-models-refresh", async (_event, token, request)
   return getClientProviderMetadata().models(request);
 });
 
-ipcMain.handle("octopus:composer-prediction", async (event, token, request) => {
+function operatorChatAuthoringHost(event, token, lostMessage, readSourceFor) {
   const home = resolveOctopusHome();
   const current = () => {
     getClientAccessController().requireSession(token, ["live"]);
-    if (resolveOctopusHome() !== home || event.sender.isDestroyed()) throw new Error("Client suggestion lost its current Home or window");
+    if (resolveOctopusHome() !== home || event.sender.isDestroyed()) throw new Error(lostMessage);
   };
   current();
   const read = (method, params) => getProjectionStore("live").read(projectionReadRequest(method, params));
-  const readSource = async (runId) => {
-    current();
+  const readSource = (runId) => { current(); return readSourceFor(read, runId); };
+  const host = {
+    octopusHome: () => home, readSource, assertCurrent: current,
+    readArtifacts: async (params) => (await read("projection.interface_artifacts.list", params)).artifacts,
+    commit: (plan) => { current(); return commitProjectionClientAuthoring(home, path.join(home, "registry"), plan); },
+    handInArtifact: (input) => { current(); return handInArtifact({ ...input, octopusHome: home }); },
+  };
+  return { current, readSource, host };
+}
+
+ipcMain.handle("octopus:composer-prediction", async (event, token, request) => {
+  const { current, readSource, host } = operatorChatAuthoringHost(event, token, "Client suggestion lost its current Home or window", async (read, runId) => {
     const { chats } = await read("projection.operator.chats.list", {});
     const chat = chats.find((chat) => chat.run_id === runId);
     if (!chat?.writable || chat.archived || chat.turn_open || chat.turn_state !== "idle") return null;
     const { messages } = await read("projection.operator.chat.messages", { run_id: runId });
     const terminal = messages.findLast((row) => row.artifact_id === chat.last_terminal_message?.artifact_id && row.terminal && !row.error);
     return terminal ? { chat, terminal } : null;
-  };
+  });
   const source = await readSource(request?.runId);
   if (!source) return null;
   const { requestComposerPrediction } = await loadOperatorChatClient();
   try {
-    const result = await requestComposerPrediction({
-      octopusHome: () => home, readSource, assertCurrent: current,
-      readArtifacts: async (params) => (await read("projection.interface_artifacts.list", params)).artifacts,
-      commit: (plan) => { current(); return commitProjectionClientAuthoring(home, path.join(home, "registry"), plan); },
-      handInArtifact: (input) => { current(); return handInArtifact({ ...input, octopusHome: home }); },
-    }, request);
+    const result = await requestComposerPrediction(host, request);
     current();
     const latest = await readSource(request.runId);
     return latest?.terminal.artifact_id === source.terminal.artifact_id ? result : null;
@@ -5091,28 +5062,16 @@ ipcMain.handle("octopus:composer-prediction", async (event, token, request) => {
 });
 
 ipcMain.handle("octopus:task-title", async (event, token, request) => {
-  const home = resolveOctopusHome();
-  const current = () => {
-    getClientAccessController().requireSession(token, ["live"]);
-    if (resolveOctopusHome() !== home || event.sender.isDestroyed()) throw new Error("Task title lost its current Home or window");
-  };
-  current();
-  const read = (method, params) => getProjectionStore("live").read(projectionReadRequest(method, params));
-  const readSource = async (runId) => {
-    current();
+  const { host } = operatorChatAuthoringHost(event, token, "Task title lost its current Home or window", async (read, runId) => {
     const { chats } = await read("projection.operator.chats.list", {});
     const chat = chats.find((row) => row.run_id === runId);
     if (!chat?.title_generation_needed || !chat.writable || chat.archived) return null;
     const input = chat.title_source;
     return input ? { chat, input } : null;
-  };
+  });
   const { requestTaskTitle } = await loadOperatorChatClient();
   try {
-    return await requestTaskTitle({ octopusHome: () => home, readSource, assertCurrent: current,
-      readArtifacts: async (params) => (await read("projection.interface_artifacts.list", params)).artifacts,
-      commit: (plan) => { current(); return commitProjectionClientAuthoring(home, path.join(home, "registry"), plan); },
-      handInArtifact: (input) => { current(); return handInArtifact({ ...input, octopusHome: home }); },
-    }, request);
+    return await requestTaskTitle(host, request);
   } catch (error) {
     void appendClientLog("warning", "task.title_failed", { message: String(error?.message ?? error) });
     throw error;
@@ -5187,7 +5146,7 @@ async function finishChatAttachments(token, attachments, admitted) {
   }
 }
 
-ipcMain.handle("octopus:submit-chat-turn", async (_event, token, request) => {
+async function submitOperatorChatRequest({ token, request, labMethod, buildPayload, mapResult, failureEvent }) {
   let profile = "unknown";
   const stagedAttachments = [];
   let submissionStarted = false;
@@ -5196,141 +5155,7 @@ ipcMain.handle("octopus:submit-chat-turn", async (_event, token, request) => {
     ({ profile } = getClientAccessController().requireSession(token));
     if (profile === "lab") {
       submissionStarted = true;
-      return operatorChatSubmitSuccess(await getProjectionStore("lab").submitChatTurn(request));
-    }
-    await ensureRuntimeHost().assertStorageWritable();
-    await prepareLiveProjectionRead();
-    const octopusHome = resolveOctopusHome();
-    const { submitOperatorTurn } = await loadOperatorChatClient();
-    const requestedPayloads = request?.payloadArtifactBindings === undefined
-      ? undefined : payloadArtifactBindings(request.payloadArtifactBindings);
-    const revalidatePayloadSource = async () => {
-      if (getClientAccessController().requireSession(token).profile !== "live" || resolveOctopusHome() !== octopusHome) {
-        throw new Error("Selected file source lost its exact current client access or Home");
-      }
-    };
-    for (const input of Array.isArray(request?.attachments) ? request.attachments : []) {
-      const attachment = await getClientAttachmentStagingStore().consume(token, input?.stage);
-      stagedAttachments.push(attachment);
-    }
-    await revalidatePayloadSource();
-    submissionStarted = true;
-    const result = await submitOperatorTurn(
-      {
-        clientArtifactsRoot: (interfaceId) => path.join(
-          octopusHome,
-          "interface-hand-in",
-          interfaceId,
-          "client",
-        ),
-        octopusHome: () => octopusHome,
-        installationRoot: resolveInstallationRoot,
-        registryRoot: () => path.join(octopusHome, "registry"),
-        handInArtifact: (input) => handInArtifact({
-          ...input,
-          endpoint: stringValue(input.endpoint) === "unix://"
-            ? defaultRuntimeEndpoint()
-            : input.endpoint,
-          octopusHome,
-        }),
-        readArtifactPayload: (input) => readContentAddressedArtifactPayload({
-          ...input,
-          blobsRoot: path.join(octopusHome, "ledger", "blobs"),
-        }),
-        readProjection: (method, params) => getProjectionStore("live").read(projectionReadRequest(method, params)),
-        preparePayloadArtifactBindings: ({ payloadArtifactBindings: selectedBase }) => prepareContentAddressedPayloadBindings({
-          blobsRoot: path.join(octopusHome, "ledger", "blobs"),
-          attachments: stagedAttachments,
-          payloadArtifactBindings: selectedBase,
-          revalidate: revalidatePayloadSource,
-        }),
-      },
-      {
-        endpoint: request?.endpoint,
-        timeoutMs: request?.timeoutMs,
-        messageId: request?.messageId,
-        recoverPreparedMessage: request?.recoverPreparedMessage,
-        replacesMessage: request?.replacesMessage,
-        runId: request?.runId,
-        providerInterfaceId: request?.providerInterfaceId,
-        providerModel: request?.providerModel,
-        reasoningEffort: request?.reasoningEffort,
-        serviceTier: request?.serviceTier,
-        eeId: request?.eeId,
-        workerInterfaceId: request?.workerInterfaceId,
-        doorHostSlots: request?.doorHostSlots,
-        externalInputs: request?.externalInputs,
-        externalRelays: request?.externalRelays,
-        modelOutputs: request?.modelOutputs,
-        contextArtifactBindings: request?.contextArtifactBindings,
-        ...(requestedPayloads === undefined ? {} : { payloadArtifactBindings: requestedPayloads }),
-        selectedWorkerEnvironmentKinds: request?.selectedWorkerEnvironmentKinds,
-        selectedTools: request?.selectedTools,
-        clientSurfaceRole: request?.clientSurfaceRole,
-        clientContext: request?.clientContext,
-        continuation: request?.continuation,
-        text: request?.text,
-        attachments: stagedAttachments,
-      },
-    );
-    admitted = Number.isSafeInteger(result.messageVerdict?.admitted?.seq);
-    return operatorChatSubmitSuccess(result);
-  } catch (error) {
-    if (profile === "live") runtimeHost?.recordStorageFailure(error);
-    await appendClientLog("error", "operator_chat.submit_failed", {
-      profile,
-      runId: stringValue(request?.runId),
-      surface: stringValue(request?.clientSurfaceRole),
-      diagnostic: operatorChatSubmitDiagnostic(error),
-    }).catch(() => undefined);
-    return operatorChatSubmitFailure(error, { submissionStarted });
-  } finally {
-    await finishChatAttachments(token, stagedAttachments, admitted);
-  }
-});
-
-ipcMain.handle("octopus:operator-chat-artifacts-read", async (_event, token, request) => {
-  getClientAccessController().requireSession(token, ["live"]);
-  const octopusHome = resolveOctopusHome();
-  const { readOperatorChatArtifacts } = await loadOperatorChatClient();
-  const batch = await readOperatorChatArtifacts(
-    {
-      octopusHome: () => octopusHome,
-      readArtifactPayload: (input) => Object.hasOwn(input, "projection")
-        ? readContentAddressedArtifactProjection({ ...input, blobsRoot: path.join(octopusHome, "ledger", "blobs") })
-        : readContentAddressedArtifactPayload({
-          ...input, blobsRoot: path.join(octopusHome, "ledger", "blobs"),
-          maxPayloadBytes: input?.label === "turn.stream" ? 256 * 1024 * 1024 : undefined,
-        }),
-    },
-    request,
-  );
-  return assertOperatorChatArtifactBatch(batch);
-});
-
-ipcMain.handle("octopus:submit-operator-turn-control", async (_event, token, request) => {
-  return captureArtifactDelivery(async (deliver) => {
-    getClientAccessController().requireSession(token, ["live"]);
-    const octopusHome = resolveOctopusHome();
-    const { submitOperatorTurnControl } = await loadOperatorChatClient();
-    return submitOperatorTurnControl({
-      octopusHome: () => octopusHome,
-      clientArtifactsRoot: (interfaceId) => path.join(octopusHome, "interface-hand-in", interfaceId, "client"),
-      handInArtifact: (input) => deliver({ ...input, octopusHome }),
-    }, request);
-  });
-});
-
-ipcMain.handle("octopus:submit-chat-steer", async (_event, token, request) => {
-  let profile = "unknown";
-  let submissionStarted = false;
-  let admitted = false;
-  const stagedAttachments = [];
-  try {
-    ({ profile } = getClientAccessController().requireSession(token));
-    if (profile === "lab") {
-      submissionStarted = true;
-      return operatorChatSubmitSuccess(await getProjectionStore("lab").submitChatSteer(request));
+      return operatorChatSubmitSuccess(await getProjectionStore("lab")[labMethod](request));
     }
     await ensureRuntimeHost().assertStorageWritable();
     await prepareLiveProjectionRead();
@@ -5364,45 +5189,19 @@ ipcMain.handle("octopus:submit-chat-steer", async (_event, token, request) => {
         ...input,
         blobsRoot: path.join(octopusHome, "ledger", "blobs"),
       }),
-      readProjection: (method) => getProjectionStore("live").read(projectionReadRequest(method)),
+      readProjection: (method, params) => getProjectionStore("live").read(projectionReadRequest(method, params)),
       preparePayloadArtifactBindings: ({ payloadArtifactBindings: selectedBase }) => prepareContentAddressedPayloadBindings({
         blobsRoot: path.join(octopusHome, "ledger", "blobs"),
         attachments: stagedAttachments,
         payloadArtifactBindings: selectedBase,
         revalidate: revalidatePayloadSource,
       }),
-    }, {
-      endpoint: request?.endpoint,
-      timeoutMs: request?.timeoutMs,
-      messageId: request?.messageId,
-      recoverPreparedMessage: request?.recoverPreparedMessage,
-      runId: request?.runId,
-      providerInterfaceId: request?.providerInterfaceId,
-      providerModel: request?.providerModel,
-      reasoningEffort: request?.reasoningEffort,
-        serviceTier: request?.serviceTier,
-      eeId: request?.eeId,
-      workerInterfaceId: request?.workerInterfaceId,
-      clientSurfaceRole: request?.clientSurfaceRole,
-      clientContext: request?.clientContext,
-      ...(requestedPayloads === undefined ? {} : { payloadArtifactBindings: requestedPayloads }),
-      text: request?.text,
-      attachments: stagedAttachments,
-    });
+    }, buildPayload(requestedPayloads, stagedAttachments));
     admitted = Number.isSafeInteger(result.messageVerdict?.admitted?.seq);
-    return operatorChatSubmitSuccess({
-      interfaceId: result.chatInterfaceId,
-      runId: result.runId,
-      label: result.label,
-      messageId: result.messageId,
-      attachmentCount: result.attachmentCount,
-      contentHash: result.contentHash,
-      messageRecovered: result.messageRecovered,
-      verdict: result.messageVerdict,
-    });
+    return operatorChatSubmitSuccess(mapResult ? mapResult(result) : result);
   } catch (error) {
     if (profile === "live") runtimeHost?.recordStorageFailure(error);
-    await appendClientLog("error", "operator_chat.steer_failed", {
+    await appendClientLog("error", failureEvent, {
       profile,
       runId: stringValue(request?.runId),
       surface: stringValue(request?.clientSurfaceRole),
@@ -5412,7 +5211,108 @@ ipcMain.handle("octopus:submit-chat-steer", async (_event, token, request) => {
   } finally {
     await finishChatAttachments(token, stagedAttachments, admitted);
   }
+}
+
+ipcMain.handle("octopus:submit-chat-turn", (_event, token, request) => submitOperatorChatRequest({
+  token,
+  request,
+  labMethod: "submitChatTurn",
+  failureEvent: "operator_chat.submit_failed",
+  buildPayload: (requestedPayloads, stagedAttachments) => ({
+    endpoint: request?.endpoint,
+    timeoutMs: request?.timeoutMs,
+    messageId: request?.messageId,
+    recoverPreparedMessage: request?.recoverPreparedMessage,
+    replacesMessage: request?.replacesMessage,
+    runId: request?.runId,
+    providerInterfaceId: request?.providerInterfaceId,
+    providerModel: request?.providerModel,
+    reasoningEffort: request?.reasoningEffort,
+    serviceTier: request?.serviceTier,
+    eeId: request?.eeId,
+    workerInterfaceId: request?.workerInterfaceId,
+    doorHostSlots: request?.doorHostSlots,
+    externalInputs: request?.externalInputs,
+    externalRelays: request?.externalRelays,
+    modelOutputs: request?.modelOutputs,
+    contextArtifactBindings: request?.contextArtifactBindings,
+    ...(requestedPayloads === undefined ? {} : { payloadArtifactBindings: requestedPayloads }),
+    selectedWorkerEnvironmentKinds: request?.selectedWorkerEnvironmentKinds,
+    selectedTools: request?.selectedTools,
+    clientSurfaceRole: request?.clientSurfaceRole,
+    clientContext: request?.clientContext,
+    continuation: request?.continuation,
+    text: request?.text,
+    attachments: stagedAttachments,
+  }),
+}));
+
+ipcMain.handle("octopus:operator-chat-artifacts-read", async (_event, token, request) => {
+  getClientAccessController().requireSession(token, ["live"]);
+  const octopusHome = resolveOctopusHome();
+  const { readOperatorChatArtifacts } = await loadOperatorChatClient();
+  const batch = await readOperatorChatArtifacts(
+    {
+      octopusHome: () => octopusHome,
+      readArtifactPayload: (input) => Object.hasOwn(input, "projection")
+        ? readContentAddressedArtifactProjection({ ...input, blobsRoot: path.join(octopusHome, "ledger", "blobs") })
+        : readContentAddressedArtifactPayload({
+          ...input, blobsRoot: path.join(octopusHome, "ledger", "blobs"),
+          maxPayloadBytes: input?.label === "turn.stream" ? 256 * 1024 * 1024 : undefined,
+        }),
+    },
+    request,
+  );
+  return assertOperatorChatArtifactBatch(batch);
 });
+
+ipcMain.handle("octopus:submit-operator-turn-control", async (_event, token, request) => {
+  return captureArtifactDelivery(async (deliver) => {
+    getClientAccessController().requireSession(token, ["live"]);
+    const octopusHome = resolveOctopusHome();
+    const { submitOperatorTurnControl } = await loadOperatorChatClient();
+    return submitOperatorTurnControl({
+      octopusHome: () => octopusHome,
+      clientArtifactsRoot: (interfaceId) => path.join(octopusHome, "interface-hand-in", interfaceId, "client"),
+      handInArtifact: (input) => deliver({ ...input, octopusHome }),
+    }, request);
+  });
+});
+
+ipcMain.handle("octopus:submit-chat-steer", (_event, token, request) => submitOperatorChatRequest({
+  token,
+  request,
+  labMethod: "submitChatSteer",
+  failureEvent: "operator_chat.steer_failed",
+  buildPayload: (requestedPayloads, stagedAttachments) => ({
+    endpoint: request?.endpoint,
+    timeoutMs: request?.timeoutMs,
+    messageId: request?.messageId,
+    recoverPreparedMessage: request?.recoverPreparedMessage,
+    runId: request?.runId,
+    providerInterfaceId: request?.providerInterfaceId,
+    providerModel: request?.providerModel,
+    reasoningEffort: request?.reasoningEffort,
+    serviceTier: request?.serviceTier,
+    eeId: request?.eeId,
+    workerInterfaceId: request?.workerInterfaceId,
+    clientSurfaceRole: request?.clientSurfaceRole,
+    clientContext: request?.clientContext,
+    ...(requestedPayloads === undefined ? {} : { payloadArtifactBindings: requestedPayloads }),
+    text: request?.text,
+    attachments: stagedAttachments,
+  }),
+  mapResult: (result) => ({
+    interfaceId: result.chatInterfaceId,
+    runId: result.runId,
+    label: result.label,
+    messageId: result.messageId,
+    attachmentCount: result.attachmentCount,
+    contentHash: result.contentHash,
+    messageRecovered: result.messageRecovered,
+    verdict: result.messageVerdict,
+  }),
+}));
 
 ipcMain.handle("octopus:update-chat-pins", async (_event, token, request) => {
   const { profile } = getClientAccessController().requireSession(token);
@@ -5845,11 +5745,13 @@ function resolveInstalledSourceRegistry() {
     throw new Error(`runtime source manifest '${manifestPath}' cannot be read: ${error instanceof Error ? error.message : String(error)}`);
   }
   const sourceRegistry = stringValue(manifest?.source_registry);
-  if (![1, 2].includes(manifest?.schema_version) || !sourceRegistry || !path.isAbsolute(sourceRegistry)) {
+  if (
+    manifest?.schema_version !== 2
+    || !sourceRegistry
+    || !path.isAbsolute(sourceRegistry)
+    || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(stringValue(manifest?.source_id))
+  ) {
     throw new Error(`runtime source manifest '${manifestPath}' is malformed`);
-  }
-  if (manifest.schema_version === 2 && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(stringValue(manifest?.source_id))) {
-    throw new Error(`runtime source manifest '${manifestPath}' has no valid source identity`);
   }
   return sourceRegistry;
 }
@@ -6042,10 +5944,6 @@ function isExternalBrowserUrl(value) {
   }
 }
 
-function stringValue(value) {
-  return typeof value === "string" ? value.trim() : "";
-}
-
 function formatError(error) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -6091,12 +5989,6 @@ function boundedOptionalField(value, label, maxLength) {
 
 function objectOrEmpty(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-
-function requiredString(value, field) {
-  const text = stringValue(value);
-  if (!text) throw new Error(`${field} is required`);
-  return text;
 }
 
 function numberValue(value, fallback) {

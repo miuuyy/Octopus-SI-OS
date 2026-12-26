@@ -25,8 +25,21 @@ async fn continue_cut_turn(own_boundary: bool, input_changes_context: bool, inte
     cut_turn(own_boundary, input_changes_context, interrupted_after_artifact, authored_advance, native, None).await;
 }
 
-/// `settled` names how a turn whose calls were all answered before the restart ended.
-async fn cut_turn(own_boundary: bool, input_changes_context: bool, interrupted_after_artifact: Option<&str>, authored_advance: u64, native: bool, settled: Option<&str>) {
+struct ExactThreadFixture {
+    temp: tempfile::TempDir,
+    requests: PathBuf,
+    driver: CodexAppServerInterfaceDriver,
+    role: octopus_interfaces::ArtifactBindingPayload,
+    static_context_fingerprint: String,
+    thread_shape_fingerprint: String,
+    metadata: octopus_interfaces::InvocationMetadata,
+}
+
+async fn spawn_exact_thread_fixture(
+    script_body: &str,
+    extra_args: Vec<String>,
+    extra_private_config: &[(&str, serde_json::Value)],
+) -> ExactThreadFixture {
     use octopus_appserver_proto::{ApprovalsReviewer, AskForApproval, SandboxPolicy, SessionSource, Thread, ThreadStatus};
     let temp = tempfile::tempdir().unwrap();
     let cwd = octopus_util_abspath::AbsolutePathBuf::from_absolute_path(temp.path()).unwrap();
@@ -44,50 +57,32 @@ async fn cut_turn(own_boundary: bool, input_changes_context: bool, interrupted_a
         approvals_reviewer: ApprovalsReviewer::User, sandbox: SandboxPolicy::DangerFullAccess,
         active_permission_profile: None, reasoning_effort: None, multi_agent_mode: None, initial_turns_page: None,
     }).unwrap();
-    let turns = serde_json::json!({"data":[{
-        "id":"turn-1","items":[],"itemsView":"notLoaded","status":settled.filter(|status| *status != "stopped").unwrap_or("interrupted"),"error":null,
-    }],"nextCursor":null,"backwardsCursor":null}).to_string();
     let requests = temp.path().join("app-server-requests.jsonl");
     let script = temp.path().join("app-server.sh");
-    std::fs::write(&script, r#"#!/bin/sh
-while IFS= read -r line; do
-  printf '%s\n' "$line" >> "$1"
-  id=$(printf '%s\n' "$line" | sed -n 's/^{"id":\([^,]*\),.*/\1/p')
-  case "$line" in
-    *'"method":"initialize"'*) printf '{"id":%s,"result":{"userAgent":"codex/test","codexHome":"/tmp"}}\n' "$id" ;;
-    *'"method":"thread/read"'*) printf '{"id":%s,"result":%s}\n' "$id" "$2" ;;
-    *'"method":"thread/turns/list"'*) printf '{"id":%s,"result":%s}\n' "$id" "$3" ;;
-    *'"method":"thread/items/list"'*) printf '{"id":%s,"result":{"data":[],"nextCursor":null,"backwardsCursor":null}}\n' "$id" ;;
-    *'"method":"thread/resume"'*) printf '{"id":%s,"result":%s}\n' "$id" "$4" ;;
-    *'"method":"hooks/list"'*) printf '{"id":%s,"result":{"data":[]}}\n' "$id" ;;
-    *'"method":"thread/inject_items"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
-    *'"method":"turn/start"'*)
-      printf '{"id":%s,"result":{"turn":{"id":"turn-continued","items":[],"itemsView":"notLoaded","status":"inProgress","error":null}}}\n' "$id"
-      printf '%s\n' '{"id":"server-tool-2","method":"item/tool/call","params":{"threadId":"thr-exact","turnId":"turn-continued","callId":"call-2","namespace":"formed_interfaces","tool":"coder-dexec","arguments":{"command":"echo $$"}}}' ;;
-    '{"id":'*) printf '{"id":%s,"error":{"code":-32601,"message":"unexpected request"}}\n' "$id" ;;
-  esac
-done
-"#).unwrap();
+    std::fs::write(&script, script_body).unwrap();
+    let mut args = vec![script.display().to_string(), requests.display().to_string(), read, resume];
+    args.extend(extra_args);
     let spawned = crate::SpawnAppServerClient::connect(crate::spawn::SpawnConfig {
         bin: "/bin/sh".into(),
-        args: vec![script.display().to_string(), requests.display().to_string(), read, turns, resume],
+        args,
         cwd: Some(temp.path().to_path_buf()), codex_home: None,
         initialize_params: serde_json::from_value(serde_json::json!({
             "clientInfo": {"name": "octopus-test", "version": "0"}, "capabilities": {},
         })).unwrap(),
         compatibility: None, channel_capacity: 16,
     }).await.unwrap();
-    let driver_config = InterfaceDriverConfig {
-        private_config: serde_json::json!({
-            "model": "gpt-5.5", "reasoning_summary": "none", "web_search": "live",
-            "instruction_artifacts": [], "worker_instruction_artifacts": ["role-instruction"], "reference_role_artifacts": [],
-            "context_output_labels": codex_context_labels(), "session_snapshot_labels": codex_snapshot_labels(),
-            "client_projection_output_labels": codex_client_projection_labels(), "live_stream": live_stream_config_value(),
-            "native_tool_namespace": {"name": "formed_interfaces", "description": "Formed interface tools."},
-            "model_result_projection": {"max_tokens": 10000}, "private_thread_cold_start": "resume_exact",
-        }).as_object().unwrap().clone(),
-        ..InterfaceDriverConfig::default()
-    };
+    let mut private_config = serde_json::json!({
+        "model": "gpt-5.5", "reasoning_summary": "none", "web_search": "live",
+        "instruction_artifacts": [], "worker_instruction_artifacts": ["role-instruction"], "reference_role_artifacts": [],
+        "context_output_labels": codex_context_labels(), "session_snapshot_labels": codex_snapshot_labels(),
+        "client_projection_output_labels": codex_client_projection_labels(), "live_stream": live_stream_config_value(),
+        "native_tool_namespace": {"name": "formed_interfaces", "description": "Formed interface tools."},
+        "model_result_projection": {"max_tokens": 10000}, "private_thread_cold_start": "resume_exact",
+    }).as_object().unwrap().clone();
+    for (key, value) in extra_private_config {
+        private_config.insert((*key).to_string(), value.clone());
+    }
+    let driver_config = InterfaceDriverConfig { private_config, ..InterfaceDriverConfig::default() };
     let driver = CodexAppServerInterfaceDriver::new_with_config(AppServerClient::Spawn(spawned), Some(&driver_config));
     let role = bound("role-instruction", serde_json::json!({"label":"context.reference","text":"role"}));
     let mut static_bytes = Vec::new();
@@ -97,19 +92,9 @@ done
         name: "coder-dexec".into(), description: "execute".into(),
         input_schema: serde_json::json!({"type":"object"}), defer_loading: false,
     })], &NativeToolNamespace { name: "formed_interfaces".into(), description: "Formed interface tools.".into() }).unwrap();
-    let tool = if native { "artifact.send" } else { "coder.exec" };
-    let operation = native.then(|| serde_json::json!({
-        "call_id":"create-1","operation_name":"create_run","source_run":"run-a",
-        "effect":{"tool":tool,"correlation_id":"call-1","arguments":{}},
-        "state":completed_creation("created-run", "create-1"),
-    }));
-    let mut pending = continuity("world_provider_codex", "run-a", "thr-exact", 7, Some(CodexPendingContinuity::DynamicTool {
-        native_operation: operation, turn_id: "turn-1".into(), call_id: "call-1".into(), tool: tool.into(),
-    }));
-    if settled.is_some() { pending.pending = None; }
-    pending.static_context_fingerprint = sha256_hex(&static_bytes);
-    pending.thread_shape_fingerprint = thread_shape_fingerprint(
-        Some("gpt-5.5"), "role", &native_affordances, &pending.static_context_fingerprint,
+    let static_context_fingerprint = sha256_hex(&static_bytes);
+    let thread_shape_fingerprint = thread_shape_fingerprint(
+        Some("gpt-5.5"), "role", &native_affordances, &static_context_fingerprint,
     ).unwrap();
     let mut grant = octopus_interfaces::GrantProjection::default();
     grant.tools.push("coder.exec".into());
@@ -127,23 +112,35 @@ done
     });
     metadata.grant.role_artifacts = vec!["role-instruction".into()];
     let read_access = serde_json::json!({"read":true,"change":false,"create":false,"delete":false});
-    metadata.grant.artifact_access.insert("role-instruction".into(), serde_json::from_value(read_access.clone()).unwrap());
-    let runtime = metadata.runtime.clone().unwrap();
+    metadata.grant.artifact_access.insert("role-instruction".into(), serde_json::from_value(read_access).unwrap());
+    ExactThreadFixture {
+        temp, requests, driver, role, static_context_fingerprint, thread_shape_fingerprint, metadata,
+    }
+}
+
+fn exact_thread_run_records(
+    runtime: &RuntimeInvocationMetadata,
+    trace: &str,
+    inbound_interface: &str,
+    admitted_gen: u64,
+    current_gen: u64,
+    own_boundary: bool,
+) -> (Vec<u8>, Vec<u8>) {
     let mut admitted = serde_json::to_value(octopus_run_record::RunRecord {
         id: runtime.run.clone(), ee: runtime.ee.clone(), worker: runtime.worker.clone(),
-        trace: octopus_runtime::TraceId("trace:cut-turn".into()), status: serde_json::json!("running"),
+        trace: octopus_runtime::TraceId(trace.into()), status: serde_json::json!("running"),
         interface_state: BTreeMap::new(), checkpoints: Vec::new(), active_checkpoints: Vec::new(),
     }).unwrap();
     admitted["interface_state"]["world_provider_codex"] = serde_json::json!({
-        "context_generation": if own_boundary { 7 } else { 6 },
+        "context_generation": admitted_gen,
         "run_authoring_binding": {
             "schema_version":2,"run":"run-a","worker":"system_worker_test","provider_interface":"world_provider_codex",
             "authoring_source_interface":"world_provider_codex","payload_artifact_bindings":[],"checkpoints":[],
         },
     });
     admitted["checkpoints"] = serde_json::json!([{
-        "id":"checkpoint-a","run":"run-a","trace":"trace:cut-turn","epoch":1,
-        "interface_binding":octopus_runtime::AuthoredInterfaceBinding::all(InterfaceId::new("system_coder")),
+        "id":"checkpoint-a","run":"run-a","trace":trace,"epoch":1,
+        "interface_binding":octopus_runtime::AuthoredInterfaceBinding::all(InterfaceId::new(inbound_interface)),
         "outbound_interface_bindings":[octopus_runtime::AuthoredInterfaceBinding::all(runtime.interface.clone())],
         "artifact_bindings":[],"required_verified_artifacts":[],
     }]);
@@ -151,7 +148,7 @@ done
     let admitted_record = serde_json::to_vec(&admitted).unwrap();
     octopus_run_record::RunRecord::from_bytes(&admitted_record).unwrap();
     let mut current = admitted;
-    current["interface_state"]["world_provider_codex"]["context_generation"] = serde_json::json!(if own_boundary { 8 } else { 7 + authored_advance });
+    current["interface_state"]["world_provider_codex"]["context_generation"] = serde_json::json!(current_gen);
     if own_boundary {
         current["interface_state"]["world_provider_codex"]["pending_handoff"] = serde_json::json!({
             "source_movement_seq": 1, "terminal": false, "items": [],
@@ -159,7 +156,58 @@ done
     }
     current["checkpoints"] = serde_json::json!([]);
     current["active_checkpoints"] = serde_json::json!([]);
-    let current_record = serde_json::to_vec(&current).unwrap();
+    (admitted_record, serde_json::to_vec(&current).unwrap())
+}
+
+/// `settled` names how a turn whose calls were all answered before the restart ended.
+async fn cut_turn(own_boundary: bool, input_changes_context: bool, interrupted_after_artifact: Option<&str>, authored_advance: u64, native: bool, settled: Option<&str>) {
+    let turns = serde_json::json!({"data":[{
+        "id":"turn-1","items":[],"itemsView":"notLoaded","status":settled.filter(|status| *status != "stopped").unwrap_or("interrupted"),"error":null,
+    }],"nextCursor":null,"backwardsCursor":null}).to_string();
+    let ExactThreadFixture {
+        temp, requests, driver, role, static_context_fingerprint, thread_shape_fingerprint, mut metadata,
+    } = spawn_exact_thread_fixture(
+        r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$1"
+  id=$(printf '%s\n' "$line" | sed -n 's/^{"id":\([^,]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"id":%s,"result":{"userAgent":"codex/test","codexHome":"/tmp"}}\n' "$id" ;;
+    *'"method":"thread/read"'*) printf '{"id":%s,"result":%s}\n' "$id" "$2" ;;
+    *'"method":"thread/turns/list"'*) printf '{"id":%s,"result":%s}\n' "$id" "$4" ;;
+    *'"method":"thread/items/list"'*) printf '{"id":%s,"result":{"data":[],"nextCursor":null,"backwardsCursor":null}}\n' "$id" ;;
+    *'"method":"thread/resume"'*) printf '{"id":%s,"result":%s}\n' "$id" "$3" ;;
+    *'"method":"hooks/list"'*) printf '{"id":%s,"result":{"data":[]}}\n' "$id" ;;
+    *'"method":"thread/inject_items"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
+    *'"method":"turn/start"'*)
+      printf '{"id":%s,"result":{"turn":{"id":"turn-continued","items":[],"itemsView":"notLoaded","status":"inProgress","error":null}}}\n' "$id"
+      printf '%s\n' '{"id":"server-tool-2","method":"item/tool/call","params":{"threadId":"thr-exact","turnId":"turn-continued","callId":"call-2","namespace":"formed_interfaces","tool":"coder-dexec","arguments":{"command":"echo $$"}}}' ;;
+    '{"id":'*) printf '{"id":%s,"error":{"code":-32601,"message":"unexpected request"}}\n' "$id" ;;
+  esac
+done
+"#,
+        vec![turns],
+        &[],
+    ).await;
+    let tool = if native { "artifact.send" } else { "coder.exec" };
+    let operation = native.then(|| serde_json::json!({
+        "call_id":"create-1","operation_name":"create_run","source_run":"run-a",
+        "effect":{"tool":tool,"correlation_id":"call-1","arguments":{}},
+        "state":completed_creation("created-run", "create-1"),
+    }));
+    let mut pending = continuity("world_provider_codex", "run-a", "thr-exact", 7, Some(CodexPendingContinuity::DynamicTool {
+        native_operation: operation, turn_id: "turn-1".into(), call_id: "call-1".into(), tool: tool.into(),
+    }));
+    if settled.is_some() { pending.pending = None; }
+    pending.static_context_fingerprint = static_context_fingerprint;
+    pending.thread_shape_fingerprint = thread_shape_fingerprint;
+    let runtime = metadata.runtime.clone().unwrap();
+    let (admitted_record, current_record) = exact_thread_run_records(
+        &runtime, "trace:cut-turn", "system_coder",
+        if own_boundary { 7 } else { 6 },
+        if own_boundary { 8 } else { 7 + authored_advance },
+        own_boundary,
+    );
     let earlier: SessionContextArtifact = serde_json::from_value(session_artifact(
         "operator-task", "operator.message", serde_json::json!({"text": "restart the runtime and report its new pid"}), 1,
     )).unwrap();

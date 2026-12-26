@@ -492,29 +492,6 @@ fn form_interface_dispositions(
     dispositions
 }
 
-pub fn registry_tool_output_sources(
-    registry_root: &Path,
-    tool_id: &str,
-) -> Result<BTreeSet<InterfaceId>, String> {
-    let packages = RegistryPackages::load(registry_root)?;
-    let tool_node = RegistryNode::tool(tool_id);
-    packages.graph.validate_active_references(
-        &format!("tool/{tool_id}"),
-        [("descriptor".to_string(), tool_node)],
-    )?;
-    let owner = packages
-        .tools
-        .iter()
-        .find_map(|(_, tool)| (tool.id.as_str() == tool_id).then(|| tool.interface.clone()))
-        .ok_or_else(|| format!("registry has no available '{tool_id}' tool descriptor"))?;
-    let owner_node = RegistryNode::interface(owner.as_str());
-    packages.graph.validate_active_references(
-        &format!("interface/{}", owner.as_str()),
-        [("descriptor".to_string(), owner_node)],
-    )?;
-    Ok(BTreeSet::from([owner]))
-}
-
 pub fn registry_worker_policy_issues(
     registry_root: &Path,
     workers: &[InterfaceId],
@@ -755,16 +732,7 @@ pub fn validate_registry_candidate_with_inspector(
     for write in writes {
         let relative = roots.relative_target(&write.path)?;
         if relative.starts_with("registry") || relative.starts_with("ee") {
-            let parts = relative.components().collect::<Vec<_>>();
-            let subject = if relative.starts_with("registry") {
-                format!(
-                    "{}/{}",
-                    parts[1].as_os_str().to_string_lossy(),
-                    parts[2].as_os_str().to_string_lossy()
-                )
-            } else {
-                format!("ee/{}", relative.file_stem().unwrap_or_default().to_string_lossy())
-            };
+            let subject = candidate_subject(&relative);
             let complete = stages.last().ok_or("candidate has no complete validation stage")?;
             if !complete.available.contains(&subject) {
                 let issue = complete.issues.iter().find(|issue| issue.subject == subject)
@@ -780,20 +748,7 @@ pub fn validate_registry_candidate_with_inspector(
     let mut checked_subjects = BTreeSet::new();
     for write in writes {
         let relative = roots.relative_target(&write.path)?;
-        let parts = relative.components().collect::<Vec<_>>();
-        checked_subjects.insert(if relative.starts_with("registry") {
-            format!(
-                "{}/{}",
-                parts[1].as_os_str().to_string_lossy(),
-                parts[2].as_os_str().to_string_lossy()
-            )
-        } else {
-            format!(
-                "{}/{}",
-                parts[0].as_os_str().to_string_lossy().trim_end_matches('s'),
-                relative.file_stem().unwrap_or_default().to_string_lossy()
-            )
-        });
+        checked_subjects.insert(candidate_subject(&relative));
     }
     let changed_subjects = checked_subjects.clone();
     for (run, dependencies) in &view.dependencies {
@@ -936,7 +891,7 @@ impl CandidateView {
                 self.copy_observed_file(&path, &target)?;
             } else {
                 #[cfg(unix)]
-                retained_link(&path, &target)?;
+                std::os::unix::fs::symlink(&path, &target).map_err(|error| error.to_string())?;
                 #[cfg(windows)]
                 return Err(format!("candidate input '{}' is not a regular file or directory", path.display()));
             }
@@ -1061,22 +1016,7 @@ impl CandidateView {
             .filter(|node| packages.graph.is_available(node))
             .map(ToString::to_string)
             .collect::<Vec<_>>();
-        let changed_subject = changed.map(|path| {
-            let parts = path.components().collect::<Vec<_>>();
-            if parts[0].as_os_str() == "registry" {
-                format!(
-                    "{}/{}",
-                    parts[1].as_os_str().to_string_lossy(),
-                    parts[2].as_os_str().to_string_lossy()
-                )
-            } else {
-                format!(
-                    "{}/{}",
-                    parts[0].as_os_str().to_string_lossy().trim_end_matches('s'),
-                    path.file_stem().unwrap_or_default().to_string_lossy()
-                )
-            }
-        });
+        let changed_subject = changed.map(candidate_subject);
         let records = self
             .records
             .iter()
@@ -1159,9 +1099,21 @@ impl CandidateView {
     }
 }
 
-#[cfg(unix)]
-fn retained_link(source: &Path, target: &Path) -> Result<(), String> {
-    std::os::unix::fs::symlink(source, target).map_err(|error| error.to_string())
+fn candidate_subject(path: &Path) -> String {
+    let parts = path.components().collect::<Vec<_>>();
+    if parts.first().is_some_and(|part| part.as_os_str() == "registry") {
+        format!(
+            "{}/{}",
+            parts[1].as_os_str().to_string_lossy(),
+            parts[2].as_os_str().to_string_lossy()
+        )
+    } else {
+        format!(
+            "{}/{}",
+            parts[0].as_os_str().to_string_lossy().trim_end_matches('s'),
+            path.file_stem().unwrap_or_default().to_string_lossy()
+        )
+    }
 }
 
 fn load_kind<T: Descriptor>(

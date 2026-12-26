@@ -57,7 +57,7 @@ function createClientAccessController(options = {}) {
     if (verifyLabSecret(value)) throw new Error("Administrator and Test passwords must be different.");
     const salt = crypto.randomBytes(16);
     const hash = derive(value, salt);
-    writeCredential({
+    writeCredentialFile(credentialPath, {
       version: 1,
       kdf: "scrypt",
       salt: salt.toString("base64"),
@@ -170,7 +170,7 @@ function createClientAccessController(options = {}) {
     const value = requiredPassword(password);
     if (verifyLabSecret(value)) throw new Error("Administrator and Test passwords must be different.");
     const salt = crypto.randomBytes(16);
-    writeCredential({
+    writeCredentialFile(credentialPath, {
       version: 1,
       kdf: "scrypt",
       salt: salt.toString("base64"),
@@ -191,12 +191,12 @@ function createClientAccessController(options = {}) {
     if (value.trim().length < MIN_LAB_SECRET_LENGTH) {
       throw new Error(`Use at least ${MIN_LAB_SECRET_LENGTH} characters for the Test password.`);
     }
-    const administrator = readCredential();
-    if (administrator && verify(value, administrator)) {
+    const administrator = environmentAdministratorSecret ? null : readCredential();
+    if (verifyAdministratorSecret(value, administrator)) {
       throw new Error("Administrator and Test passwords must be different.");
     }
     const salt = crypto.randomBytes(16);
-    writeLabCredential({
+    writeCredentialFile(labCredentialPath, {
       version: 1,
       kdf: "scrypt",
       salt: salt.toString("base64"),
@@ -289,26 +289,17 @@ function createClientAccessController(options = {}) {
     return readCredentialFile(credentialPath, "Client credential");
   }
 
-  function writeCredential(record) {
-    const directory = path.dirname(credentialPath);
+  function writeCredentialFile(file, record) {
+    const directory = path.dirname(file);
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const temporary = `${credentialPath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+    const temporary = `${file}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
     fs.writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    fs.renameSync(temporary, credentialPath);
-    fs.chmodSync(credentialPath, 0o600);
+    fs.renameSync(temporary, file);
+    fs.chmodSync(file, 0o600);
   }
 
   function readLabCredential() {
     return readCredentialFile(labCredentialPath, "Client test credential");
-  }
-
-  function writeLabCredential(record) {
-    const directory = path.dirname(labCredentialPath);
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const temporary = `${labCredentialPath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
-    fs.writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    fs.renameSync(temporary, labCredentialPath);
-    fs.chmodSync(labCredentialPath, 0o600);
   }
 
   function verifyLabSecret(value) {

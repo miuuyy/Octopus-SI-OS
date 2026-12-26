@@ -9,8 +9,9 @@ fn completed_creation(run: &str, call: &str) -> crate::run_affordances::NativePh
     let identity = crate::run_affordances::call_identity("run-a", call).unwrap();
     let receipt = ToolResultArtifact::success("file.write", Some(format!("{identity}:write")),
         serde_json::json!({"result":"ordered_file_writes", "writes":[applied]}));
-    crate::run_affordances::NativePhase::AppliedSeeding {
+    crate::run_affordances::NativePhase::PinnedAppliedSeeding {
         created:serde_json::json!({"run_id":run}), files:vec![proof],
+        publication_read_refs:vec![],
         write_receipt:serde_json::json!(receipt), validation:serde_json::json!({"safe_to_apply":true}),
     }
 }
@@ -384,6 +385,7 @@ async fn changed_native_tools_continue_from_the_exact_completed_effect() {
         let collect = async {
             let mut phases = Vec::new();
             let mut prepared: Option<CodexContinuityState> = None;
+            let mut retired: Option<CodexContinuityState> = None;
             loop {
                 let emission = rx.recv().await.unwrap();
                 match emission {
@@ -446,6 +448,7 @@ async fn changed_native_tools_continue_from_the_exact_completed_effect() {
                                 }
                             }
                             sink.set_continuity(marker.clone());
+                            retired = Some(marker.clone());
                         }
                         phases.push(phase);
                         admitted.send(Ok(())).unwrap();
@@ -493,6 +496,14 @@ async fn changed_native_tools_continue_from_the_exact_completed_effect() {
                                 )
                                 .unwrap()
                             );
+                            if let Some(prepared) = prepared.as_ref() {
+                                assert!(codex_continuity_successor_is_settled(Some(prepared), Some(&settled)).unwrap());
+                                assert!(!altered.context_refresh.as_ref().unwrap().connects(prepared, &altered));
+                            }
+                            if let Some(retired) = retired.as_ref() {
+                                assert!(codex_continuity_successor_is_settled(Some(retired), Some(&settled)).unwrap());
+                                assert!(!altered.context_refresh.as_ref().unwrap().connects(retired, &altered));
+                            }
                             let mut forged = settled.clone();
                             forged.context_refresh = None;
                             assert!(
@@ -771,80 +782,6 @@ async fn settled_native_history_reseeds_only_after_exact_result_proof() {
     assert_eq!(std::fs::read(&path).unwrap(),bytes);
     driver.shutdown().await.unwrap();
     assert_eq!(server.await.unwrap(),["initialize","thread/start","thread/resume","thread/read"]);
-}
-
-#[test]
-#[ignore = "requires explicitly selected read-only native history and Home evidence"]
-fn selected_home_retains_native_history_retirement_evidence() {
-    let home = PathBuf::from(std::env::var("OCTOPUS_REPLAY_HOME").unwrap());
-    let provider = InterfaceId::new(std::env::var("OCTOPUS_REPLAY_PROVIDER").unwrap());
-    let run = octopus_descriptors::RunId::new(std::env::var("OCTOPUS_REPLAY_RUN").unwrap());
-    let rollout = PathBuf::from(std::env::var("OCTOPUS_REPLAY_ROLLOUT").unwrap());
-    assert!(rollout.starts_with(home.join("interfaces").join(provider.as_str())));
-    let path = home.join("state/runs").join(format!("{run}.json"));
-    let before = std::fs::read(&path).unwrap();
-    let native_before = std::fs::read(&rollout).unwrap();
-    let ledger_before = std::fs::read(home.join("ledger/movements.jsonl")).unwrap();
-    let record = octopus_run_record::RunRecord::from_bytes(&before).unwrap();
-    let descriptor: InterfaceDescriptor = serde_json::from_slice(&std::fs::read(home.join("registry/interface").join(provider.as_str()).join("interface.json")).unwrap()).unwrap();
-    let life: serde_json::Value = serde_json::from_slice(&std::fs::read(home.join("registry/interface").join(provider.as_str()).join("life.json")).unwrap()).unwrap();
-    let limits = serde_json::from_value(life["processes"][0]["io_limits"].clone()).unwrap();
-    let config = &descriptor.interface_driver_config.as_ref().unwrap().private_config;
-    let labels = private_config_string_set(config,"context_output_labels").unwrap();
-    let snapshots = private_config_string_set(config,"session_snapshot_labels").unwrap();
-    let mut session = Vec::new(); let mut current = None;
-    for binding in octopus_run_authoring::provider_context_bindings(&record,&provider).unwrap() {
-        let Some((_, hash)) = binding.id.as_str().rsplit_once(':') else { continue; };
-        let Some(hash) = octopus_ledger::ContentHash::from_hex(hash) else { continue; };
-        let reference = ArtifactRef { id:binding.id,content:hash };
-        let manifest_bytes = std::fs::read(home.join("ledger/blobs").join(reference.content.to_hex())).unwrap();
-        assert_eq!(octopus_ledger::ContentHash::of_bytes(&manifest_bytes), reference.content);
-        let manifest: InterfaceArtifactManifest = serde_json::from_slice(&manifest_bytes).unwrap();
-        let hash = manifest.payload_content_hash.unwrap();
-        let bytes = std::fs::read(home.join("ledger/blobs").join(&hash)).unwrap();
-        assert_eq!(octopus_ledger::ContentHash::of_bytes(&bytes).to_hex(),hash);
-        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        if let Some(raw) = value.get(CODEX_CONTINUITY_FIELD) {
-            let state = parse_codex_continuity(raw,&provider,run.as_str()).unwrap();
-            if current.as_ref().is_none_or(|prior: &CodexContinuityState| state.context_generation > prior.context_generation) { current=Some(state); }
-        }
-        if value.get(SESSION_CONTEXT_FIELD).is_some() {
-            session = octopus_run_authoring::resolve_session_snapshot_chain(&home.join("ledger/blobs"),limits,&reference,&bytes,None,&snapshots,&provider).unwrap();
-        }
-    }
-    let current = current.unwrap();
-    assert_eq!(current.context_generation,record.interface_state[&provider]["context_generation"].as_u64().unwrap());
-    assert!(codex_continuity_waits_for_result(&current));
-    assert!(context_refresh::prove_native_history_retirement(&rollout,&current,&session,&labels).unwrap().is_none());
-    let closure = session.iter().find(|entry| entry.source_movement_seq == Some(6592)).expect("exact closure retained in selected context");
-    let closed = parse_codex_continuity(&closure.payload[CODEX_CONTINUITY_FIELD],&provider,run.as_str()).unwrap();
-    assert!(context_refresh::prove_native_history_retirement(&rollout,&closed,&session,&labels).unwrap_err().to_string().contains("unfinished native function call"));
-    let mut prefix = Vec::new(); let mut old_turn_seen = false;
-    for line in native_before.split_inclusive(|byte| *byte==b'\n') {
-        let row:serde_json::Value=serde_json::from_slice(line).unwrap();
-        let turn = if row["type"]=="turn_context" || (row["type"]=="event_msg" && matches!(row["payload"]["type"].as_str(),Some("task_started"|"turn_started"))) { row["payload"]["turn_id"].as_str() } else { None };
-        if let Some(turn)=turn {
-            if old_turn_seen && turn != closure.payload["turn_id"].as_str().unwrap() { break; }
-            old_turn_seen |= turn == closure.payload["turn_id"].as_str().unwrap();
-        }
-        prefix.extend_from_slice(line);
-    }
-    assert!(old_turn_seen && prefix.len() < native_before.len());
-    let scratch=tempfile::tempdir().unwrap(); let prior_history=scratch.path().join("exact-interrupted-prefix.jsonl");
-    std::fs::write(&prior_history,&prefix).unwrap();
-    let proof = context_refresh::prove_native_history_retirement(&prior_history,&closed,&session,&labels).unwrap().unwrap();
-    let proof = serde_json::to_value(proof).unwrap();
-    assert_eq!(proof["calls"].as_array().unwrap().len(),1);
-    assert_eq!(proof["calls"][0]["call"]["call_id"],"call_2bd265b9a61a4504bc1b9e67dff9e4e3");
-    for (field, ref_field) in [("result_movement_seq","result_artifact"),("closure_movement_seq","closure_artifact")] {
-        let seq = proof["calls"][0][field].as_u64().unwrap();
-        let row: serde_json::Value = serde_json::from_slice(ledger_before.split(|byte| *byte==b'\n').find(|line| serde_json::from_slice::<serde_json::Value>(line).ok().is_some_and(|row| row["seq"]==seq)).unwrap()).unwrap();
-        assert_eq!(row["artifact"],proof["calls"][0][ref_field]);
-    }
-    assert_eq!(std::fs::read(path).unwrap(),before);
-    assert_eq!(std::fs::read(rollout).unwrap(),native_before);
-    assert_eq!(std::fs::read(home.join("ledger/movements.jsonl")).unwrap(),ledger_before);
-    eprintln!("Selected context {} retains exact result6566/closure6592; original native prefix proves its orphan. Full current history also has an unfinished function call; current pending prevents retirement",current.context_generation);
 }
 
 #[test]

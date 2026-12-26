@@ -16,13 +16,6 @@ serde = { workspace = true, features = ["derive"] }
 sha2 = "0.11"
 url = "2"
 serde_json.workspace = true
-thiserror.workspace = true
 octopus-interfaces = { path = "../../../../../crates/octopus-interfaces" }
 octopus-descriptors = { path = "../../../../../crates/octopus-descriptors" }
 octopus-ledger = { path = "../../../../../crates/octopus-ledger" }
-tokio-stream = { version = "0.1", default-features = false }
-async-stream = "0.3"
-
-[dev-dependencies]
-pretty_assertions = "1.4.1"
-tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }

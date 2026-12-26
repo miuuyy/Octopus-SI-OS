@@ -12,27 +12,12 @@ struct GaitProfile: Codable, Equatable {
         confidence >= 0.28 && fundamentalHz > 0.5 && fundamentalHz < 3.5 && !harmonics.isEmpty
     }
 
-    func encodedString() throws -> String {
-        let data = try JSONEncoder().encode(self)
-        return String(decoding: data, as: UTF8.self)
-    }
-
     init(fundamentalHz: Double, harmonics: [Double], amplitude: Double, confidence: Double, sampleRate: Double) {
         self.fundamentalHz = fundamentalHz
         self.harmonics = harmonics
         self.amplitude = amplitude
         self.confidence = confidence
         self.sampleRate = sampleRate
-    }
-
-    init?(encodedString: String) {
-        guard !encodedString.isEmpty,
-              let data = encodedString.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode(GaitProfile.self, from: data)
-        else {
-            return nil
-        }
-        self = decoded
     }
 }
 

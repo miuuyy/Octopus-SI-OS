@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { OcButton } from "../../design-system/components";
-import { SetupDialogShell } from "../SetupDialogShell";
+import { OcButton, OcDialog } from "../../design-system/components";
 import { filesPaneGeneration, pendingFilesPaneClose, resolveFilesPaneClose, subscribeFilesPaneDialogs } from "./filesPaneLifecycle";
 
 export function FilesPaneDialogs() {
@@ -11,7 +10,7 @@ export function FilesPaneDialogs() {
   const resolve = (decision: "save" | "discard" | "cancel") => {
     void resolveFilesPaneClose(key, decision, window.octopusTransport);
   };
-  return <SetupDialogShell ariaLabel="Save changes before closing" busy={state.saving} onClose={() => resolve("cancel")} open size="compact">
+  return <OcDialog ariaLabel="Save changes before closing" busy={state.saving} onClose={() => resolve("cancel")} open size="compact">
     <div className="px-6 pt-8 pb-6">
       <h2 className="heading-lg text-token-foreground">Save changes to {state.snapshot.file?.name}?</h2>
       <p className="mt-2 text-sm leading-5 text-token-text-secondary">Save this file, discard its unsaved changes, or cancel closing it.</p>
@@ -22,5 +21,5 @@ export function FilesPaneDialogs() {
       <OcButton disabled={state.saving} onClick={() => resolve("discard")} tone="danger" variant="secondary">Discard</OcButton>
       <OcButton disabled={state.saving} onClick={() => resolve("save")} variant="primary">{state.saving ? "Saving…" : "Save"}</OcButton>
     </div>
-  </SetupDialogShell>;
+  </OcDialog>;
 }

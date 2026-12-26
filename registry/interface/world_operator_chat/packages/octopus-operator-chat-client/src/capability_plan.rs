@@ -154,11 +154,8 @@ pub(crate) fn plan_capability_doors(
         } else if let Some(room) = driver_config.as_mut().and_then(|driver| driver.private_config.get_mut("browser_room")).and_then(serde_json::Value::as_object_mut) {
             room.remove("upload_approval");
         }
-        if let Some(history) = planned_browser_history_access(binding, config, identity)? {
-            let room = driver_config.get_or_insert_default().private_config.get_mut("browser_room")
-                .and_then(serde_json::Value::as_object_mut).ok_or("planned history lost its declared room configuration")?;
-            room.insert("history_access".into(), serde_json::to_value(history).map_err(|e| e.to_string())?);
-        } else if let Some(room) = driver_config.as_mut().and_then(|driver| driver.private_config.get_mut("browser_room")).and_then(serde_json::Value::as_object_mut) {
+        planned_browser_history_access(binding, config)?;
+        if let Some(room) = driver_config.as_mut().and_then(|driver| driver.private_config.get_mut("browser_room")).and_then(serde_json::Value::as_object_mut) {
             room.remove("history_access");
         }
         if let Some(completion) = planned_browser_wait_completion(registry_root, binding, config, identity)? {

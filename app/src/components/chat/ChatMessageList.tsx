@@ -2009,13 +2009,17 @@ function SelectableMessageText({ children, message, onPinMessageExcerpt, taskAct
 
   useEffect(() => {
     if (!menu) return;
+    const closeOnScroll = () => setMenu(null);
     const collapseIfEmpty = () => {
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed || selection.rangeCount === 0) setMenu(null);
     };
     document.addEventListener("selectionchange", collapseIfEmpty);
-    window.addEventListener("scroll", () => setMenu(null), { capture: true, once: true });
-    return () => document.removeEventListener("selectionchange", collapseIfEmpty);
+    window.addEventListener("scroll", closeOnScroll, { capture: true, once: true });
+    return () => {
+      document.removeEventListener("selectionchange", collapseIfEmpty);
+      window.removeEventListener("scroll", closeOnScroll, { capture: true });
+    };
   }, [menu]);
 
   const items: Array<{ label: string; glyph: "copy" | "pinOutline"; onClick: () => void }> = [
@@ -2637,7 +2641,7 @@ function CommandActivity({ command, isCode = false, message }: {
   );
 }
 
-function ShellCopyButton({ label, value }: { label: string; value: string }) {
+function useCopyFeedback(value: string, durationMs: number): [boolean, () => void] {
   const [copied, setCopied] = useState(false);
   const mountedRef = useRef(true);
   const resetTimerRef = useRef<number | null>(null);
@@ -2658,9 +2662,15 @@ function ShellCopyButton({ label, value }: { label: string; value: string }) {
       resetTimerRef.current = window.setTimeout(() => {
         setCopied(false);
         resetTimerRef.current = null;
-      }, 2_000);
+      }, durationMs);
     });
   }
+
+  return [copied, onCopy];
+}
+
+function ShellCopyButton({ label, value }: { label: string; value: string }) {
+  const [copied, onCopy] = useCopyFeedback(value, 2_000);
 
   return (
     <span className="octopus-exec-shell-copy-anchor">
@@ -2800,14 +2810,14 @@ function dynamicToolExecMessage(message: ChatRenderMessage): ChatRenderMessage {
   };
 }
 
-function DynamicToolExecActivity({ message, onOpenFile }: {
-  message: ChatRenderMessage;
-  onOpenFile: Props["onOpenFile"];
-}) {
+function useTruncatedArtifactPayload(
+  message: ChatRenderMessage,
+  flag: "contains_process_output" | "contains_unified_diff",
+  mismatchPrefix: string,
+) {
   const sourceData = message.eventData ?? {};
   const payloadProjection = eventRecord(sourceData._payload_projection);
-  const exactPayloadNeeded = payloadProjection.truncated === true
-    && payloadProjection.contains_process_output === true;
+  const exactPayloadNeeded = payloadProjection.truncated === true && payloadProjection[flag] === true;
   const [resolvedPayload, setResolvedPayload] = useState<Record<string, unknown> | null>(null);
   const [payloadError, setPayloadError] = useState("");
 
@@ -2827,14 +2837,27 @@ function DynamicToolExecActivity({ message, onOpenFile }: {
         || response.interface_id !== message.interfaceId
         || response.run_id !== message.runId
       ) {
-        throw new Error("Command artifact coordinates do not match the projected message.");
+        throw new Error(`${mismatchPrefix} artifact coordinates do not match the projected message.`);
       }
       setResolvedPayload(eventRecord(decodeJsonArtifactPayload(response.base64)));
     }).catch((error) => {
       if (!cancelled) setPayloadError(error instanceof Error ? error.message : String(error));
     });
     return () => { cancelled = true; };
-  }, [exactPayloadNeeded, message.artifactId, message.interfaceId, message.runId]);
+  }, [exactPayloadNeeded, message.artifactId, message.interfaceId, message.runId, mismatchPrefix]);
+
+  return { sourceData, payloadProjection, exactPayloadNeeded, resolvedPayload, payloadError };
+}
+
+function DynamicToolExecActivity({ message, onOpenFile }: {
+  message: ChatRenderMessage;
+  onOpenFile: Props["onOpenFile"];
+}) {
+  const { sourceData, payloadProjection, resolvedPayload, payloadError } = useTruncatedArtifactPayload(
+    message,
+    "contains_process_output",
+    "Command",
+  );
 
   const data = resolvedPayload
     ? { ...sourceData, ...resolvedPayload, _payload_projection: { ...payloadProjection, resolved: true } }
@@ -2949,38 +2972,11 @@ function LifecycleEvidence({ kind, message }: {
 }
 
 function FileActivity({ message, onOpenFile }: { message: ChatRenderMessage; onOpenFile: Props["onOpenFile"] }) {
-  const sourceData = message.eventData ?? {};
-  const payloadProjection = eventRecord(sourceData._payload_projection);
-  const exactPayloadNeeded = payloadProjection.truncated === true
-    && payloadProjection.contains_unified_diff === true;
-  const [resolvedPayload, setResolvedPayload] = useState<Record<string, unknown> | null>(null);
-  const [payloadError, setPayloadError] = useState("");
-
-  useEffect(() => {
-    setResolvedPayload(null);
-    setPayloadError("");
-    if (!exactPayloadNeeded || !message.artifactId || !message.interfaceId || !message.runId) return;
-    let cancelled = false;
-    readProjection<ArtifactActivityBytes>("projection.artifact.bytes.read", {
-      artifact_id: message.artifactId,
-      interface_id: message.interfaceId,
-      run_id: message.runId,
-    }).then((response) => {
-      if (cancelled) return;
-      if (
-        response.artifact_id !== message.artifactId
-        || response.interface_id !== message.interfaceId
-        || response.run_id !== message.runId
-      ) {
-        throw new Error("Activity artifact coordinates do not match the projected message.");
-      }
-      const payload = decodeJsonArtifactPayload(response.base64);
-      setResolvedPayload(eventRecord(payload));
-    }).catch((error) => {
-      if (!cancelled) setPayloadError(error instanceof Error ? error.message : String(error));
-    });
-    return () => { cancelled = true; };
-  }, [exactPayloadNeeded, message.artifactId, message.interfaceId, message.runId]);
+  const { sourceData, exactPayloadNeeded, resolvedPayload, payloadError } = useTruncatedArtifactPayload(
+    message,
+    "contains_unified_diff",
+    "Activity",
+  );
 
   const data = resolvedPayload
     ? { ...sourceData, ...resolvedPayload, _payload_projection: sourceData._payload_projection }
@@ -3569,7 +3565,7 @@ function ContinueTaskAction({ isLatestTurn, message, onContinue }: {
     <>
       <MessageActionButton
         glyph="worktree"
-        label="Save and send"
+        label="Continue in new task"
         onClick={() => isLatestTurn ? continueTask() : setConfirmOpen(true)}
       />
       <OcDialog
@@ -3693,24 +3689,7 @@ function CopyActionButton({
   title?: string;
   value: string;
 }) {
-  const [copied, setCopied] = useState(false);
-  const resetTimerRef = useRef<number | null>(null);
-
-  useEffect(() => () => {
-    if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
-  }, []);
-
-  function onCopy() {
-    void copyText(value).then((copied) => {
-      if (!copied) return;
-      setCopied(true);
-      if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
-      resetTimerRef.current = window.setTimeout(() => {
-        setCopied(false);
-        resetTimerRef.current = null;
-      }, 1_500);
-    });
-  }
+  const [copied, onCopy] = useCopyFeedback(value, 1_500);
 
   return (
     <MessageTooltip label={copied ? "Copied" : title}>

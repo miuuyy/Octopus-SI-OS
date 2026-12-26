@@ -1225,7 +1225,6 @@ impl LoadedRegistrySnapshot {
 
     fn load(registry_root: &Path, ee_instances_dir: &Path) -> Result<Self, String> {
         let mut files = RegistryFileCache::default();
-        let _ = registry_descriptor_fingerprint(registry_root, ee_instances_dir, &mut files);
         let ee_instances = load_persisted_ee_instances(ee_instances_dir)?;
         let packages = RegistryPackages::load(registry_root)
             .map_err(|error| format!("artifact-arrival registry read failed: {error}"))?;
@@ -1740,26 +1739,8 @@ impl EmbeddedRuntime {
         for issue in &snapshot.ee_instance_issues {
             eprintln!("EE instance isolation warning: {issue}");
         }
-        let interface_classes = snapshot
-            .interfaces_loaded
-            .iter()
-            .map(|(_name, desc)| {
-                let disposition = snapshot
-                    .interface_dispositions
-                    .get(&desc.id)
-                    .copied()
-                    .ok_or_else(|| {
-                        format!(
-                            "interface '{}' has no formed runtime disposition",
-                            desc.id.as_str()
-                        )
-                    })?;
-                Ok((
-                    desc.id.clone(),
-                    InterfaceClass::new(desc.interface_type, disposition)?,
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+        let interface_classes =
+            interface_catalog_classes(&snapshot.interfaces_loaded, &snapshot.interface_dispositions)?;
         let mut live = live_registry
             .write()
             .map_err(|_| "live registry snapshot lock is poisoned".to_string())?;
@@ -2036,6 +2017,27 @@ impl PreparedVerification for PreparedRegistryVerification {
     }
 }
 
+fn interface_catalog_classes(
+    interfaces: &[(DescriptorName, InterfaceDescriptor)],
+    dispositions: &BTreeMap<InterfaceId, InterfaceRuntimeDisposition>,
+) -> Result<Vec<(InterfaceId, InterfaceClass)>, String> {
+    interfaces
+        .iter()
+        .map(|(_name, desc)| {
+            let disposition = dispositions.get(&desc.id).copied().ok_or_else(|| {
+                format!(
+                    "interface '{}' has no formed runtime disposition",
+                    desc.id.as_str()
+                )
+            })?;
+            Ok((
+                desc.id.clone(),
+                InterfaceClass::new(desc.interface_type, disposition)?,
+            ))
+        })
+        .collect()
+}
+
 pub async fn build_embedded_spine(
     mut config: SpineRootConfig,
 ) -> Result<EmbeddedRuntime, Box<dyn std::error::Error>> {
@@ -2069,27 +2071,10 @@ pub async fn build_embedded_spine(
     let worker_interface_policies = packages.worker_policies.clone();
     let tool_descriptors_loaded = packages.tools.clone();
     let ee_templates_loaded = packages.ee_templates.clone();
-    let interface_catalog = RuntimeInterfaceCatalog::from_classes(
-        interfaces_loaded
-            .iter()
-            .map(|(_name, desc)| {
-                let disposition =
-                    interface_dispositions
-                        .get(&desc.id)
-                        .copied()
-                        .ok_or_else(|| {
-                            format!(
-                                "interface '{}' has no formed runtime disposition",
-                                desc.id.as_str()
-                            )
-                        })?;
-                Ok((
-                    desc.id.clone(),
-                    InterfaceClass::new(desc.interface_type, disposition)?,
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?,
-    );
+    let interface_catalog = RuntimeInterfaceCatalog::from_classes(interface_catalog_classes(
+        &interfaces_loaded,
+        &interface_dispositions,
+    )?);
 
     let loaded_registry_snapshot = LoadedRegistrySnapshot::from_loaded(
         interfaces_loaded.clone(),

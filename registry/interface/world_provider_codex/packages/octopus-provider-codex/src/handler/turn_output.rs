@@ -319,6 +319,18 @@ impl CodexTurnOutput {
         )
     }
 
+    fn with_after_interrupt(mut self) -> Self {
+        if let Some(object) = self.value.as_object_mut() {
+            object.insert("turn_interrupted".to_string(), serde_json::json!(true));
+            object.insert("returned_to_model".to_string(), serde_json::json!(false));
+            object.insert(
+                "result_disposition".to_string(),
+                serde_json::json!("durably_admitted_after_interrupt"),
+            );
+        }
+        self
+    }
+
     pub(crate) fn dynamic_tool_completed_after_interrupt(
         namespace: String,
         tool: String,
@@ -329,26 +341,8 @@ impl CodexTurnOutput {
         body: Option<serde_json::Value>,
         error: Option<octopus_tool_handlers::ToolResultError>,
     ) -> Self {
-        Self::client(
-            TURN_DYNAMIC_TOOL_CALL_LABEL,
-            serde_json::json!({
-                "item_id": call_id,
-                "call_id": call_id,
-                "thread_id": thread_id,
-                "turn_id": turn_id,
-                "namespace": namespace,
-                "tool": tool,
-                "ok": ok,
-                "success": ok,
-                "body": body,
-                "error": error,
-                "status": if ok { "completed" } else { "failed" },
-                "lifecycle": "completed",
-                "turn_interrupted": true,
-                "returned_to_model": false,
-                "result_disposition": "durably_admitted_after_interrupt",
-            }),
-        )
+        Self::dynamic_tool_completed(namespace, tool, call_id, thread_id, turn_id, ok, body, error)
+            .with_after_interrupt()
     }
 
     pub(crate) fn interface_operation_completed(
@@ -384,25 +378,18 @@ impl CodexTurnOutput {
         ok: bool,
         result: serde_json::Value,
     ) -> Self {
-        Self::client(
-            TURN_DYNAMIC_TOOL_CALL_LABEL,
-            serde_json::json!({
-                "item_id": call_id,
-                "call_id": call_id,
-                "thread_id": thread_id,
-                "turn_id": turn_id,
-                "tool": operation,
-                "operation": operation,
-                "ok": ok,
-                "success": ok,
-                "result": result,
-                "status": if ok { "completed" } else { "failed" },
-                "lifecycle": "completed",
-                "turn_interrupted": true,
-                "returned_to_model": false,
-                "result_disposition": "durably_admitted_after_interrupt",
-            }),
-        )
+        let mut output = Self::interface_operation_completed(
+            operation.clone(),
+            call_id,
+            thread_id,
+            turn_id,
+            ok,
+            result,
+        );
+        if let Some(object) = output.value.as_object_mut() {
+            object.insert("operation".to_string(), serde_json::json!(operation));
+        }
+        output.with_after_interrupt()
     }
 
     pub(crate) fn interrupted_result_closed(

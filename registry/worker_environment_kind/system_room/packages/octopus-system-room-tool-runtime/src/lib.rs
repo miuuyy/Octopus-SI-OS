@@ -103,15 +103,6 @@ impl ToolDoorOutputHandler for ClientResult {
             dispatch(ctx, output).await
         })
     }
-
-    fn can_resume_unsubmitted(&self, ctx: &InterfaceLiftContext, source: &ToolDoorOutputSource,
-        artifact: &InterfaceArtifactFile) -> Result<bool, String> {
-        let limits = ctx.owner_io_limits()?;
-        let captured = artifact.read_bounded(limits.max_manifest_bytes, limits.max_payload_bytes).map_err(|e| e.to_string())?;
-        if !captured.manifest.label.ends_with(".result") { return Ok(false); }
-        let result = serde_json::from_slice(&captured.payload_bytes).map_err(|e| e.to_string())?;
-        Ok(pending(source, &result)?.is_some())
-    }
 }
 
 pub fn client_result_callback() -> ToolDoorOutputCallback { Arc::new(ClientResult) }

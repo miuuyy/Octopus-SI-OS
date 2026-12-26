@@ -605,7 +605,6 @@ private final class DesktopSystemFocus: @unchecked Sendable {
     let spi: DesktopFocusSPI
     private let resolver: DesktopFocusResolver
     private var currentFocus: DesktopLogicalFocus
-    private var previousFocus: DesktopLogicalFocus?
     private var suppression: Suppression?
     private var lastViewBridgeFocusStealWasSuppressed = false
     private weak var lastViewBridgeSuppressionBoundary: DesktopFocusBoundary?
@@ -674,6 +673,10 @@ private final class DesktopSystemFocus: @unchecked Sendable {
         entries.removeAll { $0.id == id }
         if let suppression, !entries.contains(where: { $0.boundary.pid == suppression.thiefAppPID }) {
             self.suppression = nil
+        }
+        if let removed, lastViewBridgeSuppressionBoundary === removed.boundary {
+            lastViewBridgeFocusStealWasSuppressed = false
+            lastViewBridgeSuppressionBoundary = nil
         }
         let taps: [DesktopFocusTap]
         if entries.isEmpty {
@@ -784,12 +787,25 @@ private final class DesktopSystemFocus: @unchecked Sendable {
                 }
                 if subtype == 2 {
                     if pid_t(truncatingIfNeeded: Self.field(event, 73)) == suppression?.thiefPID { suppression = nil }
-                    guard lastViewBridgeFocusStealWasSuppressed, let owner = lastViewBridgeSuppressionBoundary else { return true }
-                    try owner.check()
-                    owner.record(DesktopAppFocusEffect(mechanism: "viewbridge_new_front_suppressed", target_pid: target,
-                                                       event_type: 21, subtype: 2, dispatched_events: 0,
-                                                       native_status: nil, application_effect_verified: false))
-                    return false
+                    guard lastViewBridgeFocusStealWasSuppressed,
+                          let owner = lastViewBridgeSuppressionBoundary,
+                          entries.contains(where: { $0.boundary === owner }) else {
+                        lastViewBridgeFocusStealWasSuppressed = false
+                        lastViewBridgeSuppressionBoundary = nil
+                        return true
+                    }
+                    do {
+                        try owner.check()
+                        owner.record(DesktopAppFocusEffect(mechanism: "viewbridge_new_front_suppressed", target_pid: target,
+                                                           event_type: 21, subtype: 2, dispatched_events: 0,
+                                                           native_status: nil, application_effect_verified: false))
+                        return false
+                    } catch {
+                        lastViewBridgeFocusStealWasSuppressed = false
+                        lastViewBridgeSuppressionBoundary = nil
+                        owner.fail(error)
+                        return true
+                    }
                 }
                 return true
             }
@@ -802,7 +818,6 @@ private final class DesktopSystemFocus: @unchecked Sendable {
     private func focusChanged(to focus: DesktopLogicalFocus, rawPID: pid_t, event: CGEvent,
                               boundary: DesktopFocusBoundary) throws {
         let old = currentFocus
-        previousFocus = old
         currentFocus = focus
         for entry in entries where entry.boundary.pid != suppression?.thiefAppPID {
             if entry.boundary.pid == focus.host, entry.boundary.pid != old.host { entry.focusChanged(true) }
@@ -1401,6 +1416,9 @@ final class DesktopAXEnablementAssertion {
             for mode in modes {
                 try check()
                 let key = Key(app: app, mode: mode)
+                if let existing = ownership[key], existing.leases.isEmpty, existing.application.isTerminated {
+                    ownership.removeValue(forKey: key)
+                }
                 if let existing = ownership[key] {
                     guard !existing.changing, existing.application.isEqual(boundary.application) else {
                         throw DesktopFailure(code: "app_ax_enablement_busy", message: "The retained application's native accessibility assertion is changing")
@@ -1515,6 +1533,7 @@ final class DesktopAXEnablementAssertion {
             owned.changing = true
             owned.pulse?.cancel()
             owned.pulse = nil
+            defer { owned.changing = false }
             do {
                 if owned.restoreRequired {
                     try boundary.checkForCleanup()
@@ -1527,6 +1546,9 @@ final class DesktopAXEnablementAssertion {
                 ownership.removeValue(forKey: key)
             } catch {
                 if firstFailure == nil { firstFailure = error }
+                if (try? boundary.checkForCleanup()) == nil {
+                    ownership.removeValue(forKey: key)
+                }
             }
         }
         if let firstFailure { throw firstFailure }

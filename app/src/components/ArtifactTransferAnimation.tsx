@@ -185,11 +185,6 @@ export function useArtifactTransferList(feed: ArtifactTransferFeed): ArtifactTra
   return useSyncExternalStore(feed.subscribe, feed.snapshot, feed.snapshot);
 }
 
-export function useArtifactTransfers(projection: ProjectionStatus) {
-  const { feed, error } = useArtifactTransferFeed(projection);
-  return { transfers: useArtifactTransferList(feed), error };
-}
-
 export function useArtifactTransferFeed(projection: ProjectionStatus): { feed: ArtifactTransferFeed; error: string } {
   const reducedMotion = useShouldReduceMotion();
   const enabled = projection.mode === "live" && reducedMotion === false && hasProjectionBridge();

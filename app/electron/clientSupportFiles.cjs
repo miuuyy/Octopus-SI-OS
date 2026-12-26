@@ -3,10 +3,14 @@ const { constants } = require("node:fs");
 const path = require("node:path");
 
 async function supportPath(root, relative) {
-  if (!relative || path.isAbsolute(relative) || relative.split(path.sep).some(part => part === ".." || !part)) throw new Error("outside_report_source");
+  if (typeof relative !== "string" || !relative || path.isAbsolute(relative) || /^[A-Za-z]:/.test(relative)) {
+    throw new Error("outside_report_source");
+  }
+  const parts = relative.split(/[\\/]/);
+  if (parts.some(part => part === ".." || part === "." || !part)) throw new Error("outside_report_source");
   const canonicalRoot = await fs.realpath(root);
   let cursor = canonicalRoot;
-  for (const part of relative.split(path.sep)) {
+  for (const part of parts) {
     cursor = path.join(cursor, part);
     if ((await fs.lstat(cursor)).isSymbolicLink()) throw new Error("symlink_refused");
   }

@@ -528,17 +528,7 @@ pub(super) fn saved_definition_transition(
     {
         return Ok(false);
     }
-    let writer = CheckedRunWriter {
-        owner: config.provider_interface.clone(),
-        source: config.authoring_source_interface.clone(),
-        door: config
-            .checkpoint_for_role(RunAuthoringCheckpointRole::AuthoringResult)?
-            .interface()
-            .clone(),
-        tool: config.file_write_tool.clone(),
-        call_label: config.file_write_label.clone(),
-        result_label: config.file_write_result_label.clone(),
-    };
+    let writer = writer_run::writer(config)?;
     definition_transition_between(
         &serde_json::to_vec(before).map_err(|error| error.to_string())?,
         &serde_json::to_vec(after).map_err(|error| error.to_string())?,

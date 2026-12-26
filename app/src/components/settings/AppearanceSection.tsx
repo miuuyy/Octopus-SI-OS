@@ -327,8 +327,8 @@ export function AppearanceSection() {
             control={(
               <NumberUnitField
                 label="Code font size"
-                max={24}
-                min={8}
+                max={20}
+                min={10}
                 onChange={(codeFontSize) => setAppearance({ codeFontSize })}
                 value={appearance.codeFontSize}
               />
@@ -843,9 +843,7 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
           ref={triggerRef}
           style={{ backgroundColor: value, border: `1px solid color-mix(in srgb, ${foreground} 18%, ${value})` }}
           type="button"
-        >
-          <span aria-hidden="true" className="sr-only" />
-        </button>
+        />
         <input
           aria-label={label}
           className="min-w-0 flex-1 bg-transparent text-xs uppercase tabular-nums outline-hidden disabled:cursor-default"
@@ -947,11 +945,12 @@ function PreferenceSegmented<T extends string>({ label, value, options, onChange
 
 function NumberUnitField({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (value: number) => void }) {
   const commit = (input: HTMLInputElement) => {
-    const next = Number.parseFloat(input.value);
-    if (Number.isNaN(next)) {
+    const parsed = Number.parseFloat(input.value);
+    if (Number.isNaN(parsed)) {
       input.value = String(value);
       return;
     }
+    const next = Math.min(max, Math.max(min, Math.round(parsed)));
     input.value = String(next);
     if (next !== value) onChange(next);
   };

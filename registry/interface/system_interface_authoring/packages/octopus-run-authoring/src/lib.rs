@@ -31,8 +31,6 @@ const RUN_AUTHORING_BINDING: &str = "run_authoring_binding";
 const CONTEXT_REFERENCE_LABEL: &str = "context.reference";
 const INSTRUCTION_TEXT_LABEL: &str = "instruction.text";
 const SESSION_CONTEXT_FIELD: &str = "session_context";
-#[cfg(test)]
-const TOOL_ROUTE_VERIFIER: &str = "tool_call_allowed";
 pub const OPERATION_CALL_MARK: &str = "operation.call.allowed";
 pub const OPERATION_CALL_VERIFIER: &str = "operation_call_allowed";
 const PROVIDER_HANDOFF_COMPLETE_LABEL: &str = "provider.handoff.complete";
@@ -260,8 +258,6 @@ struct ProviderLedgerEvidenceIndex {
     through_seq: Option<u64>,
     poison: Option<String>,
     handoff_metadata_poison: HashMap<(String, String), String>,
-    session_metadata_poison: HashMap<(String, String), String>,
-    context_metadata_poison: HashMap<(String, String, String), String>,
     latest_run_movement: HashMap<(String, String), u64>,
     first_run_placements: HashMap<String, (u64, String)>,
     provider_run_arrivals: HashMap<(String, String, String), BTreeSet<u64>>,

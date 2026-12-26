@@ -153,4 +153,19 @@ fn publication_reaches_an_independent_run_through_existing_writer_and_bound_coll
     assert_eq!(call(&second,&artifact_root,"collection_discover",json!({"source":source.artifact})).unwrap()["entries"],json!([]));
     assert!(call(&second,&artifact_root,"collection_read",arguments).is_err());
     assert_eq!(read["entry"]["state"],"active");
+    let mut with_large_unrelated = second.clone();
+    let large_bytes = vec![b'z'; 1024];
+    let large_ref = ArtifactRef { id: ArtifactId::new("unrelated:large"), content: ContentHash::of_bytes(&large_bytes) };
+    with_large_unrelated.artifact_binding_payloads.push(ArtifactBindingPayload::new(large_ref.clone(), large_bytes));
+    let metadata = with_large_unrelated.metadata.as_mut().unwrap();
+    let access = metadata.grant.artifact_access[source.artifact.id.as_str()].clone();
+    metadata.grant.artifact_access.insert(large_ref.id.to_string(), access);
+    metadata.artifact_binding_refs.push(large_ref);
+    let tight = execute_inner(
+        &with_large_unrelated,
+        &ToolCall { tool_id: "context.test".into(), arguments: json!({}), handler_config: json!({"operation": "collection_discover"}) },
+        Some(&artifact_root),
+        1024,
+    ).unwrap();
+    assert_eq!(tight["sources"].as_array().unwrap().len(), 1);
 }

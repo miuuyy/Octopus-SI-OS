@@ -250,7 +250,6 @@
   --color-accent-purple: var(--color-chart-purple);
   --color-accent-red: var(--color-chart-red);
   --color-accent-yellow: var(--color-chart-yellow);
-  --codex-theme-accent-color: var(--codex-base-accent, var(--color-accent-blue));
 
   /* dark-mode shadow, hairline & modal backdrop defaults */
   --shadow-color: 0 0 0;

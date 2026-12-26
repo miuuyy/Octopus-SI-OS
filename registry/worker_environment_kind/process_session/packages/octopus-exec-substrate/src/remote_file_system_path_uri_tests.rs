@@ -2,8 +2,8 @@
 
 use crate::jsonrpc_lite::JSONRPCMessage;
 use crate::jsonrpc_lite::JSONRPCResponse;
-use futures::SinkExt;
-use futures::StreamExt;
+use crate::test_support::read_jsonrpc_websocket;
+use crate::test_support::write_jsonrpc_websocket;
 use octopus_substrate_contract::permission_profile::PermissionProfile;
 use octopus_substrate_contract::permissions::FileSystemAccessMode;
 use octopus_substrate_contract::permissions::FileSystemPath;
@@ -16,11 +16,8 @@ use pretty_assertions::assert_eq;
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
-use tokio::time::Duration;
-use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::accept_async;
-use tokio_tungstenite::tungstenite::Message;
 
 use super::*;
 use crate::client_api::DEFAULT_REMOTE_EXEC_SERVER_CONNECT_TIMEOUT;
@@ -171,37 +168,4 @@ async fn complete_websocket_initialize(websocket: &mut WebSocketStream<TcpStream
         }
         other => panic!("expected initialized notification, got {other:?}"),
     }
-}
-
-async fn read_jsonrpc_websocket(websocket: &mut WebSocketStream<TcpStream>) -> JSONRPCMessage {
-    loop {
-        match timeout(Duration::from_secs(1), websocket.next())
-            .await
-            .expect("json-rpc websocket read should not time out")
-            .expect("websocket should stay open")
-            .expect("websocket frame should read")
-        {
-            Message::Text(text) => {
-                return serde_json::from_str(text.as_ref())
-                    .expect("json-rpc text frame should parse");
-            }
-            Message::Binary(bytes) => {
-                return serde_json::from_slice(bytes.as_ref())
-                    .expect("json-rpc binary frame should parse");
-            }
-            Message::Ping(_) | Message::Pong(_) => {}
-            other => panic!("expected json-rpc websocket frame, got {other:?}"),
-        }
-    }
-}
-
-async fn write_jsonrpc_websocket(
-    websocket: &mut WebSocketStream<TcpStream>,
-    message: JSONRPCMessage,
-) {
-    let encoded = serde_json::to_string(&message).expect("json-rpc should serialize");
-    websocket
-        .send(Message::Text(encoded.into()))
-        .await
-        .expect("json-rpc websocket frame should write");
 }

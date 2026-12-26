@@ -30,16 +30,18 @@ sha2 = "0.11"
 tokio = { workspace = true, features = ["rt", "sync", "io-std", "io-util", "time", "process"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 notify.workspace = true
-tracing = "0.1.44"
-rusqlite = { version = "0.43", features = ["bundled"] }
 octopus-verifiers = { path = "../../../../../crates/octopus-verifiers" }
 octopus-descriptors = { path = "../../../../../crates/octopus-descriptors" }
 octopus-file-storage = { path = "../../../../../crates/octopus-file-storage" }
+octopus-interface-transport = { path = "../../../../../crates/octopus-interface-transport" }
 octopus-interfaces = { path = "../../../../../crates/octopus-interfaces", features = ["ledger-wake"] }
 octopus-ledger = { path = "../../../../../crates/octopus-ledger" }
+octopus-ledger-index = { path = "../../../../../crates/octopus-ledger-index" }
+octopus-ledger-store = { path = "../../../../../crates/octopus-ledger-store" }
 octopus-tool-handlers = { path = "../../../../../crates/octopus-tool-handlers" }
 octopus-tool-registry = { path = "../../../../../crates/octopus-tool-registry" }
 octopus-worker-env = { path = "../../../../../crates/octopus-worker-env" }
+octopus-world-pyecho-life-runtime = { path = "../../../../interface/world_pyecho/packages/octopus-world-pyecho-life-runtime" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
@@ -51,4 +53,5 @@ octopus-git-worktree-roots = { path = "../../../git_worktree/packages/octopus-gi
 libc = "0.2.182"
 
 [dev-dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
 tempfile = "3.23.0"

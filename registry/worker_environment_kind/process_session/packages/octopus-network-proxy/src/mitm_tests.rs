@@ -5,7 +5,6 @@ use crate::reasons::REASON_METHOD_NOT_ALLOWED;
 use crate::reasons::REASON_MITM_HOOK_DENIED;
 use crate::reasons::REASON_NOT_ALLOWED_LOCAL;
 use crate::runtime::network_proxy_state_for_policy;
-use octopus_util_abspath::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
 use rama_http::Body;
 use rama_http::HeaderMap;
@@ -47,6 +46,16 @@ fn policy_ctx(
         target_port,
         mode,
         app_state,
+    }
+}
+
+async fn mitm_blocking_response(
+    req: &Request,
+    policy: &MitmPolicyContext,
+) -> Result<Option<Response>> {
+    match evaluate_mitm_policy(req, policy).await? {
+        MitmPolicyDecision::Allow { .. } => Ok(None),
+        MitmPolicyDecision::Block(response) => Ok(Some(response)),
     }
 }
 
@@ -276,9 +285,6 @@ fn apply_mitm_hook_actions_replaces_authorization_header() {
         inject_request_headers: vec![crate::mitm_hook::ResolvedInjectedHeader {
             name: HeaderName::from_static("authorization"),
             value: HeaderValue::from_static("Bearer secret-token"),
-            source: crate::mitm_hook::SecretSource::File(
-                AbsolutePathBuf::try_from("/tmp/github-token").unwrap(),
-            ),
         }],
     };
 

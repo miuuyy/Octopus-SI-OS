@@ -229,11 +229,15 @@ test("run movements do not starve a snapshot and the next read sees the newer re
   try {
     const pending = methods.cachedFileProjection("/repo", false);
     methods.invalidateProjection(false, "runs");
+    const concurrent = methods.cachedFileProjection("/repo", false);
     finish({ runRecords: ["observed"] });
     assert.deepEqual((await pending).runRecords, ["observed"]);
-    const next = methods.cachedFileProjection("/repo", false);
+    await delay(0);
     assert.equal(count, 2);
     finish({ runRecords: ["observed", "new"] });
+    assert.deepEqual((await concurrent).runRecords, ["observed", "new"]);
+    const next = methods.cachedFileProjection("/repo", false);
+    assert.equal(count, 2);
     assert.deepEqual((await next).runRecords, ["observed", "new"]);
   } finally { methods.closeProjectionWatchers(); await fs.rm(root, { recursive: true, force: true }); }
 });
@@ -282,6 +286,7 @@ test("topology without ledger preserves structure without reading malformed hist
         assert.equal(result.snapshotRaw.projection.warnings.length, includeLedger ? 1 : 0);
         assert.equal(result.movementsRaw.movements.length, includeLedger ? 1 : 0);
         if (!includeLedger) {
+          assert.deepEqual(result.runDetailsRaw.run.trace, { events: [] });
           assert.equal(result.workerEnvironmentsRaw.worker_environments[0].opened_at_unix_ms, undefined);
           await store.readProjection({ contract_version: 1, method: "projection.runtime.topology", params: { include_ledger: true } });
           const readsBefore = ledgerReads;

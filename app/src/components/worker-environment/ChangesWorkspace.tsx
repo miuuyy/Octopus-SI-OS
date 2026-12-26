@@ -6,7 +6,7 @@ import { OcMenuItem, OcMenuMessage, OcMenuSurface } from "../../design-system/co
 import { useAppearance } from "../../appearance";
 import type { WorkerEnvironmentSurfaceProjection } from "../../data/topology";
 import type { OctopusWorkerEnvironmentGitSnapshot, OctopusWorkerEnvironmentOperatorAction } from "../../electron";
-import { copyText } from "../../runtimeFormat";
+import { copyText, trimmedString as stringValue } from "../../runtimeFormat";
 import { appToast } from "../../toasts";
 import { Glyph } from "../IconGlyphs";
 import { octopusDiffRawUnsafeCss } from "../settings/octopusDiffUnsafeCss";
@@ -99,24 +99,32 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
   const [gitReloadTick, setGitReloadTick] = useState(0);
   const gitSnapshotRef = useRef<OctopusWorkerEnvironmentGitSnapshot | null>(null);
   const gitInspectInFlightRef = useRef(false);
+  const gitInspectSeqRef = useRef(0);
   const operatorOriginIdRef = useRef(crypto.randomUUID());
-  const effectiveSurface = useMemo<WorkerEnvironmentSurfaceProjection>(() => directGit && gitSnapshot
+  const matchingGitSnapshot = directGit
+    && gitSnapshot
+    && gitSnapshot.runId === runId
+    && gitSnapshot.surfaceId === surface.id
+    && gitSnapshot.workerEnvironmentId === workerEnvironmentId
+    ? gitSnapshot
+    : null;
+  const effectiveSurface = useMemo<WorkerEnvironmentSurfaceProjection>(() => matchingGitSnapshot
     ? {
         ...surface,
         data: {
           ...surface.data,
-          base: gitSnapshot.base,
-          branch: gitSnapshot.branch,
-          branch_diffs: gitSnapshot.branchDiffs,
-          branch_error: gitSnapshot.branchError,
-          diffs: gitSnapshot.diffs,
-          omitted_paths: gitSnapshot.omittedPaths,
-          staged_files: gitSnapshot.stagedFiles,
-          unstaged_files: gitSnapshot.unstagedFiles,
+          base: matchingGitSnapshot.base,
+          branch: matchingGitSnapshot.branch,
+          branch_diffs: matchingGitSnapshot.branchDiffs,
+          branch_error: matchingGitSnapshot.branchError,
+          diffs: matchingGitSnapshot.diffs,
+          omitted_paths: matchingGitSnapshot.omittedPaths,
+          staged_files: matchingGitSnapshot.stagedFiles,
+          unstaged_files: matchingGitSnapshot.unstagedFiles,
         },
       }
-    : surface, [directGit, gitSnapshot, surface]);
-  const effectiveRevision = gitSnapshot?.revision ?? projectionRevision;
+    : surface, [matchingGitSnapshot, surface]);
+  const effectiveRevision = matchingGitSnapshot?.revision ?? projectionRevision;
   const worktreeChanges = useMemo(() => projectedChanges(effectiveSurface, hideWhitespace), [effectiveSurface, hideWhitespace]);
   const branchChanges = useMemo(() => {
     if (!directGit) return worktreeChanges.map((change) => ({ ...change, stage: "branch" as const }));
@@ -139,7 +147,11 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
     workerEnvironmentId,
   }), [effectiveRevision, runId, surface.id, workerEnvironmentId]);
   const review = useOperatorDiffReviewDraft(reviewScope);
-  const [layout, setLayout] = useState<DiffLayout>(() => readLayout(surface.id));
+  const [layoutState, setLayoutState] = useState<{ surfaceId: string; layout: DiffLayout }>(() => ({
+    surfaceId: surface.id,
+    layout: readLayout(surface.id),
+  }));
+  const layout = layoutState.surfaceId === surface.id ? layoutState.layout : readLayout(surface.id);
   const [query, setQuery] = useState("");
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
@@ -188,38 +200,47 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
   const [pendingOperatorAction, setPendingOperatorAction] = useState<OctopusWorkerEnvironmentOperatorAction | null>(null);
   const [operatorConfirmation, setOperatorConfirmation] = useState<WorktreeOperatorConfirmation | null>(null);
   const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(() => initialCollapsedPaths(changes));
-  const [viewedPaths, setViewedPaths] = useState<Set<string>>(() => readViewedPaths(surface.id, projectionRevision));
+  const viewedScope = `${surface.id}\0${effectiveRevision}`;
+  const [viewedState, setViewedState] = useState<{ scope: string; paths: Set<string> }>(() => ({
+    scope: viewedScope,
+    paths: readViewedPaths(surface.id, effectiveRevision),
+  }));
+  const viewedPaths = viewedState.scope === viewedScope ? viewedState.paths : readViewedPaths(surface.id, effectiveRevision);
   const [activePath, setActivePath] = useState(changes[0]?.path ?? "");
   const [fileMenu, setFileMenu] = useState<ReviewFileMenu | null>(null);
   const [highlightReady, setHighlightReady] = useState(false);
   const knownPathsRef = useRef(new Set(changes.map((change) => change.path)));
 
-  gitSnapshotRef.current = gitSnapshot;
+  gitSnapshotRef.current = matchingGitSnapshot;
 
   useEffect(() => {
     if (!directGit) {
+      gitInspectSeqRef.current += 1;
+      gitInspectInFlightRef.current = false;
       setGitSnapshot(null);
       setGitSnapshotError("");
       setGitSnapshotLoading(false);
       return;
     }
     if (!active) return;
-    if (gitInspectInFlightRef.current) return;
     const transport = window.octopusTransport;
     if (!transport?.inspectWorkerEnvironmentGit) {
+      gitInspectSeqRef.current += 1;
+      gitInspectInFlightRef.current = false;
       setGitSnapshot(null);
       setGitSnapshotError("Git review requires the desktop client.");
       setGitSnapshotLoading(false);
       return;
     }
     let disposed = false;
+    const seq = ++gitInspectSeqRef.current;
     const hadSnapshot = Boolean(gitSnapshotRef.current);
     gitInspectInFlightRef.current = true;
     if (!hadSnapshot) setGitSnapshotLoading(true);
     setGitSnapshotError("");
     void transport.inspectWorkerEnvironmentGit({ runId, surfaceId: surface.id, workerEnvironmentId })
       .then((snapshot) => {
-        if (disposed) return;
+        if (disposed || seq !== gitInspectSeqRef.current) return;
         if (
           snapshot.runId !== runId
           || snapshot.surfaceId !== surface.id
@@ -227,18 +248,29 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
         ) {
           throw new Error("Git inspection returned state for a different Worker Environment surface.");
         }
-        setGitSnapshot((current) => current?.revision === snapshot.revision ? current : snapshot);
+        setGitSnapshot((current) => (
+          current?.runId === snapshot.runId
+          && current.surfaceId === snapshot.surfaceId
+          && current.workerEnvironmentId === snapshot.workerEnvironmentId
+          && current.revision === snapshot.revision
+            ? current
+            : snapshot
+        ));
       })
       .catch((error) => {
-        if (disposed) return;
+        if (disposed || seq !== gitInspectSeqRef.current) return;
         if (!gitSnapshotRef.current) setGitSnapshot(null);
         setGitSnapshotError(error instanceof Error ? error.message : String(error));
       })
       .finally(() => {
+        if (seq !== gitInspectSeqRef.current) return;
         gitInspectInFlightRef.current = false;
         if (!disposed) setGitSnapshotLoading(false);
       });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+      if (seq === gitInspectSeqRef.current) gitInspectInFlightRef.current = false;
+    };
   }, [active, directGit, gitReloadTick, runId, surface.id, workerEnvironmentId]);
 
   useEffect(() => {
@@ -250,9 +282,9 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
 
   const preservesOperatorUndo = Object.values(operatorChanges).some((change) => change.content === "reverted");
   useEffect(() => {
-    const boundedForPolling = gitSnapshot != null
-      && gitSnapshot.diffs.length <= 200
-      && !gitSnapshot.diffs.some((change) => change.preview_omitted);
+    const boundedForPolling = matchingGitSnapshot != null
+      && matchingGitSnapshot.diffs.length <= 200
+      && !matchingGitSnapshot.diffs.some((change) => change.preview_omitted);
     if (!active || !directGit || preservesOperatorUndo || !boundedForPolling) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible" && !gitInspectInFlightRef.current) {
@@ -260,7 +292,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
       }
     }, 4_000);
     return () => window.clearInterval(timer);
-  }, [active, directGit, gitSnapshot, preservesOperatorUndo]);
+  }, [active, directGit, matchingGitSnapshot, preservesOperatorUndo]);
 
   useEffect(() => {
     if (!active || !directGit) return;
@@ -271,7 +303,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
   }, [active, directGit, workerEnvironmentId]);
 
   useEffect(() => {
-    setLayout(readLayout(surface.id));
+    setLayoutState({ surfaceId: surface.id, layout: readLayout(surface.id) });
     setStageFilter("branch");
     setQuery("");
     setScopeMenuOpen(false);
@@ -295,20 +327,22 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
     setOperatorChanges({});
     setPendingOperatorAction(null);
     setOperatorConfirmation(null);
-    setViewedPaths(readViewedPaths(surface.id, effectiveRevision));
-  }, [effectiveRevision]);
+    setViewedState({ scope: viewedScope, paths: readViewedPaths(surface.id, effectiveRevision) });
+  }, [effectiveRevision, surface.id, viewedScope]);
 
   useEffect(() => {
-    persistLayout(surface.id, layout);
-  }, [layout, surface.id]);
+    if (layoutState.surfaceId !== surface.id) return;
+    persistLayout(surface.id, layoutState.layout);
+  }, [layoutState, surface.id]);
 
   useEffect(() => persistReviewBoolean("wrap", wrap), [wrap]);
   useEffect(() => persistReviewBoolean("word-diffs", wordDiffs), [wordDiffs]);
   useEffect(() => persistReviewBoolean("hide-whitespace", hideWhitespace), [hideWhitespace]);
 
   useEffect(() => {
-    persistViewedPaths(surface.id, effectiveRevision, viewedPaths);
-  }, [effectiveRevision, surface.id, viewedPaths]);
+    if (viewedState.scope !== viewedScope) return;
+    persistViewedPaths(surface.id, effectiveRevision, viewedState.paths);
+  }, [effectiveRevision, surface.id, viewedScope, viewedState]);
 
   useEffect(() => {
     if (!scopeMenuOpen && !optionsMenuOpen && !jumpMenuOpen && !fileMenu) return;
@@ -429,11 +463,12 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
   const allVisibleCollapsed = visibleChanges.length > 0 && visibleChanges.every((change) => collapsedPaths.has(change.path));
 
   function toggleViewed(path: string) {
-    setViewedPaths((current) => {
-      const next = new Set(current);
+    setViewedState((current) => {
+      const base = current.scope === viewedScope ? current.paths : readViewedPaths(surface.id, effectiveRevision);
+      const next = new Set(base);
       if (next.has(path)) next.delete(path);
       else next.add(path);
-      return next;
+      return { scope: viewedScope, paths: next };
     });
   }
 
@@ -731,7 +766,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
           {directGit ? <button aria-label="Refresh changes" disabled={gitSnapshotLoading} onClick={() => setGitReloadTick((value) => value + 1)} type="button"><Glyph className={gitSnapshotLoading ? "is-spinning" : ""} name="refresh" size={14} /></button> : null}
           <button aria-label={wrap ? "Disable word wrap" : "Enable word wrap"} aria-pressed={wrap} className={wrap ? "is-active" : ""} onClick={() => setWrap((value) => !value)} type="button"><Glyph name="viewAll" size={14} /></button>
           <button aria-label={allVisibleCollapsed ? "Expand all diffs" : "Collapse all diffs"} onClick={() => setAllCollapsed(!allVisibleCollapsed)} type="button"><Glyph className={allVisibleCollapsed ? "" : "-rotate-90"} name="chevronDown" size={14} /></button>
-          <button aria-label={layout === "unified" ? "Switch to split diff" : "Switch to unified diff"} onClick={() => setLayout(layout === "unified" ? "split" : "unified")} type="button">
+          <button aria-label={layout === "unified" ? "Switch to split diff" : "Switch to unified diff"} onClick={() => setLayoutState({ surfaceId: surface.id, layout: layout === "unified" ? "split" : "unified" })} type="button">
             {layout === "unified" ? <UnifiedDiffGlyph /> : <SplitDiffGlyph />}
           </button>
           <button
@@ -795,7 +830,7 @@ export function ChangesWorkspace({ active, assistantCodeComments = [], emptyIllu
             <strong>Reading worktree changes</strong>
             <span>The client is inspecting the exact Git root projected by this Worker Environment.</span>
           </div>
-        ) : gitSnapshotError && !gitSnapshot ? (
+        ) : gitSnapshotError && !matchingGitSnapshot ? (
           <div className="we-review-empty" role="alert">
             <span className="we-review-empty-icon"><Glyph name="warning" size={26} /></span>
             <strong>Changes unavailable</strong>
@@ -987,11 +1022,10 @@ function projectedChanges(surface: WorkerEnvironmentSurfaceProjection, hideWhite
   });
 }
 
-function projectedStage(entry: Record<string, unknown>, path: string, stagedFiles: Set<string>, unstagedFiles: Set<string>): ChangeStage {
+function projectedStage(entry: Record<string, unknown>, path: string, stagedFiles: Set<string>, _unstagedFiles: Set<string>): ChangeStage {
   const stage = stringValue(entry.stage ?? entry.index_state ?? entry.indexState).toLowerCase();
   if (stage === "branch" || stage === "commit") return "branch";
   if (entry.staged === true || stagedFiles.has(path) || stage === "staged" || stage === "index") return "staged";
-  if (entry.staged === false || unstagedFiles.has(path) || stage === "unstaged" || stage === "working-tree") return "unstaged";
   return "unstaged";
 }
 
@@ -1077,10 +1111,6 @@ function objectList(value: unknown): Record<string, unknown>[] {
 
 function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && Boolean(entry.trim())).map((entry) => entry.trim()) : [];
-}
-
-function stringValue(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
 }
 
 function samePathSet(left: string[], right: string[]): boolean {

@@ -81,8 +81,6 @@ fn file_access_projection_is_read_only_and_limits_metadata_to_one_target() {
     for metadata in [target.lock_path(), target.pending(), target.install(), target.stage("op"), target.receipt("op"),
         target.pending().with_extension("123.0.tmp"), target.receipt("op").with_extension("123.1.tmp")]
     { assert!(allows(&access.file_reads, &metadata) && allows(&access.file_writes, &metadata), "{metadata:?}"); }
-    let legacy = target.root.join(format!("{}{}.receipt", target.stage_prefix(), hash(b"op")));
-    assert!(allows(&access.file_reads, &legacy) && !allows(&access.file_writes, &legacy));
     for metadata in [sibling.lock_path(), sibling.pending(), sibling.install(), sibling.stage("op"), sibling.receipt("op"),
         directory::marker(&sibling.path), reclaim::marker(&sibling.path), target.root.join("history/file-unknown.json"), path]
     { assert!(!allows(&access.file_reads, &metadata) && !allows(&access.file_writes, &metadata), "{metadata:?}"); }
@@ -610,8 +608,6 @@ fn moved_file_history_does_not_claim_or_block_a_new_path_operation() {
     let source = root.join("source");
     let original_file = source.join("file");
     let original = publish(&original_file, "same-id", None, b"before").unwrap();
-    let target = Target::open(&original_file, false).unwrap();
-    std::fs::rename(target.receipt("same-id"), target.root.join(format!("{}-{}.receipt", target.key, hash(b"same-id")))).unwrap();
     let movement = directory_move(&source, &root.join("destination"));
     publish_directory_moves("move", std::slice::from_ref(&movement)).unwrap();
     let current_file = movement.destination.join("file");
@@ -866,4 +862,40 @@ fn batched_history_export_and_tombstone_reclaim_recover_mid_batch_and_reject_tam
     }
     assert_eq!(history::find_file(&journal_path, "tx-journal").unwrap().as_ref(), Some(&journal_receipt));
     assert!(history::find_reclaim(&tombstone, proof).unwrap().is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn batch_replacement_failure_does_not_leave_untracked_install_link() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temporary.path()).unwrap();
+    let file_a = root.join("a.txt");
+    let file_b = root.join("b.txt");
+    let a0 = publish(&file_a, "init-a", None, b"a0").unwrap().after_hash.unwrap();
+    let b0 = publish(&file_b, "init-b", None, b"b0").unwrap().after_hash.unwrap();
+    let foreign_install = Target::open(&file_b, true).unwrap().install();
+    std::fs::write(&foreign_install, b"foreign").unwrap();
+    let err = publish_batch(&[
+        BatchPublish {
+            path: &file_a,
+            operation_id: "batch-fail",
+            expected_before: Some(&a0),
+            bytes: b"a1",
+            algorithm: DigestAlgorithm::Sha256,
+            retained_stage: None,
+        },
+        BatchPublish {
+            path: &file_b,
+            operation_id: "batch-fail",
+            expected_before: Some(&b0),
+            bytes: b"b1",
+            algorithm: DigestAlgorithm::Sha256,
+            retained_stage: None,
+        },
+    ])
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    let recovered = publish(&file_a, "recover-a", Some(&a0), b"a2").unwrap();
+    assert_eq!(recovered.outcome, PublicationOutcome::Applied);
+    assert_eq!(std::fs::read(&file_a).unwrap(), b"a2");
 }

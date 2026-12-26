@@ -446,6 +446,12 @@ impl McpStdioRoom {
             "runtime": metadata.runtime,
         });
         let room = self.room_entry(&formation).await?;
+        if room.released.load(Ordering::Acquire) {
+            return Err(ToolProcessError::Unavailable(format!(
+                "MCP stdio worker environment '{}' is being released",
+                formation.worker_environment_id
+            )));
+        }
         let result_root = room.state.lock().await.room_root.join("tool-results");
         std::fs::create_dir_all(&result_root)
             .map_err(|error| ToolProcessError::Unavailable(error.to_string()))?;
@@ -510,21 +516,15 @@ impl McpStdioRoom {
             Err(error) => return Err(ToolProcessError::Unavailable(error.to_string())),
         }
         let dispatch = self
-            .dispatch(&formation, &config, operation, &call.arguments, io)
+            .dispatch(&room, &formation, &config, operation, &call.arguments, io)
             .await?;
         let RoomDispatch {
             body,
             events,
             event_projection,
             disposition,
-            mut evidence_write_errors,
+            evidence_write_errors,
         } = dispatch;
-        if event_projection.is_none() && !events.is_empty() {
-            evidence_write_errors.push(evidence_write_error(
-                "server_event_cursor",
-                "MCP stdio server events have no projection cursor claim",
-            ));
-        }
         let server_events = serde_json::to_value(RoomEventEvidence {
             invocation: invocation_evidence,
             worker_environment_id: formation.worker_environment_id.clone(),
@@ -632,6 +632,7 @@ impl McpStdioRoom {
 
     async fn dispatch<R: McpStdioRoomIo + ?Sized>(
         &self,
+        room: &Arc<RoomEntry>,
         formation: &WorkerEnvironmentFormation,
         config: &McpStdioConfig,
         tool: &str,
@@ -639,14 +640,13 @@ impl McpStdioRoom {
         io: &R,
     ) -> Result<RoomDispatch, ToolProcessError> {
         let id = &formation.worker_environment_id;
-        let room = self.room_entry(formation).await?;
         if room.released.load(Ordering::Acquire) {
             return Err(ToolProcessError::Unavailable(format!(
                 "MCP stdio worker environment '{id}' is being released"
             )));
         }
         if tool == "close" {
-            let result = self.close_room_entry(&room).await;
+            let result = self.close_room_entry(room).await;
             let mut evidence_write_errors = Vec::new();
             if let Err(error) = io
                 .record(
@@ -777,8 +777,13 @@ impl McpStdioRoom {
                 return Err("MCP stdio worker environment is released".to_string());
             }
             let notified = room.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let spawn = {
                 let mut state = room.state.lock().await;
+                if room.released.load(Ordering::Acquire) {
+                    return Err("MCP stdio worker environment is released".to_string());
+                }
                 if let Some(client) = state.client.as_ref() {
                     let client = Arc::clone(client);
                     drop(state);
@@ -876,6 +881,8 @@ impl McpStdioRoom {
     async fn close_room_entry(&self, room: &Arc<RoomEntry>) -> Result<(), String> {
         loop {
             let notified = room.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let client = {
                 let mut state = room.state.lock().await;
                 if state.connecting || state.closing {
@@ -966,6 +973,8 @@ impl McpStdioRoom {
         room.changed.notify_waiters();
         let result = loop {
             let notified = room.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let client = {
                 let mut state = room.state.lock().await;
                 if state.connecting || state.closing {

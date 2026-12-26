@@ -7,7 +7,6 @@ use serde_json::Value;
 
 mod browser_session;
 mod browser_consent;
-pub(crate) use browser_session::history as browser_history;
 mod browser_wait_completion;
 pub use browser_wait_completion::run_browser_wait_completion_tool_process;
 mod browser_fs;
@@ -181,10 +180,10 @@ fn decode_room_invocation(
     let operation = browser_operation(&descriptor.handler_config, descriptor.id.as_str())?;
     let artifact: ToolCallArtifact = match operation {
         BrowserOperation::FilechooserResume => {
-            browser_session::decoded_response(&envelope, descriptor.id.as_str()).map_err(capability)?
+            browser_session::decoded_response(&envelope, descriptor.id.as_str(), "browser-upload-resume:").map_err(capability)?
         }
         BrowserOperation::HistoryResume => {
-            browser_history::decoded_response(&envelope, descriptor.id.as_str()).map_err(capability)?
+            browser_session::decoded_response(&envelope, descriptor.id.as_str(), "browser-history-resume:").map_err(capability)?
         }
         _ => decode_tool_call(ROOM, &envelope)?,
     };

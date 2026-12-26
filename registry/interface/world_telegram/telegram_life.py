@@ -260,23 +260,25 @@ class Life:
         records = self.load_pending()
         intake = self.config["intake"]
         now = now_ms()
-        albums = {}
+        active = []
         for record in records:
+            if now - record["received_at_unix_ms"] > intake["pending_max_age_ms"]:
+                boundary.stderr(f"Telegram update {record['update_id']} expired after {record['attempts']} attempts: {record.get('last_error')}", key=f"expired:{record['key']}")
+                self.finish([record])
+                continue
+            active.append(record)
+        albums = {}
+        for record in active:
             album = self.album_key(record["update"])
             if album is not None:
                 albums.setdefault(album, []).append(record)
         blocked = set()
         handled = set()
         wake = None
-        for record in records:
+        for record in active:
             if record["key"] in handled:
                 continue
             chat = self.chat_key(record["update"])
-            if now - record["received_at_unix_ms"] > intake["pending_max_age_ms"]:
-                boundary.stderr(f"Telegram update {record['update_id']} expired after {record['attempts']} attempts: {record.get('last_error')}", key=f"expired:{record['key']}")
-                handled.add(record["key"])
-                self.finish([record])
-                continue
             if chat in blocked:
                 continue
             album = self.album_key(record["update"])

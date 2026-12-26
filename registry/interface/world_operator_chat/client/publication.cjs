@@ -1,4 +1,4 @@
-module.exports = { commitClientWrites, fileExists, loadStoragePublisher, publishOperatorFiles, readFileHashIfPresent, resolveRegistryRoot, socketAcceptsConnections, syncDirectory, uniqueArtifactBindings, waitForInterfaceSocket, withOperatorRunAuthoringLock, withOperatorWorkspaceTopologyLock, withRunAuthoringLock };
+module.exports = { commitClientWrites, fileExists, loadStoragePublisher, publishOperatorFiles, resolveRegistryRoot, socketAcceptsConnections, syncDirectory, uniqueArtifactBindings, waitForInterfaceSocket, withOperatorRunAuthoringLock, withOperatorWorkspaceTopologyLock, withRunAuthoringLock };
 
 const fs = require("node:fs/promises");
 const net = require("node:net");
@@ -9,7 +9,7 @@ const { watchLedgerChange } = require("./liveCursors.cjs");
 const { runOperatorRevisionCommand } = require("./operatorTurns.cjs");
 const { readConfig, resolveInstallationRoot, resolvePackageExecutable } = require("./roots.cjs");
 const { interfaceSocketIdentity, interfaceSocketPath } = require("./topologyPlan.cjs");
-const { absolutePath, isObject, requiredString, safeSegment, sha256Hex, stringValue } = require("./values.cjs");
+const { absolutePath, isObject, requiredString, safeSegment, stringValue } = require("./values.cjs");
 
 async function withRunAuthoringLock(runId, operation) {
   const previous = runAuthoringLocks.get(runId) ?? Promise.resolve();
@@ -82,16 +82,6 @@ async function loadStoragePublisher(options) {
   const home = options.octopusHome?.();
   return require("../publication.cjs").createStoragePublisher(planner,
     (binary, flag, request, maximum) => runOperatorRevisionCommand(binary, flag, request, maximum, home));
-}
-
-async function readFileHashIfPresent(filePath) {
-  try {
-    const bytes = await fs.readFile(filePath);
-    return { bytes, hash: sha256Hex(bytes) };
-  } catch (error) {
-    if (error?.code === "ENOENT") return null;
-    throw error;
-  }
 }
 
 async function syncDirectory(directory) {

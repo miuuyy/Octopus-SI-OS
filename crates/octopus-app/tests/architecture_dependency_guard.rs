@@ -72,7 +72,7 @@ const PROVIDER_BLIND_PRODUCT_ROOT_PACKAGES: &[&str] = &[
     "octopus-app",
 ];
 
-const FORBIDDEN_RUNTIME_PRODUCT_INTERFACE_PACKAGES: &[&str] = &[
+const FORBIDDEN_SHARED_PRODUCT_INTERFACE_PACKAGES: &[&str] = &[
     "octopus-app-server-interface",
     "octopus-app-server-transport",
     "octopus-appserver-proto",
@@ -82,7 +82,6 @@ const FORBIDDEN_RUNTIME_PRODUCT_INTERFACE_PACKAGES: &[&str] = &[
     "octopus-code-mode-engine",
     "octopus-collab-templates",
     "octopus-cxhome",
-    "octopus-interface-transport",
     "octopus-message-history",
     "octopus-tui",
     "octopus-chatgpt",
@@ -120,52 +119,6 @@ const FORBIDDEN_RUNTIME_PRODUCT_INTERFACE_PACKAGES: &[&str] = &[
 
 const FORBIDDEN_RUNTIME_TOOL_REGISTRY_PACKAGES: &[&str] =
     &["octopus-tool-handlers", "octopus-tool-drivers"];
-
-const FORBIDDEN_APP_PRODUCTION_INTERFACE_PACKAGES: &[&str] = &[
-    "octopus-app-server-interface",
-    "octopus-app-server-transport",
-    "octopus-appserver-proto",
-    "octopus-backend-client",
-    "octopus-backend-openapi-models",
-    "octopus-client",
-    "octopus-code-mode-engine",
-    "octopus-collab-templates",
-    "octopus-cxhome",
-    "octopus-message-history",
-    "octopus-provider-codex",
-    "octopus-tui",
-    "octopus-chatgpt",
-    "octopus-ollama",
-    "octopus-responses-api-proxy",
-    "octopus-core",
-    "octopus-config",
-    "octopus-login",
-    "octopus-prompts",
-    "octopus-protocol",
-    "octopus-realtime-webrtc",
-    "octopus-terminal-detection",
-    "octopus-world-terminal-render",
-    "octopus-world-terminal-client",
-    "octopus-world-terminal-keymap",
-    "octopus-world-terminal-config",
-    "octopus-identity",
-    "octopus-cxapi",
-    "octopus-utils-oss",
-    "octopus-utils-sandbox-summary",
-    "octopus-codex-cli",
-    "octopus-features",
-    "octopus-otel",
-    "octopus-install-context",
-    "octopus-sandbox-launcher",
-    "octopus-util-pty",
-    "octopus-util-image",
-    "octopus-ansi-escape",
-    "octopus-utils-fuzzy-match",
-    "octopus-utils-elapsed",
-    "octopus-utils-sleep-inhibitor",
-    "octopus-process-hardening",
-    "octopus-async-utils",
-];
 
 fn repo_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -372,11 +325,8 @@ fn registry_process_wiring_resolves_to_executable_workspace_targets() {
                 .all(|process| process.bin != "target/debug/octopus-tool-door-life"),
             "tool-owning interface '{interface}' still uses the deleted shared tool-door executable"
         );
-        let tool_life = resolved
-            .config
-            .processes
-            .iter()
-            .find(|process| {
+        assert!(
+            resolved.config.processes.iter().any(|process| {
                 let Ok(serde_json::Value::Array(handles)) =
                     serde_json::to_value(&process.read_handles)
                 else {
@@ -386,23 +336,9 @@ fn registry_process_wiring_resolves_to_executable_workspace_targets() {
                     && handles
                         .iter()
                         .any(|handle| handle.as_str() == Some("blobs"))
-            })
-            .unwrap_or_else(|| {
-                panic!(
-                    "tool-owning interface '{interface}' has no owner-local life reading ledger and blobs"
-                )
-            });
-        let handles = serde_json::to_value(&tool_life.read_handles)
-            .expect("tool-door read handles serialize");
-        let handles = handles.as_array().expect("tool-door read handles array");
-        for required in ["ledger", "blobs"] {
-            assert!(
-                handles
-                    .iter()
-                    .any(|handle| handle.as_str() == Some(required)),
-                "tool-owning interface '{interface}' tool door lacks required '{required}' handle"
-            );
-        }
+            }),
+            "tool-owning interface '{interface}' has no owner-local life reading ledger and blobs"
+        );
     }
 
     assert!(
@@ -680,27 +616,27 @@ fn world_effect_tools_have_one_exact_system_worker_environment() {
 
 #[test]
 fn runtime_and_app_server_do_not_link_concrete_product_interface_packages() {
-    let repo_root = repo_root();
+    let metadata = cargo_metadata(repo_root());
     for package in RUNTIME_DESCRIPTOR_ONLY_PACKAGES {
-        let manifest = repo_root.join("crates").join(package).join("Cargo.toml");
-        let text = std::fs::read_to_string(&manifest)
-            .unwrap_or_else(|err| panic!("failed to read {}: {err}", manifest.display()));
-        let production_sections = production_manifest_sections(&text);
-        for forbidden in FORBIDDEN_RUNTIME_PRODUCT_INTERFACE_PACKAGES {
+        let production_deps = production_dependency_names(&metadata, package);
+        for forbidden in FORBIDDEN_SHARED_PRODUCT_INTERFACE_PACKAGES
+            .iter()
+            .chain(["octopus-interface-transport"].iter())
+        {
             assert!(
-                !production_sections.contains(&format!("{forbidden} =")),
+                !production_deps.contains(*forbidden),
                 "{package} must not link concrete product/interface package {forbidden}; runtime/app-server see interface descriptors, bindings, artifacts, and metadata only"
             );
         }
         for forbidden in PROVIDER_IMPLEMENTATION_PACKAGES {
             assert!(
-                !production_sections.contains(&format!("{forbidden} =")),
+                !production_deps.contains(*forbidden),
                 "{package} must not directly link neutral provider/interface package {forbidden}; runtime/app-server see interface descriptors, bindings, artifacts, and metadata only"
             );
         }
         for forbidden in FORBIDDEN_RUNTIME_TOOL_REGISTRY_PACKAGES {
             assert!(
-                !production_sections.contains(&format!("{forbidden} =")),
+                !production_deps.contains(*forbidden),
                 "{package} must not link tool HANDLER CODE ({forbidden}); the composition root loads tool DESCRIPTORS (octopus-tool-registry) and cross-validates them, but tool code crosses the door only as an artifact (IRON RULE / Separation Law §4)"
             );
         }
@@ -740,33 +676,43 @@ fn worker_environment_kind_packages_link_neither_runtime_nor_app_server() {
 
 #[test]
 fn production_app_does_not_link_concrete_interface_packages() {
-    let repo_root = repo_root();
-    let manifest = repo_root
-        .join("crates")
-        .join("octopus-app")
-        .join("Cargo.toml");
-    let text = std::fs::read_to_string(&manifest)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", manifest.display()));
-    let production_sections = production_manifest_sections(&text);
-    for forbidden in FORBIDDEN_APP_PRODUCTION_INTERFACE_PACKAGES {
+    let metadata = cargo_metadata(repo_root());
+    let production_deps = production_dependency_names(&metadata, "octopus-app");
+    for forbidden in FORBIDDEN_SHARED_PRODUCT_INTERFACE_PACKAGES
+        .iter()
+        .chain(["octopus-provider-codex"].iter())
+    {
         assert!(
-            !production_sections.contains(&format!("{forbidden} =")),
+            !production_deps.contains(*forbidden),
             "octopus-app production dependencies must not link concrete interface package {forbidden}; \
              browser/runtime composition receives artifacts and registry descriptors, site vocabulary belongs to interface packages"
         );
     }
     for forbidden in PROVIDER_IMPLEMENTATION_PACKAGES {
         assert!(
-            !production_sections.contains(&format!("{forbidden} =")),
+            !production_deps.contains(*forbidden),
             "octopus-app production dependencies must not directly link neutral provider/interface package {forbidden}; provider implementation belongs only in interface-driver composition roots"
         );
     }
 }
 
-fn production_manifest_sections(text: &str) -> &str {
-    text.split("\n[dev-dependencies]")
-        .next()
-        .expect("manifest text has a production prefix")
+fn production_dependency_names(
+    metadata: &serde_json::Value,
+    package_name: &str,
+) -> BTreeSet<String> {
+    let package = metadata["packages"]
+        .as_array()
+        .expect("cargo metadata packages")
+        .iter()
+        .find(|pkg| pkg["name"].as_str() == Some(package_name))
+        .unwrap_or_else(|| panic!("workspace package '{package_name}' missing from cargo metadata"));
+    package["dependencies"]
+        .as_array()
+        .expect("cargo metadata package dependencies")
+        .iter()
+        .filter(|dep| dep["kind"].as_str() != Some("dev"))
+        .map(|dep| dep["name"].as_str().expect("dependency name").to_string())
+        .collect()
 }
 
 fn manifest_dir_lives_under_provider_implementation(manifest_dir: &str) -> bool {

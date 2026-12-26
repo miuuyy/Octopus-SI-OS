@@ -770,3 +770,32 @@ fn projection_rejects_caps_beyond_the_kind_boundary() {
     let projected = project_sandbox(&spec, &derived, &ctx).unwrap();
     assert!(!projected.writable_roots().is_empty());
 }
+
+#[test]
+fn parallel_snapshot_sync_defers_empty_dir_pruning_past_sibling_copies() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo_root = temp.path().join("repo");
+    let worktree_root = temp.path().join("worktree");
+    std::fs::create_dir_all(repo_root.join("shared")).unwrap();
+    std::fs::create_dir_all(&worktree_root).unwrap();
+
+    let mut rel_paths = Vec::new();
+    for i in 0..32 {
+        let live = PathBuf::from(format!("shared/live_{i:02}.txt"));
+        std::fs::write(repo_root.join(&live), format!("live {i}")).unwrap();
+        rel_paths.push(live);
+        rel_paths.push(PathBuf::from(format!("shared/deleted_{i:02}.txt")));
+    }
+    rel_paths.push(PathBuf::from("only_deleted/gone.txt"));
+    std::fs::create_dir_all(worktree_root.join("only_deleted")).unwrap();
+    std::fs::write(worktree_root.join("only_deleted/gone.txt"), "stale").unwrap();
+
+    let repo_abs = AbsPath::new(&repo_root).unwrap();
+    let worktree_abs = AbsPath::new(&worktree_root).unwrap();
+    for _ in 0..8 {
+        super::sync_snapshot_paths(&repo_abs, &worktree_abs, &rel_paths).unwrap();
+    }
+    assert!(worktree_root.join("shared/live_00.txt").is_file());
+    assert!(worktree_root.join("shared/live_31.txt").is_file());
+    assert!(!worktree_root.join("only_deleted").exists());
+}

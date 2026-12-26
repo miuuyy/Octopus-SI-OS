@@ -48,22 +48,10 @@ impl ProviderHandoffSession {
             else {
                 continue;
             };
-            if let Ok(found) = self.consumed_input_source_sequences(ctx, descriptor, &record) {
-                consumed.extend(found);
-            }
+            consumed.extend(self.consumed_input_source_sequences(ctx, descriptor, &record)?);
         }
         consumed.sort_by_key(|(_, source)| *source);
         Ok(consumed)
-    }
-
-    pub fn consumed_context_input_source(
-        &self,
-        ctx: &InterfaceLiftContext,
-        descriptor: &InterfaceDescriptor,
-        run_record: &[u8],
-    ) -> Result<Option<(RunId, u64)>, String> {
-        Ok(self.consumed_input_source_sequences(ctx, descriptor, run_record)?
-            .into_iter().max_by_key(|(_, source)| *source))
     }
 
     fn consumed_input_source_sequences(

@@ -423,40 +423,60 @@ fn journal_lines(
 }
 
 fn append_journal(ctx: &InterfaceLiftContext, record: &RunRecord, line: &JournalLine) -> Result<(), String> {
-    let path = journal_path(ctx, &record.id);
+    append_journal_at(&journal_path(ctx, &record.id), line)
+}
+
+fn append_journal_at(path: &Path, line: &JournalLine) -> Result<(), String> {
+    static NEXT_STAGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let parent = path.parent().ok_or("standing journal has no parent")?;
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     let mut bytes = serde_json::to_vec(line).map_err(|error| error.to_string())?;
     bytes.push(b'\n');
-    let current = match std::fs::read(&path) {
-        Ok(existing) => existing
-            .split(|byte| *byte == b'\n')
-            .next()
-            .and_then(|first| serde_json::from_slice::<JournalLine>(first).ok())
-            .is_some_and(|first| first.boundary == line.boundary),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+    let existing = match std::fs::read(path) {
+        Ok(existing) => Some(existing),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.to_string()),
     };
-    if current {
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .map_err(|error| error.to_string())?;
-        return file
-            .write_all(&bytes)
-            .and_then(|_| file.sync_data())
-            .map_err(|error| format!("standing journal append failed: {error}"));
+    let mut rewrite_prefix: Option<&[u8]> = None;
+    if let Some(existing) = existing.as_deref() {
+        let complete = existing
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |end| end + 1);
+        let same_boundary = complete > 0
+            && existing[..complete]
+                .split(|byte| *byte == b'\n')
+                .next()
+                .and_then(|first| serde_json::from_slice::<JournalLine>(first).ok())
+                .is_some_and(|first| first.boundary == line.boundary);
+        if same_boundary && complete == existing.len() {
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(path)
+                .map_err(|error| error.to_string())?;
+            return file
+                .write_all(&bytes)
+                .and_then(|_| file.sync_data())
+                .map_err(|error| format!("standing journal append failed: {error}"));
+        }
+        if same_boundary {
+            rewrite_prefix = Some(&existing[..complete]);
+        }
     }
     let staged = parent.join(format!(
-        ".{}.{}.tmp",
+        ".{}.{}.{}.tmp",
         path.file_name().and_then(|name| name.to_str()).ok_or("standing journal has no name")?,
-        std::process::id()
+        std::process::id(),
+        NEXT_STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let mut file = std::fs::File::create(&staged).map_err(|error| error.to_string())?;
+    if let Some(prefix) = rewrite_prefix {
+        file.write_all(prefix).map_err(|error| error.to_string())?;
+    }
     file.write_all(&bytes)
         .and_then(|_| file.sync_all())
         .map_err(|error| error.to_string())?;
-    std::fs::rename(&staged, &path).map_err(|error| error.to_string())?;
+    std::fs::rename(&staged, path).map_err(|error| error.to_string())?;
     octopus_file_storage::sync_directory_all(parent)
         .map_err(|error| error.to_string())
 }
@@ -727,5 +747,38 @@ impl ProviderOutputHandoff {
             .map(|item| item.artifact_label.clone())
             .ok_or("provider standing journal is empty")?;
         Ok((ProviderSourceRecovery::Interrupted { last_artifact_label }, outcomes))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn append_journal_recovers_cleanly_after_torn_trailing_line() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("journal.jsonl");
+        let first = JournalLine {
+            schema_version: JOURNAL_SCHEMA_VERSION,
+            boundary: "boundary-1".into(),
+            source_movement_seq: 1,
+            context_generations: 1,
+            items: Vec::new(),
+        };
+        let second = JournalLine {
+            source_movement_seq: 2,
+            ..first.clone()
+        };
+        append_journal_at(&path, &first).unwrap();
+        let mut raw = std::fs::read(&path).unwrap();
+        raw.extend_from_slice(b"{\"schema_version\":1,\"torn");
+        std::fs::write(&path, raw).unwrap();
+        append_journal_at(&path, &second).unwrap();
+        let parsed = std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<JournalLine>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(parsed, vec![first, second]);
     }
 }

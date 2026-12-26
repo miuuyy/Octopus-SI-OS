@@ -881,15 +881,28 @@ async fn wait_script(
     }
     let body = finish_frontier(state, config, cell_id.clone(), response, envelope, sink).await?;
     if let Some(ready) = ready {
-        retain_frontier(state, config, &cell_id, body)?;
-        state
-            .continuation
-            .as_ref()
-            .ok_or("readiness context lost")?
-            .observe_ready(&ready.identity()?)?;
-        Ok(
-            json!({"state":"readiness_observed","cell_id":cell_id.as_str(),"output_retained":true,"readiness":ready.identity()?}),
-        )
+        let observe = (|| -> Result<String, String> {
+            let identity = ready.identity()?;
+            retain_frontier(state, config, &cell_id, body)?;
+            state
+                .continuation
+                .as_ref()
+                .ok_or("readiness context lost")?
+                .observe_ready(&identity)?;
+            Ok(identity)
+        })();
+        match observe {
+            Ok(identity) => Ok(
+                json!({"state":"readiness_observed","cell_id":cell_id.as_str(),"output_retained":true,"readiness":identity}),
+            ),
+            Err(error) => {
+                if let Some(continuation) = &state.continuation {
+                    continuation.retire()?;
+                }
+                state.service.shutdown().await?;
+                Err(error)
+            }
+        }
     } else {
         Ok(body)
     }
@@ -1000,14 +1013,11 @@ async fn materialize_frontier(
             nested_tool_artifact(envelope, &invocation)?
         };
         let emitted_ref = continuation::artifact_ref(&artifact)?;
-        let artifact = SystemInterfaceEmissionArtifact::Materialized(artifact);
         let to_interface = InterfaceId::new(&route.interface);
         let delivery = if pending.is_some() {
-            let SystemInterfaceEmissionArtifact::Materialized(file) = &artifact else {
-                return Err("code mode pending emission lost its artifact".into());
-            };
-            sink.arrive(file).await
+            sink.arrive(&artifact).await
         } else {
+            let artifact = SystemInterfaceEmissionArtifact::Materialized(artifact);
             sink.hand(&artifact, &to_interface).await
         };
         if let (Some(context), Some(pending)) = (&state.continuation, &pending) {

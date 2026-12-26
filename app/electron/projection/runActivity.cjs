@@ -1,9 +1,7 @@
 module.exports = { runActivityProjection };
 
-const fsSync = require("node:fs");
-const fs = require("node:fs/promises");
 const { ProjectionEvidenceError } = require("./constants.cjs");
-const { compareMovementOrder, indexedUnsignedInteger, ledgerRowsForRun, movementBelongsToRun, movementBoundaryInterface, movementEndpoint, movementKindText, normalizeIndexedProjectionMovement, openValidatedLedgerIndex, optionalActivityAfterSeq, optionalUnsignedInteger, projectionLedgerSourceCursor } = require("./movementRows.cjs");
+const { compareMovementOrder, indexedUnsignedInteger, ledgerRowsForRun, movementBelongsToRun, movementBoundaryInterface, movementEndpoint, movementKindText, normalizeIndexedProjectionMovement, openValidatedLedgerIndex, optionalActivityAfterSeq, optionalUnsignedInteger, projectTailMovementRow, projectionLedgerSourceCursor, scanMovementLedgerTail } = require("./movementRows.cjs");
 const { activityDirection, operatorChatActivityPayload, operatorChatEventData } = require("./operatorChatEvents.cjs");
 const { baseInterfaceRows, octopusOsInterfaceSidecars } = require("./registryRows.cjs");
 const { arrayValue, contentHashHex, endpointId, ledgerArtifactId, ledgerArtifactLabel, numberValue, objectOrEmpty, rowTimeMs, stringValue } = require("./values.cjs");
@@ -131,47 +129,22 @@ function runActivityProjection(store) {
   }
 
   async function readRunActivityLedgerTail(ledgerPath, startOffset, expectedSeq, runId, options) {
-    const stat = await fs.stat(ledgerPath);
-    if (stat.size < startOffset) return null;
-    if (stat.size === startOffset) return { allLatest: null, allOldest: null, count: 0, rows: [] };
     const rows = [];
     let count = 0;
     let allOldest = null;
     let allLatest = null;
-    let pending = Buffer.alloc(0);
-    for await (const chunk of fsSync.createReadStream(ledgerPath, { start: startOffset })) {
-      const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-      let recordStart = 0;
-      for (;;) {
-        const newline = bytes.indexOf(0x0a, recordStart);
-        if (newline < 0) break;
-        const end = newline > recordStart && bytes[newline - 1] === 0x0d ? newline - 1 : newline;
-        const raw = bytes.subarray(recordStart, end);
-        recordStart = newline + 1;
-        if (!raw.length) continue;
-        const movement = store.parseCanonicalMovement(raw, ledgerPath, expectedSeq + 1);
-        const seq = indexedUnsignedInteger(movement?.seq);
-        if (seq === null || seq !== expectedSeq) return null;
-        expectedSeq += 1;
-        if (!ledgerArtifactId(movement) || !movementBelongsToRun(movement, runId)) continue;
-        allOldest = allOldest === null ? seq : Math.min(allOldest, seq);
-        allLatest = allLatest === null ? seq : Math.max(allLatest, seq);
-        if (
-          options.afterSeq !== null && seq <= options.afterSeq
-          || options.beforeSeq !== null && seq >= options.beforeSeq
-        ) continue;
-        count += 1;
-        rows.push({
-          ...movement,
-          kind: movementKindText(movement.kind),
-          envelope_id: stringValue(movement.envelope_id ?? movement.id) || `movements:${seq + 1}`,
-          source_file: ledgerPath,
-          source_line: seq + 1,
-        });
-      }
-      pending = bytes.subarray(recordStart);
-    }
-    return { allLatest, allOldest, count, rows };
+    const nextSeq = await scanMovementLedgerTail(store, ledgerPath, startOffset, expectedSeq, (movement, seq) => {
+      if (!ledgerArtifactId(movement) || !movementBelongsToRun(movement, runId)) return;
+      allOldest = allOldest === null ? seq : Math.min(allOldest, seq);
+      allLatest = allLatest === null ? seq : Math.max(allLatest, seq);
+      if (
+        options.afterSeq !== null && seq <= options.afterSeq
+        || options.beforeSeq !== null && seq >= options.beforeSeq
+      ) return;
+      count += 1;
+      rows.push(projectTailMovementRow(movement, ledgerPath, seq));
+    });
+    return nextSeq === null ? null : { allLatest, allOldest, count, rows };
   }
 
   async function operatorRunActivity(projection, runId, params) {

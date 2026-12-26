@@ -36,9 +36,8 @@ fn validate_file(receipt: &PublicationReceipt) -> io::Result<()> {
     Ok(())
 }
 
-fn receipt_names(receipt_path: &Path, operation: &str) -> [String; 2] {
-    [hash(receipt_path.as_os_str().as_encoded_bytes()), hash(receipt_path.file_name().unwrap().as_encoded_bytes())]
-        .map(|key| format!("{key}-{}.receipt", hash(operation.as_bytes())))
+fn receipt_name(receipt_path: &Path, operation: &str) -> String {
+    format!("{}-{}.receipt", hash(receipt_path.as_os_str().as_encoded_bytes()), hash(operation.as_bytes()))
 }
 
 fn validate(record: &RetainedRecord, filename: &str) -> io::Result<()> {
@@ -227,14 +226,12 @@ pub(super) fn find_file(path: &Path, operation: &str) -> io::Result<Option<Publi
     let mut found = None;
     for root in roots(path)? {
         if root.path.parent() == path.parent() {
-            for (index, name) in receipt_names(path, operation).into_iter().enumerate() {
-                if let Some(local) = read_from::<PublicationReceipt>(&root.directory, &name, RECORD_LIMIT)? {
-                    validate_file(&local)?;
-                    if local.operation_id != operation || !receipt_names(&local.path, operation).contains(&name)
-                        || index == 0 && local.path != path
-                    { return Err(invalid("original publication receipt changed identity")); }
-                    if local.path == path { merge(&mut found, Some(local))?; }
+            if let Some(local) = read_from::<PublicationReceipt>(&root.directory, &receipt_name(path, operation), RECORD_LIMIT)? {
+                validate_file(&local)?;
+                if local.operation_id != operation || local.path != path {
+                    return Err(invalid("original publication receipt changed identity"));
                 }
+                merge(&mut found, Some(local))?;
             }
         }
         if let Some(record) = read_retained(&root, &file_key(path, operation)?)? {
@@ -408,7 +405,7 @@ fn export_metadata(root: &Path, destination_root: &Path) -> io::Result<()> {
         } else if name.ends_with(".receipt") {
             let receipt: PublicationReceipt = read_record(&entry.path())?.ok_or_else(|| invalid("receipt disappeared during export"))?;
             validate_file(&receipt)?;
-            if !receipt_names(&receipt.path, &receipt.operation_id).iter().any(|key| key == name)
+            if receipt_name(&receipt.path, &receipt.operation_id) != name
                 || receipt.outcome == PublicationOutcome::Uncertain { return Err(invalid("child receipt cannot be exported as settled history")); }
             stage_retained(RetainedReceipt::File(receipt))?;
         } else if !internal_filename(name) || !std::fs::symlink_metadata(entry.path())?.is_file() {

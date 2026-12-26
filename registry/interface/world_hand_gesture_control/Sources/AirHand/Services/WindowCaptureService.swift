@@ -27,7 +27,8 @@ final class WindowCaptureService: NSObject, ObservableObject, @unchecked Sendabl
 
     private let outputQueue = DispatchQueue(label: "airhand.window.capture.output", qos: .userInteractive)
     private var stream: SCStream?
-    private var contentByID: [UInt32: SCWindow] = [:]
+    private var startTask: Task<Void, Never>?
+    private var startGeneration: UInt64 = 0
     private var deliveredVideoAspectRatio = 16.0 / 9.0
 
     func refreshWindows() {
@@ -50,9 +51,7 @@ final class WindowCaptureService: NSObject, ObservableObject, @unchecked Sendabl
                     )
                 }
 
-                let byID = Dictionary(uniqueKeysWithValues: visibleWindows.map { ($0.windowID, $0) })
                 DispatchQueue.main.async {
-                    self.contentByID = byID
                     self.windows = mapped
                     self.errorMessage = nil
                     self.diagnostics = Self.makeDiagnostics(windows: mapped)
@@ -89,10 +88,14 @@ final class WindowCaptureService: NSObject, ObservableObject, @unchecked Sendabl
     func start(windowID: UInt32) {
         stop()
         refreshWindows()
+        let generation = startGeneration
 
-        Task {
+        startTask = Task { [weak self] in
+            guard let self else { return }
             do {
-                let window = try await findWindow(id: windowID)
+                let window = try await self.findWindow(id: windowID)
+                try Task.checkCancellation()
+
                 let configuration = SCStreamConfiguration()
                 let width = max(Int(window.frame.width), 640)
                 let height = max(Int(window.frame.height), 480)
@@ -111,7 +114,7 @@ final class WindowCaptureService: NSObject, ObservableObject, @unchecked Sendabl
 
                 let filter = SCContentFilter(desktopIndependentWindow: window)
                 let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
-                try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
+                try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.outputQueue)
 
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     stream.startCapture { error in
@@ -124,15 +127,26 @@ final class WindowCaptureService: NSObject, ObservableObject, @unchecked Sendabl
                 }
 
                 let initialAspectRatio = Double(width) / Double(height)
-                self.deliveredVideoAspectRatio = initialAspectRatio
-                DispatchQueue.main.async {
+                await MainActor.run {
+                    guard !Task.isCancelled, self.startGeneration == generation else {
+                        stream.stopCapture { _ in }
+                        return
+                    }
+                    self.outputQueue.async {
+                        self.deliveredVideoAspectRatio = initialAspectRatio
+                    }
                     self.stream = stream
+                    self.startTask = nil
                     self.isRunning = true
                     self.errorMessage = nil
                     self.videoAspectRatio = initialAspectRatio
                 }
+            } catch is CancellationError {
+                return
             } catch {
-                DispatchQueue.main.async {
+                await MainActor.run {
+                    guard !Task.isCancelled, self.startGeneration == generation else { return }
+                    self.startTask = nil
                     self.isRunning = false
                     self.errorMessage = "Window capture failed: \(error.localizedDescription)"
                     self.diagnostics.insert("Start failed: \(error.localizedDescription)", at: 0)
@@ -142,6 +156,9 @@ final class WindowCaptureService: NSObject, ObservableObject, @unchecked Sendabl
     }
 
     func stop() {
+        startGeneration &+= 1
+        startTask?.cancel()
+        startTask = nil
         guard let stream else {
             isRunning = false
             return
@@ -283,6 +300,8 @@ extension WindowCaptureService: SCStreamOutput {
 extension WindowCaptureService: SCStreamDelegate {
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         DispatchQueue.main.async {
+            guard self.stream === stream else { return }
+            self.stream = nil
             self.isRunning = false
             self.errorMessage = "Window capture stopped: \(error.localizedDescription)"
         }

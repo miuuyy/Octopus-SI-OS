@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use octopus_substrate_contract::permission_profile::PermissionProfile;
 use octopus_substrate_contract::permissions::{
     FileSystemAccessMode, FileSystemPath, FileSystemSandboxEntry, FileSystemSandboxPolicy,
@@ -54,21 +52,6 @@ fn minimal_platform_read_entry() -> FileSystemSandboxEntry {
 pub fn sandbox_policy_for_projected_sandbox(
     projected: &ProjectedSandbox,
 ) -> Result<FileSystemSandboxPolicy, FloorTranslationError> {
-    if projected.writable_roots().is_empty() {
-        if projected.readable_roots().is_empty() {
-            return Ok(FileSystemSandboxPolicy::read_only());
-        }
-        let mut entries = Vec::with_capacity(projected.readable_roots().len() + 1);
-        entries.push(minimal_platform_read_entry());
-        for r in projected.readable_roots() {
-            entries.push(FileSystemSandboxEntry {
-                path: fs_path_for(r)?,
-                access: FileSystemAccessMode::Read,
-            });
-        }
-        return Ok(FileSystemSandboxPolicy::restricted(entries));
-    }
-
     let mut entries = Vec::with_capacity(
         projected.writable_roots().len()
             + projected.readable_roots().len()
@@ -91,11 +74,15 @@ pub fn sandbox_policy_for_projected_sandbox(
         });
     }
 
-    for r in projected.read_only_subpaths() {
-        entries.push(FileSystemSandboxEntry {
-            path: fs_path_for(r)?,
-            access: FileSystemAccessMode::Read,
-        });
+    if !projected.writable_roots().is_empty() {
+        for r in projected.read_only_subpaths() {
+            if projected.writable_roots().iter().any(|w| r.is_within(w)) {
+                entries.push(FileSystemSandboxEntry {
+                    path: fs_path_for(r)?,
+                    access: FileSystemAccessMode::Read,
+                });
+            }
+        }
     }
 
     Ok(FileSystemSandboxPolicy::restricted(entries))
@@ -103,7 +90,6 @@ pub fn sandbox_policy_for_projected_sandbox(
 
 pub fn permission_profile_for_projected_sandbox(
     projected: &ProjectedSandbox,
-    _sandbox_policy_cwd: &Path,
 ) -> Result<PermissionProfile, FloorTranslationError> {
     let file_system = sandbox_policy_for_projected_sandbox(projected)?;
     let network = network_policy_for(projected.network());

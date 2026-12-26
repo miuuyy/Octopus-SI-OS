@@ -109,13 +109,6 @@ pub fn validate_policy_against_constraints(
         }
     }
 
-    fn validate<T>(
-        candidate: T,
-        validator: impl FnOnce(&T) -> Result<(), NetworkProxyConstraintError>,
-    ) -> Result<(), NetworkProxyConstraintError> {
-        validator(&candidate)
-    }
-
     let enabled = config.network.enabled;
     let config_allowed_domains = config.network.allowed_domains().unwrap_or_default();
     let config_denied_domains = config.network.denied_domains().unwrap_or_default();
@@ -126,102 +119,65 @@ pub fn validate_policy_against_constraints(
     let config_allow_unix_sockets = config.network.allow_unix_sockets();
     validate_mitm_hook_config(config).map_err(invalid_mitm_hook_configuration)?;
     validate_non_global_wildcard_domain_patterns("network.denied_domains", &config_denied_domains)?;
-    if let Some(max_enabled) = constraints.enabled {
-        validate(enabled, move |candidate| {
-            if *candidate && !max_enabled {
-                Err(invalid_value(
-                    "network.enabled",
-                    "true",
-                    "false (disabled by managed config)",
-                ))
-            } else {
-                Ok(())
-            }
-        })?;
+    if let Some(max_enabled) = constraints.enabled
+        && enabled
+        && !max_enabled
+    {
+        return Err(invalid_value(
+            "network.enabled",
+            "true",
+            "false (disabled by managed config)",
+        ));
     }
 
-    if let Some(max_mode) = constraints.mode {
-        validate(config.network.mode, move |candidate| {
-            if network_mode_rank(*candidate) > network_mode_rank(max_mode) {
-                Err(invalid_value(
-                    "network.mode",
-                    format!("{candidate:?}"),
-                    format!("{max_mode:?} or more restrictive"),
-                ))
-            } else {
-                Ok(())
-            }
-        })?;
+    if let Some(max_mode) = constraints.mode
+        && network_mode_rank(config.network.mode) > network_mode_rank(max_mode)
+    {
+        return Err(invalid_value(
+            "network.mode",
+            format!("{:?}", config.network.mode),
+            format!("{max_mode:?} or more restrictive"),
+        ));
     }
 
-    let allow_upstream_proxy = constraints.allow_upstream_proxy;
-    validate(
-        config.network.allow_upstream_proxy,
-        move |candidate| match allow_upstream_proxy {
-            Some(true) | None => Ok(()),
-            Some(false) => {
-                if *candidate {
-                    Err(invalid_value(
-                        "network.allow_upstream_proxy",
-                        "true",
-                        "false (disabled by managed config)",
-                    ))
-                } else {
-                    Ok(())
-                }
-            }
-        },
-    )?;
+    if constraints.allow_upstream_proxy == Some(false) && config.network.allow_upstream_proxy {
+        return Err(invalid_value(
+            "network.allow_upstream_proxy",
+            "true",
+            "false (disabled by managed config)",
+        ));
+    }
 
-    let allow_non_loopback_proxy = constraints.dangerously_allow_non_loopback_proxy;
-    validate(
-        config.network.dangerously_allow_non_loopback_proxy,
-        move |candidate| match allow_non_loopback_proxy {
-            Some(true) | None => Ok(()),
-            Some(false) => {
-                if *candidate {
-                    Err(invalid_value(
-                        "network.dangerously_allow_non_loopback_proxy",
-                        "true",
-                        "false (disabled by managed config)",
-                    ))
-                } else {
-                    Ok(())
-                }
-            }
-        },
-    )?;
+    if constraints.dangerously_allow_non_loopback_proxy == Some(false)
+        && config.network.dangerously_allow_non_loopback_proxy
+    {
+        return Err(invalid_value(
+            "network.dangerously_allow_non_loopback_proxy",
+            "true",
+            "false (disabled by managed config)",
+        ));
+    }
 
     let allow_all_unix_sockets = constraints
         .dangerously_allow_all_unix_sockets
         .unwrap_or(constraints.allow_unix_sockets.is_none());
-    validate(
-        config.network.dangerously_allow_all_unix_sockets,
-        move |candidate| {
-            if *candidate && !allow_all_unix_sockets {
-                Err(invalid_value(
-                    "network.dangerously_allow_all_unix_sockets",
-                    "true",
-                    "false (disabled by managed config)",
-                ))
-            } else {
-                Ok(())
-            }
-        },
-    )?;
+    if config.network.dangerously_allow_all_unix_sockets && !allow_all_unix_sockets {
+        return Err(invalid_value(
+            "network.dangerously_allow_all_unix_sockets",
+            "true",
+            "false (disabled by managed config)",
+        ));
+    }
 
-    if let Some(allow_local_binding) = constraints.allow_local_binding {
-        validate(config.network.allow_local_binding, move |candidate| {
-            if *candidate && !allow_local_binding {
-                Err(invalid_value(
-                    "network.allow_local_binding",
-                    "true",
-                    "false (disabled by managed config)",
-                ))
-            } else {
-                Ok(())
-            }
-        })?;
+    if let Some(allow_local_binding) = constraints.allow_local_binding
+        && config.network.allow_local_binding
+        && !allow_local_binding
+    {
+        return Err(invalid_value(
+            "network.allow_local_binding",
+            "true",
+            "false (disabled by managed config)",
+        ));
     }
 
     if let Some(allowed_domains) = &constraints.allowed_domains {
@@ -232,81 +188,68 @@ pub fn validate_policy_against_constraints(
                     .iter()
                     .map(|entry| entry.to_ascii_lowercase())
                     .collect();
-                validate(config_allowed_domains, |candidate| {
-                    let candidate_set: HashSet<String> = candidate
-                        .iter()
-                        .map(|entry| entry.to_ascii_lowercase())
-                        .collect();
-                    let missing: Vec<String> = required_set
-                        .iter()
-                        .filter(|entry| {
-                            !candidate_set.contains(*entry)
-                                && !denied_domain_overrides.contains(*entry)
-                        })
-                        .cloned()
-                        .collect();
-                    if missing.is_empty() {
-                        Ok(())
-                    } else {
-                        Err(invalid_value(
-                            "network.allowed_domains",
-                            "missing managed allowed_domains entries",
-                            format!("{missing:?}"),
-                        ))
-                    }
-                })?;
+                let candidate_set: HashSet<String> = config_allowed_domains
+                    .iter()
+                    .map(|entry| entry.to_ascii_lowercase())
+                    .collect();
+                let missing: Vec<String> = required_set
+                    .iter()
+                    .filter(|entry| {
+                        !candidate_set.contains(*entry) && !denied_domain_overrides.contains(*entry)
+                    })
+                    .cloned()
+                    .collect();
+                if !missing.is_empty() {
+                    return Err(invalid_value(
+                        "network.allowed_domains",
+                        "missing managed allowed_domains entries",
+                        format!("{missing:?}"),
+                    ));
+                }
             }
             Some(false) => {
                 let required_set: HashSet<String> = allowed_domains
                     .iter()
                     .map(|entry| entry.to_ascii_lowercase())
                     .collect();
-                validate(config_allowed_domains, |candidate| {
-                    let candidate_set: HashSet<String> = candidate
-                        .iter()
-                        .map(|entry| entry.to_ascii_lowercase())
-                        .collect();
-                    let expected_set: HashSet<String> = required_set
-                        .difference(&denied_domain_overrides)
-                        .cloned()
-                        .collect();
-                    if candidate_set == expected_set {
-                        Ok(())
-                    } else {
-                        Err(invalid_value(
-                            "network.allowed_domains",
-                            format!("{candidate:?}"),
-                            "must match managed allowed_domains",
-                        ))
-                    }
-                })?;
+                let candidate_set: HashSet<String> = config_allowed_domains
+                    .iter()
+                    .map(|entry| entry.to_ascii_lowercase())
+                    .collect();
+                let expected_set: HashSet<String> = required_set
+                    .difference(&denied_domain_overrides)
+                    .cloned()
+                    .collect();
+                if candidate_set != expected_set {
+                    return Err(invalid_value(
+                        "network.allowed_domains",
+                        format!("{config_allowed_domains:?}"),
+                        "must match managed allowed_domains",
+                    ));
+                }
             }
             None => {
                 let managed_patterns: Vec<DomainPattern> = allowed_domains
                     .iter()
                     .map(|entry| DomainPattern::parse_for_constraints(entry))
                     .collect();
-                validate(config_allowed_domains, move |candidate| {
-                    let mut invalid = Vec::new();
-                    for entry in candidate {
-                        let candidate_pattern = DomainPattern::parse_for_constraints(entry);
-                        if !managed_patterns
-                            .iter()
-                            .any(|managed| managed.allows(&candidate_pattern))
-                        {
-                            invalid.push(entry.clone());
-                        }
+                let mut invalid = Vec::new();
+                for entry in &config_allowed_domains {
+                    let candidate_pattern = DomainPattern::parse_for_constraints(entry);
+                    if !managed_patterns
+                        .iter()
+                        .any(|managed| managed.allows(&candidate_pattern))
+                    {
+                        invalid.push(entry.clone());
                     }
-                    if invalid.is_empty() {
-                        Ok(())
-                    } else {
-                        Err(invalid_value(
-                            "network.allowed_domains",
-                            format!("{invalid:?}"),
-                            "subset of managed allowed_domains",
-                        ))
-                    }
-                })?;
+                }
+                if !invalid.is_empty() {
+                    return Err(invalid_value(
+                        "network.allowed_domains",
+                        format!("{invalid:?}"),
+                        "subset of managed allowed_domains",
+                    ));
+                }
             }
         }
     }
@@ -319,41 +262,35 @@ pub fn validate_policy_against_constraints(
             .collect();
         match constraints.denylist_expansion_enabled {
             Some(false) => {
-                validate(config_denied_domains, move |candidate| {
-                    let candidate_set: HashSet<String> = candidate
-                        .iter()
-                        .map(|entry| entry.to_ascii_lowercase())
-                        .collect();
-                    if candidate_set == required_set {
-                        Ok(())
-                    } else {
-                        Err(invalid_value(
-                            "network.denied_domains",
-                            format!("{candidate:?}"),
-                            "must match managed denied_domains",
-                        ))
-                    }
-                })?;
+                let candidate_set: HashSet<String> = config_denied_domains
+                    .iter()
+                    .map(|entry| entry.to_ascii_lowercase())
+                    .collect();
+                if candidate_set != required_set {
+                    return Err(invalid_value(
+                        "network.denied_domains",
+                        format!("{config_denied_domains:?}"),
+                        "must match managed denied_domains",
+                    ));
+                }
             }
             Some(true) | None => {
-                validate(config_denied_domains, move |candidate| {
-                    let candidate_set: HashSet<String> =
-                        candidate.iter().map(|s| s.to_ascii_lowercase()).collect();
-                    let missing: Vec<String> = required_set
-                        .iter()
-                        .filter(|entry| !candidate_set.contains(*entry))
-                        .cloned()
-                        .collect();
-                    if missing.is_empty() {
-                        Ok(())
-                    } else {
-                        Err(invalid_value(
-                            "network.denied_domains",
-                            "missing managed denied_domains entries",
-                            format!("{missing:?}"),
-                        ))
-                    }
-                })?;
+                let candidate_set: HashSet<String> = config_denied_domains
+                    .iter()
+                    .map(|s| s.to_ascii_lowercase())
+                    .collect();
+                let missing: Vec<String> = required_set
+                    .iter()
+                    .filter(|entry| !candidate_set.contains(*entry))
+                    .cloned()
+                    .collect();
+                if !missing.is_empty() {
+                    return Err(invalid_value(
+                        "network.denied_domains",
+                        "missing managed denied_domains entries",
+                        format!("{missing:?}"),
+                    ));
+                }
             }
         }
     }
@@ -363,23 +300,19 @@ pub fn validate_policy_against_constraints(
             .iter()
             .map(|s| s.to_ascii_lowercase())
             .collect();
-        validate(config_allow_unix_sockets, move |candidate| {
-            let mut invalid = Vec::new();
-            for entry in candidate {
-                if !allowed_set.contains(&entry.to_ascii_lowercase()) {
-                    invalid.push(entry.clone());
-                }
+        let mut invalid = Vec::new();
+        for entry in &config_allow_unix_sockets {
+            if !allowed_set.contains(&entry.to_ascii_lowercase()) {
+                invalid.push(entry.clone());
             }
-            if invalid.is_empty() {
-                Ok(())
-            } else {
-                Err(invalid_value(
-                    "network.allow_unix_sockets",
-                    format!("{invalid:?}"),
-                    "subset of managed allow_unix_sockets",
-                ))
-            }
-        })?;
+        }
+        if !invalid.is_empty() {
+            return Err(invalid_value(
+                "network.allow_unix_sockets",
+                format!("{invalid:?}"),
+                "subset of managed allow_unix_sockets",
+            ));
+        }
     }
 
     Ok(())
@@ -433,6 +366,3 @@ fn network_mode_rank(mode: NetworkMode) -> u8 {
         NetworkMode::Full => 1,
     }
 }
-
-#[cfg(test)]
-mod tests {}

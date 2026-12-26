@@ -370,6 +370,8 @@ impl NativeExecutor {
         let frame = async {
             loop {
                 let notified = self.frame_ready.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
                 if let Some(error) = self
                     .frames
                     .lock()

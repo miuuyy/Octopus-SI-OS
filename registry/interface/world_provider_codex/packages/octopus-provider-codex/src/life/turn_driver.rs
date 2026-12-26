@@ -129,29 +129,23 @@ pub(crate) async fn drive_turn_with_retries_inner(
     let resolving_interrupted_result = interrupted_effects
         .begin_result(run, turn.seq, &turn.envelope)
         .await?;
-    let (mut interrupted_after_artifact, mut recovered_handoff_artifacts) = match source_recovery {
-        ProviderSourceRecovery::Process => {
-            if !recovered_outcomes.is_empty() {
-                return Err(format!(
-                    "provider source movement {} returned recovery outcomes without an interrupted frontier",
-                    turn.seq
-                ));
-            }
-            (None, Arc::new(Vec::new()))
-        }
-        ProviderSourceRecovery::Completed => {
-            interrupted_effects
-                .recover_completed_source(run, turn.seq, &recovered_outcomes)
-                .await?;
-            retain_completed_source_control(ctx, descriptor, runtime_auth, driver, control, interrupted_effects, run, &turn, &handoff, &recovered_outcomes).await?;
-            return Ok(());
-        }
-        ProviderSourceRecovery::Interrupted {
-            last_artifact_label,
-        } => (
-            Some(last_artifact_label),
-            recovered_codex_handoff_artifacts(ctx, run, turn.seq, &recovered_outcomes).await?,
-        ),
+    let Some((mut interrupted_after_artifact, mut recovered_handoff_artifacts)) =
+        resolve_source_recovery(
+            ctx,
+            descriptor,
+            runtime_auth,
+            driver,
+            control,
+            interrupted_effects,
+            run,
+            &turn,
+            &handoff,
+            source_recovery,
+            &recovered_outcomes,
+        )
+        .await?
+    else {
+        return Ok(());
     };
     // A completed source is recovered above from its exact admitted outcomes.
     // Its effect is already absent from the current set; do not reopen it or
@@ -510,31 +504,24 @@ pub(crate) async fn drive_turn_with_retries_inner(
                 }
                 let (source_recovery, recovered_outcomes) =
                     handoff.recover_source_with_outcomes().await?;
-                (interrupted_after_artifact, recovered_handoff_artifacts) = match source_recovery {
-                    ProviderSourceRecovery::Process => {
-                        if !recovered_outcomes.is_empty() {
-                            return Err(format!(
-                                "provider source movement {} returned recovery outcomes without an interrupted frontier",
-                                turn.seq
-                            ));
-                        }
-                        (None, Arc::new(Vec::new()))
-                    }
-                    ProviderSourceRecovery::Completed => {
-                        interrupted_effects
-                            .recover_completed_source(run, turn.seq, &recovered_outcomes)
-                            .await?;
-                        retain_completed_source_control(ctx, descriptor, runtime_auth, driver, control, interrupted_effects, run, &turn, &handoff, &recovered_outcomes).await?;
-                        return Ok(());
-                    }
-                    ProviderSourceRecovery::Interrupted {
-                        last_artifact_label,
-                    } => (
-                        Some(last_artifact_label),
-                        recovered_codex_handoff_artifacts(ctx, run, turn.seq, &recovered_outcomes)
-                            .await?,
-                    ),
+                let Some(resolved) = resolve_source_recovery(
+                    ctx,
+                    descriptor,
+                    runtime_auth,
+                    driver,
+                    control,
+                    interrupted_effects,
+                    run,
+                    &turn,
+                    &handoff,
+                    source_recovery,
+                    &recovered_outcomes,
+                )
+                .await?
+                else {
+                    return Ok(());
                 };
+                (interrupted_after_artifact, recovered_handoff_artifacts) = resolved;
                 if !backoff_or_give_up(ctx, max_attempts, &mut attempt).await? {
                     emit_terminal_turn_error(
                         ctx,
@@ -552,5 +539,57 @@ pub(crate) async fn drive_turn_with_retries_inner(
                 }
             }
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn resolve_source_recovery(
+    ctx: &InterfaceLiftContext,
+    descriptor: &InterfaceDescriptor,
+    runtime_auth: &CodexRuntimeAuth,
+    driver: &mut Option<Arc<CodexAppServerInterfaceDriver>>,
+    control: &Arc<CodexTurnControlBroker>,
+    interrupted_effects: &InterruptedEffectArbiter,
+    run: &RunId,
+    turn: &QueuedTurn,
+    handoff: &ProviderOutputHandoff,
+    source_recovery: ProviderSourceRecovery,
+    recovered_outcomes: &[ProviderHandoffOutcome],
+) -> Result<Option<(Option<String>, Arc<Vec<CodexRecoveredHandoffArtifact>>)>, String> {
+    match source_recovery {
+        ProviderSourceRecovery::Process => {
+            if !recovered_outcomes.is_empty() {
+                return Err(format!(
+                    "provider source movement {} returned recovery outcomes without an interrupted frontier",
+                    turn.seq
+                ));
+            }
+            Ok(Some((None, Arc::new(Vec::new()))))
+        }
+        ProviderSourceRecovery::Completed => {
+            interrupted_effects
+                .recover_completed_source(run, turn.seq, recovered_outcomes)
+                .await?;
+            retain_completed_source_control(
+                ctx,
+                descriptor,
+                runtime_auth,
+                driver,
+                control,
+                interrupted_effects,
+                run,
+                turn,
+                handoff,
+                recovered_outcomes,
+            )
+            .await?;
+            Ok(None)
+        }
+        ProviderSourceRecovery::Interrupted {
+            last_artifact_label,
+        } => Ok(Some((
+            Some(last_artifact_label),
+            recovered_codex_handoff_artifacts(ctx, run, turn.seq, recovered_outcomes).await?,
+        ))),
     }
 }

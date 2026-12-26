@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use octopus_app_server::{
@@ -11,13 +10,9 @@ use octopus_runtime::RunId;
 
 mod support;
 
-fn registry_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../registry")
-}
-
 fn terminal_worker_policy() -> WorkerInterfacePolicy {
     serde_json::from_slice(
-        &std::fs::read(registry_root().join("interface/system_worker_coder_max/policy.json"))
+        &std::fs::read(support::registry_root().join("interface/system_worker_coder_max/policy.json"))
             .expect("the terminal worker policy is on disk"),
     )
     .expect("the terminal worker policy parses")
@@ -71,7 +66,7 @@ async fn terminal_turn_receives_nonempty_role_and_goal_context() {
         line!()
     ));
     let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new("run_terminal_live_context"),
         blobs: blobs.clone(),
         interface_artifact_root: interface_artifact_root.clone(),
@@ -113,7 +108,6 @@ async fn terminal_turn_receives_nonempty_role_and_goal_context() {
             std::process::id(),
             line!()
         )),
-        &blobs,
         &serde_json::json!({"prompt": "hello from the terminal"}),
     );
     let outcome = admit_interface_artifact_arrival(
@@ -166,7 +160,7 @@ async fn terminal_turn_receives_nonempty_role_and_goal_context() {
             .expect("the role artifact carries its text");
         assert!(!text.trim().is_empty(), "the role text is non-empty");
         let declared: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(registry_root().join("artifact").join(binding.id.as_str()).join("artifact.json")).unwrap(),
+            &std::fs::read(support::registry_root().join("artifact").join(binding.id.as_str()).join("artifact.json")).unwrap(),
         ).unwrap();
         assert_eq!(value["text"], declared["text"]);
     }

@@ -12,11 +12,6 @@
   padding: 0;
 }
 
-.client-surface-frame > .client-surface-layout.is-stack {
-  min-height: 0;
-  flex: 1;
-}
-
 .client-surface-layout {
   display: flex;
   min-width: 0;
@@ -225,13 +220,6 @@
   display: none;
 }
 
-.client-surface-donut__legend i.tone-danger { color: var(--oc-decor-danger); }
-.client-surface-donut__legend i.tone-positive,
-.client-surface-donut__legend i.tone-accent,
-.client-surface-donut__legend i.tone-warning,
-.client-surface-donut__legend i.tone-muted,
-.client-surface-donut__legend i.tone-default { color: var(--oc-decor-neutral); }
-
 .client-surface-donut__legend em {
   min-width: 0;
   overflow: hidden;
@@ -412,10 +400,6 @@
   min-height: 80px;
   border: 0;
   background: transparent;
-}
-
-.voice-projection-card > .client-surface-layout.is-stack {
-  justify-content: center;
 }
 
 .voice-projection-card .client-surface-key-value:first-child {

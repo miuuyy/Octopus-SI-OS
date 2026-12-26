@@ -27,7 +27,6 @@ const React = require("react");
 const { createRoot } = require("react-dom/client");
 const harness = globalThis.__files = { requires: [], codeViews: [], virtualFiles: [], editorProps: [], trees: [], copies: [], workers: [], providers: [], renderOptions: [], themeRegistrations: 0 };
 const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
-const shown = (selector) => document.querySelector(selector) !== null;
 
 class CodeView {
   constructor() { harness.codeViews.push(this); }
@@ -105,6 +104,7 @@ export function OctopusPanelNote({ children }) { return createElement("p", { cla
 export const openArtifactFile = async () => {}; export const safeArtifactFilename = (value) => \`safe:\${value}\`;`,
   "src/design-system/components": `import { createElement } from "react";
 export function OcButton({ children, disabled, onClick }) { return createElement("button", { disabled, onClick, type: "button" }, children); }
+export function OcDialog() { return null; }
 export function OcIconButton({ label, disabled, onClick }) { return createElement("button", { "aria-label": label, disabled, onClick, type: "button" }); }
 export function OcMenuItem({ label, disabled, onClick }) { return createElement("button", { role: "menuitem", disabled, onClick, type: "button" }, label); }
 export function OcStatus({ label }) { return createElement("span", null, label); }`,
@@ -115,7 +115,6 @@ export function OcStatus({ label }) { return createElement("span", null, label);
   "src/components/artifacts/ArtifactPreview": nothing("ArtifactPreview"),
   "src/components/IconGlyphs": nothing("Glyph"),
   "src/components/navigation/OctopusSpinner": nothing("OctopusSpinner"),
-  "src/components/SetupDialogShell": nothing("SetupDialogShell"),
   "src/components/shell/PanelResizeHandle": `export function PanelResizeHandle() { return null; } export const useAnimatedPanelSize = () => ({ mounted: true, opacity: 1, animatedSize: 250 });`,
   "src/components/files/FilesBreadcrumb": nothing("FilesBreadcrumb"),
 });

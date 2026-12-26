@@ -518,6 +518,7 @@ fn run_context(
             event_tx: cell.events.clone(),
             pending_tool_calls: HashMap::new(),
             pending_timeouts: HashMap::new(),
+            timer_scheduler: timers::TimerScheduler::default(),
             stored_values: cell.stored_values.clone(),
             stored_value_writes: HashMap::new(),
             enabled_tools: cell
@@ -692,6 +693,7 @@ fn cancel_pending(scope: &mut v8::PinScope<'_, '_>) -> Result<(), String> {
             .ok_or_else(|| "persistent runtime state unavailable".to_string())?;
         state.callbacks_enabled = false;
         state.pending_timeouts.clear();
+        state.timer_scheduler = timers::TimerScheduler::default();
         std::mem::take(&mut state.pending_tool_calls)
     };
     if !pending.is_empty() {

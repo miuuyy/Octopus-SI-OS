@@ -3,10 +3,6 @@ import type { VoiceCallBinding } from "./components/voice/voiceCallArtifacts";
 import { formatProjectionError, readProjection } from "./projectionClient";
 import { normalizeTaskAccessMode, type TaskAccessMode } from "./components/chat/taskAccess";
 
-export const OPERATOR_CHAT_INTERFACE = "world_operator_chat";
-export const OPERATOR_CHAT_INBOUND_LABEL = "operator.message";
-export const OPERATOR_CHAT_OUTBOUND_LABEL = "interface.artifact.output";
-
 export type ChatRun = {
   voiceContext?: VoiceCallBinding | null;
   agentColor?: string;

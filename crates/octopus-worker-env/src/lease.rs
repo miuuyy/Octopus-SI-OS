@@ -12,7 +12,6 @@ use crate::{
 /// instance exposes (derived from `ctx`) and with the run's EE-chain root
 /// allowance. The door and the EE chain are the two legs a bare
 /// `from_kind_boundary` seed lacks.
-#[allow(clippy::too_many_arguments)]
 pub async fn lease(
     spec: &WorkerEnvKindSpec,
     formation: &WorkerEnvironmentFormation,

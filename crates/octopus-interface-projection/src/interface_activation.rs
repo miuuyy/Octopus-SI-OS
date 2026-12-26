@@ -1,8 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use octopus_descriptors::{InterfaceId, loader};
-use octopus_interfaces::{Direction, InterfaceDescriptor};
+use octopus_descriptors::InterfaceId;
 
 #[derive(Clone, Debug)]
 pub struct LoadedInterfaceActivationFile {
@@ -48,79 +47,6 @@ pub fn load_interface_activation_file_in_dir(
 ) -> Result<LoadedInterfaceActivationFile, String> {
     let path = interface_dir.join("activation.json");
     load_interface_activation_file_at(&path, interface.as_str())
-}
-
-pub fn load_interface_activation_files(
-    interface_root: &Path,
-) -> Result<Vec<LoadedInterfaceActivationFile>, String> {
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(interface_root)
-        .map_err(|e| format!("reading registry/interface failed: {e}"))?
-    {
-        let entry = entry.map_err(|e| format!("reading registry/interface entry failed: {e}"))?;
-        if !entry
-            .file_type()
-            .map_err(|e| {
-                format!(
-                    "reading file type for {} failed: {e}",
-                    entry.path().display()
-                )
-            })?
-            .is_dir()
-        {
-            continue;
-        }
-        let dir_name = entry.file_name().to_string_lossy().to_string();
-        let path = entry.path().join("activation.json");
-        if !path.exists() {
-            continue;
-        }
-        files.push(load_interface_activation_file_at(&path, &dir_name)?);
-    }
-    Ok(files)
-}
-
-pub fn load_validated_interface_activation_files(
-    registry_root: &Path,
-) -> Result<Vec<LoadedInterfaceActivationFile>, String> {
-    let interface_root = registry_root.join("interface");
-    let loaded_interfaces =
-        loader::load_kind::<InterfaceDescriptor>(&interface_root).map_err(|e| {
-            format!("loading interface descriptors for activation validation failed: {e}")
-        })?;
-    let mut interface_ids: BTreeSet<String> = BTreeSet::new();
-    let mut inbound_capable: BTreeSet<String> = BTreeSet::new();
-    for (_name, desc) in &loaded_interfaces {
-        interface_ids.insert(desc.id.as_str().to_string());
-        if matches!(
-            desc.direction,
-            Direction::Inbound | Direction::Bidirectional
-        ) {
-            inbound_capable.insert(desc.id.as_str().to_string());
-        }
-    }
-
-    let mut files = Vec::new();
-    for loaded in load_interface_activation_files(&interface_root)
-        .map_err(|e| format!("loading interface activation files failed: {e}"))?
-    {
-        if !interface_ids.contains(&loaded.descriptor.interface) {
-            return Err(format!(
-                "interface activation file {} points at missing interface '{}'",
-                loaded.path.display(),
-                loaded.descriptor.interface
-            ));
-        }
-        if !inbound_capable.contains(&loaded.descriptor.interface) {
-            return Err(format!(
-                "interface activation file {} points at non-inbound interface '{}'",
-                loaded.path.display(),
-                loaded.descriptor.interface
-            ));
-        }
-        files.push(loaded);
-    }
-    Ok(files)
 }
 
 fn load_interface_activation_file_at(

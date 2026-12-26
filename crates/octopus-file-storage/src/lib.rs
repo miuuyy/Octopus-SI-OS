@@ -76,13 +76,20 @@ pub fn sync_directory_all(path: &Path) -> io::Result<()> {
 
 pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<File> {
     #[cfg(target_vendor = "apple")]
-    let prepared = compression::FileCompression::open(
-        path.parent()
-            .ok_or_else(|| io::Error::other("new file has no parent"))?,
-    )?
-    .map(|compression| compression.prepare(path, bytes))
-    .transpose()?
-    .flatten();
+    let prepared = {
+        let parent = path
+            .parent()
+            .ok_or_else(|| io::Error::other("new file has no parent"))?;
+        let directory = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        compression::FileCompression::open(directory)?
+            .map(|compression| compression.prepare(path, bytes))
+            .transpose()?
+            .flatten()
+    };
     #[cfg(not(target_vendor = "apple"))]
     let prepared: Option<File> = None;
     let mut file = match prepared {

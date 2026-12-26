@@ -302,67 +302,64 @@ async function submitOperatorTurn(options, request) {
       eeId: stringValue(request?.eeId),
       workerInterfaceId: stringValue(request?.workerInterfaceId),
     });
-    if (activeRun) {
-      const operatorMessageCheckpoint = activeOperatorMessageCheckpoint(
-        existingChat,
-        runId,
-        chatInterfaceId,
-        activeRun.modelInterfaceId,
-        config.artifact_labels.message,
-      );
-      const conversationState = await readConversationState({
-        octopusHome,
-        existing: existingChat,
-        runId,
-        interfaceId: chatInterfaceId,
-        terminalArtifactLabel: config.artifact_labels.terminal_output,
-        errorArtifactLabel: config.artifact_labels.error_output,
-        operatorMessageArtifactLabel: config.artifact_labels.message,
-        operatorMessageCheckpoint,
-        continuation,
-      });
-      const selection = await planExistingProviderSelection(options, {
-        chatId,
-        chatInterfaceId,
-        clientSurfaceRole,
-        conversationState,
-        currentRunDocument,
-        providerChoiceInterfaceId: providerReference,
-        providerModel,
-        reasoningEffort: request?.reasoningEffort,
-        serviceTier: request?.serviceTier,
-        payloadArtifactBindings: authoredRequest?.payloadArtifactBindings,
-        preparedPayloadSelection,
-        runId,
-        authorNextCycle: conversationState.terminalAfterOperatorMessage,
-        artifactRoot,
-        messageId,
-      });
-      const revisionWrites = await applyOperatorInputRevision(options, {
-        ...selection,
-        artifactRoot,
-        messageId,
-        runId,
-        chatInterfaceId,
-        providerInterfaceId: activeRun.modelInterfaceId,
-        timeoutMs,
-      });
-      const providerSelectionWrites = selection.writes;
-      const clientDirectory = path.join(resolveRegistryRoot(options), "interface", chatInterfaceId);
-      const changesClientConfiguration = (filePath) => path.dirname(filePath) === clientDirectory
-        && path.extname(filePath) === ".json";
-      const previousSocket = providerSelectionWrites.some((write) => changesClientConfiguration(write.filePath))
-        ? await interfaceSocketIdentity(octopusHome, chatInterfaceId) : null;
-      const clientWrites = [...revisionWrites, ...await commitClientWrites(providerSelectionWrites, options)];
-      return {
-        submission: activeRun,
-        clientWrites,
-        previousClientSocket: clientWrites.some((write) => write.changed && changesClientConfiguration(write.path))
-          ? previousSocket : null,
-        outboundCursorOffset: conversationState.ledgerOffset,
-      };
-    }
-    throw new Error(`operator chat run '${runId}' has no active exact client input`);
+    const operatorMessageCheckpoint = activeOperatorMessageCheckpoint(
+      existingChat,
+      runId,
+      chatInterfaceId,
+      activeRun.modelInterfaceId,
+      config.artifact_labels.message,
+    );
+    const conversationState = await readConversationState({
+      octopusHome,
+      existing: existingChat,
+      runId,
+      interfaceId: chatInterfaceId,
+      terminalArtifactLabel: config.artifact_labels.terminal_output,
+      errorArtifactLabel: config.artifact_labels.error_output,
+      operatorMessageArtifactLabel: config.artifact_labels.message,
+      operatorMessageCheckpoint,
+      continuation,
+    });
+    const selection = await planExistingProviderSelection(options, {
+      chatId,
+      chatInterfaceId,
+      clientSurfaceRole,
+      conversationState,
+      currentRunDocument,
+      providerChoiceInterfaceId: providerReference,
+      providerModel,
+      reasoningEffort: request?.reasoningEffort,
+      serviceTier: request?.serviceTier,
+      payloadArtifactBindings: authoredRequest?.payloadArtifactBindings,
+      preparedPayloadSelection,
+      runId,
+      authorNextCycle: conversationState.terminalAfterOperatorMessage,
+      artifactRoot,
+      messageId,
+    });
+    const revisionWrites = await applyOperatorInputRevision(options, {
+      ...selection,
+      artifactRoot,
+      messageId,
+      runId,
+      chatInterfaceId,
+      providerInterfaceId: activeRun.modelInterfaceId,
+      timeoutMs,
+    });
+    const providerSelectionWrites = selection.writes;
+    const clientDirectory = path.join(resolveRegistryRoot(options), "interface", chatInterfaceId);
+    const changesClientConfiguration = (filePath) => path.dirname(filePath) === clientDirectory
+      && path.extname(filePath) === ".json";
+    const previousSocket = providerSelectionWrites.some((write) => changesClientConfiguration(write.filePath))
+      ? await interfaceSocketIdentity(octopusHome, chatInterfaceId) : null;
+    const clientWrites = [...revisionWrites, ...await commitClientWrites(providerSelectionWrites, options)];
+    return {
+      submission: activeRun,
+      clientWrites,
+      previousClientSocket: clientWrites.some((write) => write.changed && changesClientConfiguration(write.path))
+        ? previousSocket : null,
+      outboundCursorOffset: conversationState.ledgerOffset,
+    };
   });
   const preparation = await (requestedRunId
     ? authorSubmission()

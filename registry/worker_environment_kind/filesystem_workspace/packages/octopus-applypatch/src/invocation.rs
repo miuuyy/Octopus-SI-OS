@@ -27,13 +27,6 @@ use tree_sitter::LanguageError;
 
 const APPLY_PATCH_COMMANDS: [&str; 2] = ["apply_patch", "applypatch"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ApplyPatchShell {
-    Unix,
-    PowerShell,
-    Cmd,
-}
-
 #[derive(Debug, PartialEq)]
 pub enum MaybeApplyPatch {
     Body(ApplyPatchArgs),
@@ -48,7 +41,6 @@ pub enum ExtractHeredocError {
     FailedToLoadBashGrammar(LanguageError),
     HeredocNotUtf8(Utf8Error),
     FailedToParsePatchIntoAst,
-    FailedToFindHeredocBody,
 }
 
 fn classify_shell_name(shell: &str, convention: PathConvention) -> Option<String> {
@@ -60,14 +52,12 @@ fn classify_shell_name(shell: &str, convention: PathConvention) -> Option<String
     Some(stem.to_ascii_lowercase())
 }
 
-fn classify_shell(shell: &str, flag: &str, convention: PathConvention) -> Option<ApplyPatchShell> {
-    classify_shell_name(shell, convention).and_then(|name| match name.as_str() {
-        "bash" | "zsh" | "sh" if matches!(flag, "-lc" | "-c") => Some(ApplyPatchShell::Unix),
-        "pwsh" | "powershell" if flag.eq_ignore_ascii_case("-command") => {
-            Some(ApplyPatchShell::PowerShell)
-        }
-        "cmd" if flag.eq_ignore_ascii_case("/c") => Some(ApplyPatchShell::Cmd),
-        _ => None,
+fn is_supported_shell_invocation(shell: &str, flag: &str, convention: PathConvention) -> bool {
+    classify_shell_name(shell, convention).is_some_and(|name| match name.as_str() {
+        "bash" | "zsh" | "sh" => matches!(flag, "-lc" | "-c"),
+        "pwsh" | "powershell" => flag.eq_ignore_ascii_case("-command"),
+        "cmd" => flag.eq_ignore_ascii_case("/c"),
+        _ => false,
     })
 }
 
@@ -77,34 +67,16 @@ fn can_skip_flag(shell: &str, flag: &str, convention: PathConvention) -> bool {
     })
 }
 
-fn parse_shell_script<'a>(argv: &'a [String], cwd: &PathUri) -> Option<(ApplyPatchShell, &'a str)> {
+fn parse_shell_script<'a>(argv: &'a [String], cwd: &PathUri) -> Option<&'a str> {
     let convention = cwd.infer_path_convention()?;
     match argv {
-        [shell, flag, script] => classify_shell(shell, flag, convention).map(|shell_type| {
-            let script = script.as_str();
-            (shell_type, script)
-        }),
-        [shell, skip_flag, flag, script] => {
-            if !can_skip_flag(shell, skip_flag, convention) {
-                return None;
-            }
-            classify_shell(shell, flag, convention).map(|shell_type| {
-                let script = script.as_str();
-                (shell_type, script)
-            })
+        [shell, flag, script] => {
+            is_supported_shell_invocation(shell, flag, convention).then_some(script.as_str())
         }
+        [shell, skip_flag, flag, script] => (can_skip_flag(shell, skip_flag, convention)
+            && is_supported_shell_invocation(shell, flag, convention))
+        .then_some(script.as_str()),
         _ => None,
-    }
-}
-
-fn extract_apply_patch_from_shell(
-    shell: ApplyPatchShell,
-    script: &str,
-) -> std::result::Result<(String, Option<String>), ExtractHeredocError> {
-    match shell {
-        ApplyPatchShell::Unix | ApplyPatchShell::PowerShell | ApplyPatchShell::Cmd => {
-            extract_apply_patch_from_bash(script)
-        }
     }
 }
 
@@ -115,7 +87,7 @@ pub fn maybe_parse_apply_patch(argv: &[String], cwd: &PathUri) -> MaybeApplyPatc
             Err(e) => MaybeApplyPatch::PatchParseError(e),
         },
         _ => match parse_shell_script(argv, cwd) {
-            Some((shell, script)) => match extract_apply_patch_from_shell(shell, script) {
+            Some(script) => match extract_apply_patch_from_bash(script) {
                 Ok((body, workdir)) => match parse_patch(&body) {
                     Ok(mut source) => {
                         source.workdir = workdir;
@@ -161,7 +133,7 @@ pub async fn maybe_parse_apply_patch_verified_with_mode(
     {
         return MaybeApplyPatchVerified::CorrectnessError(ApplyPatchError::ImplicitInvocation);
     }
-    if let Some((_, script)) = parse_shell_script(argv, cwd)
+    if let Some(script) = parse_shell_script(argv, cwd)
         && parse_patch(script).is_ok()
     {
         return MaybeApplyPatchVerified::CorrectnessError(ApplyPatchError::ImplicitInvocation);
@@ -397,7 +369,6 @@ fn extract_apply_patch_from_bash(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::unified_diff_from_chunks;
     use assert_matches::assert_matches;
     use octopus_file_system::LOCAL_FS;
     use pretty_assertions::assert_eq;
@@ -724,83 +695,6 @@ PATCH"#,
     #[tokio::test]
     async fn test_echo_then_cd_and_apply_patch_is_ignored() {
         assert_not_match(&heredoc_script("echo foo; cd bar && "));
-    }
-
-    #[tokio::test]
-    async fn test_unified_diff_last_line_replacement() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("last.txt");
-        fs::write(&path, "foo\nbar\nbaz\n").unwrap();
-
-        let patch = wrap_patch(&format!(
-            r#"*** Update File: {}
-@@
- foo
- bar
--baz
-+BAZ
-"#,
-            path.display()
-        ));
-
-        let patch = parse_patch(&patch).unwrap();
-        let chunks = match patch.hunks.as_slice() {
-            [Hunk::UpdateFile { chunks, .. }] => chunks,
-            _ => panic!("Expected a single UpdateFile hunk"),
-        };
-
-        let path_uri = PathUri::from_host_native_path(&path).expect("absolute test path");
-        let diff = unified_diff_from_chunks(&path_uri, chunks, LOCAL_FS.as_ref(), None)
-            .await
-            .unwrap();
-        let expected_diff = r#"@@ -2,2 +2,2 @@
- bar
--baz
-+BAZ
-"#;
-        let expected = ApplyPatchFileUpdate {
-            unified_diff: expected_diff.to_string(),
-            original_content: "foo\nbar\nbaz\n".to_string(),
-            content: "foo\nbar\nBAZ\n".to_string(),
-        };
-        assert_eq!(expected, diff);
-    }
-
-    #[tokio::test]
-    async fn test_unified_diff_insert_at_eof() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("insert.txt");
-        fs::write(&path, "foo\nbar\nbaz\n").unwrap();
-
-        let patch = wrap_patch(&format!(
-            r#"*** Update File: {}
-@@
-+quux
-*** End of File
-"#,
-            path.display()
-        ));
-
-        let patch = parse_patch(&patch).unwrap();
-        let chunks = match patch.hunks.as_slice() {
-            [Hunk::UpdateFile { chunks, .. }] => chunks,
-            _ => panic!("Expected a single UpdateFile hunk"),
-        };
-
-        let path_uri = PathUri::from_host_native_path(&path).expect("absolute test path");
-        let diff = unified_diff_from_chunks(&path_uri, chunks, LOCAL_FS.as_ref(), None)
-            .await
-            .unwrap();
-        let expected_diff = r#"@@ -3 +3,2 @@
- baz
-+quux
-"#;
-        let expected = ApplyPatchFileUpdate {
-            unified_diff: expected_diff.to_string(),
-            original_content: "foo\nbar\nbaz\n".to_string(),
-            content: "foo\nbar\nbaz\nquux\n".to_string(),
-        };
-        assert_eq!(expected, diff);
     }
 
     #[tokio::test]

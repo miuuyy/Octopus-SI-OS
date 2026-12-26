@@ -111,7 +111,6 @@ struct DesktopAXURLRendering {
     var includeQuery = true
     var includeFragment = true
     var individualLimit: Int?
-    var totalLimit: Int?
     private(set) var total = 0
     private var cache: [URL: String] = [:]
 
@@ -137,7 +136,6 @@ struct DesktopAXURLRendering {
         guard var text = parts.string else { return nil }
         if text.hasPrefix("//") { text.removeFirst(2) }
         if let limit = individualLimit, text.count > limit + 1 { text = String(text.prefix(limit - 1)) + "…" }
-        if let limit = totalLimit, text.count > limit - min(limit, total) { text = "…" }
         total += text.count; cache[url] = text
         return text
     }

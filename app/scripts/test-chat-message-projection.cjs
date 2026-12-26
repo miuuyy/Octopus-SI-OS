@@ -674,7 +674,4 @@ test('goals are the recorded EE instances, not runs that only reference an EE', 
     { goal_id: 'ee_project', kind: 'project', title: 'Steward the repository', name: '', ee_id: 'ee_project', parent_ee_id: 'ee_root',
       run_count: 2, created_at: '', source: 'ee_instance', record_path: '/home/state/ee_instances/ee_project.json', record_digest: 'b'.repeat(64) },
   ]);
-  const store = projectionStore({ ensureProjection: async () => projection });
-  assert.equal(typeof store.close, 'function');
-  await store.close();
 });

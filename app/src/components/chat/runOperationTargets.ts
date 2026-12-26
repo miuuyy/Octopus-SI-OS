@@ -1,4 +1,5 @@
 import type { ChatRun } from "../../chatRuns";
+import { plainRecord as record } from "../../runtimeFormat";
 import type { ChatRenderMessage } from "./types";
 
 export function withRunOperationTargets(messages: ChatRenderMessage[], runs: readonly ChatRun[]): ChatRenderMessage[] {
@@ -28,8 +29,4 @@ export function withRunOperationTargets(messages: ChatRenderMessage[], runs: rea
     if (!targets.size) return message;
     return { ...message, relatedRuns: [...targets.values()].map((run) => ({ runId: run.runId, title: run.title })) };
   });
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }

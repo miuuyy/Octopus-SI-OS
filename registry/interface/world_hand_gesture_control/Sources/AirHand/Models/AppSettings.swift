@@ -1,6 +1,83 @@
 import Foundation
 
-final class AppSettings: ObservableObject {
+protocol GestureSettingsProviding {
+    var mirrorX: Bool { get }
+    var invertY: Bool { get }
+    var smoothing: Double { get }
+    var deadZonePixels: Double { get }
+    var pointerSensitivity: Double { get }
+    var stabilizationRadiusPixels: Double { get }
+    var controlModeID: String { get }
+    var cameraMarginX: Double { get }
+    var cameraMarginY: Double { get }
+    var confidenceThreshold: Double { get }
+    var clickHoldSeconds: Double { get }
+    var clickCooldownSeconds: Double { get }
+    var scrollSensitivity: Double { get }
+    var invertScroll: Bool { get }
+    var magneticTargeting: Bool { get }
+    var magneticStrength: Double { get }
+    var autoGaitCompensation: Bool { get }
+    var fingerThrottle: Bool { get }
+    var shouldUseCalibration: Bool { get }
+    var shouldUseMotionTraining: Bool { get }
+    var motionCalibrationProfile: MotionCalibrationProfile? { get }
+    var motionTrainingProfile: MotionTrainingProfile? { get }
+}
+
+struct GestureSettingsSnapshot: GestureSettingsProviding {
+    let mirrorX: Bool
+    let invertY: Bool
+    let smoothing: Double
+    let deadZonePixels: Double
+    let pointerSensitivity: Double
+    let stabilizationRadiusPixels: Double
+    let controlModeID: String
+    let cameraMarginX: Double
+    let cameraMarginY: Double
+    let confidenceThreshold: Double
+    let clickHoldSeconds: Double
+    let clickCooldownSeconds: Double
+    let scrollSensitivity: Double
+    let invertScroll: Bool
+    let magneticTargeting: Bool
+    let magneticStrength: Double
+    let autoGaitCompensation: Bool
+    let fingerThrottle: Bool
+    let shouldUseCalibration: Bool
+    let shouldUseMotionTraining: Bool
+    let motionCalibrationProfile: MotionCalibrationProfile?
+    let motionTrainingProfile: MotionTrainingProfile?
+
+    init(_ settings: AppSettings) {
+        mirrorX = settings.mirrorX
+        invertY = settings.invertY
+        smoothing = settings.smoothing
+        deadZonePixels = settings.deadZonePixels
+        pointerSensitivity = settings.pointerSensitivity
+        stabilizationRadiusPixels = settings.stabilizationRadiusPixels
+        controlModeID = settings.controlModeID
+        cameraMarginX = settings.cameraMarginX
+        cameraMarginY = settings.cameraMarginY
+        confidenceThreshold = settings.confidenceThreshold
+        clickHoldSeconds = settings.clickHoldSeconds
+        clickCooldownSeconds = settings.clickCooldownSeconds
+        scrollSensitivity = settings.scrollSensitivity
+        invertScroll = settings.invertScroll
+        magneticTargeting = settings.magneticTargeting
+        magneticStrength = settings.magneticStrength
+        autoGaitCompensation = settings.autoGaitCompensation
+        fingerThrottle = settings.fingerThrottle
+        let calibrationProfile = settings.motionCalibrationProfile
+        let trainingProfile = settings.motionTrainingProfile
+        motionCalibrationProfile = calibrationProfile
+        motionTrainingProfile = trainingProfile
+        shouldUseCalibration = settings.useCalibration && calibrationProfile?.isSurfaceProfile == true
+        shouldUseMotionTraining = settings.useMotionTraining && trainingProfile != nil
+    }
+}
+
+final class AppSettings: ObservableObject, GestureSettingsProviding {
     @Published var selectedDeviceID: String {
         didSet { save("selectedDeviceID", selectedDeviceID) }
     }
@@ -82,26 +159,6 @@ final class AppSettings: ObservableObject {
 
     @Published var useMotionTraining: Bool {
         didSet { save("useMotionTraining", useMotionTraining) }
-    }
-
-    @Published var calibrationRecorded: Bool {
-        didSet { save("calibrationRecorded", calibrationRecorded) }
-    }
-
-    @Published var calibrationMinX: Double {
-        didSet { save("calibrationMinX", calibrationMinX) }
-    }
-
-    @Published var calibrationMaxX: Double {
-        didSet { save("calibrationMaxX", calibrationMaxX) }
-    }
-
-    @Published var calibrationMinY: Double {
-        didSet { save("calibrationMinY", calibrationMinY) }
-    }
-
-    @Published var calibrationMaxY: Double {
-        didSet { save("calibrationMaxY", calibrationMaxY) }
     }
 
     @Published var confidenceThreshold: Double {
@@ -196,11 +253,6 @@ final class AppSettings: ObservableObject {
         motionCalibrationJSON = defaults.string(forKey: Self.key("motionCalibrationJSON")) ?? ""
         motionTrainingJSON = defaults.string(forKey: Self.key("motionTrainingJSON")) ?? ""
         useMotionTraining = defaults.object(forKey: Self.key("useMotionTraining")) as? Bool ?? false
-        calibrationRecorded = defaults.object(forKey: Self.key("calibrationRecorded")) as? Bool ?? false
-        calibrationMinX = defaults.object(forKey: Self.key("calibrationMinX")) as? Double ?? 0.20
-        calibrationMaxX = defaults.object(forKey: Self.key("calibrationMaxX")) as? Double ?? 0.80
-        calibrationMinY = defaults.object(forKey: Self.key("calibrationMinY")) as? Double ?? 0.20
-        calibrationMaxY = defaults.object(forKey: Self.key("calibrationMaxY")) as? Double ?? 0.80
         confidenceThreshold = defaults.object(forKey: Self.key("confidenceThreshold")) as? Double ?? defaultTuning?.confidenceThreshold ?? 0.36
         clickHoldSeconds = defaults.object(forKey: Self.key("clickHoldSeconds")) as? Double ?? defaultTuning?.clickHoldSeconds ?? 0.09
         clickCooldownSeconds = defaults.object(forKey: Self.key("clickCooldownSeconds")) as? Double ?? defaultTuning?.clickCooldownSeconds ?? 0.34
@@ -222,7 +274,6 @@ final class AppSettings: ObservableObject {
 
         if !hasCalibrationBounds {
             useCalibration = false
-            calibrationRecorded = false
         }
         if !hasMotionTrainingProfile {
             useMotionTraining = false
@@ -248,11 +299,6 @@ final class AppSettings: ObservableObject {
         motionCalibrationJSON = ""
         useMotionTraining = false
         motionTrainingJSON = ""
-        calibrationRecorded = false
-        calibrationMinX = 0.20
-        calibrationMaxX = 0.80
-        calibrationMinY = 0.20
-        calibrationMaxY = 0.80
         invertScroll = false
         magneticTargeting = true
         magneticStrength = 0.6
@@ -330,7 +376,6 @@ final class AppSettings: ObservableObject {
 
     func setMotionCalibration(_ profile: MotionCalibrationProfile) throws {
         motionCalibrationJSON = try profile.encodedString()
-        calibrationRecorded = true
         useCalibration = true
     }
 
@@ -339,25 +384,10 @@ final class AppSettings: ObservableObject {
         useMotionTraining = true
     }
 
-    func setCalibration(minX: Double, maxX: Double, minY: Double, maxY: Double) {
-        calibrationMinX = min(max(minX, 0), 1)
-        calibrationMaxX = min(max(maxX, 0), 1)
-        calibrationMinY = min(max(minY, 0), 1)
-        calibrationMaxY = min(max(maxY, 0), 1)
-        calibrationRecorded = calibrationMaxX - calibrationMinX >= 0.12
-            && calibrationMaxY - calibrationMinY >= 0.12
-        useCalibration = hasCalibrationBounds
-    }
-
     func clearCalibration() {
         useCalibration = false
         motionCalibrationJSON = ""
         clearMotionTraining()
-        calibrationRecorded = false
-        calibrationMinX = 0.20
-        calibrationMaxX = 0.80
-        calibrationMinY = 0.20
-        calibrationMaxY = 0.80
     }
 
     func clearMotionTraining() {

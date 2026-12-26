@@ -1,9 +1,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { randomUUID, createHash } = require("node:crypto");
-const { promisify } = require("node:util");
-const { execFile } = require("node:child_process");
-const { createProjectionStore, mutateOctopusOsWorkspace } = require("../electron/projection.cjs");
+const { mutateOctopusOsWorkspace } = require("../electron/projection.cjs");
 const { projectionReadRequest } = require("../electron/projectionReadContract.cjs");
 const { createClientProviderMetadata, validateProviderModelSelection } = require("../electron/clientProviderMetadata.cjs");
 const { createOperatorChatClientLoader, assertOperatorChatArtifactBatch } = require("../electron/operatorChatClientContract.cjs");
@@ -14,36 +12,15 @@ const { submitClientInterfaceArtifact } = require("../electron/clientArtifacts.c
 const { commitProjectionClientAuthoring } = require("../electron/clientWorkspaceAuthoring.cjs");
 const { mutateWorkspaceProject } = require("../electron/workspaceSetup.cjs");
 const { argumentPath } = require("./paths.cjs");
-const { runtimeChildEnv, taskRetirementBarrier, requireDistribution } = require("./environment.cjs");
+const { projectionStore, taskRetirementBarrier, requireDistribution } = require("./environment.cjs");
 const shared = require("../build/cli/shared.cjs");
-
-const execute = promisify(execFile);
 
 function createClient(environment, dependencies = {}) {
   const env = environment.config ?? environment;
   const registryRoot = path.join(env.home, "registry");
   const owner = `terminal_${randomUUID()}`;
   let closed = false;
-  const store = dependencies.store ?? createProjectionStore({
-    resolveRepoRoot: () => env.repoRoot,
-    sourceRegistry: () => env.sourceRegistry,
-    localPackageRegistry: () => env.packageRoots.sourceRegistryRoot,
-    localPackageLibrary: () => env.packageRoots.libraryRoot,
-    octopusHome: () => env.home,
-    runtimeLaunchEnvironment: () => env.launchEnv,
-    projectEePolicies: async () => {
-      const { stdout } = await execute(env.runtimeBinary, ["project-ee-policies"], {
-        env: runtimeChildEnv(env),
-        windowsHide: true,
-        cwd: env.installationRoot,
-        maxBuffer: 32 * 1024 * 1024,
-        timeout: 120_000,
-      });
-      const result = JSON.parse(stdout);
-      if (!Array.isArray(result.environments)) throw new Error("The runtime returned an invalid policy projection.");
-      return result;
-    },
-  });
+  const store = dependencies.store ?? projectionStore(env);
   const rawLoader = dependencies.loader ?? createOperatorChatClientLoader({
     packageRoots: () => env.packageRoots,
     clientPath: () => path.join(registryRoot, "interface", "world_operator_chat", "client.cjs"),

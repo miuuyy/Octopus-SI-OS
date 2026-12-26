@@ -8,7 +8,7 @@ import type {
   OctopusOsFileRoot,
   OctopusOsFileSystemAction,
 } from "../../electron";
-import { OcButton, OcIconButton, OcMenuItem } from "../../design-system/components";
+import { OcButton, OcDialog, OcIconButton, OcMenuItem } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { copyText } from "../../runtimeFormat";
 import { appToast } from "../../toasts";
@@ -23,7 +23,6 @@ import {
 import { Glyph } from "../IconGlyphs";
 import { OctopusSpinner } from "../navigation/OctopusSpinner";
 import { OctopusFileTree, OctopusFilterField, OctopusPanelNote, octopusTreeAncestors } from "../OctopusSurface";
-import { SetupDialogShell } from "../SetupDialogShell";
 import { PanelResizeHandle, useAnimatedPanelSize } from "../shell/PanelResizeHandle";
 import { FilesCodeEditor } from "./FilesCodeEditor";
 import { FilesBreadcrumb } from "./FilesBreadcrumb";
@@ -720,7 +719,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
           </motion.aside>
         ) : null}
       </div>
-      <SetupDialogShell
+      <OcDialog
         ariaLabel="Discard unsaved changes"
         busy={false}
         onClose={() => {
@@ -752,7 +751,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
             continuation?.();
           }} tone="danger" variant="secondary">Discard</OcButton>
         </div>
-      </SetupDialogShell>
+      </OcDialog>
     </section>
   );
 }

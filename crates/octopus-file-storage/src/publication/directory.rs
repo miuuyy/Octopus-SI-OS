@@ -228,6 +228,20 @@ struct CapturedTreeStates {
     devices: BTreeSet<u64>,
 }
 
+fn verify_private_coordination_entry(root: &File, name: &std::ffi::OsStr) -> io::Result<()> {
+    let state = native::state(root, name)?;
+    let child = native::child(root, name, true)?;
+    #[cfg(windows)]
+    crate::windows::verify_private_directory_handle(&child)?;
+    if state.kind != DirectoryEntryKind::Directory
+        || cfg!(unix) && state.mode & 0o077 != 0
+        || FileIdentity::from_file(&child)? != state.identity
+    {
+        return Err(invalid("reserved publication metadata is not an exact private directory"));
+    }
+    Ok(())
+}
+
 fn collect_with_states(
     root: &File,
     relative: &Path,
@@ -241,13 +255,7 @@ fn collect_with_states(
     for name in native::names(root, MAX_ENTRIES)? {
         let relative_path = relative.join(&name);
         if name == COORDINATION_DIRECTORY && !metadata {
-            let state = native::state(root, &name)?;
-            let child = native::child(root, &name, true)?;
-            #[cfg(windows)]
-            crate::windows::verify_private_directory_handle(&child)?;
-            if state.kind != DirectoryEntryKind::Directory || cfg!(unix) && state.mode & 0o077 != 0
-                || FileIdentity::from_file(&child)? != state.identity
-            { return Err(invalid("reserved publication metadata is not an exact private directory")); }
+            verify_private_coordination_entry(root, &name)?;
             continue;
         }
         let (item, node_state) = capture_entry_at_with_state(
@@ -506,13 +514,7 @@ fn collect_moved_states(
     for name in native::names(root, MAX_ENTRIES)? {
         let relative_path = relative.join(&name);
         if name == COORDINATION_DIRECTORY {
-            let state = native::state(root, &name)?;
-            let child = native::child(root, &name, true)?;
-            #[cfg(windows)]
-            crate::windows::verify_private_directory_handle(&child)?;
-            if state.kind != DirectoryEntryKind::Directory || cfg!(unix) && state.mode & 0o077 != 0
-                || FileIdentity::from_file(&child)? != state.identity
-            { return Err(invalid("reserved publication metadata is not an exact private directory")); }
+            verify_private_coordination_entry(root, &name)?;
             continue;
         }
         let state = native::state(root, &name)?;
@@ -605,18 +607,7 @@ fn collect_identities(
     for name in native::names(root, MAX_ENTRIES)? {
         let relative_path = relative.join(&name);
         if name == COORDINATION_DIRECTORY {
-            let state = native::state(root, &name)?;
-            let child = native::child(root, &name, true)?;
-            #[cfg(windows)]
-            crate::windows::verify_private_directory_handle(&child)?;
-            if state.kind != DirectoryEntryKind::Directory
-                || cfg!(unix) && state.mode & 0o077 != 0
-                || FileIdentity::from_file(&child)? != state.identity
-            {
-                return Err(invalid(
-                    "reserved publication metadata is not an exact private directory",
-                ));
-            }
+            verify_private_coordination_entry(root, &name)?;
             continue;
         }
         let state = native::state(root, &name)?;

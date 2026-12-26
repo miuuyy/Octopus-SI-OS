@@ -456,6 +456,28 @@ struct SocketAddressParts {
     port: u16,
 }
 
+fn authority_has_explicit_port(url_with_scheme: &str) -> bool {
+    let Some((_, rest)) = url_with_scheme.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, hp)| hp)
+        .unwrap_or(authority);
+    if let Some(after_bracket) = host_port
+        .strip_prefix('[')
+        .and_then(|s| s.split_once(']').map(|(_, after)| after))
+    {
+        return after_bracket
+            .strip_prefix(':')
+            .is_some_and(|port| !port.is_empty());
+    }
+    host_port
+        .rsplit_once(':')
+        .is_some_and(|(_, port)| !port.is_empty())
+}
+
 fn parse_host_port(url: &str, default_port: u16) -> Result<SocketAddressParts> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
@@ -481,9 +503,16 @@ fn parse_host_port(url: &str, default_port: u16) -> Result<SocketAddressParts> {
         if host.is_empty() {
             bail!("missing host in network proxy address: {url}");
         }
+        let port = parsed.port().unwrap_or_else(|| {
+            if authority_has_explicit_port(&candidate) {
+                parsed.port_or_known_default().unwrap_or(default_port)
+            } else {
+                default_port
+            }
+        });
         return Ok(SocketAddressParts {
             host: host.to_string(),
-            port: parsed.port().unwrap_or(default_port),
+            port,
         });
     }
 
@@ -843,6 +872,45 @@ mod tests {
         assert!(
             resolve_runtime(&cfg).is_ok(),
             "unix-style absolute allow_unix_sockets entry should be accepted"
+        );
+    }
+
+    #[test]
+    fn parse_host_port_preserves_explicit_scheme_default_ports() {
+        assert_eq!(
+            parse_host_port("127.0.0.1:80", 3128).unwrap(),
+            SocketAddressParts {
+                host: "127.0.0.1".to_string(),
+                port: 80,
+            }
+        );
+        assert_eq!(
+            parse_host_port("http://127.0.0.1:80", 3128).unwrap(),
+            SocketAddressParts {
+                host: "127.0.0.1".to_string(),
+                port: 80,
+            }
+        );
+        assert_eq!(
+            parse_host_port("https://127.0.0.1:443", 3128).unwrap(),
+            SocketAddressParts {
+                host: "127.0.0.1".to_string(),
+                port: 443,
+            }
+        );
+        assert_eq!(
+            parse_host_port("[::1]:80", 3128).unwrap(),
+            SocketAddressParts {
+                host: "::1".to_string(),
+                port: 80,
+            }
+        );
+        assert_eq!(
+            parse_host_port("http://127.0.0.1", 3128).unwrap(),
+            SocketAddressParts {
+                host: "127.0.0.1".to_string(),
+                port: 3128,
+            }
         );
     }
 }

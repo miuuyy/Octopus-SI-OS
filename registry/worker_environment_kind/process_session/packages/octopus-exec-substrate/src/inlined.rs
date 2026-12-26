@@ -12,14 +12,6 @@ pub trait ExecServerAuthHeaders: Send + Sync {
 
 pub type SharedExecServerAuth = std::sync::Arc<dyn ExecServerAuthHeaders>;
 
-pub fn ensure_rustls_crypto_provider() {}
-
-pub fn build_reqwest_client_with_custom_ca(
-    builder: reqwest::ClientBuilder,
-) -> Result<reqwest::Client, reqwest::Error> {
-    builder.build()
-}
-
 pub mod shell_detect {
     use std::path::PathBuf;
 

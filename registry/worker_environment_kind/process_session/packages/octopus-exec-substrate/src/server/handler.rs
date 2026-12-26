@@ -256,9 +256,16 @@ impl ExecServerHandler {
         if stream_response {
             self.reserve_http_body_stream(&http_request_id).await?;
         }
-        let response = ReqwestHttpRequestRunner::new(params.timeout_ms)?
-            .run(params)
-            .await;
+        let runner = match ReqwestHttpRequestRunner::new(params.timeout_ms) {
+            Ok(runner) => runner,
+            Err(error) => {
+                if stream_response {
+                    self.release_http_body_stream(&http_request_id).await;
+                }
+                return Err(error);
+            }
+        };
+        let response = runner.run(params).await;
         if response.is_err() && stream_response {
             self.release_http_body_stream(&http_request_id).await;
         }

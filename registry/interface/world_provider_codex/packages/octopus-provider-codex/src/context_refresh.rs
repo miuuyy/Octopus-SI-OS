@@ -189,17 +189,53 @@ impl ContextRefresh {
         source: &CodexContinuityState,
         target: &CodexContinuityState,
     ) -> bool {
-        self.source_thread == source.thread_id
-            && self.source_shape == source.thread_shape_fingerprint
-            && self.source_static == source.static_context_fingerprint
-            && self.source_generation >= source.context_generation
-            && source.pending.as_ref().is_some_and(|pending| match &self.settled_effect {
-                None => self.pending.as_ref() == Some(pending),
-                Some(seal) => pending_turn_id(pending) == seal.source_turn
+        if self.source_thread != source.thread_id
+            || self.source_shape != source.thread_shape_fingerprint
+            || self.source_static != source.static_context_fingerprint
+            || target.context_generation < source.context_generation
+            || self.validate(target).is_err()
+        {
+            return false;
+        }
+        let matches_pending = |pending: &CodexPendingContinuity| match &self.settled_effect {
+            None => self.pending.as_ref() == Some(pending),
+            Some(seal) => {
+                pending_turn_id(pending) == seal.source_turn
                     && refresh_call_id(pending).is_ok_and(|id| id == seal.completed_call_id)
-                    && effect_hash(pending).is_ok_and(|hash| hash == seal.pending_hash),
+                    && effect_hash(pending).is_ok_and(|hash| hash == seal.pending_hash)
+            }
+        };
+        if self.source_generation >= source.context_generation {
+            return source.pending.as_ref().is_some_and(matches_pending);
+        }
+        source.pending.is_none()
+            && source.context_refresh.as_ref().is_some_and(|prior| {
+                prior.validate(source).is_ok()
+                    && prior.replacement_thread.is_none()
+                    && prior.source_thread == self.source_thread
+                    && prior.source_shape == self.source_shape
+                    && prior.source_static == self.source_static
+                    && prior.source_generation == self.source_generation
+                    && prior.result_artifact == self.result_artifact
+                    && prior.result_movement == self.result_movement
+                    && prior.target_shape == self.target_shape
+                    && prior.target_static == self.target_static
+                    && (!prior.retired || self.retired)
+                    && prior
+                        .terminal
+                        .as_ref()
+                        .is_none_or(|terminal| self.terminal.as_ref() == Some(terminal))
+                    && prior.pending.as_ref().is_some_and(matches_pending)
+                    && prior
+                        .completed_output
+                        .as_ref()
+                        .is_some_and(|output| match &self.settled_effect {
+                            None => self.completed_output.as_ref() == Some(output),
+                            Some(seal) => {
+                                effect_hash(output).is_ok_and(|hash| hash == seal.output_hash)
+                            }
+                        })
             })
-            && self.validate(target).is_ok()
     }
 
     fn source_turn(&self) -> Result<&str, InterfaceDriverError> {

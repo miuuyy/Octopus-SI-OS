@@ -74,7 +74,6 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
   const [providerFailure, setProviderFailure] = useState<VoiceProviderFailure | null>(null);
   const [transcript, setTranscript] = useState<readonly VoiceTranscriptEntry[]>([]);
   const [waitingForReply, setWaitingForReply] = useState(false);
-  const waitingForReplyRef = useRef(false);
   const [pendingContextCount, setPendingContextCount] = useState(0);
   const callRef = useRef<VoiceCall | null>(null);
   const captionsRef = useRef<ReturnType<typeof createVoiceTranscript> | null>(null);
@@ -103,7 +102,6 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const recordingRef = useRef<VoiceRecordingController | null>(null);
   const outputMeterConnectionRef = useRef<VoiceOutputMeterConnection | null>(null);
-  const saveRecordingRef = useRef(false);
   const selectedOutputRef = useRef("");
   const speakerEnabledRef = useRef(true);
   const animationFrameRef = useRef<number | null>(null);
@@ -184,7 +182,6 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
   }, [accessProfile]);
 
   const releaseCapture = useCallback((recordingDisposition: "deliver" | "discard" = "discard") => {
-    waitingForReplyRef.current = false;
     setWaitingForReply(false);
     setPendingContextCount(0);
     resolvePendingAudioArtifact(false);
@@ -275,7 +272,6 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
       setError(failure instanceof MediaAccessError && message === failure.message ? failure : message);
       setProviderFailure(call.providerFailure ?? null);
       setPhase(unresolved ? "closure_unconfirmed" : message ? "error" : "ended");
-      saveRecordingRef.current = false;
     })();
     stoppingRef.current = stopping;
     const clearStopping = () => { if (stoppingRef.current === stopping) stoppingRef.current = null; };
@@ -286,6 +282,12 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
   const end = useCallback(() => finishCall(), [finishCall]);
 
   const beginCapture = useCallback(async (nextContext: VoiceSessionContext, inputDeviceId: string, saveRecording: boolean, selection?: VoiceContextSelection) => {
+    if (accessProfile === "watch") {
+      setError("Voice calls are unavailable in read-only Watcher mode.");
+      setPhase("idle");
+      return;
+    }
+
     const generation = ++generationRef.current;
     const startupAbort = new AbortController();
     startupAbortRef.current = startupAbort;
@@ -314,12 +316,6 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
     meter.set(quietMeter());
     setPhase("requesting");
     if (accessProfile === "live") recordVoiceStartup(call, "checking control");
-
-    if (accessProfile === "watch") {
-      setError("Voice calls are unavailable in read-only Watcher mode.");
-      setPhase("idle");
-      return;
-    }
 
     if (accessProfile === "lab") {
       startedAtRef.current = performance.now();
@@ -474,8 +470,7 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
               setTranscript(previousTranscript);
               const activity = voiceTranscriptActivity(previous, payload);
               if (activity !== null) {
-                waitingForReplyRef.current = activity;
-                setWaitingForReply(waitingForReplyRef.current);
+                setWaitingForReply(activity);
               }
             }
             if (artifact.label === "realtime.session.state") {
@@ -504,14 +499,13 @@ export function useVoiceSession(accessProfile: OctopusClientAccessProfile) {
 
   const start = useCallback(async (nextContext: VoiceSessionContext, options: VoiceSessionStartOptions = {}) => {
     if (!mountedRef.current || callRef.current || stoppingRef.current || isVoiceCallActive(phase)) return;
-    saveRecordingRef.current = accessProfile === "live" && options.saveRecording === true;
     if (!nextContext.homeRunId || nextContext.homeRunId === nextContext.runId
       || (options.context && options.context.runId !== nextContext.homeRunId)) {
       setError("Voice context belongs to a different Home run.");
       setPhase("error");
       return;
     }
-    await beginCapture(nextContext, selectedInputId, saveRecordingRef.current, options.context);
+    await beginCapture(nextContext, selectedInputId, accessProfile === "live" && options.saveRecording === true, options.context);
   }, [accessProfile, beginCapture, phase, selectedInputId]);
 
   const updateContext = useCallback(async (selection: VoiceContextSelection) => {

@@ -20,8 +20,8 @@ pub mod worker_interface_registry;
 #[cfg(feature = "ledger-wake")]
 pub mod ledger_wake;
 pub use worker_interface_registry::{
-    dangling_worker_interface_refs, interface_is_worker_pin, load_worker_interface_policies,
-    scan_worker_interface_policies, DanglingWorkerInterfaceRef, WorkerInterfacePolicyScan,
+    interface_is_worker_pin, load_worker_interface_policies, scan_worker_interface_policies,
+    WorkerInterfacePolicyScan,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -632,39 +632,6 @@ impl InterfaceArtifactFile {
         Self::new(manifest_path)
     }
 
-    pub fn store_manifest(
-        root: impl AsRef<Path>,
-        manifest_bytes: &[u8],
-    ) -> Result<Self, InterfaceArtifactFileError> {
-        let root = root.as_ref();
-        std::fs::create_dir_all(root).map_err(|source| InterfaceArtifactFileError::CreateDir {
-            path: root.display().to_string(),
-            source,
-        })?;
-        let root =
-            octopus_file_storage::canonicalize(root)
-                .map_err(|source| InterfaceArtifactFileError::CanonicalizeDir {
-                    path: root.display().to_string(),
-                    source,
-                })?;
-        let provisional_path = root.join("incoming.artifact.json");
-        let manifest = parse_interface_artifact_manifest(manifest_bytes, &provisional_path)?;
-        validate_manifest_payload_hash(&manifest, None)?;
-        let manifest_hash = ContentHash::of_bytes(manifest_bytes);
-        let manifest_path = root.join(format!(
-            "{}-{}.artifact.json",
-            artifact_label_slug(&manifest.label),
-            manifest_hash.to_hex()
-        ));
-        std::fs::write(&manifest_path, manifest_bytes).map_err(|source| {
-            InterfaceArtifactFileError::WriteManifest {
-                path: manifest_path.display().to_string(),
-                source,
-            }
-        })?;
-        Self::new(manifest_path)
-    }
-
     pub fn store_manifest_bounded(
         root: impl AsRef<Path>,
         manifest_bytes: &[u8],
@@ -820,7 +787,7 @@ impl InterfaceArtifactFile {
         if let Some(snapshot) = &self.captured_snapshot {
             return Ok(snapshot.payload_bytes.clone());
         }
-        read_manifest_payload(manifest, self.payload_cache_root.as_deref())
+        read_manifest_payload_bounded(manifest, self.payload_cache_root.as_deref(), u64::MAX)
     }
 
     fn read_payload_for_manifest_bounded(
@@ -901,7 +868,7 @@ fn validate_manifest_payload_hash(
     if manifest.payload_content_hash.is_none() {
         return Ok(());
     }
-    let payload_bytes = read_manifest_payload(manifest, payload_cache_root)?;
+    let payload_bytes = read_manifest_payload_bounded(manifest, payload_cache_root, u64::MAX)?;
     validate_manifest_payload_hash_bytes(manifest, &payload_bytes)
 }
 
@@ -921,17 +888,6 @@ fn validate_manifest_payload_hash_bytes(
         });
     }
     Ok(())
-}
-
-fn read_manifest_payload(
-    manifest: &InterfaceArtifactManifest,
-    payload_cache_root: Option<&Path>,
-) -> Result<Vec<u8>, InterfaceArtifactFileError> {
-    let path = payload_cache_root
-        .zip(manifest.payload_content_hash.as_deref())
-        .map(|(root, hash)| root.join(hash))
-        .unwrap_or_else(|| manifest.payload_path.clone());
-    read_regular_file_stable_bounded(&path, u64::MAX, CarrierSurface::Payload)
 }
 
 fn read_manifest_payload_bounded(
@@ -1494,23 +1450,6 @@ impl InterfaceInvocationEnvelope {
     }
 }
 
-#[derive(Default)]
-pub struct InterfaceRegistry {
-    descriptors: BTreeMap<InterfaceId, InterfaceDescriptor>,
-}
-
-impl InterfaceRegistry {
-    pub fn new() -> Self {
-        Self::default()
-    }
-    pub fn insert(&mut self, desc: InterfaceDescriptor) {
-        self.descriptors.insert(desc.id.clone(), desc);
-    }
-    pub fn get(&self, id: &InterfaceId) -> Option<&InterfaceDescriptor> {
-        self.descriptors.get(id)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1875,5 +1814,20 @@ mod tests {
             err.to_string().contains("repeats the interface_type axis"),
             "error should explain the source-only contract, got: {err}"
         );
+    }
+
+    #[test]
+    fn require_captured_rejects_uncaptured_and_preserves_captured_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let artifact = InterfaceArtifactFile::write(root.path(), "arrival", b"before").unwrap();
+        let manifest = artifact.read_manifest().unwrap();
+        assert!(artifact.require_captured().is_err());
+        assert!(artifact.capture_bounded(1024, 5).is_err());
+        let captured = artifact.capture_bounded(1024, 6).unwrap().require_captured().unwrap();
+
+        std::fs::write(&manifest.payload_path, b"after!").unwrap();
+        std::fs::write(artifact.manifest_path(), b"replaced").unwrap();
+
+        assert_eq!(captured.read_payload_bytes().unwrap(), b"before");
     }
 }

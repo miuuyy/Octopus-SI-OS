@@ -7,7 +7,6 @@ use crate::network_policy::NetworkDecisionSource;
 use crate::network_policy::NetworkPolicyDecider;
 use crate::network_policy::NetworkPolicyDecision;
 use crate::network_policy::NetworkPolicyRequest;
-use crate::network_policy::NetworkPolicyRequestArgs;
 use crate::network_policy::NetworkProtocol;
 use crate::network_policy::emit_allow_decision_audit_event;
 use crate::network_policy::emit_block_decision_audit_event;
@@ -20,9 +19,10 @@ use crate::reasons::REASON_PROXY_DISABLED;
 use crate::reasons::REASON_UNIX_SOCKET_UNSUPPORTED;
 use crate::responses::PolicyDecisionDetails;
 use crate::responses::blocked_header_value;
-use crate::responses::blocked_message_with_policy;
-use crate::responses::blocked_text_response_with_policy;
+use crate::responses::blocked_message;
+use crate::responses::blocked_text_response;
 use crate::responses::json_response;
+use crate::responses::text_response;
 use crate::runtime::unix_socket_permissions_supported;
 use crate::rustls_provider::ensure_rustls_crypto_provider;
 use crate::state::BlockedRequest;
@@ -193,16 +193,14 @@ async fn http_connect_accept(
         .await);
     }
 
-    let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
+    let request = NetworkPolicyRequest {
         protocol: NetworkProtocol::HttpsConnect,
         host: host.clone(),
         port: authority.port,
         environment_id,
         client_addr: client.clone(),
         method: Some("CONNECT".to_string()),
-        command: None,
-        exec_policy_hint: None,
-    });
+    };
 
     match evaluate_host_policy(&app_state, policy_decider.as_ref(), &request).await {
         Ok(NetworkDecision::Deny {
@@ -210,14 +208,6 @@ async fn http_connect_accept(
             source,
             decision,
         }) => {
-            let details = PolicyDecisionDetails {
-                decision,
-                reason: &reason,
-                source,
-                protocol: NetworkProtocol::HttpsConnect,
-                host: &host,
-                port: authority.port,
-            };
             let _ = app_state
                 .record_blocked(BlockedRequest::new(BlockedRequestArgs {
                     host: host.clone(),
@@ -226,14 +216,14 @@ async fn http_connect_accept(
                     method: Some("CONNECT".to_string()),
                     mode: None,
                     protocol: "http-connect".to_string(),
-                    decision: Some(details.decision.as_str().to_string()),
-                    source: Some(details.source.as_str().to_string()),
+                    decision: Some(decision.as_str().to_string()),
+                    source: Some(source.as_str().to_string()),
                     port: Some(authority.port),
                 }))
                 .await;
             let client = client.as_deref().unwrap_or_default();
             warn!("CONNECT blocked (client={client}, host={host}, reason={reason})");
-            return Err(blocked_text_with_details(&reason, &details));
+            return Err(blocked_text_response(&reason));
         }
         Ok(NetworkDecision::Allow) => {
             let client = client.as_deref().unwrap_or_default();
@@ -267,7 +257,7 @@ async fn http_connect_accept(
     let connect_needs_mitm = mode == NetworkMode::Limited || host_has_mitm_hooks;
 
     if connect_needs_mitm && mitm_state.is_none() {
-        emit_http_block_decision_audit_event(
+        emit_block_decision_audit_event(
             &app_state,
             BlockDecisionAuditEventArgs {
                 source: NetworkDecisionSource::ModeGuard,
@@ -279,14 +269,6 @@ async fn http_connect_accept(
                 client_addr: client.as_deref(),
             },
         );
-        let details = PolicyDecisionDetails {
-            decision: NetworkPolicyDecision::Deny,
-            reason: REASON_MITM_REQUIRED,
-            source: NetworkDecisionSource::ModeGuard,
-            protocol: NetworkProtocol::HttpsConnect,
-            host: &host,
-            port: authority.port,
-        };
         let _ = app_state
             .record_blocked(BlockedRequest::new(BlockedRequestArgs {
                 host: host.clone(),
@@ -295,8 +277,8 @@ async fn http_connect_accept(
                 method: Some("CONNECT".to_string()),
                 mode: Some(mode),
                 protocol: "http-connect".to_string(),
-                decision: Some(details.decision.as_str().to_string()),
-                source: Some(details.source.as_str().to_string()),
+                decision: Some(NetworkPolicyDecision::Deny.as_str().to_string()),
+                source: Some(NetworkDecisionSource::ModeGuard.as_str().to_string()),
                 port: Some(authority.port),
             }))
             .await;
@@ -304,7 +286,7 @@ async fn http_connect_accept(
         warn!(
             "CONNECT blocked; MITM required to enforce HTTPS policy (client={client}, host={host}, mode={mode:?}, hooked_host={host_has_mitm_hooks})"
         );
-        return Err(blocked_text_with_details(REASON_MITM_REQUIRED, &details));
+        return Err(blocked_text_response(REASON_MITM_REQUIRED));
     }
 
     let mitm = if connect_needs_mitm { mitm_state } else { None };
@@ -478,7 +460,7 @@ async fn http_plain_proxy(
             .await);
         }
         if !method_allowed {
-            emit_http_block_decision_audit_event(
+            emit_block_decision_audit_event(
                 &app_state,
                 BlockDecisionAuditEventArgs {
                     source: NetworkDecisionSource::ModeGuard,
@@ -499,7 +481,7 @@ async fn http_plain_proxy(
         }
 
         if !unix_socket_permissions_supported() {
-            emit_http_block_decision_audit_event(
+            emit_block_decision_audit_event(
                 &app_state,
                 BlockDecisionAuditEventArgs {
                     source: NetworkDecisionSource::ProxyState,
@@ -520,7 +502,7 @@ async fn http_plain_proxy(
 
         return match app_state.is_unix_socket_allowed(&socket_path).await {
             Ok(true) => {
-                emit_http_allow_decision_audit_event(
+                emit_allow_decision_audit_event(
                     &app_state,
                     BlockDecisionAuditEventArgs {
                         source: NetworkDecisionSource::ProxyState,
@@ -546,7 +528,7 @@ async fn http_plain_proxy(
                 }
             }
             Ok(false) => {
-                emit_http_block_decision_audit_event(
+                emit_block_decision_audit_event(
                     &app_state,
                     BlockDecisionAuditEventArgs {
                         source: NetworkDecisionSource::ProxyState,
@@ -611,16 +593,14 @@ async fn http_plain_proxy(
         .await);
     }
 
-    let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
+    let request = NetworkPolicyRequest {
         protocol: NetworkProtocol::Http,
         host: host.clone(),
         port,
         environment_id,
         client_addr: client.clone(),
         method: Some(req.method().as_str().to_string()),
-        command: None,
-        exec_policy_hint: None,
-    });
+    };
 
     match evaluate_host_policy(&app_state, policy_decider.as_ref(), &request).await {
         Ok(NetworkDecision::Deny {
@@ -630,10 +610,8 @@ async fn http_plain_proxy(
         }) => {
             let details = PolicyDecisionDetails {
                 decision,
-                reason: &reason,
                 source,
                 protocol: NetworkProtocol::Http,
-                host: &host,
                 port,
             };
             let _ = app_state
@@ -661,7 +639,7 @@ async fn http_plain_proxy(
     }
 
     if !method_allowed {
-        emit_http_block_decision_audit_event(
+        emit_block_decision_audit_event(
             &app_state,
             BlockDecisionAuditEventArgs {
                 source: NetworkDecisionSource::ModeGuard,
@@ -675,10 +653,8 @@ async fn http_plain_proxy(
         );
         let details = PolicyDecisionDetails {
             decision: NetworkPolicyDecision::Deny,
-            reason: REASON_METHOD_NOT_ALLOWED,
             source: NetworkDecisionSource::ModeGuard,
             protocol: NetworkProtocol::Http,
-            host: &host,
             port,
         };
         let _ = app_state
@@ -819,23 +795,20 @@ fn remove_hop_by_hop_request_headers(headers: &mut HeaderMap) {
         &header::KEEP_ALIVE,
         &header::PROXY_CONNECTION,
         &header::PROXY_AUTHORIZATION,
+        &header::TE,
         &header::TRAILER,
         &header::TRANSFER_ENCODING,
         &header::UPGRADE,
     ] {
         headers.remove(name);
     }
-
-    if let Ok(short_hop_header_name) = HeaderName::from_bytes(&[0x74, 0x65]) {
-        headers.remove(short_hop_header_name);
-    }
 }
 
-fn json_blocked(host: &str, reason: &str, details: Option<&PolicyDecisionDetails<'_>>) -> Response {
+fn json_blocked(host: &str, reason: &str, details: Option<&PolicyDecisionDetails>) -> Response {
     let (message, decision, source, protocol, port) = details
         .map(|details| {
             (
-                Some(blocked_message_with_policy(reason, details)),
+                Some(blocked_message(reason).to_string()),
                 Some(details.decision.as_str()),
                 Some(details.source.as_str()),
                 Some(details.protocol.as_policy_protocol()),
@@ -862,10 +835,6 @@ fn json_blocked(host: &str, reason: &str, details: Option<&PolicyDecisionDetails
     resp
 }
 
-fn blocked_text_with_details(reason: &str, details: &PolicyDecisionDetails<'_>) -> Response {
-    blocked_text_response_with_policy(reason, details)
-}
-
 async fn proxy_disabled_response(
     app_state: &NetworkProxyState,
     host: String,
@@ -877,7 +846,7 @@ async fn proxy_disabled_response(
 ) -> Response {
     let (audit_server_address, audit_server_port) =
         audit_endpoint_override.unwrap_or((host.as_str(), port));
-    emit_http_block_decision_audit_event(
+    emit_block_decision_audit_event(
         app_state,
         BlockDecisionAuditEventArgs {
             source: NetworkDecisionSource::ProxyState,
@@ -890,10 +859,9 @@ async fn proxy_disabled_response(
         },
     );
 
-    let blocked_host = host.clone();
     let _ = app_state
         .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-            host: blocked_host,
+            host,
             reason: REASON_PROXY_DISABLED.to_string(),
             client,
             method,
@@ -905,45 +873,15 @@ async fn proxy_disabled_response(
         }))
         .await;
 
-    let details = PolicyDecisionDetails {
-        decision: NetworkPolicyDecision::Deny,
-        reason: REASON_PROXY_DISABLED,
-        source: NetworkDecisionSource::ProxyState,
-        protocol,
-        host: &host,
-        port,
-    };
     text_response(
         StatusCode::SERVICE_UNAVAILABLE,
-        &blocked_message_with_policy(REASON_PROXY_DISABLED, &details),
+        blocked_message(REASON_PROXY_DISABLED),
     )
 }
 
 fn internal_error(context: &str, err: impl std::fmt::Display) -> Response {
     error!("{context}: {err}");
     text_response(StatusCode::INTERNAL_SERVER_ERROR, "error")
-}
-
-fn text_response(status: StatusCode, body: &str) -> Response {
-    Response::builder()
-        .status(status)
-        .header("content-type", "text/plain")
-        .body(Body::from(body.to_string()))
-        .unwrap_or_else(|_| Response::new(Body::from(body.to_string())))
-}
-
-fn emit_http_block_decision_audit_event(
-    app_state: &NetworkProxyState,
-    args: BlockDecisionAuditEventArgs<'_>,
-) {
-    emit_block_decision_audit_event(app_state, args);
-}
-
-fn emit_http_allow_decision_audit_event(
-    app_state: &NetworkProxyState,
-    args: BlockDecisionAuditEventArgs<'_>,
-) {
-    emit_allow_decision_audit_event(app_state, args);
 }
 
 #[derive(Serialize)]

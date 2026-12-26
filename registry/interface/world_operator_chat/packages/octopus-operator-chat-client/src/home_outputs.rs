@@ -156,10 +156,6 @@ const PRESENTATION_LABELS: [&str; 2] = ["client.surface.document", "client.actio
 
 pub(super) const CLIENT_ACTION_RESULT_LABEL: &str = "client.action.result";
 
-pub(super) fn operator_input_labels(_identity: &PlannedIdentity, message: &str) -> Vec<String> {
-    vec![message.to_string()]
-}
-
 fn client_result_template(identity: &PlannedIdentity, topology: &FormedCapabilityTopology) -> Result<Option<BoundCheckpointTemplate>, String> {
     let Some(door) = client_controls_door(identity, topology)? else { return Ok(None); };
     bound_checkpoint_template(BoundCheckpointRole::IndependentInput,

@@ -1,6 +1,84 @@
 use super::*;
 
 impl CodexAppServerInterfaceDriver {
+    #[allow(clippy::too_many_arguments)]
+    async fn settle_interrupted_live_result(
+        &self,
+        context: TurnContext<'_, '_>,
+        recovered: Option<&CodexContinuityState>,
+        pending: PendingServerRequest,
+        context_generation: u64,
+        effect_guard: tokio::sync::OwnedMutexGuard<()>,
+        interrupted_activity_already_admitted: bool,
+        kind_label: &'static str,
+        result_kind: &'static str,
+        correlation_id: String,
+        ok: bool,
+        validate: impl FnOnce(&CodexPendingContinuity) -> Result<(), InterfaceDriverError>,
+        build_activity: impl FnOnce(&str, &str) -> Result<CodexTurnOutput, InterfaceDriverError>,
+    ) -> Result<(), InterfaceDriverError> {
+        let interrupted =
+            self.interrupted_result_source(context, recovered, &pending, kind_label)?;
+        validate(interrupted.outstanding_call(&pending.key).ok_or_else(|| {
+            InterfaceDriverError::FailedClosed(format!(
+                "interrupted live {kind_label} result lost its durable pending correlation"
+            ))
+        })?)?;
+        self.validate_pending_continuity(context.scope, recovered, &pending, context_generation)
+            .await?;
+        let closure = CodexTurnOutput::interrupted_result_closed(
+            result_kind,
+            correlation_id,
+            pending.thread_id.clone(),
+            pending.turn_id.clone(),
+            ok,
+            context.source_artifact,
+        );
+        let thread_id = pending.thread_id.clone();
+        let turn_id = pending.turn_id.clone();
+        let closure = self
+            .settle_interrupted_request(context, &interrupted, pending, effect_guard, closure)
+            .await?;
+        let activity = if !interrupted_activity_already_admitted {
+            Some(build_activity(&thread_id, &turn_id)?)
+        } else {
+            None
+        };
+        context.sink.send_interrupted_result(
+            activity,
+            interrupted_activity_already_admitted,
+            closure,
+        )
+    }
+
+    async fn advance_native_effect_request(
+        &self,
+        context: TurnContext<'_, '_>,
+        pending: &PendingServerRequest,
+        effect: crate::run_affordances::NativeEffect,
+        next_operation: crate::run_affordances::NativePending,
+        outgoing_bindings: Vec<octopus_run_authoring::ProviderOutgoingBinding>,
+        amendment: Option<octopus_run_authoring::ProviderCapabilityAmendment>,
+    ) -> Result<(), InterfaceDriverError> {
+        let mut next = pending.clone();
+        next.key = format!("tool:{}", effect.correlation_id);
+        next.kind = PendingServerRequestKind::DynamicTool {
+            call_id: effect.correlation_id,
+            tool: effect.tool,
+        };
+        self.remove_pending_request(context.scope, pending).await?;
+        self.record_drain_outcome(context.scope, TurnDrainOutcome::Suspended(next.clone()))
+            .await?;
+        self.publish_native_effect(
+            context,
+            &next,
+            next_operation,
+            outgoing_bindings,
+            amendment,
+            self.client.lock().await.request_handle(),
+        )
+    }
+
     pub(crate) async fn resume_tool_result(
         &self,
         context: TurnContext<'_, '_>,
@@ -55,51 +133,32 @@ impl CodexAppServerInterfaceDriver {
         if interrupted_by_control
             || recovered.is_some_and(|state| state.interrupted_pending.is_some())
         {
-            let interrupted = self.interrupted_result_source(context, recovered, &pending, "tool")?;
-            validate_recovered_tool_result(
-                &result,
-                interrupted.outstanding_call(&pending.key).ok_or_else(|| {
-                    InterfaceDriverError::FailedClosed(
-                        "interrupted live tool result lost its durable pending correlation".to_string(),
-                    )
-                })?,
-            )?;
-            self.validate_pending_continuity(
-                context.scope,
+            self.settle_interrupted_live_result(
+                context,
                 recovered,
-                &pending,
+                pending,
                 context_generation,
-            )
-            .await?;
-            let closure = CodexTurnOutput::interrupted_result_closed(
+                effect_guard,
+                interrupted_activity_already_admitted,
+                "tool",
                 "tool_result",
                 correlation_id.to_string(),
-                pending.thread_id.clone(),
-                pending.turn_id.clone(),
                 result.ok,
-                context.source_artifact,
-            );
-            let closure = self
-                .settle_interrupted_request(context, &interrupted, pending.clone(), effect_guard, closure)
-                .await?;
-            let native_namespace = self.native_tool_namespace()?.name;
-            let activity = (!interrupted_activity_already_admitted).then(|| {
-                CodexTurnOutput::dynamic_tool_completed_after_interrupt(
-                    native_namespace,
-                    result.tool.clone(),
-                    correlation_id.to_string(),
-                    pending.thread_id.clone(),
-                    pending.turn_id.clone(),
-                    result.ok,
-                    result.body.clone(),
-                    result.error.clone(),
-                )
-            });
-            context.sink.send_interrupted_result(
-                activity,
-                interrupted_activity_already_admitted,
-                closure,
-            )?;
+                |outstanding| validate_recovered_tool_result(&result, outstanding),
+                |thread_id, turn_id| {
+                    Ok(CodexTurnOutput::dynamic_tool_completed_after_interrupt(
+                        self.native_tool_namespace()?.name,
+                        result.tool.clone(),
+                        correlation_id.to_string(),
+                        thread_id.to_string(),
+                        turn_id.to_string(),
+                        result.ok,
+                        result.body.clone(),
+                        result.error.clone(),
+                    ))
+                },
+            )
+            .await?;
             return Ok(true);
         }
         self.validate_pending_continuity(context.scope, recovered, &pending, context_generation)
@@ -118,21 +177,11 @@ impl CodexAppServerInterfaceDriver {
             let receipt = serde_json::to_value(&result).map_err(|error| InterfaceDriverError::Protocol(error.to_string()))?;
             match operation.advance(&receipt).map_err(InterfaceDriverError::FailedClosed)? {
                 NativeStep::Effect { effect, pending: next_operation, outgoing_bindings } => {
-                    let mut next = pending.clone();
-                    next.key = format!("tool:{}", effect.correlation_id);
-                    next.kind = PendingServerRequestKind::DynamicTool { call_id: effect.correlation_id, tool: effect.tool };
-                    self.remove_pending_request(context.scope, &pending).await?;
-                    self.record_drain_outcome(context.scope, TurnDrainOutcome::Suspended(next.clone())).await?;
-                    self.publish_native_effect(context, &next, next_operation, outgoing_bindings, None, self.client.lock().await.request_handle())?;
+                    self.advance_native_effect_request(context, &pending, effect, next_operation, outgoing_bindings, None).await?;
                     return Ok(true);
                 }
                 NativeStep::AmendmentEffect { effect, pending: next_operation, amendment } => {
-                    let mut next = pending.clone();
-                    next.key = format!("tool:{}", effect.correlation_id);
-                    next.kind = PendingServerRequestKind::DynamicTool { call_id: effect.correlation_id, tool: effect.tool };
-                    self.remove_pending_request(context.scope, &pending).await?;
-                    self.record_drain_outcome(context.scope, TurnDrainOutcome::Suspended(next.clone())).await?;
-                    self.publish_native_effect(context, &next, next_operation, Vec::new(), Some(amendment), self.client.lock().await.request_handle())?;
+                    self.advance_native_effect_request(context, &pending, effect, next_operation, Vec::new(), Some(amendment)).await?;
                     return Ok(true);
                 }
                 NativeStep::Complete { result } => {
@@ -309,49 +358,30 @@ impl CodexAppServerInterfaceDriver {
         if interrupted_by_control
             || recovered.is_some_and(|state| state.interrupted_pending.is_some())
         {
-            let interrupted = self.interrupted_result_source(context, recovered, &pending, "interface")?;
-            validate_recovered_interface_operation_input(
-                result,
-                interrupted.outstanding_call(&pending.key).ok_or_else(|| {
-                    InterfaceDriverError::FailedClosed(
-                        "interrupted live interface result lost its durable pending correlation"
-                            .to_string(),
-                    )
-                })?,
-            )?;
-            self.validate_pending_continuity(
-                context.scope,
+            self.settle_interrupted_live_result(
+                context,
                 recovered,
-                &pending,
+                pending,
                 context_generation,
-            )
-            .await?;
-            let closure = CodexTurnOutput::interrupted_result_closed(
+                effect_guard,
+                interrupted_activity_already_admitted,
+                "interface",
                 "interface_operation_result",
                 result.correlation_id.clone(),
-                pending.thread_id.clone(),
-                pending.turn_id.clone(),
                 result.ok,
-                context.source_artifact,
-            );
-            let closure = self
-                .settle_interrupted_request(context, &interrupted, pending.clone(), effect_guard, closure)
-                .await?;
-            let activity = (!interrupted_activity_already_admitted).then(|| {
-                CodexTurnOutput::interface_operation_completed_after_interrupt(
-                    result.operation.clone(),
-                    result.correlation_id.clone(),
-                    pending.thread_id.clone(),
-                    pending.turn_id.clone(),
-                    result.ok,
-                    result.value.clone(),
-                )
-            });
-            context.sink.send_interrupted_result(
-                activity,
-                interrupted_activity_already_admitted,
-                closure,
-            )?;
+                |outstanding| validate_recovered_interface_operation_input(result, outstanding),
+                |thread_id, turn_id| {
+                    Ok(CodexTurnOutput::interface_operation_completed_after_interrupt(
+                        result.operation.clone(),
+                        result.correlation_id.clone(),
+                        thread_id.to_string(),
+                        turn_id.to_string(),
+                        result.ok,
+                        result.value.clone(),
+                    ))
+                },
+            )
+            .await?;
             return Ok(true);
         }
         self.validate_pending_continuity(context.scope, recovered, &pending, context_generation)

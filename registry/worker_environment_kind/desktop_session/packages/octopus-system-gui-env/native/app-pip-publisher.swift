@@ -39,18 +39,13 @@ private struct DesktopPIPBinding {
     let object: [String: Any]
     let scope: DesktopPIPScope
     let bootstrapID: String
-    let requestID: String
-    let receiverNonce: String
     let instanceNonce: String
     let presentationID: String
     let generation: UInt64
     let windowID: String
     let incarnation: String
-    let cgWindowID: UInt32
     let receiverPID: Int32
     let producerPID: Int32
-    let deadline: UInt64
-    let source: [String: Any]
     var identity: [String: Any] { ["hostGeneration":scope.host_generation,"presentationId":presentationID,"streamGeneration":generation] }
     var channelKey: String { "\(scope.host_generation):\(producerPID):\(receiverPID):\(instanceNonce)" }
     static let keys: Set<String> = ["schema_version","host_generation","bootstrap_id","request_id","receiver_nonce",
@@ -67,8 +62,8 @@ private struct DesktopPIPBinding {
         for key in scopeValue.keys { _=try Self.string(scopeValue,key) }
         guard try Self.string(value,"host_generation")==scope.host_generation else { throw Self.invalid() }
         bootstrapID=try Self.hex(value,"bootstrap_id",count:32)
-        requestID=try Self.string(value,"request_id")
-        receiverNonce=try Self.hex(value,"receiver_nonce",count:64)
+        _=try Self.string(value,"request_id")
+        _=try Self.hex(value,"receiver_nonce",count:64)
         instanceNonce=try Self.hex(value,"receiver_instance_nonce",count:64)
         presentationID=try Self.string(value,"presentation_id")
         generation=try Self.integer(value,"stream_generation")
@@ -77,10 +72,10 @@ private struct DesktopPIPBinding {
         guard let inc=UInt64(incarnation), inc>0, String(inc)==incarnation else { throw Self.invalid() }
         let cg=try Self.integer(value,"native_cg_window_id"),receiver=try Self.integer(value,"receiver_pid"),producer=try Self.integer(value,"producer_pid")
         guard cg<=UInt32.max, receiver<=Int32.max, producer<=Int32.max else { throw Self.invalid() }
-        cgWindowID=UInt32(cg);receiverPID=Int32(receiver);producerPID=Int32(producer)
+        receiverPID=Int32(receiver);producerPID=Int32(producer)
         let expiry=try Self.string(value,"expires_at_mach_continuous_ticks")
         guard let ticks=UInt64(expiry), ticks>0, String(ticks)==expiry else { throw Self.invalid() }
-        deadline=ticks;source=try Self.dictionary(value,"source");object=value
+        _=try Self.dictionary(value,"source");object=value
     }
     static func invalid() -> DesktopFailure { DesktopFailure(code:"pip_binding_invalid",message:"Native presentation binding does not match its exact private schema") }
     static func string(_ value:[String:Any],_ key:String)throws->String {
@@ -218,7 +213,6 @@ final class DesktopAppPIPPublisher {
         var serial:Task<Void,Never>?
         var ending:Task<Void,Never>?
         var operation:UInt64=0
-        var size=CGSize(width:200,height:200)
         var published=false
         var disposed=false
         var endingSource=false
@@ -511,7 +505,7 @@ final class DesktopAppPIPPublisher {
         let size=try await renderer.start(in:context.rootLayer)
         let receiver=try receiver(publication)
         try await reply(publication){receiver.publishPresentation(publication.binding.identity,contextID:context.contextID,width:size.width,height:size.height,reply:$0)}
-        _=try source.snapshot();publication.size=size;publication.published=true
+        _=try source.snapshot();publication.published=true
         diagnostic(publication.binding.presentationID,"published","native_context_admitted")
     }
     private func resize(_ publication:Publication,size:CGSize,kind:String)async throws{
@@ -524,7 +518,7 @@ final class DesktopAppPIPPublisher {
         try await renderer.configure(in:context.rootLayer,presentationSize:size,contentRevision:operation)
         _=try publication.pending.source.snapshot()
         try await reply(publication){receiver.completePresentation(publication.binding.identity,operationID:operation,reply:$0)}
-        publication.operation=operation;publication.size=size
+        publication.operation=operation
         if kind=="resize"{renderer.setFrameDeliverySuspended(false)}
     }
     private func reply(_ publication:Publication,send:@escaping(@escaping @Sendable(Error?)->Void)->Void)async throws{

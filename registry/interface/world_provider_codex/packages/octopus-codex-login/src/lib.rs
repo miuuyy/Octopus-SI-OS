@@ -7,3 +7,4 @@ pub use auth::AuthCredentialsStoreMode;
 pub use auth::AuthManager;
 pub use auth::CodexAuth;
 pub use auth::default_client;
+pub use octopus_client::ensure_rustls_crypto_provider;

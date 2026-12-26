@@ -85,10 +85,6 @@ pub(crate) fn enforce_formed_model_policy(
     Ok(())
 }
 
-pub(crate) fn load_own_descriptor(ctx: &InterfaceLiftContext) -> Result<InterfaceDescriptor, String> {
-    ctx.resolved_interface_descriptor()
-}
-
 pub(crate) fn load_current_own_descriptor(ctx: &InterfaceLiftContext) -> Result<InterfaceDescriptor, String> {
     let interface_dir = ctx.interface_registry_dir();
     let registry_root = interface_dir

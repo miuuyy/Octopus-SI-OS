@@ -903,6 +903,13 @@ pub(crate) fn sealed_source_terminals(
     let mut terminals = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| format!("Codex live stream directory failed: {error}"))?;
+        if !entry
+            .file_type()
+            .map_err(|error| format!("Codex live stream entry type failed: {error}"))?
+            .is_dir()
+        {
+            continue;
+        }
         let manifest_path = entry.path().join("turn-stream.artifact.json");
         if !manifest_path.try_exists().map_err(|error| error.to_string())? {
             continue;
@@ -957,8 +964,24 @@ pub(crate) fn recover_sealed_terminal_stream(
     let expected_hash = manifest.payload_content_hash;
     let bytes = octopus_interfaces::read_artifact_carrier_file_bounded(&manifest.payload_path, MAX_RECOVERY_BODY_BYTES)
         .map_err(|error| error.to_string())?;
-    if bytes.last() != Some(&b'\n') || expected_hash.as_ref().is_some_and(|expected| blake3::hash(&bytes).to_hex().as_str() != expected) {
-        return Err("sealed stream recovery failed its immutable body hash".into());
+    if let Some(expected) = expected_hash.as_deref() {
+        if bytes.last() != Some(&b'\n') || blake3::hash(&bytes).to_hex().as_str() != expected {
+            return Err("sealed stream recovery failed its immutable body hash".into());
+        }
+    } else if bytes.last() != Some(&b'\n') {
+        let complete_len = bytes
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |end| end + 1);
+        if complete_len == 0 {
+            return Err("Codex live stream body has no complete header row".into());
+        }
+        let (_, terminal, _, _) =
+            validate_complete_rows(&bytes[..complete_len], identity, source_movement_seq)?;
+        if terminal.is_some() {
+            return Err("sealed stream recovery has an incomplete tail after its terminal boundary".into());
+        }
+        return Ok(None);
     }
     let (_, terminal, _, _) = validate_complete_rows(&bytes, identity, source_movement_seq)?;
     let terminal = match terminal {
@@ -1391,6 +1414,9 @@ mod tests {
         let sealed = |seq| sealed_source_terminals(temp.path(), &rules(), &id.provider_interface, &id.run, seq).unwrap();
         assert_eq!(sealed(9), vec![("turn.error".to_string(), "a".repeat(64))]);
         assert!(sealed(10).is_empty());
+        let run_root = temp.path().join(identity_hash(&[&id.provider_interface, &id.run]));
+        std::fs::write(run_root.join(".DS_Store"), b"junk").unwrap();
+        assert_eq!(sealed(9), vec![("turn.error".to_string(), "a".repeat(64))]);
     }
 
     #[test]
@@ -1489,5 +1515,24 @@ mod tests {
             .find(|row| row["type"] == "recovery")
             .unwrap();
         assert!(recovery["recorded_at_unix_ms"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn recover_sealed_terminal_stream_returns_none_for_unsealed_partial_tail() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut stream = LiveTurnStream::open(temp.path(), &rules(), identity(), 3).unwrap();
+        stream
+            .append_event(3, "agent.message.delta", &serde_json::json!({"text":"kept"}))
+            .unwrap();
+        let body_path = stream.body_path.clone();
+        drop(stream);
+        let mut body = OpenOptions::new().append(true).open(&body_path).unwrap();
+        body.write_all(b"{\"partial\":").unwrap();
+        body.sync_all().unwrap();
+        assert!(
+            recover_sealed_terminal_stream(temp.path(), &rules(), &identity(), 3, "turn.error")
+                .unwrap()
+                .is_none()
+        );
     }
 }

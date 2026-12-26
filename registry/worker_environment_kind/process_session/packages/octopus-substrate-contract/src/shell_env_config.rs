@@ -31,8 +31,6 @@ pub struct ShellEnvironmentPolicy {
     pub r#set: HashMap<String, String>,
 
     pub include_only: Vec<EnvironmentVariablePattern>,
-
-    pub use_profile: bool,
 }
 
 impl Default for ShellEnvironmentPolicy {
@@ -43,7 +41,6 @@ impl Default for ShellEnvironmentPolicy {
             exclude: Vec::new(),
             r#set: HashMap::new(),
             include_only: Vec::new(),
-            use_profile: false,
         }
     }
 }

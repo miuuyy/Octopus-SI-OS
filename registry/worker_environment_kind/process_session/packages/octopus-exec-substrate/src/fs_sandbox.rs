@@ -383,9 +383,7 @@ mod tests {
     use super::FileSystemSandboxRunner;
     use super::SandboxCwd;
     use super::add_helper_runtime_permissions;
-    use super::helper_env;
     use super::helper_env_from_vars;
-    use super::helper_env_key_is_allowed;
     use super::helper_read_roots;
     use super::sandbox_cwd;
 
@@ -442,21 +440,6 @@ mod tests {
 
         assert!(policy.can_read_path_with_cwd(readable.as_path(), cwd.as_path()));
         assert!(policy.can_write_path_with_cwd(writable.as_path(), cwd.as_path()));
-    }
-
-    #[test]
-    fn helper_env_carries_only_allowlisted_runtime_vars() {
-        let env = helper_env();
-
-        let expected = std::env::vars_os()
-            .filter_map(|(key, value)| {
-                let key = key.to_string_lossy();
-                helper_env_key_is_allowed(&key)
-                    .then(|| (key.into_owned(), value.to_string_lossy().into_owned()))
-            })
-            .collect::<HashMap<_, _>>();
-
-        assert_eq!(env, expected);
     }
 
     #[test]

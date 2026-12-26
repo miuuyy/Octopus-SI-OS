@@ -98,7 +98,6 @@ impl Drop for SandboxProfileFile {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProcessInvocationAuthorityError {
-    Unavailable(String),
     Refused(String),
 }
 
@@ -227,10 +226,6 @@ impl ProcessAuthority {
                 .insert(normalize_declared_exact_path(path)?);
         }
         Ok(self)
-    }
-
-    pub fn quiet_deny_write_exact(&self) -> &BTreeSet<PathBuf> {
-        &self.quiet_deny_write_exact
     }
 
     fn with_executable_links(mut self, links: BTreeSet<PathBuf>) -> Self {
@@ -686,21 +681,25 @@ impl ProcessAuthoritySpecExecution for ProcessAuthoritySpec {
             "read_env_subpaths",
             &self.read_env_subpaths,
             environment,
+            false,
         )?);
-        readable.extend(resolve_optional_environment_subpaths(
+        readable.extend(resolve_environment_subpaths(
             "optional_read_env_subpaths",
             &self.optional_read_env_subpaths,
             environment,
+            true,
         )?);
         writable.extend(resolve_environment_subpaths(
             "write_env_subpaths",
             &self.write_env_subpaths,
             environment,
+            false,
         )?);
         executable.extend(resolve_environment_subpaths(
             "executable_env_subpaths",
             &self.executable_env_subpaths,
             environment,
+            false,
         )?);
         let search_path = environment.get("PATH").map(OsString::as_os_str);
         let mut executable_links = BTreeSet::new();
@@ -893,7 +892,16 @@ fn resolve_root_subpaths(
                     binding.root_slot
                 )
             })?;
-            normalize_existing_path(root.join(&binding.relative_path))
+            let candidate = normalize_existing_path(root.join(&binding.relative_path))?;
+            if candidate == *root || !candidate.starts_with(root) {
+                return Err(format!(
+                    "process authority {field} subpath '{}' does not name a strict descendant of root slot '{}' ('{}')",
+                    candidate.display(),
+                    binding.root_slot,
+                    root.display()
+                ));
+            }
+            Ok(candidate)
         })
         .collect()
 }
@@ -1021,60 +1029,19 @@ fn resolve_environment_subpaths(
     field: &str,
     declarations: &[ProcessEnvironmentSubpathSpec],
     environment: &BTreeMap<String, OsString>,
+    optional: bool,
 ) -> Result<BTreeSet<PathBuf>, String> {
     let mut paths = BTreeSet::new();
     for declaration in declarations {
-        let value = environment.get(&declaration.env).ok_or_else(|| {
-            format!(
-                "process authority {field} environment variable '{}' is unavailable",
-                declaration.env
-            )
-        })?;
-        let roots = std::env::split_paths(value).collect::<Vec<_>>();
-        if roots.is_empty() {
-            return Err(format!(
-                "process authority {field} environment variable '{}' is empty",
-                declaration.env
-            ));
-        }
-        for root in roots {
-            let root = normalize_existing_path(root)?;
-            let declared_candidate = root.join(&declaration.relative_path);
-            let metadata = std::fs::symlink_metadata(&declared_candidate).map_err(|error| {
-                format!(
-                    "process authority {field} subpath '{}' cannot be inspected: {error}",
-                    declared_candidate.display()
-                )
-            })?;
-            if metadata.file_type().is_symlink() {
+        let value = match environment.get(&declaration.env) {
+            Some(value) => value,
+            None if optional => continue,
+            None => {
                 return Err(format!(
-                    "process authority {field} subpath '{}' is a symbolic link",
-                    declared_candidate.display()
+                    "process authority {field} environment variable '{}' is unavailable",
+                    declaration.env
                 ));
             }
-            let candidate = normalize_existing_path(declared_candidate)?;
-            if candidate == root || !candidate.starts_with(&root) {
-                return Err(format!(
-                    "process authority {field} subpath '{}' does not name a strict descendant of environment root '{}'",
-                    candidate.display(),
-                    root.display()
-                ));
-            }
-            paths.insert(candidate);
-        }
-    }
-    Ok(paths)
-}
-
-fn resolve_optional_environment_subpaths(
-    field: &str,
-    declarations: &[ProcessEnvironmentSubpathSpec],
-    environment: &BTreeMap<String, OsString>,
-) -> Result<BTreeSet<PathBuf>, String> {
-    let mut paths = BTreeSet::new();
-    for declaration in declarations {
-        let Some(value) = environment.get(&declaration.env) else {
-            continue;
         };
         let roots = std::env::split_paths(value).collect::<Vec<_>>();
         if roots.is_empty() {
@@ -1089,10 +1056,11 @@ fn resolve_optional_environment_subpaths(
             let metadata = match std::fs::symlink_metadata(&declared_candidate) {
                 Ok(metadata) => metadata,
                 Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) =>
+                    if optional
+                        && matches!(
+                            error.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                        ) =>
                 {
                     continue;
                 }
@@ -1373,47 +1341,9 @@ pub fn resolve_executable(
     cwd: &Path,
     search_path: Option<&OsStr>,
 ) -> Result<PathBuf, String> {
-    let declared = declared.trim();
-    if declared.is_empty() {
-        return Err("process executable is empty".to_string());
-    }
-    let path = Path::new(declared);
-    let candidate = if path.is_absolute() {
-        path.to_path_buf()
-    } else if path.components().count() > 1 {
-        if path
-            .components()
-            .any(|component| component == Component::ParentDir)
-        {
-            return Err(format!(
-                "process executable '{}' contains a parent traversal",
-                declared
-            ));
-        }
-        cwd.join(path)
-    } else {
-        let search_path = search_path.map(OsString::from).ok_or_else(|| {
-            format!("process executable '{declared}' requires declared PATH resolution")
-        })?;
-        std::env::split_paths(&search_path)
-            .filter(|root| !cfg!(windows) || root.is_absolute())
-            .map(|root| search_candidate(root, path))
-            .find(|candidate| executable_file(candidate))
-            .ok_or_else(|| format!("process executable '{declared}' is absent from PATH"))?
-    };
-    let executable = octopus_file_storage::canonicalize(&candidate).map_err(|error| {
-        format!(
-            "process executable '{}' cannot be canonicalized: {error}",
-            candidate.display()
-        )
-    })?;
-    if !executable_file(&executable) {
-        return Err(format!(
-            "process executable '{}' is not an executable regular file",
-            executable.display()
-        ));
-    }
-    Ok(executable)
+    resolve_executable_impl(declared, cwd, search_path, false)?.ok_or_else(|| {
+        format!("process executable '{}' is absent", declared.trim())
+    })
 }
 
 pub fn resolve_optional_executable(
@@ -1421,55 +1351,62 @@ pub fn resolve_optional_executable(
     cwd: &Path,
     search_path: Option<&OsStr>,
 ) -> Result<Option<PathBuf>, String> {
+    resolve_executable_impl(declared, cwd, search_path, true)
+}
+
+fn resolve_executable_impl(
+    declared: &str,
+    cwd: &Path,
+    search_path: Option<&OsStr>,
+    optional: bool,
+) -> Result<Option<PathBuf>, String> {
     let declared = declared.trim();
     if declared.is_empty() {
         return Err("process executable is empty".to_string());
     }
     let path = Path::new(declared);
-    let candidate = if path.is_absolute() {
-        match std::fs::symlink_metadata(path) {
-            Ok(_) => path.to_path_buf(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => {
+    let candidate = if path.is_absolute() || path.components().count() > 1 {
+        let candidate = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            if path
+                .components()
+                .any(|component| component == Component::ParentDir)
+            {
                 return Err(format!(
-                    "process executable '{}' cannot be inspected: {error}",
-                    path.display()
+                    "process executable '{}' contains a parent traversal",
+                    declared
                 ));
             }
-        }
-    } else if path.components().count() > 1 {
-        if path
-            .components()
-            .any(|component| component == Component::ParentDir)
-        {
-            return Err(format!(
-                "process executable '{}' contains a parent traversal",
-                declared
-            ));
-        }
-        let candidate = cwd.join(path);
-        match std::fs::symlink_metadata(&candidate) {
-            Ok(_) => candidate,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => {
-                return Err(format!(
-                    "process executable '{}' cannot be inspected: {error}",
-                    candidate.display()
-                ));
+            cwd.join(path)
+        };
+        if optional {
+            match std::fs::symlink_metadata(&candidate) {
+                Ok(_) => candidate,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => {
+                    return Err(format!(
+                        "process executable '{}' cannot be inspected: {error}",
+                        candidate.display()
+                    ));
+                }
             }
+        } else {
+            candidate
         }
     } else {
         let search_path = search_path.map(OsString::from).ok_or_else(|| {
             format!("process executable '{declared}' requires declared PATH resolution")
         })?;
-        let Some(found) = std::env::split_paths(&search_path)
+        let found = std::env::split_paths(&search_path)
             .filter(|root| !cfg!(windows) || root.is_absolute())
             .map(|root| search_candidate(root, path))
-            .find(|candidate| executable_file(candidate))
-        else {
-            return Ok(None);
-        };
-        found
+            .find(|candidate| executable_file(candidate));
+        match found {
+            Some(found) => found,
+            None if optional => return Ok(None),
+            None => return Err(format!("process executable '{declared}' is absent from PATH")),
+        }
     };
     let executable = octopus_file_storage::canonicalize(&candidate).map_err(|error| {
         format!(
@@ -3996,6 +3933,28 @@ mod optional_platform_authority_tests {
             ..Default::default()
         };
         let error = escape_spec
+            .resolve(
+                &base,
+                &slots,
+                &env,
+                std::iter::empty(),
+                std::iter::empty(),
+                std::iter::empty(),
+                std::iter::empty(),
+            )
+            .unwrap_err();
+        assert!(error.contains("strict descendant"), "unexpected error: {error}");
+
+        let required_escape_spec = ProcessAuthoritySpec {
+            executable_root_subpaths: BTreeSet::from([
+                octopus_descriptors::ProcessRootSubpathSpec {
+                    root_slot: "kind_root".to_string(),
+                    relative_path: "escape-link".to_string(),
+                },
+            ]),
+            ..Default::default()
+        };
+        let error = required_escape_spec
             .resolve(
                 &base,
                 &slots,

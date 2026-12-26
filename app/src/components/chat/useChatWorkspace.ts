@@ -411,20 +411,18 @@ export function useChatWorkspace(
     const latest = fresh.filter((artifact) => isChatReplyTerminal(artifact.event_kind, artifact.event_data, artifact.terminal))
       .reduce<OctopusOperatorChatMovementArtifact | null>((current, artifact) => !current || artifact.movement_seq > current.movement_seq ? artifact : current, null);
     if (!latest) return false;
-    if (isChatReplyTerminal(latest.event_kind, latest.event_data, latest.terminal)) {
-      setPendingTurnControls((current) => {
-        if (!(runId in current)) return current;
-        const next = { ...current };
-        delete next[runId];
-        return next;
-      });
-      setInFlightTurnControlTargets((current) => {
-        if (!(runId in current)) return current;
-        const next = { ...current };
-        delete next[runId];
-        return next;
-      });
-    }
+    setPendingTurnControls((current) => {
+      if (!(runId in current)) return current;
+      const next = { ...current };
+      delete next[runId];
+      return next;
+    });
+    setInFlightTurnControlTargets((current) => {
+      if (!(runId in current)) return current;
+      const next = { ...current };
+      delete next[runId];
+      return next;
+    });
     return true;
   }, []);
 
@@ -1210,14 +1208,12 @@ export function useChatWorkspace(
       && item.intent === "turn" && !Number.isFinite(item.queuedAfterSeq) && ["unknown", "failed"].includes(item.status));
     if (!failed || text.trim() || attachments.length
       || messages.some((message) => message.id === failed.messageId && message.role === "user")) return;
-    if (!text.trim() && !attachments.length) {
-      const restored = { ...failed, messageId: failed.status === "unknown" ? failed.messageId : "",
-        messageHadAttachments: failed.hadAttachments, agentPresetId: failed.agentPresetId ?? "",
-        applicationIds: failed.applicationIds ?? [], driverNames: failed.driverNames ?? [],
-        accessMode: failed.accessMode ?? DEFAULT_TASK_ACCESS_MODE as TaskAccessMode, continuation: failed.continuation ?? null };
-      writeDraft(activeRunId, restored);
-      applyDraft(restored);
-    }
+    const restored = { ...failed, messageId: failed.status === "unknown" ? failed.messageId : "",
+      messageHadAttachments: failed.hadAttachments, agentPresetId: failed.agentPresetId ?? "",
+      applicationIds: failed.applicationIds ?? [], driverNames: failed.driverNames ?? [],
+      accessMode: failed.accessMode ?? DEFAULT_TASK_ACCESS_MODE as TaskAccessMode, continuation: failed.continuation ?? null };
+    writeDraft(activeRunId, restored);
+    applyDraft(restored);
     setError(failed.error || "Couldn't send your message. Try again.");
     void replaceQueuedTurns((items) => items.filter((item) => item.id !== failed.id));
   }, [queueReady, queuedTurns, activeRunId, loadingMessages, text, attachments]);
@@ -1294,9 +1290,11 @@ export function useChatWorkspace(
   const steerableMessageIdRef = useRef(steerableMessageId);
   steerableMessageIdRef.current = steerableMessageId;
   const activeRunSubmitAllowed = activeRun?.writable && canQueueOnActiveRun;
-  const canSendQueued = Boolean(enabled && runtimeReady && !runtimeBlockReason && queueReady && activeRun?.writable && !loadingMessages
+  const canSendQueued = Boolean(enabled && accessProfile !== "watch" && runtimeReady && !runtimeBlockReason && queueReady && !loadingMessages
     && !activeRunSteeringPending && !applicationMutationPending
-    && (replyOpen ? canSteer : artifactWriterAvailable && !activeRun.turnOpen)
+    && (activeRunId
+      ? activeRun?.writable && (replyOpen ? canSteer : artifactWriterAvailable && !activeRun.turnOpen)
+      : artifactWriterAvailable && !replyOpen)
     && !queuedTurns.some((item) => item.runKey === activeRunKey
       && (item.status === "sending" || item.status === "unknown" || (!replyOpen && item.status === "accepted"))));
   const hasSubmissionPayload = Boolean(text.trim() || attachments.length);
@@ -1415,7 +1413,7 @@ export function useChatWorkspace(
       : defaultAgents.length === 1 ? defaultAgents[0] : null;
     const catalogReady = executionContextsLoaded && providerInterfacesLoaded;
     const selectedAgentFailure = selectedAgent && catalogReady
-      ? clientAgentSelectionFailure(selectedAgent, applicationDraft)
+      ? clientAgentSelectionFailure(selectedAgent, applicationDraft, false)
       : "";
     const usableAgent = selectedAgent && catalogReady && !selectedAgentFailure ? selectedAgent : null;
     pendingNewTaskTargetRef.current = !catalogReady && (requestedEeId || targetAgentPresetId)
@@ -1463,7 +1461,7 @@ export function useChatWorkspace(
     setError(targetResolutionError);
     setMessageQuery("");
     resetInputHistory();
-    if (usableAgent) chooseAgentPreset(usableAgent.id, applicationDraft);
+    if (usableAgent) chooseAgentPreset(usableAgent.id, applicationDraft, false);
   }
 
   function applicationTaskTargets(applicationId: string): ApplicationTaskTargets {
@@ -1901,6 +1899,7 @@ export function useChatWorkspace(
   function clientAgentSelectionFailure(
     preset: ClientAgentDefinition,
     taskSelection?: { accessMode: TaskAccessMode; applicationIds?: readonly string[]; driverNames?: readonly string[] },
+    preserveProjectAccessMode = true,
   ): string {
     const context = executionContexts.find((candidate) => candidate.eeId === preset.projectEeId);
     const worker = context?.workers.find((candidate) => candidate.id === preset.workerInterfaceId);
@@ -1927,9 +1926,14 @@ export function useChatWorkspace(
             ? `reasoning level '${preset.reasoningEffort}' is unavailable to that model interface`
             : "";
     if (unavailable || !worker) return unavailable;
-    const requestedAccessMode = taskSelection?.accessMode ?? agentTaskAccessMode(context, preset.workerInterfaceId, preset.driverNames, preset.projectEeId === eeId
-      ? accessMode
-      : context?.defaultTaskAccessMode ?? DEFAULT_TASK_ACCESS_MODE);
+    const requestedAccessMode = taskSelection?.accessMode ?? agentTaskAccessMode(
+      context,
+      preset.workerInterfaceId,
+      preset.driverNames,
+      preserveProjectAccessMode && preset.projectEeId === eeId
+        ? accessMode
+        : context?.defaultTaskAccessMode ?? DEFAULT_TASK_ACCESS_MODE,
+    );
     const selectedApplicationIds = taskSelection?.applicationIds ?? preset.applicationIds;
     const selectedDriverNames = taskSelection?.driverNames ?? preset.driverNames;
     if (taskSelection) {
@@ -1952,7 +1956,7 @@ export function useChatWorkspace(
     return "";
   }
 
-  function chooseAgentPreset(nextAgentPresetId: string, applicationDraft?: ApplicationDraftOptions) {
+  function chooseAgentPreset(nextAgentPresetId: string, applicationDraft?: ApplicationDraftOptions, preserveProjectAccessMode = true) {
     if (activeRunIdRef.current) return;
     const preset = agentPresets.find((candidate) => candidate.id === nextAgentPresetId);
     pendingNewTaskTargetRef.current = null;
@@ -1978,10 +1982,15 @@ export function useChatWorkspace(
       return;
     }
     const presetContext = executionContexts.find((context) => context.eeId === preset.projectEeId);
-    const nextAccessMode = applicationDraft?.accessMode ?? agentTaskAccessMode(presetContext, preset.workerInterfaceId, preset.driverNames, preset.projectEeId === eeId
-      ? accessMode
-      : presetContext?.defaultTaskAccessMode ?? DEFAULT_TASK_ACCESS_MODE);
-    const unavailable = clientAgentSelectionFailure(preset, applicationDraft);
+    const nextAccessMode = applicationDraft?.accessMode ?? agentTaskAccessMode(
+      presetContext,
+      preset.workerInterfaceId,
+      preset.driverNames,
+      preserveProjectAccessMode && preset.projectEeId === eeId
+        ? accessMode
+        : presetContext?.defaultTaskAccessMode ?? DEFAULT_TASK_ACCESS_MODE,
+    );
+    const unavailable = clientAgentSelectionFailure(preset, applicationDraft, preserveProjectAccessMode);
     if (unavailable) {
       setAgentPresetId(preset.id);
       setEeId(preset.projectEeId);
@@ -2431,9 +2440,6 @@ export function useChatWorkspace(
             }
           }
           const submittedRunKey = chatDraftKey(submitted.runId);
-          if (!turn.runId) {
-            migrateDraft("", submitted.runId);
-          }
           migrateSubmission(lockedRunKey, submittedRunKey);
           lockedRunKey = submittedRunKey;
           if (chatDraftKey(activeRunIdRef.current) === turn.runKey) {
@@ -2594,21 +2600,16 @@ export function useChatWorkspace(
               queueSubmissionFailureStatus(failure, bridgeAttempted), formatted);
             else await replacePausedQueueRunKeys((keys) => keys.includes(lockedRunKey) ? keys : [...keys, lockedRunKey]);
           } else {
-            const activeKey = chatDraftKey(activeRunIdRef.current);
-            if (activeKey === turn.runKey || activeKey === chatDraftKey(effectiveRunId)) {
-              if (!composerDraftRef.current.text.trim() && !composerDraftRef.current.attachments.length) {
-                const restored = {
-                  messageId: notSent ? "" : messageId, messageHadAttachments: turn.attachments.length > 0,
-                  text: turn.text, attachments: turn.attachments, continuation: turn.continuation,
-                  agentPresetId: turn.agentPresetId, eeId: turn.eeId, workerInterfaceId: turn.workerInterfaceId,
-                  providerInterfaceId: turn.providerInterfaceId, providerModel: turn.providerModel,
-                  reasoningEffort: turn.reasoningEffort, serviceTier: turn.serviceTier,
-                  applicationIds: turn.applicationIds, driverNames: turn.driverNames, accessMode: turn.accessMode,
-                };
-                applyDraft(restored);
-                writeDraft(activeRunIdRef.current, restored);
-              }
-            }
+            const restored = {
+              messageId: notSent ? "" : messageId, messageHadAttachments: turn.attachments.length > 0,
+              text: turn.text, attachments: turn.attachments, continuation: turn.continuation,
+              agentPresetId: turn.agentPresetId, eeId: turn.eeId, workerInterfaceId: turn.workerInterfaceId,
+              providerInterfaceId: turn.providerInterfaceId, providerModel: turn.providerModel,
+              reasoningEffort: turn.reasoningEffort, serviceTier: turn.serviceTier,
+              applicationIds: turn.applicationIds, driverNames: turn.driverNames, accessMode: turn.accessMode,
+            };
+            applyDraft(restored);
+            writeDraft(activeRunIdRef.current, restored);
           }
           if (restoreManualDraft) {
             await replaceQueuedTurns((items) => items.filter((item) => item.id !== turn.queueId));

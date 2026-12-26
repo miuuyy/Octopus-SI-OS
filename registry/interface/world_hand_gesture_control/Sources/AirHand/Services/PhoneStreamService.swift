@@ -24,74 +24,98 @@ final class PhoneStreamService: ObservableObject, @unchecked Sendable {
     }
 
     func start() {
-        stop()
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.teardownLocked()
 
-        do {
-            let parameters = NWParameters.tcp
-            parameters.allowLocalEndpointReuse = true
-            let listener = try NWListener(using: parameters, on: port)
-            listener.service = NWListener.Service(name: "AirHand", type: "_airhand._tcp")
-            listener.newConnectionHandler = { [weak self] connection in
-                self?.accept(connection)
-            }
-            listener.stateUpdateHandler = { [weak self] state in
-                self?.handle(state: state)
-            }
-            self.listener = listener
-            deliveredFrameCount = 0
-            DispatchQueue.main.async {
-                self.isRunning = true
-                self.errorMessage = nil
-                self.frameCount = 0
-                self.lastFrame = nil
-                self.statusMessage = "Waiting for AirHand Phone on \(self.endpointDescription)"
-            }
-            listener.start(queue: queue)
-        } catch {
-            DispatchQueue.main.async {
-                self.isRunning = false
-                self.errorMessage = error.localizedDescription
-                self.statusMessage = "Phone stream failed: \(error.localizedDescription)"
+            do {
+                let parameters = NWParameters.tcp
+                parameters.allowLocalEndpointReuse = true
+                let listener = try NWListener(using: parameters, on: self.port)
+                listener.service = NWListener.Service(name: "AirHand", type: "_airhand._tcp")
+                listener.newConnectionHandler = { [weak self, weak listener] connection in
+                    guard let self, let listener, self.listener === listener else {
+                        connection.cancel()
+                        return
+                    }
+                    self.accept(connection)
+                }
+                listener.stateUpdateHandler = { [weak self, weak listener] state in
+                    guard let self, let listener, self.listener === listener else { return }
+                    self.handle(state: state, for: listener)
+                }
+                self.listener = listener
+                self.deliveredFrameCount = 0
+                let endpoint = self.endpointDescription
+                DispatchQueue.main.async {
+                    self.isRunning = true
+                    self.errorMessage = nil
+                    self.frameCount = 0
+                    self.lastFrame = nil
+                    self.statusMessage = "Waiting for AirHand Phone on \(endpoint)"
+                }
+                listener.start(queue: self.queue)
+            } catch {
+                DispatchQueue.main.async {
+                    self.isRunning = false
+                    self.errorMessage = error.localizedDescription
+                    self.statusMessage = "Phone stream failed: \(error.localizedDescription)"
+                }
             }
         }
     }
 
     func stop() {
-        connection?.cancel()
-        listener?.cancel()
-        connection = nil
-        listener = nil
-        DispatchQueue.main.async {
-            self.isRunning = false
-            self.statusMessage = "Phone stream stopped"
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.teardownLocked()
+            DispatchQueue.main.async {
+                self.isRunning = false
+                self.statusMessage = "Phone stream stopped"
+            }
         }
     }
 
+    private func teardownLocked() {
+        let oldConnection = connection
+        let oldListener = listener
+        connection = nil
+        listener = nil
+        oldConnection?.stateUpdateHandler = nil
+        oldConnection?.cancel()
+        oldListener?.newConnectionHandler = nil
+        oldListener?.stateUpdateHandler = nil
+        oldListener?.cancel()
+    }
+
     private func accept(_ nextConnection: NWConnection) {
-        connection?.cancel()
+        let previousConnection = connection
         connection = nextConnection
-        nextConnection.stateUpdateHandler = { [weak self] state in
-            self?.handle(connectionState: state)
+        previousConnection?.stateUpdateHandler = nil
+        previousConnection?.cancel()
+        nextConnection.stateUpdateHandler = { [weak self, weak nextConnection] state in
+            guard let self, let nextConnection, self.connection === nextConnection else { return }
+            self.handle(connectionState: state, for: nextConnection)
         }
         nextConnection.start(queue: queue)
         receiveLength(from: nextConnection)
     }
 
     private func receiveLength(from connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] data, _, isComplete, error in
-            guard let self else { return }
+        connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self, weak connection] data, _, isComplete, error in
+            guard let self, let connection, self.connection === connection else { return }
             if let error {
-                self.failConnection("Phone stream read failed: \(error.localizedDescription)")
+                self.failConnection("Phone stream read failed: \(error.localizedDescription)", for: connection)
                 return
             }
             guard !isComplete, let data, data.count == 4 else {
-                self.failConnection("Phone disconnected")
+                self.failConnection("Phone disconnected", for: connection)
                 return
             }
 
             let length = data.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
             guard length > 0, length <= 8_000_000 else {
-                self.failConnection("Invalid phone frame size: \(length)")
+                self.failConnection("Invalid phone frame size: \(length)", for: connection)
                 return
             }
             self.receiveFrame(length: Int(length), from: connection)
@@ -99,14 +123,14 @@ final class PhoneStreamService: ObservableObject, @unchecked Sendable {
     }
 
     private func receiveFrame(length: Int, from connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: length, maximumLength: length) { [weak self] data, _, isComplete, error in
-            guard let self else { return }
+        connection.receive(minimumIncompleteLength: length, maximumLength: length) { [weak self, weak connection] data, _, isComplete, error in
+            guard let self, let connection, self.connection === connection else { return }
             if let error {
-                self.failConnection("Phone frame failed: \(error.localizedDescription)")
+                self.failConnection("Phone frame failed: \(error.localizedDescription)", for: connection)
                 return
             }
             guard !isComplete, let data, data.count == length else {
-                self.failConnection("Phone disconnected")
+                self.failConnection("Phone disconnected", for: connection)
                 return
             }
 
@@ -130,21 +154,26 @@ final class PhoneStreamService: ObservableObject, @unchecked Sendable {
         frameHandler?(image)
     }
 
-    private func handle(state: NWListener.State) {
+    private func handle(state: NWListener.State, for listener: NWListener) {
+        guard self.listener === listener else { return }
         switch state {
         case .ready:
+            let endpoint = endpointDescription
             DispatchQueue.main.async {
                 self.isRunning = true
                 self.errorMessage = nil
-                self.statusMessage = "Waiting for AirHand Phone on \(self.endpointDescription)"
+                self.statusMessage = "Waiting for AirHand Phone on \(endpoint)"
             }
         case .failed(let error):
+            self.listener = nil
+            listener.cancel()
             DispatchQueue.main.async {
                 self.isRunning = false
                 self.errorMessage = error.localizedDescription
                 self.statusMessage = "Phone listener failed: \(error.localizedDescription)"
             }
         case .cancelled:
+            self.listener = nil
             DispatchQueue.main.async {
                 self.isRunning = false
                 self.statusMessage = "Phone stream stopped"
@@ -154,7 +183,8 @@ final class PhoneStreamService: ObservableObject, @unchecked Sendable {
         }
     }
 
-    private func handle(connectionState state: NWConnection.State) {
+    private func handle(connectionState state: NWConnection.State, for connection: NWConnection) {
+        guard self.connection === connection else { return }
         switch state {
         case .ready:
             DispatchQueue.main.async {
@@ -162,17 +192,19 @@ final class PhoneStreamService: ObservableObject, @unchecked Sendable {
                 self.statusMessage = "Phone connected"
             }
         case .failed(let error):
-            failConnection("Phone connection failed: \(error.localizedDescription)")
+            failConnection("Phone connection failed: \(error.localizedDescription)", for: connection)
         case .cancelled:
-            failConnection("Phone disconnected")
+            failConnection("Phone disconnected", for: connection)
         default:
             break
         }
     }
 
-    private func failConnection(_ message: String) {
-        connection?.cancel()
-        connection = nil
+    private func failConnection(_ message: String, for failedConnection: NWConnection) {
+        guard self.connection === failedConnection else { return }
+        self.connection = nil
+        failedConnection.stateUpdateHandler = nil
+        failedConnection.cancel()
         DispatchQueue.main.async {
             self.errorMessage = message
             self.statusMessage = message

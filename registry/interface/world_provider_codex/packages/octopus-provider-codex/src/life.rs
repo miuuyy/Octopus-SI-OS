@@ -33,7 +33,7 @@ use crate::handler::{
     materialize_turn_control_result,
     recover_provider_turn_continuity, reconcile_operator_session_continuity, reconcile_delivered_interrupted_continuity, recovered_failed_result_source, terminal_output_continuity,
     codex_projection_output_labels,
-    validate_codex_projection_descriptor_contract, validate_durable_interrupted_continuity,
+    validate_durable_interrupted_continuity,
 };
 use crate::live_stream::{LiveStreamRules, artifact_payload_blake3, recover_sealed_terminal_stream, seal_source_turn_stream};
 

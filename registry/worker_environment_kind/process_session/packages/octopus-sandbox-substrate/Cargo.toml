@@ -27,7 +27,6 @@ url = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2.182"
-which = "8"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 dirs = "7"

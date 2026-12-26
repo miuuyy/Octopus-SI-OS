@@ -722,9 +722,6 @@ impl ProviderOutputHandoff {
                     });
                     break;
                 }
-                if result.correlation_id.as_deref() != Some(&authored.correlation_id) {
-                    continue;
-                }
                 self.validate_authoring_result_movement(&movement.movement, &envelope, authored)?;
                 self.validate_write_result(result, authored)?;
                 outcome = Some(AuthoringWriteOutcome::Written);
@@ -812,7 +809,7 @@ impl ProviderOutputHandoff {
         result: FileWriteResultEnvelope,
         authored: &AuthoredRun,
     ) -> Result<(), String> {
-        self.validate_write_result_evidence(result, authored)?;
+        validate_write_result_evidence(&self.config, &self.run_path, result, authored)?;
         let actual = std::fs::read(&self.run_path).map_err(|error| {
             format!(
                 "provider run '{}' authored file '{}' cannot be reread: {error}",
@@ -824,13 +821,5 @@ impl ProviderOutputHandoff {
             return Err("provider file.write target now names another run".into());
         }
         Ok(())
-    }
-
-    pub(crate) fn validate_write_result_evidence(
-        &self,
-        result: FileWriteResultEnvelope,
-        authored: &AuthoredRun,
-    ) -> Result<(), String> {
-        validate_write_result_evidence(&self.config, &self.run_path, result, authored)
     }
 }

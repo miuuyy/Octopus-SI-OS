@@ -179,17 +179,15 @@ fn execute_batch(
         .join("ordered")
         .join(input.artifact.content.to_hex());
     let lock = lock_invocation(&directory)?;
-    let schema = match open_receipt(&directory.join("intent.json")) {
+    match open_receipt(&directory.join("intent.json")) {
         Ok(file) => {
             let mut bytes = Vec::new();
             file.take(max_payload_bytes.saturating_add(64 * 1024)).read_to_end(&mut bytes)
                 .map_err(|error| error.to_string())?;
-            match serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|error| error.to_string())?
-                .get("schema_version").and_then(serde_json::Value::as_u64)
+            if serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|error| error.to_string())?
+                .get("schema_version").and_then(serde_json::Value::as_u64) != Some(3)
             {
-                Some(2) => 2,
-                Some(3) => 3,
-                _ => return Err("file.write ordered intent has an unsupported retained format".into()),
+                return Err("file.write ordered intent has an unsupported retained format".into());
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -198,12 +196,11 @@ fn execute_batch(
             {
                 return Err("file.write ordered evidence exists without its original intent".into());
             }
-            3
         }
         Err(error) => return Err(error.to_string()),
     };
     let intent = serde_json::to_vec(&serde_json::json!({
-        "schema_version": schema,
+        "schema_version": 3,
         "artifact": input.artifact,
         "batch_content_hash": ContentHash::of_bytes(
             &octopus_descriptors::canonical_bytes(
@@ -252,14 +249,14 @@ fn execute_batch(
                 {
                     return Err("file.write ordered receipt differs from its immutable invocation or preceding outcome".into());
                 }
-                validate_receipt_publication(&receipt, input, index, schema)?;
+                validate_receipt_publication(&receipt, input, index)?;
                 receipt
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let receipt = if stopped {
                     expected
                 } else {
-                    match commit_entry(entry, expected.clone(), &directory, index, input, schema, &scope) {
+                    match commit_entry(entry, expected.clone(), &directory, index, input, &scope) {
                         Ok(receipt) => receipt,
                         Err(error) => Receipt {
                             outcome: Outcome::Uncertain,
@@ -277,11 +274,8 @@ fn execute_batch(
         stopped |= receipt.outcome != Outcome::Applied;
         receipts.push(receipt);
     }
-    let retirement = receipts.iter().enumerate()
-        .filter(|(_, receipt)| schema == 2 && receipt.outcome == Outcome::Applied)
-        .try_for_each(|(index, receipt)| retire_stage(&directory, index, receipt));
     let unlocked = FileExt::unlock(&lock).map_err(|error| error.to_string());
-    Ok((receipts, retirement.and(unlocked).err()))
+    Ok((receipts, unlocked.err()))
 }
 
 #[cfg(windows)]
@@ -304,35 +298,6 @@ fn open_receipt(path: &Path) -> std::io::Result<std::fs::File> {
         return Err(std::io::Error::other("file.write ordered receipt handle is not a regular file"));
     }
     Ok(file)
-}
-
-fn retire_stage(directory: &Path, index: usize, receipt: &Receipt) -> Result<(), String> {
-    let retire = || -> Result<(), String> {
-        let receipt_path = directory.join(format!("{index}.receipt.json"));
-        let mut file = open_receipt(&receipt_path).map_err(|error| error.to_string())?;
-        let limit = serde_json::to_vec(receipt).map_err(|error| error.to_string())?.len() as u64;
-        let mut bytes = Vec::new();
-        std::io::Read::by_ref(&mut file).take(limit + 1).read_to_end(&mut bytes)
-            .map_err(|error| error.to_string())?;
-        if bytes.len() as u64 > limit
-            || serde_json::from_slice::<Receipt>(&bytes).map_err(|error| error.to_string())? != *receipt
-        {
-            return Err("applied receipt changed before its durability barrier".into());
-        }
-        octopus_file_storage::sync_ordered(&file).map_err(|error| error.to_string())?;
-        sync_parent(&receipt_path)?;
-        let stage = directory.join(format!("{index}.bytes"));
-        match std::fs::symlink_metadata(&stage) {
-            Ok(metadata) if metadata.is_file() => {
-                std::fs::remove_file(&stage).map_err(|error| error.to_string())?;
-            }
-            Ok(_) => return Err("applied stage is not a regular private file".into()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
-            Err(error) => return Err(error.to_string()),
-        }
-        sync_parent(&stage)
-    };
-    retire().map_err(|error| format!("file.write applied entry {index} stage retirement failed: {error}"))
 }
 
 #[cfg(test)]
@@ -358,13 +323,7 @@ fn interrupt_at(point: Interruption) {
 #[path = "../../tests/support/ordered_stage.rs"]
 mod stage_tests;
 
-fn validate_receipt_publication(receipt: &Receipt, input: &InterfaceInvocationEnvelope, index: usize, schema: u32) -> Result<(), String> {
-    if schema == 2 {
-        if receipt.publication.is_some() {
-            return Err("file.write retained schema-2 receipt contains schema-3 publication evidence".into());
-        }
-        return Ok(());
-    }
+fn validate_receipt_publication(receipt: &Receipt, input: &InterfaceInvocationEnvelope, index: usize) -> Result<(), String> {
     match &receipt.publication {
         Some(publication) => {
             let operation = publication_operation_id(input, true, index)?;
@@ -392,32 +351,13 @@ fn commit_entry(
     directory: &Path,
     index: usize,
     input: &InterfaceInvocationEnvelope,
-    schema: u32,
     scope: &PublicationScope,
 ) -> Result<Receipt, String> {
     let operation = publication_operation_id(input, true, index)?;
     let guard = scope.acquire(&entry.target, receipt.before_hash.as_deref(), &operation)?;
-    let prepared = directory.join(format!("{index}.prepared.json"));
-    let publication = if schema == 2 {
-        match open_receipt(&prepared) {
-            Ok(file) => {
-                let expected = serde_json::to_vec(&receipt).map_err(|error| error.to_string())?;
-                let mut bytes = Vec::new();
-                file.take(expected.len() as u64 + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
-                if bytes != expected {
-                    return Err("file.write retained prepared entry differs from its original invocation".into());
-                }
-                guard.publish_retained(&operation, receipt.before_hash.as_deref(), entry.content.as_bytes(), DigestAlgorithm::Blake3,
-                    &directory.join(format!("{index}.bytes")))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                guard.publish(&operation, receipt.before_hash.as_deref(), entry.content.as_bytes(), DigestAlgorithm::Blake3)
-            }
-            Err(error) => return Err(error.to_string()),
-        }
-    } else {
-        guard.publish(&operation, receipt.before_hash.as_deref(), entry.content.as_bytes(), DigestAlgorithm::Blake3)
-    }.map_err(|error| format!("file.write ordered publication at '{}' requires reconciliation: {error}", entry.path.display()))?;
+    let publication = guard
+        .publish(&operation, receipt.before_hash.as_deref(), entry.content.as_bytes(), DigestAlgorithm::Blake3)
+        .map_err(|error| format!("file.write ordered publication at '{}' requires reconciliation: {error}", entry.path.display()))?;
     check_publication(&publication, &operation, &entry.path, receipt.before_hash.as_deref(), &receipt.after_hash, receipt.bytes)?;
     receipt.outcome = match publication.outcome {
         PublicationOutcome::Applied => Outcome::Applied,
@@ -430,7 +370,7 @@ fn commit_entry(
         scope.preimage(&entry.target)?.map(|bytes| ContentHash::of_bytes(&bytes).to_hex())
     };
     receipt.error = publication.error.clone();
-    if schema == 3 { receipt.publication = Some(publication); }
+    receipt.publication = Some(publication);
     #[cfg(test)]
     interrupt_at(Interruption::Published);
     save_receipt(receipt, directory, index)

@@ -1525,26 +1525,40 @@ fn sync_snapshot_paths(
         .min(8)
         .min(rel_paths.len().max(1));
     let chunk_size = rel_paths.len().div_ceil(worker_count);
-    std::thread::scope(|scope| {
+    let dirs_to_prune = std::thread::scope(|scope| {
         let handles = rel_paths
             .chunks(chunk_size)
             .map(|chunk| {
                 scope.spawn(move || {
                     let mut copier = SnapshotFileCopier::new();
+                    let mut prune_dirs = Vec::new();
                     for rel_path in chunk {
-                        sync_live_checkout_path(repo_root, worktree_root, rel_path, &mut copier)?;
+                        if let Some(dir) = sync_live_checkout_path(
+                            repo_root,
+                            worktree_root,
+                            rel_path,
+                            &mut copier,
+                        )? {
+                            prune_dirs.push(dir);
+                        }
                     }
-                    Ok(())
+                    Ok::<Vec<PathBuf>, WorkerEnvError>(prune_dirs)
                 })
             })
             .collect::<Vec<_>>();
+        let mut all_prune_dirs = BTreeSet::new();
         for handle in handles {
-            handle
+            let prune_dirs = handle
                 .join()
                 .map_err(|_| open_failed("worktree snapshot worker panicked"))??;
+            all_prune_dirs.extend(prune_dirs);
         }
-        Ok(())
-    })
+        Ok::<BTreeSet<PathBuf>, WorkerEnvError>(all_prune_dirs)
+    })?;
+    for dir in dirs_to_prune {
+        prune_empty_snapshot_dirs(worktree_root.as_path(), Some(dir.as_path()))?;
+    }
+    Ok(())
 }
 
 fn checkout_clean_missing_paths(
@@ -1692,12 +1706,12 @@ fn sync_live_checkout_path(
     worktree_root: &AbsPath,
     rel_path: &Path,
     copier: &mut SnapshotFileCopier,
-) -> Result<(), WorkerEnvError> {
+) -> Result<Option<PathBuf>, WorkerEnvError> {
     let source = repo_root.as_path().join(rel_path);
     let target = worktree_root.as_path().join(rel_path);
 
     if source.starts_with(worktree_root.as_path()) {
-        return Ok(());
+        return Ok(None);
     }
 
     match std::fs::symlink_metadata(&source) {
@@ -1714,19 +1728,17 @@ fn sync_live_checkout_path(
             } else {
                 copier.copy(&source, &target)?;
             }
+            Ok(None)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             remove_snapshot_target(&target)?;
-            prune_empty_snapshot_dirs(worktree_root.as_path(), target.parent())?;
+            Ok(target.parent().map(Path::to_path_buf))
         }
-        Err(e) => {
-            return Err(open_failed(format!(
-                "reading live checkout path {} failed: {e}",
-                source.display()
-            )));
-        }
+        Err(e) => Err(open_failed(format!(
+            "reading live checkout path {} failed: {e}",
+            source.display()
+        ))),
     }
-    Ok(())
 }
 
 fn prune_empty_snapshot_dirs(root: &Path, start: Option<&Path>) -> Result<(), WorkerEnvError> {

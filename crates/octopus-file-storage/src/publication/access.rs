@@ -54,10 +54,6 @@ pub fn publication_ancestor_access(path: &Path) -> io::Result<PublicationAncesto
     })
 }
 
-pub fn publication_ancestor_directories(path: &Path) -> io::Result<Vec<PathBuf>> {
-    Ok(publication_ancestor_access(path)?.directory_reads)
-}
-
 pub fn file_publication_access(path: &Path) -> io::Result<FilePublicationAccess> {
     namespace::validate_absolute(path)?;
     if path.file_name().is_none() || path.components().any(|part| part.as_os_str() == COORDINATION_DIRECTORY) {
@@ -96,7 +92,6 @@ pub fn file_publication_access(path: &Path) -> io::Result<FilePublicationAccess>
             names(target.receipt_prefix().into(), ".tmp"),
         ];
         file_reads.extend(writes.iter().cloned());
-        file_reads.insert(names(target.stage_prefix().into(), ".receipt"));
         access.directory_creates.push(target.root);
         access.file_writes = BTreeSet::from(writes).into_iter().collect();
     }

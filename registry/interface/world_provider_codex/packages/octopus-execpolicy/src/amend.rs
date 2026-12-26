@@ -53,11 +53,6 @@ pub enum AmendError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("failed to read metadata for policy file {path}: {source}")]
-    PolicyMetadata {
-        path: PathBuf,
-        source: std::io::Error,
-    },
 }
 
 pub fn blocking_append_allow_prefix_rule(

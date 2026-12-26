@@ -105,9 +105,7 @@ export type ScheduledEditorDraft = OctopusScheduledDraft & {
   sourceInterfaceId: string;
 };
 
-export type ScheduledEditorMode =
-  | { kind: "create"; source: ScheduledInterfaceProjection }
-  | { kind: "edit"; task: ScheduledInterfaceProjection };
+export type ScheduledEditorMode = { kind: "edit"; task: ScheduledInterfaceProjection };
 
 export type ScheduledProjectionResponse = {
   scheduled_interfaces?: unknown[];

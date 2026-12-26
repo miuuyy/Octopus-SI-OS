@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import type { RunProjection } from "../../data/topology";
 import type { AdmittedClientSurfaceDocument } from "../../client-surfaces/types";
 import { useShouldReduceMotion } from "../../appearance";
+import { plainRecord as record, trimmedString as stringValue } from "../../runtimeFormat";
 import { TaskEnvironmentSummary } from "../worker-environment/TaskEnvironmentSummary";
 import { OcIconButton } from "../../design-system/components";
 import { Glyph, type GlyphName } from "../IconGlyphs";
@@ -22,7 +23,6 @@ import { collectTaskSources, type TaskSourceRow } from "./taskSourcesPane";
 import type { ChatRenderMessage } from "./types";
 
 type Props = {
-  active?: boolean;
   messages: ChatRenderMessage[];
   runProjection: RunProjection | null;
   surfaces?: AdmittedClientSurfaceDocument[];
@@ -340,14 +340,6 @@ function identityHue(value: string): number {
   let hash = 0;
   for (let index = 0; index < value.length; index += 1) hash = (hash * 31 + value.charCodeAt(index)) | 0;
   return Math.abs(hash) % 360;
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function stringValue(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
 }
 
 function firstLine(value: string): string {

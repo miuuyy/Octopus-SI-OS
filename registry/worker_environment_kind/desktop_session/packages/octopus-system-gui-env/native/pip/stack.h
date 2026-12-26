@@ -64,7 +64,6 @@ typedef BOOL (^OCTPIPStackSourcePrepare)(CGSize displaySize,
 @property(nonatomic, copy) void (^hostChanged)(NSString *_Nullable hostID);
 @property(nonatomic, copy) void (^anchorCommitted)(NSString *hostID, OCTPIPStackAlignment alignment);
 @property(nonatomic, copy) void (^restSizeChanged)(CGSize size);
-@property(nonatomic, copy) void (^lookTargetChanged)(CGPoint cgPoint, BOOL available);
 @property(nonatomic, copy) void (^interrupted)(OCTPIPStackIdentity *_Nullable identity, NSError *error);
 @end
 
@@ -116,8 +115,6 @@ typedef BOOL (^OCTPIPStackSourcePrepare)(CGSize displaySize,
 - (void)setPreferredAlignment:(OCTPIPStackAlignment)alignment floating:(BOOL)floating;
 - (BOOL)moveToHost:(NSString *)hostID generation:(NSString *)generation
         alignment:(OCTPIPStackAlignment)alignment error:(NSError *_Nullable *_Nullable)error;
-- (BOOL)moveFromScreenPoint:(CGPoint)start toScreenPoint:(CGPoint)end
-                     error:(NSError *_Nullable *_Nullable)error;
 - (void)invalidateIdentity:(OCTPIPStackIdentity *)identity error:(NSError *)error;
 - (void)close;
 @end

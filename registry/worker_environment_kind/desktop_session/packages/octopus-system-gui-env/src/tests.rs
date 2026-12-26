@@ -808,6 +808,24 @@ fn read_request(stream: &mut std::net::TcpStream) -> (BTreeMap<String, String>, 
     (headers, body)
 }
 
+fn test_room(root: &Path, interface_dir: PathBuf) -> SystemGuiEnv {
+    SystemGuiEnv::new(ToolProcessEnvironment {
+        interface: InterfaceId::new(DOOR),
+        interface_dir,
+        descriptor_snapshot: None,
+        var_dir: root.join("var"),
+        durable_var_dir: None,
+        host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
+            max_control_frame_bytes: 1024 * 1024,
+            max_stderr_bytes: 256 * 1024,
+            max_manifest_bytes: 1024 * 1024,
+            max_payload_bytes: 64 * 1024 * 1024,
+        },
+        private_reads: BTreeMap::new(),
+        root_slots: BTreeMap::new(),
+    })
+}
+
 #[tokio::test]
 async fn formed_desktop_room_drives_actions_returns_evidence_and_publishes_viewer() {
     let _env_lock = AUTH_ENV_LOCK.lock().await;
@@ -838,21 +856,7 @@ async fn formed_desktop_room_drives_actions_returns_evidence_and_publishes_viewe
     let interface_dir = root.path().join("interface");
     write_interface(&interface_dir, &backend.action_url, &backend.viewer_url);
     let (formation, kind) = formation(&interface_dir);
-    let room = SystemGuiEnv::new(ToolProcessEnvironment {
-        interface: InterfaceId::new(DOOR),
-        interface_dir,
-        descriptor_snapshot: None,
-        var_dir: root.path().join("var"),
-        durable_var_dir: None,
-        host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
-            max_control_frame_bytes: 1024 * 1024,
-            max_stderr_bytes: 256 * 1024,
-            max_manifest_bytes: 1024 * 1024,
-            max_payload_bytes: 64 * 1024 * 1024,
-        },
-        private_reads: BTreeMap::new(),
-        root_slots: BTreeMap::new(),
-    });
+    let room = test_room(root.path(), interface_dir);
     let recorder = TestWorkerEnvironmentRecorder::default();
 
     let status = invoke(
@@ -989,21 +993,7 @@ async fn exact_clone_id_executes_copied_click_operation_and_stays_exact_in_evide
     let mut tools = tool_ids();
     tools.push(exact_tool.to_string());
     tools.sort();
-    let room = SystemGuiEnv::new(ToolProcessEnvironment {
-        interface: InterfaceId::new(DOOR),
-        interface_dir,
-        descriptor_snapshot: None,
-        var_dir: root.path().join("var"),
-        durable_var_dir: None,
-        host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
-            max_control_frame_bytes: 1024 * 1024,
-            max_stderr_bytes: 256 * 1024,
-            max_manifest_bytes: 1024 * 1024,
-            max_payload_bytes: 64 * 1024 * 1024,
-        },
-        private_reads: BTreeMap::new(),
-        root_slots: BTreeMap::new(),
-    });
+    let room = test_room(root.path(), interface_dir);
     let invocation = ToolProcessInvocation {
         request_id: 42,
         descriptor: clone,

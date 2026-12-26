@@ -11,6 +11,7 @@ import { clientNavigationDestinations } from "../../shell/navigation";
 import type { ClientSurfaceDescriptor } from "../../shell/surfaceTypes";
 import { Glyph } from "../IconGlyphs";
 import { SettingsHeading } from "./SettingsHeading";
+import { FactRow } from "./SettingsProviderState";
 
 type CopyState = "idle" | "root" | "document" | "template" | "error";
 
@@ -150,17 +151,17 @@ export function SurfacesSection({
           title={selected.document.title}
         >
           <OcCard>
-            <SurfaceFact label="Document id" mono value={selected.document.id} />
-            <SurfaceFact label="Target" value={surfaceTargetLabel(selected.document)} />
-            <SurfaceFact label="Release" value={selected.document.release_channel} />
-            <SurfaceFact label="Revision" value={String(selected.document.revision)} />
-            <SurfaceFact label="Source" mono value={selected.sourcePath} />
-            <SurfaceFact label="Digest" mono value={selected.sourceDigest} />
-            <SurfaceFact label="Renderer" value={selected.document.render.kind} />
-            <SurfaceFact label="Verified nodes" value={`${selected.verdict.details.node_count} · depth ${selected.verdict.details.max_depth}`} />
-            {selected.sourceArtifactId ? <SurfaceFact label="Artifact" mono value={selected.sourceArtifactId} /> : null}
-            {selected.sourceRunId ? <SurfaceFact label="Run" mono value={selected.sourceRunId} /> : null}
-            {selected.sourceInterfaceId ? <SurfaceFact label="Interface" mono value={selected.sourceInterfaceId} /> : null}
+            <FactRow label="Document id" mono value={selected.document.id} />
+            <FactRow label="Target" value={surfaceTargetLabel(selected.document)} />
+            <FactRow label="Release" value={selected.document.release_channel} />
+            <FactRow label="Revision" value={String(selected.document.revision)} />
+            <FactRow label="Source" mono value={selected.sourcePath} />
+            <FactRow label="Digest" mono value={selected.sourceDigest} />
+            <FactRow label="Renderer" value={selected.document.render.kind} />
+            <FactRow label="Verified nodes" value={`${selected.verdict.details.node_count} · depth ${selected.verdict.details.max_depth}`} />
+            {selected.sourceArtifactId ? <FactRow label="Artifact" mono value={selected.sourceArtifactId} /> : null}
+            {selected.sourceRunId ? <FactRow label="Run" mono value={selected.sourceRunId} /> : null}
+            {selected.sourceInterfaceId ? <FactRow label="Interface" mono value={selected.sourceInterfaceId} /> : null}
           </OcCard>
         </OcGroup>
       ) : null}
@@ -212,15 +213,6 @@ export function SurfacesSection({
         </OcCard>
       </OcGroup>
     </section>
-  );
-}
-
-function SurfaceFact({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <OcSettingsRow
-      control={<span className={`settings-fact${mono ? " is-mono" : ""}`} title={value}>{value}</span>}
-      label={label}
-    />
   );
 }
 

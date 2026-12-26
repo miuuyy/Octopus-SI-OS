@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use octopus_util_image::PromptImageMode;
-use octopus_util_image::data_url_from_bytes;
 use octopus_util_image::load_for_prompt_bytes;
 use serde::Deserialize;
 use serde::Deserializer;
@@ -92,19 +91,6 @@ pub enum ContentItem {
 pub enum AgentMessageInputContent {
     InputText { text: String },
     EncryptedContent { encrypted_content: String },
-}
-
-pub fn plaintext_agent_message_content(content: &[AgentMessageInputContent]) -> Option<String> {
-    let mut text_parts = Vec::with_capacity(content.len());
-    for part in content {
-        match part {
-            AgentMessageInputContent::InputText { text } => text_parts.push(text.as_str()),
-            AgentMessageInputContent::EncryptedContent { .. } => return None,
-        }
-    }
-
-    let text = text_parts.join("\n");
-    (!text.trim().is_empty()).then_some(text)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
@@ -493,61 +479,6 @@ impl Default for BaseInstructions {
     }
 }
 
-const MAX_RENDERED_PREFIXES: usize = 100;
-const MAX_ALLOW_PREFIX_TEXT_BYTES: usize = 5000;
-const TRUNCATED_MARKER: &str = "...\n[Some commands were truncated]";
-
-pub fn format_allow_prefixes(prefixes: Vec<Vec<String>>) -> Option<String> {
-    let mut truncated = false;
-    if prefixes.len() > MAX_RENDERED_PREFIXES {
-        truncated = true;
-    }
-
-    let mut prefixes = prefixes;
-    prefixes.sort_by(|a, b| {
-        a.len()
-            .cmp(&b.len())
-            .then_with(|| prefix_combined_str_len(a).cmp(&prefix_combined_str_len(b)))
-            .then_with(|| a.cmp(b))
-    });
-
-    let full_text = prefixes
-        .into_iter()
-        .take(MAX_RENDERED_PREFIXES)
-        .map(|prefix| format!("- {}", render_command_prefix(&prefix)))
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    let mut output = full_text;
-    let byte_idx = output
-        .char_indices()
-        .nth(MAX_ALLOW_PREFIX_TEXT_BYTES)
-        .map(|(i, _)| i);
-    if let Some(byte_idx) = byte_idx {
-        truncated = true;
-        output = output[..byte_idx].to_string();
-    }
-
-    if truncated {
-        Some(format!("{output}{TRUNCATED_MARKER}"))
-    } else {
-        Some(output)
-    }
-}
-
-fn prefix_combined_str_len(prefix: &[String]) -> usize {
-    prefix.iter().map(String::len).sum()
-}
-
-fn render_command_prefix(prefix: &[String]) -> String {
-    let tokens = prefix
-        .iter()
-        .map(|token| serde_json::to_string(token).unwrap_or_else(|_| format!("{token:?}")))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("[{tokens}]")
-}
-
 fn should_serialize_reasoning_content(content: &Option<Vec<ReasoningItemContent>>) -> bool {
     match content {
         Some(content) => !content
@@ -570,17 +501,10 @@ fn local_image_error_placeholder(
     }
 }
 
-pub const VIEW_IMAGE_TOOL_NAME: &str = "view_image";
-
-const IMAGE_OPEN_TAG: &str = "<image>";
 const IMAGE_CLOSE_TAG: &str = "</image>";
 const LOCAL_IMAGE_OPEN_TAG_PREFIX: &str = "<image name=";
 const LOCAL_IMAGE_OPEN_TAG_SUFFIX: &str = ">";
 const LOCAL_IMAGE_CLOSE_TAG: &str = IMAGE_CLOSE_TAG;
-
-pub fn image_open_tag_text() -> String {
-    IMAGE_OPEN_TAG.to_string()
-}
 
 pub fn image_close_tag_text() -> String {
     IMAGE_CLOSE_TAG.to_string()
@@ -594,23 +518,6 @@ pub fn local_image_open_tag_text_with_path(label_number: usize, path: &std::path
     let label = local_image_label_text(label_number);
     let path = path.display();
     format!("{LOCAL_IMAGE_OPEN_TAG_PREFIX}{label} path=\"{path}\"{LOCAL_IMAGE_OPEN_TAG_SUFFIX}")
-}
-
-pub fn is_local_image_open_tag_text(text: &str) -> bool {
-    text.strip_prefix(LOCAL_IMAGE_OPEN_TAG_PREFIX)
-        .is_some_and(|rest| rest.ends_with(LOCAL_IMAGE_OPEN_TAG_SUFFIX))
-}
-
-pub fn is_local_image_close_tag_text(text: &str) -> bool {
-    is_image_close_tag_text(text)
-}
-
-pub fn is_image_open_tag_text(text: &str) -> bool {
-    text == IMAGE_OPEN_TAG
-}
-
-pub fn is_image_close_tag_text(text: &str) -> bool {
-    text == IMAGE_CLOSE_TAG
 }
 
 fn invalid_image_error_placeholder(
@@ -667,12 +574,6 @@ pub fn local_image_content_items_with_label_number(
             }
         },
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LocalImagePreparation {
-    Process,
-    Defer,
 }
 
 fn local_image_content_items(
@@ -828,15 +729,6 @@ pub enum ReasoningItemContent {
 
 impl From<Vec<UserInput>> for ResponseInputItem {
     fn from(items: Vec<UserInput>) -> Self {
-        Self::from_user_input(items, LocalImagePreparation::Process)
-    }
-}
-
-impl ResponseInputItem {
-    pub fn from_user_input(
-        items: Vec<UserInput>,
-        local_image_preparation: LocalImagePreparation,
-    ) -> Self {
         let mut image_index = 0;
         Self::Message {
             role: "user".to_string(),
@@ -858,22 +750,12 @@ impl ResponseInputItem {
                         image_index += 1;
                         let detail = detail.unwrap_or(DEFAULT_IMAGE_DETAIL);
                         match std::fs::read(&path) {
-                            Ok(file_bytes) => match local_image_preparation {
-                                LocalImagePreparation::Process => {
-                                    local_image_content_items_with_label_number(
-                                        &path,
-                                        file_bytes,
-                                        Some(image_index),
-                                        detail,
-                                    )
-                                }
-                                LocalImagePreparation::Defer => local_image_content_items(
-                                    &path,
-                                    data_url_from_bytes("application/octet-stream", &file_bytes),
-                                    Some(image_index),
-                                    detail,
-                                ),
-                            },
+                            Ok(file_bytes) => local_image_content_items_with_label_number(
+                                &path,
+                                file_bytes,
+                                Some(image_index),
+                                detail,
+                            ),
                             Err(err) => vec![local_image_error_placeholder(&path, err)],
                         }
                     }
@@ -1227,7 +1109,6 @@ mod tests {
         FileSystemSpecialPath, NetworkSandboxPolicy,
     };
     use anyhow::Result;
-    use octopus_execpolicy::Policy;
     use octopus_substrate_contract::sandbox_policy::SandboxPolicy;
     use octopus_util_abspath::AbsolutePathBuf;
     use pretty_assertions::assert_eq;
@@ -1240,20 +1121,6 @@ mod tests {
         0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 96, 0, 2, 0, 0, 5, 0,
         1, 122, 94, 171, 63, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
     ];
-
-    #[test]
-    fn plaintext_agent_message_content_rejects_mixed_encrypted_content() {
-        let content = vec![
-            AgentMessageInputContent::InputText {
-                text: "Message Type: MESSAGE\nPayload:\n".to_string(),
-            },
-            AgentMessageInputContent::EncryptedContent {
-                encrypted_content: "encrypted-payload".to_string(),
-            },
-        ];
-
-        assert_eq!(plaintext_agent_message_content(&content), None);
-    }
 
     #[test]
     fn response_input_message_conversion_preserves_phase() {
@@ -1824,62 +1691,6 @@ mod tests {
                 call_id: "call-1".to_string(),
                 metadata: None,
             }
-        );
-    }
-
-    #[test]
-    fn render_command_prefix_list_sorts_by_len_then_total_len_then_alphabetical() {
-        let prefixes = vec![
-            vec!["b".to_string(), "zz".to_string()],
-            vec!["aa".to_string()],
-            vec!["b".to_string()],
-            vec!["a".to_string(), "b".to_string(), "c".to_string()],
-            vec!["a".to_string()],
-            vec!["b".to_string(), "a".to_string()],
-        ];
-
-        let output = format_allow_prefixes(prefixes).expect("rendered list");
-        assert_eq!(
-            output,
-            r#"- ["a"]
-- ["b"]
-- ["aa"]
-- ["b", "a"]
-- ["b", "zz"]
-- ["a", "b", "c"]"#
-                .to_string(),
-        );
-    }
-
-    #[test]
-    fn render_command_prefix_list_limits_output_to_max_prefixes() {
-        let prefixes = (0..(MAX_RENDERED_PREFIXES + 5))
-            .map(|i| vec![format!("{i:03}")])
-            .collect::<Vec<_>>();
-
-        let output = format_allow_prefixes(prefixes).expect("rendered list");
-        assert_eq!(output.ends_with(TRUNCATED_MARKER), true);
-        eprintln!("output: {output}");
-        assert_eq!(output.lines().count(), MAX_RENDERED_PREFIXES + 1);
-    }
-
-    #[test]
-    fn format_allow_prefixes_limits_output() {
-        let mut exec_policy = Policy::empty();
-        for i in 0..200 {
-            exec_policy
-                .add_prefix_rule(
-                    &[format!("tool-{i:03}"), "x".repeat(500)],
-                    octopus_execpolicy::Decision::Allow,
-                )
-                .expect("add rule");
-        }
-
-        let output =
-            format_allow_prefixes(exec_policy.get_allowed_prefixes()).expect("formatted prefixes");
-        assert!(
-            output.len() <= MAX_ALLOW_PREFIX_TEXT_BYTES + TRUNCATED_MARKER.len(),
-            "output length exceeds expected limit: {output}",
         );
     }
 

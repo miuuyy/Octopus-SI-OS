@@ -522,13 +522,8 @@ function StatsTable({ rows, dense = false }: { rows: StatRow[]; dense?: boolean 
   );
 }
 
-function interfaceArtifactTransferValue(transfer: InterfaceSummary["artifactTransfer"]): string {
-  if (!transfer) return "unknown";
-  if (transfer.status === "ready") return "ready";
-  if (transfer.status === "unavailable") return "unavailable";
-  if (transfer.status === "unbound") return "unbound";
+function interfaceArtifactTransferValue(transfer: NonNullable<InterfaceSummary["artifactTransfer"]>): string {
   if (transfer.status === "policy_denied") return "policy denied";
-  if (transfer.status === "unknown") return "unknown";
   return transfer.status;
 }
 

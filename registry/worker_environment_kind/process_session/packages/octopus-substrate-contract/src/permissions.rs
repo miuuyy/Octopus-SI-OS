@@ -30,37 +30,6 @@ pub const PROTECTED_METADATA_PATH_NAMES: &[&str] = &[
     PROTECTED_METADATA_CODEX_PATH_NAME,
 ];
 
-pub fn forbidden_agent_metadata_write(
-    path: &Path,
-    cwd: &Path,
-    file_system_sandbox_policy: &FileSystemSandboxPolicy,
-) -> Option<&'static str> {
-    if !matches!(
-        file_system_sandbox_policy.kind,
-        FileSystemSandboxKind::Restricted
-    ) {
-        return None;
-    }
-
-    let target = resolve_candidate_path(path, cwd)?;
-    let (protected_metadata_path, metadata_name) =
-        metadata_child_of_writable_root(file_system_sandbox_policy, target.as_path(), cwd)?;
-    if has_explicit_write_entry_for_metadata_path(
-        file_system_sandbox_policy,
-        &protected_metadata_path,
-        target.as_path(),
-        cwd,
-    ) {
-        return None;
-    }
-
-    if !file_system_sandbox_policy.can_write_path_with_cwd(target.as_path(), cwd) {
-        return Some(metadata_name);
-    }
-
-    None
-}
-
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display, Default, JsonSchema, TS,
 )]
@@ -342,10 +311,6 @@ impl TryFrom<FileSystemPath<PathUri>> for FileSystemPath<AbsolutePathBuf> {
 
 const PROJECT_ROOTS_GLOB_PATTERN_PREFIX: &str = "codex-project-roots://";
 
-pub fn project_roots_glob_pattern(subpath: &Path) -> String {
-    format!("{PROJECT_ROOTS_GLOB_PATTERN_PREFIX}{}", subpath.display())
-}
-
 fn read_only_file_system_entries() -> Vec<FileSystemSandboxEntry> {
     vec![FileSystemSandboxEntry {
         path: FileSystemPath::Special {
@@ -409,63 +374,6 @@ impl FileSystemSandboxPolicy {
                 .any(|entry| entry.access == FileSystemAccessMode::Deny)
     }
 
-    pub fn from_legacy_sandbox_policy_preserving_deny_entries(
-        sandbox_policy: &SandboxPolicy,
-        cwd: &Path,
-        existing: &Self,
-    ) -> Self {
-        let mut rebuilt = Self::from_legacy_sandbox_policy_for_cwd(sandbox_policy, cwd);
-        if !matches!(rebuilt.kind, FileSystemSandboxKind::Restricted) {
-            return rebuilt;
-        }
-        rebuilt.glob_scan_max_depth = existing.glob_scan_max_depth;
-
-        for deny_entry in existing
-            .entries
-            .iter()
-            .filter(|entry| entry.access == FileSystemAccessMode::Deny)
-        {
-            if !rebuilt.entries.iter().any(|entry| entry == deny_entry) {
-                rebuilt.entries.push(deny_entry.clone());
-            }
-        }
-
-        rebuilt
-    }
-
-    pub fn preserve_deny_read_restrictions_from(&mut self, existing: &Self) {
-        let has_deny_read_entries = existing
-            .entries
-            .iter()
-            .any(|entry| entry.access == FileSystemAccessMode::Deny);
-        if matches!(self.kind, FileSystemSandboxKind::Unrestricted) && has_deny_read_entries {
-            *self = Self::restricted(vec![FileSystemSandboxEntry {
-                path: FileSystemPath::Special {
-                    value: FileSystemSpecialPath::Root,
-                },
-                access: FileSystemAccessMode::Write,
-            }]);
-        }
-
-        if !matches!(self.kind, FileSystemSandboxKind::Restricted) {
-            return;
-        }
-
-        if self.glob_scan_max_depth.is_none() {
-            self.glob_scan_max_depth = existing.glob_scan_max_depth;
-        }
-
-        for deny_entry in existing
-            .entries
-            .iter()
-            .filter(|entry| entry.access == FileSystemAccessMode::Deny)
-        {
-            if !self.entries.iter().any(|entry| entry == deny_entry) {
-                self.entries.push(deny_entry.clone());
-            }
-        }
-    }
-
     fn has_write_narrowing_entries(&self) -> bool {
         matches!(self.kind, FileSystemSandboxKind::Restricted)
             && self.entries.iter().any(|entry| {
@@ -495,24 +403,27 @@ impl FileSystemSandboxPolicy {
         })
     }
 
-    pub fn workspace_write(
+    fn workspace_write_with_symbolic_metadata(
         writable_roots: &[AbsolutePathBuf],
         exclude_tmpdir_env_var: bool,
         exclude_slash_tmp: bool,
+        include_symbolic_metadata: bool,
     ) -> Self {
-        let mut entries = vec![FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::Root,
+        let mut entries = vec![
+            FileSystemSandboxEntry {
+                path: FileSystemPath::Special {
+                    value: FileSystemSpecialPath::Root,
+                },
+                access: FileSystemAccessMode::Read,
             },
-            access: FileSystemAccessMode::Read,
-        }];
+            FileSystemSandboxEntry {
+                path: FileSystemPath::Special {
+                    value: FileSystemSpecialPath::project_roots(None),
+                },
+                access: FileSystemAccessMode::Write,
+            },
+        ];
 
-        entries.push(FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::project_roots(None),
-            },
-            access: FileSystemAccessMode::Write,
-        });
         if !exclude_slash_tmp {
             entries.push(FileSystemSandboxEntry {
                 path: FileSystemPath::Special {
@@ -539,9 +450,17 @@ impl FileSystemSandboxPolicy {
                 }),
         );
 
-        append_default_read_only_project_root_subpath_if_no_explicit_rule(&mut entries, ".git");
-        append_default_read_only_project_root_subpath_if_no_explicit_rule(&mut entries, ".agents");
-        append_default_read_only_project_root_subpath_if_no_explicit_rule(&mut entries, ".codex");
+        if include_symbolic_metadata {
+            append_default_read_only_project_root_subpath_if_no_explicit_rule(&mut entries, ".git");
+            append_default_read_only_project_root_subpath_if_no_explicit_rule(
+                &mut entries,
+                ".agents",
+            );
+            append_default_read_only_project_root_subpath_if_no_explicit_rule(
+                &mut entries,
+                ".codex",
+            );
+        }
         for writable_root in writable_roots {
             for protected_path in default_read_only_subpaths_for_writable_root(writable_root, false)
             {
@@ -552,31 +471,21 @@ impl FileSystemSandboxPolicy {
         FileSystemSandboxPolicy::restricted(entries)
     }
 
-    pub fn from_legacy_sandbox_policy_for_cwd(sandbox_policy: &SandboxPolicy, cwd: &Path) -> Self {
-        let mut file_system_policy = Self::from(sandbox_policy);
-        if let SandboxPolicy::WorkspaceWrite { writable_roots, .. } = sandbox_policy {
-            if let Ok(cwd_root) = AbsolutePathBuf::from_absolute_path(cwd) {
-                for protected_path in default_read_only_subpaths_for_writable_root(&cwd_root, true)
-                {
-                    append_default_read_only_path_if_no_explicit_rule(
-                        &mut file_system_policy.entries,
-                        protected_path,
-                    );
-                }
-            }
-            for writable_root in writable_roots {
-                for protected_path in
-                    default_read_only_subpaths_for_writable_root(writable_root, false)
-                {
-                    append_default_read_only_path_if_no_explicit_rule(
-                        &mut file_system_policy.entries,
-                        protected_path,
-                    );
-                }
-            }
-        }
+    pub fn workspace_write(
+        writable_roots: &[AbsolutePathBuf],
+        exclude_tmpdir_env_var: bool,
+        exclude_slash_tmp: bool,
+    ) -> Self {
+        Self::workspace_write_with_symbolic_metadata(
+            writable_roots,
+            exclude_tmpdir_env_var,
+            exclude_slash_tmp,
+            true,
+        )
+    }
 
-        file_system_policy
+    pub fn from_legacy_sandbox_policy_for_cwd(sandbox_policy: &SandboxPolicy, cwd: &Path) -> Self {
+        from_legacy_sandbox_policy_for_cwd_inner(sandbox_policy, cwd, true)
     }
 
     pub fn has_full_disk_read_access(&self) -> bool {
@@ -668,33 +577,6 @@ impl FileSystemSandboxPolicy {
         )
     }
 
-    pub fn materialize_project_roots_with_cwd(mut self, cwd: &Path) -> Self {
-        let cwd = AbsolutePathBuf::from_absolute_path(cwd).ok();
-        for entry in &mut self.entries {
-            match &entry.path {
-                FileSystemPath::Special {
-                    value: FileSystemSpecialPath::ProjectRoots { .. },
-                } => {
-                    if let Some(path) = resolve_file_system_path(&entry.path, cwd.as_ref()) {
-                        entry.path = FileSystemPath::Path { path };
-                    }
-                }
-                FileSystemPath::GlobPattern { pattern } => {
-                    if let (Some(cwd), Some(subpath)) =
-                        (cwd.as_ref(), parse_project_roots_glob_pattern(pattern))
-                    {
-                        entry.path = FileSystemPath::GlobPattern {
-                            pattern: resolve_project_roots_glob_pattern(subpath, cwd),
-                        };
-                    }
-                }
-                FileSystemPath::Special { value: _ } => {}
-                FileSystemPath::Path { .. } => {}
-            }
-        }
-        self
-    }
-
     pub fn materialize_project_roots_with_workspace_roots(
         mut self,
         workspace_roots: &[AbsolutePathBuf],
@@ -751,21 +633,6 @@ impl FileSystemSandboxPolicy {
         self
     }
 
-    pub fn with_materialized_project_roots_for_workspace_roots(
-        mut self,
-        workspace_roots: &[AbsolutePathBuf],
-    ) -> Self {
-        let materialized = self
-            .clone()
-            .materialize_project_roots_with_workspace_roots(workspace_roots);
-        for entry in materialized.entries {
-            if !self.entries.contains(&entry) {
-                self.entries.push(entry);
-            }
-        }
-        self
-    }
-
     pub fn with_additional_readable_roots(
         mut self,
         cwd: &Path,
@@ -784,55 +651,6 @@ impl FileSystemSandboxPolicy {
                 path: FileSystemPath::Path { path: path.clone() },
                 access: FileSystemAccessMode::Read,
             });
-        }
-
-        self
-    }
-
-    pub fn with_additional_writable_roots(
-        mut self,
-        cwd: &Path,
-        additional_writable_roots: &[AbsolutePathBuf],
-    ) -> Self {
-        for path in additional_writable_roots {
-            if self.can_write_path_with_cwd(path.as_path(), cwd) {
-                continue;
-            }
-
-            self.entries.push(FileSystemSandboxEntry {
-                path: FileSystemPath::Path { path: path.clone() },
-                access: FileSystemAccessMode::Write,
-            });
-        }
-
-        self
-    }
-
-    pub fn with_additional_legacy_workspace_writable_roots(
-        mut self,
-        additional_writable_roots: &[AbsolutePathBuf],
-    ) -> Self {
-        if !matches!(self.kind, FileSystemSandboxKind::Restricted) {
-            return self;
-        }
-
-        for path in additional_writable_roots {
-            if !self.entries.iter().any(|entry| {
-                entry.access.can_write()
-                    && matches!(&entry.path, FileSystemPath::Path { path: existing } if existing == path)
-            }) {
-                self.entries.push(FileSystemSandboxEntry {
-                    path: FileSystemPath::Path { path: path.clone() },
-                    access: FileSystemAccessMode::Write,
-                });
-            }
-
-            for protected_path in default_read_only_subpaths_for_writable_root(path, false) {
-                append_default_read_only_path_if_no_explicit_rule(
-                    &mut self.entries,
-                    protected_path,
-                );
-            }
         }
 
         self
@@ -858,10 +676,6 @@ impl FileSystemSandboxPolicy {
         self.semantic_signature(cwd)
             != legacy_runtime_file_system_policy_for_cwd(&legacy_policy, cwd)
                 .semantic_signature(cwd)
-    }
-
-    pub fn is_semantically_equivalent_to(&self, other: &Self, cwd: &Path) -> bool {
-        self.semantic_signature(cwd) == other.semantic_signature(cwd)
     }
 
     pub fn get_readable_roots_with_cwd(&self, cwd: &Path) -> Vec<AbsolutePathBuf> {
@@ -1459,73 +1273,45 @@ pub(crate) fn default_read_only_subpaths_for_writable_root(
     dedup_absolute_paths(subpaths, false)
 }
 
+fn from_legacy_sandbox_policy_for_cwd_inner(
+    sandbox_policy: &SandboxPolicy,
+    cwd: &Path,
+    include_symbolic_metadata: bool,
+) -> FileSystemSandboxPolicy {
+    let mut file_system_policy = match sandbox_policy {
+        SandboxPolicy::WorkspaceWrite {
+            writable_roots,
+            exclude_tmpdir_env_var,
+            exclude_slash_tmp,
+            ..
+        } => FileSystemSandboxPolicy::workspace_write_with_symbolic_metadata(
+            writable_roots,
+            *exclude_tmpdir_env_var,
+            *exclude_slash_tmp,
+            include_symbolic_metadata,
+        ),
+        _ => FileSystemSandboxPolicy::from(sandbox_policy),
+    };
+
+    if matches!(sandbox_policy, SandboxPolicy::WorkspaceWrite { .. })
+        && let Ok(cwd_root) = AbsolutePathBuf::from_absolute_path(cwd)
+    {
+        for protected_path in default_read_only_subpaths_for_writable_root(&cwd_root, true) {
+            append_default_read_only_path_if_no_explicit_rule(
+                &mut file_system_policy.entries,
+                protected_path,
+            );
+        }
+    }
+
+    file_system_policy
+}
+
 fn legacy_runtime_file_system_policy_for_cwd(
     sandbox_policy: &SandboxPolicy,
     cwd: &Path,
 ) -> FileSystemSandboxPolicy {
-    let SandboxPolicy::WorkspaceWrite {
-        writable_roots,
-        exclude_tmpdir_env_var,
-        exclude_slash_tmp,
-        ..
-    } = sandbox_policy
-    else {
-        return FileSystemSandboxPolicy::from(sandbox_policy);
-    };
-
-    let mut entries = vec![
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::Root,
-            },
-            access: FileSystemAccessMode::Read,
-        },
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::project_roots(None),
-            },
-            access: FileSystemAccessMode::Write,
-        },
-    ];
-
-    if !*exclude_slash_tmp {
-        entries.push(FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::SlashTmp,
-            },
-            access: FileSystemAccessMode::Write,
-        });
-    }
-    if !*exclude_tmpdir_env_var {
-        entries.push(FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::Tmpdir,
-            },
-            access: FileSystemAccessMode::Write,
-        });
-    }
-    entries.extend(
-        writable_roots
-            .iter()
-            .cloned()
-            .map(|path| FileSystemSandboxEntry {
-                path: FileSystemPath::Path { path },
-                access: FileSystemAccessMode::Write,
-            }),
-    );
-
-    if let Ok(cwd_root) = AbsolutePathBuf::from_absolute_path(cwd) {
-        for protected_path in default_read_only_subpaths_for_writable_root(&cwd_root, true) {
-            append_default_read_only_path_if_no_explicit_rule(&mut entries, protected_path);
-        }
-    }
-    for writable_root in writable_roots {
-        for protected_path in default_read_only_subpaths_for_writable_root(writable_root, false) {
-            append_default_read_only_path_if_no_explicit_rule(&mut entries, protected_path);
-        }
-    }
-
-    FileSystemSandboxPolicy::restricted(entries)
+    from_legacy_sandbox_policy_for_cwd_inner(sandbox_policy, cwd, false)
 }
 
 fn append_default_read_only_project_root_subpath_if_no_explicit_rule(
@@ -2010,14 +1796,7 @@ mod tests {
             file_system_policy,
             FileSystemSandboxPolicy::restricted(expected_entries)
         );
-        assert_eq!(
-            forbidden_agent_metadata_write(
-                Path::new(".git/config"),
-                relative_cwd,
-                &file_system_policy,
-            ),
-            Some(".git")
-        );
+        assert!(!file_system_policy.can_write_path_with_cwd(Path::new(".git/config"), relative_cwd));
         assert!(
             !file_system_policy
                 .can_write_path_with_cwd(Path::new(".codex/config.toml"), relative_cwd,)
@@ -2489,8 +2268,9 @@ mod tests {
         reordered_entries.reverse();
         let reordered = FileSystemSandboxPolicy::restricted(reordered_entries);
 
-        assert!(
-            legacy_order.is_semantically_equivalent_to(&reordered, cwd.path()),
+        assert_eq!(
+            legacy_order.semantic_signature(cwd.path()),
+            reordered.semantic_signature(cwd.path()),
             "entry order should not affect filesystem semantics"
         );
         assert_eq!(
@@ -2670,56 +2450,6 @@ mod tests {
     }
 
     #[test]
-    fn with_additional_writable_roots_skips_existing_effective_access() {
-        let cwd = TempDir::new().expect("tempdir");
-        let cwd_root = AbsolutePathBuf::from_absolute_path(cwd.path()).expect("absolute cwd");
-        let policy = FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::project_roots(None),
-            },
-            access: FileSystemAccessMode::Write,
-        }]);
-
-        let actual = policy
-            .clone()
-            .with_additional_writable_roots(cwd.path(), std::slice::from_ref(&cwd_root));
-
-        assert_eq!(actual, policy);
-    }
-
-    #[test]
-    fn with_additional_writable_roots_adds_new_root() {
-        let temp_dir = TempDir::new().expect("tempdir");
-        let cwd = temp_dir.path().join("workspace");
-        let extra = AbsolutePathBuf::from_absolute_path(temp_dir.path().join("extra"))
-            .expect("resolve extra root");
-        let policy = FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::project_roots(None),
-            },
-            access: FileSystemAccessMode::Write,
-        }]);
-
-        let actual = policy.with_additional_writable_roots(&cwd, std::slice::from_ref(&extra));
-
-        assert_eq!(
-            actual,
-            FileSystemSandboxPolicy::restricted(vec![
-                FileSystemSandboxEntry {
-                    path: FileSystemPath::Special {
-                        value: FileSystemSpecialPath::project_roots(None),
-                    },
-                    access: FileSystemAccessMode::Write,
-                },
-                FileSystemSandboxEntry {
-                    path: FileSystemPath::Path { path: extra },
-                    access: FileSystemAccessMode::Write,
-                },
-            ])
-        );
-    }
-
-    #[test]
     fn materialize_project_roots_with_workspace_roots_expands_exact_and_glob_entries() {
         let temp_dir = TempDir::new().expect("tempdir");
         let first = AbsolutePathBuf::from_absolute_path(temp_dir.path().join("first"))
@@ -2741,7 +2471,7 @@ mod tests {
             },
             FileSystemSandboxEntry {
                 path: FileSystemPath::GlobPattern {
-                    pattern: project_roots_glob_pattern(Path::new("**/*.env")),
+                    pattern: "codex-project-roots://**/*.env".to_string(),
                 },
                 access: FileSystemAccessMode::Deny,
             },
@@ -2804,125 +2534,9 @@ mod tests {
     }
 
     #[test]
-    fn materialize_project_roots_with_cwd_expands_symbolic_glob_entries() {
-        let cwd = TempDir::new().expect("tempdir");
-        let policy = FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry {
-            path: FileSystemPath::GlobPattern {
-                pattern: project_roots_glob_pattern(Path::new("**/*.env")),
-            },
-            access: FileSystemAccessMode::Deny,
-        }]);
-
-        let actual = policy.materialize_project_roots_with_cwd(cwd.path());
-
-        assert_eq!(
-            actual,
-            FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry {
-                path: FileSystemPath::GlobPattern {
-                    pattern: AbsolutePathBuf::resolve_path_against_base("**/*.env", cwd.path())
-                        .to_string_lossy()
-                        .into_owned(),
-                },
-                access: FileSystemAccessMode::Deny,
-            }])
-        );
-    }
-
-    #[test]
-    fn with_additional_legacy_workspace_writable_roots_protects_metadata() {
-        let temp_dir = TempDir::new().expect("tempdir");
-        let extra = AbsolutePathBuf::from_absolute_path(temp_dir.path().join("extra"))
-            .expect("resolve extra root");
-        std::fs::create_dir_all(extra.join(".git")).expect("create .git dir");
-        let policy = FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::project_roots(None),
-            },
-            access: FileSystemAccessMode::Write,
-        }]);
-
-        let actual =
-            policy.with_additional_legacy_workspace_writable_roots(std::slice::from_ref(&extra));
-
-        assert_eq!(
-            actual,
-            FileSystemSandboxPolicy::restricted(vec![
-                FileSystemSandboxEntry {
-                    path: FileSystemPath::Special {
-                        value: FileSystemSpecialPath::project_roots(None),
-                    },
-                    access: FileSystemAccessMode::Write,
-                },
-                FileSystemSandboxEntry {
-                    path: FileSystemPath::Path {
-                        path: extra.clone()
-                    },
-                    access: FileSystemAccessMode::Write,
-                },
-                FileSystemSandboxEntry {
-                    path: FileSystemPath::Path {
-                        path: extra.join(".git")
-                    },
-                    access: FileSystemAccessMode::Read,
-                },
-            ])
-        );
-    }
-
-    #[test]
     fn file_system_access_mode_orders_by_conflict_precedence() {
         assert!(FileSystemAccessMode::Write > FileSystemAccessMode::Read);
         assert!(FileSystemAccessMode::Deny > FileSystemAccessMode::Write);
-    }
-
-    #[test]
-    fn legacy_bridge_preserves_explicit_deny_entries() {
-        let denied = AbsolutePathBuf::try_from("/tmp/private").expect("absolute path");
-        let existing = FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry {
-            path: FileSystemPath::Path {
-                path: denied.clone(),
-            },
-            access: FileSystemAccessMode::Deny,
-        }]);
-
-        let rebuilt = FileSystemSandboxPolicy::from_legacy_sandbox_policy_preserving_deny_entries(
-            &SandboxPolicy::new_workspace_write_policy(),
-            Path::new("/tmp/workspace"),
-            &existing,
-        );
-
-        assert!(
-            rebuilt.entries.iter().any(|entry| {
-                entry.path
-                    == FileSystemPath::Path {
-                        path: denied.clone(),
-                    }
-                    && entry.access == FileSystemAccessMode::Deny
-            }),
-            "expected explicit deny entry to be preserved"
-        );
-    }
-
-    #[test]
-    fn preserving_deny_entries_keeps_unrestricted_policy_enforceable() {
-        let deny_entry = unreadable_glob_entry("/tmp/project/**/*.env".to_string());
-        let mut existing = FileSystemSandboxPolicy::restricted(vec![deny_entry.clone()]);
-        existing.glob_scan_max_depth = Some(2);
-        let mut replacement = FileSystemSandboxPolicy::unrestricted();
-
-        replacement.preserve_deny_read_restrictions_from(&existing);
-
-        let mut expected = FileSystemSandboxPolicy::restricted(vec![
-            FileSystemSandboxEntry {
-                path: FileSystemPath::Special {
-                    value: FileSystemSpecialPath::Root,
-                },
-                access: FileSystemAccessMode::Write,
-            },
-            deny_entry,
-        ]);
-        expected.glob_scan_max_depth = Some(2);
-        assert_eq!(replacement, expected);
     }
 
     fn deny_policy(path: &Path) -> FileSystemSandboxPolicy {

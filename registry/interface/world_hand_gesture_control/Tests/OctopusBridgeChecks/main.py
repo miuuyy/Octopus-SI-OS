@@ -144,6 +144,8 @@ def run_check():
             env=environment,
         )
         try:
+            ready = read_json_line(process.stdout)
+            assert ready == {"kind": "ready"}
             socket_path = var_dir / "airhand.sock"
             wait_for_socket(process, socket_path)
             client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -242,16 +244,17 @@ def run_check():
                 "source_movement_seq": 2,
                 "status": "accepted",
             }
-            hand_verdict(process, result_arrival["request_id"], 8)
-            result_ack = json.loads(stream.readline())
-            assert result_ack["source_movement_seq"] == 2
-
             malformed_hash = write_cached_artifact(
                 blobs_dir,
                 "hand_gesture_control.command",
                 {"schema_version": 1, "command": "tracking.toggle", "arguments": {}},
             )
             append_outbound(movements, 3, malformed_hash)
+            assert not select.select([client], [], [], 0.1)[0]
+            hand_verdict(process, result_arrival["request_id"], 8)
+            result_ack = json.loads(stream.readline())
+            assert result_ack["source_movement_seq"] == 2
+
             failure_arrival = read_json_line(process.stdout)
             failure_manifest = json.loads(
                 pathlib.Path(failure_arrival["artifact_manifest_path"]).read_text()
@@ -260,27 +263,15 @@ def run_check():
             failure_payload = json.loads(pathlib.Path(failure_manifest["payload_path"]).read_text())
             assert failure_payload["source_movement_seq"] == 3
             assert failure_payload["failure_class"] == "boundary_rejected"
-            hand_verdict(process, failure_arrival["request_id"], 9)
-
-            deadline = time.monotonic() + 2
-            cursor_path = var_dir / "ledger-cursor.json"
-            while True:
-                cursor = json.loads(cursor_path.read_text())
-                if cursor["next_seq"] == 4:
-                    break
-                if time.monotonic() > deadline:
-                    raise RuntimeError("cursor did not commit the rejected command")
-                time.sleep(0.01)
-            assert cursor["offset"] == movements.stat().st_size
-            state = json.loads((var_dir / "bridge-state.json").read_text())
-            assert state["app_connected"] is True
-            assert state["pending_command_seq"] is None
             append_outbound(
                 movements,
                 4,
                 command_hash,
                 runtime={"interface": "world_hand_gesture_control"},
             )
+            assert not select.select([client], [], [], 0.1)[0]
+            hand_verdict(process, failure_arrival["request_id"], 9)
+
             deadline = time.monotonic() + 2
             while process.poll() is None and time.monotonic() <= deadline:
                 time.sleep(0.01)

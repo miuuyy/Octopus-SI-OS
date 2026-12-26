@@ -70,16 +70,6 @@ function liveEventIdentity(eventData: Record<string, unknown>, eventKind: ChatRu
   };
 }
 
-export function interfaceRolesFromProjection(value: unknown): Record<string, string> {
-  const projection = eventRecord(value);
-  const rows = Array.isArray(projection.interfaces) ? projection.interfaces : [];
-  return Object.fromEntries(rows.flatMap((value) => {
-    const row = eventRecord(value);
-    const interfaceId = eventString(row.rule_id ?? row.id);
-    return interfaceId ? [[interfaceId, eventString(row.role)]] : [];
-  }));
-}
-
 export function toolPresentationsFromProjection(toolsValue: unknown): ChatToolPresentationIndex {
   const toolsProjection = eventRecord(toolsValue);
   const rows = Array.isArray(toolsProjection.tools) ? toolsProjection.tools : [];

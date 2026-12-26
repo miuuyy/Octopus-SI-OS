@@ -6,93 +6,79 @@ use octopus_interface_transport::local_pipe::LocalListener as ProviderTestListen
 #[path = "../../../../../world_operator_chat/packages/octopus-operator-chat-client/tests/support/composition_fixture.rs"]
 mod terminal_composition;
 
+fn run_native_terminal_handoff_phases(phases: &[Option<usize>]) {
+    let phases = phases.to_vec();
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            for phase in phases {
+                runtime.block_on(native_terminal_handoff_cases(phase));
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[test]
 fn native_terminal_answer_and_closure_reach_the_real_authoring_gate() {
-    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
-            .block_on(native_terminal_handoff_cases(None));
-    }).unwrap().join().unwrap();
+    run_native_terminal_handoff_phases(&[None]);
 }
 
 #[test]
 fn native_progress_is_admitted_before_the_next_provider_output() {
-    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
-            .block_on(native_terminal_handoff_cases(Some(25)));
-    }).unwrap().join().unwrap();
+    run_native_terminal_handoff_phases(&[Some(25)]);
 }
 
 #[test]
 fn trailing_progress_after_turn_output_closes_terminal_handoff() {
-    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(native_terminal_handoff_cases(Some(30)));
-    }).unwrap().join().unwrap();
+    run_native_terminal_handoff_phases(&[Some(30)]);
 }
 
 #[test]
 fn registry_unstable_pending_keeps_native_turn_and_delivers_exact_tool_output() {
-    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
-            .block_on(native_terminal_handoff_cases(Some(26)));
-    }).unwrap().join().unwrap();
+    run_native_terminal_handoff_phases(&[Some(26)]);
 }
 
 #[test]
 fn late_parallel_call_continues_its_completed_source_through_run_authoring() {
-    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
-            .block_on(native_terminal_handoff_cases(Some(27)));
-    }).unwrap().join().unwrap();
+    run_native_terminal_handoff_phases(&[Some(27)]);
 }
 
 #[test]
 fn a_turn_ending_on_the_earlier_parallel_calls_result_hands_its_answer() {
-    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
-            .block_on(native_terminal_handoff_cases(Some(28)));
-    }).unwrap().join().unwrap();
+    run_native_terminal_handoff_phases(&[Some(28)]);
 }
 
 #[test]
 fn a_turn_failing_on_the_earlier_parallel_calls_result_hands_its_error() {
-    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
-            .block_on(native_terminal_handoff_cases(Some(29)));
-    }).unwrap().join().unwrap();
+    run_native_terminal_handoff_phases(&[Some(29)]);
 }
 
 #[test]
 fn a_late_tool_result_is_admitted_after_an_earlier_source_sealed_the_turn() {
-    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
-            .block_on(native_terminal_handoff_cases(Some(31)));
-    }).unwrap().join().unwrap();
+    run_native_terminal_handoff_phases(&[Some(31)]);
 }
 
 #[test]
 fn a_late_parallel_result_preserves_the_next_wait_across_restart() {
-    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
-            .block_on(native_terminal_handoff_cases(Some(32)));
-    }).unwrap().join().unwrap();
+    run_native_terminal_handoff_phases(&[Some(32)]);
 }
 
 include!("retained_native_delivery.rs");
 
 #[test]
 fn a_restored_wait_finds_a_result_already_read_before_restart() {
-    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
-            .block_on(native_terminal_handoff_cases(Some(4)));
-    }).unwrap().join().unwrap();
+    run_native_terminal_handoff_phases(&[Some(4)]);
 }
 
 #[test]
 fn a_recorded_late_result_reconciles_its_context_once() {
-    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        for phase in [33, 34] { runtime.block_on(native_terminal_handoff_cases(Some(phase))); }
-    }).unwrap().join().unwrap();
+    run_native_terminal_handoff_phases(&[Some(33), Some(34)]);
 }
 include!("late_call_continuation.rs");
 include!("earlier_parallel_result.rs");
@@ -301,27 +287,107 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
         }).collect();
         InterfaceInvocationEnvelope {artifact:row.artifact.clone().unwrap(),artifact_file:file,artifact_binding_payloads:payloads,metadata:Some(metadata)}
     }
+    fn find_hand_in_call_for_before(
+        calls: &Path,
+        before: &[u8],
+    ) -> (InterfaceArtifactFile, serde_json::Value, serde_json::Value) {
+        let before_hash = ContentHash::of_bytes(before).to_hex();
+        let (file, call_value) = std::fs::read_dir(calls)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.to_string_lossy().ends_with(".artifact.json"))
+            .find_map(|path| {
+                let file = InterfaceArtifactFile::new(path).unwrap();
+                let value: serde_json::Value =
+                    serde_json::from_slice(&file.read_payload_bytes().unwrap()).unwrap();
+                let target = &value["arguments"]["writes"][1];
+                (target["expected_before_hash"] == before_hash).then_some((file, value))
+            })
+            .unwrap();
+        let target = &call_value["arguments"]["writes"][1];
+        let mut candidate: serde_json::Value = serde_json::from_slice(before).unwrap();
+        json_patch::patch(
+            &mut candidate,
+            &serde_json::from_value::<json_patch::Patch>(target["patch"].clone()).unwrap(),
+        )
+        .unwrap();
+        (file, call_value, candidate)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn write_forged_hand_in_call(
+        ctx: &InterfaceLiftContext,
+        calls: &Path,
+        run_path: &Path,
+        descriptor: &InterfaceDescriptor,
+        run: &RunId,
+        before: &[u8],
+        call_value: &serde_json::Value,
+        mut candidate: serde_json::Value,
+        forged: &InterfaceArtifactFile,
+        call_label: &str,
+    ) -> (octopus_run_authoring::CheckedRunEdit, InterfaceArtifactFile) {
+        let reference = cache_artifact(ctx, forged);
+        let old = candidate["interface_state"][descriptor.id.as_str()]["pending_handoff"]["items"]
+            [0]["artifact_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let generation = candidate["interface_state"][descriptor.id.as_str()]
+            ["authoring_generation"]
+            .as_u64()
+            .unwrap();
+        let prefix = |id: &str| {
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            hash.update(run.as_str().as_bytes());
+            hash.update([0]);
+            hash.update(id.as_bytes());
+            hash.update([0]);
+            hash.update(generation.to_le_bytes());
+            format!("cp_{}", &hex::encode(hash.finalize())[..20])
+        };
+        let encoded = serde_json::to_string(&candidate)
+            .unwrap()
+            .replace(&prefix(&old), &prefix(reference.id.as_str()))
+            .replace(&old, reference.id.as_str());
+        candidate = serde_json::from_str(&encoded).unwrap();
+        let item = &mut candidate["interface_state"][descriptor.id.as_str()]["pending_handoff"]
+            ["items"][0];
+        item["artifact_content_hash"] = json!(reference.content.to_hex());
+        item["manifest_relative_path"] = json!(forged
+            .manifest_path()
+            .canonicalize()
+            .unwrap()
+            .strip_prefix(ctx.interface_var_dir().canonicalize().unwrap())
+            .unwrap());
+        let target = &call_value["arguments"]["writes"][1];
+        let edit = octopus_run_authoring::CheckedRunEdit::prepare_with_format(
+            run_path.canonicalize().unwrap(),
+            before,
+            candidate,
+            call_value["correlation_id"].as_str().unwrap().into(),
+            serde_json::from_value(target["json_format"].clone()).unwrap(),
+        )
+        .unwrap();
+        let mut value = call_value.clone();
+        let target = &mut value["arguments"]["writes"][1];
+        target["patch"] = serde_json::to_value(&edit.patch).unwrap();
+        target["expected_after_hash"] = json!(edit.after_hash);
+        let attempt = artifact(calls, call_label, value);
+        (edit, attempt)
+    }
     async fn assert_saved_snapshot_authority(
         ctx:&InterfaceLiftContext,root:&Path,run_path:&Path,descriptor:&InterfaceDescriptor,run:&RunId,
         envelope:&InterfaceInvocationEnvelope,result_seq:u64,pinned:&[u8],selected:&[u8],ledger:&[u8],
         saved:&octopus_run_authoring::PendingSourceWithdrawal,authoring_id:&InterfaceId,phase:usize,stop_seq:u64,
         receiver:&mut tokio::sync::mpsc::Receiver<octopus_interface_transport::InterfaceActivationArrival>,
     ) {
-    use octopus_run_authoring::{CheckedRunEdit,CheckedRunEvidence,declared_provider_run_writer,RunAuthoringProfile};
+    use octopus_run_authoring::{CheckedRunEvidence,declared_provider_run_writer,RunAuthoringProfile};
     let profile:RunAuthoringProfile=serde_json::from_value(descriptor.interface_driver_config.as_ref().unwrap().private_config["run_authoring_profile"].clone()).unwrap();
     let installed_record=RunRecord::from_bytes(selected).unwrap();
     let writer=declared_provider_run_writer(&installed_record,&descriptor.id,&profile).unwrap();
     let calls=root.join("hand-in").join(authoring_id.as_str());
-    let (call_file,call_value)=std::fs::read_dir(&calls).unwrap().map(|entry|entry.unwrap().path())
-        .filter(|path|path.to_string_lossy().ends_with(".artifact.json")).find_map(|path| {
-            let file=InterfaceArtifactFile::new(path).unwrap();
-            let value:serde_json::Value=serde_json::from_slice(&file.read_payload_bytes().unwrap()).unwrap();
-            let target=&value["arguments"]["writes"][1];
-            (target["expected_before_hash"]==ContentHash::of_bytes(&selected).to_hex()).then_some((file,value))
-        }).unwrap();
-    let target=&call_value["arguments"]["writes"][1];
-    let mut candidate:serde_json::Value=serde_json::from_slice(&selected).unwrap();
-    json_patch::patch(&mut candidate,&serde_json::from_value::<json_patch::Patch>(target["patch"].clone()).unwrap()).unwrap();
+    let (call_file,call_value,candidate)=find_hand_in_call_for_before(&calls,selected);
     let pending=&candidate["interface_state"][descriptor.id.as_str()]["pending_handoff"];
     let original:serde_json::Value=serde_json::from_slice(&saved.closure.read_payload_bytes().unwrap()).unwrap();
     let head=pending["withdrawal"]["parent"].clone();assert!(head.is_object());
@@ -343,18 +409,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
         }
         if fault=="delta" {payload["session_context"]["artifacts"].as_array_mut().unwrap().reverse();}
         let forged=artifact(&ctx.interface_var_dir().join(format!("snapshot-{fault}")),TURN_INTERRUPTED_RESULT_LABEL,payload);
-        let reference=cache_artifact(&ctx,&forged);
-        let old=pending["items"][0]["artifact_id"].as_str().unwrap();
-        let prefix=|id:&str| {use sha2::{Digest,Sha256};let mut h=Sha256::new();h.update(run.as_str().as_bytes());h.update([0]);h.update(id.as_bytes());h.update([0]);h.update(changed["interface_state"][descriptor.id.as_str()]["authoring_generation"].as_u64().unwrap().to_le_bytes());format!("cp_{}",&hex::encode(h.finalize())[..20])};
-        let encoded=serde_json::to_string(&changed).unwrap().replace(&prefix(old),&prefix(reference.id.as_str())).replace(old,reference.id.as_str());
-        changed=serde_json::from_str(&encoded).unwrap();
-        let item=&mut changed["interface_state"][descriptor.id.as_str()]["pending_handoff"]["items"][0];
-        item["artifact_content_hash"]=json!(reference.content.to_hex());
-        item["manifest_relative_path"]=json!(forged.manifest_path().canonicalize().unwrap().strip_prefix(ctx.interface_var_dir().canonicalize().unwrap()).unwrap());
-        let edit=CheckedRunEdit::prepare_with_format(run_path.canonicalize().unwrap(),&selected,changed,call_value["correlation_id"].as_str().unwrap().into(),serde_json::from_value(target["json_format"].clone()).unwrap()).unwrap();
-        let mut value=call_value.clone();let target=&mut value["arguments"]["writes"][1];
-        target["patch"]=serde_json::to_value(&edit.patch).unwrap();target["expected_after_hash"]=json!(edit.after_hash);
-        let attempt=artifact(&calls,&writer.call_label,value);
+        let (edit,attempt)=write_forged_hand_in_call(ctx,&calls,run_path,descriptor,run,selected,&call_value,changed,&forged,&writer.call_label);
         let probe=ProviderHandoffSession::new(&ctx).unwrap().from_invocation(&ctx,&descriptor,&run,&envelope,result_seq,&pinned).unwrap();
         let error=match Box::pin(probe.pending_source_withdrawal()).await {Err(error)=>error,Ok(_)=>panic!("forged snapshot accepted: {fault}")};
         assert!(error.contains(if fault=="delta" {"exact source context parent and delta"} else {"exact predecessor snapshot parent or complete dynamic replacement set"}),"{fault}: {error}");
@@ -679,9 +734,13 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
                 let body=octopus_system_room_env::execute_file_write_result(&input,&operation.effect.arguments,&["system_room".into()],
                     &BTreeMap::from([("run_records_root".into(),root.join("runs"))]),&root.join("native-create-effect"),1<<24).unwrap();
                 assert_eq!(body["writes"].as_array().unwrap().len(),44);
-                if let crate::run_affordances::NativePhase::Writing {files,..}=&operation.state {
+                if let crate::run_affordances::NativePhase::PinnedApplying {files,..}=&operation.state {
                     for (actual,expected) in body["writes"].as_array().unwrap().iter().zip(files) {
-                        assert_eq!(*actual,serde_json::to_value(expected).unwrap());
+                        assert_eq!(actual["path"],json!(expected.path));
+                        assert_eq!(actual["before_hash"],json!(expected.before_hash));
+                        assert_eq!(actual["after_hash"],json!(expected.after_hash));
+                        assert_eq!(actual["bytes"],json!(expected.bytes));
+                        assert_eq!(actual["outcome"],"applied");
                     }
                 }
                 let result_label=format!("{}.result",operation.effect.tool);
@@ -867,7 +926,7 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
             } else {(first,input,source)};
             state["context_generation"]=json!(before_context+1);
             let native_plan = if (5..=13).contains(&phase) {
-                use crate::run_affordances::{NativePending,NativeEffect,NativePhase,FileProof,CreatedRun};
+                use crate::run_affordances::{FileProof, NativeEffect, NativePending, NativePhase};
                 let mut files=(0..44).map(|index| {
                     let content=if index==0 {json!({"id":"installed_child","ee":record.ee,"worker":record.worker,"trace":record.trace,"status":"idle","checkpoints":[],"active_checkpoints":[]}).to_string()} else {format!("created file {index}")};
                     let path=root.canonicalize().unwrap().join("runs").join(if index==0 {"installed_child.json".to_string()} else {format!("installed-{index}.txt")});
@@ -879,10 +938,33 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
                     .filter_map(serde_json::Value::as_str).collect::<Vec<_>>();
                 let tool=tools.iter().find(|id|id.starts_with("file.write")).unwrap().to_string();
                 let sender=tools.iter().find(|id|id.starts_with("artifact.send")).unwrap().to_string();
+                let validation_empty = root.join("validation-empty");
+                let validation_roots = octopus_operator_chat_client::run_composition::RegistryValidationRoots {
+                    registry_root: validation_empty.join("registry"),
+                    ee_instances_root: validation_empty.join("ees"),
+                    run_records_root: validation_empty.join("runs"),
+                };
+                for dir in [&validation_roots.registry_root, &validation_roots.ee_instances_root, &validation_roots.run_records_root] {
+                    std::fs::create_dir_all(dir).unwrap();
+                }
+                let allowed_issues = octopus_operator_chat_client::run_composition::validate_registry_candidate(&validation_roots, &[])
+                    .unwrap()
+                    .stages[0]
+                    .issues
+                    .clone();
+                let write_correlation = format!("{}:write", crate::run_affordances::call_identity(run.as_str(), "native-create").unwrap());
                 let operation=NativePending {call_id:"native-create".into(),operation_name:"create_run".into(),source_run:run.to_string(),
-                    effect:NativeEffect {tool:tool.clone(),correlation_id:"native-create:write".into(),arguments:json!({"writes":files.iter().map(|(file,content)|json!({"path":file.path,"content":content,"expected_before_hash":null})).collect::<Vec<_>>()})},
-                    state:NativePhase::Writing {created:CreatedRun {run_id:"installed_child".into(),worker_interface_id:record.worker.to_string(),provider_interface_id:descriptor.id.to_string(),receive_interface_id:"seed_target".into(),return_interface_ids:vec![],model:"fixture".into(),reasoning_effort:"high".into(),service_tier:None},
-                        files:files.into_iter().map(|(file,_)|file).collect(),seed:NativeEffect {tool:sender,correlation_id:"native-create:seed".into(),arguments:json!({"interface":"seed_target","text":"start"})},outgoing_bindings:vec![]} };
+                    effect:NativeEffect {tool:tool.clone(),correlation_id:write_correlation,arguments:json!({"ordered":true,"writes":files.iter().map(|(file,content)|json!({"path":file.path,"content":content,"expected_before_content":null,"expected_before_hash":null})).collect::<Vec<_>>()})},
+                    state:NativePhase::PinnedApplying {
+                        created:json!({"run_id":"installed_child","worker_interface_id":record.worker.to_string(),"provider_interface_id":descriptor.id.to_string(),"receive_interface_id":"seed_target","return_interface_ids":[],"model":"fixture","reasoning_effort":"high","service_tier":null}),
+                        files:files.into_iter().map(|(file,_)|file).collect(),
+                        publication_read_refs:vec![],
+                        validation_roots,
+                        allowed_issues,
+                        checked_subjects:vec![],
+                        seed:Some(NativeEffect {tool:sender,correlation_id:"native-create:seed".into(),arguments:json!({"interface":"seed_target","text":"start"})}),
+                        outgoing_bindings:vec![],
+                    } };
                 state["pending"]=json!({"kind":"dynamic_tool","turn_id":"turn-a","call_id":operation.effect.correlation_id,"tool":operation.effect.tool,"native_operation":operation});
                 Some(operation)
             } else {None};
@@ -1155,30 +1237,13 @@ async fn native_terminal_handoff_cases(selected_phase: Option<usize>) {
                         let before=std::fs::read(run_path).unwrap();let ledger=std::fs::read(&ctx.movements_path).unwrap();
                         let journal_bytes=std::fs::read(interrupted_effect_journal_path(ctx,run)).unwrap();
                         let calls=root.join("hand-in").join(authoring_id.as_str());
-                        let (file,call)=std::fs::read_dir(&calls).unwrap().map(|entry|entry.unwrap().path())
-                            .filter(|path|path.to_string_lossy().ends_with(".artifact.json")).find_map(|path| {
-                                let file=InterfaceArtifactFile::new(path).unwrap();let value:serde_json::Value=serde_json::from_slice(&file.read_payload_bytes().unwrap()).unwrap();
-                                let target=&value["arguments"]["writes"][1];
-                                (target["expected_before_hash"]==ContentHash::of_bytes(&before).to_hex()).then_some((file,value))
-                            }).unwrap();
-                        let target=&call["arguments"]["writes"][1];
-                        let mut candidate:serde_json::Value=serde_json::from_slice(&before).unwrap();
-                        json_patch::patch(&mut candidate,&serde_json::from_value::<json_patch::Patch>(target["patch"].clone()).unwrap()).unwrap();
+                        let (file,call,candidate)=find_hand_in_call_for_before(&calls,&before);
                         let mut payload:serde_json::Value=serde_json::from_slice(&saved.closure.as_ref().unwrap().read_payload_bytes().unwrap()).unwrap();
                         payload["correlation_id"]=json!("forged-saved-call");
                         let forged=artifact(&ctx.interface_var_dir().join("forged-settlement"),TURN_INTERRUPTED_RESULT_LABEL,payload);
-                        let reference=cache_artifact(ctx,&forged);
-                        let old=candidate["interface_state"][descriptor.id.as_str()]["pending_handoff"]["items"][0]["artifact_id"].as_str().unwrap();
-                        let prefix=|id:&str| {use sha2::{Digest,Sha256};let mut hash=Sha256::new();hash.update(run.as_str().as_bytes());hash.update([0]);hash.update(id.as_bytes());hash.update([0]);hash.update(candidate["interface_state"][descriptor.id.as_str()]["authoring_generation"].as_u64().unwrap().to_le_bytes());format!("cp_{}",&hex::encode(hash.finalize())[..20])};
-                        let encoded=serde_json::to_string(&candidate).unwrap().replace(&prefix(old),&prefix(reference.id.as_str())).replace(old,reference.id.as_str());candidate=serde_json::from_str(&encoded).unwrap();
-                        let item=&mut candidate["interface_state"][descriptor.id.as_str()]["pending_handoff"]["items"][0];
-                        item["artifact_content_hash"]=json!(reference.content.to_hex());item["manifest_relative_path"]=json!(forged.manifest_path().canonicalize().unwrap().strip_prefix(ctx.interface_var_dir().canonicalize().unwrap()).unwrap());
-                        let edit=octopus_run_authoring::CheckedRunEdit::prepare_with_format(run_path.canonicalize().unwrap(),&before,candidate,call["correlation_id"].as_str().unwrap().into(),serde_json::from_value(target["json_format"].clone()).unwrap()).unwrap();
-                        let mut changed=call.clone();let target=&mut changed["arguments"]["writes"][1];
-                        target["patch"]=json!(edit.patch);target["expected_after_hash"]=json!(edit.after_hash);
                         let call_label=file.read_manifest().unwrap().label;
                         let hidden=file.manifest_path().with_extension("fixture-held");std::fs::rename(file.manifest_path(),&hidden).unwrap();
-                        let attempt=artifact(&calls,&call_label,changed);
+                        let (_,attempt)=write_forged_hand_in_call(ctx,&calls,run_path,descriptor,run,&before,&call,candidate,&forged,&call_label);
                         let probe=ProviderHandoffSession::new(ctx).unwrap().from_invocation(ctx,descriptor,run,&envelope,result_seq,&pinned).unwrap();
                         assert!(probe.pending_source_settlement().await.unwrap().unwrap().closure.is_some());
                         let error=settle_completed_interrupted_result(ctx,descriptor,run,&turn,&probe,&cold,&journal).await.unwrap_err();

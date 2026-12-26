@@ -1,4 +1,5 @@
 use super::*;
+use crate::browser_consent::BrowserOriginConsentPolicyExt as _;
 use octopus_tool_handlers::ToolResultArtifact;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -29,14 +30,6 @@ impl DownloadImport {
             .map_err(|error| format!("download import record cannot be read: {error}"))?;
         if bytes.len() as u64 > maximum { return Err("download import record exceeds the declared manifest bound".into()); }
         serde_json::from_slice(&bytes).map(Some).map_err(|error| format!("download import record is malformed: {error}"))
-    }
-
-    fn persist(&self, path: &Path, maximum: u64) -> Result<(), String> {
-        let bytes = serde_json::to_vec(self).map_err(|error| error.to_string())?;
-        if bytes.len() as u64 > maximum { return Err("download import record exceeds the declared manifest bound".into()); }
-        let mut file = crate::browser_fs::create(path).map_err(|error| format!("download import record cannot be created: {error}"))?;
-        file.write_all(&bytes).and_then(|()| file.sync_all()).map_err(|error| format!("download import record cannot be synced: {error}"))?;
-        octopus_file_storage::sync_directory_all(path.parent().ok_or("download import record has no owner directory")?).map_err(|error| format!("download import directory cannot be synced: {error}"))
     }
 
     fn restore(&self, root: &Path, decoded: &DecodedRoomInvocation, current: &Value, maximum: u64) -> Result<Value, String> {
@@ -281,7 +274,12 @@ impl BrowserRoom {
                 octopus_file_storage::sync_directory_all(directory)
                     .map_err(|error| format!("download artifact directory cannot be synced: {error}"))?;
             }
-            imported.persist(import_record.as_deref().ok_or("completed download lost its import record location")?, self.environment.host_io_limits.max_manifest_bytes)?;
+            super::filechooser::create_record_bounded(
+                import_record.as_deref().ok_or("completed download lost its import record location")?,
+                &imported,
+                usize::try_from(self.environment.host_io_limits.max_manifest_bytes)
+                    .map_err(|_| "download import manifest bound exceeds usize".to_string())?,
+            )?;
             result["artifact"] = serde_json::to_value(artifact).map_err(|error| error.to_string())?;
             result["path"] = json!(filename);
             result["content_hash"] = json!(blake3::Hasher::finalize(&content).to_hex().as_str());

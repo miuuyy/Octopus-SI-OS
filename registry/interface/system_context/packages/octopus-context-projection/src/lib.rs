@@ -85,25 +85,6 @@ pub struct ContextProjectionConfig {
     pub outcome: Option<OutcomeProjectionConfig>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Snapshot {
-    schema_version: u32,
-    provider_interface: String,
-    #[serde(default)]
-    parent: Option<ArtifactRef>,
-    artifacts: Vec<SnapshotEntry>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SnapshotEntry {
-    label: String,
-    payload: Value,
-    source_artifact: ArtifactRef,
-    source_movement_seq: Option<u64>,
-}
-
 fn exact(value: &str) -> bool {
     !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control)
 }
@@ -300,57 +281,6 @@ fn truncated_middle(value: &Value, limit: usize) -> Result<Value, String> {
         }
         budget = budget * 3 / 4;
     }
-}
-
-pub fn project_context(
-    config: &ContextProjectionConfig,
-    source_ee: &str,
-    label: &str,
-    carrier: &ArtifactRef,
-    source_movement_seq: u64,
-    bytes: &[u8],
-) -> Result<Value, String> {
-    config.validate()?;
-    if label != config.terminal_label || bytes.len() as u64 > config.bounds.max_input_bytes {
-        return Err(
-            "projection input does not match its declared terminal carrier or byte bound".into(),
-        );
-    }
-    let payload: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    let snapshot: Snapshot = serde_json::from_value(
-        payload
-            .get("session_context")
-            .cloned()
-            .ok_or("terminal carrier has no declared context snapshot")?,
-    )
-    .map_err(|e| e.to_string())?;
-    if snapshot.schema_version != 3
-        || snapshot.provider_interface != config.source_provider_interface
-        || snapshot.artifacts.len() > config.bounds.max_snapshot_entries
-    {
-        return Err(
-            "terminal context does not match the exact declared source provider and bounds".into(),
-        );
-    }
-    project_window(
-        config,
-        source_ee,
-        &config.source_worker_interface,
-        carrier,
-        source_movement_seq,
-        &payload,
-        snapshot.parent,
-        &snapshot
-            .artifacts
-            .into_iter()
-            .map(|entry| SessionContextArtifact {
-                label: entry.label,
-                payload: entry.payload.into(),
-                source_artifact: entry.source_artifact,
-                source_movement_seq: entry.source_movement_seq,
-            })
-            .collect::<Vec<_>>(),
-    )
 }
 
 fn project_window(

@@ -126,10 +126,6 @@
 }
 
 .custom-table th {
-  background: var(--oc-color-raised);
-}
-
-.custom-table th {
   background: var(--oc-color-surface);
 }
 

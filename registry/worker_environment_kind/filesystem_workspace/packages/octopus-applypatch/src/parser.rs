@@ -19,8 +19,6 @@ pub(crate) const EOF_MARKER: &str = "*** End of File";
 pub(crate) const CHANGE_CONTEXT_MARKER: &str = "@@ ";
 pub(crate) const EMPTY_CHANGE_CONTEXT_MARKER: &str = "@@";
 
-const PARSE_IN_STRICT_MODE: bool = false;
-
 #[derive(Debug, PartialEq, Error, Clone)]
 pub enum ParseError {
     #[error("invalid patch: {0}")]
@@ -99,15 +97,11 @@ impl UpdateFileChunk {
 }
 
 pub fn parse_patch(patch: &str) -> Result<ApplyPatchArgs, ParseError> {
-    let mode = if PARSE_IN_STRICT_MODE {
-        ParseMode::Strict
-    } else {
-        ParseMode::Lenient
-    };
-    parse_patch_text(patch, mode)
+    parse_patch_text(patch, ParseMode::Lenient)
 }
 
 enum ParseMode {
+    #[cfg(test)]
     Strict,
 
     Lenient,
@@ -116,6 +110,7 @@ enum ParseMode {
 fn parse_patch_text(patch: &str, mode: ParseMode) -> Result<ApplyPatchArgs, ParseError> {
     let lines: Vec<&str> = patch.trim().lines().collect();
     let patch_lines = match mode {
+        #[cfg(test)]
         ParseMode::Strict => check_patch_boundaries_strict(&lines)?,
         ParseMode::Lenient => check_patch_boundaries_lenient(&lines)?,
     };

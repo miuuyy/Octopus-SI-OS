@@ -15,6 +15,4 @@ function readSource(file) {
   return directory !== file && fs.existsSync(directory) ? splitSource(file) : fs.readFileSync(file, "utf8");
 }
 
-const operatorChatClientFacade = path.join(__dirname, "..", "..", "registry", "interface", "world_operator_chat", "client.cjs");
-
-module.exports = { readSource, operatorChatClientSource: () => splitSource(operatorChatClientFacade) };
+module.exports = { readSource };

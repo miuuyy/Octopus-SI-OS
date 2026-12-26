@@ -71,9 +71,12 @@ struct DesktopAXValueInput: Codable, Equatable {
             }
             return result
         case .boolean:
-            let lower = text.lowercased()
-            let value = lower == "on" ? true : lower == "off" ? false : (text as NSString).boolValue
-            return value ? kCFBooleanTrue : kCFBooleanFalse
+            switch text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true", "on", "yes", "1": return kCFBooleanTrue
+            case "false", "off", "no", "0": return kCFBooleanFalse
+            default:
+                throw DesktopFailure(code: "ax_value_conversion_failed", message: "The value is not a valid boolean (expected true/false, on/off, yes/no, or 1/0)")
+            }
         case .date:
             guard let current, CFGetTypeID(current) == CFDateGetTypeID(), let mask = date_components_mask else {
                 throw DesktopFailure(code: "ax_value_conversion_failed", message: "The date field has no retained native date or component mask")
@@ -1133,11 +1136,11 @@ final class DesktopAccessibility {
         try check()
     }
 
-    private func writable(_ element: AXUIElement, name: String) throws -> Bool {
+    private func writable(_ element: AXUIElement, name: String, allowNoValue: Bool = false) throws -> Bool {
         try timeout(element)
         var writable: DarwinBoolean = false
         let status = AXUIElementIsAttributeSettable(element, name as CFString, &writable)
-        if status == .attributeUnsupported { return false }
+        if status == .attributeUnsupported || (allowNoValue && status == .noValue) { return false }
         guard status == .success else { throw DesktopFailure(code: "ax_read_failed", message: "Cannot inspect native writable attribute (\(status.rawValue))") }
         return writable.boolValue
     }
@@ -1665,15 +1668,6 @@ final class DesktopAccessibility {
         return (id, nil)
     }
 
-    private func writable(_ element: AXUIElement, _ name: String) throws -> Bool {
-        try timeout(element)
-        var value: DarwinBoolean = false
-        let error = AXUIElementIsAttributeSettable(element, name as CFString, &value)
-        if error == .attributeUnsupported || error == .noValue { return false }
-        guard error == .success else { throw DesktopFailure(code: "ax_read_failed", message: "Cannot inspect native display attribute: \(error.rawValue)") }
-        return value.boolValue
-    }
-
     private func attributedString(_ element: AXUIElement, range: NSRange) throws -> NSAttributedString? {
         guard range.location >= 0, range.length >= 0, range.length <= maxText else {
             throw DesktopFailure(code: "invalid_ax_attributed_range", message: "Native attributed range exceeds its retained source")
@@ -1728,8 +1722,8 @@ final class DesktopAccessibility {
                   number.doubleValue < 18_446_744_073_709_551_616 else { throw DesktopFailure(code: "invalid_ax_traits", message: "Native AXTraits is not an unsigned mask") }
             selected = number.uint64Value & 8 != 0
         }
-        let selectable = try selectedAttribute != nil && !["AXMenuItem", "AXMenuBarItem"].contains(node.role) && writable(element, kAXSelectedAttribute)
-        let focusable = try node.focused != nil && writable(element, kAXFocusedAttribute)
+        let selectable = try selectedAttribute != nil && !["AXMenuItem", "AXMenuBarItem"].contains(node.role) && writable(element, name: kAXSelectedAttribute, allowNoValue: true)
+        let focusable = try node.focused != nil && writable(element, name: kAXFocusedAttribute, allowNoValue: true)
         var titles: [AXUIElement] = []
         if let raw = try attribute(element, "AXServesAsTitleForUIElements") {
             guard let values = raw as? [AXUIElement], values.count <= maxNodes else { throw DesktopFailure(code: "invalid_ax_title_targets", message: "Native title targets are not a bounded element list") }

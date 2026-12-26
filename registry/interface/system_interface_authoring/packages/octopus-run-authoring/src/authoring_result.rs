@@ -41,8 +41,8 @@ impl RunAuthoringResultIdentity {
                 ctx.interface.as_str()
             ));
         }
+        session.validate_context(ctx)?;
         if artifact_label == self.artifact_label() {
-            session.validate_context(ctx)?;
             let payload = envelope.read_artifact_payload().map_err(|error| {
                 format!(
                     "provider movement {} authoring-result payload cannot be read: {error}",
@@ -76,10 +76,9 @@ impl RunAuthoringResultIdentity {
                         &config,
                         authoring_result,
                     )?;
-                    let session = ProviderHandoffSession::new(ctx)?;
                     hand_validated_authoring_failure(
                         ctx,
-                        &session,
+                        session,
                         &record,
                         &pinned_run_record,
                         &config,
@@ -125,7 +124,8 @@ impl RunAuthoringResultIdentity {
                 movement.seq.0
             )
         })?;
-        match self.validate_failure(
+        match validate_authoring_failure_delivery(
+            &self.provider_interface,
             movement,
             envelope,
             &record,
@@ -134,10 +134,9 @@ impl RunAuthoringResultIdentity {
             &payload,
         ) {
             Ok(failure) => {
-                let session = ProviderHandoffSession::new(ctx)?;
                 hand_validated_authoring_failure(
                     ctx,
-                    &session,
+                    session,
                     &record,
                     &pinned_run_record,
                     &config,
@@ -168,56 +167,20 @@ impl RunAuthoringResultIdentity {
         pinned_run_record: &[u8],
         payload: &[u8],
     ) -> Result<(), String> {
-        let runtime = envelope.runtime().map_err(|error| error.to_string())?;
         let record = RunRecord::from_bytes(pinned_run_record).map_err(|error| {
             format!("provider authoring result pinned run record is malformed: {error}")
         })?;
-        if record.id != runtime.run || record.worker != runtime.worker {
-            return Err("provider authoring result pinned the wrong run topology".to_string());
-        }
         let config = self.config_for_record(&record)?;
-        config.validate(&self.provider_interface, &record.id)?;
         let authoring_result =
             config.checkpoint_for_role(RunAuthoringCheckpointRole::AuthoringResult)?;
-        let authoring_result_checkpoint = active_checkpoint_for_role(
+        validate_authoring_failure_movement(
+            &self.provider_interface,
+            movement,
+            envelope,
             &record,
             &config,
-            RunAuthoringCheckpointRole::AuthoringResult,
+            authoring_result,
         )?;
-        if movement.kind != MovementKind::InterfaceOutbound
-            || movement.from != Endpoint::Interface(authoring_result.interface().clone())
-            || movement.to != Endpoint::Interface(self.provider_interface.clone())
-            || movement.artifact.as_ref() != Some(&envelope.artifact)
-        {
-            return Err("provider authoring result has invalid movement provenance".to_string());
-        }
-        if runtime.interface != self.provider_interface
-            || runtime.run != record.id
-            || runtime.worker != record.worker
-            || runtime.checkpoint != authoring_result_checkpoint.id
-            || runtime.epoch != 0
-        {
-            return Err("provider authoring result has invalid runtime coordinate".to_string());
-        }
-        let metadata = envelope.metadata().map_err(|error| error.to_string())?;
-        if metadata.outbound_interface_bindings
-            != authoring_result
-                .outbound_interfaces()
-                .cloned()
-                .collect::<Vec<_>>()
-            || metadata.checkpoint_binding_policy.as_ref()
-                != Some(&authoring_result.binding_policy_snapshot())
-            || metadata.required_verified_artifacts != authoring_result.required_verified_artifacts
-            || !artifact_refs_match_bindings(
-                &metadata.artifact_binding_refs,
-                &authoring_result_checkpoint.artifact_bindings,
-            )
-        {
-            return Err(
-                "provider authoring result metadata does not match its authored checkpoint"
-                    .to_string(),
-            );
-        }
         let result: FileWriteResultEnvelope = serde_json::from_slice(payload)
             .map_err(|error| format!("provider authoring result payload is malformed: {error}"))?;
         if result.label != config.file_write_result_label || result.tool != config.file_write_tool {
@@ -249,55 +212,11 @@ impl RunAuthoringResultIdentity {
             "provider authoring result pinned an empty pending handoff batch".to_string()
         })?;
         validate_pending_items_are_active(&record, &self.provider_interface, &pending)?;
-        let frontier = frontier_checkpoint_ids(provider_state)?;
-        if !frontier.contains(runtime.checkpoint.as_str())
-            || !record.active_checkpoints.contains(&runtime.checkpoint)
-        {
-            return Err(
-                "provider authoring result arrived outside the active provider-owned frontier"
-                    .to_string(),
-            );
-        }
-        let checkpoint = record.checkpoint(&runtime.checkpoint).ok_or_else(|| {
-            "provider authoring result checkpoint is absent from the pinned run".to_string()
-        })?;
-        if checkpoint.epoch.0 != runtime.epoch {
-            return Err(
-                "provider authoring result checkpoint epoch differs from its runtime coordinate"
-                    .to_string(),
-            );
-        }
-        if !checkpoint_record_matches_template(checkpoint, authoring_result, &record.id) {
-            return Err(
-                "provider authoring result checkpoint topology differs from its descriptor template"
-                    .to_string(),
-            );
-        }
         Ok(())
     }
 
     pub(crate) fn config_for_record(&self, record: &RunRecord) -> Result<RunAuthoringConfig, String> {
         config_from_persisted_profile(record, &self.provider_interface, &self.profile)
-    }
-
-    pub(crate) fn validate_failure(
-        &self,
-        movement: &Movement,
-        envelope: &InterfaceInvocationEnvelope,
-        record: &RunRecord,
-        config: &RunAuthoringConfig,
-        authoring_result: &RunAuthoringCheckpoint,
-        payload: &[u8],
-    ) -> Result<InterfaceFailureEnvelope, String> {
-        validate_authoring_failure_delivery(
-            &self.provider_interface,
-            movement,
-            envelope,
-            record,
-            config,
-            authoring_result,
-            payload,
-        )
     }
 }
 

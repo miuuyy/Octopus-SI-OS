@@ -224,71 +224,23 @@ function operatorChatMessagesProjection(store) {
       const eventData = requestKey
         ? { ...projectedEventData, resolved: operatorResponses.has(requestKey), response: operatorResponses.get(requestKey) ?? null }
         : projectedEventData;
-      if (eventKind === "message_delta" || eventKind === "commentary_delta") {
-        if (!text) continue;
-        const streamed = {
-          id: operatorChatProjectedRowId(row, `${runId}:stream:${row.source_line}`),
-          run_id: runId,
-          role: "assistant",
-          label,
-          direction: "out",
-          event_kind: eventKind,
-          event_data: eventData,
-          text,
-          error: false,
-          terminal: false,
-          created_at_ms: createdAtMs,
-          movement_seq: numberValue(row.seq, 0),
-          artifact_id: ledgerArtifactId(row),
-          content_hash: contentHashHex(row?.artifact?.content),
-          interface_id: movementBoundaryInterface(row, "to"),
-          latency_ms: latencyMs,
-        };
-        appendOperatorChatAssistantMessage(messages, assistantMessages, streamed);
-        continue;
-      }
-      const incrementalKey = store.operatorChatIncrementalEventKey(activityPayload, eventKind);
-      if (incrementalKey) {
-        const current = incrementalMessages.get(incrementalKey);
-        if (current && operatorChatStreamPositionCovered(current.event_data, eventData)) continue;
-        if (current) {
-          if (text) current.text += text;
-          current.event_data = {
-            ...objectOrEmpty(current.event_data),
-            ...eventData,
-            _event: {
-              ...objectOrEmpty(current.event_data?._event),
-              ...objectOrEmpty(eventData?._event),
-            },
-          };
-          current.movement_seq = numberValue(row.seq, current.movement_seq);
-          current.artifact_id = ledgerArtifactId(row) || current.artifact_id;
-          current.content_hash = contentHashHex(row?.artifact?.content) || current.content_hash;
-          current.latency_ms = latencyMs;
-        } else {
-          const streamed = {
-            id: `${runId}:${incrementalKey}`,
-            run_id: runId,
-            role: "assistant",
-            label,
-            direction: "out",
-            event_kind: eventKind,
-            event_data: eventData,
-            text,
-            error: false,
-            terminal: false,
-            created_at_ms: createdAtMs,
-            movement_seq: numberValue(row.seq, 0),
-            artifact_id: ledgerArtifactId(row),
-            content_hash: contentHashHex(row?.artifact?.content),
-            interface_id: movementBoundaryInterface(row, "to"),
-            latency_ms: latencyMs,
-          };
-          incrementalMessages.set(incrementalKey, streamed);
-          messages.push(streamed);
-        }
-        continue;
-      }
+      if (applyOperatorChatStreamEvent({
+        messages,
+        assistantMessages,
+        incrementalMessages,
+        row,
+        runId,
+        label,
+        eventKind,
+        payload: activityPayload,
+        eventData,
+        text,
+        createdAtMs,
+        artifactId: ledgerArtifactId(row),
+        contentHash: contentHashHex(row?.artifact?.content),
+        interfaceId: movementBoundaryInterface(row, "to"),
+        latencyMs,
+      })) continue;
       const terminalError = Boolean(providerFailure) || label === protocol.errorOutputLabel;
       const controlOutcome = eventKind === "turn_control" ? operatorTurnControlOutcome(activityPayload, row) : null;
       const isError = terminalError || label === protocol.retryOutputLabel || controlOutcome?.status === "failed";
@@ -438,74 +390,25 @@ function operatorChatMessagesProjection(store) {
           : projected.eventKind === "message"
             ? projected.text || operatorChatTurnText(projected.payload, "out")
             : projected.text || operatorChatTurnText(projected.payload, "out") || label;
-      if (projected.eventKind === "message_delta" || projected.eventKind === "commentary_delta") {
-        if (!projectedText) continue;
-        const responseEventData = { ...eventData, _run_activity: false };
-        const streamed = {
-          id: operatorChatProjectedRowId(row, `${entry.runId}:stream:${row.source_line}`),
-          run_id: entry.runId,
-          role: "assistant",
-          label,
-          direction: "out",
-          event_kind: projected.eventKind,
-          event_data: responseEventData,
-          text: projectedText,
-          attachments: [],
-          error: false,
-          terminal: false,
-          created_at_ms: createdAtMs,
-          movement_seq: numberValue(row.seq, 0),
-          artifact_id: artifactId,
-          content_hash: contentHash,
-          interface_id: sourceInterfaceId,
-          latency_ms: turnStartedAtMs ? Math.max(0, createdAtMs - turnStartedAtMs) : 0,
-        };
-        appendOperatorChatAssistantMessage(messages, assistantMessages, streamed);
-        continue;
-      }
-      const incrementalKey = store.operatorChatIncrementalEventKey(projected.payload, projected.eventKind);
-      if (incrementalKey) {
-        const current = incrementalMessages.get(incrementalKey);
-        if (current && operatorChatStreamPositionCovered(current.event_data, eventData)) continue;
-        if (current) {
-          if (projectedText) current.text += projectedText;
-          current.event_data = {
-            ...objectOrEmpty(current.event_data),
-            ...eventData,
-            _event: {
-              ...objectOrEmpty(current.event_data?._event),
-              ...objectOrEmpty(eventData?._event),
-            },
-          };
-          current.movement_seq = numberValue(row.seq, current.movement_seq);
-          current.artifact_id = artifactId || current.artifact_id;
-          current.content_hash = contentHash || current.content_hash;
-          current.latency_ms = turnStartedAtMs ? Math.max(0, createdAtMs - turnStartedAtMs) : 0;
-        } else {
-          const streamed = {
-            id: `${entry.runId}:${incrementalKey}`,
-            run_id: entry.runId,
-            role: "assistant",
-            label,
-            direction: "out",
-            event_kind: projected.eventKind,
-            event_data: eventData,
-            text: projectedText,
-            attachments: [],
-            error: false,
-            terminal: false,
-            created_at_ms: createdAtMs,
-            movement_seq: numberValue(row.seq, 0),
-            artifact_id: artifactId,
-            content_hash: contentHash,
-            interface_id: sourceInterfaceId,
-            latency_ms: turnStartedAtMs ? Math.max(0, createdAtMs - turnStartedAtMs) : 0,
-          };
-          incrementalMessages.set(incrementalKey, streamed);
-          messages.push(streamed);
-        }
-        continue;
-      }
+      if (applyOperatorChatStreamEvent({
+        messages,
+        assistantMessages,
+        incrementalMessages,
+        row,
+        runId: entry.runId,
+        label,
+        eventKind: projected.eventKind,
+        payload: projected.payload,
+        eventData,
+        deltaEventData: { ...eventData, _run_activity: false },
+        text: projectedText,
+        createdAtMs,
+        artifactId,
+        contentHash,
+        interfaceId: sourceInterfaceId,
+        latencyMs: turnStartedAtMs ? Math.max(0, createdAtMs - turnStartedAtMs) : 0,
+        extraFields: { attachments: [] },
+      })) continue;
       appendOperatorChatAssistantMessage(messages, assistantMessages, {
         id: operatorChatProjectedRowId(row, `${entry.runId}:activity:${row.source_line}`),
         run_id: entry.runId,
@@ -568,6 +471,92 @@ function operatorChatMessagesProjection(store) {
       || right.movement_seq - left.movement_seq
       || left.provider_interface_id.localeCompare(right.provider_interface_id)
     ));
+  }
+
+  function applyOperatorChatStreamEvent({
+    messages,
+    assistantMessages,
+    incrementalMessages,
+    row,
+    runId,
+    label,
+    eventKind,
+    payload,
+    eventData,
+    deltaEventData,
+    text,
+    createdAtMs,
+    artifactId,
+    contentHash,
+    interfaceId,
+    latencyMs,
+    extraFields,
+  }) {
+    if (eventKind === "message_delta" || eventKind === "commentary_delta") {
+      if (!text) return true;
+      appendOperatorChatAssistantMessage(messages, assistantMessages, {
+        id: operatorChatProjectedRowId(row, `${runId}:stream:${row.source_line}`),
+        run_id: runId,
+        role: "assistant",
+        label,
+        direction: "out",
+        event_kind: eventKind,
+        event_data: deltaEventData ?? eventData,
+        text,
+        ...extraFields,
+        error: false,
+        terminal: false,
+        created_at_ms: createdAtMs,
+        movement_seq: numberValue(row.seq, 0),
+        artifact_id: artifactId,
+        content_hash: contentHash,
+        interface_id: interfaceId,
+        latency_ms: latencyMs,
+      });
+      return true;
+    }
+    const incrementalKey = store.operatorChatIncrementalEventKey(payload, eventKind);
+    if (!incrementalKey) return false;
+    const current = incrementalMessages.get(incrementalKey);
+    if (current && operatorChatStreamPositionCovered(current.event_data, eventData)) return true;
+    if (current) {
+      if (text) current.text += text;
+      current.event_data = {
+        ...objectOrEmpty(current.event_data),
+        ...eventData,
+        _event: {
+          ...objectOrEmpty(current.event_data?._event),
+          ...objectOrEmpty(eventData?._event),
+        },
+      };
+      current.movement_seq = numberValue(row.seq, current.movement_seq);
+      current.artifact_id = artifactId || current.artifact_id;
+      current.content_hash = contentHash || current.content_hash;
+      current.latency_ms = latencyMs;
+    } else {
+      const streamed = {
+        id: `${runId}:${incrementalKey}`,
+        run_id: runId,
+        role: "assistant",
+        label,
+        direction: "out",
+        event_kind: eventKind,
+        event_data: eventData,
+        text,
+        ...extraFields,
+        error: false,
+        terminal: false,
+        created_at_ms: createdAtMs,
+        movement_seq: numberValue(row.seq, 0),
+        artifact_id: artifactId,
+        content_hash: contentHash,
+        interface_id: interfaceId,
+        latency_ms: latencyMs,
+      };
+      incrementalMessages.set(incrementalKey, streamed);
+      messages.push(streamed);
+    }
+    return true;
   }
 
   return { buildOperatorChatMessages, buildSingleOperatorChatMessages, operatorChatMessages, operatorChatMessagesSince, operatorProviderStatusRows, operatorReadOnlyRunMessages };

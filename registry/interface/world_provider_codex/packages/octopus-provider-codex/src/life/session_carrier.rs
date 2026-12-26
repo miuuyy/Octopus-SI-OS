@@ -7,16 +7,8 @@ pub(crate) fn latest_provider_session_carrier(
     session_snapshot_labels: &BTreeSet<String>,
     stop_before_seq: Option<u64>,
 ) -> Result<ProviderSessionCarrierScan, String> {
-    let (mut file, snapshot_len, max_row_bytes) = open_arbitration_snapshot(ctx)?;
-    let decoder = DurableMovementDecoder::for_log(&ctx.movements_path);
-    let (start_offset, expected_seq) = authoritative_source_scan_start(
-        ctx,
-        &mut file,
-        snapshot_len,
-        max_row_bytes,
-        &decoder,
-        source_movement_seq,
-    );
+    let (mut file, snapshot_len, max_row_bytes, decoder, start_offset, expected_seq) =
+        open_authoritative_source_scan(ctx, source_movement_seq)?;
     let mut source_verified = false;
     let mut latest = None;
     let mut next_seq = source_movement_seq;
@@ -56,16 +48,16 @@ pub(crate) fn latest_provider_session_carrier(
             }
             if movement.kind == MovementKind::InterfaceArrival
                 && movement.from == Endpoint::Interface(ctx.interface.clone())
-                && movement.runtime().is_some_and(|runtime| {
-                    movement.to == Endpoint::Interface(runtime.worker.clone())
-                        && runtime.interface == ctx.interface
-                })
                 && movement
                     .invocation_metadata
                     .as_ref()
                     .and_then(octopus_ledger::MovementMetadata::invocation)
                     .and_then(octopus_ledger::InvocationMetadata::runtime)
-                    .is_some_and(|runtime| &runtime.run == run)
+                    .is_some_and(|runtime| {
+                        movement.to == Endpoint::Interface(runtime.worker.clone())
+                            && runtime.interface == ctx.interface
+                            && &runtime.run == run
+                    })
                 && let Some(artifact) = movement.artifact.as_ref()
                 && session_snapshot_labels
                     .iter()
@@ -170,13 +162,6 @@ pub(crate) fn validate_original_envelope_release(
         ));
     }
     Ok(())
-}
-
-pub(crate) fn read_deferred_artifact_payload(
-    ctx: &InterfaceLiftContext,
-    artifact: &ArtifactRef,
-) -> Result<Vec<u8>, String> {
-    read_pinned_provider_artifact_payload(ctx, artifact, "deferred session carrier")
 }
 
 pub(crate) fn read_pinned_provider_artifact_payload(

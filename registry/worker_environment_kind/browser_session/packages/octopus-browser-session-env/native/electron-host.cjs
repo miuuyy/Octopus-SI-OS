@@ -5,7 +5,7 @@ const { createBrowserDownloads } = require('./browser-downloads.cjs');
 const { createBrowserFileChoosers } = require('./browser-filechooser.cjs');
 const { createHumanDownloads } = require('./browser-human-downloads.cjs');
 const fs = require('node:fs/promises');
-const { createBrowserStorage } = require('./browser-storage.cjs');
+const { createBrowserStorage, canonical, canonicalDigest: digest } = require('./browser-storage.cjs');
 const path = require('node:path');
 const net = require('node:net');
 const crypto = require('node:crypto');
@@ -72,12 +72,6 @@ function object(value, keys) {
 function identity(value) { assert(typeof value === 'string' && value.length > 0 && value.length <= 2048 && value.trim() === value && !/[\x00-\x1f\x7f]/.test(value), 'Invalid identity'); return value; }
 function integer(value) { assert(Number.isSafeInteger(value) && value > 0, 'Expected positive safe integer'); return value; }
 function hex(value, length) { assert(typeof value === 'string' && value.length === length && /^[0-9a-f]+$/.test(value), 'Invalid hexadecimal value'); return value; }
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value !== null && typeof value === 'object') return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
-  return JSON.stringify(value);
-}
-function digest(value) { return crypto.createHash('sha256').update(canonical(value)).digest('hex'); }
 function randomId() { return crypto.randomBytes(16).toString('hex'); }
 function hmac(key, bytes) { return crypto.createHmac('sha256', key).update(bytes).digest('hex'); }
 function urlAllowed(value, resource = false) {
@@ -593,7 +587,7 @@ function createBrowserEngineHost({ electron, hostRoot, engineProof, engineMode =
     assert(contents && (standard ? standard.owns(contents) : typeof contents.isOwnedGuest === 'function' && contents.isOwnedGuest() && ['createOwnedGuestLease', 'cancelOwnedGuestLease', 'releaseOwnedGuest', 'setOwnedGuestVisibility', 'setOwnedGuestPaintLease', 'destroy'].every(name => typeof contents[name] === 'function')), 'Declared browser engine is unavailable', 'engine_unavailable');
     assert(!contents.isDestroyed() && contents.session === room.session && !guestTargets.has(contents), 'Created target has a foreign session or existing owner', 'authority_denied');
     try { room.history?.observe(contents); } catch (error) { destroyContents(contents); throw error; }
-    const target = { id: randomId(), room, contents, openerId, attachment: null, pendingAttachment: null, modelViewport: Object.freeze({ revision: 0, emulatedSize: null }), viewportKnown: true, viewportApplication: null, debuggerEpoch: 0, frameSessions: new Map(), frameContexts: new Map(), attachmentSeq: 0, navigationVersion: 0, pendingUrl: '', loadError: null, errorPages: new Map(), errorTimer: null, failedRendererVersion: null, modelActivitySeq: 0, modelControlled: false, lifetime: openIntent ? 'persistent' : 'temporary', disposition: null, cursor: null, cursorWaiter: null };
+    const target = { id: randomId(), room, contents, openerId, attachment: null, pendingAttachment: null, modelViewport: Object.freeze({ revision: 0, emulatedSize: null }), viewportKnown: true, viewportApplication: null, debuggerEpoch: 0, detachEpoch: 0, frameSessions: new Map(), frameContexts: new Map(), attachmentSeq: 0, navigationVersion: 0, pendingUrl: '', loadError: null, errorPages: new Map(), errorTimer: null, failedRendererVersion: null, modelActivitySeq: 0, modelControlled: false, lifetime: openIntent ? 'persistent' : 'temporary', disposition: null, cursor: null, cursorWaiter: null };
     targets.set(target.id, target); room.targets.set(target.id, target); guestTargets.set(contents, target);
     const wc = target.contents;
     if (room.pendingVisibility) { target.visibilityIntent = room.pendingVisibility; room.pendingVisibility = null; if (target.visibilityIntent.visible) openIntent = { source: 'tool', activate: false }; }
@@ -730,7 +724,7 @@ function createBrowserEngineHost({ electron, hostRoot, engineProof, engineMode =
       room.waiters?.releaseTarget(target.id, target.debuggerEpoch);
       invalidatePageWorlds(wc.id);
       target.frameSessions.clear(); target.frameContexts.clear();
-      integer(++target.debuggerEpoch); withholdViewport(target); target.viewportKnown = !engine.capabilities.modelViewport;
+      integer(++target.debuggerEpoch); integer(++target.detachEpoch); withholdViewport(target); target.viewportKnown = !engine.capabilities.modelViewport;
       if (target.viewportApplication) target.viewportApplication.status = 'uncertain';
       for (const connection of connections) if (connection.targetId === target.id) connection.socket.destroy();
     });
@@ -1135,13 +1129,13 @@ function createBrowserEngineHost({ electron, hostRoot, engineProof, engineMode =
               result = invocations.end(lease);
             } else {
               const target = body.operation.target_id === null ? null : requireTarget(room, body.operation.target_id);
-              const epoch = target?.debuggerEpoch;
+              const detachEpoch = target?.detachEpoch;
               assert(room.queued < QUEUE_LIMIT, 'Native room command queue is full', 'queue_capacity'); room.queued++; lease.active.pending.count++;
               const run = async () => {
                 invocations.validate(lease);
                 const result = await dispatch(body, room, connection, lease);
                 invocations.validate(lease);
-                if (target) assert(requireTarget(room, target.id) === target && target.debuggerEpoch === epoch, 'Native source changed after dispatch; its effect may have completed', 'execution_uncertain');
+                if (target) assert(requireTarget(room, target.id) === target && target.detachEpoch === detachEpoch, 'Native source changed after dispatch; its effect may have completed', 'execution_uncertain');
                 return result;
               };
               try {

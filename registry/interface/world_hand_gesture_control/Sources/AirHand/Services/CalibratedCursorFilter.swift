@@ -5,8 +5,6 @@ struct CalibratedCursorFilter {
     struct Settings {
         var smoothing: Double
         var sensitivity: Double
-        var deadZonePixels: Double
-        var stabilizationRadiusPixels: Double
         var noiseRadiusPixels: Double
         var maxStepPixels: Double
     }

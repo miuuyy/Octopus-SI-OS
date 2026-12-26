@@ -64,7 +64,6 @@ function operatorOsProjection(store) {
       if (!interfaceId) continue;
       const sidecar = clientInterfaces.get(interfaceId);
       const clientState = record.interface_state?.[interfaceId];
-      if (clientState?.client_surface_role === undefined) continue;
       if (clientState.client_surface_role !== sidecar.surface_role) {
         errors.push(`run '${record.run_id}' conflicts with its exact client surface role`);
         continue;
@@ -512,8 +511,6 @@ function operatorOsProjection(store) {
           ? "Application is not installed."
           : managed
             ? "This application is supplied by the Octopus installation and cannot be removed independently."
-            : stringValue(localPackage?.receipt_state) !== "valid"
-              ? "This application has no valid local install receipt and must be repaired before removal."
             : referencedRunIds.length
               ? partiallyConnectedRunIds.length
                 ? `Repair this application's incomplete connection in ${partiallyConnectedRunIds.length} task${partiallyConnectedRunIds.length === 1 ? "" : "s"} before removing it.`
@@ -713,14 +710,11 @@ function operatorOsProjection(store) {
                 : "")
               || (localPackage?.available === true ? "" : "No verified package source is available."),
           removal_allowed: installed
-            && receiptState === "valid"
             && activeInstances.length === 0
             && !projectConfigured,
           removal_block_reason: !installed
             ? "Driver is not installed."
-            : receiptState !== "valid"
-              ? "This Driver has no valid local install receipt and must be repaired before removal."
-              : activeInstances.length
+            : activeInstances.length
                 ? `Release ${activeInstances.length} active worker environment${activeInstances.length === 1 ? "" : "s"} before removing this Driver.`
                 : projectConfigured
                   ? "Remove this Driver from every project before removing its package."

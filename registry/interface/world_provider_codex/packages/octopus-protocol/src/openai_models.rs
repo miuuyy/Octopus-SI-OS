@@ -22,7 +22,6 @@ use ts_rs::TS;
 use crate::config_types::Personality;
 use crate::config_types::ReasoningSummary;
 use crate::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
-use crate::config_types::ServiceTier;
 use crate::config_types::Verbosity;
 use crate::protocol::MultiAgentVersion;
 
@@ -153,15 +152,6 @@ pub struct ReasoningEffortPreset {
     pub description: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq)]
-pub struct ModelUpgrade {
-    pub id: String,
-    pub migration_config_key: String,
-    pub model_link: Option<String>,
-    pub upgrade_copy: Option<String>,
-    pub migration_markdown: Option<String>,
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
 pub struct ModelAvailabilityNux {
     pub message: String,
@@ -172,31 +162,6 @@ pub struct ModelServiceTier {
     pub id: String,
     pub name: String,
     pub description: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq)]
-pub struct ModelPreset {
-    pub id: String,
-    pub model: String,
-    pub display_name: String,
-    pub description: String,
-    pub default_reasoning_effort: ReasoningEffort,
-    pub supported_reasoning_efforts: Vec<ReasoningEffortPreset>,
-    #[serde(default)]
-    pub supports_personality: bool,
-    #[serde(default)]
-    pub additional_speed_tiers: Vec<String>,
-    #[serde(default)]
-    pub service_tiers: Vec<ModelServiceTier>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_service_tier: Option<String>,
-    pub is_default: bool,
-    pub upgrade: Option<ModelUpgrade>,
-    pub show_in_picker: bool,
-    pub availability_nux: Option<ModelAvailabilityNux>,
-    pub supported_in_api: bool,
-    #[serde(default = "default_input_modalities")]
-    pub input_modalities: Vec<InputModality>,
 }
 
 #[derive(
@@ -297,9 +262,6 @@ impl TruncationPolicyConfig {
         }
     }
 }
-
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, TS, JsonSchema)]
-pub struct ClientVersion(pub i32, pub i32, pub i32);
 
 const fn default_effective_context_window_percent() -> i64 {
     95
@@ -484,62 +446,9 @@ pub struct ModelInfoUpgrade {
     pub migration_markdown: String,
 }
 
-impl From<&ModelUpgrade> for ModelInfoUpgrade {
-    fn from(upgrade: &ModelUpgrade) -> Self {
-        ModelInfoUpgrade {
-            model: upgrade.id.clone(),
-            migration_markdown: upgrade.migration_markdown.clone().unwrap_or_default(),
-        }
-    }
-}
-
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema, Default)]
 pub struct ModelsResponse {
     pub models: Vec<ModelInfo>,
-}
-
-impl From<ModelInfo> for ModelPreset {
-    fn from(info: ModelInfo) -> Self {
-        let supports_personality = info.supports_personality();
-        ModelPreset {
-            id: info.slug.clone(),
-            model: info.slug.clone(),
-            display_name: info.display_name,
-            description: info.description.unwrap_or_default(),
-            default_reasoning_effort: info
-                .default_reasoning_level
-                .unwrap_or(ReasoningEffort::None),
-            supported_reasoning_efforts: info.supported_reasoning_levels.clone(),
-            supports_personality,
-            additional_speed_tiers: info.additional_speed_tiers,
-            service_tiers: info.service_tiers,
-            default_service_tier: info.default_service_tier,
-            is_default: false,
-            upgrade: info.upgrade.as_ref().map(|upgrade| ModelUpgrade {
-                id: upgrade.model.clone(),
-                migration_config_key: info.slug.clone(),
-                model_link: None,
-                upgrade_copy: None,
-                migration_markdown: Some(upgrade.migration_markdown.clone()),
-            }),
-            show_in_picker: info.visibility == ModelVisibility::List,
-            availability_nux: info.availability_nux,
-            supported_in_api: info.supported_in_api,
-            input_modalities: info.input_modalities,
-        }
-    }
-}
-
-impl ModelPreset {
-    pub fn supports_fast_mode(&self) -> bool {
-        self.service_tiers
-            .iter()
-            .any(|tier| tier.id == ServiceTier::Fast.request_value())
-            || self
-                .additional_speed_tiers
-                .iter()
-                .any(|tier| tier == SPEED_TIER_FAST)
-    }
 }
 
 impl ModelInfo {
@@ -557,29 +466,10 @@ impl ModelInfo {
     }
 }
 
-impl ModelPreset {
-    pub fn filter_by_auth(models: Vec<ModelPreset>, chatgpt_mode: bool) -> Vec<ModelPreset> {
-        models
-            .into_iter()
-            .filter(|model| chatgpt_mode || model.supported_in_api)
-            .collect()
-    }
-
-    pub fn mark_default_by_picker_visibility(models: &mut [ModelPreset]) {
-        for preset in models.iter_mut() {
-            preset.is_default = false;
-        }
-        if let Some(default) = models.iter_mut().find(|preset| preset.show_in_picker) {
-            default.is_default = true;
-        } else if let Some(default) = models.first_mut() {
-            default.is_default = true;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config_types::ServiceTier;
     use pretty_assertions::assert_eq;
     use serde_json::from_str;
     use serde_json::to_string;
@@ -951,45 +841,6 @@ mod tests {
 
         assert_eq!(model.resolved_context_window(), Some(400_000));
         assert_eq!(model.auto_compact_token_limit(), Some(360_000));
-    }
-
-    #[test]
-    fn model_preset_preserves_availability_nux() {
-        let preset = ModelPreset::from(ModelInfo {
-            availability_nux: Some(ModelAvailabilityNux {
-                message: "Try Spark.".to_string(),
-            }),
-            additional_speed_tiers: vec![SPEED_TIER_FAST.to_string()],
-            default_service_tier: Some(ServiceTier::Fast.request_value().to_string()),
-            service_tiers: Vec::new(),
-            ..test_model(None)
-        });
-
-        assert_eq!(
-            preset.availability_nux,
-            Some(ModelAvailabilityNux {
-                message: "Try Spark.".to_string(),
-            })
-        );
-        assert!(preset.supports_fast_mode());
-        assert_eq!(
-            preset.default_service_tier,
-            Some(ServiceTier::Fast.request_value().to_string())
-        );
-    }
-
-    #[test]
-    fn model_preset_supports_fast_mode_from_service_tiers() {
-        let preset = ModelPreset::from(ModelInfo {
-            service_tiers: vec![ModelServiceTier {
-                id: ServiceTier::Fast.request_value().to_string(),
-                name: "Fast".to_string(),
-                description: "Priority processing.".to_string(),
-            }],
-            ..test_model(None)
-        });
-
-        assert!(preset.supports_fast_mode());
     }
 
     #[test]

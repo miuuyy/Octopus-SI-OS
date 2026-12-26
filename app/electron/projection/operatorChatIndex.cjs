@@ -1,10 +1,8 @@
 module.exports = { operatorChatIndexProjection };
 
-const fsSync = require("node:fs");
-const fs = require("node:fs/promises");
 const { setImmediate: yieldToClient } = require("node:timers/promises");
 const { isHomeVoiceInput } = require("./operatorChatVoiceInput.cjs");
-const { indexedMovementRunId, indexedUnsignedInteger, ledgerRowsForRun, movementBoundaryInterface, movementKindText, movementRunId, normalizeIndexedProjectionMovement, openValidatedLedgerIndex } = require("./movementRows.cjs");
+const { indexedMovementRunId, indexedUnsignedInteger, ledgerRowsForRun, movementBoundaryInterface, movementKindText, movementRunId, normalizeIndexedProjectionMovement, openValidatedLedgerIndex, projectTailMovementRow, scanMovementLedgerTail } = require("./movementRows.cjs");
 const { operatorChatEventIdentity } = require("./operatorChatEvents.cjs");
 const { isOperatorChatProviderFailureRow, preserveProjectionEvidenceError } = require("./registryRows.cjs");
 const { arrayValue, ledgerArtifactLabel, numberValue, objectOrEmpty, stringValue } = require("./values.cjs");
@@ -163,7 +161,7 @@ function operatorChatIndexProjection(store) {
   }
 
   async function readIndexedOperatorChatLedgerRows(projection, runIds, retained) {
-    if (runIds.size === 0) return new Map();
+    if (runIds.size === 0) return { rowsByRun: new Map(), nextMovementSeq: -1 };
     const index = await openValidatedLedgerIndex(projection);
     if (!index) return null;
     try {
@@ -221,42 +219,14 @@ function operatorChatIndexProjection(store) {
 
   async function readIndexedLedgerTail(ledgerPath, startOffset, expectedSeq, runIds) {
     const rowsByRun = new Map([...runIds].map((runId) => [runId, []]));
-    const stat = await fs.stat(ledgerPath);
-    if (stat.size < startOffset) return null;
-    if (stat.size === startOffset) return { rowsByRun, nextMovementSeq: expectedSeq - 1 };
-    let pending = Buffer.alloc(0);
-    for await (const chunk of fsSync.createReadStream(ledgerPath, { start: startOffset })) {
-      const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-      let recordStart = 0;
-      for (;;) {
-        const newline = bytes.indexOf(0x0a, recordStart);
-        if (newline < 0) break;
-        const end = newline > recordStart && bytes[newline - 1] === 0x0d ? newline - 1 : newline;
-        const raw = bytes.subarray(recordStart, end);
-        recordStart = newline + 1;
-        if (!raw.length) continue;
-        const movement = store.parseCanonicalMovement(raw, ledgerPath, expectedSeq + 1);
-        const seq = indexedUnsignedInteger(movement?.seq);
-        if (seq === null || seq !== expectedSeq) return null;
-        expectedSeq += 1;
-        const kind = movementKindText(movement?.kind);
-        if (kind !== "InterfaceArrival" && kind !== "InterfaceOutbound") continue;
-        const projected = {
-          ...movement,
-          kind,
-          envelope_id: stringValue(movement.envelope_id ?? movement.id) || `movements:${seq + 1}`,
-          source_file: ledgerPath,
-          source_line: seq + 1,
-        };
-        const runId = movementRunId(projected);
-        if (runIds.has(runId)) rowsByRun.get(runId).push(projected);
-      }
-      pending = bytes.subarray(recordStart);
-    }
-    return {
-      rowsByRun,
-      nextMovementSeq: expectedSeq - 1,
-    };
+    const nextSeq = await scanMovementLedgerTail(store, ledgerPath, startOffset, expectedSeq, (movement, seq) => {
+      const kind = movementKindText(movement?.kind);
+      if (kind !== "InterfaceArrival" && kind !== "InterfaceOutbound") return;
+      const projected = projectTailMovementRow(movement, ledgerPath, seq);
+      const runId = movementRunId(projected);
+      if (runIds.has(runId)) rowsByRun.get(runId).push(projected);
+    });
+    return nextSeq === null ? null : { rowsByRun, nextMovementSeq: nextSeq - 1 };
   }
 
   async function operatorChatLedgerDelta(projection, runIds, afterSeq) {

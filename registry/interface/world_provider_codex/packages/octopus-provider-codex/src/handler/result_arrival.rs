@@ -269,50 +269,33 @@ impl CodexAppServerInterfaceDriver {
             else {
                 unreachable!("validated interrupted tool result has dynamic-tool state")
             };
+            let thread_id = &recovered
+                .as_ref()
+                .expect("interrupted continuity exists")
+                .thread_id;
             let native_namespace = self.native_tool_namespace()?.name;
-            let activity = (interrupted_after_artifact.as_deref()
-                != Some(TURN_DYNAMIC_TOOL_CALL_LABEL))
-            .then(|| {
-                CodexTurnOutput::dynamic_tool_completed_after_interrupt(
-                    native_namespace,
-                    tool.clone(),
-                    call_id.clone(),
-                    recovered
-                        .as_ref()
-                        .expect("interrupted continuity exists")
-                        .thread_id
-                        .clone(),
-                    turn_id.clone(),
-                    result.ok,
-                    result.body.clone(),
-                    result.error.clone(),
-                )
-            });
-            sink.bind_live_stream(
-                &recovered
-                    .as_ref()
-                    .expect("interrupted continuity exists")
-                    .thread_id,
+            return self.settle_cold_interrupted_pending(
+                sink,
+                interrupted_after_artifact.as_deref(),
+                "tool_result",
+                call_id,
+                thread_id,
                 turn_id,
-            )?;
-            return sink
-                .send_interrupted_result(
-                    activity,
-                    interrupted_after_artifact.as_deref() == Some(TURN_DYNAMIC_TOOL_CALL_LABEL),
-                    CodexTurnOutput::interrupted_result_closed(
-                        "tool_result",
+                result.ok,
+                &effective_source_artifact,
+                || {
+                    CodexTurnOutput::dynamic_tool_completed_after_interrupt(
+                        native_namespace,
+                        tool.clone(),
                         call_id.clone(),
-                        recovered
-                            .as_ref()
-                            .expect("interrupted continuity exists")
-                            .thread_id
-                            .clone(),
+                        thread_id.clone(),
                         turn_id.clone(),
                         result.ok,
-                        &effective_source_artifact,
-                    ),
-                )
-                .map(|()| Arrival::Settled);
+                        result.body.clone(),
+                        result.error.clone(),
+                    )
+                },
+            );
         }
         if let Some(pending) = recovered.as_ref().and_then(|state| state.pending.as_ref()) {
             validate_recovered_tool_result(result, pending)?;
@@ -321,69 +304,42 @@ impl CodexAppServerInterfaceDriver {
                     "cold tool result has no source continuity".into(),
                 )
             })?;
-            require_admitted_generation(state, source_context_generation, "cold tool result")?;
-            let source = source.ok_or_else(|| {
-                InterfaceDriverError::FailedClosed("cold tool result has no source continuity".into())
+            let correlation_id = result.correlation_id.clone().ok_or_else(|| {
+                InterfaceDriverError::FailedClosed("cold result lost its correlation".into())
             })?;
-            match self
-                .complete_native_terminal_result(
+            let activity = CodexTurnOutput::dynamic_tool_completed_after_interrupt(
+                self.native_tool_namespace()?.name,
+                result.tool.clone(),
+                correlation_id.clone(),
+                state.thread_id.clone(),
+                pending_turn_id(pending).to_string(),
+                result.ok,
+                result.body.clone(),
+                result.error.clone(),
+            );
+            if self
+                .reconcile_cold_pending_native_terminal(
                     turn_context,
+                    state,
                     source,
-                    &pending_request_key(pending),
-                    None,
-                    CodexTurnOutput::dynamic_tool_completed_after_interrupt(
-                        self.native_tool_namespace()?.name,
-                        result.tool.clone(),
-                        result.correlation_id.clone().ok_or_else(|| {
-                            InterfaceDriverError::FailedClosed(
-                                "cold result lost its correlation".into(),
-                            )
-                        })?,
-                        state.thread_id.clone(),
-                        pending_turn_id(pending).to_string(),
-                        result.ok,
-                        result.body.clone(),
-                        result.error.clone(),
-                    ),
-                    interrupted_after_artifact.as_deref() == Some(TURN_DYNAMIC_TOOL_CALL_LABEL),
-                    CodexTurnOutput::interrupted_result_closed(
-                        "tool_result",
-                        result.correlation_id.clone().ok_or_else(|| {
-                            InterfaceDriverError::FailedClosed(
-                                "cold result lost its correlation".into(),
-                            )
-                        })?,
-                        state.thread_id.clone(),
-                        pending_turn_id(pending).to_string(),
-                        result.ok,
-                        &effective_source_artifact,
-                    ),
-                    true,
+                    pending,
+                    source_context_generation,
+                    "cold tool result",
+                    "tool_result",
+                    correlation_id,
+                    &result.tool,
+                    result.ok,
+                    activity,
+                    interrupted_after_artifact.as_deref(),
+                    &current_session_context,
+                    &effective_source_artifact,
+                    &effective_manifest_label,
+                    &effective_request_bytes,
+                    cut_turn_continuation,
                 )
                 .await?
             {
-                NativeTerminalCheck::Closed => return Ok(Arrival::Settled),
-                NativeTerminalCheck::CutByProcessDeath(activity) => {
-                    *cut_turn_continuation = Some(CutTurn::AwaitingResult(LateResult {
-                        context: cut_turn_context(
-                            &current_session_context,
-                            &effective_source_artifact,
-                            state,
-                            &result.tool,
-                            &effective_manifest_label,
-                            &effective_request_bytes,
-                            self.model_result_projection()?,
-                        )?,
-                        activity,
-                        activity_already_admitted: interrupted_after_artifact
-                            .as_deref()
-                            .is_some_and(|label| label != PROVIDER_TRANSPORT_DISPATCH_LABEL),
-                    }));
-                }
-                NativeTerminalCheck::Open if source.outstanding_len() > 1 => {
-                    return Err(lost_parallel_requests());
-                }
-                NativeTerminalCheck::Open => {}
+                return Ok(Arrival::Settled);
             }
             let CodexPendingContinuity::DynamicTool {
                 native_operation: _,
@@ -615,47 +571,30 @@ impl CodexAppServerInterfaceDriver {
             else {
                 unreachable!("validated interrupted interface result has interface-operation state")
             };
-            let activity = (interrupted_after_artifact.as_deref()
-                != Some(TURN_DYNAMIC_TOOL_CALL_LABEL))
-            .then(|| {
-                CodexTurnOutput::interface_operation_completed_after_interrupt(
-                    operation.clone(),
-                    call_id.clone(),
-                    recovered
-                        .as_ref()
-                        .expect("interrupted continuity exists")
-                        .thread_id
-                        .clone(),
-                    turn_id.clone(),
-                    result.ok,
-                    result.value.clone(),
-                )
-            });
-            sink.bind_live_stream(
-                &recovered
-                    .as_ref()
-                    .expect("interrupted continuity exists")
-                    .thread_id,
+            let thread_id = &recovered
+                .as_ref()
+                .expect("interrupted continuity exists")
+                .thread_id;
+            return self.settle_cold_interrupted_pending(
+                sink,
+                interrupted_after_artifact.as_deref(),
+                "interface_operation_result",
+                call_id,
+                thread_id,
                 turn_id,
-            )?;
-            return sink
-                .send_interrupted_result(
-                    activity,
-                    interrupted_after_artifact.as_deref() == Some(TURN_DYNAMIC_TOOL_CALL_LABEL),
-                    CodexTurnOutput::interrupted_result_closed(
-                        "interface_operation_result",
+                result.ok,
+                &effective_source_artifact,
+                || {
+                    CodexTurnOutput::interface_operation_completed_after_interrupt(
+                        operation.clone(),
                         call_id.clone(),
-                        recovered
-                            .as_ref()
-                            .expect("interrupted continuity exists")
-                            .thread_id
-                            .clone(),
+                        thread_id.clone(),
                         turn_id.clone(),
                         result.ok,
-                        &effective_source_artifact,
-                    ),
-                )
-                .map(|()| Arrival::Settled);
+                        result.value.clone(),
+                    )
+                },
+            );
         }
         if let Some(pending) = recovered.as_ref().and_then(|state| state.pending.as_ref()) {
             validate_recovered_interface_operation_input(result, pending)?;
@@ -664,59 +603,37 @@ impl CodexAppServerInterfaceDriver {
                     "cold interface result has no source continuity".into(),
                 )
             })?;
-            require_admitted_generation(state, source_context_generation, "cold interface result")?;
-            let source = source.ok_or_else(|| {
-                InterfaceDriverError::FailedClosed("cold interface result has no source continuity".into())
-            })?;
-            match self
-                .complete_native_terminal_result(
+            let activity = CodexTurnOutput::interface_operation_completed_after_interrupt(
+                result.operation.clone(),
+                result.correlation_id.clone(),
+                state.thread_id.clone(),
+                pending_turn_id(pending).to_string(),
+                result.ok,
+                result.value.clone(),
+            );
+            if self
+                .reconcile_cold_pending_native_terminal(
                     turn_context,
+                    state,
                     source,
-                    &pending_request_key(pending),
-                    None,
-                    CodexTurnOutput::interface_operation_completed_after_interrupt(
-                        result.operation.clone(),
-                        result.correlation_id.clone(),
-                        state.thread_id.clone(),
-                        pending_turn_id(pending).to_string(),
-                        result.ok,
-                        result.value.clone(),
-                    ),
-                    interrupted_after_artifact.as_deref() == Some(TURN_DYNAMIC_TOOL_CALL_LABEL),
-                    CodexTurnOutput::interrupted_result_closed(
-                        "interface_operation_result",
-                        result.correlation_id.clone(),
-                        state.thread_id.clone(),
-                        pending_turn_id(pending).to_string(),
-                        result.ok,
-                        &effective_source_artifact,
-                    ),
-                    true,
+                    pending,
+                    source_context_generation,
+                    "cold interface result",
+                    "interface_operation_result",
+                    result.correlation_id.clone(),
+                    &result.operation,
+                    result.ok,
+                    activity,
+                    interrupted_after_artifact.as_deref(),
+                    &current_session_context,
+                    &effective_source_artifact,
+                    &effective_manifest_label,
+                    &effective_request_bytes,
+                    cut_turn_continuation,
                 )
                 .await?
             {
-                NativeTerminalCheck::Closed => return Ok(Arrival::Settled),
-                NativeTerminalCheck::CutByProcessDeath(activity) => {
-                    *cut_turn_continuation = Some(CutTurn::AwaitingResult(LateResult {
-                        context: cut_turn_context(
-                            &current_session_context,
-                            &effective_source_artifact,
-                            state,
-                            &result.operation,
-                            &effective_manifest_label,
-                            &effective_request_bytes,
-                            self.model_result_projection()?,
-                        )?,
-                        activity,
-                        activity_already_admitted: interrupted_after_artifact
-                            .as_deref()
-                            .is_some_and(|label| label != PROVIDER_TRANSPORT_DISPATCH_LABEL),
-                    }));
-                }
-                NativeTerminalCheck::Open if source.outstanding_len() > 1 => {
-                    return Err(lost_parallel_requests());
-                }
-                NativeTerminalCheck::Open => {}
+                return Ok(Arrival::Settled);
             }
             let CodexPendingContinuity::InterfaceOperation {
                 turn_id,
@@ -761,6 +678,109 @@ impl CodexAppServerInterfaceDriver {
             ));
         }
         Ok(Arrival::Continue)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn settle_cold_interrupted_pending(
+        &self,
+        sink: &TurnSink<'_>,
+        interrupted_after_artifact: Option<&str>,
+        result_kind: &'static str,
+        call_id: &str,
+        thread_id: &str,
+        turn_id: &str,
+        ok: bool,
+        source_artifact: &ArtifactRef,
+        build_activity: impl FnOnce() -> CodexTurnOutput,
+    ) -> Result<Arrival, InterfaceDriverError> {
+        let already_admitted = interrupted_after_artifact == Some(TURN_DYNAMIC_TOOL_CALL_LABEL);
+        let activity = (!already_admitted).then(build_activity);
+        sink.bind_live_stream(thread_id, turn_id)?;
+        sink.send_interrupted_result(
+            activity,
+            already_admitted,
+            CodexTurnOutput::interrupted_result_closed(
+                result_kind,
+                call_id.to_string(),
+                thread_id.to_string(),
+                turn_id.to_string(),
+                ok,
+                source_artifact,
+            ),
+        )
+        .map(|()| Arrival::Settled)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn reconcile_cold_pending_native_terminal(
+        &self,
+        turn_context: TurnContext<'_, '_>,
+        state: &CodexContinuityState,
+        source: Option<&CodexContinuityState>,
+        pending: &CodexPendingContinuity,
+        source_context_generation: u64,
+        continuity_label: &str,
+        result_kind: &'static str,
+        correlation_id: String,
+        effect_name: &str,
+        ok: bool,
+        activity: CodexTurnOutput,
+        interrupted_after_artifact: Option<&str>,
+        current_session_context: &[SessionContextArtifact],
+        effective_source_artifact: &ArtifactRef,
+        effective_manifest_label: &str,
+        effective_request_bytes: &[u8],
+        cut_turn_continuation: &mut Option<CutTurn>,
+    ) -> Result<bool, InterfaceDriverError> {
+        require_admitted_generation(state, source_context_generation, continuity_label)?;
+        let source = source.ok_or_else(|| {
+            InterfaceDriverError::FailedClosed(format!(
+                "{continuity_label} has no source continuity"
+            ))
+        })?;
+        match self
+            .complete_native_terminal_result(
+                turn_context,
+                source,
+                &pending_request_key(pending),
+                None,
+                activity,
+                interrupted_after_artifact == Some(TURN_DYNAMIC_TOOL_CALL_LABEL),
+                CodexTurnOutput::interrupted_result_closed(
+                    result_kind,
+                    correlation_id,
+                    state.thread_id.clone(),
+                    pending_turn_id(pending).to_string(),
+                    ok,
+                    effective_source_artifact,
+                ),
+                true,
+            )
+            .await?
+        {
+            NativeTerminalCheck::Closed => Ok(true),
+            NativeTerminalCheck::CutByProcessDeath(activity) => {
+                *cut_turn_continuation = Some(CutTurn::AwaitingResult(LateResult {
+                    context: cut_turn_context(
+                        current_session_context,
+                        effective_source_artifact,
+                        state,
+                        effect_name,
+                        effective_manifest_label,
+                        effective_request_bytes,
+                        self.model_result_projection()?,
+                    )?,
+                    activity,
+                    activity_already_admitted: interrupted_after_artifact
+                        .is_some_and(|label| label != PROVIDER_TRANSPORT_DISPATCH_LABEL),
+                }));
+                Ok(false)
+            }
+            NativeTerminalCheck::Open if source.outstanding_len() > 1 => {
+                Err(lost_parallel_requests())
+            }
+            NativeTerminalCheck::Open => Ok(false),
+        }
     }
 }
 

@@ -10,6 +10,7 @@ const os = require("node:os");
 const path = require("node:path");
 const Ajv = require("ajv/dist/2020");
 const { hashVerifiedRegularFile, recordVerifiedFileDigest } = require("./parallelFileHash.cjs");
+const { stringValue } = require("./projection/values.cjs");
 const packageManifestSchema = require("../schemas/local_package_manifest.schema.json");
 const applicationPackSchema = require("../schemas/local_application_pack.schema.json");
 const packageReceiptSchema = require("../schemas/local_package_receipt.schema.json");
@@ -29,7 +30,6 @@ const PREPARED_TRANSACTION_ROOT = /^\.prepare\.([A-Za-z0-9_-]{8,96})\.[a-f0-9]{1
 const PREPARATION_PUBLICATION_FILE = /^\.prepare\.([A-Za-z0-9_-]{8,96})\.([a-f0-9]{32})\.json$/;
 const TRANSACTION_PUBLICATION_TEMP = /^\.\.(?:cleanup\.[A-Za-z0-9_-]{8,96}|prepare\.[A-Za-z0-9_-]{8,96}\.[a-f0-9]{32})\.json\.[0-9]+\.[a-f0-9]{12}\.tmp$/;
 const CLEANUP_PUBLICATION_FILE = /^\.cleanup\.([A-Za-z0-9_-]{8,96})\.json$/;
-const CLEANUP_TRANSACTION_ROOT = /^\.cleanup\.([A-Za-z0-9_-]{8,96})\.[a-f0-9]{12}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 const PACKAGE_IO_CONCURRENCY = 8;
 const HASH_CONCURRENCY = Math.min(8, Math.max(2, (os.cpus?.().length) || 2));
@@ -341,8 +341,11 @@ async function inspectLocalPackageDrift(options) {
   }
   for (const [key, prior] of owners) {
     const target = targets.get(key)?.manifest.id;
-    if (target === prior.id) continue;
-    if (!target) { rows.get(prior.id).issues.push(issue("owner_removal_requires_review", key)); continue; }
+    if (!target) rows.get(prior.id).issues.push(issue("owner_removal_requires_review", key));
+  }
+  for (const [key, prior] of owners) {
+    const target = targets.get(key)?.manifest.id;
+    if (!target || target === prior.id) continue;
     const donor = rows.get(prior.id), recipient = rows.get(target);
     const blocked = report.issues.length > 0 || !recipient || [donor, recipient].some(row => row.receipt_state !== "valid" || row.files.length || row.issues.length);
     report.transfers.push({ registry_kind: prior.member.registry_kind, owner: prior.member.owner,
@@ -474,9 +477,7 @@ async function inspectLocalPackageDiagnostics(options) {
       state: receiptState,
       source_matches_receipt: receipt ? source.sourceDigest === receipt.source_digest : null,
       manifest_matches_receipt: receipt ? source.manifestDigest === receipt.manifest_digest : null,
-      comparison: receipt?.schema_version === 2
-        ? "Source comparisons use source_files (bytes and modes). Active receipt comparisons use materialized owner digests and JSON bytes; local extras are not source-owned."
-        : "Last install/repair receipt, not edit history. Per-file receipt comparisons cover JSON bytes; member comparisons also cover modes.",
+      comparison: "Source comparisons use source_files (bytes and modes). Active receipt comparisons use materialized owner digests and JSON bytes; local extras are not source-owned.",
     },
     catalog_issue_count: library.errors.length,
     members,
@@ -584,10 +585,11 @@ async function repairLocalPackages(options) {
       operationId,
       expectedRepairs,
       allowOwnerAdditions: true,
+      transfers,
       prepareMaterialization: async (manifest, source, state) => {
         const incoming = transfers.get(manifest.id) ?? [];
         return preparePackageRepair(manifest, source, incoming.length
-          ? { ...state, receipt: { ...state.receipt, members: [...state.receipt.members, ...incoming] } }
+          ? { ...state, receipt: { ...(state.receipt ?? {}), members: [...(state.receipt?.members ?? []), ...incoming] } }
           : state);
       },
       onProgress: options?.onProgress,
@@ -2447,7 +2449,8 @@ async function repairResolvedPackages(roots, entries, operation) {
 
   assertNoRepeatedTransactionOwners(pending);
   const replacements = pending.filter((candidate) => (
-    candidate.materialization.members.some(member => candidate.state.receipt
+    (operation.transfers?.get(candidate.entry.manifest.id)?.length ?? 0) > 0
+    || candidate.materialization.members.some(member => candidate.state.receipt
       && !candidate.state.receipt.members.some(prior => memberKey(prior) === memberKey(member)))
     || candidate.state.installedDigest !== hashJson({ manifest_digest: candidate.source.manifestDigest,
       members: candidate.materialization.members.map((member) => ({ registry_kind: member.registry_kind, owner: member.owner, digest: member.digest })) })
@@ -3885,10 +3888,8 @@ async function deduplicateInstalledRegistryFiles(roots, options = {}) {
     const receiptEntries = await readOptionalDirectory(normalized.receiptsRoot);
     for (const entry of receiptEntries) {
       if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-      try {
-        const doc = await readJsonDocument(path.join(normalized.receiptsRoot, entry.name), "dedup receipt");
-        for (const member of doc.value?.members ?? []) addProtectedMember(member);
-      } catch {}
+      const doc = await readJsonDocument(path.join(normalized.receiptsRoot, entry.name), "dedup receipt");
+      for (const member of doc.value?.members ?? []) addProtectedMember(member);
     }
   }
   const packagesDir = normalized.libraryRoot ? path.join(normalized.libraryRoot, "packages") : "";
@@ -3896,10 +3897,8 @@ async function deduplicateInstalledRegistryFiles(roots, options = {}) {
     const manifestEntries = await readOptionalDirectory(packagesDir);
     for (const entry of manifestEntries) {
       if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-      try {
-        const doc = await readJsonDocument(path.join(packagesDir, entry.name), "dedup package manifest");
-        for (const member of doc.value?.members ?? []) addProtectedMember(member);
-      } catch {}
+      const doc = await readJsonDocument(path.join(packagesDir, entry.name), "dedup package manifest");
+      for (const member of doc.value?.members ?? []) addProtectedMember(member);
     }
   }
   const isProtected = (absolute) => {
@@ -4993,10 +4992,6 @@ function isPathInside(root, candidate) {
 
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function stringValue(value) {
-  return typeof value === "string" ? value.trim() : "";
 }
 
 function errorMessage(error) {

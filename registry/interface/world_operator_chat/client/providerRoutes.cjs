@@ -1,4 +1,4 @@
-module.exports = { artifactBindingAdmitsLabel, assertProviderAccountActiveRoute, assertProviderModelCatalogActiveRoute, assertProviderOperationRoute, providerAccountLoginRequest, providerAccountRequest, providerAccountRequestCoordinates, providerAccountSubmissionSeq, providerModelCatalogRequest, providerOperationRequestCoordinates, providerOperationSubmissionSeq, resolveProviderAccountContext, resolveProviderModelCatalogContext };
+module.exports = { artifactBindingAdmitsLabel, assertProviderAccountActiveRoute, assertProviderModelCatalogActiveRoute, assertProviderOperationRoute, providerAccountLoginRequest, providerAccountRequest, providerAccountRequestCoordinates, providerModelCatalogRequest, providerOperationRequestCoordinates, providerOperationSubmissionSeq, resolveProviderAccountContext, resolveProviderModelCatalogContext };
 
 const path = require("node:path");
 const { assertExactOperatorClientInterface } = require("./artifactBatches.cjs");
@@ -97,42 +97,41 @@ function providerAccountLoginRequest(request) {
   };
 }
 
-async function resolveProviderAccountContext(
+async function resolveProviderContextBase(
   octopusHome,
   runId,
   interfaceId,
   providerInterfaceId,
-  requireActiveRoute,
-  requireLogin = false,
+  {
+    requireHome,
+    missingRunMessage,
+    interfaceMismatchMessage,
+    clientStateLabel,
+    choiceMismatchMessage,
+    runtimeStateLabel,
+  },
 ) {
   const config = await readConfig();
   await assertExactOperatorClientInterface(octopusHome, interfaceId);
   const runsDir = await resolveRunRecordsRoot(octopusHome);
-  const runDocument = await readJsonDocumentIfPresent(path.join(runsDir, `${runId}.json`));
-  if (!runDocument) throw new Error(`provider account Home run '${runId}' does not exist`);
+  const runPath = path.join(runsDir, `${runId}.json`);
+  const runDocument = await readJsonDocumentIfPresent(runPath);
+  if (!runDocument) throw new Error(missingRunMessage);
   const run = runDocument.value;
   const identity = chatIdentityFromRunRecord(config, runId, run);
-  if (identity.interfaceId !== interfaceId) {
-    throw new Error("provider account request does not use the run's exact Home interface");
-  }
-  const clientState = requiredObject(
-    run.interface_state?.[interfaceId],
-    `provider account Home state '${interfaceId}'`,
-  );
-  if (clientState.client_surface_role !== "home") {
+  if (identity.interfaceId !== interfaceId) throw new Error(interfaceMismatchMessage);
+  const clientState = requiredObject(run.interface_state?.[interfaceId], clientStateLabel);
+  if (requireHome && clientState.client_surface_role !== "home") {
     throw new Error(`operator chat run '${runId}' is not the exact Home surface`);
   }
   if (clientState.provider_choice_interface !== providerInterfaceId) {
-    throw new Error("provider account request does not match Home's provider choice");
+    throw new Error(choiceMismatchMessage);
   }
   const runtimeProviderInterfaceId = safeSegment(
     clientState.provider_runtime_interface,
     "provider_runtime_interface",
   );
-  requiredObject(
-    run.interface_state?.[runtimeProviderInterfaceId],
-    `provider account runtime state '${runtimeProviderInterfaceId}'`,
-  );
+  requiredObject(run.interface_state?.[runtimeProviderInterfaceId], runtimeStateLabel(runtimeProviderInterfaceId));
   const descriptor = await readJsonIfPresent(path.join(
     octopusHome,
     "registry",
@@ -152,6 +151,40 @@ async function resolveProviderAccountContext(
     descriptor.interface_driver_config?.private_config,
     `provider '${runtimeProviderInterfaceId}' private interface config`,
   );
+  const turnErrorLabel = requiredString(config.artifact_labels.error_output, "turn error label");
+  const clientProjection = requiredArray(
+    privateConfig.client_projection_output_labels,
+    `provider '${runtimeProviderInterfaceId}' client projection labels`,
+  ).map((label, index) => requiredString(label, `client projection label ${index}`));
+  return { run, runPath, runtimeProviderInterfaceId, privateConfig, turnErrorLabel, clientProjection };
+}
+
+function assertProviderProjectedLabels(runtimeProviderInterfaceId, clientProjection, labels, targetName) {
+  for (const label of labels) {
+    if (!clientProjection.includes(label)) {
+      throw new Error(`provider '${runtimeProviderInterfaceId}' does not project '${label}' to ${targetName}`);
+    }
+  }
+}
+
+async function resolveProviderAccountContext(
+  octopusHome,
+  runId,
+  interfaceId,
+  providerInterfaceId,
+  requireActiveRoute,
+  requireLogin = false,
+) {
+  const {
+    run, runtimeProviderInterfaceId, privateConfig, turnErrorLabel, clientProjection,
+  } = await resolveProviderContextBase(octopusHome, runId, interfaceId, providerInterfaceId, {
+    requireHome: true,
+    missingRunMessage: `provider account Home run '${runId}' does not exist`,
+    interfaceMismatchMessage: "provider account request does not use the run's exact Home interface",
+    clientStateLabel: `provider account Home state '${interfaceId}'`,
+    choiceMismatchMessage: "provider account request does not match Home's provider choice",
+    runtimeStateLabel: (id) => `provider account runtime state '${id}'`,
+  });
   const operations = requiredObject(
     privateConfig.provider_operations,
     `provider '${runtimeProviderInterfaceId}' operations`,
@@ -166,7 +199,6 @@ async function resolveProviderAccountContext(
     operations.error_output_label,
     "provider operation error label",
   );
-  const turnErrorLabel = requiredString(config.artifact_labels.error_output, "turn error label");
   if (
     requestLabel !== PROVIDER_ACCOUNT_REQUEST_LABEL
     || snapshotLabel !== PROVIDER_ACCOUNT_SNAPSHOT_LABEL
@@ -175,10 +207,6 @@ async function resolveProviderAccountContext(
   ) {
     throw new Error(`provider '${runtimeProviderInterfaceId}' account-read vocabulary drifted`);
   }
-  const clientProjection = requiredArray(
-    privateConfig.client_projection_output_labels,
-    `provider '${runtimeProviderInterfaceId}' client projection labels`,
-  ).map((label, index) => requiredString(label, `client projection label ${index}`));
   let login = null;
   if (requireLogin) {
     const loginStart = requiredObject(
@@ -223,11 +251,7 @@ async function resolveProviderAccountContext(
       login.accountUpdatedLabel,
     );
   }
-  for (const label of projectedLabels) {
-    if (!clientProjection.includes(label)) {
-      throw new Error(`provider '${runtimeProviderInterfaceId}' does not project '${label}' to Home`);
-    }
-  }
+  assertProviderProjectedLabels(runtimeProviderInterfaceId, clientProjection, projectedLabels, "Home");
   const context = {
     run,
     runtimeProviderInterfaceId,
@@ -255,50 +279,16 @@ async function resolveProviderModelCatalogContext(
   interfaceId,
   providerInterfaceId,
 ) {
-  const config = await readConfig();
-  await assertExactOperatorClientInterface(octopusHome, interfaceId);
-  const runsDir = await resolveRunRecordsRoot(octopusHome);
-  const runDocument = await readJsonDocumentIfPresent(path.join(runsDir, `${runId}.json`));
-  if (!runDocument) throw new Error(`provider model catalog run '${runId}' does not exist`);
-  const run = runDocument.value;
-  const identity = chatIdentityFromRunRecord(config, runId, run);
-  if (identity.interfaceId !== interfaceId) {
-    throw new Error("provider model catalog request does not use the run's exact client interface");
-  }
-  const clientState = requiredObject(
-    run.interface_state?.[interfaceId],
-    `provider model catalog client state '${interfaceId}'`,
-  );
-  if (clientState.provider_choice_interface !== providerInterfaceId) {
-    throw new Error("provider model catalog request does not match the task's provider choice");
-  }
-  const runtimeProviderInterfaceId = safeSegment(
-    clientState.provider_runtime_interface,
-    "provider_runtime_interface",
-  );
-  requiredObject(
-    run.interface_state?.[runtimeProviderInterfaceId],
-    `provider model catalog runtime state '${runtimeProviderInterfaceId}'`,
-  );
-  const descriptor = await readJsonIfPresent(path.join(
-    octopusHome,
-    "registry",
-    "interface",
-    runtimeProviderInterfaceId,
-    "interface.json",
-  ));
-  if (
-    !isObject(descriptor)
-    || descriptor.id !== runtimeProviderInterfaceId
-    || stringValue(descriptor.interface_type).toLowerCase() !== "world"
-    || stringValue(descriptor.role).toLowerCase() !== "provider"
-  ) {
-    throw new Error(`interface '${runtimeProviderInterfaceId}' is not the exact World provider`);
-  }
-  const privateConfig = requiredObject(
-    descriptor.interface_driver_config?.private_config,
-    `provider '${runtimeProviderInterfaceId}' private interface config`,
-  );
+  const {
+    run, runPath, runtimeProviderInterfaceId, privateConfig, turnErrorLabel, clientProjection,
+  } = await resolveProviderContextBase(octopusHome, runId, interfaceId, providerInterfaceId, {
+    requireHome: false,
+    missingRunMessage: `provider model catalog run '${runId}' does not exist`,
+    interfaceMismatchMessage: "provider model catalog request does not use the run's exact client interface",
+    clientStateLabel: `provider model catalog client state '${interfaceId}'`,
+    choiceMismatchMessage: "provider model catalog request does not match the task's provider choice",
+    runtimeStateLabel: (id) => `provider model catalog runtime state '${id}'`,
+  });
   const operation = requiredObject(
     privateConfig.model_catalog_operation,
     `provider '${runtimeProviderInterfaceId}' model_catalog_operation`,
@@ -306,7 +296,6 @@ async function resolveProviderModelCatalogContext(
   const requestLabel = requiredString(operation.request_label, "provider model catalog request label");
   const outputLabel = requiredString(operation.output_label, "provider model catalog output label");
   const operationErrorLabel = PROVIDER_OPERATION_ERROR_LABEL;
-  const turnErrorLabel = requiredString(config.artifact_labels.error_output, "turn error label");
   if (
     requestLabel !== PROVIDER_MODELS_LIST_LABEL
     || outputLabel !== PROVIDER_MODELS_CATALOG_LABEL
@@ -314,15 +303,12 @@ async function resolveProviderModelCatalogContext(
   ) {
     throw new Error(`provider '${runtimeProviderInterfaceId}' model-catalog vocabulary drifted`);
   }
-  const clientProjection = requiredArray(
-    privateConfig.client_projection_output_labels,
-    `provider '${runtimeProviderInterfaceId}' client projection labels`,
-  ).map((label, index) => requiredString(label, `client projection label ${index}`));
-  for (const label of [outputLabel, operationErrorLabel, turnErrorLabel]) {
-    if (!clientProjection.includes(label)) {
-      throw new Error(`provider '${runtimeProviderInterfaceId}' does not project '${label}' to its client`);
-    }
-  }
+  assertProviderProjectedLabels(
+    runtimeProviderInterfaceId,
+    clientProjection,
+    [outputLabel, operationErrorLabel, turnErrorLabel],
+    "its client",
+  );
   const context = {
     run,
     runtimeProviderInterfaceId,
@@ -331,7 +317,7 @@ async function resolveProviderModelCatalogContext(
     operationErrorLabel,
     turnErrorLabel,
     selectedModel: requiredString(privateConfig.model, "provider selected model"),
-    runPath: path.join(runsDir, `${runId}.json`),
+    runPath,
   };
   context.inputCheckpoint = assertProviderModelCatalogActiveRoute(
     run,
@@ -430,10 +416,6 @@ function artifactBindingAdmitsLabel(binding, label) {
   return names.includes(label) || namespaces.some((namespace) => (
     label === namespace || label.startsWith(`${namespace}.`)
   ));
-}
-
-function providerAccountSubmissionSeq(submission, input, requestLabel, payload) {
-  return providerOperationSubmissionSeq(submission, input, requestLabel, payload);
 }
 
 function providerOperationSubmissionSeq(submission, input, requestLabel, payload) {

@@ -900,7 +900,6 @@ async function listenForInterface(root, interfaceId) {
     `${crypto.createHash("sha256").update(interfaceId).digest("hex").slice(0, 24)}.sock`,
   );
   const server = net.createServer((socket) => socket.destroy());
-  let serverListening = true;
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(socketPath, resolve);
@@ -2045,19 +2044,8 @@ test("ordinary existing submission hands into its active client without topology
   const runBytes = `${JSON.stringify(ordinary, null, 2)}\n`;
   await fs.promises.writeFile(runPath, runBytes);
 
-  const socketPath = path.join(
-    controlRoot,
-    `${crypto.createHash("sha256").update(ACTIVE_CLIENT).digest("hex").slice(0, 24)}.sock`,
-  );
-  const server = net.createServer((socket) => socket.destroy());
-  let serverListening = true;
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(socketPath, resolve);
-  });
-  t.after(async () => {
-    if (serverListening) await new Promise((resolve) => server.close(resolve));
-  });
+  const server = await listenForInterface(root, ACTIVE_CLIENT);
+  t.after(() => closeServer(server));
 
   const handed = [];
   const options = {
@@ -2404,18 +2392,10 @@ test("operator message admission recovers an accepted turn after the delivery ve
   );
   const ledgerPath = path.join(ledgerRoot, "movements.jsonl");
   await fs.promises.writeFile(ledgerPath, "");
-  const socketPath = path.join(
-    controlRoot,
-    `${crypto.createHash("sha256").update(ACTIVE_CLIENT).digest("hex").slice(0, 24)}.sock`,
-  );
-  const server = net.createServer((socket) => socket.destroy());
+  const server = await listenForInterface(root, ACTIVE_CLIENT);
   let serverListening = true;
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(socketPath, resolve);
-  });
   t.after(async () => {
-    if (serverListening) await new Promise((resolve) => server.close(resolve));
+    if (serverListening) await closeServer(server);
   });
 
   const attachmentBytes = Buffer.from("durable queued attachment");
@@ -2706,18 +2686,8 @@ test("task deletion releases its exact worker environment through an allow-only 
   await fs.promises.writeFile(writerPath, JSON.stringify(currentWriter));
   assert.equal(await fs.promises.readFile(runPath, "utf8"), runText);
 
-  const socketPath = path.join(
-    controlRoot,
-    `${crypto.createHash("sha256").update(ACTIVE_CLIENT).digest("hex").slice(0, 24)}.sock`,
-  );
-  const server = net.createServer((socket) => socket.destroy());
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(socketPath, resolve);
-  });
-  t.after(async () => {
-    await new Promise((resolve) => server.close(resolve));
-  });
+  const server = await listenForInterface(root, ACTIVE_CLIENT);
+  t.after(() => closeServer(server));
 
   const outcome = await releaseOperatorTaskWorkerEnvironments({
     clientArtifactsRoot: (interfaceId) => path.join(root, "hand-in", interfaceId, "client"),
@@ -3021,4 +2991,58 @@ test("task host preflight refuses missing required slots before publication and 
     const neighbour = { ...plan, requiredToolIds: [toolName], writes: [] };
     await validatePlannedHostBindings({ octopusHome: home, registryRoot, plan: neighbour });
   }
+});
+
+test("readOperatorChatArtifacts uses schema-v4 sqlite index fast path with per-row cursors and tail merge", async (t) => {
+  const { DatabaseSync } = require("node:sqlite");
+  const root = await fs.promises.mkdtemp(path.join("/tmp", "octopus-sqlite-fastpath-"));
+  t.after(() => fs.promises.rm(root, { recursive: true, force: true }));
+  const runId = "run_sqlite_fastpath", interfaceId = "world_operator_chat_fastpath", providerInterfaceId = "world_provider_codex_fastpath";
+  const runsRoot = path.join(root, "state", "runs"), ledgerRoot = path.join(root, "ledger");
+  const interfaceRoot = path.join(root, "registry", "interface", interfaceId);
+  const providerRoot = path.join(root, "registry", "interface", providerInterfaceId);
+  await Promise.all([runsRoot, ledgerRoot, interfaceRoot, providerRoot].map(dir => fs.promises.mkdir(dir, { recursive: true })));
+  const writeJson = (file, value) => fs.promises.writeFile(file, JSON.stringify(value));
+  await Promise.all([
+    writeJson(path.join(root, "host.json"), { host_manifest_version: 1, root_refs: { run_records_root: runsRoot } }),
+    writeJson(path.join(interfaceRoot, "interface.json"), { id: interfaceId, interface_type: "world", role: "user", source_names: ["operator.chat"] }),
+    writeJson(path.join(interfaceRoot, "octopus_os.json"), { interface: interfaceId, owner_interface: interfaceId, component: "client", workspace: "octopus_os" }),
+    writeJson(path.join(providerRoot, "interface.json"), { id: providerInterfaceId, interface_type: "world", role: "provider" }),
+    writeJson(path.join(runsRoot, `${runId}.json`), {
+      id: runId, ee: "ee_operator_space", worker: "system_worker_coder_max", status: "running",
+      checkpoints: [], active_checkpoints: [],
+      interface_state: { [interfaceId]: { client_surface_role: "task", provider_runtime_interface: providerInterfaceId }, [providerInterfaceId]: {} },
+    }),
+  ]);
+  const h0 = "a".repeat(64), h1 = "b".repeat(64);
+  const row = (seq, hash) => `${JSON.stringify({
+    seq, lamport: seq + 1, recorded_at_unix_ms: 1_700_000_000_000 + seq, trace: `trace:${runId}:${seq}`,
+    kind: "InterfaceOutbound", from: { Interface: providerInterfaceId }, to: { Interface: interfaceId },
+    artifact: { id: `turn.context.compaction:${hash}`, content: hash },
+    invocation_metadata: { runtime: { run: runId, ee: "ee_operator_space", worker: "system_worker_coder_max", checkpoint: "cp_out", interface: interfaceId, epoch: 0 } },
+  })}\n`;
+  const line0 = Buffer.from(row(0, h0), "utf8"), line1 = Buffer.from(row(1, h1), "utf8");
+  await fs.promises.writeFile(path.join(ledgerRoot, "movements.jsonl"), Buffer.concat([line0, line1]));
+  const db = new DatabaseSync(path.join(ledgerRoot, "ledger-index.sqlite"));
+  db.exec(`CREATE TABLE index_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE movements(seq INTEGER PRIMARY KEY, recorded_at_unix_ms INTEGER NOT NULL, kind TEXT NOT NULL,
+      from_kind TEXT NOT NULL, from_id TEXT NOT NULL, to_kind TEXT NOT NULL, to_id TEXT NOT NULL,
+      artifact_id TEXT, artifact_label TEXT, artifact_content TEXT, runtime_run TEXT, runtime_checkpoint TEXT,
+      runtime_interface TEXT, start_offset INTEGER, end_offset INTEGER);`);
+  db.prepare("INSERT INTO index_meta(key, value) VALUES (?, ?), (?, ?), (?, ?)").run("schema_version", "4", "watermark", "1", "durable_end_offset", String(line0.length));
+  db.prepare(`INSERT INTO movements VALUES (0, 1700000000000, 'InterfaceOutbound', 'interface', ?, 'interface', ?, ?, 'turn.context.compaction', ?, ?, 'cp_out', ?, 0, ?)`)
+    .run(providerInterfaceId, interfaceId, `turn.context.compaction:${h0}`, h0, runId, interfaceId, line0.length);
+  db.close();
+  const batch = await readOperatorChatArtifacts({
+    octopusHome: () => root,
+    readArtifactPayload: async ({ manifestHash }) => ({ payload: { id: manifestHash.slice(0, 4), type: "contextCompaction" } }),
+  }, { interfaceId, runId, afterSeq: -1, waitMs: 1, limit: 16 });
+  assert.deepEqual(batch.artifacts.map(item => item.movement_seq), [0, 1]);
+  assert.deepEqual(batch.cursor, { offset: line0.length + line1.length, seq: 2 });
+  const capped = await readOperatorChatArtifacts({
+    octopusHome: () => root,
+    readArtifactPayload: async ({ manifestHash }) => ({ payload: { id: manifestHash.slice(0, 4), type: "contextCompaction" } }),
+  }, { interfaceId, runId, afterSeq: -1, waitMs: 1, limit: 2 });
+  assert.deepEqual(capped.artifacts.map(item => item.movement_seq), [0]);
+  assert.deepEqual(capped.cursor, { offset: line0.length, seq: 1 });
 });

@@ -32,6 +32,7 @@ const motion = new Proxy({}, { get: (_, tag) => {
 const motionNodes = new Map();
 const controls = {
   cx: (...values) => values.filter(Boolean).join(" "),
+  OcDialog: () => null,
   OcEmptyState: ({ title, detail }) => React.createElement("div", null, title, detail),
   OcSearchField: ({ inputRef, label, onChange, ...props }) => React.createElement("input", { ...props, ref: inputRef, "aria-label": label, onChange: e => onChange(e.target.value) }),
   OcButton: ({ leadingIcon, trailingIcon, variant, size, selected, children, ...props }) => React.createElement("button", props, children),
@@ -175,7 +176,6 @@ test("page loaders show only the centered logo until the catalog settles", async
       "../extensions/incidents": { subscribeClientExtensionIncidents: () => noop, clientExtensionIncidentSnapshot: () => incidents },
       "../toasts": { useAppErrorToast: noop },
       "./catalog": { CatalogInstalledRail: () => null, CatalogRouteTransition: ({ children }) => children, CatalogSection: () => null, CatalogSectionFilter: () => null, CatalogToolbarBreadcrumb: () => null },
-      "./SetupDialogShell": { SetupDialogShell: () => null },
       "./applications/ApplicationConnectDialog": { ApplicationConnectDialog: () => null },
       "./applications/PackageInstallReviewDialog": { PackageInstallReviewDialog: () => null },
     })(`src/components/${name}.tsx`)[name];

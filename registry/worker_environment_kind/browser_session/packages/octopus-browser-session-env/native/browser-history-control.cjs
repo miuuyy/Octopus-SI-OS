@@ -1,14 +1,10 @@
 'use strict';
 
-const crypto = require('node:crypto');
+const { canonical, sha, canonicalDigest: digest, isExactObject } = require('./browser-storage.cjs');
 const { validatePermissionOffer } = require('./browser-permissions.cjs');
 const { openNavigationHistorySource, validateSource, normalizeQuery } = require('./browser-navigation-history.cjs');
-const canonical = value => Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object'
-  ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value);
-const digest = value => crypto.createHash('sha256').update(canonical(value)).digest('hex');
-const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 function requireValue(value, message) { if (!value) throw Object.assign(new Error(message), { code: 'history_contract_failed' }); }
-function object(value, fields) { requireValue(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key)), 'History control fields differ'); return value; }
+function object(value, fields) { requireValue(isExactObject(value, fields), 'History control fields differ'); return value; }
 function sourceBytes(params) {
   requireValue(typeof params.payload_base64 === 'string' && params.payload_base64.length <= 87384, 'History source payload exceeds its captured definition bound');
   const bytes = Buffer.from(params.payload_base64, 'base64');

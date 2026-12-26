@@ -172,15 +172,6 @@ impl ToolDoorOutputHandler for OwnerOutputHandler {
         let owner = Arc::clone(&self.0);
         Box::pin(async move { OwnerHandoff::output(&owner, &ctx, source, artifact, dispatch).await })
     }
-
-    fn can_resume_unsubmitted(&self, ctx: &InterfaceLiftContext, source: &ToolDoorOutputSource,
-        artifact: &InterfaceArtifactFile) -> Result<bool, String> {
-        let config = OwnerHandoff::failure_config(ctx)?;
-        if matches!(config.context, CodeModeContext::Isolated) { return Ok(false); }
-        let Some(formation) = source.formation.as_ref() else { return Ok(false); };
-        let root = octopus_tool_door_runtime::tool_door_durable_state_dir(ctx, &formation.worker_environment_id)?;
-        continuation::first_output_is_unsubmitted(ctx, &root, &config, source, artifact)
-    }
 }
 
 impl ApplicationChange {

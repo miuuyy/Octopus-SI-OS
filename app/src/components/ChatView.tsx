@@ -29,6 +29,7 @@ import { dispatchRestoreClientTask } from "../shell/taskActionsMenu";
 import type { ProjectedFileSource } from "./chat/ProjectedFilePicker";
 import { createReviewTaskSeed } from "./chat/reviewTask";
 import { dispatchOpenTaskSourcesPane } from "./chat/taskSourcesPane";
+import { workspaceChatComposerProps, workspaceQueuedMessageListProps } from "./chat/workspaceComposerProps";
 import { WorkspacePaneHeaderActions, useWorkspacePaneHeaderActionsHost } from "./shell/WorkspacePaneHeaderActions";
 import { recordClientTaskRead } from "../shell/clientWorkspaces";
 import { chatProductError } from "./chat/chatProductError";
@@ -105,19 +106,13 @@ export function ChatView({
     recordClientTaskRead(chat.accessProfile, chat.activeRun.runId, chat.activeRun.updatedAtMs);
   }, [chat.accessProfile, chat.activeRun?.runId, chat.activeRun?.updatedAtMs]);
 
-  const activeWorkerEnvironments = useMemo(() => {
-    if (!activeRunProjection) return [];
-    if (activeRunProjection.workerEnvironments.length) return activeRunProjection.workerEnvironments;
-    return activeRunProjection.workerEnvironment.id ? [activeRunProjection.workerEnvironment] : [];
-  }, [activeRunProjection]);
+  const activeWorkerEnvironments = useMemo(
+    () => projectedRunWorkerEnvironments(activeRunProjection),
+    [activeRunProjection],
+  );
   const projectedFileSources = useMemo<ProjectedFileSource[]>(() => {
     if (chat.accessProfile !== "live" || !window.octopusTransport?.readWorkerEnvironmentFileAttachment || !activeRunProjection) return [];
-    const environments = activeRunProjection.workerEnvironments.length
-      ? activeRunProjection.workerEnvironments
-      : activeRunProjection.workerEnvironment.id
-        ? [activeRunProjection.workerEnvironment]
-        : [];
-    return environments.flatMap((environment) => (
+    return activeWorkerEnvironments.flatMap((environment) => (
       environment.surfaces.filter((candidate) => (
         candidate.kind === "files"
         && candidate.mode === "direct"
@@ -131,7 +126,7 @@ export function ChatView({
           label: `${environment.label} · ${surface.label}`,
         }))
     ));
-  }, [activeRunProjection, chat.accessProfile]);
+  }, [activeRunProjection, activeWorkerEnvironments, chat.accessProfile]);
 
   useEffect(() => {
     if (!chat.activeRunId) {
@@ -316,10 +311,6 @@ export function ChatView({
     appToast.warning("This task has no Changes surface for inline review comments.");
   }
 
-  function setSummaryPanelOpen(open: boolean) {
-    setSummaryOpen(open);
-  }
-
   function revealTaskMessage(messageId: string) {
     const target = Array.from(document.querySelectorAll<HTMLElement>("[data-message-id]"))
       .find((element) => element.dataset.messageId === messageId);
@@ -375,7 +366,6 @@ export function ChatView({
       title="Summary panel couldn't render"
     >
       <TaskSummaryPanel
-        active={summaryOpen}
         surfaces={surfaces}
         key={chat.activeRun.runId}
         messages={chat.renderedMessages.filter((message) => !message.runId || message.runId === chat.activeRunId)}
@@ -395,77 +385,11 @@ export function ChatView({
 
   const composer = (
     <ChatComposer
-        accessProfile={chat.accessProfile}
-        activeProvider={chat.activeProvider}
-        agentPresetId={chat.agentPresetId}
-        accessMode={chat.accessMode}
-        fullAccessUnavailableReason={chat.fullAccessUnavailableReason}
-        agentPresets={chat.composerAgentPresets}
-        attachments={chat.attachments}
-        applicationIds={chat.applicationIds}
-        eventListeners={chat.eventListeners}
-        partialTaskApplications={chat.partialTaskApplications}
-        onSetApplicationConnected={chat.setDesiredApplicationConnected}
-        applicationSelectionLocked={chat.applicationSelectionLocked}
-        applicationSelectionLockReason={chat.applicationSelectionLockReason}
-        canSubmit={chat.canSubmit}
-        blockingReason={chat.runtimeBlockReason}
-        contextUsage={chat.contextUsage}
-        canQueue={chat.canQueue}
-        onQueue={chat.queueCurrentTurn}
-        editingQueuedTurn={chat.editingQueuedTurn}
-        hasQueuedMessages={chat.queuedTurns.length > 0}
-        onCancelQueuedEdit={chat.cancelQueuedEdit}
-        eeId={chat.eeId}
-        executionContextLocked={Boolean(chat.activeRunId)}
-        executionContexts={chat.executionContexts}
-        driverNames={chat.driverNames}
-        fileInputRef={chat.fileInputRef}
-        interruptPending={chat.turnControlPending}
-        isSubmitting={chat.submitting}
-        listenToGlobalCommands={commandsActive}
-        onFilesPicked={chat.onFilesPicked}
-        onAgentPresetChange={chat.setAgentPresetId}
-        onAccessModeChange={chat.setAccessMode}
-        onEeChange={chat.setEeId}
-        onKeyDown={chat.onComposerKeyDown}
-        onInterrupt={chat.interruptActiveTurn}
-        onResume={chat.resumeActiveTurn}
-        onProviderInterfaceChange={chat.setProviderInterfaceId}
-        onProviderModelChange={chat.setProviderModel}
-        onProviderModelsRefresh={chat.refreshProviderModels}
-        onReasoningEffortChange={chat.setReasoningEffort}
-        onRemoveAttachment={chat.removeAttachment}
-        onResolvePausedQueueSubmission={chat.resolvePausedQueueSubmission}
-        onSubmit={chat.submit}
-        canSteer={chat.canSteer}
-        onSteer={chat.steerCurrentTurn}
-        onTextChange={chat.setText}
-        onApplicationToggle={chat.toggleApplication}
-        onManageApplications={onManageApplications}
-        onDriverToggle={chat.toggleDriver}
-        providerInterfaceId={chat.providerInterfaceId}
-        providerModel={chat.providerModel}
-        providerInterfaces={chat.providerInterfaces}
-        providerInterfacesLoaded={chat.providerInterfacesLoaded}
-        providerInterfacesRefreshing={chat.providerInterfacesRefreshing}
-        modelSelectionLoading={chat.modelSelectionLoading}
-        projectedFileSources={projectedFileSources}
-        pausedQueueSubmissionCount={chat.pausedQueueSubmissionCount}
-        reasoningEffort={chat.reasoningEffort}
-        serviceTier={chat.serviceTier}
-        onServiceTierChange={chat.chooseServiceTier}
-        resumeAvailable={chat.resumeAvailable}
-        runId={chat.activeRunId}
-        suggestionSourceSequence={chat.activeRun?.lastTerminalMessage?.movementSeq}
-        runtimeHome={chat.runtimeHome}
-        submissionMode={chat.busy ? "queue" : "send"}
-        submitBlockReason={chat.submitBlockReason}
-        text={chat.text}
-        turnOpen={chat.turnOpen}
-        workerEnvironmentRooms={chat.workerEnvironmentRooms}
-        workerInterfaceId={chat.workerInterfaceId}
-      />
+      {...workspaceChatComposerProps(chat)}
+      listenToGlobalCommands={commandsActive}
+      onManageApplications={onManageApplications}
+      projectedFileSources={projectedFileSources}
+    />
   );
 
   const composerStack = (
@@ -480,17 +404,7 @@ export function ChatView({
           <OcIconButton glyph="close" label="Remove starting context" onClick={chat.clearContinuation} size="xs" variant="ghost" />
         </div>
       ) : null}
-      <QueuedMessageList
-        messages={chat.queuedTurns}
-        paused={chat.queuePaused}
-        sendNowAvailable={chat.canSendQueued}
-        onDelete={chat.deleteQueuedTurn}
-        onEdit={chat.editQueuedTurn}
-        onSendNow={chat.steerQueuedTurn}
-        onReorder={chat.reorderQueuedTurns}
-        onResume={chat.resumeQueuedTurns}
-        onRetry={chat.retryQueuedTurn}
-      />
+      <QueuedMessageList {...workspaceQueuedMessageListProps(chat)} />
       {composer}
     </div>
   );
@@ -543,7 +457,7 @@ export function ChatView({
           summaryPopoverContent={taskSummary}
           mode={headerMode === "pane" ? "pane" : "window"}
           onPinnedContextOpenChange={setPinnedContextOpen}
-          onSummaryOpenChange={setSummaryPanelOpen}
+          onSummaryOpenChange={setSummaryOpen}
         /> : null}
         {(headerMode === "pane" || headerMode === "tab") && headerActionsHost ? (
           <WorkspacePaneHeaderActions>
@@ -555,7 +469,7 @@ export function ChatView({
               summaryOpen={summaryOpen}
               summaryPopoverContent={taskSummary}
               onPinnedContextOpenChange={setPinnedContextOpen}
-              onSummaryOpenChange={setSummaryPanelOpen}
+              onSummaryOpenChange={setSummaryOpen}
             />
           </WorkspacePaneHeaderActions>
         ) : null}
@@ -664,6 +578,15 @@ function chatViewClassName(composerVisible: boolean, headerMode: "window" | "pan
   return `chat-view${composerVisible ? "" : " is-read-only"}${headerMode === "pane" ? " has-pane-header" : " is-embedded"}`;
 }
 
+function projectedRunWorkerEnvironments(run: RunProjection | null) {
+  if (!run) return [];
+  return run.workerEnvironments.length
+    ? run.workerEnvironments
+    : run.workerEnvironment.id
+      ? [run.workerEnvironment]
+      : [];
+}
+
 function traceFileOpenTarget(value: string, run: RunProjection | null, toolId?: string): FilesOpenTarget | Omit<WorkerEnvironmentPaneTarget, "schemaVersion"> {
   const path = value.trim();
   const environments = run?.workerEnvironments.length
@@ -708,11 +631,7 @@ function traceFileOpenTarget(value: string, run: RunProjection | null, toolId?: 
 function projectedWorkerEnvironmentRoots(
   run: RunProjection | null,
 ): string[] {
-  const environments = run?.workerEnvironments.length
-    ? run.workerEnvironments
-    : run?.workerEnvironment.id
-      ? [run.workerEnvironment]
-      : [];
+  const environments = projectedRunWorkerEnvironments(run);
   const roots = new Set<string>();
   for (const environment of environments) {
     const surfaceRoots = environment.surfaces

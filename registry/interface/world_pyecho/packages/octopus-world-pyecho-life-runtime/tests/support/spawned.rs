@@ -58,6 +58,38 @@ async fn provider_bridge_preserves_retained_delivery_and_reply_contract() {
     };
     assert!(spawned_arrival_output(invalid, &pending, &mut next).await.is_err());
     assert!(pending.verdicts.lock().await.is_empty());
+
+    let (emissions, mut emission_rx) = tokio::sync::mpsc::channel(1);
+    let ctx = ctx.with_system_emission_sender(emissions);
+    let emission_artifact = InterfaceArtifactFile::write(root.path(), "test.output", b"payload").unwrap();
+    let caller = ctx.hand_system_emission(
+        SystemInterfaceEmissionArtifact::Materialized(emission_artifact),
+        17,
+        InterfaceId::new("system_worker_planner"),
+    );
+    let host = async {
+        let emission = emission_rx.recv().await.unwrap();
+        let output = spawned_system_emission_output(emission, &pending, &mut next).await.unwrap();
+        let encoded = serde_json::to_value(output).unwrap();
+        assert_eq!(encoded["kind"], "system_emission");
+        assert_eq!(encoded["source_movement_seq"], 17);
+        assert_eq!(encoded["to_interface"], "system_worker_planner");
+        assert!(encoded.get("from_interface").is_none());
+        assert!(encoded.get("emitter_run").is_none());
+        assert!(encoded.get("emitter_checkpoint").is_none());
+        let request_id = encoded["request_id"].as_u64().unwrap();
+        accept_spawned_life_input(
+            &pending,
+            SpawnedLifeInput::DeliveryVerdict {
+                request_id,
+                verdict: DeliveryVerdict::Admitted { seq: 44 },
+            },
+        )
+        .await
+        .unwrap();
+    };
+    let (result, ()) = tokio::join!(caller, host);
+    assert_eq!(result.unwrap(), DeliveryVerdict::Admitted { seq: 44 });
 }
 
 #[tokio::test(flavor = "current_thread")]

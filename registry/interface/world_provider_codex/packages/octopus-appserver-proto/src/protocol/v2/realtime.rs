@@ -79,8 +79,8 @@ pub struct ThreadRealtimeStartParams {
     pub include_startup_context: Option<bool>,
     #[serde(
         default,
-        deserialize_with = "crate::protocol::serde_helpers::deserialize_double_option",
-        serialize_with = "crate::protocol::serde_helpers::serialize_double_option",
+        deserialize_with = "serde_with::rust::double_option::deserialize",
+        serialize_with = "serde_with::rust::double_option::serialize",
         skip_serializing_if = "Option::is_none"
     )]
     #[ts(optional = nullable)]

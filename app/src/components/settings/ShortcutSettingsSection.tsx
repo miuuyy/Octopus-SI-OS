@@ -122,6 +122,8 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
               onChange={(event) => setQuery(event.currentTarget.value)}
               onKeyDown={(event) => {
                 if (!searchByKeystroke) return;
+                if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) return;
+                if ((event.key === "Backspace" || event.key === "Delete") && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) return;
                 event.preventDefault();
                 const shortcut = capturedShortcut(event);
                 if (shortcut) setQuery(shortcut);
@@ -161,6 +163,7 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
                           <button
                             className="cursor-interaction rounded-md px-1 py-0.5 outline-none hover:bg-token-list-hover-background focus-visible:ring-1 focus-visible:ring-token-focus-border"
                             data-shortcut-capture={capturingCommand === row.command || undefined}
+                            onBlur={() => setCapturingCommand((current) => current === row.command ? null : current)}
                             onClick={() => {
                               setCapturingCommand(row.command);
                               setShortcutError("");
@@ -207,18 +210,8 @@ export function ShortcutsSection({ accessProfile }: { accessProfile: OctopusClie
 
 function capturedShortcut(event: ReactKeyboardEvent<HTMLInputElement>): string {
   if (["Meta", "Control", "Alt", "AltGraph", "Shift"].includes(event.key)) return "";
-  if (window.octopusTransport?.platform === "win32") {
-    const shortcut = keyboardShortcutFromEvent(event);
-    return shortcut ? formatKeyboardShortcut(shortcut) : formatKeyboardShortcut(event.code || event.key);
-  }
-  const parts = [
-    event.ctrlKey ? "⌃" : "",
-    event.altKey ? "⌥" : "",
-    event.shiftKey ? "⇧" : "",
-    event.metaKey ? "⌘" : "",
-  ];
-  const aliases: Record<string, string> = { Enter: "↵", Escape: "Esc", ArrowLeft: "Left", ArrowRight: "Right", " ": "Space" };
-  return `${parts.join("")}${aliases[event.key] ?? (event.key.length === 1 ? event.key.toUpperCase() : event.key)}`;
+  const shortcut = keyboardShortcutFromEvent(event);
+  return shortcut ? formatKeyboardShortcut(shortcut) : formatKeyboardShortcut(event.code || event.key);
 }
 
 function sameShortcutLists(left: readonly string[], right: readonly string[]): boolean {

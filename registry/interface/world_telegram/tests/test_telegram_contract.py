@@ -360,5 +360,39 @@ class LifeTests(unittest.TestCase):
             self.boundary.read_ledger(0, 16, 1024)
 
 
+    def test_wire_framing_limits_button_mailto_and_expired_album_member(self):
+        import telegram_wire
+        class FakeSock:
+            def __init__(self, chunks):
+                self.chunks = list(chunks)
+            def recv(self, size):
+                return self.chunks.pop(0) if self.chunks else b""
+
+        with self.assertRaises(TelegramWireError) as negative:
+            telegram_wire.read_response(FakeSock([b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-1\r\nabc\r\n0\r\n\r\n"]), 1024, "getMe")
+        self.assertEqual(negative.exception.category, "malformed_response")
+
+        with self.assertRaises(TelegramWireError) as oversized:
+            telegram_wire.read_response(FakeSock([b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + b"x" * 20]), 10, "getMe")
+        self.assertEqual(oversized.exception.category, "response_too_large")
+
+        with self.assertRaisesRegex(ValueError, "http, https or tg"):
+            contract.validate_buttons([[{"text": "Mail", "url": "mailto:a@example.com"}]], self.config)
+
+        now = self.module.now_ms()
+        max_age = self.config["intake"]["pending_max_age_ms"]
+        old_msg = message("old", message_id=71, media_group_id="exp-album")
+        fresh_msg = message("fresh", message_id=72, media_group_id="exp-album")
+        self.life.persist_updates([{"update_id": 71, "message": old_msg}, {"update_id": 72, "message": fresh_msg}])
+        for record in self.life.load_pending():
+            record["received_at_unix_ms"] = now - max_age - 5000 if record["update_id"] == 71 else now - 5000
+            self.boundary.atomic_json(self.life.pending_path(record["key"]), record)
+        seen_units = []
+        with mock.patch.object(self.life, "process_unit", side_effect=lambda unit: (seen_units.append([r["update_id"] for r in unit]), (_ for _ in ()).throw(RuntimeError("boom")))):
+            self.life.process_pending()
+        self.assertEqual(seen_units, [[72]])
+        self.assertEqual([r["update_id"] for r in self.life.load_pending()], [72])
+
+
 if __name__ == "__main__":
     unittest.main()

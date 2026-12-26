@@ -17,7 +17,7 @@ final class DisplayMapper {
         return cachedDesktopDescription
     }
 
-    func mapPalmToDesktop(_ palm: CGPoint, settings: AppSettings) -> CGPoint {
+    func mapPalmToDesktop(_ palm: CGPoint, settings: any GestureSettingsProviding) -> CGPoint {
         let rect = desktopRect
         guard !rect.isEmpty else { return .zero }
 
@@ -29,7 +29,7 @@ final class DisplayMapper {
         .clamped(to: rect)
     }
 
-    func normalizedControlPoint(_ palm: CGPoint, settings: AppSettings) -> CGPoint {
+    func normalizedControlPoint(_ palm: CGPoint, settings: any GestureSettingsProviding) -> CGPoint {
         if settings.shouldUseMotionTraining,
            let profile = settings.motionTrainingProfile {
             return profile.normalizedPoint(for: palm)
@@ -40,20 +40,8 @@ final class DisplayMapper {
             return profile.normalizedPoint(for: palm)
         }
 
-        let normalizedX = normalize(
-            palm.x,
-            margin: settings.cameraMarginX,
-            calibratedMin: CGFloat(settings.calibrationMinX),
-            calibratedMax: CGFloat(settings.calibrationMaxX),
-            useCalibration: settings.shouldUseCalibration
-        )
-        let normalizedY = normalize(
-            palm.y,
-            margin: settings.cameraMarginY,
-            calibratedMin: CGFloat(settings.calibrationMinY),
-            calibratedMax: CGFloat(settings.calibrationMaxY),
-            useCalibration: settings.shouldUseCalibration
-        )
+        let normalizedX = normalize(palm.x, margin: settings.cameraMarginX)
+        let normalizedY = normalize(palm.y, margin: settings.cameraMarginY)
 
         let x = settings.mirrorX ? 1 - normalizedX : normalizedX
         let yForScreen = settings.invertY ? normalizedY : 1 - normalizedY
@@ -61,7 +49,7 @@ final class DisplayMapper {
         return CGPoint(x: x, y: yForScreen)
     }
 
-    func relativeControlPoint(_ palm: CGPoint, settings: AppSettings) -> CGPoint {
+    func relativeControlPoint(_ palm: CGPoint, settings: any GestureSettingsProviding) -> CGPoint {
         if settings.shouldUseMotionTraining,
            let profile = settings.motionTrainingProfile {
             return profile.normalizedPoint(for: palm)
@@ -92,18 +80,7 @@ final class DisplayMapper {
         lastRefreshTime = now
     }
 
-    private func normalize(
-        _ value: CGFloat,
-        margin: Double,
-        calibratedMin: CGFloat,
-        calibratedMax: CGFloat,
-        useCalibration: Bool
-    ) -> CGFloat {
-        if useCalibration {
-            let range = max(calibratedMax - calibratedMin, 0.01)
-            return min(max((value - calibratedMin) / range, 0), 1)
-        }
-
+    private func normalize(_ value: CGFloat, margin: Double) -> CGFloat {
         let safeMargin = min(max(CGFloat(margin), 0), 0.35)
         let denominator = max(1 - safeMargin * 2, 0.01)
         return min(max((value - safeMargin) / denominator, 0), 1)

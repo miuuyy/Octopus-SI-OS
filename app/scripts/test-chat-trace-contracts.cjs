@@ -11,14 +11,6 @@ function source(relativePath) {
   return fs.readFileSync(path.join(appRoot, relativePath), "utf8");
 }
 
-function sourceBetween(value, startMarker, endMarker) {
-  const start = value.indexOf(startMarker);
-  assert.notEqual(start, -1, `missing source marker: ${startMarker}`);
-  const end = value.indexOf(endMarker, start + startMarker.length);
-  assert.notEqual(end, -1, `missing source marker: ${endMarker}`);
-  return value.slice(start, end);
-}
-
 function typescriptModule(relativePath, mocks = {}) {
   const filename = path.join(appRoot, relativePath);
   const compiled = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
@@ -765,7 +757,7 @@ for (const eventKind of ["turn_control", "interrupted_result"]) {
 assert.equal(conversationTraceModule.conversationTraceAdmission({ ...exactProviderLiveTool,
   eventData: { ...exactProviderLiveTool.eventData, _activity_origin: { interface_id: "system_room", interface_role: "system" } } }, {}), "hidden");
 chatRunsProjection = { messages: [[3, 20, "late"], [9, 10, "earliest"], [2, 20, "tied earlier"]].map(([seq, time, id]) => ({ id, movement_seq: seq, created_at_ms: time, event_kind: "message" })) };
-chatRunsModule.loadChatRunMessages("run").then((messages) => assert.deepEqual(messages.map((message) => message.id), ["earliest", "tied earlier", "late"]));
+const loadChatRunMessagesCheck = chatRunsModule.loadChatRunMessages("run").then((messages) => assert.deepEqual(messages.map((message) => message.id), ["earliest", "tied earlier", "late"]));
 for (const [eventKind, field] of [["message_delta", "text"], ["commentary_delta", "text"], ["reasoning_delta", "delta"], ["plan_delta", "delta"], ["tool_output_delta", "delta"], ["file_change_delta", "delta"]]) {
   assert.equal(chatRunsModule.normalizeChatRunEventProjection(eventKind, { [field]: "fragment" }, "composed", "fragment").text, "fragment");
   assert.equal(chatRunsModule.normalizeChatRunEventProjection(eventKind, { [field]: "fragment" }, "composed").text, "composed");
@@ -1159,5 +1151,5 @@ async function verifyPreparedDraftStorage() {
   }
 }
 
-verifyTranscriptLayout().then(verifyPreparedDraftStorage).then(() => process.stdout.write("chat trace source contracts and transcript layout fixtures passed\n"))
+loadChatRunMessagesCheck.then(verifyTranscriptLayout).then(verifyPreparedDraftStorage).then(() => process.stdout.write("chat trace source contracts and transcript layout fixtures passed\n"))
   .catch((error) => { console.error(error); process.exitCode = 1; });

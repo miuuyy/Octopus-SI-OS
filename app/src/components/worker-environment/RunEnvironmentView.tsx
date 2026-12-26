@@ -187,7 +187,7 @@ export function RunEnvironmentView({ accessProfile, assistantCodeComments = [], 
   }, [accessProfile, activePanelId, clientPreferences.restoreWorkerEnvironmentLayouts, layoutId, newTabOpen, openPanels]);
 
   useEffect(() => {
-    panelTabs.reconcileTabs(openPanels.flatMap((openPanel): EnvironmentPanel[] => {
+    panelTabs.reconcileTabs((currentPanels) => currentPanels.flatMap((openPanel): EnvironmentPanel[] => {
       const declared = panels.find((candidate) => candidate.id === openPanel.id);
       if (declared) return [{ ...declared, preview: openPanel.preview }];
       if (openPanel.kind !== "file" || !openPanel.surface?.id) return [];

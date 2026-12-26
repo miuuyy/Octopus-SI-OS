@@ -207,6 +207,29 @@ function octopusClientServer(): Plugin {
         });
       });
 
+      const submitLiveOperatorTurn = async (payload: Record<string, unknown>) => {
+        const { handInArtifact, normalizedEndpoint } = require("./electron/interfaceTransport.cjs");
+        const { readContentAddressedArtifactPayload } = require("./electron/contentAddressedArtifact.cjs");
+        const { submitOperatorTurn } = await operatorChatClientLoader.load();
+        const defaultChatEndpoint = normalizedEndpoint(process.env.OCTOPUS_APP_LISTEN, octopusHome, "world_operator_chat");
+        return submitOperatorTurn({
+          clientArtifactsRoot,
+          octopusHome: () => octopusHome,
+          installationRoot: () => installationRoot,
+          registryRoot: () => path.join(octopusHome, "registry"),
+          handInArtifact: (input: Record<string, unknown>) => handInArtifact({
+            ...input,
+            endpoint: typeof input.endpoint === "string" && input.endpoint.trim() !== "unix://" ? input.endpoint : defaultChatEndpoint,
+            octopusHome,
+          }),
+          readArtifactPayload: (input: Record<string, unknown>) => readContentAddressedArtifactPayload({
+            ...input,
+            blobsRoot: path.join(octopusHome, "ledger", "blobs"),
+          }),
+          readProjection: (method: string) => getStore("live").read(projectionReadRequest(method)),
+        }, payload);
+      };
+
       server.middlewares.use("/__octopus/submit", (req, res) => {
         void withAccess(req, res, access, ["live", "lab"], async (session) => {
           if (req.method !== "POST") return sendJson(res, 405, { error: "submit requires POST" });
@@ -215,26 +238,7 @@ function octopusClientServer(): Plugin {
             return sendJson(res, 200, await getStore("lab").submitChatTurn(request));
           }
           try {
-            const { handInArtifact, normalizedEndpoint } = require("./electron/interfaceTransport.cjs");
-            const { readContentAddressedArtifactPayload } = require("./electron/contentAddressedArtifact.cjs");
-            const { submitOperatorTurn } = await operatorChatClientLoader.load();
-            const defaultChatEndpoint = normalizedEndpoint(process.env.OCTOPUS_APP_LISTEN, octopusHome, "world_operator_chat");
-            const outcome = await submitOperatorTurn({
-              clientArtifactsRoot,
-              octopusHome: () => octopusHome,
-              installationRoot: () => installationRoot,
-              registryRoot: () => path.join(octopusHome, "registry"),
-              handInArtifact: (input: Record<string, unknown>) => handInArtifact({
-                ...input,
-                endpoint: typeof input.endpoint === "string" && input.endpoint.trim() !== "unix://" ? input.endpoint : defaultChatEndpoint,
-                octopusHome,
-              }),
-              readArtifactPayload: (input: Record<string, unknown>) => readContentAddressedArtifactPayload({
-                ...input,
-                blobsRoot: path.join(octopusHome, "ledger", "blobs"),
-              }),
-              readProjection: (method: string) => getStore("live").read(projectionReadRequest(method)),
-            }, {
+            const outcome = await submitLiveOperatorTurn({
               ...request,
               attachments: (Array.isArray(request?.attachments) ? request.attachments : []).map((input: { name?: string; label?: string; type?: string; base64?: string }) => ({
                 name: input?.name,
@@ -262,26 +266,7 @@ function octopusClientServer(): Plugin {
           if (Array.isArray(request?.attachments) && request.attachments.length > 0) {
             throw new Error("Attachment submission requires the desktop attachment staging host.");
           }
-          const { handInArtifact, normalizedEndpoint } = require("./electron/interfaceTransport.cjs");
-          const { readContentAddressedArtifactPayload } = require("./electron/contentAddressedArtifact.cjs");
-          const { submitOperatorTurn } = await operatorChatClientLoader.load();
-          const defaultChatEndpoint = normalizedEndpoint(process.env.OCTOPUS_APP_LISTEN, octopusHome, "world_operator_chat");
-          const outcome = await submitOperatorTurn({
-            clientArtifactsRoot,
-            octopusHome: () => octopusHome,
-            installationRoot: () => installationRoot,
-            registryRoot: () => path.join(octopusHome, "registry"),
-            handInArtifact: (input: Record<string, unknown>) => handInArtifact({
-              ...input,
-              endpoint: typeof input.endpoint === "string" && input.endpoint.trim() !== "unix://" ? input.endpoint : defaultChatEndpoint,
-              octopusHome,
-            }),
-            readArtifactPayload: (input: Record<string, unknown>) => readContentAddressedArtifactPayload({
-              ...input,
-              blobsRoot: path.join(octopusHome, "ledger", "blobs"),
-            }),
-            readProjection: (method: string) => getStore("live").read(projectionReadRequest(method)),
-          }, { ...request, attachments: [] });
+          const outcome = await submitLiveOperatorTurn({ ...request, attachments: [] });
           sendJson(res, 200, {
             interfaceId: outcome.chatInterfaceId,
             runId: outcome.runId,

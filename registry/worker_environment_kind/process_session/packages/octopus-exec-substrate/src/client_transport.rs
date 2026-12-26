@@ -11,8 +11,6 @@ use tokio_tungstenite::connect_async_with_config;
 use tracing::debug;
 use tracing::warn;
 
-use crate::inlined::ensure_rustls_crypto_provider;
-
 use crate::DirectExecServerAuth;
 use crate::ExecServerClient;
 use crate::ExecServerError;
@@ -225,7 +223,6 @@ impl ExecServerClient {
         args: &RemoteExecServerConnectArgs,
         auth: Option<&DirectExecServerAuth>,
     ) -> Result<JsonRpcConnection, ExecServerError> {
-        ensure_rustls_crypto_provider();
         let websocket_url = args.websocket_url.clone();
         let connect_timeout = args.connect_timeout;
         let (mut stream, _) = timeout(connect_timeout, connect_async(websocket_url.as_str()))
@@ -270,7 +267,6 @@ impl ExecServerClient {
     pub(crate) async fn open_noise_rendezvous_connection(
         args: NoiseRendezvousConnectArgs,
     ) -> Result<(JsonRpcConnection, ExecServerClientConnectOptions), ExecServerError> {
-        ensure_rustls_crypto_provider();
         let NoiseRendezvousConnectArgs {
             bundle,
             harness_identity,

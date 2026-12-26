@@ -3,14 +3,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { createBrowserStorage } = require('./browser-storage.cjs');
+const { createBrowserStorage, canonical } = require('./browser-storage.cjs');
 
 function check(value, message) {
   if (!value) throw Object.assign(new Error(message), { code: 'standard_history_storage_failed' });
-}
-function canonical(value) {
-  return Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object'
-    ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value);
 }
 function privateDirectory(hostStorage, directory, create = false) {
   check(hostStorage.absolute(directory) && path.normalize(directory) === directory, 'History directory must be canonical');

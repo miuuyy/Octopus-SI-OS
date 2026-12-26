@@ -15,6 +15,39 @@ pub(crate) fn read_pinned_artifact_payload(
     Ok(payload)
 }
 
+fn read_manifest_payload(
+    blobs_dir: &Path,
+    max_payload_bytes: u64,
+    artifact: &ArtifactRef,
+    manifest: &InterfaceArtifactManifest,
+    context: &str,
+) -> Result<Vec<u8>, String> {
+    let expected_id = format!("{}:{}", manifest.label, artifact.content.to_hex());
+    if artifact.id.as_str() != expected_id {
+        return Err(format!("{context} id is not its pinned manifest identity"));
+    }
+    let payload_hash = manifest
+        .payload_content_hash
+        .as_deref()
+        .and_then(ContentHash::from_hex)
+        .ok_or_else(|| format!("{context} manifest has no canonical payload hash"))?;
+    let payload_path = blobs_dir.join(payload_hash.to_hex());
+    let payload = octopus_interfaces::read_artifact_carrier_file_bounded(
+        &payload_path,
+        max_payload_bytes,
+    )
+    .map_err(|error| {
+        format!(
+            "{context} payload '{}' cannot be read: {error}",
+            payload_path.display()
+        )
+    })?;
+    if ContentHash::of_bytes(&payload) != payload_hash {
+        return Err(format!("{context} payload hash does not match its manifest"));
+    }
+    Ok(payload)
+}
+
 pub(crate) fn read_artifact_ref_payload_from_cache(
     blobs_dir: &Path, limits: InterfaceHostIoLimits, artifact: &ArtifactRef,
 ) -> Result<Vec<u8>, String> {
@@ -47,32 +80,13 @@ pub(crate) fn read_artifact_ref_payload_from_cache(
     if carrier.len() as u64 > limits.max_manifest_bytes {
         return Err("provider bound artifact manifest exceeds the declared limit".to_string());
     }
-    let expected_id = format!("{}:{}", manifest.label, artifact.content.to_hex());
-    if artifact.id.as_str() != expected_id {
-        return Err("provider bound artifact id is not its pinned manifest identity".to_string());
-    }
-    let payload_hash = manifest
-        .payload_content_hash
-        .as_deref()
-        .and_then(ContentHash::from_hex)
-        .ok_or_else(|| {
-            "provider bound artifact manifest has no canonical payload hash".to_string()
-        })?;
-    let payload_path = blobs_dir.join(payload_hash.to_hex());
-    let payload = octopus_interfaces::read_artifact_carrier_file_bounded(
-        &payload_path,
+    read_manifest_payload(
+        blobs_dir,
         limits.max_payload_bytes,
+        artifact,
+        &manifest,
+        "provider bound artifact",
     )
-    .map_err(|error| {
-        format!(
-            "provider bound artifact payload '{}' cannot be read: {error}",
-            payload_path.display()
-        )
-    })?;
-    if ContentHash::of_bytes(&payload) != payload_hash {
-        return Err("provider bound artifact payload hash does not match its manifest".to_string());
-    }
-    Ok(payload)
 }
 
 pub(crate) fn read_pinned_artifact(
@@ -115,31 +129,13 @@ pub(crate) fn read_pinned_artifact_with_bounds(
         serde_json::from_slice(&carrier).map_err(|error| {
             format!("provider recovery artifact carrier is not a manifest: {error}")
         })?;
-    let expected_id = format!("{}:{}", manifest.label, artifact.content.to_hex());
-    if artifact.id.as_str() != expected_id {
-        return Err(
-            "provider recovery artifact id is not its pinned manifest identity".to_string(),
-        );
-    }
-    let payload_hash = manifest
-        .payload_content_hash
-        .as_deref()
-        .and_then(ContentHash::from_hex)
-        .ok_or_else(|| "provider recovery manifest has no canonical payload hash".to_string())?;
-    let payload_path = blobs_dir.join(payload_hash.to_hex());
-    let payload = octopus_interfaces::read_artifact_carrier_file_bounded(
-        &payload_path,
+    let payload = read_manifest_payload(
+        blobs_dir,
         max_payload_bytes,
-    )
-    .map_err(|error| {
-        format!(
-            "provider recovery artifact payload '{}' cannot be read: {error}",
-            payload_path.display()
-        )
-    })?;
-    if ContentHash::of_bytes(&payload) != payload_hash {
-        return Err("provider recovery payload hash does not match its manifest".to_string());
-    }
+        artifact,
+        &manifest,
+        "provider recovery artifact",
+    )?;
     Ok((manifest, payload))
 }
 

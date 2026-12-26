@@ -60,11 +60,11 @@ BOOL OCTPIPConstantTimeEqual(NSData *left, NSData *right) {
     if (!NSThread.isMainThread) { Fail(error,@"Native producer context must be created on its owner thread"); return nil; }
     Class cls=NSClassFromString(@"CAContext");
     SEL make=NSSelectorFromString(@"contextWithCGSConnection:options:");
-    auto main=reinterpret_cast<void *(*)()>(dlsym(RTLD_DEFAULT,"CGSMainConnectionID"));
+    auto main=reinterpret_cast<uint32_t (*)()>(dlsym(RTLD_DEFAULT,"CGSMainConnectionID"));
     if (!cls || ![cls respondsToSelector:make] || !main) { Fail(error,@"Native remote layer context is unavailable"); return nil; }
-    void *connection=main();
+    uint32_t connection=main();
     if (!connection) { Fail(error,@"Native window server connection is unavailable"); return nil; }
-    _context=reinterpret_cast<id (*)(id,SEL,void *,NSDictionary *)>(objc_msgSend)(cls,make,connection,@{});
+    _context=reinterpret_cast<id (*)(id,SEL,uint32_t,NSDictionary *)>(objc_msgSend)(cls,make,connection,@{});
     if (!_context || ![_context respondsToSelector:NSSelectorFromString(@"contextId")]
             || ![_context respondsToSelector:NSSelectorFromString(@"setLayer:")]
             || ![_context respondsToSelector:NSSelectorFromString(@"createFencePort")]

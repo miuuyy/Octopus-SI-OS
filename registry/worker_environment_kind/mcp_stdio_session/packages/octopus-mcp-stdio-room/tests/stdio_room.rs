@@ -369,6 +369,24 @@ async fn invoke_with_io(
         .collect())
 }
 
+fn test_room(interface_dir: &Path, var_dir: &Path, durable_var_dir: PathBuf) -> McpStdioRoom {
+    McpStdioRoom::new(ToolProcessEnvironment {
+        interface: InterfaceId::new(DOOR),
+        interface_dir: interface_dir.to_path_buf(),
+        descriptor_snapshot: None,
+        var_dir: var_dir.to_path_buf(),
+        durable_var_dir: Some(durable_var_dir),
+        host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
+            max_control_frame_bytes: 1024 * 1024,
+            max_stderr_bytes: 256 * 1024,
+            max_manifest_bytes: 1024 * 1024,
+            max_payload_bytes: 64 * 1024 * 1024,
+        },
+        private_reads: BTreeMap::new(),
+        root_slots: BTreeMap::new(),
+    })
+}
+
 #[tokio::test]
 async fn one_formed_room_keeps_the_stdio_server_across_catalog_tool_resource_and_prompt_calls() {
     let root = tempfile::tempdir().unwrap();
@@ -382,21 +400,7 @@ async fn one_formed_room_keeps_the_stdio_server_across_catalog_tool_resource_and
     let mut config: Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
     config["command"] = json!("owner://packages/bin/server");
     std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
-    let room = McpStdioRoom::new(ToolProcessEnvironment {
-        interface: InterfaceId::new(DOOR),
-        interface_dir: interface_dir.clone(),
-        descriptor_snapshot: None,
-        var_dir: interface_var.clone(),
-        durable_var_dir: Some(interface_var.join("durable-formation")),
-        host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
-            max_control_frame_bytes: 1024 * 1024,
-            max_stderr_bytes: 256 * 1024,
-            max_manifest_bytes: 1024 * 1024,
-            max_payload_bytes: 64 * 1024 * 1024,
-        },
-        private_reads: BTreeMap::new(),
-        root_slots: BTreeMap::new(),
-    });
+    let room = test_room(&interface_dir, &interface_var, interface_var.join("durable-formation"));
     let (formation, kind) = formation(&interface_dir);
     WorkerEnvironmentRecordStore::new(&interface_var)
         .activate(&formation, 1)
@@ -548,21 +552,11 @@ async fn completed_mcp_effects_return_artifacts_when_evidence_writes_fail() {
     let root = tempfile::tempdir().unwrap();
     let interface_dir = root.path().join("interface");
     write_interface(&interface_dir);
-    let room = McpStdioRoom::new(ToolProcessEnvironment {
-        interface: InterfaceId::new(DOOR),
-        interface_dir: interface_dir.clone(),
-        descriptor_snapshot: None,
-        var_dir: root.path().join("interface-var"),
-        durable_var_dir: Some(root.path().join("durable-formation")),
-        host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
-            max_control_frame_bytes: 1024 * 1024,
-            max_stderr_bytes: 256 * 1024,
-            max_manifest_bytes: 1024 * 1024,
-            max_payload_bytes: 64 * 1024 * 1024,
-        },
-        private_reads: BTreeMap::new(),
-        root_slots: BTreeMap::new(),
-    });
+    let room = test_room(
+        &interface_dir,
+        &root.path().join("interface-var"),
+        root.path().join("durable-formation"),
+    );
     let (formation, kind) = formation(&interface_dir);
 
     let ready = invoke(
@@ -643,23 +637,7 @@ async fn projected_server_event_cursor_survives_room_restart_without_replaying_h
     WorkerEnvironmentRecordStore::new(&interface_var)
         .activate(&formation, 1)
         .unwrap();
-    let make_room = || {
-        McpStdioRoom::new(ToolProcessEnvironment {
-            interface: InterfaceId::new(DOOR),
-            interface_dir: interface_dir.clone(),
-            descriptor_snapshot: None,
-            var_dir: interface_var.clone(),
-            durable_var_dir: Some(interface_var.join("durable-formation")),
-            host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
-                max_control_frame_bytes: 1024 * 1024,
-                max_stderr_bytes: 256 * 1024,
-                max_manifest_bytes: 1024 * 1024,
-                max_payload_bytes: 64 * 1024 * 1024,
-            },
-            private_reads: BTreeMap::new(),
-            root_slots: BTreeMap::new(),
-        })
-    };
+    let make_room = || test_room(&interface_dir, &interface_var, interface_var.join("durable-formation"));
 
     let room = make_room();
     let first = invoke(
@@ -737,23 +715,7 @@ async fn lost_result_ack_preserves_cursor_and_events_replay_after_room_restart()
     WorkerEnvironmentRecordStore::new(&interface_var)
         .activate(&formation, 1)
         .unwrap();
-    let make_room = || {
-        McpStdioRoom::new(ToolProcessEnvironment {
-            interface: InterfaceId::new(DOOR),
-            interface_dir: interface_dir.clone(),
-            descriptor_snapshot: None,
-            var_dir: interface_var.clone(),
-            durable_var_dir: Some(interface_var.join("durable-formation")),
-            host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
-                max_control_frame_bytes: 1024 * 1024,
-                max_stderr_bytes: 256 * 1024,
-                max_manifest_bytes: 1024 * 1024,
-                max_payload_bytes: 64 * 1024 * 1024,
-            },
-            private_reads: BTreeMap::new(),
-            root_slots: BTreeMap::new(),
-        })
-    };
+    let make_room = || test_room(&interface_dir, &interface_var, interface_var.join("durable-formation"));
     let cursor_path = interface_var
         .join("durable-formation")
         .join("mcp-stdio")
@@ -886,21 +848,7 @@ async fn one_room_correlates_out_of_order_responses_without_blocking_a_fast_requ
     let interface_dir = root.path().join("interface");
     let interface_var = root.path().join("interface-var");
     write_interface(&interface_dir);
-    let room = McpStdioRoom::new(ToolProcessEnvironment {
-        interface: InterfaceId::new(DOOR),
-        interface_dir: interface_dir.clone(),
-        descriptor_snapshot: None,
-        var_dir: interface_var.clone(),
-        durable_var_dir: Some(interface_var.join("durable-formation")),
-        host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
-            max_control_frame_bytes: 1024 * 1024,
-            max_stderr_bytes: 256 * 1024,
-            max_manifest_bytes: 1024 * 1024,
-            max_payload_bytes: 64 * 1024 * 1024,
-        },
-        private_reads: BTreeMap::new(),
-        root_slots: BTreeMap::new(),
-    });
+    let room = test_room(&interface_dir, &interface_var, interface_var.join("durable-formation"));
     let (formation, kind) = formation(&interface_dir);
     WorkerEnvironmentRecordStore::new(&interface_var)
         .activate(&formation, 1)
@@ -985,21 +933,7 @@ async fn status_and_cancel_reach_one_room_while_a_call_is_in_flight() {
     let interface_dir = root.path().join("interface");
     let interface_var = root.path().join("interface-var");
     write_interface(&interface_dir);
-    let room = McpStdioRoom::new(ToolProcessEnvironment {
-        interface: InterfaceId::new(DOOR),
-        interface_dir: interface_dir.clone(),
-        descriptor_snapshot: None,
-        var_dir: interface_var.clone(),
-        durable_var_dir: Some(interface_var.join("durable-formation")),
-        host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
-            max_control_frame_bytes: 1024 * 1024,
-            max_stderr_bytes: 256 * 1024,
-            max_manifest_bytes: 1024 * 1024,
-            max_payload_bytes: 64 * 1024 * 1024,
-        },
-        private_reads: BTreeMap::new(),
-        root_slots: BTreeMap::new(),
-    });
+    let room = test_room(&interface_dir, &interface_var, interface_var.join("durable-formation"));
     let (formation, kind) = formation(&interface_dir);
     WorkerEnvironmentRecordStore::new(&interface_var)
         .activate(&formation, 1)
@@ -1070,21 +1004,7 @@ async fn room_release_terminates_an_in_flight_call_without_waiting_for_its_timeo
     let interface_dir = root.path().join("interface");
     let interface_var = root.path().join("interface-var");
     write_interface(&interface_dir);
-    let room = McpStdioRoom::new(ToolProcessEnvironment {
-        interface: InterfaceId::new(DOOR),
-        interface_dir: interface_dir.clone(),
-        descriptor_snapshot: None,
-        var_dir: interface_var.clone(),
-        durable_var_dir: Some(interface_var.join("durable-formation")),
-        host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
-            max_control_frame_bytes: 1024 * 1024,
-            max_stderr_bytes: 256 * 1024,
-            max_manifest_bytes: 1024 * 1024,
-            max_payload_bytes: 64 * 1024 * 1024,
-        },
-        private_reads: BTreeMap::new(),
-        root_slots: BTreeMap::new(),
-    });
+    let room = test_room(&interface_dir, &interface_var, interface_var.join("durable-formation"));
     let (formation, kind) = formation(&interface_dir);
     WorkerEnvironmentRecordStore::new(&interface_var)
         .activate(&formation, 1)

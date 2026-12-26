@@ -6,6 +6,14 @@ export function record(value: unknown): Record<string, any> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, any> : undefined;
 }
 
+export function plainRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+export function trimmedString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 export function readPath(obj: unknown, path: string): unknown {
   if (!path) return obj;
   return path.split(".").reduce<unknown>((acc, key) => (
@@ -73,28 +81,4 @@ export function formatTime(ms: number): string {
   const date = new Date(ms);
   if (Number.isNaN(date.getTime())) return "-";
   return date.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
-}
-
-export function formatDateTime(value: unknown): string {
-  const text = stringValue(value);
-  if (!text) return "-";
-  const parsed = Date.parse(text);
-  if (Number.isNaN(parsed)) return text;
-  return new Date(parsed).toLocaleString([], {
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-export function countBy<T>(items: T[], getKey: (item: T) => string): Array<{ key: string; count: number }> {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    const key = getKey(item) || "unknown";
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return Array.from(counts.entries())
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([key, count]) => ({ key, count }));
 }

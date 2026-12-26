@@ -181,13 +181,17 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
     && (directViewer || (requiresNativeAttach && cdpState?.connected === true && framePainted));
 
   useEffect(() => {
+    if (fixtureLoadTimerRef.current !== null) {
+      window.clearTimeout(fixtureLoadTimerRef.current);
+      fixtureLoadTimerRef.current = null;
+    }
     const pages = browserFixturePages(surface);
     setFixtureHistory(pages.length ? [pages[0]] : []);
     setFixtureCursor(0);
     setAddressDraft(pages[0]?.url ?? "");
     setReloadKey(0);
     setFixtureLoading(false);
-  }, [surface?.id]);
+  }, [environment.id, surface?.id]);
 
   useEffect(() => {
     manualControlEnabledRef.current = false;
@@ -1116,9 +1120,12 @@ function NativeBrowserSurface({ active, environment, surface }: { active: boolea
     void action({ action: "find", params: { query: text, backwards, matchCase: false } });
   }
   async function navigate() {
-    let url, currentUrl;
-    try { url = normalizeNativeBrowserAddress(draft); currentUrl = normalizeNativeBrowserAddress(state?.url ?? ""); }
+    let url = "";
+    try { url = normalizeNativeBrowserAddress(draft); }
     catch (failure) { setError(formatProjectionError(failure)); return; }
+    let currentUrl = "";
+    try { currentUrl = normalizeNativeBrowserAddress(state?.url ?? ""); }
+    catch { currentUrl = ""; }
     if (!url) return;
     const id = attachment.current;
     const next = await action(url === currentUrl ? { action: "reload" } : { action: "navigate", params: { url } });

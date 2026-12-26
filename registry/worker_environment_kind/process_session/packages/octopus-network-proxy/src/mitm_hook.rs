@@ -1,5 +1,3 @@
-#![cfg_attr(not(test), allow(dead_code))]
-
 use crate::config::NetworkProxyConfig;
 use crate::policy::normalize_host;
 use anyhow::Context as _;
@@ -65,7 +63,6 @@ pub struct MitmHookBodyConfig(pub serde_json::Value);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MitmHook {
-    pub host: String,
     pub matcher: MitmHookMatcher,
     pub actions: MitmHookActions,
 }
@@ -76,7 +73,6 @@ pub struct MitmHookMatcher {
     pub path_prefixes: Vec<PathMatcher>,
     pub query: Vec<QueryConstraint>,
     pub headers: Vec<HeaderConstraint>,
-    pub body: Option<MitmHookBodyMatcher>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,18 +97,6 @@ pub struct MitmHookActions {
 pub struct ResolvedInjectedHeader {
     pub name: HeaderName,
     pub value: HeaderValue,
-    pub source: SecretSource,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SecretSource {
-    EnvVar(String),
-    File(AbsolutePathBuf),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MitmHookBodyMatcher {
-    pub raw: serde_json::Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,7 +164,7 @@ pub(crate) fn validate_mitm_hook_config(config: &NetworkProxyConfig) -> Result<(
     }
 
     for (hook_index, hook) in hooks.iter().enumerate() {
-        let host = normalize_hook_host(&hook.host)
+        let _ = normalize_hook_host(&hook.host)
             .with_context(|| format!("invalid network.mitm_hooks[{hook_index}].host"))?;
 
         let methods = normalize_methods(&hook.matcher.methods)
@@ -218,12 +202,6 @@ pub(crate) fn validate_mitm_hook_config(config: &NetworkProxyConfig) -> Result<(
         validate_injected_headers(&hook.actions.inject_request_headers).with_context(|| {
             format!("invalid network.mitm_hooks[{hook_index}].actions.inject_request_headers")
         })?;
-
-        if host.is_empty() {
-            return Err(anyhow!(
-                "network.mitm_hooks[{hook_index}].host must not be empty"
-            ));
-        }
     }
 
     Ok(())
@@ -317,23 +295,18 @@ where
             })
             .collect::<Result<Vec<_>>>()?;
 
-        hooks_by_host
-            .entry(host.clone())
-            .or_default()
-            .push(MitmHook {
-                host,
-                matcher: MitmHookMatcher {
-                    methods,
-                    path_prefixes,
-                    query,
-                    headers,
-                    body: None,
-                },
-                actions: MitmHookActions {
-                    strip_request_headers,
-                    inject_request_headers,
-                },
-            });
+        hooks_by_host.entry(host).or_default().push(MitmHook {
+            matcher: MitmHookMatcher {
+                methods,
+                path_prefixes,
+                query,
+                headers,
+            },
+            actions: MitmHookActions {
+                strip_request_headers,
+                inject_request_headers,
+            },
+        });
     }
 
     Ok(hooks_by_host)
@@ -349,19 +322,15 @@ where
     FileFn: Fn(&AbsolutePathBuf) -> Result<String>,
 {
     let name = parse_header_name(&header.name)?;
-    let (secret, source) = match (
+    let secret = match (
         header.secret_env_var.as_deref(),
         header.secret_file.as_deref(),
     ) {
-        (Some(env_var), None) => {
-            let value = resolve_env_var(env_var)
-                .ok_or_else(|| anyhow!("missing required environment variable {env_var}"))?;
-            (value, SecretSource::EnvVar(env_var.to_string()))
-        }
+        (Some(env_var), None) => resolve_env_var(env_var)
+            .ok_or_else(|| anyhow!("missing required environment variable {env_var}"))?,
         (None, Some(secret_file)) => {
             let path = parse_secret_file(secret_file)?;
-            let value = read_secret_file(&path)?;
-            (value, SecretSource::File(path))
+            read_secret_file(&path)?
         }
         _ => {
             return Err(anyhow!(
@@ -374,11 +343,7 @@ where
     let value = HeaderValue::from_str(&format!("{prefix}{secret}"))
         .with_context(|| format!("invalid value for injected header {}", header.name))?;
 
-    Ok(ResolvedInjectedHeader {
-        name,
-        value,
-        source,
-    })
+    Ok(ResolvedInjectedHeader { name, value })
 }
 
 fn hook_matches(hook: &MitmHook, req: &Request) -> bool {
@@ -418,7 +383,49 @@ fn request_path<'a>(uri: &Uri, target: &'a str) -> Option<&'a str> {
             .unwrap_or(authority_and_path.len());
         path = &authority_and_path[path_start..];
     }
-    Some(if path.is_empty() { "/" } else { path })
+    let path = if path.is_empty() { "/" } else { path };
+    if !path.starts_with('/') || path_has_unsafe_segments(path) {
+        return None;
+    }
+    Some(path)
+}
+
+fn path_has_unsafe_segments(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return true;
+            }
+            let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) else {
+                return true;
+            };
+            i += 3;
+            (hi << 4) | lo
+        } else {
+            let b = bytes[i];
+            i += 1;
+            b
+        };
+        if byte == 0 || byte == b'\\' {
+            return true;
+        }
+        decoded.push(byte);
+    }
+    decoded
+        .split(|&b| b == b'/')
+        .any(|segment| segment == b"." || segment == b"..")
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn query_matches(query_constraints: &[QueryConstraint], req: &Request) -> bool {
@@ -575,10 +582,7 @@ fn normalize_methods(methods: &[String]) -> Result<Vec<String>> {
 
 fn validate_query_constraints(query: &BTreeMap<String, Vec<String>>) -> Result<()> {
     for (name, values) in query {
-        let normalized = normalize_query_name(name)?;
-        if normalized.is_empty() {
-            return Err(anyhow!("query keys must not be empty"));
-        }
+        let _ = normalize_query_name(name)?;
         if values.is_empty() {
             return Err(anyhow!(
                 "query key {name:?} must list at least one allowed value"
@@ -767,10 +771,6 @@ mod tests {
 
         let compiled = hooks.get("api.github.com").unwrap();
         assert_eq!(compiled.len(), 1);
-        assert_eq!(
-            compiled[0].actions.inject_request_headers[0].source,
-            SecretSource::EnvVar("CODEX_GITHUB_TOKEN".to_string())
-        );
         assert_eq!(
             compiled[0].actions.inject_request_headers[0].value,
             HeaderValue::from_static("Bearer ghp-secret")
@@ -1062,6 +1062,53 @@ mod tests {
         assert_eq!(
             evaluate_mitm_hooks(&MitmHooksByHost::new(), "api.github.com", &req),
             HookEvaluation::NoHooksForHost
+        );
+    }
+
+    #[test]
+    fn evaluate_rejects_dot_segment_and_encoded_path_traversal() {
+        let mut config = base_config();
+        config.network.mitm_hooks = vec![github_hook()];
+        let hooks = compile_mitm_hooks_with_resolvers(
+            &config,
+            |_| Some("abc".to_string()),
+            |_| Err(anyhow!("unexpected file lookup")),
+        )
+        .unwrap();
+
+        for target in [
+            "/repos/openai/../other-org/repo/issues",
+            "/repos/openai/./codex/issues",
+            "/repos/openai/..",
+            "/repos/openai/%2e%2e/other-org/repo/issues",
+            "/repos/openai/%2E./other-org/repo/issues",
+            "/repos/openai/..%2fother-org/repo/issues",
+            "/repos/openai/%5c..%5cother-org/repo/issues",
+            "/repos/openai/codex%00/issues",
+            "https://api.github.com/repos/openai/../other-org/repo/issues",
+        ] {
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri(target)
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(
+                evaluate_mitm_hooks(&hooks, "api.github.com", &req),
+                HookEvaluation::HookedHostNoMatch,
+                "traversal path must not match hook: {target}"
+            );
+        }
+
+        let valid_encoded = Request::builder()
+            .method(Method::POST)
+            .uri("/repos/openai/codex/branches/feat%2Ffix")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            evaluate_mitm_hooks(&hooks, "api.github.com", &valid_encoded),
+            HookEvaluation::Matched {
+                actions: hooks.get("api.github.com").unwrap()[0].actions.clone(),
+            }
         );
     }
 }

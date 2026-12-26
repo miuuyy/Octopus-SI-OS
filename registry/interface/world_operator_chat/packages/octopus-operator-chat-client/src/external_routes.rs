@@ -1,13 +1,5 @@
 use super::*;
 
-pub(crate) fn validate_external_routes(
-    inputs: &[ExternalInputSeed],
-    relays: &[ExternalRelaySeed],
-    model_outputs: &[ModelOutputSeed],
-) -> Result<Vec<String>, String> {
-    validate_external_route_shapes(inputs, relays, model_outputs)
-}
-
 pub(crate) fn validate_external_route_shapes(
     inputs: &[ExternalInputSeed],
     relays: &[ExternalRelaySeed],

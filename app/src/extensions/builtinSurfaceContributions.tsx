@@ -9,14 +9,6 @@ type BuiltinSurfaceContext = {
   searchFocusTick: number;
 };
 
-function MetricsExtensionSurface({ query }: BuiltinSurfaceContext) {
-  return <MetricsView query={query} />;
-}
-
-function UsageExtensionSurface({ query }: BuiltinSurfaceContext) {
-  return <UsageView query={query} />;
-}
-
 type BuiltinSurfaceContribution = {
   surfaceId: string;
   label: string;
@@ -44,7 +36,7 @@ const CONTRIBUTIONS = [
       searchPlaceholder: "Search metric rows...",
     },
     hostClassName: "is-metrics",
-    component: MetricsExtensionSurface,
+    component: MetricsView,
   },
   {
     surfaceId: "usage",
@@ -59,7 +51,7 @@ const CONTRIBUTIONS = [
       searchPlaceholder: "Search usage rows...",
     },
     hostClassName: "is-usage",
-    component: UsageExtensionSurface,
+    component: UsageView,
   },
 ] satisfies BuiltinSurfaceContribution[];
 
@@ -94,11 +86,10 @@ export function materializeBuiltinClientExtensionSurface(
 
 export function BuiltinClientExtensionSurface({
   query,
-  searchFocusTick,
   surfaceId,
 }: BuiltinSurfaceContext & { surfaceId: string }) {
   const contribution = BY_SURFACE_ID.get(surfaceId);
   if (!contribution) throw new Error(`built-in client extension surface "${surfaceId}" is not registered`);
   const Component = contribution.component;
-  return <Component query={query} searchFocusTick={searchFocusTick} />;
+  return <Component query={query} />;
 }

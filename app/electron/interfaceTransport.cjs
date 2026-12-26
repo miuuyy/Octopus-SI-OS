@@ -3,6 +3,7 @@ const crypto = require("node:crypto");
 const net = require("node:net");
 const path = require("node:path");
 const WebSocket = require("ws");
+const { requiredString, stringValue } = require("./projection/values.cjs");
 
 const REFUSED_CONNECTION_RETRY_MS = 2_000;
 const REFUSED_CONNECTION_RETRY_STEP_MS = 50;
@@ -196,16 +197,6 @@ function absolutePath(value, field) {
 
 function isObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function stringValue(value) {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-function requiredString(value, field) {
-  const output = stringValue(value);
-  if (!output) throw new Error(`${field} is required`);
-  return output;
 }
 
 function positiveNumber(value, fallback) {

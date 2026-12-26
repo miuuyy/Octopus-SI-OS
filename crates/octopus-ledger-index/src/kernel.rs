@@ -199,11 +199,23 @@ impl ArrivalDedupIndex {
                 movement.invocation_metadata.as_ref()
             {
                 if let Some(runtime) = metadata.runtime.as_ref() {
+                    let state = if matches!(
+                        metadata.delivery_verdict,
+                        octopus_ledger::DeliveryVerdict::Refused { .. }
+                    ) {
+                        (!metadata.delivery_verdict.awaits_current_source())
+                            .then_some(RelayArrivalState::Finished)
+                    } else {
+                        if metadata.source_movement_seq.is_some() {
+                            self.malformed_runs.insert(runtime.run.clone());
+                        }
+                        None
+                    };
                     self.note_relay_receipt(
                         movement,
                         runtime,
                         metadata.source_movement_seq,
-                        RelayArrivalState::Finished,
+                        state,
                     );
                 }
             }
@@ -297,7 +309,7 @@ impl ArrivalDedupIndex {
                 movement,
                 runtime,
                 metadata.source_movement_seq,
-                RelayArrivalState::Finished,
+                Some(RelayArrivalState::Finished),
             );
             self.arrival_artifacts.insert(artifact.id.clone());
             return;
@@ -356,7 +368,7 @@ impl ArrivalDedupIndex {
                         movement,
                         runtime,
                         metadata.source_movement_seq,
-                        RelayArrivalState::Pending(pending.clone()),
+                        Some(RelayArrivalState::Pending(pending.clone())),
                     );
                     self.pending_requirement_sequences.insert(requirement, movement.seq);
                     self.pending_required_arrivals.insert(proof_key, pending);
@@ -370,7 +382,7 @@ impl ArrivalDedupIndex {
                     movement,
                     runtime,
                     metadata.source_movement_seq,
-                    RelayArrivalState::Finished,
+                    Some(RelayArrivalState::Finished),
                 );
                 self.arrival_artifacts.insert(artifact.id.clone());
                 if !self
@@ -385,7 +397,7 @@ impl ArrivalDedupIndex {
                     movement,
                     runtime,
                     metadata.source_movement_seq,
-                    RelayArrivalState::Finished,
+                    Some(RelayArrivalState::Finished),
                 );
                 self.arrival_artifacts.insert(artifact.id.clone());
                 self.admitted_checkpoints.insert(generation);
@@ -425,7 +437,7 @@ impl ArrivalDedupIndex {
             movement,
             runtime,
             metadata.source_movement_seq,
-            RelayArrivalState::Finished,
+            Some(RelayArrivalState::Finished),
         );
         self.arrival_artifacts.insert(artifact.id.clone());
         self.admitted_requirements
@@ -455,9 +467,13 @@ impl ArrivalDedupIndex {
         movement: &Movement,
         runtime: &RuntimeInvocationMetadata,
         source_movement_seq: Option<u64>,
-        state: RelayArrivalState,
+        state: Option<RelayArrivalState>,
     ) {
-        self.fanout.note_edge(movement, runtime, &state);
+        self.fanout.note_edge(
+            movement,
+            runtime,
+            state.as_ref().unwrap_or(&RelayArrivalState::Unseen),
+        );
         let Some(source_seq) = source_movement_seq else {
             return;
         };
@@ -476,6 +492,9 @@ impl ArrivalDedupIndex {
             self.malformed_runs.insert(runtime.run.clone());
             return;
         }
+        let Some(state) = state else {
+            return;
+        };
         let generation = CheckpointIdentity::new(&runtime.run, &runtime.checkpoint, runtime.epoch);
         self.relay_receipts
             .entry((source_seq, runtime.run.clone()))
@@ -959,7 +978,6 @@ mod tests {
         let checkpoint = CheckpointId::new("c1");
         assert!(index.checkpoint_admitted(&run, &checkpoint, 0).unwrap());
         assert!(index.checkpoint_admitted(&run, &checkpoint, 1).unwrap());
-        assert!(index.checkpoint_admitted(&run, &checkpoint, 1).unwrap());
         assert!(!index.checkpoint_admitted(&run, &checkpoint, 2).unwrap());
     }
 
@@ -1163,6 +1181,88 @@ mod tests {
         assert!(matches!(
             index.catch_up(&empty),
             Err(LedgerIndexError::LogBehindIndex { .. })
+        ));
+    }
+
+    #[test]
+    fn transient_delivery_refusal_does_not_mark_relay_receipt_finished() {
+        use octopus_ledger::{DeliveryMetadata, RefusedReason};
+
+        let mut log = InMemoryLog::new();
+        let artifact = ArtifactRef {
+            id: ArtifactId::new("reply:01"),
+            content: ContentHash::of_bytes(b"reply"),
+        };
+        let runtime = RuntimeInvocationMetadata {
+            run: RunId::new("receiver"),
+            ee: EeId::new("ee_test"),
+            worker: InterfaceId::new("system_worker_test"),
+            checkpoint: CheckpointId::new("c1"),
+            interface: InterfaceId::new("system_relay"),
+            epoch: 0,
+            run_record_hash: Some("hash-0".into()),
+        };
+        let mut source_runtime = runtime.clone();
+        source_runtime.run = RunId::new("emitter");
+        let source = log.append(MovementDraft {
+            trace: TraceId("t".into()),
+            kind: MovementKind::InterfaceOutbound,
+            from: Endpoint::Interface(InterfaceId::new("system_source")),
+            to: Endpoint::Interface(InterfaceId::new("system_relay")),
+            artifact: Some(artifact.clone()),
+            invocation_metadata: Some(
+                InvocationMetadata::new(GrantProjection::default())
+                    .with_runtime(source_runtime)
+                    .into(),
+            ),
+            causal_floor: None,
+        });
+        let refusal = |verdict: DeliveryVerdict| MovementDraft {
+            trace: TraceId("t".into()),
+            kind: MovementKind::DeliveryRefused,
+            from: Endpoint::Interface(InterfaceId::new("system_relay")),
+            to: Endpoint::Interface(InterfaceId::new("system_worker_test")),
+            artifact: Some(artifact.clone()),
+            invocation_metadata: Some(MovementMetadata::Delivery(DeliveryMetadata {
+                delivery_verdict: verdict,
+                runtime: Some(runtime.clone()),
+                source_movement_seq: Some(source.seq.0),
+                delivery_scope_seq: None,
+            })),
+            causal_floor: Some(source.lamport),
+        };
+        log.append(refusal(DeliveryVerdict::refused(
+            RefusedReason::RegistryUnstable,
+            serde_json::json!({}),
+        )));
+        log.append(refusal(DeliveryVerdict::refused(
+            RefusedReason::StaleEpoch,
+            serde_json::json!({ "reason_detail": "arrival_target_changed" }),
+        )));
+        let mut index = ArrivalDedupIndex::new();
+        index.catch_up(&log).unwrap();
+        assert!(matches!(
+            index
+                .relay_arrival_state(source.seq.0, &runtime.run, &runtime.checkpoint, 0, "hash-0")
+                .unwrap(),
+            RelayArrivalState::Unseen
+        ));
+        assert!(matches!(
+            index
+                .relay_arrival_state(source.seq.0, &runtime.run, &runtime.checkpoint, 1, "hash-1")
+                .unwrap(),
+            RelayArrivalState::Unseen
+        ));
+        log.append(refusal(DeliveryVerdict::refused(
+            RefusedReason::Policy,
+            serde_json::json!({}),
+        )));
+        index.catch_up(&log).unwrap();
+        assert!(matches!(
+            index
+                .relay_arrival_state(source.seq.0, &runtime.run, &runtime.checkpoint, 0, "hash-0")
+                .unwrap(),
+            RelayArrivalState::Finished
         ));
     }
 }

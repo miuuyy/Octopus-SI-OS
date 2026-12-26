@@ -3,6 +3,7 @@ import { shouldReduceMotion } from "../../appearance";
 import { readSceneParticlePalette, sceneParticleColor } from "../../design-system/sceneParticlePalette";
 import { dotPulseDelay, dotPulseDuration, drawDotPulse } from "./dotCloudPulse";
 import { drawLockDotShader } from "./lockDotShader";
+import { sampleImagePixels } from "./OctopusDotCloud";
 
 type Props = {
   srcs: string[];
@@ -120,12 +121,8 @@ export function MorphVideoDotCloud({ srcs, videoSrc, progressRef, frameScales, p
     const drawnX = new Float32Array(COUNT).fill(Number.NaN);
     const drawnY = new Float32Array(COUNT).fill(Number.NaN);
     const videoSeedU = new Float32Array(COUNT);
-    const videoSeedV = new Float32Array(COUNT);
-    const videoSeedA = new Float32Array(COUNT);
     for (let i = 0; i < COUNT; i += 1) {
       videoSeedU[i] = hash01(i, 17);
-      videoSeedV[i] = hash01(i, 43);
-      videoSeedA[i] = hash01(i, 71) * Math.PI * 2;
     }
 
     const canvas = canvasRef.current;
@@ -465,17 +462,7 @@ function loadFrame(src: string, scale: number): Promise<CloudFrame & { aspect: n
 }
 
 function sampleFrame(image: HTMLImageElement, inputScale: number): CloudFrame & { aspect: number } {
-  const aspect = image.naturalWidth / Math.max(1, image.naturalHeight);
-  const sw = aspect >= 1 ? SAMPLE_SIZE : Math.round(SAMPLE_SIZE * aspect);
-  const sh = aspect >= 1 ? Math.round(SAMPLE_SIZE / aspect) : SAMPLE_SIZE;
-  const canvas = document.createElement("canvas");
-  canvas.width = sw;
-  canvas.height = sh;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("2d context unavailable for sampling");
-  ctx.clearRect(0, 0, sw, sh);
-  ctx.drawImage(image, 0, 0, sw, sh);
-  const data = ctx.getImageData(0, 0, sw, sh).data;
+  const { aspect, sw, sh, data } = sampleImagePixels(image, SAMPLE_SIZE);
   const fit = fitUnitBox(aspect);
   const scale = Math.max(0.2, Math.min(1.5, inputScale));
   const x = new Float32Array(COUNT);

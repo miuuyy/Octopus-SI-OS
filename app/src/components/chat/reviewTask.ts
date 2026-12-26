@@ -3,8 +3,7 @@ import type { OctopusWorkerEnvironmentGitSnapshot } from "../../electron";
 import { surfaceHasProjectedChanges } from "../worker-environment/changesProjection";
 import { workerEnvironmentPanelKind } from "../worker-environment/surfaceRegistry";
 import { MAX_ATTACHMENT_BYTES } from "./constants";
-
-export const REVIEWER_WORKER_INTERFACE_ID = "system_worker_reviewer";
+import { formatBytes } from "./format";
 
 export type ReviewTaskSeed = {
   attachment: File;
@@ -133,9 +132,4 @@ function findChangesSurfaces(run: RunProjection): ReviewableSurface[] {
 
 function safeName(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]+/g, "-").slice(0, 96) || "run";
-}
-
-function formatBytes(value: number): string {
-  if (value < 1_000_000) return `${Math.max(1, Math.round(value / 1_000))} KB`;
-  return `${(value / 1_000_000).toFixed(1)} MB`;
 }

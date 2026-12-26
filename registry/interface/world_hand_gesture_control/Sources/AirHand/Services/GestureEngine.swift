@@ -4,8 +4,6 @@ import Foundation
 final class GestureEngine {
     private let displayMapper = DisplayMapper()
     private var smoothedCursor: CGPoint?
-    private var lastRawCursor: CGPoint?
-    private var lastFilterTime: TimeInterval?
     private var lastControlMode: ControlMode?
     private var lastCalibrationActive = false
     private var lastMotionTrainingActive = false
@@ -13,7 +11,6 @@ final class GestureEngine {
     private var handPoseStabilizer = HandPoseStabilizer()
     private var relativeMotionController = RelativeCursorMotionController()
     private var learnedMotionController = LearnedMotionController()
-    private var lastScrollPalmY: CGFloat?
     private var smoothedScroll: Double = 0
     private var scrollAnchorY: CGFloat?
     private var spaceSwipeAnchorX: CGFloat?
@@ -34,7 +31,6 @@ final class GestureEngine {
     private var lastClickTime: TimeInterval = 0
     private var candidateGesture: GestureName = .none
     private var candidateSince: TimeInterval = 0
-    private var firedCandidate: GestureName = .none
     private var mode: TrackingMode = .searching
     private var isControlActive = false
     private var lastActionText = "None"
@@ -44,8 +40,6 @@ final class GestureEngine {
 
     func reset() {
         smoothedCursor = nil
-        lastRawCursor = nil
-        lastFilterTime = nil
         lastControlMode = nil
         lastCalibrationActive = false
         lastMotionTrainingActive = false
@@ -60,7 +54,6 @@ final class GestureEngine {
         throttleEMA = 1
         relativeMotionController.reset()
         learnedMotionController.reset()
-        lastScrollPalmY = nil
         smoothedScroll = 0
         scrollAnchorY = nil
         spaceSwipeAnchorX = nil
@@ -73,7 +66,6 @@ final class GestureEngine {
         lastClickTime = 0
         candidateGesture = .none
         candidateSince = 0
-        firedCandidate = .none
         mode = .searching
         isControlActive = false
         lastActionText = "None"
@@ -92,15 +84,12 @@ final class GestureEngine {
         let release = forceReleasePointer()
         candidateGesture = .none
         candidateSince = 0
-        lastScrollPalmY = nil
         smoothedScroll = 0
         scrollAnchorY = nil
         spaceSwipeAnchorX = nil
         clickIntentDetector.reset()
         clickAnchorCursor = nil
         lastMagnetTarget = nil
-        lastRawCursor = nil
-        lastFilterTime = nil
         relativeMotionController.reset()
         learnedMotionController.reset()
         calibratedCursorFilter.reset()
@@ -124,7 +113,7 @@ final class GestureEngine {
         return EngineOutput(snapshot: snapshot, action: release)
     }
 
-    func process(frame: HandPoseFrame, settings: AppSettings) -> EngineOutput {
+    func process(frame: HandPoseFrame, settings: any GestureSettingsProviding) -> EngineOutput {
         let now = frame.timestamp
         guard let classification = classify(frame, settings: settings),
               let handMeasurement = handPoseMeasurement(frame)
@@ -258,7 +247,6 @@ final class GestureEngine {
         let canControlPointer = gesture == .aim || gesture == .leftClick
         guard canControlPointer else {
             clickAnchorCursor = nil
-            lastScrollPalmY = nil
             mode = .searching
             return EngineOutput(
                 snapshot: EngineSnapshot(
@@ -284,13 +272,11 @@ final class GestureEngine {
             relativeMotionController.reset()
             learnedMotionController.reset()
             calibratedCursorFilter.reset()
-            lastRawCursor = nil
-            lastFilterTime = nil
         }
 
         let displayedBefore = smoothedCursor
         let palm = stabilizedControlPoint(handMeasurement, now: now, freeze: false, settings: settings)
-        var cursor = pointerCursor(from: palm, now: now, settings: settings, freeze: false)
+        var cursor = pointerCursor(from: palm, now: now, settings: settings)
         if gesture == .aim, mouseDownAnchor == nil, settings.magneticTargeting {
             cursor = magnetizedCursor(cursor, now: now, settings: settings)
             smoothedCursor = cursor
@@ -302,7 +288,6 @@ final class GestureEngine {
         let dragThreshold: CGFloat = 16
 
         mode = .pointing
-        lastScrollPalmY = nil
 
         if gesture == .leftClick {
             if let anchor = mouseDownAnchor {
@@ -384,9 +369,6 @@ final class GestureEngine {
         isControlActive = false
         clickAnchorCursor = nil
         lastMagnetTarget = nil
-        lastScrollPalmY = nil
-        lastRawCursor = nil
-        lastFilterTime = nil
         relativeMotionController.reset()
         learnedMotionController.reset()
         calibratedCursorFilter.reset()
@@ -396,7 +378,7 @@ final class GestureEngine {
         mode = .searching
     }
 
-    private func magnetizedCursor(_ cursor: CGPoint, now: TimeInterval, settings: AppSettings) -> CGPoint {
+    private func magnetizedCursor(_ cursor: CGPoint, now: TimeInterval, settings: any GestureSettingsProviding) -> CGPoint {
         guard let locator = targetLocator else { return cursor }
 
         let dt = max(now - (lastMagnetTime ?? now), 1.0 / 120.0)
@@ -435,7 +417,6 @@ final class GestureEngine {
         if gesture != candidateGesture {
             candidateGesture = gesture
             candidateSince = now
-            firedCandidate = .none
         }
     }
 
@@ -443,17 +424,15 @@ final class GestureEngine {
         candidateGesture == gesture && now - candidateSince >= duration
     }
 
-    private func canClick(_ now: TimeInterval, settings: AppSettings) -> Bool {
+    private func canClick(_ now: TimeInterval, settings: any GestureSettingsProviding) -> Bool {
         now - lastClickTime > settings.clickCooldownSeconds
     }
 
-    private func pointerCursor(from palm: CGPoint, now: TimeInterval, settings: AppSettings, freeze: Bool) -> CGPoint {
+    private func pointerCursor(from palm: CGPoint, now: TimeInterval, settings: any GestureSettingsProviding) -> CGPoint {
         let nextMode = controlMode(settings)
         let calibrationActive = settings.shouldUseCalibration
         let motionTrainingActive = settings.shouldUseMotionTraining && settings.motionTrainingProfile != nil
         if lastControlMode != nextMode || lastCalibrationActive != calibrationActive || lastMotionTrainingActive != motionTrainingActive {
-            lastRawCursor = nil
-            lastFilterTime = nil
             relativeMotionController.reset()
             learnedMotionController.reset()
             calibratedCursorFilter.reset()
@@ -464,22 +443,22 @@ final class GestureEngine {
 
         if motionTrainingActive,
            let profile = settings.motionTrainingProfile {
-            return learnedCursor(from: palm, profile: profile, now: now, settings: settings, freeze: freeze)
+            return learnedCursor(from: palm, profile: profile, now: now, settings: settings)
         }
 
         if calibrationActive {
-            return calibratedCursor(from: palm, now: now, settings: settings, freeze: freeze)
+            return calibratedCursor(from: palm, now: now, settings: settings)
         }
 
         switch nextMode {
         case .direct:
-            return directCursor(from: palm, now: now, settings: settings, freeze: freeze)
+            return directCursor(from: palm, now: now, settings: settings)
         case .smartWalk:
-            return smartWalkCursor(from: palm, now: now, settings: settings, freeze: freeze)
+            return smartWalkCursor(from: palm, now: now, settings: settings)
         }
     }
 
-    private func directCursor(from palm: CGPoint, now: TimeInterval, settings: AppSettings, freeze: Bool) -> CGPoint {
+    private func directCursor(from palm: CGPoint, now: TimeInterval, settings: any GestureSettingsProviding) -> CGPoint {
         let rawCursor = displayMapper.mapPalmToDesktop(palm, settings: settings)
         let desktop = displayMapper.desktopRect
         let desktopScale = max(desktop.width, desktop.height)
@@ -487,12 +466,10 @@ final class GestureEngine {
         let next = calibratedCursorFilter.update(
             raw: rawCursor,
             now: now,
-            freeze: freeze,
+            freeze: false,
             settings: CalibratedCursorFilter.Settings(
                 smoothing: effectiveSmoothing(settings),
                 sensitivity: settings.pointerSensitivity,
-                deadZonePixels: settings.deadZonePixels,
-                stabilizationRadiusPixels: settings.stabilizationRadiusPixels,
                 noiseRadiusPixels: 0,
                 maxStepPixels: maxStepPixels
             )
@@ -501,7 +478,7 @@ final class GestureEngine {
         return next
     }
 
-    private func calibratedCursor(from palm: CGPoint, now: TimeInterval, settings: AppSettings, freeze: Bool) -> CGPoint {
+    private func calibratedCursor(from palm: CGPoint, now: TimeInterval, settings: any GestureSettingsProviding) -> CGPoint {
         let rawCursor = displayMapper.mapPalmToDesktop(palm, settings: settings)
         let desktop = displayMapper.desktopRect
         let noiseRadiusPixels: Double
@@ -515,12 +492,10 @@ final class GestureEngine {
         let next = calibratedCursorFilter.update(
             raw: rawCursor,
             now: now,
-            freeze: freeze,
+            freeze: false,
             settings: CalibratedCursorFilter.Settings(
                 smoothing: min(effectiveSmoothing(settings), 0.82),
                 sensitivity: max(settings.pointerSensitivity, 0.50),
-                deadZonePixels: settings.deadZonePixels,
-                stabilizationRadiusPixels: min(settings.stabilizationRadiusPixels, 32),
                 noiseRadiusPixels: noiseRadiusPixels,
                 maxStepPixels: maxStepPixels
             )
@@ -533,8 +508,7 @@ final class GestureEngine {
         from palm: CGPoint,
         profile: MotionTrainingProfile,
         now: TimeInterval,
-        settings: AppSettings,
-        freeze: Bool
+        settings: any GestureSettingsProviding
     ) -> CGPoint {
         let desktop = displayMapper.desktopRect
         let desktopScale = max(desktop.width, desktop.height)
@@ -545,7 +519,7 @@ final class GestureEngine {
             previousCursor: smoothedCursor,
             desktop: desktop,
             now: now,
-            freeze: freeze,
+            freeze: false,
             settings: LearnedMotionController.Settings(
                 smoothing: effectiveSmoothing(settings),
                 sensitivity: settings.pointerSensitivity,
@@ -557,11 +531,11 @@ final class GestureEngine {
         return next
     }
 
-    private func controlMode(_ settings: AppSettings) -> ControlMode {
+    private func controlMode(_ settings: any GestureSettingsProviding) -> ControlMode {
         ControlMode(rawValue: settings.controlModeID) ?? .smartWalk
     }
 
-    private func smartWalkCursor(from palm: CGPoint, now: TimeInterval, settings: AppSettings, freeze: Bool) -> CGPoint {
+    private func smartWalkCursor(from palm: CGPoint, now: TimeInterval, settings: any GestureSettingsProviding) -> CGPoint {
         let desktop = displayMapper.desktopRect
         let fallbackCursor = displayMapper.mapPalmToDesktop(palm, settings: settings)
         let desktopScale = max(desktop.width, desktop.height)
@@ -572,12 +546,11 @@ final class GestureEngine {
             previousCursor: smoothedCursor,
             desktop: desktop,
             now: now,
-            freeze: freeze,
+            freeze: false,
             settings: RelativeCursorMotionController.Settings(
                 smoothing: effectiveSmoothing(settings),
                 sensitivity: settings.pointerSensitivity,
                 deadZonePixels: settings.deadZonePixels,
-                stabilizationRadiusPixels: settings.stabilizationRadiusPixels,
                 maxStepPixels: maxStepPixels,
                 speedScale: throttleEMA
             )
@@ -586,11 +559,11 @@ final class GestureEngine {
         return next
     }
 
-    private func controlSpacePalm(_ palm: CGPoint, settings: AppSettings) -> CGPoint {
+    private func controlSpacePalm(_ palm: CGPoint, settings: any GestureSettingsProviding) -> CGPoint {
         displayMapper.relativeControlPoint(palm, settings: settings)
     }
 
-    private func scrollVelocity(from palm: CGPoint, settings: AppSettings) -> Int32 {
+    private func scrollVelocity(from palm: CGPoint, settings: any GestureSettingsProviding) -> Int32 {
         guard let anchorY = scrollAnchorY else {
             scrollAnchorY = palm.y
             smoothedScroll = 0
@@ -614,7 +587,7 @@ final class GestureEngine {
         return Int32(max(min(smoothedScroll, 80), -80))
     }
 
-    private func spaceSwipeAction(palmX: CGFloat, now: TimeInterval, settings: AppSettings) -> PointerAction {
+    private func spaceSwipeAction(palmX: CGFloat, now: TimeInterval, settings: any GestureSettingsProviding) -> PointerAction {
         guard let anchorX = spaceSwipeAnchorX else {
             spaceSwipeAnchorX = palmX
             return .none
@@ -642,7 +615,7 @@ final class GestureEngine {
         return locations.reduce(.zero, +) / CGFloat(locations.count)
     }
 
-    private func stabilizedControlPoint(_ measurement: HandPoseMeasurement, now: TimeInterval, freeze: Bool, settings: AppSettings) -> CGPoint {
+    private func stabilizedControlPoint(_ measurement: HandPoseMeasurement, now: TimeInterval, freeze: Bool, settings: any GestureSettingsProviding) -> CGPoint {
         let palm = handPoseStabilizer.update(measurement: measurement, now: now, freeze: freeze)
         updateJitterEstimate(palm)
         guard settings.autoGaitCompensation, !freeze else { return palm }
@@ -663,7 +636,7 @@ final class GestureEngine {
         prevPalm = palm
     }
 
-    private func effectiveSmoothing(_ settings: AppSettings) -> Double {
+    private func effectiveSmoothing(_ settings: any GestureSettingsProviding) -> Double {
         min(settings.smoothing + smoothingBoost, 0.94)
     }
 
@@ -681,17 +654,11 @@ final class GestureEngine {
         let axisPoint = wrist + (middleMCP - wrist) * 0.62
         let palmControlPoint = axisPoint * 0.72 + knuckleCenter * 0.28
         let controlPoint = indexMCP * 0.45 + palmControlPoint * 0.55
-        let palmAxis = middleMCP - wrist
 
-        return HandPoseMeasurement(
-            controlPoint: controlPoint,
-            palmWidth: max(indexMCP.distance(to: littleMCP), 0.01),
-            palmLength: max(palmAxis.length, 0.01),
-            palmAngle: atan2(palmAxis.y, palmAxis.x)
-        )
+        return HandPoseMeasurement(controlPoint: controlPoint)
     }
 
-    private func classify(_ frame: HandPoseFrame, settings: AppSettings) -> (gesture: GestureName, curls: FingerCurls)? {
+    private func classify(_ frame: HandPoseFrame, settings: any GestureSettingsProviding) -> (gesture: GestureName, curls: FingerCurls)? {
         guard let wrist = frame.location(.wrist),
               let indexMCP = frame.location(.indexMCP),
               let middleMCP = frame.location(.middleMCP),
@@ -719,8 +686,6 @@ final class GestureEngine {
 
         let gesture = GestureIntentClassifier.classify(
             curls: curls,
-            indexPinchScore: pinchScore(frame, fingerTip: .indexTip, palmWidth: palmWidth),
-            middlePinchScore: pinchScore(frame, fingerTip: .middleTip, palmWidth: palmWidth),
             previous: candidateGesture
         )
         return (gesture, curls)
@@ -761,17 +726,6 @@ final class GestureEngine {
         let angle = angleDegrees(a: mp - ip, b: tip - ip)
         let angleCurl = 1 - min(max((angle - 76) / 94, 0), 1)
         return min(max(Double(closeToPalm * 0.45 + closeToIndex * 0.30 + angleCurl * 0.25), 0), 1)
-    }
-
-    private func pinchScore(_ frame: HandPoseFrame, fingerTip: HandJoint, palmWidth: CGFloat) -> Double {
-        guard let thumbTip = frame.location(.thumbTip),
-              let targetTip = frame.location(fingerTip)
-        else {
-            return 0
-        }
-
-        let normalizedDistance = thumbTip.distance(to: targetTip) / max(palmWidth, 0.01)
-        return Double(1 - min(max((normalizedDistance - 0.18) / 0.42, 0), 1))
     }
 
     private func angleDegrees(a: CGPoint, b: CGPoint) -> CGFloat {

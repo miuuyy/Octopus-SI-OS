@@ -476,6 +476,19 @@ fn scan_count_byte_and_page_limits_refuse_without_partial_success() {
     assert!(first.has_more);
     assert!(!first.entries.is_empty());
     assert!(serde_json::to_vec(&first).unwrap().len() <= 1500);
+    let (two, _) = page.open().catalogue_page(&scope(), None, 2, 16 * 1024 * 1024).unwrap();
+    let mut without_cursor = two.clone();
+    without_cursor.cursor = None;
+    without_cursor.has_more = false;
+    let tight_limit = serde_json::to_vec(&without_cursor).unwrap().len() as u64 + 5;
+    let tight = Fixture::limits(20, 262144, tight_limit, 16 * 1024 * 1024);
+    for id in ["a", "b", "c"] {
+        tight.store(&entry(id));
+    }
+    let (bounded, _) = tight.open().catalogue_page(&scope(), None, 10, 16 * 1024 * 1024).unwrap();
+    assert!(bounded.has_more);
+    assert_eq!(bounded.entries.len(), 1);
+    assert!(serde_json::to_vec(&bounded).unwrap().len() as u64 <= tight_limit);
     let tiny = Fixture::limits(20, 262144, 100, 16 * 1024 * 1024);
     tiny.store(&entry("a"));
     assert!(matches!(

@@ -1,11 +1,9 @@
 const { nativePublication, transactionEntries: retainedTransactionEntries } = require("./support/native-publication.cjs");
 const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const vm = require("node:vm");
 const nativeFiles = require("../electron/nativeFiles.cjs");
 const { spawnSync, execFileSync } = require("node:child_process");
 const { registerLocalPackageMutationGuard, installLocalPackages, repairLocalPackages, removeLocalPackages, readLocalPackageCatalog, recoverLocalPackageTransactions } = require("../electron/localPackages.cjs");
@@ -53,7 +51,6 @@ async function install(roots) {
 async function repair(roots, operationId, onProgress) {
   return repairLocalPackages({ ...roots, operationId, packageIds: ["fixture"], expectedRepairs: expected(await record(roots)), onProgress });
 }
-function contentPin(body, mode) { return { sha256: crypto.createHash("sha256").update(body).digest("hex"), size: body.length, mode }; }
 async function nativeRenameFixture(root) {
   await fs.mkdir(root, { recursive: true }); await fs.mkdir(path.join(root, "source"));
   await fs.writeFile(path.join(root, "source", "retained.bin"), "source bytes\n", { mode: 0o640 });
@@ -168,7 +165,7 @@ async function sourceBoundaryFixture(root, repoRoot) {
   assert.deepEqual(await fs.readFile(executable), body);
 }
 async function packageExportFixture(root, repoRoot) {
-  for (const relative of ["LICENSE", "app/electron/localPackages.cjs", "app/electron/windowsStorage.cjs", "app/electron/setupPaths.cjs", "app/electron/parallelFileHash.cjs", "app/scripts/export-public-package.cjs", "app/scripts/publication-lib.cjs",
+  for (const relative of ["LICENSE", "app/electron/localPackages.cjs", "app/electron/windowsStorage.cjs", "app/electron/hostPlatform.cjs", "app/electron/projection/values.cjs", "app/electron/setupPaths.cjs", "app/electron/parallelFileHash.cjs", "app/scripts/export-public-package.cjs", "app/scripts/publication-lib.cjs",
     ...["package_publication", "local_package_manifest", "local_application_pack", "local_package_receipt", "local_package_transaction"].map((name) => `app/schemas/${name}.schema.json`)]) {
     await fs.mkdir(path.dirname(path.join(root, relative)), { recursive: true });
     await fs.copyFile(path.join(repoRoot, relative), path.join(root, relative));

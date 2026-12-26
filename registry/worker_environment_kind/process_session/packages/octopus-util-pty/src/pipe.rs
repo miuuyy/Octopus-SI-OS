@@ -73,11 +73,6 @@ impl ChildTerminator for PipeChildTerminator {
             crate::process_group::kill_process_group(self.process_group_id)
         }
 
-        #[cfg(target_os = "macos")]
-        {
-            crate::process_group::kill_process_group_with_member_fallback(self.process_group_id)
-        }
-
         #[cfg(windows)]
         {
             self.windows.terminate()

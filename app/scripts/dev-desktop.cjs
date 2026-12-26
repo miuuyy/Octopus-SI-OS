@@ -44,8 +44,8 @@ let stopping = false;
 let forceTimer = null;
 
 vite.once("error", fail);
-vite.once("exit", (code) => {
-  if (!stopping && code !== 0) fail(new Error(`Vite exited with status ${code}`));
+vite.once("exit", (code, signal) => {
+  if (!stopping && (code !== 0 || signal)) fail(new Error(`Vite exited with ${signal ? `signal ${signal}` : `status ${code}`}`));
 });
 
 void waitForPort(5174, 30_000).then(() => {
@@ -56,10 +56,10 @@ void waitForPort(5174, 30_000).then(() => {
     stdio: ["inherit", "inherit", "inherit", "ipc"],
   });
   electron.once("error", fail);
-  electron.once("exit", (code) => {
+  electron.once("exit", (code, signal) => {
     if (forceTimer) clearTimeout(forceTimer);
     forceTimer = null;
-    if (!stopping) shutdown(code ?? 0);
+    if (!stopping) shutdown(code ?? (signal ? 1 : 0));
   });
 }).catch(fail);
 
@@ -94,15 +94,20 @@ function fail(error) {
   shutdown(1);
 }
 
+function childRunning(child) {
+  return Boolean(child && child.exitCode == null && child.signalCode == null);
+}
+
 function shutdown(code, signal) {
   if (stopping) return;
   stopping = true;
-  if (electron && electron.exitCode == null) {
-    electron.send({ type: "octopus-dev-quit" });
+  if (childRunning(electron)) {
+    if (electron.connected) electron.send({ type: "octopus-dev-quit" });
+    else electron.kill(signal || "SIGTERM");
     forceTimer = setTimeout(() => {
-      if (electron?.exitCode == null) electron.kill(signal || "SIGTERM");
+      if (childRunning(electron)) electron.kill(signal || "SIGTERM");
     }, 12_000);
   }
-  if (vite.exitCode == null) vite.kill(signal || "SIGTERM");
+  if (childRunning(vite)) vite.kill(signal || "SIGTERM");
   process.exitCode = code;
 }

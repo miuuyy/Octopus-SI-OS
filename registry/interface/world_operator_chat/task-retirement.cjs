@@ -2,17 +2,13 @@ const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const path = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
+const { canonical } = require("./maintenance-client.cjs");
+const { directoryIdentity, directoryMovement, directoryPreimage, directoryReceipt, verifyDirectoryPublicationResult } = require("./publication.cjs");
 
 const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
 const validHash = (value) => typeof value === "string" && HASH.test(value);
 const PROOF_FIELDS = ["schema_version", "phase", "operation_id", "selection_digest", "directory_inventory_digest", "interface_ids", "originals", "retired", "ledger_boundary"];
-
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object") return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
 
 function directoryInventory(value) {
   exact(value, ["schema_version", "removals", "originals", "retired"], "directory inventory");
@@ -51,7 +47,17 @@ function exact(value, fields, label) {
 }
 
 const unsigned = (value) => Number.isSafeInteger(value) && value >= 0;
-const nullableError = (value) => value === null || typeof value === "string" && value.length > 0;
+
+function retirementChecked(check) {
+  try {
+    return check();
+  } catch (error) {
+    if (error instanceof Error && !error.message.startsWith("Task retirement")) {
+      error.message = `Task retirement ${error.message}`;
+    }
+    throw error;
+  }
+}
 
 function absolutePath(value) {
   if (typeof value !== "string" || !path.isAbsolute(value) || path.normalize(value) !== value
@@ -62,54 +68,9 @@ function absolutePath(value) {
   return value;
 }
 
-function identity(value) {
-  exact(value, ["device", "inode"], "file identity");
-  if (process.platform === "win32") {
-    const { fileIdentityPart } = require("./client/windowsHost.cjs");
-    return { device: fileIdentityPart(value.device), inode: fileIdentityPart(value.inode) };
-  }
-  if (!unsigned(value.device) || !unsigned(value.inode)) throw new Error("Task retirement file identity exceeds the exact integer range");
-  return { device: value.device, inode: value.inode };
-}
-
-function compareRelativePaths(left, right) {
-  const a = left.split("/"), b = right.split("/");
-  for (let index = 0; index < Math.min(a.length, b.length); index++) {
-    const order = Buffer.compare(Buffer.from(a[index]), Buffer.from(b[index]));
-    if (order) return order;
-  }
-  return a.length - b.length;
-}
-
-function preimage(value) {
-  exact(value, ["identity", "mode", "digest_algorithm", "entries"], "directory preimage");
-  if (!unsigned(value.mode) || value.mode > 0o7777 || value.digest_algorithm !== "sha256"
-    || !Array.isArray(value.entries) || value.entries.length > 16384) {
-    throw new Error("Task retirement directory preimage has invalid mode, algorithm or entries");
-  }
-  const kinds = new Map();
-  let previous;
-  const entries = value.entries.map((entry) => {
-    exact(entry, ["relative_path", "kind", "identity", "mode", "bytes", "digest"], "directory entry");
-    if (typeof entry.relative_path !== "string" || !entry.relative_path || entry.relative_path.includes("\\")
-      || /\p{Cc}/u.test(entry.relative_path) || entry.relative_path.split("/").some((part) => !part || [".", "..", ".octopus-publication"].includes(part))
-      || previous !== undefined && compareRelativePaths(previous, entry.relative_path) >= 0
-      || !["directory", "file", "symlink"].includes(entry.kind) || !unsigned(entry.mode) || entry.mode > 0o7777
-      || !unsigned(entry.bytes) || (entry.kind === "directory" ? entry.bytes !== 0 || entry.digest !== null : !validHash(entry.digest))) {
-      throw new Error("Task retirement directory entry has invalid exact path or content evidence");
-    }
-    const parent = path.posix.dirname(entry.relative_path);
-    if (parent !== "." && kinds.get(parent) !== "directory") throw new Error("Task retirement directory entry has no declared parent");
-    kinds.set(entry.relative_path, entry.kind); previous = entry.relative_path;
-    return { relative_path: entry.relative_path, kind: entry.kind, identity: identity(entry.identity), mode: entry.mode, bytes: entry.bytes, digest: entry.digest };
-  });
-  return { identity: identity(value.identity), mode: value.mode, digest_algorithm: value.digest_algorithm, entries };
-}
-
-function movement(value) {
-  exact(value, ["source", "destination", "expected"], "directory move");
-  return { source: absolutePath(value.source), destination: absolutePath(value.destination), expected: preimage(value.expected) };
-}
+const identity = (value) => retirementChecked(() => directoryIdentity(value));
+const preimage = (value) => retirementChecked(() => directoryPreimage(value));
+const movement = (value) => retirementChecked(() => directoryMovement(value));
 
 function publicationId(value, context) {
   const prefix = `${context.operation_id}:`;
@@ -120,44 +81,11 @@ function publicationId(value, context) {
   return value;
 }
 
-function receipt(value) {
-  exact(value, ["schema_version", "operation_id", "index", "plan_hash", "movement", "outcome", "error"], "directory receipt");
-  if (value.schema_version !== 1 || typeof value.operation_id !== "string" || !unsigned(value.index) || value.index >= 128 || !validHash(value.plan_hash)
-    || !["applied", "not_applied", "uncertain"].includes(value.outcome) || !nullableError(value.error)
-    || (value.outcome === "applied") !== (value.error === null)) {
-    throw new Error("Task retirement directory receipt has invalid typed evidence");
-  }
-  return { schema_version: value.schema_version, operation_id: value.operation_id, index: value.index, plan_hash: value.plan_hash,
-    movement: movement(value.movement), outcome: value.outcome, error: value.error };
-}
-
-function publicationResult(value, command) {
-  const receipts = [];
-  try {
-    exact(value, ["receipts", "error"], "directory publication result");
-    if (!Array.isArray(value.receipts) || value.receipts.length > command.moves.length || !nullableError(value.error)) {
-      throw new Error("Task retirement directory publication returned an invalid result");
-    }
-    const planHash = createHash("sha256").update(JSON.stringify(command.moves)).digest("hex");
-    for (const [index, item] of value.receipts.entries()) {
-      const checked = receipt(item);
-      if (checked.operation_id !== command.operation_id || checked.index !== index || checked.plan_hash !== planHash
-        || !isDeepStrictEqual(checked.movement, command.moves[index]) || receipts.some((prior) => prior.outcome !== "applied")) {
-        throw new Error("Task retirement directory receipt differs from its submitted operation and plan");
-      }
-      receipts.push(checked);
-    }
-    if (value.error !== null || receipts.length !== command.moves.length || receipts.some((item) => item.outcome !== "applied")) {
-      throw new Error(`Task retirement directory publication failed: ${value.error || "moves were not all applied"}`);
-    }
-    return receipts;
-  } catch (error) {
-    error.code = "task_retirement_publication_failed";
-    error.publicationReceipts = receipts;
-    error.publicationResult = value;
-    throw error;
-  }
-}
+const receipt = (value) => retirementChecked(() => directoryReceipt(value));
+const publicationResult = (value, command) => verifyDirectoryPublicationResult(
+  value, command.operation_id, command.moves,
+  { errorCode: "task_retirement_publication_failed", errorPrefix: "Task retirement" },
+);
 
 function createTaskRetirementBarrier(binary, runCommand, octopusHome) {
   return Object.freeze({

@@ -3,24 +3,18 @@ use crate::shell_env_config::ShellEnvironmentPolicy;
 use crate::shell_env_config::ShellEnvironmentPolicyInherit;
 use std::collections::HashMap;
 
-pub const CODEX_THREAD_ID_ENV_VAR: &str = "CODEX_THREAD_ID";
-
-pub fn create_env(
-    policy: &ShellEnvironmentPolicy,
-    thread_id: Option<&str>,
-) -> HashMap<String, String> {
-    create_env_from_vars(std::env::vars(), policy, thread_id)
+pub fn create_env(policy: &ShellEnvironmentPolicy) -> HashMap<String, String> {
+    create_env_from_vars(std::env::vars(), policy)
 }
 
 pub fn create_env_from_vars<I>(
     vars: I,
     policy: &ShellEnvironmentPolicy,
-    thread_id: Option<&str>,
 ) -> HashMap<String, String>
 where
     I: IntoIterator<Item = (String, String)>,
 {
-    let mut env_map = populate_env(vars, policy, thread_id);
+    let mut env_map = populate_env(vars, policy);
 
     if cfg!(target_os = "windows") {
         if !env_map.keys().any(|k| k.eq_ignore_ascii_case("PATHEXT")) {
@@ -30,11 +24,7 @@ where
     env_map
 }
 
-pub fn populate_env<I>(
-    vars: I,
-    policy: &ShellEnvironmentPolicy,
-    thread_id: Option<&str>,
-) -> HashMap<String, String>
+pub fn populate_env<I>(vars: I, policy: &ShellEnvironmentPolicy) -> HashMap<String, String>
 where
     I: IntoIterator<Item = (String, String)>,
 {
@@ -80,10 +70,6 @@ where
 
     if !policy.include_only.is_empty() {
         env_map.retain(|k, _| matches_any(k, &policy.include_only));
-    }
-
-    if let Some(thread_id) = thread_id {
-        env_map.insert(CODEX_THREAD_ID_ENV_VAR.to_string(), thread_id.to_string());
     }
 
     env_map
@@ -150,7 +136,7 @@ mod windows_tests {
             ..Default::default()
         };
 
-        let result = populate_env(vars, &policy, None);
+        let result = populate_env(vars, &policy);
         let expected = HashMap::from([
             (
                 "Shell".to_string(),
@@ -176,7 +162,7 @@ mod windows_tests {
             ..Default::default()
         };
 
-        let result = create_env_from_vars(Vec::new(), &policy, None);
+        let result = create_env_from_vars(Vec::new(), &policy);
         let expected = HashMap::from([("PATHEXT".to_string(), ".COM;.EXE;.BAT;.CMD".to_string())]);
 
         assert_eq!(result, expected);
@@ -210,7 +196,7 @@ mod non_windows_tests {
             ..Default::default()
         };
 
-        let result = populate_env(vars, &policy, None);
+        let result = populate_env(vars, &policy);
         let expected = HashMap::from([
             ("path".to_string(), "/usr/bin".to_string()),
             ("home".to_string(), "/home/codex".to_string()),

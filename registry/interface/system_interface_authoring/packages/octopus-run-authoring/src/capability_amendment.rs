@@ -905,6 +905,7 @@ pub(super) fn apply_to_authored_run(current: &[u8], authored: &mut AuthoredRun, 
     let proof = AppliedAmendment { amendment_key: amendment.amendment_key.clone(), bridge: amendment.bridge.clone(), delta: delta.clone(), ordinary_patch, effect };
     after["interface_state"][config.provider_interface.as_str()][AMENDMENT] = json!(proof);
     let bytes = JsonFormat::Compact.encode(&after)?;
+    authored.json_format = Some(JsonFormat::Compact);
     authored.content = String::from_utf8(bytes).map_err(|e| e.to_string())?;
     authored.after_hash = ContentHash::of_bytes(authored.content.as_bytes()).to_hex();
     authored.patch = json_patch::diff(&serde_json::from_slice(current).map_err(|e| e.to_string())?, &after);

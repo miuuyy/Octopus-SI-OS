@@ -91,7 +91,7 @@ pub(crate) enum AuthoringWriteOutcome {
 
 pub use octopus_app_server_interface::application_consent_contract::{
     CheckedRunWriter, CheckedRunInstall, ConsentEvidenceRef, ConsentHumanEvidence, ConsentIntake,
-    ConsentPolicyAuthorization, SelectedConsentReturn, SelectedConsentBinding,
+    ConsentPolicyAuthorization, SelectedConsentReturn,
 };
 
 pub(crate) fn refuse_selected_consent_state(record: &RunRecord, provider: &InterfaceId) -> Result<(), String> {

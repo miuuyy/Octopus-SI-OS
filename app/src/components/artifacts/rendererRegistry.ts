@@ -120,7 +120,7 @@ function isNotebook(payload: unknown): boolean {
   return notebookRecord(payload) !== null;
 }
 
-function notebookRecord(payload: unknown): { cells: unknown[] } | null {
+export function notebookRecord(payload: unknown): { cells: unknown[] } | null {
   const direct = object(payload);
   if (Array.isArray(direct.cells)) return { cells: direct.cells };
   const nested = object(direct.notebook);
@@ -233,19 +233,19 @@ function fileExtension(value: string): string {
   return index < 0 ? "" : clean.slice(index + 1).toLocaleLowerCase();
 }
 
-function basename(value: string): string {
+export function basename(value: string): string {
   return value.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
 }
 
-function object(value: unknown): Record<string, unknown> {
+export function object(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-function array(value: unknown): unknown[] {
+export function array(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-function joinedText(value: unknown): string {
+export function joinedText(value: unknown): string {
   if (typeof value === "string") return value;
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string").join("") : "";
 }
@@ -259,7 +259,7 @@ function json(value: unknown): string {
   }
 }
 
-function firstText(...values: unknown[]): string {
+export function firstText(...values: unknown[]): string {
   for (const value of values) {
     if (typeof value === "string" && value.trim()) return value.trim();
   }

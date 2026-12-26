@@ -51,7 +51,7 @@ export function ProviderCard({ provider }: { provider: OctopusProviderInterface 
 export function FactRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
     <OcSettingsRow
-      control={<span className={`settings-fact ${mono ? "is-mono" : ""}`}>{value}</span>}
+      control={<span className={`settings-fact ${mono ? "is-mono" : ""}`} title={value}>{value}</span>}
       label={label}
     />
   );

@@ -68,7 +68,6 @@ export function workspaceRevision(workspace: TaskWorkspace) {
   return {
     branch: branches.length === 1 ? branches[0] : "",
     base: bases.length === 1 ? bases[0] : "",
-    reported: revisions.length > 0,
     conflict: branches.length > 1,
   };
 }

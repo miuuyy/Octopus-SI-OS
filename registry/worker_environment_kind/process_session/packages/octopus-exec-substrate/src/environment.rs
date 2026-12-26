@@ -76,7 +76,11 @@ impl EnvironmentManager {
         exec_server_url: Option<String>,
         local_runtime_paths: Option<ExecServerRuntimePaths>,
     ) -> Self {
-        Self::from_default_provider_url(exec_server_url, local_runtime_paths).await
+        let provider = DefaultEnvironmentProvider::new(exec_server_url);
+        match Self::from_snapshot(provider.snapshot_inner(), local_runtime_paths) {
+            Ok(manager) => manager,
+            Err(err) => panic!("default provider should create valid environments: {err}"),
+        }
     }
 
     pub async fn from_codex_home(
@@ -98,17 +102,6 @@ impl EnvironmentManager {
         }
         let provider = DefaultEnvironmentProvider::from_env();
         Self::from_snapshot(provider.snapshot().await?, local_runtime_paths)
-    }
-
-    async fn from_default_provider_url(
-        exec_server_url: Option<String>,
-        local_runtime_paths: Option<ExecServerRuntimePaths>,
-    ) -> Self {
-        let provider = DefaultEnvironmentProvider::new(exec_server_url);
-        match Self::from_snapshot(provider.snapshot_inner(), local_runtime_paths) {
-            Ok(manager) => manager,
-            Err(err) => panic!("default provider should create valid environments: {err}"),
-        }
     }
 
     fn from_noise_environment_config(
@@ -265,6 +258,11 @@ impl EnvironmentManager {
                 "environment id cannot be empty".to_string(),
             ));
         }
+        if environment_id == LOCAL_ENVIRONMENT_ID {
+            return Err(ExecServerError::Protocol(format!(
+                "environment id `{LOCAL_ENVIRONMENT_ID}` is reserved for EnvironmentManager"
+            )));
+        }
         let (exec_server_url, disabled) = normalize_exec_server_url(Some(exec_server_url));
         if disabled {
             return Err(ExecServerError::Protocol(
@@ -300,6 +298,11 @@ impl EnvironmentManager {
             return Err(ExecServerError::Protocol(
                 "environment id cannot be empty".to_string(),
             ));
+        }
+        if environment_id == LOCAL_ENVIRONMENT_ID {
+            return Err(ExecServerError::Protocol(format!(
+                "environment id `{LOCAL_ENVIRONMENT_ID}` is reserved for EnvironmentManager"
+            )));
         }
         let identity = NoiseChannelIdentity::generate().map_err(|error| {
             ExecServerError::Protocol(format!(
@@ -415,21 +418,27 @@ impl Environment {
         Self::create_inner(Some(exec_server_url), None)
     }
 
-    pub fn remote_authenticated(
+    fn require_authenticated_exec_server_url(
         exec_server_url: String,
-        auth: crate::DirectExecServerAuth,
-    ) -> Result<Self, ExecServerError> {
+    ) -> Result<String, ExecServerError> {
         let (exec_server_url, disabled) = normalize_exec_server_url(Some(exec_server_url));
         if disabled {
             return Err(ExecServerError::Protocol(
                 "disabled mode does not create an Environment".to_string(),
             ));
         }
-        let exec_server_url = exec_server_url.ok_or_else(|| {
+        exec_server_url.ok_or_else(|| {
             ExecServerError::Protocol(
                 "authenticated remote environment requires an exec-server url".to_string(),
             )
-        })?;
+        })
+    }
+
+    pub fn remote_authenticated(
+        exec_server_url: String,
+        auth: crate::DirectExecServerAuth,
+    ) -> Result<Self, ExecServerError> {
+        let exec_server_url = Self::require_authenticated_exec_server_url(exec_server_url)?;
         Ok(Self::remote_with_transport(
             ExecServerTransportParams::authenticated_websocket_url(
                 exec_server_url,
@@ -445,17 +454,7 @@ impl Environment {
         auth: crate::DirectExecServerAuth,
         resume_session_id: String,
     ) -> Result<Self, ExecServerError> {
-        let (exec_server_url, disabled) = normalize_exec_server_url(Some(exec_server_url));
-        if disabled {
-            return Err(ExecServerError::Protocol(
-                "disabled mode does not create an Environment".to_string(),
-            ));
-        }
-        let exec_server_url = exec_server_url.ok_or_else(|| {
-            ExecServerError::Protocol(
-                "authenticated remote environment requires an exec-server url".to_string(),
-            )
-        })?;
+        let exec_server_url = Self::require_authenticated_exec_server_url(exec_server_url)?;
         if resume_session_id.is_empty() {
             return Err(ExecServerError::Protocol(
                 "authenticated remote environment requires a non-empty resume session id"
@@ -478,17 +477,7 @@ impl Environment {
         auth: crate::DirectExecServerAuth,
         claim_session_id: String,
     ) -> Result<Self, ExecServerError> {
-        let (exec_server_url, disabled) = normalize_exec_server_url(Some(exec_server_url));
-        if disabled {
-            return Err(ExecServerError::Protocol(
-                "disabled mode does not create an Environment".to_string(),
-            ));
-        }
-        let exec_server_url = exec_server_url.ok_or_else(|| {
-            ExecServerError::Protocol(
-                "authenticated remote environment requires an exec-server url".to_string(),
-            )
-        })?;
+        let exec_server_url = Self::require_authenticated_exec_server_url(exec_server_url)?;
         crate::protocol::validate_explicit_session_id(&claim_session_id)
             .map_err(|message| ExecServerError::Protocol(message.to_string()))?;
         Ok(Self::remote_with_transport(
@@ -1039,13 +1028,11 @@ mod tests {
 
     #[tokio::test]
     async fn environment_manager_snapshot_without_local_environment_disables_local_default() {
-        let mut snapshot = EnvironmentProviderSnapshot {
+        let snapshot = EnvironmentProviderSnapshot {
             environments: Vec::new(),
-            default: EnvironmentDefault::EnvironmentId(LOCAL_ENVIRONMENT_ID.to_string()),
-            include_local: true,
+            default: EnvironmentDefault::Disabled,
+            include_local: false,
         };
-        snapshot.include_local = false;
-        snapshot.default = EnvironmentDefault::Disabled;
         let manager =
             EnvironmentManager::from_snapshot(snapshot, None).expect("environment manager");
 
@@ -1262,5 +1249,26 @@ mod tests {
             err.to_string(),
             "sandboxed filesystem operations require configured runtime paths"
         );
+    }
+
+    #[test]
+    fn upsert_environment_rejects_reserved_local_id() {
+        let manager = EnvironmentManager::from_snapshot(
+            EnvironmentProviderSnapshot {
+                environments: Vec::new(),
+                default: EnvironmentDefault::Disabled,
+                include_local: false,
+            },
+            None,
+        )
+        .expect("manager");
+        let err = manager
+            .upsert_environment(
+                LOCAL_ENVIRONMENT_ID.to_string(),
+                "ws://127.0.0.1:9999".to_string(),
+                None,
+            )
+            .expect_err("reserved local id must be rejected");
+        assert!(err.to_string().contains("reserved"), "{err}");
     }
 }

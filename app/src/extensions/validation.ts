@@ -4,7 +4,6 @@ import manifestSchema from "../../schemas/client_extension_manifest.schema.json"
 import projectionReadContractSchema from "../../schemas/projection_read_contract.schema.json";
 import { clientExtensionManifestSemanticIssues } from "../../electron/clientExtensionManifestSemantics.mjs";
 import { admitClientSurfaceDocument } from "../client-surfaces/validation";
-import type { ClientSurfaceDocument } from "../client-surfaces/types";
 import type {
   AdmittedClientExtension,
   ClientExtensionAdmissionIssue,
@@ -140,8 +139,4 @@ function byteLength(value: unknown): number {
   } catch {
     return Number.MAX_SAFE_INTEGER;
   }
-}
-
-export function manifestDocument(manifest: ClientExtensionManifest): ClientSurfaceDocument | null {
-  return manifest.contribution.kind === "surface" ? manifest.contribution.document : null;
 }

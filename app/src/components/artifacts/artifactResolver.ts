@@ -1,4 +1,5 @@
 import { readProjection } from "../../projectionClient";
+import { object } from "./rendererRegistry";
 import type { ArtifactReference, ResolvedArtifactPayload } from "./types";
 
 type InterfaceArtifactRow = {
@@ -112,8 +113,4 @@ function text(value: unknown): string {
 
 function number(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }

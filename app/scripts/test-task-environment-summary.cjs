@@ -18,10 +18,7 @@ const compiled = build({
   bundle: true, platform: 'node', format: 'cjs', write: false, loader: {'.css': 'empty'}, external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
   plugins: [{name: 'summary-boundaries', setup(b) {
     b.onResolve({filter: /(?:^|\/)appearance$/}, () => ({path: 'appearance', namespace: 'test'}));
-    b.onResolve({filter: /\/ArtifactWorkbench$/}, () => ({path: 'artifact', namespace: 'test'}));
-    b.onLoad({filter: /.*/, namespace: 'test'}, ({path: name}) => ({contents: name === 'appearance'
-      ? `export function useShouldReduceMotion(){return ${process.env.TASK_SUMMARY_REDUCED_MOTION !== 'false'}}`
-      : 'export function ArtifactWorkbench(){throw new Error("Artifact preview is outside this test")}', loader: 'js'}));
+    b.onLoad({filter: /.*/, namespace: 'test'}, () => ({contents: `export function useShouldReduceMotion(){return ${process.env.TASK_SUMMARY_REDUCED_MOTION !== 'false'}}`, loader: 'js'}));
   }}], logLevel: 'silent',
 }).then(result => {
   const module = {exports: {}};

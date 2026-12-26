@@ -6,6 +6,7 @@ import { useFloatingMenu } from "../design-system/useFloatingMenu";
 import type { OctopusClientAccessProfile, OctopusOsFile, OctopusOsFileEntry } from "../electron";
 import { useProjectionStructureGeneration } from "../projectionLive";
 import { readProjection } from "../projectionClient";
+import { trimmedString as stringValue } from "../runtimeFormat";
 import { useAppErrorToast } from "../toasts";
 import { RegistryArtifactsColumns } from "./RegistryArtifactsColumns";
 import { Glyph } from "./IconGlyphs";
@@ -358,40 +359,13 @@ function RegistryInterfaceColumn({ accessProfile, activePath, onContextMenu, onS
   const rowHeight = 68;
   const virtualRows = useFixedVirtualRange({ count: filteredItems.length, itemSize: rowHeight });
   const activeIndex = filteredItems.findIndex((item) => item.path === activePath);
-  const [focusedIndex, setFocusedIndex] = useState(() => Math.max(0, activeIndex));
-
-  useEffect(() => {
-    setFocusedIndex(Math.max(0, activeIndex));
-  }, [activeIndex, filteredItems.length]);
-
-  const focusItem = (nextIndex: number) => {
-    const target = Math.max(0, Math.min(filteredItems.length - 1, nextIndex));
-    setFocusedIndex(target);
-    const viewport = virtualRows.scrollRef.current;
-    if (!viewport) return;
-    const top = target * rowHeight;
-    const bottom = top + rowHeight;
-    if (top < viewport.scrollTop) viewport.scrollTop = top;
-    else if (bottom > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = bottom - viewport.clientHeight;
-    window.requestAnimationFrame(() => {
-      viewport.querySelector<HTMLButtonElement>(`[data-interface-row-index="${target}"]`)?.focus();
-    });
-  };
-
-  const onRowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, rowIndex: number) => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-    const page = Math.max(1, Math.floor(virtualRows.viewportHeight / rowHeight));
-    const target = event.key === "ArrowDown" ? rowIndex + 1
-      : event.key === "ArrowUp" ? rowIndex - 1
-        : event.key === "PageDown" ? rowIndex + page
-          : event.key === "PageUp" ? rowIndex - page
-            : event.key === "Home" ? 0
-              : event.key === "End" ? filteredItems.length - 1
-                : null;
-    if (target === null) return;
-    event.preventDefault();
-    focusItem(target);
-  };
+  const { focusedIndex, onRowKeyDown, setFocusedIndex } = useRovingVirtualList({
+    activeIndex,
+    count: filteredItems.length,
+    rowAttribute: "data-interface-row-index",
+    rowHeight,
+    virtualRows,
+  });
 
   return (
     <section aria-busy={loading} className="rg-col min-w-[360px] flex-[0_0_max(360px,var(--rg-col-w))]">
@@ -593,48 +567,21 @@ function RegistryDirectoryColumn({ activePath, frame, index, onFileContextMenu, 
     return packageEntries.filter((entry) => registryFilterMatches(entry.name, query, localFilter));
   }, [localFilter, packageEntries, query]);
   const sortedEntries = useMemo(() => [...filteredEntries].sort((left, right) => (
-    registryEntryRank(left) - registryEntryRank(right)
-    || left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: "base" })
+    left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: "base" })
   )), [filteredEntries]);
   const root = index === 0;
   const activeEntryPath = activePath ?? frame.selectedPath;
   const activeIndex = sortedEntries.findIndex((entry) => entry.path === activeEntryPath);
   const rowHeight = root ? 52 : 42;
   const virtualRows = useFixedVirtualRange({ count: sortedEntries.length, itemSize: rowHeight });
-  const [focusedIndex, setFocusedIndex] = useState(() => Math.max(0, activeIndex));
-
-  useEffect(() => {
-    setFocusedIndex(Math.max(0, activeIndex));
-  }, [activeIndex, frame.path, sortedEntries.length]);
-
-  const focusEntry = (nextIndex: number) => {
-    const target = Math.max(0, Math.min(sortedEntries.length - 1, nextIndex));
-    setFocusedIndex(target);
-    const viewport = virtualRows.scrollRef.current;
-    if (!viewport) return;
-    const top = target * rowHeight;
-    const bottom = top + rowHeight;
-    if (top < viewport.scrollTop) viewport.scrollTop = top;
-    else if (bottom > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = bottom - viewport.clientHeight;
-    window.requestAnimationFrame(() => {
-      viewport.querySelector<HTMLButtonElement>(`[data-registry-row-index="${target}"]`)?.focus();
-    });
-  };
-
-  const onRowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, rowIndex: number) => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-    const page = Math.max(1, Math.floor(virtualRows.viewportHeight / rowHeight));
-    const target = event.key === "ArrowDown" ? rowIndex + 1
-      : event.key === "ArrowUp" ? rowIndex - 1
-        : event.key === "PageDown" ? rowIndex + page
-          : event.key === "PageUp" ? rowIndex - page
-            : event.key === "Home" ? 0
-              : event.key === "End" ? sortedEntries.length - 1
-                : null;
-    if (target === null) return;
-    event.preventDefault();
-    focusEntry(target);
-  };
+  const { focusedIndex, onRowKeyDown, setFocusedIndex } = useRovingVirtualList({
+    activeIndex,
+    count: sortedEntries.length,
+    resetKey: frame.path,
+    rowAttribute: "data-registry-row-index",
+    rowHeight,
+    virtualRows,
+  });
   const title = root ? "Registry" : registryDisplayName(frame.path.split("/").at(-1) ?? frame.path);
   const meta = loading
     ? "loading"
@@ -903,8 +850,57 @@ function arrayValue(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-function stringValue(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
+function useRovingVirtualList({
+  activeIndex,
+  count,
+  resetKey,
+  rowAttribute,
+  rowHeight,
+  virtualRows,
+}: {
+  activeIndex: number;
+  count: number;
+  resetKey?: string;
+  rowAttribute: string;
+  rowHeight: number;
+  virtualRows: ReturnType<typeof useFixedVirtualRange>;
+}) {
+  const [focusedIndex, setFocusedIndex] = useState(() => Math.max(0, activeIndex));
+
+  useEffect(() => {
+    setFocusedIndex(Math.max(0, activeIndex));
+  }, [activeIndex, count, resetKey]);
+
+  const focusRow = (nextIndex: number) => {
+    const target = Math.max(0, Math.min(count - 1, nextIndex));
+    setFocusedIndex(target);
+    const viewport = virtualRows.scrollRef.current;
+    if (!viewport) return;
+    const top = target * rowHeight;
+    const bottom = top + rowHeight;
+    if (top < viewport.scrollTop) viewport.scrollTop = top;
+    else if (bottom > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = bottom - viewport.clientHeight;
+    window.requestAnimationFrame(() => {
+      viewport.querySelector<HTMLButtonElement>(`[${rowAttribute}="${target}"]`)?.focus();
+    });
+  };
+
+  const onRowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, rowIndex: number) => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const page = Math.max(1, Math.floor(virtualRows.viewportHeight / rowHeight));
+    const target = event.key === "ArrowDown" ? rowIndex + 1
+      : event.key === "ArrowUp" ? rowIndex - 1
+        : event.key === "PageDown" ? rowIndex + page
+          : event.key === "PageUp" ? rowIndex - page
+            : event.key === "Home" ? 0
+              : event.key === "End" ? count - 1
+                : null;
+    if (target === null) return;
+    event.preventDefault();
+    focusRow(target);
+  };
+
+  return { focusedIndex, onRowKeyDown, setFocusedIndex };
 }
 
 function numberValue(value: unknown): number {
@@ -916,12 +912,7 @@ function compactIdentity(value: string): string {
   return value.length <= 18 ? value : `${value.slice(0, 11)}…${value.slice(-5)}`;
 }
 
-function registryEntryRank(entry: OctopusOsFileEntry): number {
-  return entry.kind === "directory" ? 0 : entry.kind === "file" ? 1 : 2;
-}
-
 function registryDescriptorPath(sectionPath: string, entry: OctopusOsFileEntry): string {
-  if (entry.kind === "file") return entry.path;
   const descriptorKind = sectionPath.split("/").at(-1) ?? "";
   return `${entry.path}/${descriptorKind}.json`;
 }

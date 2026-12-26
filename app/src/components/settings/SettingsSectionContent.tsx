@@ -3,23 +3,20 @@ import type { AdmittedClientSurfaceDocument, ClientSurfaceAdmissionVerdict } fro
 import type { OctopusClientAccessProfile } from "../../electron";
 import type { ClientExtensionRegistryState } from "../../extensions/types";
 import type { ClientSurfaceDescriptor } from "../../shell/surfaceTypes";
+import { AboutSection } from "./AboutSettingsSection";
+import { AccessSection } from "./AccessSettingsSection";
 import { AppearanceSection } from "./AppearanceSection";
 import { AccountSettingsSection } from "./AccountSettingsSection";
 import { ComputerUseSettingsSection } from "./ComputerUseSettingsSection";
+import { ConnectionsSection } from "./ConnectionSettingsSection";
+import { GesturesSection, WorkerEnvironmentSettingsSection } from "./EnvironmentSettingsSections";
 import { ExperimentsSection } from "./ExperimentsSection";
 import { ExtensionsSection, type ClientExtensionDestination } from "./ExtensionsSection";
-import {
-  AboutSection,
-  AccessSection,
-  ConnectionsSection,
-  GeneralSection,
-  GesturesSection,
-  ShortcutsSection,
-  TestLabSection,
-  VoiceAudioSection,
-  WorkerEnvironmentSettingsSection,
-} from "./OperationalSections";
+import { GeneralSection } from "./GeneralSettingsSection";
+import { ShortcutsSection } from "./ShortcutSettingsSection";
 import { SurfacesSection } from "./SurfacesSection";
+import { TestLabSection } from "./TestLabSettingsSection";
+import { VoiceAudioSection } from "./VoiceSettingsSection";
 import type { SettingsSectionId } from "./settingsCatalog";
 import { settingsTargetProps } from "./settingsCatalog";
 

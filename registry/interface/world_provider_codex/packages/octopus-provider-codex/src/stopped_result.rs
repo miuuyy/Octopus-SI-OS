@@ -614,7 +614,7 @@ pub(crate) fn prove_intent(
         .ok_or_else(|| fail("unadmitted native intent has no original pending continuity"))?;
     let wait = original.pending.as_ref().ok_or_else(|| fail("unadmitted native intent has no original effect"))?;
     let operation = native_pending_operation(wait)?.ok_or_else(|| fail("unadmitted intent is not an exact native operation"))?;
-    if !matches!(operation.state, crate::run_affordances::NativePhase::Applying { .. } | crate::run_affordances::NativePhase::PinnedApplying { .. } | crate::run_affordances::NativePhase::Writing { .. })
+    if !matches!(operation.state, crate::run_affordances::NativePhase::PinnedApplying { .. })
         || original.interrupted_pending.is_some() || original.tool_operator_request.is_some()
         || original.context_generation.checked_add(1) != Some(intent.context_generation)
     { return Err(fail("unadmitted native intent does not follow one applied native write")); }
@@ -627,7 +627,7 @@ pub(crate) fn prove_intent(
     let NativeStep::Effect { pending: successor, effect, .. } = operation.advance(&result).map_err(InterfaceDriverError::FailedClosed)? else {
         return Err(fail("original applied write does not prove the saved native successor"));
     };
-    if !matches!(successor.state, crate::run_affordances::NativePhase::AppliedSeeding { .. } | crate::run_affordances::NativePhase::PinnedAppliedSeeding { .. } | crate::run_affordances::NativePhase::Seeding { .. }) {
+    if !matches!(successor.state, crate::run_affordances::NativePhase::PinnedAppliedSeeding { .. }) {
         return Err(fail("native withdrawal supports only an installed, unseeded run"));
     }
     let payload: serde_json::Value = serde_json::from_slice(&intent.payload).map_err(|error| InterfaceDriverError::Protocol(error.to_string()))?;
@@ -774,7 +774,7 @@ pub(crate) fn intent_control_continuity(
         return Err(InterfaceDriverError::FailedClosed("saved tool output changed its checked context or exact wait".into()));
     }
     if native_pending_operation(pending)?.is_some_and(|operation| matches!(operation.state,
-        crate::run_affordances::NativePhase::AppliedSeeding { .. } | crate::run_affordances::NativePhase::PinnedAppliedSeeding { .. } | crate::run_affordances::NativePhase::Seeding { .. })) {
+        crate::run_affordances::NativePhase::PinnedAppliedSeeding { .. })) {
         return Ok(prove_intent(descriptor, input, intent, session)?.source);
     }
     Ok(state)

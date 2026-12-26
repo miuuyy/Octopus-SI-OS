@@ -290,7 +290,6 @@ pub(crate) async fn run_daemon_on_dirs(
     let durable_root = crate::canonical_local_path(durable_root)?;
     let root = crate::canonical_local_path(registry_root)?;
 
-    let trace_id = TraceId("trace-daemon".into());
     let movements_path = durable_root.join("movements.jsonl");
     publish_boot_event(
         &boot_events,
@@ -436,7 +435,6 @@ pub(crate) async fn run_daemon_on_dirs(
         &boot_events,
         DaemonBootEvent::SpotlightReady { indexed_movements },
     );
-    let _ = &trace_id;
 
     publish_boot_event(&boot_events, DaemonBootEvent::StateRebuilding);
     tokio::task::yield_now().await;
@@ -551,15 +549,28 @@ enum Admission {
 
 async fn next_admission(
     arrivals: &mut tokio::sync::mpsc::Receiver<Arrival>,
+    arrivals_open: &mut bool,
     emissions: &mut tokio::sync::mpsc::Receiver<SystemInterfaceEmission>,
+    emissions_open: &mut bool,
     in_flight: usize,
 ) -> Option<Admission> {
     if in_flight >= MAX_INFLIGHT_ADMISSIONS {
         return std::future::pending().await;
     }
-    tokio::select! {
-        arrival = arrivals.recv() => arrival.map(Admission::Arrival),
-        emission = emissions.recv() => emission.map(Admission::Emission),
+    loop {
+        if !*arrivals_open && !*emissions_open {
+            return None;
+        }
+        tokio::select! {
+            arrival = arrivals.recv(), if *arrivals_open => match arrival {
+                Some(arrival) => return Some(Admission::Arrival(arrival)),
+                None => *arrivals_open = false,
+            },
+            emission = emissions.recv(), if *emissions_open => match emission {
+                Some(emission) => return Some(Admission::Emission(emission)),
+                None => *emissions_open = false,
+            },
+        }
     }
 }
 
@@ -574,9 +585,15 @@ async fn run_admission_loop(
     let mut inflight = tokio::task::JoinSet::new();
     let mut relay = RelayCatchUpQueue::default();
     let (relay_done, mut relay_results) = tokio::sync::mpsc::unbounded_channel();
+    let mut arrivals_open = true;
+    let mut emissions_open = true;
     let mut run_changes_open = true;
     let mut result = loop {
-        let relay_due = relay.ready_at();
+        let intake_open = arrivals_open || emissions_open;
+        if !intake_open && inflight.is_empty() {
+            break Ok(());
+        }
+        let relay_due = intake_open.then(|| relay.ready_at()).flatten();
         let in_flight = inflight.len();
         tokio::select! {
             Some(completed) = inflight.join_next(), if !inflight.is_empty() => {
@@ -614,11 +631,17 @@ async fn run_admission_loop(
                     let _ = done.send(retry);
                 });
             }
-            change = run_changes.recv(), if run_changes_open => match change {
+            change = run_changes.recv(), if run_changes_open && intake_open => match change {
                 Some(paths) => relay.extend(paths),
                 None => run_changes_open = false,
             },
-            next = next_admission(&mut arrivals, &mut emissions, in_flight) => match next {
+            next = next_admission(
+                &mut arrivals,
+                &mut arrivals_open,
+                &mut emissions,
+                &mut emissions_open,
+                in_flight,
+            ), if intake_open => match next {
                 Some(Admission::Arrival(arrival)) => {
                     inflight.spawn_local(admit_arrival_concurrently(
                         embedded.clone(),
@@ -633,7 +656,7 @@ async fn run_admission_loop(
                         emission,
                     ));
                 }
-                None => break Ok(()),
+                None => {}
             },
         }
     };
@@ -1070,13 +1093,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let artifact = InterfaceArtifactFile::write(dir.path(), "test.input", b"{}").unwrap();
         let (tx, mut arrivals) = tokio::sync::mpsc::channel(1);
-        let (_tx, mut emissions) = tokio::sync::mpsc::channel(1);
+        let (emissions_tx, mut emissions) = tokio::sync::mpsc::channel(1);
+        let (mut arrivals_open, mut emissions_open) = (true, true);
+        drop(emissions_tx);
         tx.send(Arrival::fire_and_forget(artifact)).await.unwrap();
         assert!(tokio::time::timeout(std::time::Duration::from_millis(10),
-            next_admission(&mut arrivals, &mut emissions, MAX_INFLIGHT_ADMISSIONS)).await.is_err());
+            next_admission(&mut arrivals, &mut arrivals_open, &mut emissions, &mut emissions_open, MAX_INFLIGHT_ADMISSIONS)).await.is_err());
         assert_eq!(arrivals.len(), 1);
-        assert!(matches!(next_admission(&mut arrivals, &mut emissions, MAX_INFLIGHT_ADMISSIONS - 1).await,
+        assert!(matches!(next_admission(&mut arrivals, &mut arrivals_open, &mut emissions, &mut emissions_open, MAX_INFLIGHT_ADMISSIONS - 1).await,
             Some(Admission::Arrival(_))));
+        drop(tx);
+        assert!(next_admission(&mut arrivals, &mut arrivals_open, &mut emissions, &mut emissions_open, 0).await.is_none());
     }
 
     #[tokio::test]
@@ -1199,7 +1226,6 @@ mod tests {
         log: &mut DurableLog,
         trace: &TraceId,
         source: &InterfaceId,
-        _run: &RunId,
         artifact: &ArtifactRef,
         metadata: &InvocationMetadata,
     ) -> Movement {
@@ -1250,7 +1276,6 @@ mod tests {
         path: &Path,
         trace: &TraceId,
         source: &InterfaceId,
-        run: &RunId,
         artifact: &ArtifactRef,
         arrival_metadata: &InvocationMetadata,
         arrival_count: usize,
@@ -1260,7 +1285,7 @@ mod tests {
         let mut floor = None;
         for _ in 0..arrival_count {
             floor = Some(
-                append_tail_arrival(&mut log, trace, source, run, artifact, arrival_metadata)
+                append_tail_arrival(&mut log, trace, source, artifact, arrival_metadata)
                     .lamport,
             );
         }
@@ -1302,7 +1327,6 @@ mod tests {
             &missing_b_path,
             &trace,
             &source,
-            &run,
             &artifact,
             &metadata,
             1,
@@ -1322,7 +1346,6 @@ mod tests {
             &duplicates_path,
             &trace,
             &source,
-            &run,
             &artifact,
             &metadata,
             2,
@@ -1355,7 +1378,6 @@ mod tests {
             &mismatched_path,
             &trace,
             &source,
-            &run,
             &artifact,
             &single_target_metadata,
             1,
@@ -1376,7 +1398,6 @@ mod tests {
             &complete_path,
             &trace,
             &source,
-            &run,
             &artifact,
             &metadata,
             1,
@@ -1606,7 +1627,6 @@ mod tests {
     }
 
     fn flash_team_submit(
-        _blobs: &SharedBlobs,
         artifact_root: &Path,
         token: &str,
     ) -> InterfaceArtifactFile {
@@ -1774,7 +1794,7 @@ mod tests {
                 let mut daemon =
                     spawn_test_daemon(root_for_daemon, blobs_for_daemon, rx, cancel_for_daemon);
                 daemon.expect_ready().await;
-                tx.send(Arrival::fire_and_forget(flash_team_submit(&blobs, &artifact_root, "ONE"))).await.expect("send arrival 1");
+                tx.send(Arrival::fire_and_forget(flash_team_submit(&artifact_root, "ONE"))).await.expect("send arrival 1");
                 let len_after_one = wait_for_ledger_growth(&movements_path, 0).await;
                 assert!(
                     len_after_one > 0,
@@ -1783,7 +1803,7 @@ mod tests {
                 );
 
                 literal_daemon_terminal_run_record_fixture(&durable_root, "c2");
-                tx.send(Arrival::fire_and_forget(flash_team_submit(&blobs, &artifact_root, "TWO"))).await.expect("send arrival 2");
+                tx.send(Arrival::fire_and_forget(flash_team_submit(&artifact_root, "TWO"))).await.expect("send arrival 2");
                 let len_after_two = wait_for_ledger_growth(&movements_path, len_after_one).await;
                 assert!(
                     len_after_two > len_after_one,
@@ -1858,7 +1878,6 @@ mod tests {
                         spawn_test_daemon(root_for_daemon, blobs_for_daemon, rx, cancel);
                     daemon.expect_ready().await;
                     tx.send(Arrival::fire_and_forget(flash_team_submit(
-                        &blobs,
                         &artifact_root,
                         "CRASH",
                     )))
@@ -1939,7 +1958,7 @@ mod tests {
                         cancel_for_daemon,
                     );
                     daemon.expect_ready().await;
-                    tx.send(Arrival::fire_and_forget(flash_team_submit(&blobs, &artifact_root, "RESUMED"))).await.expect("send the post-resume arrival");
+                    tx.send(Arrival::fire_and_forget(flash_team_submit(&artifact_root, "RESUMED"))).await.expect("send the post-resume arrival");
                     let grown = wait_for_ledger_growth(&movements_path, len_before_resume).await;
                     assert!(
                         grown > len_before_resume,
@@ -2041,8 +2060,8 @@ mod tests {
                 literal_daemon_terminal_run_record_fixture(&durable_root, "c1");
                 let mut daemon = spawn_test_daemon(root_for_daemon, blobs_for_daemon, rx, cancel);
                 daemon.expect_ready().await;
+                daemon.emissions.take();
                 tx.send(Arrival::fire_and_forget(flash_team_submit(
-                    &blobs,
                     &artifact_root,
                     "ONLY",
                 )))
@@ -2050,7 +2069,6 @@ mod tests {
                 .expect("send the only arrival");
                 let _ = wait_for_ledger_growth(&movements_path, 0).await;
                 drop(tx);
-                daemon.emissions.take();
                 let result =
                     tokio::time::timeout(std::time::Duration::from_secs(20), daemon.handle)
                         .await
@@ -2094,7 +2112,7 @@ mod tests {
             &embedded,
             &mut log,
             &mut arrival_blobs,
-            &flash_team_submit(&blobs, &dir.path().join("interface-artifacts"), "UNIT"),
+            &flash_team_submit(&dir.path().join("interface-artifacts"), "UNIT"),
             &InterfaceId::new("world_operator_chat"),
         )
         .await

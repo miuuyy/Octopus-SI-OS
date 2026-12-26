@@ -8,7 +8,6 @@ use bytes::Bytes;
 use futures::stream::BoxStream;
 use futures::StreamExt;
 use http::HeaderMap;
-use http::Method;
 use http::StatusCode;
 use tracing::enabled;
 use tracing::trace;
@@ -57,10 +56,7 @@ impl ReqwestTransport {
             timeout,
         } = req;
 
-        let mut builder = self.client.request(
-            Method::from_bytes(method.as_str().as_bytes()).unwrap_or(Method::GET),
-            &url,
-        );
+        let mut builder = self.client.request(method, &url);
 
         if let Some(timeout) = timeout {
             builder = builder.timeout(timeout);

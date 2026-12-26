@@ -73,16 +73,6 @@ export function desktopViewNotice(evidence: DesktopEvidence | null, application?
   return { title: "Waiting for an app", detail: "The app this task uses will appear here." };
 }
 
-export function resolveDesktopViewEvidence(previous: DesktopEvidence | null, incoming: DesktopEvidence): DesktopEvidence {
-  const { view_image_ref: reference, ...evidence } = incoming;
-  if (!reference) return evidence;
-  const old = previous?.observation;
-  if (!old?.image || !evidence.observation || old.image.sha256 !== reference.sha256 || JSON.stringify(old.screen) !== JSON.stringify(evidence.observation.screen)) {
-    throw new Error("Desktop image reference has no matching frame in this viewer attachment");
-  }
-  return { ...evidence, observation: { ...evidence.observation, image: old.image } };
-}
-
 export function desktopEvidenceRevision(evidence: DesktopEvidence): string {
   const observation = evidence.observation;
   const image = observation?.image;

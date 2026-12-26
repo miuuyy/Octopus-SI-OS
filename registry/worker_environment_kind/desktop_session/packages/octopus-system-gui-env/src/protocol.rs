@@ -373,7 +373,6 @@ pub mod application {
 
     use serde::{Deserialize, Serialize};
 
-    pub const VERSION: u32 = 3;
     const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
 
     #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -428,13 +427,6 @@ pub mod application {
         pub launch_time_unix_ms: Option<u64>,
         pub active: bool,
         pub hidden: bool,
-    }
-
-    #[derive(Clone, Debug, Deserialize, Serialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct Resolution {
-        pub candidates: Vec<AppInfo>,
-        pub selected: Option<AppRef>,
     }
 
     #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -594,7 +586,6 @@ pub mod application {
             }
             match (&self.mode, self.base_revision) {
                 (ObservationMode::Full, None) if self.removed_ids.is_empty() => {},
-                (ObservationMode::Diff, Some(base)) if self.complete && base > 0 && base < self.revision => {},
                 _ => return Err("accessibility observation does not identify an exact full or diff revision".into()),
             }
             identity(&self.context.root_element_id)?;
@@ -675,33 +666,17 @@ pub mod application {
                 || presentation.selected_text.as_ref().is_some_and(|text| text.encode_utf16().count() > 65_536) {
                 return Err("native focused or selected content exceeds its retained observation".into());
             }
-            let mut removed = BTreeSet::new();
-            for id in &self.removed_ids {
-                identity(id)?;
-                if !removed.insert(id) || elements.contains(id.as_str()) { return Err("accessibility diff removes duplicate or included node identities".into()); }
+            if !self.nodes.iter().any(|node| node.element_id == self.context.root_element_id && node.role == root_role)
+                || self.context.menu_bar_element_id.as_ref().is_some_and(|id| !self.nodes.iter().any(|node| &node.element_id == id && node.role == "AXMenuBar")) {
+                return Err("accessibility context does not identify its actual observed native roots".into());
             }
-            if self.mode == ObservationMode::Full {
-                if !self.nodes.iter().any(|node| node.element_id == self.context.root_element_id && node.role == root_role)
-                    || self.context.menu_bar_element_id.as_ref().is_some_and(|id| !self.nodes.iter().any(|node| &node.element_id == id && node.role == "AXMenuBar")) {
-                    return Err("accessibility context does not identify its actual observed native roots".into());
-                }
-                for node in &self.nodes {
-                    if node.parent_id.as_deref().is_some_and(|id| !elements.contains(id)) {
-                        return Err("full accessibility tree has an unresolved parent".into());
-                    }
+            for node in &self.nodes {
+                if node.parent_id.as_deref().is_some_and(|id| !elements.contains(id)) {
+                    return Err("full accessibility tree has an unresolved parent".into());
                 }
             }
             Ok(())
         }
-    }
-
-    #[derive(Clone, Debug, Deserialize, Serialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct AxGuard {
-        pub app: AppRef,
-        pub observation_id: String,
-        pub revision: u64,
-        pub element_id: String,
     }
 
     #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -380,4 +380,4 @@ function canonical(value) {
 }
 function fail(message) { throw new Error(`maintenance ${message}`); }
 
-module.exports = { decodeMaintenanceDeclaration, plannedMaintenanceRuns };
+module.exports = { canonical, decodeMaintenanceDeclaration, plannedMaintenanceRuns };

@@ -698,16 +698,28 @@ fn apply_auth(
 }
 
 fn sanitize_web_error(value: &str, secrets: &[String]) -> String {
+    let mut ordered = secrets
+        .iter()
+        .filter(|secret| secret.len() >= 4)
+        .collect::<Vec<_>>();
+    ordered.sort_by(|left, right| right.len().cmp(&left.len()));
     let mut result = value.to_string();
-    for secret in secrets {
-        if secret.len() < 4 {
-            continue;
-        }
-        result = result.replace(secret, "[secret-redacted]");
+    for secret in ordered {
+        result = result.replace(secret.as_str(), "[secret-redacted]");
         result = result.replace(
             &utf8_percent_encode(secret, NON_ALPHANUMERIC).to_string(),
             "[secret-redacted]",
         );
+        let mut serializer = Url::parse("https://redact.invalid/").expect("static URL is valid");
+        serializer.query_pairs_mut().append_pair("k", secret);
+        if let Some(encoded) = serializer.query().and_then(|query| query.strip_prefix("k=")) {
+            if !encoded.is_empty() {
+                result = result.replace(encoded, "[secret-redacted]");
+                if encoded.contains('+') {
+                    result = result.replace(&encoded.replace('+', "%20"), "[secret-redacted]");
+                }
+            }
+        }
     }
     result
 }
@@ -1038,6 +1050,27 @@ fn bounded_text(value: String, max_chars: Option<usize>) -> String {
         return value;
     }
     value.chars().take(max_chars).collect()
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::sanitize_web_error;
+
+    #[test]
+    fn sanitize_web_error_redacts_form_urlencoded_mixed_punctuation_secrets() {
+        let secret = "sk-abc_1.2*3/4+5=6 key".to_string();
+        let value = format!("Bearer {secret}");
+        let mut url = reqwest::Url::parse("https://api.example.test/search").unwrap();
+        url.query_pairs_mut().append_pair("api_key", &secret);
+        let msg = format!("error sending request for url ({url})");
+        let redacted = sanitize_web_error(&msg, &[secret.clone(), value]);
+        assert!(!redacted.contains("sk-abc"));
+        assert!(redacted.contains("[secret-redacted]"));
+        let pct20 = msg.replace('+', "%20");
+        let redacted_pct20 = sanitize_web_error(&pct20, &[secret]);
+        assert!(!redacted_pct20.contains("sk-abc"));
+        assert!(redacted_pct20.contains("[secret-redacted]"));
+    }
 }
 
 fn body_evidence(value: &[u8]) -> String {

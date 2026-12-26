@@ -1,22 +1,63 @@
 use super::*;
 use serde_json::json;
 
-#[tokio::test]
-#[ignore = "requires an explicitly selected stopped Home with a committed error retaining its exact result"]
-async fn selected_home_completed_error_retains_stopped_result_settlement() {
+struct ReplayFixture {
+    home: PathBuf,
+    provider: InterfaceId,
+    run: RunId,
+    descriptor: InterfaceDescriptor,
+    scratch: tempfile::TempDir,
+    ctx: InterfaceLiftContext,
+}
+
+fn replay_context(use_home_index: bool, allow_runs_override: bool) -> ReplayFixture {
     let home = PathBuf::from(std::env::var("OCTOPUS_REPLAY_HOME").unwrap());
     let provider = InterfaceId::new(std::env::var("OCTOPUS_REPLAY_PROVIDER").unwrap());
     let run = RunId::new(std::env::var("OCTOPUS_REPLAY_RUN").unwrap());
-    let source: u64 = std::env::var("OCTOPUS_REPLAY_SOURCE").unwrap().parse().unwrap();
     let dir = home.join("registry/interface").join(provider.as_str());
-    let descriptor: InterfaceDescriptor = serde_json::from_slice(&std::fs::read(dir.join("interface.json")).unwrap()).unwrap();
-    let life: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("life.json")).unwrap()).unwrap();
+    let descriptor: InterfaceDescriptor =
+        serde_json::from_slice(&std::fs::read(dir.join("interface.json")).unwrap()).unwrap();
+    let life: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("life.json")).unwrap()).unwrap();
     let scratch = tempfile::tempdir().unwrap();
-    let (arrivals, receiver) = tokio::sync::mpsc::channel(1); drop(receiver);
-    let ctx = InterfaceLiftContext::unprivileged(provider.clone(),dir,Some(descriptor.clone()),home.join("interfaces").join(provider.as_str()),
-        home.join("ledger/movements.jsonl"),home.join("ledger/blobs"),scratch.path().join("unused-index.sqlite"),
-        BTreeMap::from([("run_records_root".into(),home.join("state/runs")),("interface_hand_in_root".into(),home.join("interface-hand-in"))]),arrivals,Default::default())
-        .with_host_io_limits(serde_json::from_value(life["processes"][0]["io_limits"].clone()).unwrap()).unwrap();
+    let index_path = if use_home_index {
+        home.join("ledger/ledger-index.sqlite")
+    } else {
+        scratch.path().join("unused-index.sqlite")
+    };
+    let runs_root = if allow_runs_override {
+        // File writes name the live run-record path; replay with that identity under a sandbox that denies writes there.
+        std::env::var_os("OCTOPUS_REPLAY_RUNS").map_or(home.join("state/runs"), PathBuf::from)
+    } else {
+        home.join("state/runs")
+    };
+    let (arrivals, receiver) = tokio::sync::mpsc::channel(1);
+    drop(receiver);
+    let ctx = InterfaceLiftContext::unprivileged(
+        provider.clone(),
+        dir,
+        Some(descriptor.clone()),
+        home.join("interfaces").join(provider.as_str()),
+        home.join("ledger/movements.jsonl"),
+        home.join("ledger/blobs"),
+        index_path,
+        BTreeMap::from([
+            ("run_records_root".into(), runs_root),
+            ("interface_hand_in_root".into(), home.join("interface-hand-in")),
+        ]),
+        arrivals,
+        Default::default(),
+    )
+    .with_host_io_limits(serde_json::from_value(life["processes"][0]["io_limits"].clone()).unwrap())
+    .unwrap();
+    ReplayFixture { home, provider, run, descriptor, scratch, ctx }
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly selected stopped Home with a committed error retaining its exact result"]
+async fn selected_home_completed_error_retains_stopped_result_settlement() {
+    let ReplayFixture { home, provider, run, descriptor, scratch: _scratch, ctx } = replay_context(false, false);
+    let source: u64 = std::env::var("OCTOPUS_REPLAY_SOURCE").unwrap().parse().unwrap();
     let path = home.join("state/runs").join(format!("{run}.json"));
     let before = std::fs::read(&path).unwrap(); let ledger = std::fs::read(&ctx.movements_path).unwrap();
     let cursors = ["ledger-cursor.json", "ledger-cursor.turn-control.json"].map(|name| {
@@ -82,19 +123,8 @@ fn selected_home_authoring_inspector_reads_actual_selection() {
 #[tokio::test]
 #[ignore = "requires an explicitly selected duplicate result with a completed earlier input"]
 async fn selected_home_duplicate_result_preserves_current_wait() {
-    let home = PathBuf::from(std::env::var("OCTOPUS_REPLAY_HOME").unwrap());
-    let provider = InterfaceId::new(std::env::var("OCTOPUS_REPLAY_PROVIDER").unwrap());
-    let run = RunId::new(std::env::var("OCTOPUS_REPLAY_RUN").unwrap());
+    let ReplayFixture { home, provider, run, descriptor, scratch, ctx } = replay_context(false, false);
     let source: u64 = std::env::var("OCTOPUS_REPLAY_SOURCE").unwrap().parse().unwrap();
-    let dir = home.join("registry/interface").join(provider.as_str());
-    let descriptor: InterfaceDescriptor = serde_json::from_slice(&std::fs::read(dir.join("interface.json")).unwrap()).unwrap();
-    let life: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("life.json")).unwrap()).unwrap();
-    let scratch = tempfile::tempdir().unwrap();
-    let (arrivals, receiver) = tokio::sync::mpsc::channel(1); drop(receiver);
-    let ctx = InterfaceLiftContext::unprivileged(provider.clone(),dir,Some(descriptor.clone()),home.join("interfaces").join(provider.as_str()),
-        home.join("ledger/movements.jsonl"),home.join("ledger/blobs"),scratch.path().join("unused-index.sqlite"),
-        BTreeMap::from([("run_records_root".into(),home.join("state/runs")),("interface_hand_in_root".into(),home.join("interface-hand-in"))]),arrivals,Default::default())
-        .with_host_io_limits(serde_json::from_value(life["processes"][0]["io_limits"].clone()).unwrap()).unwrap();
     let path = home.join("state/runs").join(format!("{run}.json"));
     let before = std::fs::read(&path).unwrap(); let ledger = std::fs::read(&ctx.movements_path).unwrap();
     let turn = replay_provider_source(&ctx,&run,source).unwrap().unwrap();
@@ -135,19 +165,8 @@ async fn selected_home_duplicate_result_preserves_current_wait() {
 #[tokio::test]
 #[ignore = "requires an explicitly selected deferred input whose native result is already settled"]
 async fn selected_home_new_input_observes_the_settled_native_result() {
-    let home = PathBuf::from(std::env::var("OCTOPUS_REPLAY_HOME").unwrap());
-    let provider = InterfaceId::new(std::env::var("OCTOPUS_REPLAY_PROVIDER").unwrap());
-    let run = RunId::new(std::env::var("OCTOPUS_REPLAY_RUN").unwrap());
+    let ReplayFixture { home, run, descriptor, scratch, ctx, .. } = replay_context(false, false);
     let source: u64 = std::env::var("OCTOPUS_REPLAY_SOURCE").unwrap().parse().unwrap();
-    let dir = home.join("registry/interface").join(provider.as_str());
-    let descriptor: InterfaceDescriptor = serde_json::from_slice(&std::fs::read(dir.join("interface.json")).unwrap()).unwrap();
-    let life: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("life.json")).unwrap()).unwrap();
-    let scratch = tempfile::tempdir().unwrap();
-    let (arrivals, receiver) = tokio::sync::mpsc::channel(1); drop(receiver);
-    let ctx = InterfaceLiftContext::unprivileged(provider.clone(),dir,Some(descriptor.clone()),home.join("interfaces").join(provider.as_str()),
-        home.join("ledger/movements.jsonl"),home.join("ledger/blobs"),scratch.path().join("unused-index.sqlite"),
-        BTreeMap::from([("run_records_root".into(),home.join("state/runs")),("interface_hand_in_root".into(),home.join("interface-hand-in"))]),arrivals,Default::default())
-        .with_host_io_limits(serde_json::from_value(life["processes"][0]["io_limits"].clone()).unwrap()).unwrap();
     let path = home.join("state/runs").join(format!("{run}.json"));
     let before = std::fs::read(&path).unwrap(); let ledger = std::fs::read(&ctx.movements_path).unwrap();
     let turn = replay_provider_source(&ctx,&run,source).unwrap().unwrap();
@@ -182,22 +201,8 @@ async fn selected_home_new_input_observes_the_settled_native_result() {
 #[tokio::test]
 #[ignore = "requires an explicitly selected Home with an admitted nonterminal tool handoff"]
 async fn selected_home_recovers_admitted_tool_handoff_without_replaying_the_effect() {
-    let home = PathBuf::from(std::env::var("OCTOPUS_REPLAY_HOME").unwrap());
-    let provider = InterfaceId::new(std::env::var("OCTOPUS_REPLAY_PROVIDER").unwrap());
-    let run = RunId::new(std::env::var("OCTOPUS_REPLAY_RUN").unwrap());
+    let ReplayFixture { home, provider, run, descriptor, scratch, ctx } = replay_context(false, false);
     let source: u64 = std::env::var("OCTOPUS_REPLAY_SOURCE").unwrap().parse().unwrap();
-    let interface_dir = home.join("registry/interface").join(provider.as_str());
-    let descriptor: InterfaceDescriptor = serde_json::from_slice(&std::fs::read(interface_dir.join("interface.json")).unwrap()).unwrap();
-    let life: serde_json::Value = serde_json::from_slice(&std::fs::read(interface_dir.join("life.json")).unwrap()).unwrap();
-    let scratch = tempfile::tempdir().unwrap();
-    let (arrivals, receiver) = tokio::sync::mpsc::channel(1);
-    drop(receiver);
-    let ctx = InterfaceLiftContext::unprivileged(
-        provider.clone(), interface_dir, Some(descriptor.clone()), home.join("interfaces").join(provider.as_str()),
-        home.join("ledger/movements.jsonl"), home.join("ledger/blobs"), scratch.path().join("unused-index.sqlite"),
-        BTreeMap::from([("run_records_root".into(),home.join("state/runs")),("interface_hand_in_root".into(),home.join("interface-hand-in"))]),
-        arrivals, Default::default(),
-    ).with_host_io_limits(serde_json::from_value(life["processes"][0]["io_limits"].clone()).unwrap()).unwrap();
     let run_path = home.join("state/runs").join(format!("{run}.json"));
     let before = std::fs::read(&run_path).unwrap();
     let ledger = std::fs::read(&ctx.movements_path).unwrap();
@@ -374,21 +379,8 @@ fn selected_home_sealed_interruption_preserves_exact_evidence() {
 #[tokio::test]
 #[ignore = "requires explicitly selected read-only terminal-source evidence"]
 async fn selected_home_terminal_source_retains_exact_context() {
-    let home = PathBuf::from(std::env::var("OCTOPUS_REPLAY_HOME").unwrap());
-    let provider = InterfaceId::new(std::env::var("OCTOPUS_REPLAY_PROVIDER").unwrap());
-    let run = RunId::new(std::env::var("OCTOPUS_REPLAY_RUN").unwrap());
+    let ReplayFixture { home, run, descriptor, ctx, .. } = replay_context(true, false);
     let source: u64 = std::env::var("OCTOPUS_REPLAY_SOURCE").unwrap().parse().unwrap();
-    let dir = home.join("registry/interface").join(provider.as_str());
-    let descriptor: InterfaceDescriptor = serde_json::from_slice(&std::fs::read(dir.join("interface.json")).unwrap()).unwrap();
-    let life: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("life.json")).unwrap()).unwrap();
-    let (arrivals, receiver) = tokio::sync::mpsc::channel(1);
-    drop(receiver);
-    let ctx = InterfaceLiftContext::unprivileged(provider.clone(), dir, Some(descriptor.clone()),
-        home.join("interfaces").join(provider.as_str()), home.join("ledger/movements.jsonl"),
-        home.join("ledger/blobs"), home.join("ledger/ledger-index.sqlite"),
-        BTreeMap::from([("run_records_root".into(), home.join("state/runs")),
-            ("interface_hand_in_root".into(), home.join("interface-hand-in"))]), arrivals, Default::default())
-        .with_host_io_limits(serde_json::from_value(life["processes"][0]["io_limits"].clone()).unwrap()).unwrap();
     let path = home.join("state/runs").join(format!("{run}.json"));
     let before = std::fs::read(&path).unwrap();
     let turn = replay_provider_source(&ctx, &run, source).unwrap().unwrap();
@@ -408,19 +400,8 @@ async fn selected_home_terminal_source_retains_exact_context() {
 #[tokio::test]
 #[ignore = "requires an explicitly selected cloned Home whose restored control awaits a result its main reader already committed"]
 async fn selected_home_restored_wait_receives_its_committed_result() {
-    let home = PathBuf::from(std::env::var("OCTOPUS_REPLAY_HOME").unwrap());
-    let provider = InterfaceId::new(std::env::var("OCTOPUS_REPLAY_PROVIDER").unwrap());
-    let run = RunId::new(std::env::var("OCTOPUS_REPLAY_RUN").unwrap());
+    let ReplayFixture { run, descriptor, ctx, .. } = replay_context(true, true);
     let expected: u64 = std::env::var("OCTOPUS_REPLAY_RESULT").unwrap().parse().unwrap();
-    let dir = home.join("registry/interface").join(provider.as_str());
-    let descriptor: InterfaceDescriptor = serde_json::from_slice(&std::fs::read(dir.join("interface.json")).unwrap()).unwrap();
-    let life: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("life.json")).unwrap()).unwrap();
-    let (arrivals, receiver) = tokio::sync::mpsc::channel(1); drop(receiver);
-    let ctx = InterfaceLiftContext::unprivileged(provider.clone(),dir,Some(descriptor.clone()),home.join("interfaces").join(provider.as_str()),
-        home.join("ledger/movements.jsonl"),home.join("ledger/blobs"),home.join("ledger/ledger-index.sqlite"),
-        // File writes name the live run-record path; replay with that identity under a sandbox that denies writes there.
-        BTreeMap::from([("run_records_root".into(),std::env::var_os("OCTOPUS_REPLAY_RUNS").map_or(home.join("state/runs"), PathBuf::from)),("interface_hand_in_root".into(),home.join("interface-hand-in"))]),arrivals,Default::default())
-        .with_host_io_limits(serde_json::from_value(life["processes"][0]["io_limits"].clone()).unwrap()).unwrap();
     let committed_before = LedgerTailReader::open(&ctx).unwrap().next_seq();
     let session = ProviderHandoffSession::new(&ctx).unwrap();
     session.prepare_recovery().unwrap();

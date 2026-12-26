@@ -386,121 +386,6 @@ impl CodexAppServerInterfaceDriver {
                 flush_pending_delta(sink, pending_delta, delta_seq)?;
                 *flush_deadline = None;
             }
-            ServerNotification::ModelRerouted(model) if model.thread_id == thread_id => {
-                let selected_model =
-                    self.resolve_private_config_string("model")?
-                        .ok_or_else(|| {
-                            InterfaceDriverError::FailedClosed(
-                            "Codex model reroute arrived without a descriptor-bound selected model"
-                                .to_string(),
-                        )
-                        })?;
-                validate_model_reroute(&selected_model, &model.from_model, &model.to_model)?;
-                flush_pending_delta(sink, pending_delta, delta_seq)?;
-                *flush_deadline = None;
-                sink.send_progress(serialized_client_output(TURN_MODEL_REROUTED_LABEL, &model)?)?;
-            }
-            ServerNotification::ModelVerification(model) if model.thread_id == thread_id => {
-                flush_pending_delta(sink, pending_delta, delta_seq)?;
-                *flush_deadline = None;
-                sink.send_progress(serialized_client_output(
-                    TURN_MODEL_VERIFICATION_LABEL,
-                    &model,
-                )?)?;
-            }
-            ServerNotification::AuthRecoveryStarted(recovery)
-                if recovery.thread_id == thread_id && recovery.turn_id == turn_id =>
-            {
-                flush_pending_delta(sink, pending_delta, delta_seq)?;
-                *flush_deadline = None;
-                sink.send_progress(serialized_client_output(
-                    TURN_AUTH_RECOVERY_STARTED_LABEL,
-                    &recovery,
-                )?)?;
-            }
-            ServerNotification::AuthRecoveryCompleted(recovery)
-                if recovery.thread_id == thread_id && recovery.turn_id == turn_id =>
-            {
-                flush_pending_delta(sink, pending_delta, delta_seq)?;
-                *flush_deadline = None;
-                sink.send_progress(serialized_client_output(
-                    TURN_AUTH_RECOVERY_COMPLETED_LABEL,
-                    &recovery,
-                )?)?;
-            }
-            ServerNotification::ModelSafetyBufferingUpdated(status)
-                if status.thread_id == thread_id =>
-            {
-                flush_pending_delta(sink, pending_delta, delta_seq)?;
-                *flush_deadline = None;
-                sink.send_progress(model_safety_buffering_output(&status)?)?;
-            }
-            ServerNotification::Warning(warning)
-                if warning
-                    .thread_id
-                    .as_deref()
-                    .map_or(true, |warning_thread| warning_thread == thread_id) =>
-            {
-                flush_pending_delta(sink, pending_delta, delta_seq)?;
-                *flush_deadline = None;
-                sink.send_progress(serialized_client_output(TURN_WARNING_LABEL, &warning)?)?;
-            }
-            ServerNotification::GuardianWarning(warning) if warning.thread_id == thread_id => {
-                flush_pending_delta(sink, pending_delta, delta_seq)?;
-                *flush_deadline = None;
-                sink.send_progress(serialized_client_output(TURN_WARNING_LABEL, &warning)?)?;
-            }
-            ServerNotification::DeprecationNotice(notice) => {
-                flush_pending_delta(sink, pending_delta, delta_seq)?;
-                *flush_deadline = None;
-                sink.send_progress(CodexTurnOutput::client(
-                    TURN_WARNING_LABEL,
-                    serde_json::json!({
-                        "message": notice.summary,
-                        "detail": notice.details,
-                        "source": "deprecation"
-                    }),
-                ))?;
-            }
-            ServerNotification::ConfigWarning(warning) => {
-                flush_pending_delta(sink, pending_delta, delta_seq)?;
-                *flush_deadline = None;
-                sink.send_progress(CodexTurnOutput::client(
-                    TURN_WARNING_LABEL,
-                    serde_json::json!({
-                        "message": warning.summary,
-                        "detail": warning.details,
-                        "source": "configuration",
-                        "path": warning.path,
-                        "range": warning.range
-                    }),
-                ))?;
-            }
-            ServerNotification::AccountLoginCompleted(notification)
-                if provider_account_events_enabled =>
-            {
-                flush_pending_delta(sink, pending_delta, delta_seq)?;
-                *flush_deadline = None;
-                self.record_login_completion(&notification).await;
-                sink.send_progress(account_login_completed_output(&notification))?;
-            }
-            ServerNotification::AccountUpdated(notification) if provider_account_events_enabled => {
-                flush_pending_delta(sink, pending_delta, delta_seq)?;
-                *flush_deadline = None;
-                sink.send_progress(account_updated_output(&notification)?)?;
-            }
-            ServerNotification::AccountRateLimitsUpdated(limits) => {
-                flush_pending_delta(sink, pending_delta, delta_seq)?;
-                *flush_deadline = None;
-                sink.send_progress(serialized_client_output(
-                    if provider_account_events_enabled {
-                        PROVIDER_ACCOUNT_RATE_LIMITS_UPDATED_LABEL
-                    } else {
-                        ACCOUNT_RATE_LIMITS_LABEL
-                    },
-                    &limits,
-                )?)?;
-            }
             ServerNotification::Error(error) if error.thread_id == thread_id => {
                 flush_pending_delta(sink, pending_delta, delta_seq)?;
                 *flush_deadline = None;
@@ -641,15 +526,148 @@ impl CodexAppServerInterfaceDriver {
                 }
                 return Ok(DrainStep::Done(TurnDrainOutcome::Complete));
             }
-            notification if intentionally_unprojected_server_notification(&notification) => {}
             notification => {
-                return Err(InterfaceDriverError::FailedClosed(format!(
-                    "Codex emitted an unhandled app-server notification '{}'; every turn-scoped activity family must be projected or rejected explicitly",
-                    notification
-                )));
+                if let Some(output) = self
+                    .shared_notification_output(
+                        &notification,
+                        thread_id,
+                        turn_id,
+                        provider_account_events_enabled,
+                    )
+                    .await?
+                {
+                    flush_pending_delta(sink, pending_delta, delta_seq)?;
+                    *flush_deadline = None;
+                    sink.send_progress(output)?;
+                } else if !intentionally_unprojected_server_notification(&notification) {
+                    return Err(InterfaceDriverError::FailedClosed(format!(
+                        "Codex emitted an unhandled app-server notification '{}'; every turn-scoped activity family must be projected or rejected explicitly",
+                        notification
+                    )));
+                }
             }
         }
         Ok(DrainStep::Next)
+    }
+
+    pub(crate) async fn shared_notification_output(
+        &self,
+        notification: &ServerNotification,
+        thread_id: &str,
+        turn_id: &str,
+        provider_account_events_enabled: bool,
+    ) -> Result<Option<CodexTurnOutput>, InterfaceDriverError> {
+        let output = match notification {
+            ServerNotification::Warning(warning)
+                if warning
+                    .thread_id
+                    .as_deref()
+                    .map_or(true, |candidate| candidate == thread_id) =>
+            {
+                serialized_client_output(TURN_WARNING_LABEL, warning)?
+            }
+            ServerNotification::GuardianWarning(warning) if warning.thread_id == thread_id => {
+                serialized_client_output(TURN_WARNING_LABEL, warning)?
+            }
+            ServerNotification::DeprecationNotice(notice) => CodexTurnOutput::client(
+                TURN_WARNING_LABEL,
+                serde_json::json!({
+                    "message": notice.summary,
+                    "detail": notice.details,
+                    "source": "deprecation"
+                }),
+            ),
+            ServerNotification::ConfigWarning(warning) => CodexTurnOutput::client(
+                TURN_WARNING_LABEL,
+                serde_json::json!({
+                    "message": warning.summary,
+                    "detail": warning.details,
+                    "source": "configuration",
+                    "path": warning.path,
+                    "range": warning.range
+                }),
+            ),
+            ServerNotification::ModelRerouted(model) if model.thread_id == thread_id => {
+                let selected_model =
+                    self.resolve_private_config_string("model")?
+                        .ok_or_else(|| {
+                            InterfaceDriverError::FailedClosed(
+                            "Codex model reroute arrived without a descriptor-bound selected model"
+                                .to_string(),
+                        )
+                        })?;
+                validate_model_reroute(&selected_model, &model.from_model, &model.to_model)?;
+                serialized_client_output(TURN_MODEL_REROUTED_LABEL, model)?
+            }
+            ServerNotification::ModelVerification(model) if model.thread_id == thread_id => {
+                serialized_client_output(TURN_MODEL_VERIFICATION_LABEL, model)?
+            }
+            ServerNotification::AuthRecoveryStarted(recovery)
+                if recovery.thread_id == thread_id && recovery.turn_id == turn_id =>
+            {
+                serialized_client_output(TURN_AUTH_RECOVERY_STARTED_LABEL, recovery)?
+            }
+            ServerNotification::AuthRecoveryCompleted(recovery)
+                if recovery.thread_id == thread_id && recovery.turn_id == turn_id =>
+            {
+                serialized_client_output(TURN_AUTH_RECOVERY_COMPLETED_LABEL, recovery)?
+            }
+            ServerNotification::ModelSafetyBufferingUpdated(status)
+                if status.thread_id == thread_id =>
+            {
+                model_safety_buffering_output(status)?
+            }
+            ServerNotification::AccountLoginCompleted(notification)
+                if provider_account_events_enabled =>
+            {
+                self.record_login_completion(notification).await;
+                account_login_completed_output(notification)
+            }
+            ServerNotification::AccountUpdated(notification)
+                if provider_account_events_enabled =>
+            {
+                account_updated_output(notification)?
+            }
+            ServerNotification::AccountRateLimitsUpdated(limits) => serialized_client_output(
+                if provider_account_events_enabled {
+                    PROVIDER_ACCOUNT_RATE_LIMITS_UPDATED_LABEL
+                } else {
+                    ACCOUNT_RATE_LIMITS_LABEL
+                },
+                limits,
+            )?,
+            _ => return Ok(None),
+        };
+        Ok(Some(output))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn complete_native_tool_call(
+        &self,
+        sink: &TurnSink<'_>,
+        client: &mut AppServerClient,
+        request_id: RequestId,
+        tool: String,
+        call_id: String,
+        thread_id: &str,
+        turn_id: &str,
+        ok: bool,
+        result: &serde_json::Value,
+    ) -> Result<(), InterfaceDriverError> {
+        sink.send(CodexTurnOutput::dynamic_tool_completed(
+            self.native_tool_namespace()?.name,
+            tool,
+            call_id,
+            thread_id.into(),
+            turn_id.into(),
+            ok,
+            Some(result.clone()),
+            None,
+        ))?;
+        client
+            .resolve_server_request(request_id, native_operation_response(result)?)
+            .await
+            .map_err(|error| InterfaceDriverError::Transport(error.to_string()))
     }
 
     pub(crate) async fn drain_server_request(
@@ -746,25 +764,11 @@ impl CodexAppServerInterfaceDriver {
                         Ok(baseline) => baseline,
                         Err(error) => {
                             let result = serde_json::json!({"ok":false,"error":error});
-                            sink.send(CodexTurnOutput::dynamic_tool_completed(
-                                self.native_tool_namespace()?.name,
-                                tool,
-                                call_id,
-                                thread_id.into(),
-                                turn_id.into(),
-                                false,
-                                Some(result.clone()),
-                                None,
-                            ))?;
-                            client
-                                .resolve_server_request(
-                                    request_id,
-                                    native_operation_response(&result)?,
-                                )
-                                .await
-                                .map_err(|error| {
-                                    InterfaceDriverError::Transport(error.to_string())
-                                })?;
+                            self.complete_native_tool_call(
+                                sink, client, request_id, tool, call_id, thread_id, turn_id, false,
+                                &result,
+                            )
+                            .await?;
                             return Ok(DrainStep::Next);
                         }
                     };
@@ -773,25 +777,11 @@ impl CodexAppServerInterfaceDriver {
                         Ok(read) => read,
                         Err(InterfaceDriverError::FailedClosed(error)) if checking_baseline => {
                             let result = serde_json::json!({"ok":false,"error":error});
-                            sink.send(CodexTurnOutput::dynamic_tool_completed(
-                                self.native_tool_namespace()?.name,
-                                tool,
-                                call_id,
-                                thread_id.into(),
-                                turn_id.into(),
-                                false,
-                                Some(result.clone()),
-                                None,
-                            ))?;
-                            client
-                                .resolve_server_request(
-                                    request_id,
-                                    native_operation_response(&result)?,
-                                )
-                                .await
-                                .map_err(|error| {
-                                    InterfaceDriverError::Transport(error.to_string())
-                                })?;
+                            self.complete_native_tool_call(
+                                sink, client, request_id, tool, call_id, thread_id, turn_id, false,
+                                &result,
+                            )
+                            .await?;
                             return Ok(DrainStep::Next);
                         }
                         Err(error) => return Err(error),
@@ -824,11 +814,20 @@ impl CodexAppServerInterfaceDriver {
                             result: serde_json::json!({"ok": false, "error": error}),
                         });
                     match step {
-                        NativeStep::Effect {
-                            effect,
-                            pending: operation,
-                            outgoing_bindings,
-                        } => {
+                        NativeStep::Effect { .. } | NativeStep::AmendmentEffect { .. } => {
+                            let (effect, operation, outgoing_bindings, amendment) = match step {
+                                NativeStep::Effect {
+                                    effect,
+                                    pending,
+                                    outgoing_bindings,
+                                } => (effect, pending, outgoing_bindings, None),
+                                NativeStep::AmendmentEffect {
+                                    effect,
+                                    pending,
+                                    amendment,
+                                } => (effect, pending, Vec::new(), Some(amendment)),
+                                _ => unreachable!(),
+                            };
                             let pending = PendingServerRequest {
                                 request_id,
                                 thread_id: thread_id.into(),
@@ -851,63 +850,24 @@ impl CodexAppServerInterfaceDriver {
                                 &pending,
                                 operation,
                                 outgoing_bindings,
-                                None,
-                                client.request_handle(),
-                            )?;
-                            return Ok(DrainStep::Done(TurnDrainOutcome::Suspended(pending)));
-                        }
-                        NativeStep::AmendmentEffect {
-                            effect,
-                            pending: operation,
-                            amendment,
-                        } => {
-                            let pending = PendingServerRequest {
-                                request_id,
-                                thread_id: thread_id.into(),
-                                turn_id: turn_id.into(),
-                                key: format!("tool:{}", effect.correlation_id),
-                                kind: PendingServerRequestKind::DynamicTool {
-                                    call_id: effect.correlation_id.clone(),
-                                    tool: effect.tool.clone(),
-                                },
-                                effect_gate: context.effect_gate.clone(),
-                                turn_interrupted: context.turn_interrupted.clone(),
-                            };
-                            self.record_drain_outcome(
-                                scope,
-                                TurnDrainOutcome::Suspended(pending.clone()),
-                            )
-                            .await?;
-                            self.publish_native_effect(
-                                context,
-                                &pending,
-                                operation,
-                                Vec::new(),
-                                Some(amendment),
+                                amendment,
                                 client.request_handle(),
                             )?;
                             return Ok(DrainStep::Done(TurnDrainOutcome::Suspended(pending)));
                         }
                         NativeStep::Complete { result } => {
-                            sink.send(CodexTurnOutput::dynamic_tool_completed(
-                                self.native_tool_namespace()?.name,
+                            self.complete_native_tool_call(
+                                sink,
+                                client,
+                                request_id,
                                 tool,
                                 call_id,
-                                thread_id.into(),
-                                turn_id.into(),
+                                thread_id,
+                                turn_id,
                                 native_result_success(&result),
-                                Some(result.clone()),
-                                None,
-                            ))?;
-                            client
-                                .resolve_server_request(
-                                    request_id,
-                                    native_operation_response(&result)?,
-                                )
-                                .await
-                                .map_err(|error| {
-                                    InterfaceDriverError::Transport(error.to_string())
-                                })?;
+                                &result,
+                            )
+                            .await?;
                             return Ok(DrainStep::Next);
                         }
                         NativeStep::Wait { request } => {
@@ -933,26 +893,18 @@ impl CodexAppServerInterfaceDriver {
                             {
                                 return Ok(DrainStep::Next);
                             }
-                            let result = &wait.result;
-                            sink.send(CodexTurnOutput::dynamic_tool_completed(
-                                self.native_tool_namespace()?.name,
+                            self.complete_native_tool_call(
+                                sink,
+                                client,
+                                request_id,
                                 tool,
                                 call_id,
-                                thread_id.into(),
-                                turn_id.into(),
+                                thread_id,
+                                turn_id,
                                 true,
-                                Some(result.clone()),
-                                None,
-                            ))?;
-                            client
-                                .resolve_server_request(
-                                    request_id,
-                                    native_operation_response(&result)?,
-                                )
-                                .await
-                                .map_err(|error| {
-                                    InterfaceDriverError::Transport(error.to_string())
-                                })?;
+                                &wait.result,
+                            )
+                            .await?;
                             wait.commit().map_err(InterfaceDriverError::FailedClosed)?;
                             return Ok(DrainStep::Next);
                         }

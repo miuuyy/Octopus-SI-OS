@@ -38,7 +38,7 @@ fn derive_for_struct(input: &DeriveInput, data: &DataStruct) -> TokenStream {
             let mut registrations = Vec::new();
             for field in &named.named {
                 if let Some(reason) = experimental_reason(&field.attrs) {
-                    let expr = experimental_presence_expr(field, false);
+                    let expr = experimental_presence_expr(field);
                     checks.push(quote! {
                         if #expr {
                             return Some(#reason);
@@ -241,13 +241,7 @@ fn snake_to_camel(s: &str) -> String {
     out
 }
 
-fn experimental_presence_expr(
-    field: &Field,
-    tuple_struct: bool,
-) -> Option<proc_macro2::TokenStream> {
-    if tuple_struct {
-        return None;
-    }
+fn experimental_presence_expr(field: &Field) -> Option<proc_macro2::TokenStream> {
     let ident = field.ident.as_ref()?;
     Some(presence_expr_for_access(quote!(self.#ident), &field.ty))
 }

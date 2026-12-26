@@ -88,9 +88,9 @@ impl Request {
         }
     }
 
-    pub fn with_json<T: Serialize>(mut self, body: &T) -> Self {
-        self.body = serde_json::to_value(body).ok().map(RequestBody::Json);
-        self
+    pub fn with_json<T: Serialize>(mut self, body: &T) -> Result<Self, serde_json::Error> {
+        self.body = Some(RequestBody::Json(serde_json::to_value(body)?));
+        Ok(self)
     }
 
     pub fn with_raw_body(mut self, body: impl Into<Bytes>) -> Self {
@@ -231,7 +231,8 @@ mod tests {
     #[test]
     fn prepare_body_for_send_serializes_json_and_sets_content_type() {
         let request = Request::new(Method::POST, "https://example.com/v1/responses".to_string())
-            .with_json(&json!({"model": "test-model"}));
+            .with_json(&json!({"model": "test-model"}))
+            .expect("json body should serialize");
 
         let prepared = request
             .prepare_body_for_send()
@@ -260,6 +261,7 @@ mod tests {
         let mut request =
             Request::new(Method::POST, "https://example.com/v1/responses".to_string())
                 .with_json(&json!({"model": "test-model"}))
+                .expect("json body should serialize")
                 .with_compression(RequestCompression::Zstd);
         request.headers.insert(
             http::header::CONTENT_ENCODING,

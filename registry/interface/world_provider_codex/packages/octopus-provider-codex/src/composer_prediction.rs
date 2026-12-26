@@ -421,7 +421,7 @@ async fn settle_result(
     }
 }
 
-fn persist_result(
+pub(crate) fn persist_result(
     root: &std::path::Path,
     receipt: &std::path::Path,
     output: &Value,

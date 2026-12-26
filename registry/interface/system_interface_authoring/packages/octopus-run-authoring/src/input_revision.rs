@@ -20,17 +20,7 @@ pub(super) fn validate_initial_history(
     if optional_u64(state, "context_generation")? != 0 {
         return Err("initial provider state contains context without a handoff".into());
     }
-    let writer = CheckedRunWriter {
-        owner: config.provider_interface.clone(),
-        source: config.authoring_source_interface.clone(),
-        door: config
-            .checkpoint_for_role(RunAuthoringCheckpointRole::AuthoringResult)?
-            .interface()
-            .clone(),
-        tool: config.file_write_tool.clone(),
-        call_label: config.file_write_label.clone(),
-        result_label: config.file_write_result_label.clone(),
-    };
+    let writer = writer_run::writer(config)?;
     let limits = ctx.required_host_io_limits()?;
     let evidence = CheckedRunEvidence {
         movements_path: &ctx.movements_path,
@@ -217,10 +207,7 @@ pub fn declared_owner_input_bindings(
     let mut bindings = current_mandatory_role_bindings(record, &config)?;
     for id in &template.static_artifact_bindings {
         if !bindings.iter().any(|binding| binding.id == *id) {
-            bindings.push(
-                serde_json::from_value(serde_json::json!({"id":id}))
-                    .map_err(|error| error.to_string())?,
-            );
+            bindings.push(ArtifactBinding { id: id.clone(), access: Default::default() });
         }
     }
     Ok(bindings)
@@ -952,13 +939,9 @@ pub(super) fn validate_rearm_evidence(
         return static_revision_evidence(reader, path, &transition.before, &transition.writer, &next, transition.call.seq.0).map(|_| ());
     }
     let initial_revision = persisted_pending_handoff(&before, &transition.writer.owner)?.is_none()
-        && is_revision(
-            &topology(&before, &transition.writer.owner)?,
-            &topology(&after, &transition.writer.owner)?,
-        );
+        && is_revision(&old, &next);
     if is_payload_revision(&before, &after, &transition.writer.owner)? || initial_revision {
-        let declared = topology(&before, &transition.writer.owner)?;
-        let source = declared
+        let source = old
             .checkpoints
             .iter()
             .find(|template| {

@@ -551,8 +551,8 @@ impl BrowserRoom {
             BrowserOperation::Type => self.type_text(decoded, recorder).await,
             BrowserOperation::Key => self.key(decoded, recorder).await,
             BrowserOperation::Scroll => self.scroll(decoded, recorder).await,
-            BrowserOperation::Back => self.back(decoded, recorder).await,
-            BrowserOperation::Forward => self.forward(decoded, recorder).await,
+            BrowserOperation::Back => self.navigate_history(decoded, recorder, "browser.back", -1, "previous").await,
+            BrowserOperation::Forward => self.navigate_history(decoded, recorder, "browser.forward", 1, "next").await,
             BrowserOperation::Reload => self.reload(decoded, recorder).await,
             BrowserOperation::ViewportSet | BrowserOperation::ViewportReset => self.viewport(decoded).await,
             BrowserOperation::Eval => self.evaluate(decoded, recorder).await,
@@ -659,16 +659,15 @@ impl BrowserRoom {
                 .unwrap_or(self.transport.navigation_timeout());
             wait_for_document(session, navigation_expectation(&navigation, navigation_start)?, &wait_until, duration).await?;
         }
-        let (url, title) = page_identity(session).await?;
-        let snapshot = if include_snapshot {
+        let (snapshot, url, title) = if include_snapshot {
             let (snapshot, refs) = snapshot_page(session, &self.limits, None, false, decoded.source_movement_seq).await?;
+            let (url, title) = snapshot_identity(&snapshot)?;
             state.refs = refs;
-            Some(snapshot)
+            (Some(snapshot), url, title)
         } else {
-            state.refs.clear();
-            None
+            let (url, title) = page_identity(session).await?;
+            (None, url, title)
         };
-        let (url, title) = if let Some(snapshot) = snapshot.as_ref() { snapshot_identity(snapshot)? } else { (url, title) };
         state.target_url = url;
         state.target_title = title;
         Ok(json!({
@@ -814,16 +813,15 @@ impl BrowserRoom {
                 "pending_dialogs": pending_dialogs,
             }));
         }
-        let (url, title) = page_identity(session).await?;
-        let snapshot = if include_snapshot {
+        let (snapshot, url, title) = if include_snapshot {
             let (snapshot, refs) = snapshot_page(session, &self.limits, None, false, decoded.source_movement_seq).await?;
+            let (url, title) = snapshot_identity(&snapshot)?;
             state.refs = refs;
-            Some(snapshot)
+            (Some(snapshot), url, title)
         } else {
-            state.refs.clear();
-            None
+            let (url, title) = page_identity(session).await?;
+            (None, url, title)
         };
-        let (url, title) = if let Some(snapshot) = snapshot.as_ref() { snapshot_identity(snapshot)? } else { (url, title) };
         state.target_url = url;
         state.target_title = title;
         Ok(json!({
@@ -886,16 +884,15 @@ impl BrowserRoom {
                 "pending_dialogs": pending_dialogs,
             }));
         }
-        let (url, title) = page_identity(session).await?;
-        let snapshot = if include_snapshot {
+        let (snapshot, url, title) = if include_snapshot {
             let (snapshot, refs) = snapshot_page(session, &self.limits, None, false, decoded.source_movement_seq).await?;
+            let (url, title) = snapshot_identity(&snapshot)?;
             state.refs = refs;
-            Some(snapshot)
+            (Some(snapshot), url, title)
         } else {
-            state.refs.clear();
-            None
+            let (url, title) = page_identity(session).await?;
+            (None, url, title)
         };
-        let (url, title) = if let Some(snapshot) = snapshot.as_ref() { snapshot_identity(snapshot)? } else { (url, title) };
         state.target_url = url;
         state.target_title = title;
         Ok(json!({
@@ -934,8 +931,19 @@ impl BrowserRoom {
         })?;
         let navigation_start = arm_navigation(session).await?;
         state.refs.clear();
-        dispatch_key(session, "browser.key", key, modifiers, text.as_deref()).await?;
+        dispatch_key_in(session, "browser.key", None, key, modifiers, text.as_deref()).await?;
         settle_after_action(session, &navigation_start).await?;
+        let pending_dialogs = pending_dialog_values(session);
+        if !pending_dialogs.is_empty() {
+            state.refs.clear();
+            return Ok(json!({
+                "result": "browser.key",
+                "target_id": state.target_id,
+                "key": key,
+                "modifiers": modifiers,
+                "pending_dialogs": pending_dialogs,
+            }));
+        }
         let (url, title) = page_identity(session).await?;
         state.target_url = url;
         state.target_title = title;
@@ -989,6 +997,18 @@ impl BrowserRoom {
             )
             .await?;
         settle_after_action(session, &navigation_start).await?;
+        let pending_dialogs = pending_dialog_values(session);
+        if !pending_dialogs.is_empty() {
+            state.refs.clear();
+            return Ok(json!({
+                "result": "browser.scroll",
+                "target_id": state.target_id,
+                "delta_x": delta_x,
+                "delta_y": delta_y,
+                "snapshot": Value::Null,
+                "pending_dialogs": pending_dialogs,
+            }));
+        }
         let snapshot = if include_snapshot {
             let (snapshot, refs) = snapshot_page(session, &self.limits, None, false, decoded.source_movement_seq).await?;
             state.refs = refs;
@@ -1011,44 +1031,47 @@ impl BrowserRoom {
         }))
     }
 
-    async fn back(
+    async fn navigate_history(
         &self,
         decoded: &DecodedRoomInvocation,
         recorder: &dyn WorkerEnvironmentRecorder,
+        tool: &str,
+        delta: i64,
+        direction: &str,
     ) -> Result<Value, String> {
-        page_object("browser.back", &decoded.call.arguments, &[])?;
+        page_object(tool, &decoded.call.arguments, &[])?;
         let room = self.room(&decoded.formation).await?;
         let mut room = room.lock().await;
         let (_, state) = self.ensure_session(&mut room, false, decoded, recorder).await?;
         let session = state.session.as_mut().ok_or_else(|| {
-            "browser.back requires browser.navigate or browser.tab_new first".to_string()
+            format!("{tool} requires browser.navigate or browser.tab_new first")
         })?;
         let history = session
-            .command("browser.back", "Page.getNavigationHistory", json!({}))
+            .command(tool, "Page.getNavigationHistory", json!({}))
             .await?;
         let current = history
             .get("currentIndex")
             .and_then(Value::as_i64)
-            .ok_or_else(|| "browser.back CDP history has no currentIndex".to_string())?;
-        if current <= 0 {
-            return Err("browser.back has no previous history entry".to_string());
-        }
+            .ok_or_else(|| format!("{tool} CDP history has no currentIndex"))?;
         let entries = history
             .get("entries")
             .and_then(Value::as_array)
-            .ok_or_else(|| "browser.back CDP history has no entries".to_string())?;
-        let previous = entries
-            .get(usize::try_from(current - 1).map_err(|_| "history index overflow".to_string())?)
-            .ok_or_else(|| "browser.back previous history entry is unavailable".to_string())?;
-        let entry_id = previous
+            .ok_or_else(|| format!("{tool} CDP history has no entries"))?;
+        let target_index = current
+            .checked_add(delta)
+            .and_then(|idx| usize::try_from(idx).ok());
+        let target = target_index
+            .and_then(|idx| entries.get(idx))
+            .ok_or_else(|| format!("{tool} has no {direction} history entry"))?;
+        let entry_id = target
             .get("id")
             .and_then(Value::as_i64)
-            .ok_or_else(|| "browser.back previous history entry has no id".to_string())?;
+            .ok_or_else(|| format!("{tool} {direction} history entry has no id"))?;
         state.refs.clear();
         let navigation_start = arm_navigation(session).await?;
         session
             .command(
-                "browser.back",
+                tool,
                 "Page.navigateToHistoryEntry",
                 json!({ "entryId": entry_id }),
             )
@@ -1060,63 +1083,7 @@ impl BrowserRoom {
         state.target_title = title;
         state.refs = refs;
         Ok(json!({
-            "result": "browser.back",
-            "target_id": state.target_id,
-            "url": state.target_url,
-            "title": state.target_title,
-            "snapshot": snapshot,
-        }))
-    }
-
-    async fn forward(
-        &self,
-        decoded: &DecodedRoomInvocation,
-        recorder: &dyn WorkerEnvironmentRecorder,
-    ) -> Result<Value, String> {
-        page_object("browser.forward", &decoded.call.arguments, &[])?;
-        let room = self.room(&decoded.formation).await?;
-        let mut room = room.lock().await;
-        let (_, state) = self.ensure_session(&mut room, false, decoded, recorder).await?;
-        let session = state.session.as_mut().ok_or_else(|| {
-            "browser.forward requires browser.navigate or browser.tab_new first".to_string()
-        })?;
-        let history = session
-            .command("browser.forward", "Page.getNavigationHistory", json!({}))
-            .await?;
-        let current = history
-            .get("currentIndex")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| "browser.forward CDP history has no currentIndex".to_string())?;
-        let entries = history
-            .get("entries")
-            .and_then(Value::as_array)
-            .ok_or_else(|| "browser.forward CDP history has no entries".to_string())?;
-        let next_index = usize::try_from(current.saturating_add(1))
-            .map_err(|_| "browser.forward history index overflow".to_string())?;
-        let next = entries
-            .get(next_index)
-            .ok_or_else(|| "browser.forward has no next history entry".to_string())?;
-        let entry_id = next
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| "browser.forward next history entry has no id".to_string())?;
-        state.refs.clear();
-        let navigation_start = arm_navigation(session).await?;
-        session
-            .command(
-                "browser.forward",
-                "Page.navigateToHistoryEntry",
-                json!({ "entryId": entry_id }),
-            )
-            .await?;
-        wait_for_document(session, NavigationExpectation::Change(navigation_start), "interactive", self.transport.navigation_timeout()).await?;
-        let (snapshot, refs) = snapshot_page(session, &self.limits, None, false, decoded.source_movement_seq).await?;
-        let (url, title) = snapshot_identity(&snapshot)?;
-        state.target_url = url;
-        state.target_title = title;
-        state.refs = refs;
-        Ok(json!({
-            "result": "browser.forward",
+            "result": tool,
             "target_id": state.target_id,
             "url": state.target_url,
             "title": state.target_title,
@@ -1168,16 +1135,15 @@ impl BrowserRoom {
             )
             .await?;
         }
-        let (url, title) = page_identity(session).await?;
-        let snapshot = if include_snapshot {
+        let (snapshot, url, title) = if include_snapshot {
             let (snapshot, refs) = snapshot_page(session, &self.limits, None, false, decoded.source_movement_seq).await?;
+            let (url, title) = snapshot_identity(&snapshot)?;
             state.refs = refs;
-            Some(snapshot)
+            (Some(snapshot), url, title)
         } else {
-            state.refs.clear();
-            None
+            let (url, title) = page_identity(session).await?;
+            (None, url, title)
         };
-        let (url, title) = if let Some(snapshot) = snapshot.as_ref() { snapshot_identity(snapshot)? } else { (url, title) };
         state.target_url = url;
         state.target_title = title;
         Ok(json!({
@@ -1217,6 +1183,19 @@ impl BrowserRoom {
         state.refs.clear();
         point.dispatch(session,"browser.hover",json!({"type":"mouseMoved"})).await?;
         settle_after_action(session, &navigation_start).await?;
+        let pending_dialogs = pending_dialog_values(session);
+        if !pending_dialogs.is_empty() {
+            state.refs.clear();
+            return Ok(json!({
+                "result": "browser.hover",
+                "target_id": state.target_id,
+                "ref": reference,
+                "x": x,
+                "y": y,
+                "snapshot": Value::Null,
+                "pending_dialogs": pending_dialogs,
+            }));
+        }
         let snapshot = if include_snapshot {
             let (snapshot, refs) = snapshot_page(session, &self.limits, None, false, decoded.source_movement_seq).await?;
             state.refs = refs;
@@ -1265,6 +1244,18 @@ impl BrowserRoom {
         state.refs.clear();
         let selected = actions::select_from_ref(session, &backend_node_id, &values).await?;
         settle_after_action(session, &navigation_start).await?;
+        let pending_dialogs = pending_dialog_values(session);
+        if !pending_dialogs.is_empty() {
+            state.refs.clear();
+            return Ok(json!({
+                "result": "browser.select",
+                "target_id": state.target_id,
+                "ref": reference,
+                "selected": selected,
+                "snapshot": Value::Null,
+                "pending_dialogs": pending_dialogs,
+            }));
+        }
         let snapshot = if include_snapshot {
             let (snapshot, refs) = snapshot_page(session, &self.limits, None, false, decoded.source_movement_seq).await?;
             state.refs = refs;
@@ -1364,6 +1355,20 @@ impl BrowserRoom {
         }
         let (target_x, target_y) = drag_result?;
         settle_after_action(session, &navigation_start).await?;
+        let pending_dialogs = pending_dialog_values(session);
+        if !pending_dialogs.is_empty() {
+            state.refs.clear();
+            return Ok(json!({
+                "result": "browser.drag",
+                "target_id": state.target_id,
+                "source_ref": source_ref,
+                "target_ref": target_ref,
+                "source": {"x": source_x, "y": source_y},
+                "target": {"x": target_x, "y": target_y},
+                "snapshot": Value::Null,
+                "pending_dialogs": pending_dialogs,
+            }));
+        }
         let snapshot = if include_snapshot {
             let (snapshot, refs) = snapshot_page(session, &self.limits, None, false, decoded.source_movement_seq).await?;
             state.refs = refs;
@@ -2221,14 +2226,14 @@ impl BrowserRoom {
             .generation
             .checked_add(1)
             .ok_or_else(|| "browser room generation overflowed".to_string())?;
-        self.publish_attached_state(state, &decoded.formation, recorder)
-            .await?;
         state.presentation_intent = Some(BrowserPresentationIntent {
             id: decoded.source_movement_seq,
             target_id: state.target_id.clone().ok_or("browser presentation has no target")?,
             source: BrowserPresentationSource::Tool,
             activate: true,
         });
+        self.publish_attached_state(state, &decoded.formation, recorder)
+            .await?;
         Ok(json!({
             "result": "browser.tab_new",
             "worker_environment_id": decoded.formation.worker_environment_id,
@@ -2259,23 +2264,25 @@ impl BrowserRoom {
         let mut room = room.lock().await;
         let state = &mut *room;
         self.ensure_browser_context(state, false).await?;
-        self.require_context_target(state, target_id).await?;
         let target = self.context_target(state, target_id).await?;
         self.browser_command(state, "Target.activateTarget", json!({"targetId":target_id})).await?;
         self.connect_target(state, target, decoded, false, None).await?;
         state.target_id = Some(target_id.to_owned());
+        for tab in &mut state.tabs {
+            tab["attached"] = json!(tab["target_id"].as_str() == Some(target_id));
+        }
         state.generation = state
             .generation
             .checked_add(1)
             .ok_or_else(|| "browser room generation overflowed".to_string())?;
-        self.publish_attached_state(state, &decoded.formation, recorder)
-            .await?;
         state.presentation_intent = Some(BrowserPresentationIntent {
             id: decoded.source_movement_seq,
             target_id: state.target_id.clone().ok_or("browser presentation has no target")?,
             source: BrowserPresentationSource::Tool,
             activate: true,
         });
+        self.publish_attached_state(state, &decoded.formation, recorder)
+            .await?;
         Ok(json!({
             "result": "browser.tab_select",
             "target_id": state.target_id,
@@ -2509,6 +2516,7 @@ impl BrowserRoom {
 
     async fn existing_context_available(&self, state: &mut RoomState) -> Result<bool, String> {
         let Some(context) = state.browser_context_id.clone() else { return Ok(false); };
+        self.connect_browser_control(state).await?;
         if !Self::browser_generation_matches(state) { return Ok(false); }
         let result = self.browser_command(state, "Target.getBrowserContexts", json!({})).await?;
         let contexts = result.get("browserContextIds").and_then(Value::as_array)
@@ -2606,6 +2614,9 @@ impl BrowserRoom {
         let id = target.id.clone();
         self.connect_target(state, target, decoded, true, pending).await?;
         state.target_id = Some(id.clone());
+        for tab in &mut state.tabs {
+            tab["attached"] = json!(tab["target_id"].as_str() == Some(id.as_str()));
+        }
         if bootstrap && url != "about:blank" {
             let page = state.pages.get_mut(&id).ok_or("new viewport page disappeared")?;
             let result = page.session.as_mut().ok_or("new viewport page has no control connection")?
@@ -2651,17 +2662,7 @@ impl BrowserRoom {
         let live_state = match room {
             Some(room) => {
                 let state = room.lock().await;
-                let status = if available {
-                    if state.target_id.as_ref().is_some_and(|target| state.tabs.iter().any(|tab| tab["target_id"].as_str() == Some(target.as_str()))) {
-                        "ready"
-                    } else if state.target_id.is_some() {
-                        "error"
-                    } else {
-                        "closed"
-                    }
-                } else {
-                    "error"
-                };
+                let status = if available { presentation_status(&state) } else { "error" };
                 self.live_state(formation, Some(&state), status, detail)
             }
             None => self.live_state(
@@ -3793,16 +3794,6 @@ fn parse_cdp_event_id(value: &str) -> Result<u64, String> {
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|value| *value > 0)
         .ok_or_else(|| "browser dialog_id must match cdp-<positive integer>".to_string())
-}
-
-async fn dispatch_key(
-    session: &mut CdpSession,
-    tool: &str,
-    key: &str,
-    modifiers: u64,
-    text: Option<&str>,
-) -> Result<(), String> {
-    dispatch_key_in(session, tool, None, key, modifiers, text).await
 }
 
 async fn dispatch_key_in(session: &mut CdpSession, tool: &str, route: Option<&str>, key: &str, modifiers: u64, text: Option<&str>) -> Result<(), String> {

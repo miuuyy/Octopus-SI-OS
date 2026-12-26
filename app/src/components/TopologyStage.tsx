@@ -88,10 +88,6 @@ type ZoneRect = {
   y: number;
   width: number;
   height: number;
-  accent: string;
-  statusLabel: string;
-  runCount: number;
-  childCount: number;
 };
 type RunNodeRect = {
   run: RunProjection;
@@ -160,9 +156,7 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
   // The surface is a camera over an infinite plane (owner: "real projection, real
   // surface — not widgets"). ONE transform is the ground: translate = pan, scale =
   // zoom. Zones live at world coordinates on the plane; the camera is only how you look
-  // at it. Nothing here steps levels — drilling is explicit (a zone's door / the
-  // breadcrumb), so zoom stays a pure continuous scale with no fragile thresholds to
-  // fight when real scale lands later.
+  // at it.
   const [camera, setCamera] = useState<Camera>(HOME_CAMERA);
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
@@ -311,6 +305,8 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
+  const [draggingCardId, setDraggingCardId] = useState("");
+
   function onCardPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = cardDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
@@ -318,7 +314,10 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
     const dx = (event.clientX - drag.startX) / cameraRef.current.scale;
     const dy = (event.clientY - drag.startY) / cameraRef.current.scale;
     if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
-    drag.moved = true;
+    if (!drag.moved) {
+      drag.moved = true;
+      setDraggingCardId(drag.id);
+    }
     setPositions((current) => ({
       ...current,
       [drag.id]: { x: drag.baseX + dx, y: drag.baseY + dy },
@@ -329,6 +328,7 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
     const drag = cardDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     cardDragRef.current = null;
+    setDraggingCardId("");
     if (drag.moved) {
       setPositions((current) => {
         window.localStorage.setItem(positionsKey, JSON.stringify(current));
@@ -416,6 +416,8 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
+  const [draggingRunId, setDraggingRunId] = useState("");
+
   function onRunPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = runDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
@@ -424,7 +426,10 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
     const dx = (event.clientX - drag.startX) / cameraRef.current.scale;
     const dy = (event.clientY - drag.startY) / cameraRef.current.scale;
     if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
-    drag.moved = true;
+    if (!drag.moved) {
+      drag.moved = true;
+      setDraggingRunId(drag.id);
+    }
     const x = Math.max(zone.x + ZONE_PAD, drag.baseX + dx);
     const y = Math.max(zone.y + ZONE_HEADER + 8, drag.baseY + dy);
     setRunPositions((current) => ({ ...current, [drag.id]: { x: x - zone.x, y: y - zone.y } }));
@@ -434,6 +439,7 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
     const drag = runDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     runDragRef.current = null;
+    setDraggingRunId("");
     if (drag.moved) {
       setRunPositions((current) => {
         window.localStorage.setItem(RUN_POSITIONS_KEY, JSON.stringify(current));
@@ -607,7 +613,7 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
                       </div>
                     ))}
                     {zoneLayout.runNodes.map((node) => {
-                      const isDragged = runDragRef.current?.id === node.run.id && runDragRef.current?.moved;
+                      const isDragged = draggingRunId === node.run.id;
                       return (
                         <div
                           className={`run-node-holder ${isDragged ? "is-dragging" : ""}`}
@@ -615,7 +621,7 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
                           onPointerDown={(event) => onRunPointerDown(node, event)}
                           onPointerMove={onRunPointerMove}
                           onPointerUp={(event) => onRunPointerUp(node, event)}
-                          onPointerCancel={() => { runDragRef.current = null; }}
+                          onPointerCancel={() => { runDragRef.current = null; setDraggingRunId(""); }}
                           key={node.run.id}
                         >
                           <RunNodeCard
@@ -630,7 +636,7 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
                   </>
                 ) : visibleEnvironments.map((env) => {
                   const pos = layoutPositions[env.id];
-                  const isDragged = cardDragRef.current?.id === env.id && cardDragRef.current?.moved;
+                  const isDragged = draggingCardId === env.id;
                   return (
                     <div
                       className={`env-card-holder ${isDragged ? "is-dragging" : ""}`}
@@ -638,7 +644,7 @@ export const TopologyStage = memo(function TopologyStage({ snapshot, query, scop
                       onPointerDown={(event) => onCardPointerDown(env, event)}
                       onPointerMove={onCardPointerMove}
                       onPointerUp={(event) => onCardPointerUp(env, event)}
-                      onPointerCancel={() => { cardDragRef.current = null; }}
+                      onPointerCancel={() => { cardDragRef.current = null; setDraggingCardId(""); }}
                       key={env.id}
                     >
                       <EnvironmentCard
@@ -721,6 +727,7 @@ const EnvironmentCard = memo(function EnvironmentCard({
       tabIndex={0}
       aria-pressed={selected}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           selectEnvironment();
@@ -810,6 +817,7 @@ const RunNodeCard = memo(function RunNodeCard({
       tabIndex={0}
       aria-pressed={selected}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           onSelect({ kind: "run", id: run.id });
@@ -1281,10 +1289,6 @@ function buildZoneLayout(environments: EnvironmentNode[], runPositions: Record<s
       y,
       width: size.width,
       height: size.height,
-      accent: env.accent,
-      statusLabel: env.statusLabel,
-      runCount: env.runs.length,
-      childCount: children.length,
     });
     maxRight = Math.max(maxRight, x + size.width);
     maxBottom = Math.max(maxBottom, y + size.height);

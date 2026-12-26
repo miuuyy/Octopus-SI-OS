@@ -252,7 +252,6 @@ class ImapSession:
         self.imap = imap
         self.endpoint = endpoint
         self.capabilities = set()
-        self.selected = None
 
     @classmethod
     def open(cls, endpoint, address, password, connect_timeout, command_timeout):
@@ -368,7 +367,6 @@ class ImapSession:
             raise MailError("protocol", f"{self.endpoint['host']} reported no UIDVALIDITY for {mailbox!r}")
         uidnext = self.response_number("UIDNEXT")
         exists = int(data[0]) if data and isinstance(data[0], bytes) and data[0].strip().isdigit() else 0
-        self.selected = (mailbox, readonly)
         return {"uidvalidity": uidvalidity, "uidnext": uidnext, "exists": exists}
 
     def last_uid(self):

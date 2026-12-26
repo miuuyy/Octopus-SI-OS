@@ -246,6 +246,5 @@ function safeClass(value: string): string {
 }
 
 function surfaceLoadingLabel(surface: ClientSurfaceDescriptor): string {
-  if (surface.rendererKind === "builtin.voice") return "Loading Home…";
   return `Loading ${surface.label}…`;
 }

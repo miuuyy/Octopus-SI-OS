@@ -2,26 +2,6 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[test]
-fn legacy_landlock_flag_is_included_when_requested() {
-    let command = vec!["/bin/true".to_string()];
-    let command_cwd = Path::new("/tmp/link");
-    let cwd = Path::new("/tmp");
-
-    let default_bwrap =
-        create_linux_sandbox_command_args(command.clone(), command_cwd, cwd, false, false);
-    assert_eq!(
-        default_bwrap.contains(&"--use-legacy-landlock".to_string()),
-        false
-    );
-
-    let legacy_landlock = create_linux_sandbox_command_args(command, command_cwd, cwd, true, false);
-    assert_eq!(
-        legacy_landlock.contains(&"--use-legacy-landlock".to_string()),
-        true
-    );
-}
-
-#[test]
 fn proxy_flag_takes_precedence_over_legacy_landlock() {
     let command = vec!["/bin/true".to_string()];
     let command_cwd = Path::new("/tmp/link");
@@ -69,10 +49,4 @@ fn permission_profile_flag_is_included() {
             .any(|window| window[0] == "--command-cwd" && window[1] == "/tmp/link"),
         true
     );
-}
-
-#[test]
-fn proxy_network_requires_managed_requirements() {
-    assert_eq!(allow_network_for_proxy(false), false);
-    assert_eq!(allow_network_for_proxy(true), true);
 }

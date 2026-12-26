@@ -226,13 +226,15 @@ struct CalibrationChecks {
         }
 
         let profile = try MotionTrainingProfileBuilder().build(examples: examples, createdAt: 42)
+        let q: CGFloat = 0.25
+        let tq: CGFloat = 0.75
         let quarterHand = CGPoint(
-            x: 0.22 + 0.52 * 0.25 + sin(0.25 * .pi) * 0.045,
-            y: 0.62 - 0.18 * 0.25 + cos(0.25 * .pi * 2) * 0.035
+            x: 0.22 + 0.52 * q + sin(q * .pi) * 0.045,
+            y: 0.62 - 0.18 * q + cos(q * .pi * 2) * 0.035
         )
         let threeQuarterHand = CGPoint(
-            x: 0.22 + 0.52 * 0.75 + sin(0.75 * .pi) * 0.045,
-            y: 0.62 - 0.18 * 0.75 + cos(0.75 * .pi * 2) * 0.035
+            x: 0.22 + 0.52 * tq + sin(tq * .pi) * 0.045,
+            y: 0.62 - 0.18 * tq + cos(tq * .pi * 2) * 0.035
         )
 
         let quarter = profile.normalizedPoint(for: quarterHand)
@@ -491,8 +493,6 @@ struct CalibrationChecks {
         let settings = CalibratedCursorFilter.Settings(
             smoothing: 0.76,
             sensitivity: 0.55,
-            deadZonePixels: 8,
-            stabilizationRadiusPixels: 28,
             noiseRadiusPixels: 0,
             maxStepPixels: 170
         )
@@ -517,8 +517,6 @@ struct CalibrationChecks {
         let settings = CalibratedCursorFilter.Settings(
             smoothing: 0.76,
             sensitivity: 0.55,
-            deadZonePixels: 8,
-            stabilizationRadiusPixels: 28,
             noiseRadiusPixels: 0,
             maxStepPixels: 170
         )
@@ -542,8 +540,6 @@ struct CalibrationChecks {
         let settings = CalibratedCursorFilter.Settings(
             smoothing: 0.76,
             sensitivity: 0.55,
-            deadZonePixels: 8,
-            stabilizationRadiusPixels: 28,
             noiseRadiusPixels: 0,
             maxStepPixels: 170
         )
@@ -564,8 +560,6 @@ struct CalibrationChecks {
         let settings = CalibratedCursorFilter.Settings(
             smoothing: 0.76,
             sensitivity: 0.55,
-            deadZonePixels: 8,
-            stabilizationRadiusPixels: 28,
             noiseRadiusPixels: 0,
             maxStepPixels: 170
         )
@@ -582,8 +576,6 @@ struct CalibrationChecks {
         let settings = CalibratedCursorFilter.Settings(
             smoothing: 0.76,
             sensitivity: 0.55,
-            deadZonePixels: 8,
-            stabilizationRadiusPixels: 28,
             noiseRadiusPixels: 0,
             maxStepPixels: 170
         )
@@ -609,8 +601,6 @@ struct CalibrationChecks {
         let settings = CalibratedCursorFilter.Settings(
             smoothing: 0.76,
             sensitivity: 0.55,
-            deadZonePixels: 8,
-            stabilizationRadiusPixels: 28,
             noiseRadiusPixels: 0,
             maxStepPixels: 260
         )
@@ -630,8 +620,6 @@ struct CalibrationChecks {
         let settings = CalibratedCursorFilter.Settings(
             smoothing: 0.76,
             sensitivity: 0.55,
-            deadZonePixels: 8,
-            stabilizationRadiusPixels: 28,
             noiseRadiusPixels: 0,
             maxStepPixels: 260
         )
@@ -653,8 +641,6 @@ struct CalibrationChecks {
         let settings = CalibratedCursorFilter.Settings(
             smoothing: 0.84,
             sensitivity: 0.40,
-            deadZonePixels: 11,
-            stabilizationRadiusPixels: 42,
             noiseRadiusPixels: 0,
             maxStepPixels: 280
         )
@@ -679,8 +665,6 @@ struct CalibrationChecks {
         let settings = CalibratedCursorFilter.Settings(
             smoothing: 0.84,
             sensitivity: 0.40,
-            deadZonePixels: 11,
-            stabilizationRadiusPixels: 42,
             noiseRadiusPixels: 0,
             maxStepPixels: 280
         )
@@ -709,8 +693,6 @@ struct CalibrationChecks {
         let settings = CalibratedCursorFilter.Settings(
             smoothing: 0.84,
             sensitivity: 0.40,
-            deadZonePixels: 11,
-            stabilizationRadiusPixels: 42,
             noiseRadiusPixels: 0,
             maxStepPixels: 360
         )
@@ -734,8 +716,6 @@ struct CalibrationChecks {
         let settings = CalibratedCursorFilter.Settings(
             smoothing: 0.84,
             sensitivity: 0.40,
-            deadZonePixels: 11,
-            stabilizationRadiusPixels: 42,
             noiseRadiusPixels: 0,
             maxStepPixels: 280
         )
@@ -768,18 +748,11 @@ struct CalibrationChecks {
 
     private static func testHandPoseStabilizerIgnoresPoseChangeWithoutTranslation() {
         var stabilizer = HandPoseStabilizer()
-        let first = HandPoseMeasurement(controlPoint: CGPoint(x: 0.50, y: 0.50), palmWidth: 0.26, palmLength: 0.24, palmAngle: 0)
+        let first = HandPoseMeasurement(controlPoint: CGPoint(x: 0.50, y: 0.50))
         var point = stabilizer.update(measurement: first, now: 0, freeze: false)
 
         for frame in 1...60 {
-            let width = CGFloat(0.26 - 0.10 * min(Double(frame) / 12.0, 1))
-            let angle = CGFloat(0.22 * min(Double(frame) / 12.0, 1))
-            let measurement = HandPoseMeasurement(
-                controlPoint: CGPoint(x: 0.50, y: 0.50),
-                palmWidth: width,
-                palmLength: 0.21,
-                palmAngle: angle
-            )
+            let measurement = HandPoseMeasurement(controlPoint: CGPoint(x: 0.50, y: 0.50))
             point = stabilizer.update(measurement: measurement, now: Double(frame) / 60.0, freeze: false)
         }
 
@@ -790,12 +763,12 @@ struct CalibrationChecks {
     private static func testHandPoseStabilizerAllowsRealMotionAfterPoseChange() {
         var stabilizer = HandPoseStabilizer()
         _ = stabilizer.update(
-            measurement: HandPoseMeasurement(controlPoint: CGPoint(x: 0.50, y: 0.50), palmWidth: 0.26, palmLength: 0.24, palmAngle: 0),
+            measurement: HandPoseMeasurement(controlPoint: CGPoint(x: 0.50, y: 0.50)),
             now: 0,
             freeze: false
         )
         _ = stabilizer.update(
-            measurement: HandPoseMeasurement(controlPoint: CGPoint(x: 0.56, y: 0.50), palmWidth: 0.16, palmLength: 0.21, palmAngle: 0.22),
+            measurement: HandPoseMeasurement(controlPoint: CGPoint(x: 0.56, y: 0.50)),
             now: 1.0 / 60.0,
             freeze: false
         )
@@ -803,12 +776,7 @@ struct CalibrationChecks {
         var point = CGPoint(x: 0.50, y: 0.50)
         for frame in 2...90 {
             let t = CGFloat(frame - 2) / 88
-            let measurement = HandPoseMeasurement(
-                controlPoint: CGPoint(x: 0.56 + 0.18 * t, y: 0.50),
-                palmWidth: 0.16,
-                palmLength: 0.21,
-                palmAngle: 0.22
-            )
+            let measurement = HandPoseMeasurement(controlPoint: CGPoint(x: 0.56 + 0.18 * t, y: 0.50))
             point = stabilizer.update(measurement: measurement, now: Double(frame) / 60.0, freeze: false)
         }
 
@@ -817,13 +785,13 @@ struct CalibrationChecks {
 
     private static func testHandPoseStabilizerRejectsSingleFrameLandmarkOutlier() {
         var stabilizer = HandPoseStabilizer()
-        let stable = HandPoseMeasurement(controlPoint: CGPoint(x: 0.50, y: 0.50), palmWidth: 0.24, palmLength: 0.22, palmAngle: 0)
+        let stable = HandPoseMeasurement(controlPoint: CGPoint(x: 0.50, y: 0.50))
         _ = stabilizer.update(measurement: stable, now: 0, freeze: false)
         for frame in 1...8 {
             _ = stabilizer.update(measurement: stable, now: Double(frame) / 60.0, freeze: false)
         }
 
-        let outlier = HandPoseMeasurement(controlPoint: CGPoint(x: 0.94, y: 0.18), palmWidth: 0.24, palmLength: 0.22, palmAngle: 0)
+        let outlier = HandPoseMeasurement(controlPoint: CGPoint(x: 0.94, y: 0.18))
         let point = stabilizer.update(measurement: outlier, now: 9.0 / 60.0, freeze: false)
 
         require(point.distance(to: CGPoint(x: 0.50, y: 0.50)) < 0.035, "single-frame landmark outlier moved hand tracker")
@@ -831,18 +799,13 @@ struct CalibrationChecks {
 
     private static func testHandPoseStabilizerAcceptsSustainedLargeMotion() {
         var stabilizer = HandPoseStabilizer()
-        let start = HandPoseMeasurement(controlPoint: CGPoint(x: 0.30, y: 0.50), palmWidth: 0.24, palmLength: 0.22, palmAngle: 0)
+        let start = HandPoseMeasurement(controlPoint: CGPoint(x: 0.30, y: 0.50))
         _ = stabilizer.update(measurement: start, now: 0, freeze: false)
 
         var point = CGPoint(x: 0.30, y: 0.50)
         for frame in 1...90 {
             let t = CGFloat(frame) / 90
-            let measurement = HandPoseMeasurement(
-                controlPoint: CGPoint(x: 0.30 + 0.46 * t, y: 0.50),
-                palmWidth: 0.24,
-                palmLength: 0.22,
-                palmAngle: 0
-            )
+            let measurement = HandPoseMeasurement(controlPoint: CGPoint(x: 0.30 + 0.46 * t, y: 0.50))
             point = stabilizer.update(measurement: measurement, now: Double(frame) / 60.0, freeze: false)
         }
 
@@ -851,18 +814,13 @@ struct CalibrationChecks {
 
     private static func testHandPoseStabilizerRespondsQuicklyToContinuousMotion() {
         var stabilizer = HandPoseStabilizer()
-        let start = HandPoseMeasurement(controlPoint: CGPoint(x: 0.30, y: 0.50), palmWidth: 0.24, palmLength: 0.22, palmAngle: 0)
+        let start = HandPoseMeasurement(controlPoint: CGPoint(x: 0.30, y: 0.50))
         _ = stabilizer.update(measurement: start, now: 0, freeze: false)
 
         var point = CGPoint(x: 0.30, y: 0.50)
         for frame in 1...10 {
             let t = CGFloat(frame) / 10
-            let measurement = HandPoseMeasurement(
-                controlPoint: CGPoint(x: 0.30 + 0.22 * t, y: 0.50),
-                palmWidth: 0.24,
-                palmLength: 0.22,
-                palmAngle: 0
-            )
+            let measurement = HandPoseMeasurement(controlPoint: CGPoint(x: 0.30 + 0.22 * t, y: 0.50))
             point = stabilizer.update(measurement: measurement, now: Double(frame) / 60.0, freeze: false)
         }
 
@@ -876,7 +834,6 @@ struct CalibrationChecks {
             smoothing: 0.84,
             sensitivity: 0.40,
             deadZonePixels: 11,
-            stabilizationRadiusPixels: 42,
             maxStepPixels: 280
         )
         let fallback = CGPoint(x: 3_000, y: 700)
@@ -916,7 +873,6 @@ struct CalibrationChecks {
             smoothing: 0.84,
             sensitivity: 0.40,
             deadZonePixels: 11,
-            stabilizationRadiusPixels: 42,
             maxStepPixels: 280
         )
         let fallback = CGPoint(x: 3_000, y: 700)
@@ -953,7 +909,6 @@ struct CalibrationChecks {
             smoothing: 0.84,
             sensitivity: 0.40,
             deadZonePixels: 11,
-            stabilizationRadiusPixels: 42,
             maxStepPixels: 280
         )
         let fallback = CGPoint(x: 3_000, y: 700)
@@ -994,7 +949,6 @@ struct CalibrationChecks {
             smoothing: 0.84,
             sensitivity: 0.40,
             deadZonePixels: 11,
-            stabilizationRadiusPixels: 42,
             maxStepPixels: 280
         )
         var cursor = controller.update(
@@ -1034,7 +988,6 @@ struct CalibrationChecks {
             smoothing: 0.72,
             sensitivity: 0.52,
             deadZonePixels: 8,
-            stabilizationRadiusPixels: 30,
             maxStepPixels: 280
         )
         let fallback = CGPoint(x: 2_000, y: 700)
@@ -1076,7 +1029,6 @@ struct CalibrationChecks {
             smoothing: 0.84,
             sensitivity: 0.40,
             deadZonePixels: 11,
-            stabilizationRadiusPixels: 42,
             maxStepPixels: 280
         )
         let fallback = CGPoint(x: 3_000, y: 700)
@@ -1124,63 +1076,63 @@ struct CalibrationChecks {
 
     private static func testGestureClassifierMapsThreeClosedFingersToAim() {
         let curls = FingerCurls(thumb: 0.18, index: 0.24, middle: 0.72, ring: 0.74, little: 0.76)
-        let gesture = GestureIntentClassifier.classify(curls: curls, indexPinchScore: 0, middlePinchScore: 0)
+        let gesture = GestureIntentClassifier.classify(curls: curls)
         require(gesture == .aim, "three closed support fingers did not become aim mode")
     }
 
     private static func testGestureClassifierMapsIndexCloseToLeftClick() {
         let curls = FingerCurls(thumb: 0.18, index: 0.70, middle: 0.74, ring: 0.76, little: 0.78)
-        let gesture = GestureIntentClassifier.classify(curls: curls, indexPinchScore: 0, middlePinchScore: 0)
+        let gesture = GestureIntentClassifier.classify(curls: curls)
         require(gesture == .leftClick, "closing index from aim pose did not become left click")
     }
 
     private static func testGestureClassifierMapsOpenPalmToPause() {
         let curls = FingerCurls(thumb: 0.18, index: 0.22, middle: 0.20, ring: 0.22, little: 0.24)
-        let gesture = GestureIntentClassifier.classify(curls: curls, indexPinchScore: 0, middlePinchScore: 0)
+        let gesture = GestureIntentClassifier.classify(curls: curls)
         require(gesture == .openPalm, "open palm did not become pause pose")
     }
 
     private static func testGestureClassifierDoesNotMapThumbFoldToAim() {
         let curls = FingerCurls(thumb: 0.78, index: 0.24, middle: 0.24, ring: 0.30, little: 0.32)
-        let gesture = GestureIntentClassifier.classify(curls: curls, indexPinchScore: 0, middlePinchScore: 0)
+        let gesture = GestureIntentClassifier.classify(curls: curls)
         require(gesture != .aim && gesture != .leftClick, "thumb fold became active pointer gesture")
     }
 
     private static func testGestureClassifierDoesNotMapMiddlePinchToRightClick() {
         let curls = FingerCurls(thumb: 0.18, index: 0.22, middle: 0.20, ring: 0.22, little: 0.24)
-        let gesture = GestureIntentClassifier.classify(curls: curls, indexPinchScore: 0.16, middlePinchScore: 0.86)
+        let gesture = GestureIntentClassifier.classify(curls: curls)
         require(gesture != .rightClick, "middle pinch still became right click")
     }
 
     private static func testGestureClassifierDoesNotMapFourFingerFistToRightClick() {
         let curls = FingerCurls(thumb: 0.45, index: 0.86, middle: 0.85, ring: 0.84, little: 0.83)
-        let gesture = GestureIntentClassifier.classify(curls: curls, indexPinchScore: 0, middlePinchScore: 0)
+        let gesture = GestureIntentClassifier.classify(curls: curls)
         require(gesture != .rightClick, "four-finger fist became right click")
     }
 
     private static func testGestureClassifierMapsTwoFingersToMissionControl() {
         let curls = FingerCurls(thumb: 0.30, index: 0.20, middle: 0.22, ring: 0.70, little: 0.72)
-        let gesture = GestureIntentClassifier.classify(curls: curls, indexPinchScore: 0, middlePinchScore: 0)
+        let gesture = GestureIntentClassifier.classify(curls: curls)
         require(gesture == .missionControl, "index + middle up did not become Mission Control")
     }
 
     private static func testGestureClassifierMapsTuckedFistToScroll() {
         let curls = FingerCurls(thumb: 0.80, index: 0.82, middle: 0.84, ring: 0.83, little: 0.85)
-        let gesture = GestureIntentClassifier.classify(curls: curls, indexPinchScore: 0, middlePinchScore: 0)
+        let gesture = GestureIntentClassifier.classify(curls: curls)
         require(gesture == .fist, "tucked-thumb closed hand did not become scroll fist")
     }
 
     private static func testGestureClassifierKeepsThumbOutFoldAsLeftClick() {
         let curls = FingerCurls(thumb: 0.30, index: 0.82, middle: 0.84, ring: 0.83, little: 0.85)
-        let gesture = GestureIntentClassifier.classify(curls: curls, indexPinchScore: 0, middlePinchScore: 0)
+        let gesture = GestureIntentClassifier.classify(curls: curls)
         require(gesture == .leftClick, "thumb-out index fold should stay a left click, not a scroll fist")
     }
 
     private static func testGestureClassifierKeepsAimThroughMarginalCurls() {
         let marginal = FingerCurls(thumb: 0.68, index: 0.24, middle: 0.48, ring: 0.50, little: 0.47)
-        let stayed = GestureIntentClassifier.classify(curls: marginal, indexPinchScore: 0, middlePinchScore: 0, previous: .aim)
+        let stayed = GestureIntentClassifier.classify(curls: marginal, previous: .aim)
         require(stayed == .aim, "marginal curls kicked an active aim pose to none")
-        let entered = GestureIntentClassifier.classify(curls: marginal, indexPinchScore: 0, middlePinchScore: 0, previous: .none)
+        let entered = GestureIntentClassifier.classify(curls: marginal, previous: .none)
         require(entered == .none, "marginal curls should not be enough to ENTER aim")
     }
 

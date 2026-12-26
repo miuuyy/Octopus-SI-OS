@@ -107,7 +107,13 @@ export function WelcomeOverlay({ visitCount, onComplete }: Props) {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Enter" || event.key === "ArrowRight") {
+      if (event.defaultPrevented) return;
+      if (event.key === "Enter") {
+        const target = event.target instanceof Element ? event.target : null;
+        if (target?.closest("button, a, input, textarea, select, [role='button'], [role='link']")) return;
+        event.preventDefault();
+        advance();
+      } else if (event.key === "ArrowRight") {
         event.preventDefault();
         advance();
       } else if (event.key === "ArrowLeft") {

@@ -96,21 +96,6 @@ export function defaultWorkerEnvironmentPaneTarget(
       panelKind: workerEnvironmentPanelKind(projectedSurface),
     };
   }
-  if (clientSurface) {
-    const target = clientSurface.document.target;
-    if (target.kind === "worker_environment.surface") {
-      return {
-        workerEnvironmentId: workerEnvironment.id,
-        surfaceId: target.surface_id,
-        panelKind: "custom",
-        clientSurface: {
-          documentId: clientSurface.document.id,
-          revision: clientSurface.document.revision,
-          sourceDigest: clientSurface.sourceDigest,
-        },
-      };
-    }
-  }
   return {
     workerEnvironmentId: workerEnvironment.id,
     panelKind: "overview",

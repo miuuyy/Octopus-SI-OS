@@ -2,7 +2,6 @@ mod file_update;
 mod invocation;
 mod parser;
 mod seek_sequence;
-mod standalone_executable;
 mod streaming_parser;
 mod text_file;
 
@@ -41,14 +40,8 @@ pub use invocation::maybe_parse_apply_patch_verified;
 pub use invocation::maybe_parse_apply_patch_verified_with_mode;
 pub use invocation::verify_apply_patch_args;
 pub use invocation::verify_apply_patch_args_with_mode;
-pub use standalone_executable::main;
 
 use crate::invocation::ExtractHeredocError;
-
-pub const CODEX_CORE_APPLY_PATCH_ARG1: &str = "--codex-run-as-apply-patch";
-
-pub const CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR: &str =
-    "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ApplyPatchFileUpdateMode {
@@ -69,14 +62,6 @@ impl Default for ApplyPatchOptions {
             update_file_mode: ApplyPatchFileUpdateMode::default(),
             follow_symlinks: true,
         }
-    }
-}
-
-#[doc(hidden)]
-pub fn apply_patch_file_update_mode_from_env() -> ApplyPatchFileUpdateMode {
-    match std::env::var(CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR).as_deref() {
-        Ok("1") => ApplyPatchFileUpdateMode::PreserveLineEndings,
-        _ => ApplyPatchFileUpdateMode::NormalizeToLf,
     }
 }
 
@@ -181,26 +166,6 @@ impl ApplyPatchAction {
 
     pub fn update_file_mode(&self) -> ApplyPatchFileUpdateMode {
         self.update_file_mode
-    }
-
-    pub fn new_add_for_test(path: &PathUri, content: String) -> Self {
-        #[expect(clippy::expect_used)]
-        let filename = path.basename().expect("path should not be empty");
-        let patch = format!(
-            r#"*** Begin Patch
-*** Update File: {filename}
-@@
-+ {content}
-*** End Patch"#,
-        );
-        let changes = HashMap::from([(path.clone(), ApplyPatchFileChange::Add { content })]);
-        #[expect(clippy::expect_used)]
-        Self {
-            changes,
-            update_file_mode: ApplyPatchFileUpdateMode::default(),
-            cwd: path.parent().expect("path should have parent"),
-            patch,
-        }
     }
 }
 
@@ -562,8 +527,18 @@ async fn apply_hunks_to_files(
                     sandbox,
                 )
                 .await?;
-                if let Some(dest) = move_path {
-                    let dest_uri = cwd.join(&dest.to_string_lossy())?;
+                let effective_move_dest = match move_path {
+                    Some(dest) => {
+                        let dest_uri = cwd.join(&dest.to_string_lossy())?;
+                        if dest_uri == path_uri {
+                            None
+                        } else {
+                            Some(dest_uri)
+                        }
+                    }
+                    None => None,
+                };
+                if let Some(dest_uri) = effective_move_dest {
                     let overwritten_move_content = read_optional_file_text_for_delta(
                         &dest_uri,
                         fs,
@@ -1531,5 +1506,33 @@ mod tests {
         assert!(message.contains("Failed to find context '-1,3 +1,3 @@'"), "{message}");
         assert!(message.contains("use bare '@@'"), "{message}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "alpha\nbeta\ngamma\n");
+    }
+
+    #[tokio::test]
+    async fn test_update_file_with_same_path_move_updates_in_place_without_deleting() {
+        let temp = tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("same.txt");
+        fs::write(&path, "old\n").unwrap();
+
+        for dest in ["same.txt", "./same.txt"] {
+            fs::write(&path, "old\n").unwrap();
+            let patch = wrap_patch(&format!(
+                "*** Update File: same.txt\n*** Move to: {dest}\n@@\n-old\n+new"
+            ));
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            apply_patch(
+                &patch,
+                &PathUri::from_host_native_path(&root).expect("absolute test path"),
+                &mut stdout,
+                &mut stderr,
+                LOCAL_FS.as_ref(),
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
+        }
     }
 }

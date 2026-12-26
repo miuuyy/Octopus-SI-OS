@@ -501,7 +501,7 @@ async fn run(ctx: InterfaceLiftContext) -> Result<(), String> {
         let ordered_result = pending_edit.ordered.as_ref().map(|attempt|writer_evidence.result(&ctx,attempt)).transpose()?.flatten();
         let result = if pending_edit.ordered.is_some() { None } else {checked_input_result(&ctx, &config, pending_edit, &evidence.rows)?};
         if ordered_result == Some(true) || result.as_ref().is_some_and(|result| result.ok) {
-            await_evidence(&mut reader, &ctx).await?;
+            reader.wait_for_change(&ctx.cancel).await?;
             continue;
         }
         let rejected = ordered_result == Some(false) || result.is_some()
@@ -539,7 +539,7 @@ async fn run(ctx: InterfaceLiftContext) -> Result<(), String> {
             let chain = match chain {
                 Ok(chain) => chain,
                 Err(_) => {
-                    await_evidence(&mut reader, &ctx).await?;
+                    reader.wait_for_change(&ctx.cancel).await?;
                     continue;
                 }
             };
@@ -585,13 +585,6 @@ async fn run(ctx: InterfaceLiftContext) -> Result<(), String> {
             }
             continue;
         }
-        await_evidence(&mut reader, &ctx).await?;
+        reader.wait_for_change(&ctx.cancel).await?;
     }
-}
-
-async fn await_evidence(
-    reader: &mut LedgerTailReader,
-    ctx: &InterfaceLiftContext,
-) -> Result<(), String> {
-    reader.wait_for_change(&ctx.cancel).await
 }

@@ -392,7 +392,6 @@ fn apply_image_metadata(
 fn format_to_mime(format: ImageFormat) -> String {
     match format {
         ImageFormat::Jpeg => "image/jpeg".to_string(),
-        ImageFormat::Gif => "image/gif".to_string(),
         ImageFormat::WebP => "image/webp".to_string(),
         _ => "image/png".to_string(),
     }

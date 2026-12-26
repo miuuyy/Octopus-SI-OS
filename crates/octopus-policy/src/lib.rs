@@ -423,30 +423,12 @@ impl ArtifactAccess {
         }
     }
 
-    pub fn none() -> Self {
-        Self {
-            read: false,
-            change: false,
-            create: false,
-            delete: false,
-        }
-    }
-
     pub fn full() -> Self {
         Self {
             read: true,
             change: true,
             create: true,
             delete: true,
-        }
-    }
-
-    pub fn allows(&self, verb: ArtifactVerb) -> bool {
-        match verb {
-            ArtifactVerb::Read => self.read,
-            ArtifactVerb::Change => self.change,
-            ArtifactVerb::Create => self.create,
-            ArtifactVerb::Delete => self.delete,
         }
     }
 
@@ -583,14 +565,6 @@ impl ContextGrant {
 
     pub fn allows_tool(&self, tool: &ToolId) -> bool {
         self.tools.contains(tool) && !self.denies_tool(tool)
-    }
-
-    pub fn tool_allow_set_is_subset_of(&self, parent: &ContextGrant) -> bool {
-        self.tools.is_subset(&parent.tools)
-    }
-
-    pub fn allows_no_tool_hard_blocked_by(&self, parent: &ContextGrant) -> bool {
-        self.tools.iter().all(|tool| !parent.denies_tool(tool))
     }
 }
 

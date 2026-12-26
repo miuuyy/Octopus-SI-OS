@@ -23,7 +23,6 @@ function useScheduledWorkspaceState(active: boolean, onCreateTask: (text: string
     .sort((left, right) => Number(right.template) - Number(left.template) || left.displayName.localeCompare(right.displayName));
   const selected = triggers.find((task) => task.interfaceId === selectedId) ?? null;
   const createUnavailableReason = !canMutateScheduledInterfaces() ? "Open a connected desktop client to create a trigger." : "";
-  const timeSuggestionUnavailableReason = createUnavailableReason;
 
   async function mutate(request: OctopusScheduledMutationRequest, failureTitle: string, after: () => void) {
     setPending(true);
@@ -61,12 +60,15 @@ function useScheduledWorkspaceState(active: boolean, onCreateTask: (text: string
     setEditorError("");
   }
 
-  function save(draft: ScheduledEditorDraft, source: ScheduledInterfaceProjection) {
+  function save(draft: ScheduledEditorDraft) {
     if (!editor || pending || !canEdit) return;
-    const request: OctopusScheduledMutationRequest = editor.mode.kind === "create"
-      ? { action: "create", sourceInterfaceId: source.interfaceId, sourceActivationDigest: source.activationDigest, interfaceId: draft.interfaceId, draft: mutationDraft(draft) }
-      : { action: "update", interfaceId: editor.mode.task.interfaceId, expectedDigest: editor.mode.task.activationDigest, draft: mutationDraft(draft) };
-    void mutate(request, editor.mode.kind === "create" ? "Could not create trigger" : "Could not update trigger", () => { setSelectedId(draft.interfaceId); setEditor(null); });
+    const request: OctopusScheduledMutationRequest = {
+      action: "update",
+      interfaceId: editor.mode.task.interfaceId,
+      expectedDigest: editor.mode.task.activationDigest,
+      draft: mutationDraft(draft),
+    };
+    void mutate(request, "Could not update trigger", () => { setSelectedId(draft.interfaceId); setEditor(null); });
   }
 
   function toggleTask(task: ScheduledInterfaceProjection) {
@@ -91,7 +93,7 @@ function useScheduledWorkspaceState(active: boolean, onCreateTask: (text: string
 
   return {
     ...projection, tasks: triggers, selected, selectedId, selectTask, editor, editorError, templates, pending, canEdit, createUnavailableReason,
-    timeSuggestionUnavailableReason, startCreate, startEdit, save, toggleTask,
+    startCreate, startEdit, save, toggleTask,
     deleteCandidate, requestDelete: (task: ScheduledInterfaceProjection) => { if (!pending && canEdit && !task.eventSource) setDeleteCandidate(task); },
     cancelDelete: () => { if (!pending) setDeleteCandidate(null); }, confirmDelete,
     undoCandidate, requestUndo: (delivery: ScheduledDelivery) => { if (!pending && delivery.journal?.undoable) setUndoCandidate(delivery); },

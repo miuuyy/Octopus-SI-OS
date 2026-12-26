@@ -320,8 +320,12 @@ test('media finalization preserves immutable bytes and cannot be reported as abo
   await streams.append('view', { streamId: first.streamId, bytes: Buffer.from('second') });
   const finishing = streams.finalize('view', first);
   await entered;
-  try { await assert.rejects(streams.abort('view', first), /already closing/); }
-  finally { release(); }
+  let ownerAbort;
+  try {
+    await assert.rejects(streams.abort('view', first), /already closing/);
+    ownerAbort = streams.abortOwner('view');
+  } finally { release(); }
+  await ownerAbort;
   assert.equal((await finishing).mediaBytes, 11);
   const damaged = Buffer.from('corruptdata');
   await fs.writeFile(submitted.media.path, damaged);

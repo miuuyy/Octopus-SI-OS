@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use anyhow::Context as _;
 use filedescriptor::OwnedHandle;
 use portable_pty::Child;
@@ -175,12 +173,13 @@ impl Child for WinChild {
     }
 
     fn process_id(&self) -> Option<u32> {
-        let res = unsafe { GetProcessId(self.proc.lock().unwrap().as_raw_handle() as _) };
+        let proc = self.proc.lock().ok()?;
+        let res = unsafe { GetProcessId(proc.as_raw_handle() as _) };
         if res == 0 { None } else { Some(res) }
     }
 
     fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
-        let proc = self.proc.lock().unwrap();
+        let proc = self.proc.lock().ok()?;
         Some(proc.as_raw_handle())
     }
 }
@@ -193,7 +192,11 @@ impl std::future::Future for WinChild {
             Ok(Some(status)) => Poll::Ready(Ok(status)),
             Err(err) => Poll::Ready(Err(err).context("Failed to retrieve process exit status")),
             Ok(None) => {
-                let proc = self.proc.lock().unwrap().try_clone()?;
+                let proc = self
+                    .proc
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("child process lock poisoned"))?
+                    .try_clone()?;
                 let waker = cx.waker().clone();
                 std::thread::spawn(move || {
                     unsafe {

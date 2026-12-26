@@ -8,6 +8,7 @@ const {
   registerLocalPackageMutationGuard,
   withLocalPackageInstallation,
 } = require("./localPackages.cjs");
+const { stringValue } = require("./projection/values.cjs");
 
 function createOperatorChatClientLoader(options) {
   if (typeof options?.packageRoots !== "function" || typeof options?.clientPath !== "function") {
@@ -216,10 +217,6 @@ function operatorChatClientRestartError() {
   ), {
     code: "operator_chat_client_restart_required",
   });
-}
-
-function stringValue(value) {
-  return typeof value === "string" ? value.trim() : "";
 }
 
 module.exports = {

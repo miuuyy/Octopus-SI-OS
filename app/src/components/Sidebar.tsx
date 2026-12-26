@@ -405,20 +405,22 @@ function TaskNavigation({
     }
     if (source.entity !== "chat") return;
     if (target.containerId === PINNED_TASKS_CONTAINER) {
-      onPinnedChatIdsChange(moveBefore(
+      const nextVisiblePinned = moveBefore(
         pinnedChats.map((chat) => chat.runId),
         source.itemId,
         target.entity === "chat" ? (target.itemId ?? null) : null,
-      ));
+      );
+      onPinnedChatIdsChange(mergeVisibleOrder(pinnedChatIds, nextVisiblePinned));
       return;
     }
     if (target.containerId === TASKS_CONTAINER) {
-      onPinnedChatIdsChange(pinnedChats.map((chat) => chat.runId).filter((id) => id !== source.itemId));
-      onChatOrderIdsChange(moveBefore(
+      onPinnedChatIdsChange(pinnedChatIds.filter((id) => id !== source.itemId));
+      const nextVisibleOrder = moveBefore(
         visibleChats.map((chat) => chat.runId),
         source.itemId,
         target.entity === "chat" ? (target.itemId ?? null) : null,
-      ));
+      );
+      onChatOrderIdsChange(mergeVisibleOrder(chatOrderIds, nextVisibleOrder));
       setClientTaskSortMode(accessProfile, "manual");
     }
   };
@@ -841,7 +843,7 @@ function TaskNavigation({
           {agentSurfaceRows.map((surface) => (
             <OctopusNavItem
               active={activeSurfaceId === surface.id}
-              glyph={surfaceGlyph(surface)}
+              glyph={surface.glyph}
               key={surface.id}
               label={surface.label}
               onClick={() => onSurfaceChange(surface.id)}
@@ -1275,20 +1277,7 @@ function TaskListState({
 }
 
 
-function SidebarSectionTitle(props: {
-  collapsed: boolean;
-  label: string;
-  onClick: () => void;
-  onOptions?: (anchor: HTMLElement) => void;
-}) {
-  return (
-    <div className="flex min-w-0 flex-1">
-      <SectionToggle {...props} />
-    </div>
-  );
-}
-
-function SectionToggle({
+function SidebarSectionTitle({
   collapsed,
   label,
   onClick,
@@ -1300,32 +1289,29 @@ function SectionToggle({
   onOptions?: (anchor: HTMLElement) => void;
 }) {
   return (
-    <button
-      aria-expanded={!collapsed}
-      className="group/section-toggle flex min-w-0 flex-1 cursor-interaction items-center gap-1 rounded-md py-0.5 pr-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-      onClick={onClick}
-      onContextMenu={onOptions ? (event) => { event.preventDefault(); onOptions(event.currentTarget); } : undefined}
-      onKeyDown={onOptions ? (event) => {
-        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-        event.preventDefault();
-        onOptions(event.currentTarget);
-      } : undefined}
-      type="button"
-    >
-      <span className="min-w-0 truncate">{label}</span>
-      <Glyph
-        aria-hidden="true"
-        className={`icon-2xs shrink-0 text-token-foreground/50 transition-transform group-hover/section-toggle:opacity-100 group-focus-visible/section-toggle:opacity-100 hover:text-token-foreground focus-visible:text-token-foreground ${collapsed ? "opacity-100 -rotate-90" : "opacity-0 rotate-0"}`}
-        name="chevronDown"
-        size={12}
-      />
-    </button>
+    <div className="flex min-w-0 flex-1">
+      <button
+        aria-expanded={!collapsed}
+        className="group/section-toggle flex min-w-0 flex-1 cursor-interaction items-center gap-1 rounded-md py-0.5 pr-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+        onClick={onClick}
+        onContextMenu={onOptions ? (event) => { event.preventDefault(); onOptions(event.currentTarget); } : undefined}
+        onKeyDown={onOptions ? (event) => {
+          if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+          event.preventDefault();
+          onOptions(event.currentTarget);
+        } : undefined}
+        type="button"
+      >
+        <span className="min-w-0 truncate">{label}</span>
+        <Glyph
+          aria-hidden="true"
+          className={`icon-2xs shrink-0 text-token-foreground/50 transition-transform group-hover/section-toggle:opacity-100 group-focus-visible/section-toggle:opacity-100 hover:text-token-foreground focus-visible:text-token-foreground ${collapsed ? "opacity-100 -rotate-90" : "opacity-0 rotate-0"}`}
+          name="chevronDown"
+          size={12}
+        />
+      </button>
+    </div>
   );
-}
-
-
-function surfaceGlyph(surface: ClientSurfaceDescriptor) {
-  return surface.glyph;
 }
 
 function dragData(value: unknown): SidebarDragData | null {
@@ -1358,10 +1344,30 @@ function dragTarget(event: DragEndEvent): SidebarDragTarget | null {
 }
 
 function moveBefore(values: string[], item: string, before: string | null): string[] {
+  const index = before ? values.indexOf(before) : -1;
   const next = values.filter((value) => value !== item);
-  const index = before ? next.indexOf(before) : -1;
   next.splice(index >= 0 ? index : next.length, 0, item);
   return next;
+}
+
+function mergeVisibleOrder(fullIds: string[], nextVisibleIds: string[]): string[] {
+  const visibleSet = new Set(nextVisibleIds);
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  let visibleIndex = 0;
+  for (const id of fullIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (!visibleSet.has(id)) {
+      merged.push(id);
+    } else if (visibleIndex < nextVisibleIds.length) {
+      merged.push(nextVisibleIds[visibleIndex++]);
+    }
+  }
+  while (visibleIndex < nextVisibleIds.length) {
+    merged.push(nextVisibleIds[visibleIndex++]);
+  }
+  return merged;
 }
 
 function orderChats(

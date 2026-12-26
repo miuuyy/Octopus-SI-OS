@@ -300,10 +300,10 @@ struct MotionCalibrationProfileBuilder {
             throw MotionCalibrationError.movementTooSmall(label)
         }
 
-        return resampleByArcLength(samples, count: 64)
+        return Self.resampleByArcLength(samples, count: 64)
     }
 
-    private func resampleByArcLength(_ samples: [CGPoint], count: Int) -> [CGPoint] {
+    static func resampleByArcLength(_ samples: [CGPoint], count: Int) -> [CGPoint] {
         guard let first = samples.first, samples.count > 1, count > 1 else { return samples }
 
         var distances = Array(repeating: CGFloat(0), count: samples.count)

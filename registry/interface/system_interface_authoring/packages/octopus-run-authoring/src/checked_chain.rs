@@ -547,12 +547,7 @@ pub(crate) fn checked_run_file_chain_with_reader(
                     uncertain.push(transition);
                     continue;
                 }
-                generated_artifacts::validate_generated_transition(reader,&transition)?;
-                input_artifacts::validate_input_transition(reader, &transition)?;
-                validate_verified_input_transition(reader,&transition)?;
-                input_revision::validate_rearm_evidence(reader, &transition, path)?;
-                source_withdrawal::validate_evidence(reader, &transition)?;
-                rejected_final::validate_evidence(reader, &transition)?;
+                validate_checked_transition_evidence(reader, &transition, path)?;
                 if transitions.len() >= 1024 { return Err("checked authoring transitions exceed their evidence bound".into()); }
                 transitions.push(transition);
                 continue;
@@ -582,12 +577,7 @@ pub(crate) fn checked_run_file_chain_with_reader(
             let mut transition = CheckedRunTransition { writer: candidate.writer, before: candidate.before, after: prospective, call: candidate.call, result: movement, capability_payload: None, foreign: false };
             capability_amendment::capture_transition_payload(reader, &mut transition)?;
             if transitions.len() >= 1024 { return Err("checked authoring transitions exceed their evidence bound".into()); }
-            generated_artifacts::validate_generated_transition(reader,&transition)?;
-            input_artifacts::validate_input_transition(reader, &transition)?;
-            validate_verified_input_transition(reader, &transition)?;
-            input_revision::validate_rearm_evidence(reader, &transition, path)?;
-            source_withdrawal::validate_evidence(reader, &transition)?;
-            rejected_final::validate_evidence(reader, &transition)?;
+            validate_checked_transition_evidence(reader, &transition, path)?;
             transitions.push(transition);
         }
     }
@@ -679,12 +669,7 @@ pub(crate) fn checked_run_file_chain_with_reader(
             return Err("checked authoring chain has reversed effect causality".into());
         }
         if unproven.remove(&hash) {
-            generated_artifacts::validate_generated_transition(reader, &transition)?;
-            input_artifacts::validate_input_transition(reader, &transition)?;
-            validate_verified_input_transition(reader, &transition)?;
-            input_revision::validate_rearm_evidence(reader, &transition, path)?;
-            source_withdrawal::validate_evidence(reader, &transition)?;
-            rejected_final::validate_evidence(reader, &transition)?;
+            validate_checked_transition_evidence(reader, &transition, path)?;
         }
         hash = ContentHash::of_bytes(&transition.after).to_hex();
         current = transition.after.clone();
@@ -739,6 +724,19 @@ pub(crate) fn checked_run_file_chain_with_reader(
         }
     }
     Ok(chain)
+}
+
+fn validate_checked_transition_evidence(
+    reader: &mut impl CheckedRunEvidenceReader,
+    transition: &CheckedRunTransition,
+    path: &Path,
+) -> Result<(), String> {
+    generated_artifacts::validate_generated_transition(reader, transition)?;
+    input_artifacts::validate_input_transition(reader, transition)?;
+    validate_verified_input_transition(reader, transition)?;
+    input_revision::validate_rearm_evidence(reader, transition, path)?;
+    source_withdrawal::validate_evidence(reader, transition)?;
+    rejected_final::validate_evidence(reader, transition)
 }
 
 pub fn checked_run_install(
@@ -1468,23 +1466,28 @@ pub(crate) fn validate_verified_input_transition(reader: &mut impl CheckedRunEvi
     let pinned = RunRecord::from_bytes(&bytes).map_err(|e|e.to_string())?;
     let checkpoint = pinned.checkpoint(&runtime.checkpoint).ok_or("verified-input source checkpoint is absent")?;
     let matches = prior.iter().filter(|cp| checkpoint_record_matches_template(checkpoint, cp, &before.id)).collect::<Vec<_>>();
+    let [template] = matches.as_slice() else {
+        return Err("verified-input retirement did not consume its exact admitted verified source".into());
+    };
+    let [required] = template.required_verified_artifacts.as_slice() else {
+        return Err("verified-input retirement did not consume its exact admitted verified source".into());
+    };
     if source.kind != MovementKind::InterfaceOutbound || source.seq.0 >= transition.call.seq.0
         || source.to != Endpoint::Interface(transition.writer.owner.clone()) || runtime.interface != transition.writer.owner
         || runtime.run != before.id || runtime.worker != pinned.worker || runtime.ee != pinned.ee
         || pinned.id != before.id
         || !pinned.active_checkpoints.contains(&runtime.checkpoint) || !before.active_checkpoints.contains(&runtime.checkpoint)
-        || before.checkpoint(&runtime.checkpoint) != Some(checkpoint) || runtime.epoch != checkpoint.epoch.0 || matches.len() != 1
-        || metadata.verification_failure.is_some() || metadata.checkpoint_binding_policy.as_ref() != Some(&matches[0].binding_policy_snapshot())
-        || metadata.required_verified_artifacts != matches[0].required_verified_artifacts
+        || before.checkpoint(&runtime.checkpoint) != Some(checkpoint) || runtime.epoch != checkpoint.epoch.0
+        || metadata.verification_failure.is_some() || metadata.checkpoint_binding_policy.as_ref() != Some(&template.binding_policy_snapshot())
+        || metadata.required_verified_artifacts != template.required_verified_artifacts
         || metadata.outbound_interface_bindings.iter().ne(checkpoint.outbound_interfaces())
         || !artifact_refs_match_bindings(&metadata.artifact_binding_refs, &checkpoint.artifact_bindings)
-        || !metadata.checkpoint_admission.as_ref().is_some_and(|a|a.complete && a.artifact_label == matches[0].required_verified_artifacts[0].artifact_label
+        || !metadata.checkpoint_admission.as_ref().is_some_and(|a|a.complete && a.artifact_label == required.artifact_label
             && a.required_artifact_labels == vec![a.artifact_label.clone()])
     { return Err("verified-input retirement did not consume its exact admitted verified source".into()); }
-    let template = matches[0];
     if source.from != Endpoint::Interface(template.interface().clone()) { return Err("verified-input source owner differs".into()); }
     let (manifest, _) = reader.artifact(source.artifact.as_ref().ok_or("verified-input source has no artifact")?)?;
-    if manifest.label != template.required_verified_artifacts[0].artifact_label { return Err("verified-input source label differs".into()); }
+    if manifest.label != required.artifact_label { return Err("verified-input source label differs".into()); }
     Ok(())
 }
 

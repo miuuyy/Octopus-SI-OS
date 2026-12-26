@@ -1,16 +1,17 @@
+mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 
-use octopus_ledger::{GrantProjection, RefusedReason, VerifierPackagePin};
-use octopus_run_record::GrantEpoch;
+use octopus_ledger::{GrantProjection, RefusedReason};
 use octopus_runtime::*;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
 use serde_json::json;
 
-const INTERFACES: [&str; 2] = ["world_test", "world_client"];
+use support::{INTERFACES, arrival};
+
 const MAX_BATCH: usize = 5;
 const SEED: u64 = 0x0C70_9005;
 
@@ -33,61 +34,6 @@ fn check<S: Strategy>(
     }
 }
 
-struct FixtureGrant(CapSet<InterfaceId>);
-
-impl RunGrantResolver for FixtureGrant {
-    fn resolve_run_grant(&self, query: RunGrantQuery<'_>) -> Result<RunGrantResolution, String> {
-        let grant = form_policy(
-            ContextGrant {
-                interfaces: CapSet::from_allowed(INTERFACES.map(InterfaceId::new)),
-                mark_outcomes: CapSet::from_allowed((0..MAX_BATCH).map(mark)),
-                ..Default::default()
-            },
-            &[PolicyLayer {
-                interfaces: Some(self.0.clone()),
-                ..Default::default()
-            }],
-            &[PolicyLayer {
-                interfaces: Some(CapSet::from_allowed(
-                    query.authored_interfaces.iter().cloned(),
-                )),
-                ..Default::default()
-            }],
-            FormationPin::default(),
-        );
-        let projection = GrantProjection::from_formed(&grant);
-        RunGrantResolution::new(grant, projection)
-    }
-}
-
-struct FixtureVerifier;
-
-impl VerifiedArtifactAdmission for FixtureVerifier {
-    fn prepare_required_verified_artifact(
-        &self,
-        required: &RequiredVerifiedArtifact,
-        input: VerificationInput,
-    ) -> Result<Box<dyn PreparedVerification>, VerifiedArtifactError> {
-        assert_eq!(required.artifact_label, input.artifact_label);
-        Ok(Box::new(ReadyVerification::passed(
-            Mark::passed_with_class(
-                required.mark.clone(),
-                input.checkpoint,
-                input.run,
-                input.epoch,
-                MarkClass::Success,
-                input.artifact,
-                required.verifier.clone(),
-                VerifierPackagePin {
-                    descriptor_content: ContentHash::of_bytes(b"fixture verifier descriptor"),
-                    script_content: ContentHash::of_bytes(b"fixture verifier script"),
-                },
-                json!({"passed": true}),
-            ),
-        )))
-    }
-}
-
 fn mark(index: usize) -> MarkId {
     MarkId::new(format!("result-{index}.ok"))
 }
@@ -97,67 +43,8 @@ fn label(index: usize) -> String {
 }
 
 fn gate(dir: &Path, client_granted: bool) -> Runtime {
-    let catalog = RuntimeInterfaceCatalog::from_classes(INTERFACES.map(|name| {
-        (
-            InterfaceId::new(name),
-            InterfaceClass::new(
-                InterfaceType::World,
-                InterfaceRuntimeDisposition::ExternalReader,
-            )
-            .unwrap(),
-        )
-    }));
-    let runtime = Runtime::open(RuntimeServices {
-        interface_catalog: Arc::new(catalog),
-    })
-    .unwrap();
-    runtime.set_run_records_dir(dir.to_path_buf());
     let allowed = &INTERFACES[..if client_granted { 2 } else { 1 }];
-    runtime.set_run_grant_resolver(Arc::new(FixtureGrant(CapSet::from_allowed(
-        allowed.iter().map(|name| InterfaceId::new(*name)),
-    ))));
-    runtime.set_verified_artifact_admission(Arc::new(FixtureVerifier));
-    runtime
-}
-
-fn arrival(label: &str) -> InterfaceArtifactAdmission {
-    InterfaceArtifactAdmission {
-        run: RunId::new("r1"),
-        checkpoint: Some(CheckpointId::new("c1")),
-        epoch: GrantEpoch(0),
-        interface: InterfaceId::new("world_test"),
-        artifact: ArtifactRef {
-            id: ArtifactId::new(label),
-            content: ContentHash::of_bytes(label.as_bytes()),
-        },
-        artifact_label: label.into(),
-        run_record_hash: None,
-    }
-}
-
-fn proof_rows(observation: &Observation, label: &str, seq: u64) -> [Movement; 2] {
-    let runtime = observation.invocation_metadata.runtime.as_ref().unwrap();
-    let mark = &observation.admitted_mark_outcomes[0];
-    let arrival = Movement {
-        seq: Seq(seq),
-        lamport: Lamport(seq + 1),
-        recorded_at_unix_ms: seq + 1,
-        trace: TraceId("gate-trace".into()),
-        kind: MovementKind::InterfaceArrival,
-        from: Endpoint::Interface(runtime.interface.clone()),
-        to: Endpoint::Interface(runtime.worker.clone()),
-        artifact: Some(self::arrival(label).artifact),
-        invocation_metadata: Some(observation.invocation_metadata.clone().into()),
-    };
-    let mark = Movement {
-        seq: Seq(seq + 1),
-        lamport: Lamport(seq + 2),
-        recorded_at_unix_ms: seq + 2,
-        kind: MovementKind::MarkOutcomeAdmitted(mark.name.clone()),
-        invocation_metadata: Some(mark.clone().into()),
-        ..arrival.clone()
-    };
-    [arrival, mark]
+    support::fixture_runtime(dir, allowed, (0..MAX_BATCH).map(mark))
 }
 
 struct Scratch(PathBuf);
@@ -319,7 +206,7 @@ fn run(trace: &Trace) -> Result<Vec<String>, TestCaseError> {
                     prop_assert!(released.is_empty() && refused.is_empty(), "a result left before its batch was complete");
                 }
                 completions += usize::from(complete);
-                rows.extend(proof_rows(&observation, &label, rows.len() as u64));
+                rows.extend(support::proof_rows(&observation, &label, rows.len() as u64, "gate-trace"));
                 observed.push(format!("{label}: admitted complete={complete} released={released:?} refused={refused:?}"));
             }
             Step::Stray => {

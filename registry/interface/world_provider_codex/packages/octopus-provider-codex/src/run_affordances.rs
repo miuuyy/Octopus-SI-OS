@@ -371,39 +371,12 @@ pub struct FileProof {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CreatedRun {
-    pub run_id: String,
-    pub worker_interface_id: String,
-    pub provider_interface_id: String,
-    pub receive_interface_id: String,
-    pub return_interface_ids: Vec<String>,
-    pub model: String,
-    pub reasoning_effort: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub service_tier: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NativePhase {
-    CurrentRun {
-        stage: CurrentRunStage,
-        plan: Box<PendingCurrentRun>,
-    },
     PinnedCurrentRun {
         stage: CurrentRunStage,
         plan: Box<PendingCurrentRun>,
         publication_read_refs: Vec<ArtifactRef>,
-    },
-    Applying {
-        created: Value,
-        files: Vec<FileProof>,
-        validation_roots: RegistryValidationRoots,
-        allowed_issues: Vec<RegistryValidationIssue>,
-        checked_subjects: Vec<String>,
-        seed: Option<NativeEffect>,
-        outgoing_bindings: Vec<ProviderOutgoingBinding>,
     },
     PinnedApplying {
         created: Value,
@@ -415,29 +388,12 @@ pub enum NativePhase {
         seed: Option<NativeEffect>,
         outgoing_bindings: Vec<ProviderOutgoingBinding>,
     },
-    AppliedSeeding {
-        created: Value,
-        files: Vec<FileProof>,
-        write_receipt: Value,
-        validation: Value,
-    },
     PinnedAppliedSeeding {
         created: Value,
         files: Vec<FileProof>,
         publication_read_refs: Vec<ArtifactRef>,
         write_receipt: Value,
         validation: Value,
-    },
-    Writing {
-        created: CreatedRun,
-        files: Vec<FileProof>,
-        seed: NativeEffect,
-        outgoing_bindings: Vec<ProviderOutgoingBinding>,
-    },
-    Seeding {
-        created: CreatedRun,
-        files: Vec<FileProof>,
-        write_receipt: Value,
     },
     Sending {
         interface: String,
@@ -521,20 +477,44 @@ impl NativePending {
         Ok(())
     }
 
-    fn successor_state(&self, state: NativePhase) -> Result<NativePhase, String> {
-        match (self.publication_read_refs(), state) {
-            (Some(refs), NativePhase::CurrentRun { stage, plan }) => Ok(NativePhase::PinnedCurrentRun {
-                stage, plan, publication_read_refs:refs.to_vec(),
-            }),
-            (Some(refs), NativePhase::AppliedSeeding { created, files, write_receipt, validation }) => Ok(NativePhase::PinnedAppliedSeeding {
-                created, files, write_receipt, validation, publication_read_refs:refs.to_vec(),
-            }),
-            (None, state) => Ok(state),
-            _ => Err("pinned native operation has an unsupported successor phase".into()),
+    fn validate_current_run_readback<'a>(
+        &'a self,
+        plan: &PendingCurrentRun,
+        body: &'a Value,
+    ) -> Result<(&'a str, String, usize, RunRecord), String> {
+        let path = self
+            .effect
+            .arguments
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or("current-run readback lost its exact path")?;
+        let content = body
+            .get("content")
+            .and_then(Value::as_str)
+            .ok_or("current-run readback has no content")?;
+        let hash = ContentHash::of_bytes(content.as_bytes()).to_hex();
+        if body.get("path").and_then(Value::as_str) != Some(path)
+            || body.get("content_hash").and_then(Value::as_str) != Some(hash.as_str())
+            || body.get("bytes").and_then(Value::as_u64) != Some(content.len() as u64)
+        {
+            return Err("current-run readback differs from its exact file receipt".into());
         }
+        let record = RunRecord::from_bytes(content.as_bytes()).map_err(|e| e.to_string())?;
+        if record.id.as_str() != self.source_run {
+            return Err("current-run readback names another run".into());
+        }
+        validate_installed(&record, &plan.amendment)?;
+        Ok((path, hash, content.len(), record))
     }
 
-    fn advance_current_run(&self, stage: &CurrentRunStage, plan: &PendingCurrentRun, body: &Value, receipt: &Value) -> Result<NativeStep, String> {
+    fn advance_current_run(
+        &self,
+        stage: &CurrentRunStage,
+        plan: &PendingCurrentRun,
+        publication_read_refs: &[ArtifactRef],
+        body: &Value,
+        receipt: &Value,
+    ) -> Result<NativeStep, String> {
         let mut next = plan.clone();
         match stage {
             CurrentRunStage::Dependencies => {
@@ -547,8 +527,17 @@ impl NativePending {
                     None => (plan.readback.clone(), CurrentRunStage::Readback),
                 };
                 Ok(NativeStep::AmendmentEffect {
-                    amendment: plan.amendment.clone(), effect: effect.clone(),
-                    pending: Self { effect, state:self.successor_state(NativePhase::CurrentRun { stage, plan:Box::new(next) })?, ..self.clone() },
+                    amendment: plan.amendment.clone(),
+                    effect: effect.clone(),
+                    pending: Self {
+                        effect,
+                        state: NativePhase::PinnedCurrentRun {
+                            stage,
+                            plan: Box::new(next),
+                            publication_read_refs: publication_read_refs.to_vec(),
+                        },
+                        ..self.clone()
+                    },
                 })
             }
             CurrentRunStage::Activation => {
@@ -558,22 +547,22 @@ impl NativePending {
                 self.validate_publication_reads(&plan.validation_roots.registry_root)?;
                 let effect = plan.readback.clone();
                 Ok(NativeStep::Effect {
-                    effect: effect.clone(), outgoing_bindings:Vec::new(),
-                    pending: Self { effect, state:self.successor_state(NativePhase::CurrentRun { stage:CurrentRunStage::Readback, plan:Box::new(next) })?, ..self.clone() },
+                    effect: effect.clone(),
+                    outgoing_bindings: Vec::new(),
+                    pending: Self {
+                        effect,
+                        state: NativePhase::PinnedCurrentRun {
+                            stage: CurrentRunStage::Readback,
+                            plan: Box::new(next),
+                            publication_read_refs: publication_read_refs.to_vec(),
+                        },
+                        ..self.clone()
+                    },
                 })
             }
             CurrentRunStage::Readback => {
-                let path = self.effect.arguments.get("path").and_then(Value::as_str).ok_or("current-run readback lost its exact path")?;
-                let content = body.get("content").and_then(Value::as_str).ok_or("current-run readback has no content")?;
-                let hash = ContentHash::of_bytes(content.as_bytes()).to_hex();
-                if body.get("path").and_then(Value::as_str) != Some(path)
-                    || body.get("content_hash").and_then(Value::as_str) != Some(hash.as_str())
-                    || body.get("bytes").and_then(Value::as_u64) != Some(content.len() as u64) {
-                    return Err("current-run readback differs from its exact file receipt".into());
-                }
-                let record = RunRecord::from_bytes(content.as_bytes()).map_err(|e| e.to_string())?;
-                if record.id.as_str() != self.source_run { return Err("current-run readback names another run".into()); }
-                validate_installed(&record, &plan.amendment)?;
+                let (path, hash, content_len, record) =
+                    self.validate_current_run_readback(plan, body)?;
                 readback_files(&plan.dependency_files)?;
                 readback_files(&plan.activation_files)?;
                 let live = RunRecord::from_bytes(&std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -584,7 +573,7 @@ impl NativePending {
                     .filter(|issue| (issue.subject == "snapshot" || plan.checked_subjects.contains(&issue.subject)) && !plan.allowed_issues.contains(issue))
                     .cloned().collect::<Vec<_>>();
                 next.receipts.push(json!({"tool":self.effect.tool, "correlation_id":self.effect.correlation_id,
-                    "ok":true, "body":{"path":path, "content_hash":hash, "bytes":content.len()}}));
+                    "ok":true, "body":{"path":path, "content_hash":hash, "bytes":content_len}}));
                 Ok(NativeStep::Complete { result:json!({
                     "run_summary":run_summary(&record),
                     "ok":issues.is_empty(), "call_id":self.call_id, "operation":self.operation_name,
@@ -604,28 +593,23 @@ impl NativePending {
         {
             return Err("native operation result belongs to another tool or correlation".into());
         }
-        match &self.state {
-            NativePhase::AppliedSeeding { files, write_receipt, .. }
-            | NativePhase::PinnedAppliedSeeding { files, write_receipt, .. }
-            | NativePhase::Seeding { files, write_receipt, .. } => {
-                let write: ToolResultArtifact = serde_json::from_value(write_receipt.clone())
-                    .map_err(|e| format!("invalid retained authoring receipt: {e}"))?;
-                if !write.ok || write.correlation_id.is_none() || files.is_empty() {
-                    return Err("retained authoring receipt lacks a correlated successful write".into());
-                }
-                let body = write.body.ok_or("retained authoring receipt has no body")?;
-                let ordered = if matches!(self.state, NativePhase::Seeding { .. }) {
-                    body["result"] == "ordered_file_writes"
-                } else {
-                    let expected = format!("{}:write", call_identity(&self.source_run, &self.call_id)?);
-                    if write.correlation_id.as_deref() != Some(expected.as_str()) {
-                        return Err("retained authoring receipt belongs to another native call".into());
-                    }
-                    true
-                };
-                validate_written_files(ordered, &body, files)?;
+        if let NativePhase::PinnedAppliedSeeding {
+            files,
+            write_receipt,
+            ..
+        } = &self.state
+        {
+            let write: ToolResultArtifact = serde_json::from_value(write_receipt.clone())
+                .map_err(|e| format!("invalid retained authoring receipt: {e}"))?;
+            if !write.ok || write.correlation_id.is_none() || files.is_empty() {
+                return Err("retained authoring receipt lacks a correlated successful write".into());
             }
-            _ => {}
+            let body = write.body.ok_or("retained authoring receipt has no body")?;
+            let expected = format!("{}:write", call_identity(&self.source_run, &self.call_id)?);
+            if write.correlation_id.as_deref() != Some(expected.as_str()) {
+                return Err("retained authoring receipt belongs to another native call".into());
+            }
+            validate_written_files(true, &body, files)?;
         }
         Ok(receipt)
     }
@@ -637,8 +621,7 @@ impl NativePending {
         }
         let body = receipt.body.ok_or("native result has no body")?;
         match &self.state {
-            NativePhase::CurrentRun { stage, plan }
-            | NativePhase::PinnedCurrentRun { stage, plan, .. } => match stage {
+            NativePhase::PinnedCurrentRun { stage, plan, .. } => match stage {
                 CurrentRunStage::Dependencies => {
                     validate_file_receipt(&self.effect, &body, &plan.dependency_files)?;
                     Ok(false)
@@ -648,46 +631,17 @@ impl NativePending {
                     Ok(false)
                 }
                 CurrentRunStage::Readback => {
-                    let path = self
-                        .effect
-                        .arguments
-                        .get("path")
-                        .and_then(Value::as_str)
-                        .ok_or("current-run readback lost its exact path")?;
-                    let content = body
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .ok_or("current-run readback has no content")?;
-                    let hash = ContentHash::of_bytes(content.as_bytes()).to_hex();
-                    if body.get("path").and_then(Value::as_str) != Some(path)
-                        || body.get("content_hash").and_then(Value::as_str) != Some(hash.as_str())
-                        || body.get("bytes").and_then(Value::as_u64) != Some(content.len() as u64)
-                    {
-                        return Err("current-run readback differs from its exact file receipt".into());
-                    }
-                    let record = RunRecord::from_bytes(content.as_bytes()).map_err(|e| e.to_string())?;
-                    if record.id.as_str() != self.source_run {
-                        return Err("current-run readback names another run".into());
-                    }
-                    validate_installed(&record, &plan.amendment)?;
+                    self.validate_current_run_readback(plan, &body)?;
                     Ok(true)
                 }
             },
-            NativePhase::Applying { files, seed, .. }
-            | NativePhase::PinnedApplying { files, seed, .. } => {
+            NativePhase::PinnedApplying { files, seed, .. } => {
                 validate_file_receipt(&self.effect, &body, files)?;
                 Ok(seed.is_none())
             }
-            NativePhase::AppliedSeeding { .. }
-            | NativePhase::PinnedAppliedSeeding { .. }
-            | NativePhase::Seeding { .. }
-            | NativePhase::Sending { .. } => {
+            NativePhase::PinnedAppliedSeeding { .. } | NativePhase::Sending { .. } => {
                 parse_delivery_verdict(body)?;
                 Ok(true)
-            }
-            NativePhase::Writing { files, .. } => {
-                validate_file_receipt(&self.effect, &body, files)?;
-                Ok(false)
             }
         }
     }
@@ -701,24 +655,20 @@ impl NativePending {
         }
         let body = receipt.body.ok_or("native result has no body")?;
         match &self.state {
-            NativePhase::CurrentRun { stage, plan } | NativePhase::PinnedCurrentRun { stage, plan, .. } => self.advance_current_run(stage, plan, &body, result),
-            NativePhase::Applying {
+            NativePhase::PinnedCurrentRun {
+                stage,
+                plan,
+                publication_read_refs,
+            } => self.advance_current_run(stage, plan, publication_read_refs, &body, result),
+            NativePhase::PinnedApplying {
                 created,
                 files,
+                publication_read_refs,
                 validation_roots,
                 allowed_issues,
                 checked_subjects,
                 seed,
                 outgoing_bindings,
-            } | NativePhase::PinnedApplying {
-                created,
-                files,
-                validation_roots,
-                allowed_issues,
-                checked_subjects,
-                seed,
-                outgoing_bindings,
-                ..
             } => {
                 validate_file_receipt(&self.effect, &body, files)?;
                 readback_files_after_write(&self.effect, files, &validation_roots.run_records_root)?;
@@ -766,22 +716,18 @@ impl NativePending {
                     outgoing_bindings: outgoing_bindings.clone(),
                     pending: Self {
                         effect: seed.clone(),
-                        state: self.successor_state(NativePhase::AppliedSeeding {
+                        state: NativePhase::PinnedAppliedSeeding {
                             created: created.clone(),
                             files: files.clone(),
+                            publication_read_refs: publication_read_refs.clone(),
                             write_receipt: result.clone(),
                             validation: validation_report(&validation),
-                        })?,
+                        },
                         ..self.clone()
                     },
                 })
             }
-            NativePhase::AppliedSeeding {
-                created,
-                files,
-                write_receipt,
-                validation,
-            } | NativePhase::PinnedAppliedSeeding {
+            NativePhase::PinnedAppliedSeeding {
                 created,
                 files,
                 write_receipt,
@@ -797,48 +743,6 @@ impl NativePending {
                     });
                 if let Some(refs) = self.publication_read_refs() { completed["publication_read_refs"] = json!(refs); }
                 Ok(NativeStep::Complete { result:completed })
-            }
-            NativePhase::Writing {
-                created,
-                files,
-                seed,
-                outgoing_bindings,
-            } => {
-                validate_file_receipt(&self.effect, &body, files)?;
-                if self.effect.arguments.get("ordered") == Some(&Value::Bool(true)) {
-                    readback_files(files)?;
-                }
-                let next = Self {
-                    effect: seed.clone(),
-                    state: NativePhase::Seeding {
-                        created: created.clone(),
-                        files: files.clone(),
-                        write_receipt: result.clone(),
-                    },
-                    ..self.clone()
-                };
-                Ok(NativeStep::Effect {
-                    effect: seed.clone(),
-                    pending: next,
-                    outgoing_bindings: outgoing_bindings.clone(),
-                })
-            }
-            NativePhase::Seeding {
-                created,
-                files,
-                write_receipt,
-            } => {
-                let verdict = parse_delivery_verdict(body)?;
-                Ok(NativeStep::Complete {
-                    result: json!({
-                        "call_id": self.call_id, "operation": self.operation_name,
-                        "created": created, "installed": true,
-                        "write_receipt": write_summary(write_receipt, files), "seed_receipt": result,
-                        "ok": matches!(verdict, DeliveryVerdict::Admitted { .. }),
-                        "seed_admitted": matches!(verdict, DeliveryVerdict::Admitted { .. }),
-                        "work_completed": false,
-                    }),
-                })
             }
             NativePhase::Sending { interface, message } => {
                 let verdict = parse_delivery_verdict(body)?;
@@ -862,25 +766,20 @@ impl NativePending {
             "ok": false, "receipt": receipt, "work_completed": false,
         });
         match &self.state {
-            NativePhase::CurrentRun { stage, plan } | NativePhase::PinnedCurrentRun { stage, plan, .. } => {
+            NativePhase::PinnedCurrentRun { stage, plan, .. } => {
                 result["run_id"] = json!(self.source_run);
                 result["amendment_key"] = json!(plan.amendment.amendment_key);
                 result["stage"] = json!(stage);
                 result["receipts"] = json!(plan.receipts);
                 result["installed"] = Value::Null;
             }
-            NativePhase::Applying { created, files, .. } | NativePhase::PinnedApplying { created, files, .. } => {
+            NativePhase::PinnedApplying { created, files, .. } => {
                 result["created"] = created.clone();
                 result["planned_file_count"] = json!(files.len());
                 result["installed"] = Value::Null;
                 result["seed_admitted"] = json!(false);
             }
-            NativePhase::AppliedSeeding {
-                created,
-                files,
-                write_receipt,
-                validation,
-            } | NativePhase::PinnedAppliedSeeding {
+            NativePhase::PinnedAppliedSeeding {
                 created,
                 files,
                 write_receipt,
@@ -890,22 +789,6 @@ impl NativePending {
                 result["created"] = created.clone();
                 result["write_receipt"] = write_summary(write_receipt, files);
                 result["validation"] = validation.clone();
-                result["installed"] = json!(true);
-                result["seed_admitted"] = Value::Null;
-            }
-            NativePhase::Writing { created, files, .. } => {
-                result["created"] = json!(created);
-                result["planned_file_count"] = json!(files.len());
-                result["installed"] = Value::Null;
-                result["seed_admitted"] = json!(false);
-            }
-            NativePhase::Seeding {
-                created,
-                files,
-                write_receipt,
-            } => {
-                result["created"] = json!(created);
-                result["write_receipt"] = write_summary(write_receipt, files);
                 result["installed"] = json!(true);
                 result["seed_admitted"] = Value::Null;
             }
@@ -2369,107 +2252,6 @@ fn validate_defaults(defaults: &RunDefaults) -> Result<(), String> {
 mod tests {
     use super::*;
     use octopus_interfaces::{ArtifactBindingPayload, InterfaceArtifactFile};
-
-    fn writing() -> NativePending {
-        let effect = NativeEffect {
-            tool: "exact.writer".into(),
-            arguments: json!({"writes":[]}),
-            correlation_id: "write-1".into(),
-        };
-        NativePending {
-            call_id: "native-call".into(),
-            operation_name: "create_work".into(),
-            source_run: "source".into(),
-            effect,
-            state: NativePhase::Writing {
-                created: CreatedRun {
-                    run_id: "created".into(),
-                    worker_interface_id: "system_worker_created".into(),
-                    provider_interface_id: "world_provider_created".into(),
-                    receive_interface_id: "system_worker_created".into(),
-                    return_interface_ids: vec![],
-                    model: "chosen".into(),
-                    reasoning_effort: "xhigh".into(),
-                    service_tier: None,
-                },
-                files: vec![FileProof {
-                    path: "/tmp/native-created.json".into(),
-                    before_hash: None,
-                    after_hash: ContentHash::of_bytes(b"{}").to_hex(),
-                    bytes: 2,
-                }],
-                seed: NativeEffect {
-                    tool: "exact.sender".into(),
-                    arguments: json!({"interface":"system_worker_created","label":PEER_MESSAGE_LABEL,"payload":{"action":"followup","control_id":"work-1","text":"task"}}),
-                    correlation_id: "seed-1".into(),
-                },
-                outgoing_bindings: vec![ProviderOutgoingBinding {
-                    interface: "system_worker_created".into(),
-                    artifact_label: PEER_MESSAGE_LABEL.into(),
-                    artifact_bindings: vec!["role-created".into()],
-                }],
-            },
-        }
-    }
-
-    #[test]
-    fn native_creation_replay_requires_exact_receipts_before_seed_and_never_claims_work() {
-        let pending = writing();
-        let NativePhase::Writing { files, .. } = &pending.state else {
-            unreachable!()
-        };
-        let receipt = json!(ToolResultArtifact::success(
-            "exact.writer",
-            Some("write-1".into()),
-            json!({"result":"files_written","writes":files})
-        ));
-        let mut wrong = receipt.clone();
-        wrong["body"]["writes"][0]["after_hash"] = json!(ContentHash::of_bytes(b"wrong").to_hex());
-        assert!(pending.advance(&wrong).is_err());
-        wrong = receipt.clone();
-        wrong["correlation_id"] = json!("foreign");
-        assert!(pending.advance(&wrong).is_err());
-        wrong = receipt.clone();
-        wrong["body"]["writes"] = json!([]);
-        assert!(pending.advance(&wrong).is_err());
-        let restored: NativePending = serde_json::from_value(json!(pending)).unwrap();
-        let NativeStep::Effect {
-            effect,
-            pending: next,
-            outgoing_bindings,
-        } = restored.advance(&receipt).unwrap()
-        else {
-            panic!("expected seed")
-        };
-        assert_eq!(effect.tool, "exact.sender");
-        assert_eq!(next.call_id, restored.call_id);
-        assert_eq!(next.operation_name, "create_work");
-        assert_eq!(
-            outgoing_bindings[0].artifact_bindings[0].as_str(),
-            "role-created"
-        );
-        let next: NativePending = serde_json::from_value(json!(next)).unwrap();
-        let admitted = json!(ToolResultArtifact::success(
-            "exact.sender",
-            Some("seed-1".into()),
-            json!({"admitted":{"seq":17}})
-        ));
-        let NativeStep::Complete { result } = next.advance(&admitted).unwrap() else {
-            panic!("expected result")
-        };
-        assert_eq!(result["installed"], true);
-        assert_eq!(result["seed_admitted"], true);
-        assert_eq!(result["work_completed"], false);
-        assert_eq!(result["operation"], "create_work");
-        let mut damaged = next.clone();
-        let NativePhase::Seeding { write_receipt, .. } = &mut damaged.state else { unreachable!() };
-        write_receipt["body"]["writes"][0]["bytes"] = json!(9999);
-        assert!(damaged.receipt_completes(&admitted).is_err());
-        assert!(damaged.advance(&admitted).is_err());
-        let mut corrupt = admitted;
-        corrupt["body"]["admitted"]["other"] = json!(true);
-        assert!(next.advance(&corrupt).is_err());
-    }
 
     #[test]
     fn catalog_is_exact_bound_and_never_advertises_ungranted_effects() {

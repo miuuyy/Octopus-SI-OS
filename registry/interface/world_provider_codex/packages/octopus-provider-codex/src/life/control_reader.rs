@@ -829,18 +829,6 @@ pub(crate) fn persist_control_journal(
     phase: TurnControlJournalPhase,
 ) -> Result<(), String> {
     let path = control_journal_path(ctx, source_movement_seq);
-    let parent = path.parent().ok_or_else(|| {
-        format!(
-            "turn-control journal path '{}' has no parent",
-            path.display()
-        )
-    })?;
-    std::fs::create_dir_all(parent).map_err(|error| {
-        format!(
-            "turn-control journal directory '{}' cannot be created: {error}",
-            parent.display()
-        )
-    })?;
     let journal = TurnControlJournal {
         schema_version: 1,
         source_movement_seq,
@@ -849,41 +837,5 @@ pub(crate) fn persist_control_journal(
         action: action.to_string(),
         phase,
     };
-    let mut bytes = serde_json::to_vec_pretty(&journal)
-        .map_err(|error| format!("turn-control journal could not be encoded: {error}"))?;
-    bytes.push(b'\n');
-    let temporary = path.with_extension("json.tmp");
-    {
-        let mut file = std::fs::File::create(&temporary).map_err(|error| {
-            format!(
-                "turn-control journal temporary file '{}' cannot be created: {error}",
-                temporary.display()
-            )
-        })?;
-        std::io::Write::write_all(&mut file, &bytes).map_err(|error| {
-            format!(
-                "turn-control journal temporary file '{}' cannot be written: {error}",
-                temporary.display()
-            )
-        })?;
-        file.sync_all().map_err(|error| {
-            format!(
-                "turn-control journal temporary file '{}' cannot be synced: {error}",
-                temporary.display()
-            )
-        })?;
-    }
-    std::fs::rename(&temporary, &path).map_err(|error| {
-        format!(
-            "turn-control journal '{}' cannot be installed: {error}",
-            path.display()
-        )
-    })?;
-    octopus_file_storage::sync_directory_ordered(parent)
-        .map_err(|error| {
-            format!(
-                "turn-control journal directory '{}' cannot be synced: {error}",
-                parent.display()
-            )
-        })
+    persist_json_file(&path, &journal, "turn-control journal")
 }

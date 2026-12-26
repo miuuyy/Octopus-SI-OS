@@ -3,6 +3,7 @@ import type { ChatRunEventKind } from "../../chatRuns";
 import type { ChatAttachmentView } from "../chat/types";
 import { readProjection } from "../../projectionClient";
 import { useProjectionChange } from "../../projectionLive";
+import { plainRecord as record } from "../../runtimeFormat";
 import { useAppErrorToast } from "../../toasts";
 
 type RunActivityRow = Record<string, unknown>;
@@ -71,7 +72,6 @@ export function useHomeRunActivity(runId: string, enabled: boolean): HomeRunActi
   const [truncated, setTruncated] = useState(false);
   const entriesRef = useRef<HomeRunActivityEntry[]>([]);
   const totalRef = useRef(0);
-  const truncatedRef = useRef(false);
   const sourceCursorRef = useRef<RunActivityCursor | null>(null);
   const loadedKeyRef = useRef("");
   useAppErrorToast(error);
@@ -79,7 +79,6 @@ export function useHomeRunActivity(runId: string, enabled: boolean): HomeRunActi
   useEffect(() => {
     entriesRef.current = [];
     totalRef.current = 0;
-    truncatedRef.current = false;
     sourceCursorRef.current = null;
     loadedKeyRef.current = "";
   }, [runId]);
@@ -88,7 +87,6 @@ export function useHomeRunActivity(runId: string, enabled: boolean): HomeRunActi
     if (!enabled || !runId) {
       entriesRef.current = [];
       totalRef.current = 0;
-      truncatedRef.current = false;
       sourceCursorRef.current = null;
       loadedKeyRef.current = "";
       setEntries([]);
@@ -163,7 +161,6 @@ export function useHomeRunActivity(runId: string, enabled: boolean): HomeRunActi
         const nextTruncated = nextTotal > nextEntries.length;
         entriesRef.current = nextEntries;
         totalRef.current = nextTotal;
-        truncatedRef.current = nextTruncated;
         if (catchup.entries.length > 0) setEntries(nextEntries);
         setTotal(nextTotal);
         setTruncated(nextTruncated);
@@ -173,7 +170,6 @@ export function useHomeRunActivity(runId: string, enabled: boolean): HomeRunActi
         const nextTruncated = nextTotal > nextEntries.length;
         entriesRef.current = nextEntries;
         totalRef.current = nextTotal;
-        truncatedRef.current = nextTruncated;
         setEntries(nextEntries);
         setTotal(nextTotal);
         setTruncated(nextTruncated);
@@ -184,12 +180,11 @@ export function useHomeRunActivity(runId: string, enabled: boolean): HomeRunActi
       setLoading(false);
     })().catch((failure) => {
       if (cancelled) return;
+      sourceCursorRef.current = null;
+      loadedKeyRef.current = "";
       if (!incremental) {
         entriesRef.current = [];
         totalRef.current = 0;
-        truncatedRef.current = false;
-        sourceCursorRef.current = null;
-        loadedKeyRef.current = "";
         setEntries([]);
         setTotal(0);
         setTruncated(false);
@@ -338,12 +333,6 @@ function activityEventKind(value: unknown): ChatRunEventKind {
 
 function failureText(value: unknown): string {
   return value instanceof Error ? value.message : String(value);
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
 }
 
 function text(value: unknown): string {

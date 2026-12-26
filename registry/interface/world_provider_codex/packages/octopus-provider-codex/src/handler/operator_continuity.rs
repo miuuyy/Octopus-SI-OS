@@ -52,68 +52,6 @@ impl OperatorContinuityConfig {
                     .to_string(),
             ));
         }
-        let fields = [
-            (
-                "approval.request_label",
-                self.approval.request_label.as_str(),
-            ),
-            (
-                "approval.response_label",
-                self.approval.response_label.as_str(),
-            ),
-            (
-                "approval.approved.mark",
-                self.approval.approved.mark.as_str(),
-            ),
-            (
-                "approval.approved.verifier",
-                self.approval.approved.verifier.as_str(),
-            ),
-            ("approval.denied.mark", self.approval.denied.mark.as_str()),
-            (
-                "approval.denied.verifier",
-                self.approval.denied.verifier.as_str(),
-            ),
-            (
-                "elicitation.request_label",
-                self.elicitation.request_label.as_str(),
-            ),
-            (
-                "elicitation.response_label",
-                self.elicitation.response_label.as_str(),
-            ),
-            (
-                "elicitation.provided.mark",
-                self.elicitation.provided.mark.as_str(),
-            ),
-            (
-                "elicitation.provided.verifier",
-                self.elicitation.provided.verifier.as_str(),
-            ),
-            (
-                "user_input.request_label",
-                self.user_input.request_label.as_str(),
-            ),
-            (
-                "user_input.response_label",
-                self.user_input.response_label.as_str(),
-            ),
-            (
-                "user_input.provided.mark",
-                self.user_input.provided.mark.as_str(),
-            ),
-            (
-                "user_input.provided.verifier",
-                self.user_input.provided.verifier.as_str(),
-            ),
-        ];
-        for (field, value) in fields {
-            if value.trim().is_empty() || value.trim() != value {
-                return Err(InterfaceDriverError::Protocol(format!(
-                    "codex_app_server operator_continuity.{field} must be non-empty and trimmed"
-                )));
-            }
-        }
         let exact = [
             (
                 self.approval.request_label.as_str(),

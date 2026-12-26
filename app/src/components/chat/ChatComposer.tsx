@@ -84,7 +84,6 @@ type Props = {
   onTextChange: (value: string) => void;
   onFilesPicked: (files: FileList | readonly (File | OctopusClientAttachmentStageHandle)[] | null) => void;
   onRemoveAttachment: (id: string) => void;
-  onProviderInterfaceChange: (providerInterfaceId: string) => void;
   onProviderModelChange: (providerInterfaceId: string, providerModel: string, reasoningEffort?: string) => void;
   onProviderModelsRefresh?: () => void;
   onReasoningEffortChange: (reasoningEffort: string) => void;
@@ -163,7 +162,6 @@ export function ChatComposer({
   onTextChange,
   onFilesPicked,
   onRemoveAttachment,
-  onProviderInterfaceChange,
   onProviderModelChange,
   onProviderModelsRefresh,
   onReasoningEffortChange,
@@ -272,6 +270,24 @@ export function ChatComposer({
       .map((item) => item.source);
   }, [atMultiSourceOpen, atNeedle, availableProjectedFileSources]);
 
+  const onFilesPickedRef = useRef(onFilesPicked);
+  onFilesPickedRef.current = onFilesPicked;
+
+  const pickFilesAndFolders = useCallback(async () => {
+    const transport = window.octopusTransport;
+    if (!transport?.selectClientAttachments) {
+      appToast.danger("Native file selection is unavailable in this client host.");
+      return;
+    }
+    try {
+      const selection = await transport.selectClientAttachments({ mode: "files_and_folders" });
+      if (selection.canceled || selection.attachments.length === 0) return;
+      onFilesPickedRef.current(selection.attachments);
+    } catch (error) {
+      appToast.danger(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+
   const contextMenuItems = useMemo(() => [
     {
       key: "files",
@@ -313,7 +329,7 @@ export function ChatComposer({
       hasSubmenu: false,
       onSelect: () => { setContextMenuOpen(false); onManageApplications(); },
     }] : []),
-  ], [accessProfile, availableProjectedFileSources, onManageApplications, variant]);
+  ], [accessProfile, availableProjectedFileSources, onManageApplications, pickFilesAndFolders, variant]);
   const dictation = useLocalDictation({
     accessProfile,
     composerId: `${runtimeHome}\0${runId ?? ""}`,
@@ -346,7 +362,7 @@ export function ChatComposer({
     return () => window.cancelAnimationFrame(frame);
   }, [voiceLayoutActive]);
   const suggestion = useComposerSuggestion(runId ?? "", suggestionSourceSequence, accessProfile === "live"
-    && activeProvider?.runtimeHandlerRef === "codex_app_server" && !turnOpen && !isSubmitting
+    && Boolean(activeProvider) && !turnOpen && !isSubmitting
     && !editingQueuedTurn && !voiceLayoutActive && !blockingReason, runtimeHome);
   const hasSubmissionPayload = Boolean(text.trim() || attachments.length);
   const stopAvailable = turnOpen && !hasSubmissionPayload && !editingQueuedTurn && Boolean(onInterrupt);
@@ -380,21 +396,6 @@ export function ChatComposer({
     ? Boolean(interruptPending || resumeActionBlocked)
     : Boolean(blockingReason || isSubmitting || !canSubmit);
   const projectedFileSource = availableProjectedFileSources.find((source) => projectedSourceKey(source) === projectedFileSourceKey) ?? null;
-
-  async function pickFilesAndFolders() {
-    const transport = window.octopusTransport;
-    if (!transport?.selectClientAttachments) {
-      appToast.danger("Native file selection is unavailable in this client host.");
-      return;
-    }
-    try {
-      const selection = await transport.selectClientAttachments({ mode: "files_and_folders" });
-      if (selection.canceled || selection.attachments.length === 0) return;
-      onFilesPicked(selection.attachments);
-    } catch (error) {
-      appToast.danger(error instanceof Error ? error.message : String(error));
-    }
-  }
 
   useEffect(() => subscribeClientCommands((id) => {
     if (!listenToGlobalCommands) return;
@@ -436,7 +437,7 @@ export function ChatComposer({
       return;
     }
     void dictation.startDictation();
-  }), [availableProjectedFileSources, dictation.isDictating, dictation.isTranscribing, dictation.startDictation, dictation.stopDictation, listenToGlobalCommands, turnOpen, editingQueuedTurn, canQueue, canSteer, isSubmitting, onQueue, onSteer]);
+  }), [availableProjectedFileSources, dictation.isDictating, dictation.isTranscribing, dictation.startDictation, dictation.stopDictation, listenToGlobalCommands, pickFilesAndFolders, turnOpen, editingQueuedTurn, canQueue, canSteer, isSubmitting, onQueue, onSteer]);
 
   useEffect(() => {
     setSlashMenuDismissed(false);
@@ -871,7 +872,7 @@ export function ChatComposer({
                                 type="button"
                               >
                                 {primaryBusy
-                                  ? <ComposerSubmitSpinner />
+                                  ? <OctopusSpinner className="size-4" />
                                   : primaryMorphState !== null
                                     ? <ComposerPrimaryActionIcon className="icon-xs" state={primaryMorphState} />
                                     : <Glyph
@@ -1071,10 +1072,6 @@ function slashCommandGlyph(id: ClientCommandId) {
   if (id === "toggle_task_summary") return "viewAll" as const;
   if (id === "open_voice") return "voice" as const;
   return "settings" as const;
-}
-
-function ComposerSubmitSpinner() {
-  return <OctopusSpinner className="size-4" />;
 }
 
 const DICTATION_WAVEFORM_EASE = [0.23, 1, 0.32, 1] as const;

@@ -1,3 +1,4 @@
+import { array as arrayValue, plainRecord as record, trimmedString as stringValue } from "../../runtimeFormat";
 import type { ArtifactReference } from "../artifacts/types";
 import type { GlyphName } from "../IconGlyphs";
 import type { ChatRenderMessage } from "./types";
@@ -113,18 +114,6 @@ function artifactLabel(artifactId: string): string {
   return separator > 0 ? artifactId.slice(0, separator) : "";
 }
 
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function arrayValue(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
 function numberValue(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
-}
-
-function stringValue(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
 }

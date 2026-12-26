@@ -179,7 +179,7 @@ function createNativeBrowserSurfaceAdapter({ getHost, getHome, requireHome, reso
           if (getHost() !== entry.host) continue;
           entry.host.getTarget(entry.projection);
           if (entry.host.validatePreparedGuest({ sender, guest })) return true;
-        } catch { return false; }
+        } catch { continue; }
       }
       return false;
     },

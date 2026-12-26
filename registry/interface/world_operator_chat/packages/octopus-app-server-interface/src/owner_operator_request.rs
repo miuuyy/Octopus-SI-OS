@@ -77,6 +77,31 @@ pub(crate) fn application_request_error(message: impl Into<String>) -> String {
     format!("application owner request: {}", message.into())
 }
 
+fn is_lower_hex(value: &str, length: usize) -> bool {
+    value.len() == length && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn common_request_valid(
+    call_id: &str,
+    original: &OriginalCall,
+    scope: &AppScope,
+    resume: &ResumeCall,
+    extra_exact: &[&str],
+) -> bool {
+    call_id == original.correlation_id
+        && original.tool != resume.tool
+        && original.source_movement_seq != 0
+        && original.source_movement_seq <= 9_007_199_254_740_991
+        && [
+            call_id, original.run.as_str(), original.ee.as_str(), original.worker.as_str(),
+            original.door_interface.as_str(), original.tool.as_str(), resume.tool.as_str(),
+            scope.worker_environment_id.as_str(), scope.formation_pin.as_str(), scope.host_generation.as_str(),
+        ]
+        .into_iter()
+        .chain(extra_exact.iter().copied())
+        .all(|value| crate::application_consent_contract::exact_text(value).is_ok())
+}
+
 impl ApplicationOperatorRequest {
     pub(crate) fn digest(&self) -> Result<String, String> {
         let mut commitment = serde_json::json!({
@@ -93,43 +118,15 @@ impl ApplicationOperatorRequest {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        let fields = [
-            self.call_id.as_str(),
-            self.original.run.as_str(),
-            self.original.ee.as_str(),
-            self.original.worker.as_str(),
-            self.original.door_interface.as_str(),
-            self.original.tool.as_str(),
-            self.resume.tool.as_str(),
-            self.scope.worker_environment_id.as_str(),
-            self.scope.formation_pin.as_str(),
-            self.scope.host_generation.as_str(),
-            self.application.bundle_id.as_str(),
-            self.application.bundle_path.as_str(),
-            self.application.display_name.as_str(),
-        ];
         if self.schema_version != 1
             || self.approval_scope != "formed_app_target"
-            || fields.iter().any(|value| {
-                value.is_empty()
-                    || value.trim() != *value
-                    || value.contains('\0')
-                    || value.len() > 4096
-            })
-            || self.original.tool == self.resume.tool
-            || self.original.correlation_id != self.call_id
-            || self.original.source_movement_seq == 0
-            || self.original.source_movement_seq > 9_007_199_254_740_991
+            || !common_request_valid(&self.call_id, &self.original, &self.scope, &self.resume,
+                &[&self.application.bundle_id, &self.application.bundle_path, &self.application.display_name])
             || !self.original.arguments.is_object()
             || !Path::new(&self.application.bundle_path).is_absolute()
             || Path::new(&self.application.bundle_path)
                 .components()
-                .any(|part| {
-                    matches!(
-                        part,
-                        std::path::Component::ParentDir | std::path::Component::CurDir
-                    )
-                })
+                .any(|part| matches!(part, std::path::Component::ParentDir | std::path::Component::CurDir))
         {
             return Err(application_request_error(
                 "invalid immutable application/original-call coordinates",
@@ -257,19 +254,13 @@ impl BrowserHistoryOperatorRequest {
     pub fn validate(&self) -> Result<(), String> {
         use crate::OperatorPermissionPersistence;
         self.permission_offer.validate()?;
-        let exact = |value: &str| !value.is_empty() && value.trim() == value && value.len() <= 4096 && !value.contains('\0');
-        let hex = |value: &str, length: usize| value.len() == length && value.bytes().all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v));
         if self.schema_version != 1 || self.approval_scope != "browser_history_read"
-            || self.call_id != self.original.correlation_id || self.original.tool == self.resume.tool
-            || self.original.source_movement_seq == 0 || self.original.source_movement_seq > 9_007_199_254_740_991
-            || [&self.call_id, &self.original.run, &self.original.ee, self.original.worker.as_str(), self.original.door_interface.as_str(),
-                &self.original.tool, &self.resume.tool, &self.scope.worker_environment_id, &self.scope.formation_pin,
-                self.history.source.id.as_str(), self.original.source_artifact.id.as_str(),
-                self.permission_offer.client_interface.as_str()].into_iter().any(|value| !exact(value))
-            || !hex(&self.scope.host_generation, 32) || !hex(&self.history.source_payload_digest, 64)
+            || !common_request_valid(&self.call_id, &self.original, &self.scope, &self.resume,
+                &[self.history.source.id.as_str(), self.original.source_artifact.id.as_str(), self.permission_offer.client_interface.as_str()])
+            || !is_lower_hex(&self.scope.host_generation, 32) || !is_lower_hex(&self.history.source_payload_digest, 64)
             || self.history.source_epoch.len() != 36
             || !self.history.source_epoch.split('-').map(str::len).eq([8, 4, 4, 4, 12])
-            || !self.history.source_epoch.split('-').all(|part| hex(part, part.len()))
+            || !self.history.source_epoch.split('-').all(|part| is_lower_hex(part, part.len()))
             || self.history.query.queries.as_ref().is_some_and(|queries| queries.is_empty()) || self.history.query.limit == Some(0)
             || self.permission_offer.offered_choices.iter().any(|choice| choice.persistence == OperatorPermissionPersistence::Session)
         {
@@ -333,19 +324,41 @@ impl From<BrowserHistoryOperatorRequest> for OwnerOperatorRequest {
     }
 }
 
+enum TypedOwnerOperatorRequest {
+    Application(ApplicationOperatorRequest),
+    BrowserUpload(BrowserUploadOperatorRequest),
+    BrowserHistory(BrowserHistoryOperatorRequest),
+}
+
+impl OwnerOperatorRequest {
+    fn to_typed(&self) -> Result<TypedOwnerOperatorRequest, &'static str> {
+        Ok(match &self.subject {
+            OwnerApprovalSubject::Application(application) => TypedOwnerOperatorRequest::Application(ApplicationOperatorRequest {
+                schema_version: self.schema_version, request_id: self.request_id.clone(), call_id: self.call_id.clone(),
+                original: self.original.clone(), scope: self.scope.clone(), approval_scope: "formed_app_target".into(),
+                application: application.clone(), native_policy: self.native_policy.clone(), resume: self.resume.clone(), permission_offer: self.permission_offer.clone(),
+            }),
+            OwnerApprovalSubject::BrowserUpload(upload) => TypedOwnerOperatorRequest::BrowserUpload(BrowserUploadOperatorRequest {
+                schema_version: self.schema_version, request_id: self.request_id.clone(), call_id: self.call_id.clone(),
+                original: self.original.clone(), scope: self.scope.clone(), approval_scope: "browser_file_upload".into(),
+                upload: upload.clone(), resume: self.resume.clone(), permission_offer: self.permission_offer.clone(),
+            }),
+            OwnerApprovalSubject::BrowserHistory(history) => TypedOwnerOperatorRequest::BrowserHistory(BrowserHistoryOperatorRequest {
+                schema_version: self.schema_version, request_id: self.request_id.clone(), call_id: self.call_id.clone(),
+                original: self.original.clone(), scope: self.scope.clone(), approval_scope: "browser_history_read".into(),
+                history: history.clone(), resume: self.resume.clone(),
+                permission_offer: self.permission_offer.clone().ok_or("history requires its immutable ordinary permission offer")?,
+            }),
+        })
+    }
+}
+
 impl serde::Serialize for OwnerOperatorRequest {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match &self.subject {
-            OwnerApprovalSubject::Application(application) => ApplicationOperatorRequest { schema_version: self.schema_version,
-                request_id: self.request_id.clone(), call_id: self.call_id.clone(), original: self.original.clone(), scope: self.scope.clone(),
-                approval_scope: "formed_app_target".into(), application: application.clone(), native_policy: self.native_policy.clone(), resume: self.resume.clone(), permission_offer: self.permission_offer.clone() }.serialize(serializer),
-            OwnerApprovalSubject::BrowserUpload(upload) => BrowserUploadOperatorRequest { schema_version: self.schema_version,
-                request_id: self.request_id.clone(), call_id: self.call_id.clone(), original: self.original.clone(), scope: self.scope.clone(),
-                approval_scope: "browser_file_upload".into(), upload: upload.clone(), resume: self.resume.clone(), permission_offer: self.permission_offer.clone() }.serialize(serializer),
-            OwnerApprovalSubject::BrowserHistory(history) => BrowserHistoryOperatorRequest { schema_version: self.schema_version,
-                request_id: self.request_id.clone(), call_id: self.call_id.clone(), original: self.original.clone(), scope: self.scope.clone(),
-                approval_scope: "browser_history_read".into(), history: history.clone(), resume: self.resume.clone(),
-                permission_offer: self.permission_offer.clone().ok_or_else(|| serde::ser::Error::custom("history requires its immutable ordinary permission offer"))? }.serialize(serializer),
+        match self.to_typed().map_err(serde::ser::Error::custom)? {
+            TypedOwnerOperatorRequest::Application(request) => request.serialize(serializer),
+            TypedOwnerOperatorRequest::BrowserUpload(request) => request.serialize(serializer),
+            TypedOwnerOperatorRequest::BrowserHistory(request) => request.serialize(serializer),
         }
     }
 }
@@ -387,27 +400,20 @@ impl<'de> serde::Deserialize<'de> for OwnerOperatorRequest {
 
 impl BrowserUploadOperatorRequest {
     pub fn validate(&self) -> Result<(), String> {
-        let exact = |s: &str| !s.is_empty() && s.trim() == s && s.len() <= 4096 && !s.contains('\0');
-        let hex = |s: &str, len: usize| s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
         if self.schema_version != 1 || self.approval_scope != "browser_file_upload"
-            || self.call_id != self.original.correlation_id || self.original.tool == self.resume.tool
-            || self.original.source_movement_seq == 0 || self.original.source_movement_seq > 9_007_199_254_740_991
+            || !common_request_valid(&self.call_id, &self.original, &self.scope, &self.resume,
+                &[&self.upload.browser_context_id, &self.upload.target_id])
             || !self.original.arguments.is_object() || self.upload.files.is_empty()
             || self.upload.backend_node_id == 0 || self.upload.backend_node_id > 9_007_199_254_740_991
-            || [&self.call_id, &self.original.run, &self.original.ee, self.original.worker.as_str(), self.original.door_interface.as_str(),
-                &self.original.tool, &self.resume.tool, &self.scope.worker_environment_id, &self.scope.formation_pin, &self.scope.host_generation,
-                &self.upload.browser_context_id, &self.upload.target_id].into_iter().any(|s| !exact(s))
-            || [&self.upload.reservation_id, &self.upload.file_chooser_id, &self.upload.document_token].into_iter().any(|s| !hex(s, 32)) {
+            || [&self.upload.reservation_id, &self.upload.file_chooser_id, &self.upload.document_token].into_iter().any(|s| !is_lower_hex(s, 32)) {
             return Err("browser upload changed its exact original call or retained chooser scope".into());
         }
-        let origin = url::Url::parse(&self.upload.top_level_origin).map_err(|e| e.to_string())?;
-        if !matches!(origin.scheme(), "http" | "https") || origin.origin().ascii_serialization() != self.upload.top_level_origin {
-            return Err("browser upload has no canonical observed HTTP(S) page origin".into());
-        }
+        crate::application_consent_contract::canonical_browser_origin(&self.upload.top_level_origin)
+            .map_err(|_| "browser upload has no canonical observed HTTP(S) page origin".to_string())?;
         let mut bytes = 0u64;
         for file in &self.upload.files {
             if file.filename.is_empty() || file.filename.len() > 255 || matches!(file.filename.as_str(), "." | "..")
-                || file.filename.chars().any(|c| matches!(c, '\0' | '/' | '\\')) || !hex(&file.payload_sha256, 64) {
+                || file.filename.chars().any(|c| matches!(c, '\0' | '/' | '\\')) || !is_lower_hex(&file.payload_sha256, 64) {
                 return Err("browser upload has an invalid selected basename or captured payload SHA256".into());
             }
             bytes = bytes.checked_add(file.size_bytes).ok_or("browser upload byte count overflow")?;
@@ -435,11 +441,10 @@ impl BrowserUploadOperatorRequest {
 
 impl OwnerOperatorRequest {
     pub fn validate(&self) -> Result<(), String> {
-        let value = serde_json::to_value(self).map_err(|e| e.to_string())?;
-        match self.subject {
-            OwnerApprovalSubject::Application(_) => serde_json::from_value::<ApplicationOperatorRequest>(value).map_err(|e| e.to_string())?.validate(),
-            OwnerApprovalSubject::BrowserUpload(_) => serde_json::from_value::<BrowserUploadOperatorRequest>(value).map_err(|e| e.to_string())?.validate(),
-            OwnerApprovalSubject::BrowserHistory(_) => serde_json::from_value::<BrowserHistoryOperatorRequest>(value).map_err(|e| e.to_string())?.validate(),
+        match self.to_typed()? {
+            TypedOwnerOperatorRequest::Application(request) => request.validate(),
+            TypedOwnerOperatorRequest::BrowserUpload(request) => request.validate(),
+            TypedOwnerOperatorRequest::BrowserHistory(request) => request.validate(),
         }
     }
 

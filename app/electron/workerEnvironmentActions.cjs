@@ -2,6 +2,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
+const { requiredString, stringValue } = require("./projection/values.cjs");
 
 const MAX_PATHS = 5_000;
 const MAX_PATH_BYTES = 4_096;
@@ -680,7 +681,7 @@ async function runGitOptional(cwd, args) {
 }
 
 async function stagedGitPaths(root, paths) {
-  const result = await runGit(root, ["diff", "--cached", "--name-only", "-z", "--", ...paths]);
+  const result = await runGit(root, ["diff", "--cached", "--no-renames", "--name-only", "-z", "--", ...paths]);
   const selected = new Set(paths);
   return result.stdout.split("\0").filter((entry) => entry && selected.has(entry));
 }
@@ -793,11 +794,13 @@ async function changePlan(root, change, action) {
 }
 
 function isAdded(change) {
-  return ["added", "add", "new", "created", "a"].includes(change.status) || (!change.before && Boolean(change.after));
+  if (change.status) return ["added", "add", "new", "created", "a"].includes(change.status);
+  return !change.before && Boolean(change.after);
 }
 
 function isDeleted(change) {
-  return ["deleted", "delete", "removed", "remove", "d"].includes(change.status) || (Boolean(change.before) && !change.after);
+  if (change.status) return ["deleted", "delete", "removed", "remove", "d"].includes(change.status);
+  return Boolean(change.before) && !change.after;
 }
 
 async function readFileState(root, relativePath) {
@@ -1007,16 +1010,6 @@ function requiredId(value, label) {
   const text = requiredString(value, label);
   if (text.length > 512 || /[\u0000-\u001f]/.test(text)) throw new Error(`${label} is invalid`);
   return text;
-}
-
-function requiredString(value, label) {
-  const text = stringValue(value);
-  if (!text) throw new Error(`${label} is required`);
-  return text;
-}
-
-function stringValue(value) {
-  return typeof value === "string" ? value.trim() : "";
 }
 
 module.exports = { createWorkerEnvironmentOperatorActions };

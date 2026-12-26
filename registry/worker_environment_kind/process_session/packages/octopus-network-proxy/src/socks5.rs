@@ -7,7 +7,6 @@ use crate::network_policy::NetworkDecisionSource;
 use crate::network_policy::NetworkPolicyDecider;
 use crate::network_policy::NetworkPolicyDecision;
 use crate::network_policy::NetworkPolicyRequest;
-use crate::network_policy::NetworkPolicyRequestArgs;
 use crate::network_policy::NetworkProtocol;
 use crate::network_policy::emit_block_decision_audit_event;
 use crate::network_policy::evaluate_host_policy;
@@ -15,8 +14,7 @@ use crate::policy::normalize_host;
 use crate::reasons::REASON_METHOD_NOT_ALLOWED;
 use crate::reasons::REASON_MITM_REQUIRED;
 use crate::reasons::REASON_PROXY_DISABLED;
-use crate::responses::PolicyDecisionDetails;
-use crate::responses::blocked_message_with_policy;
+use crate::responses::blocked_message;
 use crate::state::BlockedRequest;
 use crate::state::BlockedRequestArgs;
 use crate::state::NetworkProxyState;
@@ -200,39 +198,23 @@ async fn handle_socks5_tcp(
     match app_state.enabled().await {
         Ok(true) => {}
         Ok(false) => {
-            emit_socks_block_decision_audit_event(
+            let err = deny_socks_request(
                 &app_state,
-                NetworkDecisionSource::ProxyState,
-                REASON_PROXY_DISABLED,
                 NetworkProtocol::Socks5Tcp,
-                host.as_str(),
+                "socks5",
+                &host,
                 port,
                 client.as_deref(),
-            );
-            let details = PolicyDecisionDetails {
-                decision: NetworkPolicyDecision::Deny,
-                reason: REASON_PROXY_DISABLED,
-                source: NetworkDecisionSource::ProxyState,
-                protocol: NetworkProtocol::Socks5Tcp,
-                host: &host,
-                port,
-            };
-            let _ = app_state
-                .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                    host: host.clone(),
-                    reason: REASON_PROXY_DISABLED.to_string(),
-                    client: client.clone(),
-                    method: None,
-                    mode: None,
-                    protocol: "socks5".to_string(),
-                    decision: Some(details.decision.as_str().to_string()),
-                    source: Some(details.source.as_str().to_string()),
-                    port: Some(port),
-                }))
-                .await;
+                NetworkDecisionSource::ProxyState,
+                NetworkPolicyDecision::Deny,
+                REASON_PROXY_DISABLED,
+                None,
+                true,
+            )
+            .await;
             let client = client.as_deref().unwrap_or_default();
             warn!("SOCKS blocked; proxy disabled (client={client}, host={host})");
-            return Err(policy_denied_error(REASON_PROXY_DISABLED, &details).into());
+            return Err(err.into());
         }
         Err(err) => {
             error!("failed to read enabled state: {err}");
@@ -249,53 +231,35 @@ async fn handle_socks5_tcp(
     };
     let socks5_tcp_target_is_https = port == 443;
     if mode == NetworkMode::Limited && !socks5_tcp_target_is_https {
-        emit_socks_block_decision_audit_event(
+        let err = deny_socks_request(
             &app_state,
-            NetworkDecisionSource::ModeGuard,
-            REASON_METHOD_NOT_ALLOWED,
             NetworkProtocol::Socks5Tcp,
-            host.as_str(),
+            "socks5",
+            &host,
             port,
             client.as_deref(),
-        );
-        let details = PolicyDecisionDetails {
-            decision: NetworkPolicyDecision::Deny,
-            reason: REASON_METHOD_NOT_ALLOWED,
-            source: NetworkDecisionSource::ModeGuard,
-            protocol: NetworkProtocol::Socks5Tcp,
-            host: &host,
-            port,
-        };
-        let _ = app_state
-            .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                host: host.clone(),
-                reason: REASON_METHOD_NOT_ALLOWED.to_string(),
-                client: client.clone(),
-                method: None,
-                mode: Some(NetworkMode::Limited),
-                protocol: "socks5".to_string(),
-                decision: Some(details.decision.as_str().to_string()),
-                source: Some(details.source.as_str().to_string()),
-                port: Some(port),
-            }))
-            .await;
+            NetworkDecisionSource::ModeGuard,
+            NetworkPolicyDecision::Deny,
+            REASON_METHOD_NOT_ALLOWED,
+            Some(NetworkMode::Limited),
+            true,
+        )
+        .await;
         let client = client.as_deref().unwrap_or_default();
         warn!(
             "SOCKS blocked; limited mode only supports HTTPS MITM (client={client}, host={host}, port={port})"
         );
-        return Err(policy_denied_error(REASON_METHOD_NOT_ALLOWED, &details).into());
+        return Err(err.into());
     }
 
-    let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
+    let request = NetworkPolicyRequest {
         protocol: NetworkProtocol::Socks5Tcp,
         host: host.clone(),
         port,
         environment_id,
         client_addr: client.clone(),
         method: None,
-        command: None,
-        exec_policy_hint: None,
-    });
+    };
 
     match evaluate_host_policy(&app_state, policy_decider.as_ref(), &request).await {
         Ok(NetworkDecision::Deny {
@@ -303,30 +267,23 @@ async fn handle_socks5_tcp(
             source,
             decision,
         }) => {
-            let details = PolicyDecisionDetails {
-                decision,
-                reason: &reason,
-                source,
-                protocol: NetworkProtocol::Socks5Tcp,
-                host: &host,
+            let err = deny_socks_request(
+                &app_state,
+                NetworkProtocol::Socks5Tcp,
+                "socks5",
+                &host,
                 port,
-            };
-            let _ = app_state
-                .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                    host: host.clone(),
-                    reason: reason.clone(),
-                    client: client.clone(),
-                    method: None,
-                    mode: None,
-                    protocol: "socks5".to_string(),
-                    decision: Some(details.decision.as_str().to_string()),
-                    source: Some(details.source.as_str().to_string()),
-                    port: Some(port),
-                }))
-                .await;
+                client.as_deref(),
+                source,
+                decision,
+                &reason,
+                None,
+                false,
+            )
+            .await;
             let client = client.as_deref().unwrap_or_default();
             warn!("SOCKS blocked (client={client}, host={host}, reason={reason})");
-            return Err(policy_denied_error(&reason, &details).into());
+            return Err(err.into());
         }
         Ok(NetworkDecision::Allow) => {
             let client = client.as_deref().unwrap_or_default();
@@ -357,41 +314,25 @@ async fn handle_socks5_tcp(
     if (host_has_mitm_hooks && !socks5_tcp_target_is_https)
         || (socks_needs_mitm && mitm_state.is_none())
     {
-        emit_socks_block_decision_audit_event(
+        let err = deny_socks_request(
             &app_state,
-            NetworkDecisionSource::ModeGuard,
-            REASON_MITM_REQUIRED,
             NetworkProtocol::Socks5Tcp,
-            host.as_str(),
+            "socks5",
+            &host,
             port,
             client.as_deref(),
-        );
-        let details = PolicyDecisionDetails {
-            decision: NetworkPolicyDecision::Deny,
-            reason: REASON_MITM_REQUIRED,
-            source: NetworkDecisionSource::ModeGuard,
-            protocol: NetworkProtocol::Socks5Tcp,
-            host: &host,
-            port,
-        };
-        let _ = app_state
-            .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                host: host.clone(),
-                reason: REASON_MITM_REQUIRED.to_string(),
-                client: client.clone(),
-                method: None,
-                mode: Some(mode),
-                protocol: "socks5".to_string(),
-                decision: Some(details.decision.as_str().to_string()),
-                source: Some(details.source.as_str().to_string()),
-                port: Some(port),
-            }))
-            .await;
+            NetworkDecisionSource::ModeGuard,
+            NetworkPolicyDecision::Deny,
+            REASON_MITM_REQUIRED,
+            Some(mode),
+            true,
+        )
+        .await;
         let client = client.as_deref().unwrap_or_default();
         warn!(
             "SOCKS blocked; MITM required to enforce HTTPS policy (client={client}, host={host}, mode={mode:?}, hooked_host={host_has_mitm_hooks}, https_target={socks5_tcp_target_is_https})"
         );
-        return Err(policy_denied_error(REASON_MITM_REQUIRED, &details).into());
+        return Err(err.into());
     }
 
     if socks_needs_mitm && let Some(mitm_state) = mitm_state {
@@ -542,39 +483,23 @@ async fn inspect_socks5_udp(
     match state.enabled().await {
         Ok(true) => {}
         Ok(false) => {
-            emit_socks_block_decision_audit_event(
+            let err = deny_socks_request(
                 &state,
-                NetworkDecisionSource::ProxyState,
-                REASON_PROXY_DISABLED,
                 NetworkProtocol::Socks5Udp,
-                host.as_str(),
+                "socks5-udp",
+                &host,
                 port,
                 client.as_deref(),
-            );
-            let details = PolicyDecisionDetails {
-                decision: NetworkPolicyDecision::Deny,
-                reason: REASON_PROXY_DISABLED,
-                source: NetworkDecisionSource::ProxyState,
-                protocol: NetworkProtocol::Socks5Udp,
-                host: &host,
-                port,
-            };
-            let _ = state
-                .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                    host: host.clone(),
-                    reason: REASON_PROXY_DISABLED.to_string(),
-                    client: client.clone(),
-                    method: None,
-                    mode: None,
-                    protocol: "socks5-udp".to_string(),
-                    decision: Some(details.decision.as_str().to_string()),
-                    source: Some(details.source.as_str().to_string()),
-                    port: Some(port),
-                }))
-                .await;
+                NetworkDecisionSource::ProxyState,
+                NetworkPolicyDecision::Deny,
+                REASON_PROXY_DISABLED,
+                None,
+                true,
+            )
+            .await;
             let client = client.as_deref().unwrap_or_default();
             warn!("SOCKS UDP blocked; proxy disabled (client={client}, host={host})");
-            return Err(policy_denied_error(REASON_PROXY_DISABLED, &details));
+            return Err(err);
         }
         Err(err) => {
             error!("failed to read enabled state: {err}");
@@ -584,37 +509,20 @@ async fn inspect_socks5_udp(
 
     match state.network_mode().await {
         Ok(NetworkMode::Limited) => {
-            emit_socks_block_decision_audit_event(
+            return Err(deny_socks_request(
                 &state,
-                NetworkDecisionSource::ModeGuard,
-                REASON_METHOD_NOT_ALLOWED,
                 NetworkProtocol::Socks5Udp,
-                host.as_str(),
+                "socks5-udp",
+                &host,
                 port,
                 client.as_deref(),
-            );
-            let details = PolicyDecisionDetails {
-                decision: NetworkPolicyDecision::Deny,
-                reason: REASON_METHOD_NOT_ALLOWED,
-                source: NetworkDecisionSource::ModeGuard,
-                protocol: NetworkProtocol::Socks5Udp,
-                host: &host,
-                port,
-            };
-            let _ = state
-                .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                    host: host.clone(),
-                    reason: REASON_METHOD_NOT_ALLOWED.to_string(),
-                    client: client.clone(),
-                    method: None,
-                    mode: Some(NetworkMode::Limited),
-                    protocol: "socks5-udp".to_string(),
-                    decision: Some(details.decision.as_str().to_string()),
-                    source: Some(details.source.as_str().to_string()),
-                    port: Some(port),
-                }))
-                .await;
-            return Err(policy_denied_error(REASON_METHOD_NOT_ALLOWED, &details));
+                NetworkDecisionSource::ModeGuard,
+                NetworkPolicyDecision::Deny,
+                REASON_METHOD_NOT_ALLOWED,
+                Some(NetworkMode::Limited),
+                true,
+            )
+            .await);
         }
         Ok(NetworkMode::Full) => {}
         Err(err) => {
@@ -623,16 +531,14 @@ async fn inspect_socks5_udp(
         }
     }
 
-    let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
+    let request = NetworkPolicyRequest {
         protocol: NetworkProtocol::Socks5Udp,
         host: host.clone(),
         port,
         environment_id,
         client_addr: client.clone(),
         method: None,
-        command: None,
-        exec_policy_hint: None,
-    });
+    };
 
     match evaluate_host_policy(&state, policy_decider.as_ref(), &request).await {
         Ok(NetworkDecision::Deny {
@@ -640,30 +546,23 @@ async fn inspect_socks5_udp(
             source,
             decision,
         }) => {
-            let details = PolicyDecisionDetails {
-                decision,
-                reason: &reason,
-                source,
-                protocol: NetworkProtocol::Socks5Udp,
-                host: &host,
+            let err = deny_socks_request(
+                &state,
+                NetworkProtocol::Socks5Udp,
+                "socks5-udp",
+                &host,
                 port,
-            };
-            let _ = state
-                .record_blocked(BlockedRequest::new(BlockedRequestArgs {
-                    host: host.clone(),
-                    reason: reason.clone(),
-                    client: client.clone(),
-                    method: None,
-                    mode: None,
-                    protocol: "socks5-udp".to_string(),
-                    decision: Some(details.decision.as_str().to_string()),
-                    source: Some(details.source.as_str().to_string()),
-                    port: Some(port),
-                }))
-                .await;
+                client.as_deref(),
+                source,
+                decision,
+                &reason,
+                None,
+                false,
+            )
+            .await;
             let client = client.as_deref().unwrap_or_default();
             warn!("SOCKS UDP blocked (client={client}, host={host}, reason={reason})");
-            Err(policy_denied_error(&reason, &details))
+            Err(err)
         }
         Ok(NetworkDecision::Allow) => Ok(RelayResponse {
             maybe_payload: Some(payload),
@@ -676,34 +575,48 @@ async fn inspect_socks5_udp(
     }
 }
 
-fn emit_socks_block_decision_audit_event(
+#[allow(clippy::too_many_arguments)]
+async fn deny_socks_request(
     state: &NetworkProxyState,
-    source: NetworkDecisionSource,
-    reason: &str,
     protocol: NetworkProtocol,
+    protocol_label: &str,
     host: &str,
     port: u16,
-    client_addr: Option<&str>,
-) {
-    emit_block_decision_audit_event(
-        state,
-        BlockDecisionAuditEventArgs {
-            source,
-            reason,
-            protocol,
-            server_address: host,
-            server_port: port,
+    client: Option<&str>,
+    source: NetworkDecisionSource,
+    decision: NetworkPolicyDecision,
+    reason: &str,
+    mode: Option<NetworkMode>,
+    emit_audit: bool,
+) -> io::Error {
+    if emit_audit {
+        emit_block_decision_audit_event(
+            state,
+            BlockDecisionAuditEventArgs {
+                source,
+                reason,
+                protocol,
+                server_address: host,
+                server_port: port,
+                method: None,
+                client_addr: client,
+            },
+        );
+    }
+    let _ = state
+        .record_blocked(BlockedRequest::new(BlockedRequestArgs {
+            host: host.to_string(),
+            reason: reason.to_string(),
+            client: client.map(str::to_string),
             method: None,
-            client_addr,
-        },
-    );
-}
-
-fn policy_denied_error(reason: &str, details: &PolicyDecisionDetails<'_>) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::PermissionDenied,
-        blocked_message_with_policy(reason, details),
-    )
+            mode,
+            protocol: protocol_label.to_string(),
+            decision: Some(decision.as_str().to_string()),
+            source: Some(source.as_str().to_string()),
+            port: Some(port),
+        }))
+        .await;
+    io::Error::new(io::ErrorKind::PermissionDenied, blocked_message(reason))
 }
 
 #[cfg(test)]

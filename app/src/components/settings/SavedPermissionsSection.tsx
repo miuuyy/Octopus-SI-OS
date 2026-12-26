@@ -96,6 +96,7 @@ export function SavedApplicationPermissionsSection() {
     <OcDialog open={removing !== null} onClose={() => { if (!applicationBusy) setRemoving(null); }} size="compact" busy={applicationBusy}>
       <OcDialogHeader title={`Remove “${removing?.display_name ?? ""}” from always-allowed apps?`}
         description={`Octopus will ask to use “${removing?.display_name ?? ""}” in the next computer use task.`} />
+      {applicationError ? <div className="text-sm text-token-error-foreground" role="alert">{applicationError}</div> : null}
       <OcDialogFooter>
         <OcButton disabled={applicationBusy} onClick={() => setRemoving(null)} variant="ghost">Cancel</OcButton>
         <OcButton disabled={applicationBusy} onClick={() => void removeApplication()} tone="danger" variant="primary">Remove</OcButton>

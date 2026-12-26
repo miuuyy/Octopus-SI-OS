@@ -108,7 +108,6 @@ class Receiver : public std::enable_shared_from_this<Receiver> {
   bool authenticated() const;
   bool published() const;
   bool MatchesIdentity(OCTPIPStackIdentity* identity) const;
-  bool HasHost(NSString* host_id, NSString* generation, NSWindow* window) const;
   void RegisterHost(const std::string& host_id, const std::string& generation,
                     const void* window_handle, CGRect anchor, CGRect passthrough,
                     NSArray<OCTPIPStackHostAnchor*>* anchors, OCTPIPStackScope scope,
@@ -116,7 +115,6 @@ class Receiver : public std::enable_shared_from_this<Receiver> {
   id<OCTPIPStackAttachment> AttachToParent(CALayer* parent,
               const std::string& attachment_id, uint64_t generation, CGRect frame);
   void Detach(const std::string& attachment_id, uint64_t generation);
-  void RemoveHost(const std::string& host_id, const std::string& generation);
   void Publish(NSXPCConnection* sender, const Identity& identity,
                uint32_t context_id, CGSize source_size);
   void Prepare(NSXPCConnection* sender, const Identity& identity,

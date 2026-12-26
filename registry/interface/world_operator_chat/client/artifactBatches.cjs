@@ -51,7 +51,10 @@ async function assertExactOperatorClientInterface(octopusHome, interfaceId) {
 
 async function readOperatorChatArtifactBatch(input) {
   const requestedCursor = input.cursor;
-  if (requestedCursor) {
+  if (input.limit === 0) {
+    return { rows: [], cursor: requestedCursor ?? { offset: 0, seq: null } };
+  }
+  if (requestedCursor && (requestedCursor.offset > 0 || requestedCursor.seq !== null)) {
     return readLedgerOperatorRows({
       afterSeq: input.afterSeq,
       cursor: requestedCursor,
@@ -71,6 +74,9 @@ async function readOperatorChatArtifactBatch(input) {
       movementsPath: input.movementsPath,
       runId: input.runId,
     });
+  }
+  if (indexed.stopped) {
+    return { rows: indexed.rows, cursor: indexed.cursor };
   }
   const tail = await readLedgerOperatorRows({
     afterSeq: input.afterSeq,
@@ -98,12 +104,12 @@ async function readSpotlightOperatorRows(input) {
   let database;
   try {
     database = new DatabaseSync(indexPath, { readOnly: true });
-    database.exec("PRAGMA query_only = ON");
+    database.exec("PRAGMA query_only = ON; BEGIN");
     const meta = database.prepare(
       "SELECT key, value FROM index_meta WHERE key IN ('schema_version', 'watermark', 'durable_end_offset')",
     ).all();
     const values = new Map(meta.map((row) => [String(row.key), String(row.value)]));
-    if (values.get("schema_version") !== "3") return null;
+    if (values.get("schema_version") !== "4") return null;
     const watermark = decimalSafeInteger(values.get("watermark"), "ledger index watermark");
     const durableEndOffset = decimalSafeInteger(
       values.get("durable_end_offset"),
@@ -111,11 +117,16 @@ async function readSpotlightOperatorRows(input) {
     );
     const ledgerStat = await fs.stat(input.movementsPath);
     if (durableEndOffset > ledgerStat.size) return null;
-    const rows = database.prepare(
+    const last = database.prepare("SELECT seq FROM movements ORDER BY seq DESC LIMIT 1").get();
+    if (watermark === 0 ? last !== undefined : !last || databaseInteger(last.seq, "ledger index last seq") !== watermark - 1) {
+      return null;
+    }
+    const rawRows = database.prepare(
       `SELECT
         seq, recorded_at_unix_ms, from_kind, from_id, to_kind, to_id,
         artifact_id, artifact_label, artifact_content,
-        runtime_run, runtime_checkpoint, runtime_interface
+        runtime_run, runtime_checkpoint, runtime_interface,
+        start_offset, end_offset
       FROM movements
       WHERE seq > ?
         AND seq < ?
@@ -133,15 +144,27 @@ async function readSpotlightOperatorRows(input) {
       input.interfaceId,
       input.interfaceId,
       input.runId,
-      input.limit + 1,
-    ).map((row) => normalizeIndexedOperatorRow(row, input.interfaceId, input.runId));
-    if (rows.length > input.limit) return null;
+      input.limit,
+    );
+    const rows = [];
+    let stopped = false;
+    let cursor = {
+      offset: durableEndOffset,
+      seq: watermark,
+    };
+    for (const rawRow of rawRows) {
+      const row = normalizeIndexedOperatorRow(rawRow, input.interfaceId, input.runId, durableEndOffset);
+      rows.push(row);
+      if (artifactLabel(row.artifact.id) === LIVE_STREAM_ARTIFACT_LABEL || rows.length >= input.limit) {
+        cursor = row.__ledger_cursor_after;
+        stopped = true;
+        break;
+      }
+    }
     return {
       rows,
-      cursor: {
-        offset: durableEndOffset,
-        seq: watermark,
-      },
+      cursor,
+      stopped,
     };
   } catch {
     return null;
@@ -150,12 +173,17 @@ async function readSpotlightOperatorRows(input) {
   }
 }
 
-function normalizeIndexedOperatorRow(row, interfaceId, runId) {
+function normalizeIndexedOperatorRow(row, interfaceId, runId, durableEndOffset) {
   const seq = databaseInteger(row.seq, "indexed movement seq");
   const recordedAt = databaseInteger(
     row.recorded_at_unix_ms,
     "indexed movement recorded_at_unix_ms",
   );
+  const startOffset = databaseInteger(row.start_offset, "indexed movement start_offset");
+  const endOffset = databaseInteger(row.end_offset, "indexed movement end_offset");
+  if (endOffset <= startOffset || (durableEndOffset !== undefined && endOffset > durableEndOffset)) {
+    throw new Error(`indexed outbound movement ${seq} has an invalid durable byte range`);
+  }
   const artifactId = requiredString(row.artifact_id, "indexed movement artifact_id");
   const label = requiredString(
     row.artifact_label || artifactLabel(artifactId),
@@ -192,6 +220,8 @@ function normalizeIndexedOperatorRow(row, interfaceId, runId) {
       interface: interfaceId,
     },
     label,
+    __ledger_cursor_before: { offset: startOffset, seq },
+    __ledger_cursor_after: { offset: endOffset, seq: seq + 1 },
   };
 }
 

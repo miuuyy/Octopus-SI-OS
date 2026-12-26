@@ -138,7 +138,6 @@ async fn collect_output_until_exit(
     }
 }
 
-#[cfg(unix)]
 async fn wait_for_output_contains(
     output_rx: &mut tokio::sync::broadcast::Receiver<Vec<u8>>,
     needle: &str,
@@ -170,41 +169,6 @@ async fn wait_for_output_contains(
 
     anyhow::bail!(
         "timed out waiting for {needle:?} in PTY output: {:?}",
-        String::from_utf8_lossy(&collected)
-    );
-}
-
-async fn wait_for_python_repl_ready(
-    output_rx: &mut tokio::sync::broadcast::Receiver<Vec<u8>>,
-    timeout_ms: u64,
-    ready_marker: &str,
-) -> anyhow::Result<Vec<u8>> {
-    let mut collected = Vec::new();
-    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_millis(timeout_ms);
-
-    while tokio::time::Instant::now() < deadline {
-        let now = tokio::time::Instant::now();
-        let remaining = deadline.saturating_duration_since(now);
-        match tokio::time::timeout(remaining, output_rx.recv()).await {
-            Ok(Ok(chunk)) => {
-                collected.extend_from_slice(&chunk);
-                if String::from_utf8_lossy(&collected).contains(ready_marker) {
-                    return Ok(collected);
-                }
-            }
-            Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
-            Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
-                anyhow::bail!(
-                    "PTY output closed while waiting for Python REPL readiness: {:?}",
-                    String::from_utf8_lossy(&collected)
-                );
-            }
-            Err(_) => break,
-        }
-    }
-
-    anyhow::bail!(
-        "timed out waiting for Python REPL readiness marker {ready_marker:?} in PTY: {:?}",
         String::from_utf8_lossy(&collected)
     );
 }
@@ -353,7 +317,7 @@ async fn pty_python_repl_emits_output_and_exits() -> anyhow::Result<()> {
     let newline = if cfg!(windows) { "\r\n" } else { "\n" };
     let startup_timeout_ms = if cfg!(windows) { 10_000 } else { 5_000 };
     let mut output =
-        wait_for_python_repl_ready(&mut output_rx, startup_timeout_ms, ready_marker).await?;
+        wait_for_output_contains(&mut output_rx, ready_marker, startup_timeout_ms).await?;
     writer
         .send(format!("print('hello from pty'){newline}").into_bytes())
         .await?;
@@ -1119,7 +1083,6 @@ print('__complete__', flush=True)
 }
 
 #[cfg(unix)]
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pty_terminate_kills_background_children_in_same_process_group() -> anyhow::Result<()> {
     let env_map: HashMap<String, String> = std::env::vars().collect();
@@ -1441,5 +1404,29 @@ async fn pipe_spawn_no_stdin_can_preserve_inherited_fds() -> anyhow::Result<()> 
     read_end.read_to_string(&mut pipe_output)?;
     assert_eq!(pipe_output, "__pipe_preserved__");
 
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pty_spawn_preserves_program_when_arg0_differs() -> anyhow::Result<()> {
+    let env_map: HashMap<String, String> = std::env::vars().collect();
+    let spawned = spawn_pty_process(
+        "/bin/sh",
+        &["-c".to_string(), "printf '__arg0=%s__' \"$0\"".to_string()],
+        Path::new("."),
+        &env_map,
+        &Some("custom-nonexistent-arg0".to_string()),
+        TerminalSize::default(),
+    )
+    .await?;
+    let (_session, output_rx, exit_rx) = combine_spawned_output(spawned);
+    let (output, code) = collect_output_until_exit(output_rx, exit_rx, 5_000).await;
+    let text = String::from_utf8_lossy(&output);
+    assert_eq!(code, 0, "expected sh to run /bin/sh with overridden arg0: {text:?}");
+    assert!(
+        text.contains("__arg0=custom-nonexistent-arg0__"),
+        "expected child argv[0] to match arg0: {text:?}"
+    );
     Ok(())
 }

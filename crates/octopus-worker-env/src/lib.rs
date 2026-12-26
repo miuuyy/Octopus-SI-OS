@@ -14,7 +14,7 @@ mod block_on;
 #[cfg(test)]
 mod contract_test;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -92,12 +92,6 @@ impl std::fmt::Display for WorkerEnvironmentId {
         f.write_str(&self.0)
     }
 }
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct EeIdRef<'a>(pub &'a str);
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct RunIdRef<'a>(pub &'a str);
 
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub struct WekDescriptorHash(pub [u8; 32]);
@@ -222,13 +216,6 @@ impl EnvContext {
             .get(name)
             .cloned()
             .ok_or_else(|| WorkerEnvError::CapExceedsBoundary(name.to_string()))
-    }
-
-    /// The host root-slots the door instance actually exposes — the door leg of
-    /// root-cap formation. A boundary root the door does not resolve here cannot
-    /// enter the formed caps (`WorkerEnvCaps::form`).
-    pub fn provided_root_slots(&self) -> BTreeSet<String> {
-        self.provided_root_bindings().into_keys().collect()
     }
 
     pub fn provided_root_bindings(&self) -> BTreeMap<String, PathBuf> {

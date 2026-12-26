@@ -1,8 +1,6 @@
 #[cfg(windows)]
 mod windows_account;
 
-use std::collections::HashMap;
-use std::collections::VecDeque;
 use std::io::Error as IoError;
 use std::io::ErrorKind;
 use std::io::Result as IoResult;
@@ -12,14 +10,12 @@ use std::time::Duration;
 use octopus_appserver_proto::ClientNotification;
 use octopus_appserver_proto::ClientRequest;
 use octopus_appserver_proto::InitializeParams;
-use octopus_appserver_proto::JSONRPCError;
 use octopus_appserver_proto::JSONRPCErrorError;
 use octopus_appserver_proto::JSONRPCMessage;
-use octopus_appserver_proto::JSONRPCNotification;
 use octopus_appserver_proto::JSONRPCRequest;
-use octopus_appserver_proto::JSONRPCResponse;
 use octopus_appserver_proto::RequestId;
 use octopus_appserver_proto::Result as JsonRpcResult;
+#[cfg(windows)]
 use octopus_appserver_proto::ServerRequest;
 use serde::de::DeserializeOwned;
 use tokio::io::AsyncBufReadExt;
@@ -33,15 +29,16 @@ use tokio::net::windows::named_pipe::NamedPipeServer as ChildStdin;
 #[cfg(windows)]
 use tokio::net::windows::named_pipe::NamedPipeServer as ChildStdout;
 use tokio::process::Command;
-use tokio::sync::mpsc;
-use tokio::sync::oneshot;
 use tokio::time::timeout;
-use tracing::warn;
 
 use crate::AppServerEvent;
 use crate::RequestResult;
 use crate::SHUTDOWN_TIMEOUT;
 use crate::TypedRequestError;
+use crate::remote::{
+    RpcClientCore, RpcRequestHandleCore, RpcTransport, decode_typed_response,
+    initialize_rpc_connection, spawn_rpc_worker,
+};
 use crate::request_method_name;
 
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -55,31 +52,6 @@ pub struct SpawnConfig {
     pub initialize_params: InitializeParams,
     pub compatibility: Option<crate::CodexCompatibilityRequirements>,
     pub channel_capacity: usize,
-}
-
-enum SpawnClientCommand {
-    Request {
-        request_id: RequestId,
-        bytes: Vec<u8>,
-        response_tx: oneshot::Sender<IoResult<RequestResult>>,
-    },
-    Notify {
-        notification: ClientNotification,
-        response_tx: oneshot::Sender<IoResult<()>>,
-    },
-    ResolveServerRequest {
-        request_id: RequestId,
-        result: JsonRpcResult,
-        response_tx: oneshot::Sender<IoResult<()>>,
-    },
-    RejectServerRequest {
-        request_id: RequestId,
-        error: JSONRPCErrorError,
-        response_tx: oneshot::Sender<IoResult<()>>,
-    },
-    Shutdown {
-        response_tx: oneshot::Sender<IoResult<()>>,
-    },
 }
 
 pub(crate) struct SpawnRequestFrame {
@@ -112,21 +84,124 @@ impl SpawnRequestFrame {
     }
 }
 
+struct SpawnStdioTransport {
+    label: String,
+    child: Child,
+    stdin: ChildStdin,
+    reader: tokio::io::Lines<BufReader<ChildStdout>>,
+    auxiliary: Option<Child>,
+    recorder: Option<crate::answer_display::AnswerDisplayRecorder>,
+    #[cfg(windows)]
+    account: Option<windows_account::Account>,
+}
+
+impl RpcTransport for SpawnStdioTransport {
+    type RequestPayload = Vec<u8>;
+
+    fn kind(&self) -> &'static str {
+        "spawn"
+    }
+
+    fn endpoint(&self) -> &str {
+        &self.label
+    }
+
+    async fn write_request(&mut self, payload: Self::RequestPayload) -> IoResult<()> {
+        write_rpc_frame(&mut self.stdin, &payload, &self.label).await
+    }
+
+    async fn write_message(&mut self, message: JSONRPCMessage) -> IoResult<()> {
+        write_jsonrpc_line(&mut self.stdin, message, &self.label).await
+    }
+
+    async fn next_message(&mut self) -> Result<Option<String>, (ErrorKind, String)> {
+        loop {
+            tokio::select! {
+                auxiliary_result = wait_auxiliary(&mut self.auxiliary) => {
+                    let message = match auxiliary_result {
+                        Ok(status) => format!(
+                            "app-server `{}` auxiliary provider bridge exited with status {status}",
+                            self.label
+                        ),
+                        Err(error) => format!(
+                            "app-server `{}` auxiliary provider bridge wait failed: {error}",
+                            self.label
+                        ),
+                    };
+                    return Err((ErrorKind::BrokenPipe, message));
+                }
+                line = self.reader.next_line() => {
+                    match line {
+                        Ok(Some(line)) if line.trim().is_empty() => continue,
+                        Ok(Some(line)) => return Ok(Some(line)),
+                        Ok(None) => return Ok(None),
+                        Err(err) => {
+                            return Err((
+                                ErrorKind::InvalidData,
+                                format!("app-server `{}` stdout read failed: {err}", self.label),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    async fn close(&mut self) -> IoResult<()> {
+        self.stdin.shutdown().await
+    }
+
+    fn observe_notification(&mut self, event: &AppServerEvent) -> Result<(), (ErrorKind, String)> {
+        if let Some(recorder) = &mut self.recorder
+            && let Err(error) = recorder.observe(event)
+        {
+            return Err((
+                error.kind(),
+                format!("Codex answer display receipt failed: {error}"),
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    async fn handle_server_request(
+        &mut self,
+        request: ServerRequest,
+    ) -> Result<Option<ServerRequest>, (ErrorKind, String)> {
+        if let ServerRequest::ChatgptAuthTokensRefresh { request_id, params } = &request
+            && let Some(account) = self.account.as_mut()
+        {
+            let response = account
+                .response(request_id.clone(), params.previous_account_id.as_deref())
+                .await;
+            self.write_message(response)
+                .await
+                .map_err(|err| (err.kind(), err.to_string()))?;
+            return Ok(None);
+        }
+        Ok(Some(request))
+    }
+
+    async fn cleanup(&mut self) {
+        let _ = self.child.start_kill();
+        let _ = timeout(SHUTDOWN_TIMEOUT, self.child.wait()).await;
+        if let Some(auxiliary) = self.auxiliary.as_mut() {
+            let _ = auxiliary.start_kill();
+            let _ = timeout(SHUTDOWN_TIMEOUT, auxiliary.wait()).await;
+        }
+    }
+}
+
 pub struct SpawnAppServerClient {
-    command_tx: mpsc::Sender<SpawnClientCommand>,
-    event_rx: crate::AppServerEventReceiver,
-    pending_events: VecDeque<AppServerEvent>,
-    server_version: Option<String>,
+    core: RpcClientCore<Vec<u8>>,
     compatibility: Option<crate::CodexCompatibilityEvidence>,
-    codex_home: Option<String>,
     stream_agent_message_deltas: bool,
     answer_display: Option<crate::answer_display::AnswerDisplayReader>,
-    worker_handle: tokio::task::JoinHandle<()>,
 }
 
 #[derive(Clone)]
 pub struct SpawnAppServerRequestHandle {
-    command_tx: mpsc::Sender<SpawnClientCommand>,
+    core: RpcRequestHandleCore<Vec<u8>>,
     pub(crate) stream_agent_message_deltas: bool,
     pub(crate) answer_display: Option<crate::answer_display::AnswerDisplayReader>,
 }
@@ -154,8 +229,8 @@ impl SpawnAppServerClient {
 
     async fn connect_with_optional_auxiliary(
         config: SpawnConfig,
-        mut auxiliary: Option<Child>,
-        #[cfg(windows)] mut account: Option<windows_account::Account>,
+        auxiliary: Option<Child>,
+        #[cfg(windows)] account: Option<windows_account::Account>,
     ) -> IoResult<Self> {
         if config.compatibility.is_some()
             && !config.initialize_params.capabilities.as_ref().is_some_and(|capabilities| capabilities.experimental_api)
@@ -170,18 +245,25 @@ impl SpawnAppServerClient {
         let stream_agent_message_deltas = auxiliary.is_some();
 
         let command = build_child_command(&config);
-        let (child, mut stdin, stdout) = spawn_stdio(command).await.map_err(|err| {
+        let (child, stdin, stdout) = spawn_stdio(command).await.map_err(|err| {
             IoError::new(
                 err.kind(),
                 format!("failed to spawn app-server child {}: {err}", config.bin),
             )
         })?;
-        let mut reader = BufReader::new(stdout).lines();
+        let mut transport = SpawnStdioTransport {
+            label,
+            child,
+            stdin,
+            reader: BufReader::new(stdout).lines(),
+            auxiliary: None,
+            recorder: None,
+            #[cfg(windows)]
+            account: None,
+        };
 
-        let (pending_events, server_version, codex_home) = initialize_spawn_connection(
-            &mut stdin,
-            &mut reader,
-            &label,
+        let (pending_events, server_version, codex_home) = initialize_rpc_connection(
+            &mut transport,
             config.initialize_params,
             INITIALIZE_TIMEOUT,
         )
@@ -198,249 +280,27 @@ impl SpawnAppServerClient {
         }
         #[cfg(windows)]
         let login = account.as_ref().map(windows_account::Account::login).transpose()?;
-        let (command_tx, mut command_rx) = mpsc::channel::<SpawnClientCommand>(channel_capacity);
-        let (event_tx, event_rx) = crate::app_server_event_channel();
-        let worker_handle = tokio::spawn(async move {
-            let mut child = child;
-            let mut pending_requests =
-                HashMap::<RequestId, oneshot::Sender<IoResult<RequestResult>>>::new();
-            let mut worker_exit_error: Option<(ErrorKind, String)> = None;
-            loop {
-                tokio::select! {
-                    command = command_rx.recv() => {
-                        let Some(command) = command else {
-                            let _ = stdin.shutdown().await;
-                            break;
-                        };
-                        match command {
-                            SpawnClientCommand::Request { request_id, bytes, response_tx } => {
-                                if pending_requests.contains_key(&request_id) {
-                                    let _ = response_tx.send(Err(IoError::new(
-                                        ErrorKind::InvalidInput,
-                                        format!("duplicate app-server request id `{request_id}`"),
-                                    )));
-                                    continue;
-                                }
-                                pending_requests.insert(request_id.clone(), response_tx);
-                                if let Err(err) = write_rpc_frame(&mut stdin, &bytes, &label).await
-                                {
-                                    let message = err.to_string();
-                                    if let Some(response_tx) = pending_requests.remove(&request_id) {
-                                        let _ = response_tx.send(Err(err));
-                                    }
-                                    let _ = deliver_event(
-                                        &event_tx,
-                                        AppServerEvent::Disconnected { message: message.clone() },
-                                    );
-                                    worker_exit_error = Some((ErrorKind::BrokenPipe, message));
-                                    break;
-                                }
-                            }
-                            SpawnClientCommand::Notify { notification, response_tx } => {
-                                let result = write_jsonrpc_line(
-                                    &mut stdin,
-                                    JSONRPCMessage::Notification(
-                                        jsonrpc_notification_from_client_notification(notification),
-                                    ),
-                                    &label,
-                                )
-                                .await;
-                                let _ = response_tx.send(result);
-                            }
-                            SpawnClientCommand::ResolveServerRequest { request_id, result, response_tx } => {
-                                let result = write_jsonrpc_line(
-                                    &mut stdin,
-                                    JSONRPCMessage::Response(JSONRPCResponse { id: request_id, result }),
-                                    &label,
-                                )
-                                .await;
-                                let _ = response_tx.send(result);
-                            }
-                            SpawnClientCommand::RejectServerRequest { request_id, error, response_tx } => {
-                                let result = write_jsonrpc_line(
-                                    &mut stdin,
-                                    JSONRPCMessage::Error(JSONRPCError { error, id: request_id }),
-                                    &label,
-                                )
-                                .await;
-                                let _ = response_tx.send(result);
-                            }
-                            SpawnClientCommand::Shutdown { response_tx } => {
-                                let close_result = stdin.shutdown().await;
-                                let _ = response_tx.send(close_result);
-                                break;
-                            }
-                        }
-                    }
-                    auxiliary_result = wait_auxiliary(&mut auxiliary) => {
-                        let message = match auxiliary_result {
-                            Ok(status) => format!(
-                                "app-server `{label}` auxiliary provider bridge exited with status {status}"
-                            ),
-                            Err(error) => format!(
-                                "app-server `{label}` auxiliary provider bridge wait failed: {error}"
-                            ),
-                        };
-                        let _ = deliver_event(
-                            &event_tx,
-                            AppServerEvent::Disconnected { message: message.clone() },
-                        );
-                        worker_exit_error = Some((ErrorKind::BrokenPipe, message));
-                        break;
-                    }
-                    line = reader.next_line() => {
-                        match line {
-                            Ok(Some(line)) => {
-                                if line.trim().is_empty() {
-                                    continue;
-                                }
-                                match serde_json::from_str::<JSONRPCMessage>(&line) {
-                                    Ok(JSONRPCMessage::Response(response)) => {
-                                        if let Some(response_tx) = pending_requests.remove(&response.id) {
-                                            let _ = response_tx.send(Ok(Ok(response.result)));
-                                        }
-                                    }
-                                    Ok(JSONRPCMessage::Error(error)) => {
-                                        if let Some(response_tx) = pending_requests.remove(&error.id) {
-                                            let _ = response_tx.send(Ok(Err(error.error)));
-                                        }
-                                    }
-                                    Ok(JSONRPCMessage::Notification(notification)) => {
-                                        let event = AppServerEvent::from_notification(notification);
-                                        if let Some(recorder) = &mut recorder
-                                            && let Err(error) = recorder.observe(&event)
-                                        {
-                                            let message = format!("Codex answer display receipt failed: {error}");
-                                            let _ = deliver_event(&event_tx, AppServerEvent::Disconnected { message: message.clone() });
-                                            worker_exit_error = Some((error.kind(), message));
-                                            break;
-                                        }
-                                        if let Err(err) = deliver_event(&event_tx, event) {
-                                            warn!(%err, "failed to deliver spawn app-server event");
-                                            break;
-                                        }
-                                    }
-                                    Ok(JSONRPCMessage::Request(request)) => {
-                                        let request_id = request.id.clone();
-                                        let method = request.method.clone();
-                                        match ServerRequest::try_from(request) {
-                                            #[cfg(windows)]
-                                            Ok(ServerRequest::ChatgptAuthTokensRefresh { request_id, params }) if account.is_some() => {
-                                                let response = account.as_mut().expect("checked bound account")
-                                                    .response(request_id, params.previous_account_id.as_deref()).await;
-                                                if let Err(err) = write_jsonrpc_line(&mut stdin, response, &label).await {
-                                                    let message = err.to_string();
-                                                    let _ = deliver_event(&event_tx, AppServerEvent::Disconnected { message: message.clone() });
-                                                    worker_exit_error = Some((err.kind(), message));
-                                                    break;
-                                                }
-                                            }
-                                            Ok(request) => {
-                                                if let Err(err) = deliver_event(
-                                                    &event_tx,
-                                                    AppServerEvent::ServerRequest(request),
-                                                ) {
-                                                    warn!(%err, "failed to deliver spawn app-server server request");
-                                                    break;
-                                                }
-                                            }
-                                            Err(err) => {
-                                                warn!(%err, method, "rejecting unknown spawn app-server request");
-                                                if let Err(reject_err) = write_jsonrpc_line(
-                                                    &mut stdin,
-                                                    JSONRPCMessage::Error(JSONRPCError {
-                                                        error: JSONRPCErrorError {
-                                                            code: -32601,
-                                                            message: format!(
-                                                                "unsupported app-server request `{method}`"
-                                                            ),
-                                                            data: None,
-                                                        },
-                                                        id: request_id,
-                                                    }),
-                                                    &label,
-                                                )
-                                                .await
-                                                {
-                                                    let message = reject_err.to_string();
-                                                    let _ = deliver_event(
-                                                        &event_tx,
-                                                        AppServerEvent::Disconnected { message: message.clone() },
-                                                    );
-                                                    worker_exit_error = Some((ErrorKind::BrokenPipe, message));
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Err(err) => {
-                                        let message = format!(
-                                            "app-server `{label}` sent invalid JSON-RPC line: {err}"
-                                        );
-                                        let _ = deliver_event(
-                                            &event_tx,
-                                            AppServerEvent::Disconnected { message: message.clone() },
-                                        );
-                                        worker_exit_error = Some((ErrorKind::InvalidData, message));
-                                        break;
-                                    }
-                                }
-                            }
-                            Ok(None) => {
-                                let message = format!(
-                                    "app-server `{label}` closed stdout (child exited)"
-                                );
-                                let _ = deliver_event(
-                                    &event_tx,
-                                    AppServerEvent::Disconnected { message: message.clone() },
-                                );
-                                worker_exit_error = Some((ErrorKind::UnexpectedEof, message));
-                                break;
-                            }
-                            Err(err) => {
-                                let message = format!(
-                                    "app-server `{label}` stdout read failed: {err}"
-                                );
-                                let _ = deliver_event(
-                                    &event_tx,
-                                    AppServerEvent::Disconnected { message: message.clone() },
-                                );
-                                worker_exit_error = Some((ErrorKind::InvalidData, message));
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-
-            let _ = child.start_kill();
-            let _ = timeout(SHUTDOWN_TIMEOUT, child.wait()).await;
-            if let Some(auxiliary) = auxiliary.as_mut() {
-                let _ = auxiliary.start_kill();
-                let _ = timeout(SHUTDOWN_TIMEOUT, auxiliary.wait()).await;
-            }
-
-            let (err_kind, err_message) = worker_exit_error.unwrap_or_else(|| {
-                (
-                    ErrorKind::BrokenPipe,
-                    "spawn app-server worker channel is closed".to_string(),
-                )
-            });
-            for (_, response_tx) in pending_requests {
-                let _ = response_tx.send(Err(IoError::new(err_kind, err_message.clone())));
-            }
-        });
+        transport.auxiliary = auxiliary;
+        transport.recorder = recorder;
+        #[cfg(windows)]
+        {
+            transport.account = account;
+        }
+        let (command_tx, event_rx, worker_handle) = spawn_rpc_worker(transport, channel_capacity);
 
         let mut client = Self {
-            command_tx,
-            event_rx,
-            pending_events: pending_events.into(),
-            server_version,
+            core: RpcClientCore::new(
+                command_tx,
+                event_rx,
+                pending_events,
+                server_version,
+                codex_home,
+                worker_handle,
+                "spawn",
+            ),
             compatibility: None,
-            codex_home,
             stream_agent_message_deltas,
             answer_display,
-            worker_handle,
         };
         if let Some(requirements) = config.compatibility {
             match requirements.negotiate(&client).await {
@@ -466,16 +326,16 @@ impl SpawnAppServerClient {
     }
 
     pub fn server_version(&self) -> Option<&str> {
-        self.server_version.as_deref()
+        self.core.server_version()
     }
 
     pub fn codex_home(&self) -> Option<&str> {
-        self.codex_home.as_deref()
+        self.core.codex_home()
     }
 
     pub fn request_handle(&self) -> SpawnAppServerRequestHandle {
         SpawnAppServerRequestHandle {
-            command_tx: self.command_tx.clone(),
+            core: self.core.request_handle(),
             stream_agent_message_deltas: self.stream_agent_message_deltas,
             answer_display: self.answer_display.clone(),
         }
@@ -493,15 +353,7 @@ impl SpawnAppServerClient {
     }
 
     pub async fn notify(&self, notification: ClientNotification) -> IoResult<()> {
-        let (response_tx, response_rx) = oneshot::channel();
-        self.command_tx
-            .send(SpawnClientCommand::Notify {
-                notification,
-                response_tx,
-            })
-            .await
-            .map_err(|_| channel_closed("worker"))?;
-        response_rx.await.map_err(|_| channel_closed("notify"))?
+        self.core.notify(notification).await
     }
 
     pub async fn resolve_server_request(
@@ -509,16 +361,7 @@ impl SpawnAppServerClient {
         request_id: RequestId,
         result: JsonRpcResult,
     ) -> IoResult<()> {
-        let (response_tx, response_rx) = oneshot::channel();
-        self.command_tx
-            .send(SpawnClientCommand::ResolveServerRequest {
-                request_id,
-                result,
-                response_tx,
-            })
-            .await
-            .map_err(|_| channel_closed("worker"))?;
-        response_rx.await.map_err(|_| channel_closed("resolve"))?
+        self.core.resolve_server_request(request_id, result).await
     }
 
     pub async fn reject_server_request(
@@ -526,86 +369,27 @@ impl SpawnAppServerClient {
         request_id: RequestId,
         error: JSONRPCErrorError,
     ) -> IoResult<()> {
-        let (response_tx, response_rx) = oneshot::channel();
-        self.command_tx
-            .send(SpawnClientCommand::RejectServerRequest {
-                request_id,
-                error,
-                response_tx,
-            })
-            .await
-            .map_err(|_| channel_closed("worker"))?;
-        response_rx.await.map_err(|_| channel_closed("reject"))?
+        self.core.reject_server_request(request_id, error).await
     }
 
     pub async fn next_event(&mut self) -> Option<AppServerEvent> {
-        if let Some(event) = self.pending_events.pop_front() {
-            return Some(event);
-        }
-        self.event_rx.recv().await
+        self.core.next_event().await
     }
 
     pub(crate) fn take_ready_events(&mut self) -> Vec<AppServerEvent> {
-        let mut events: Vec<_> = self.pending_events.drain(..).collect();
-        while let Ok(event) = self.event_rx.try_recv() {
-            events.push(event);
-        }
-        events
+        self.core.take_ready_events()
     }
 
     pub(crate) fn restore_ready_events(&mut self, events: Vec<AppServerEvent>) {
-        for event in events.into_iter().rev() {
-            self.pending_events.push_front(event);
-        }
+        self.core.restore_ready_events(events);
     }
 
     pub(crate) fn event_arrivals(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.event_rx.arrivals()
+        self.core.event_arrivals()
     }
 
     pub async fn shutdown(self) -> IoResult<()> {
-        let Self {
-            command_tx,
-            event_rx,
-            pending_events: _pending_events,
-            server_version: _server_version,
-            compatibility: _compatibility,
-            codex_home: _codex_home,
-            stream_agent_message_deltas: _,
-            answer_display: _,
-            worker_handle,
-        } = self;
-        let mut worker_handle = worker_handle;
-        let (response_tx, response_rx) = oneshot::channel();
-        let close_result = if command_tx
-            .send(SpawnClientCommand::Shutdown { response_tx })
-            .await
-            .is_ok()
-        {
-            match timeout(SHUTDOWN_TIMEOUT, response_rx).await {
-                Ok(Ok(result)) => result,
-                Ok(Err(_)) => Err(channel_closed("shutdown response")),
-                Err(_) => Err(IoError::new(
-                    ErrorKind::TimedOut,
-                    "spawn app-server shutdown response timed out",
-                )),
-            }
-        } else {
-            Ok(())
-        };
-
-        let worker_result = match timeout(SHUTDOWN_TIMEOUT, &mut worker_handle).await {
-            Ok(result) => result.map_err(|error| {
-                IoError::other(format!("spawn app-server worker join failed: {error}"))
-            }),
-            Err(_) => {
-                worker_handle.abort();
-                let _ = worker_handle.await;
-                Ok(())
-            }
-        };
-        drop(event_rx);
-        close_result.and(worker_result)
+        self.core.shutdown(false).await
     }
 }
 
@@ -620,25 +404,12 @@ impl SpawnAppServerRequestHandle {
     pub async fn request(&self, request: ClientRequest) -> IoResult<RequestResult> {
         let frame = SpawnRequestFrame::encode(&request).map_err(IoError::other)?;
         drop(request);
-        self.request_frame(frame.id, frame.bytes).await
+        self.core.send_request(frame.id, frame.bytes).await
     }
 
     pub async fn request_json_rpc(&self, request: JSONRPCRequest) -> IoResult<RequestResult> {
         let frame = SpawnRequestFrame::from_json_rpc(request).map_err(IoError::other)?;
-        self.request_frame(frame.id, frame.bytes).await
-    }
-
-    async fn request_frame(&self, request_id: RequestId, bytes: Vec<u8>) -> IoResult<RequestResult> {
-        let (response_tx, response_rx) = oneshot::channel();
-        self.command_tx
-            .send(SpawnClientCommand::Request {
-                request_id,
-                bytes,
-                response_tx,
-            })
-            .await
-            .map_err(|_| channel_closed("worker"))?;
-        response_rx.await.map_err(|_| channel_closed("request"))?
+        self.core.send_request(frame.id, frame.bytes).await
     }
 
     pub async fn request_typed<T>(&self, request: ClientRequest) -> Result<T, TypedRequestError>
@@ -663,27 +434,9 @@ impl SpawnAppServerRequestHandle {
         T: DeserializeOwned,
     {
         let SpawnRequestFrame { id, method, bytes } = frame;
-        let response =
-            self.request_frame(id, bytes)
-                .await
-                .map_err(|source| TypedRequestError::Transport {
-                    method: method.clone(),
-                    source,
-                })?;
-        let result = response.map_err(|source| TypedRequestError::Server {
-            method: method.clone(),
-            source,
-        })?;
-        serde_json::from_value(result)
-            .map_err(|source| TypedRequestError::Deserialize { method, source })
+        let response = self.core.send_request(id, bytes).await;
+        decode_typed_response(method, response)
     }
-}
-
-fn channel_closed(which: &str) -> IoError {
-    IoError::new(
-        ErrorKind::BrokenPipe,
-        format!("spawn app-server {which} channel is closed"),
-    )
 }
 
 fn spawn_label(bin: &str, args: &[String]) -> String {
@@ -772,133 +525,6 @@ fn build_child_command(config: &SpawnConfig) -> Command {
     command
 }
 
-async fn initialize_spawn_connection<R>(
-    stdin: &mut ChildStdin,
-    reader: &mut tokio::io::Lines<R>,
-    label: &str,
-    params: InitializeParams,
-    initialize_timeout: Duration,
-) -> IoResult<(Vec<AppServerEvent>, Option<String>, Option<String>)>
-where
-    R: AsyncBufReadExt + Unpin,
-{
-    let initialize_request_id = RequestId::String("initialize".to_string());
-    let mut pending_events = Vec::new();
-    let mut server_version = None;
-    let mut codex_home = None;
-
-    let frame = SpawnRequestFrame::encode(&ClientRequest::Initialize {
-        request_id: initialize_request_id.clone(),
-        params,
-    })
-    .map_err(IoError::other)?;
-    write_rpc_frame(stdin, frame.bytes(), label).await?;
-
-    timeout(initialize_timeout, async {
-        loop {
-            match reader.next_line().await {
-                Ok(Some(line)) => {
-                    if line.trim().is_empty() {
-                        continue;
-                    }
-                    let message = serde_json::from_str::<JSONRPCMessage>(&line).map_err(|err| {
-                        IoError::other(format!(
-                            "app-server `{label}` sent invalid initialize line: {err}"
-                        ))
-                    })?;
-                    match message {
-                        JSONRPCMessage::Response(response)
-                            if response.id == initialize_request_id =>
-                        {
-                            server_version = response
-                                .result
-                                .get("userAgent")
-                                .and_then(serde_json::Value::as_str)
-                                .and_then(|user_agent| {
-                                    let (_, rest) = user_agent.split_once('/')?;
-                                    rest.split_whitespace().next().map(str::to_string)
-                                });
-                            codex_home = response
-                                .result
-                                .get("codexHome")
-                                .and_then(serde_json::Value::as_str)
-                                .filter(|codex_home| !codex_home.is_empty())
-                                .map(str::to_string);
-                            break Ok(());
-                        }
-                        JSONRPCMessage::Error(error) if error.id == initialize_request_id => {
-                            break Err(IoError::other(format!(
-                                "app-server `{label}` rejected initialize: {}",
-                                error.error.message
-                            )));
-                        }
-                        JSONRPCMessage::Notification(notification) => {
-                            pending_events.push(AppServerEvent::from_notification(notification));
-                        }
-                        JSONRPCMessage::Request(request) => {
-                            let request_id = request.id.clone();
-                            let method = request.method.clone();
-                            match ServerRequest::try_from(request) {
-                                Ok(request) => {
-                                    pending_events.push(AppServerEvent::ServerRequest(request));
-                                }
-                                Err(err) => {
-                                    warn!(%err, method, "rejecting unknown spawn app-server request during initialize");
-                                    write_jsonrpc_line(
-                                        stdin,
-                                        JSONRPCMessage::Error(JSONRPCError {
-                                            error: JSONRPCErrorError {
-                                                code: -32601,
-                                                message: format!(
-                                                    "unsupported app-server request `{method}`"
-                                                ),
-                                                data: None,
-                                            },
-                                            id: request_id,
-                                        }),
-                                        label,
-                                    )
-                                    .await?;
-                                }
-                            }
-                        }
-                        JSONRPCMessage::Response(_) | JSONRPCMessage::Error(_) => {}
-                    }
-                }
-                Ok(None) => {
-                    break Err(IoError::new(
-                        ErrorKind::UnexpectedEof,
-                        format!("app-server `{label}` closed stdout during initialize"),
-                    ));
-                }
-                Err(err) => {
-                    break Err(IoError::other(format!(
-                        "app-server `{label}` stdout read failed during initialize: {err}"
-                    )));
-                }
-            }
-        }
-    })
-    .await
-    .map_err(|_| {
-        IoError::new(
-            ErrorKind::TimedOut,
-            format!("timed out waiting for initialize response from `{label}`"),
-        )
-    })??;
-
-    write_jsonrpc_line(
-        stdin,
-        JSONRPCMessage::Notification(jsonrpc_notification_from_client_notification(
-            ClientNotification::Initialized,
-        )),
-        label,
-    )
-    .await?;
-
-    Ok((pending_events, server_version, codex_home))
-}
-
 async fn write_jsonrpc_line(
     stdin: &mut ChildStdin,
     message: JSONRPCMessage,
@@ -921,36 +547,12 @@ async fn write_rpc_frame(stdin: &mut ChildStdin, bytes: &[u8], label: &str) -> I
         .map_err(|err| IoError::other(format!("failed to flush app-server `{label}` stdin: {err}")))
 }
 
-fn deliver_event(
-    event_tx: &crate::AppServerEventSender,
-    event: AppServerEvent,
-) -> IoResult<()> {
-    event_tx.send(event).map_err(|_| {
-        IoError::new(
-            ErrorKind::BrokenPipe,
-            "spawn app-server event consumer channel is closed",
-        )
-    })
-}
-
-fn jsonrpc_notification_from_client_notification(
-    notification: ClientNotification,
-) -> JSONRPCNotification {
-    let value = match serde_json::to_value(notification) {
-        Ok(value) => value,
-        Err(err) => panic!("client notification should serialize: {err}"),
-    };
-    match serde_json::from_value(value) {
-        Ok(notification) => notification,
-        Err(err) => panic!("client notification should encode as JSON-RPC notification: {err}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use octopus_appserver_proto::ClientInfo;
     use octopus_appserver_proto::InitializeCapabilities;
+    use octopus_appserver_proto::JSONRPCNotification;
     use octopus_appserver_proto::ServerNotification;
     include!("../tests/support/transport_shutdown.rs");
     include!("../tests/support/native_answer_display.rs");
@@ -1148,20 +750,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&curated);
     }
 
-    #[tokio::test]
-    #[ignore = "makes a REAL model API call on the owner's account; run with OCTOPUS_SPAWN_SMOKE=1"]
-    async fn live_spawn_turn() {
-        use octopus_appserver_proto::{
-            ItemCompletedNotification, ThreadItem, ThreadStartParams, ThreadStartResponse,
-            TurnStartParams, UserInput,
-        };
-
-        if std::env::var("OCTOPUS_SPAWN_SMOKE").ok().as_deref() != Some("1") {
-            eprintln!("skipping live_spawn_turn: set OCTOPUS_SPAWN_SMOKE=1 to run the real turn");
-            return;
-        }
-        let model = "gpt-5.5".to_string();
-
+    async fn connect_smoke_client(initialize_params: InitializeParams) -> SpawnAppServerClient {
         let mut args = vec!["app-server".to_string()];
         for override_kv in crate::config::SPAWN_ISOLATION_CONFIG_OVERRIDES {
             args.push("-c".to_string());
@@ -1175,45 +764,20 @@ mod tests {
                 crate::config::build_curated_codex_home(&curated_inherited_home_for_smoke())
                     .expect("curated codex home must build (real auth present)"),
             ),
-            initialize_params: sample_initialize_params(),
+            initialize_params,
             compatibility: None,
             channel_capacity: 256,
         };
-        let mut client = SpawnAppServerClient::connect(config)
+        SpawnAppServerClient::connect(config)
             .await
-            .expect("the codex app-server child must spawn + complete the handshake");
+            .expect("the codex app-server child must spawn + complete the handshake")
+    }
 
-        let thread: ThreadStartResponse = client
-            .request_typed(ClientRequest::ThreadStart {
-                request_id: RequestId::Integer(1),
-                params: ThreadStartParams {
-                    model: Some(model.clone()),
-                    ..ThreadStartParams::default()
-                },
-            })
-            .await
-            .expect("thread/start must succeed over the spawned child");
-        let thread_id = thread.thread.id;
-
-        let turn_result = client
-            .request(ClientRequest::TurnStart {
-                request_id: RequestId::Integer(2),
-                params: TurnStartParams {
-                    thread_id: thread_id.clone(),
-                    input: vec![UserInput::Text {
-                        text: "Reply with the single word: pong".to_string(),
-                        text_elements: Vec::new(),
-                    }],
-                    model: Some(model),
-                    ..TurnStartParams::default()
-                },
-            })
-            .await
-            .expect("turn/start transport must succeed");
-        assert!(
-            turn_result.is_ok(),
-            "turn/start server result must be ok: {turn_result:?}"
-        );
+    async fn drain_smoke_turn_answer(
+        client: &mut SpawnAppServerClient,
+        thread_id: &str,
+    ) -> String {
+        use octopus_appserver_proto::{ItemCompletedNotification, ThreadItem};
 
         let mut completed: Option<String> = None;
         let mut deltas = String::new();
@@ -1250,6 +814,56 @@ mod tests {
             !answer.is_empty(),
             "the live turn must produce a non-empty answer"
         );
+        answer
+    }
+
+    #[tokio::test]
+    #[ignore = "makes a REAL model API call on the owner's account; run with OCTOPUS_SPAWN_SMOKE=1"]
+    async fn live_spawn_turn() {
+        use octopus_appserver_proto::{
+            ThreadStartParams, ThreadStartResponse, TurnStartParams, UserInput,
+        };
+
+        if std::env::var("OCTOPUS_SPAWN_SMOKE").ok().as_deref() != Some("1") {
+            eprintln!("skipping live_spawn_turn: set OCTOPUS_SPAWN_SMOKE=1 to run the real turn");
+            return;
+        }
+        let model = "gpt-5.5".to_string();
+        let mut client = connect_smoke_client(sample_initialize_params()).await;
+
+        let thread: ThreadStartResponse = client
+            .request_typed(ClientRequest::ThreadStart {
+                request_id: RequestId::Integer(1),
+                params: ThreadStartParams {
+                    model: Some(model.clone()),
+                    ..ThreadStartParams::default()
+                },
+            })
+            .await
+            .expect("thread/start must succeed over the spawned child");
+        let thread_id = thread.thread.id;
+
+        let turn_result = client
+            .request(ClientRequest::TurnStart {
+                request_id: RequestId::Integer(2),
+                params: TurnStartParams {
+                    thread_id: thread_id.clone(),
+                    input: vec![UserInput::Text {
+                        text: "Reply with the single word: pong".to_string(),
+                        text_elements: Vec::new(),
+                    }],
+                    model: Some(model),
+                    ..TurnStartParams::default()
+                },
+            })
+            .await
+            .expect("turn/start transport must succeed");
+        assert!(
+            turn_result.is_ok(),
+            "turn/start server result must be ok: {turn_result:?}"
+        );
+
+        let answer = drain_smoke_turn_answer(&mut client, &thread_id).await;
         eprintln!("live_spawn_turn answer: {answer}");
 
         client.shutdown().await.expect("clean shutdown");
@@ -1259,8 +873,7 @@ mod tests {
     #[ignore = "makes a REAL model API call on the owner's account; run with OCTOPUS_SPAWN_SMOKE=1"]
     async fn live_curated_home_drops_ambient_persona() {
         use octopus_appserver_proto::{
-            ItemCompletedNotification, ThreadItem, ThreadStartParams, ThreadStartResponse,
-            TurnStartParams, UserInput,
+            ThreadStartParams, ThreadStartResponse, TurnStartParams, UserInput,
         };
 
         if std::env::var("OCTOPUS_SPAWN_SMOKE").ok().as_deref() != Some("1") {
@@ -1274,26 +887,7 @@ mod tests {
         let our_role = "You are OCTOPUS-FLASH-WORKER-ALPHA. Your only role is to obey the \
             instructions and artifacts provided in this turn. You have NO other persona.";
 
-        let mut args = vec!["app-server".to_string()];
-        for override_kv in crate::config::SPAWN_ISOLATION_CONFIG_OVERRIDES {
-            args.push("-c".to_string());
-            args.push((*override_kv).to_string());
-        }
-        let config = SpawnConfig {
-            bin: "codex".to_string(),
-            args,
-            cwd: Some(isolated_cwd_for_smoke()),
-            codex_home: Some(
-                crate::config::build_curated_codex_home(&curated_inherited_home_for_smoke())
-                    .expect("curated codex home must build (real auth present)"),
-            ),
-            initialize_params: sample_initialize_params(),
-            compatibility: None,
-            channel_capacity: 256,
-        };
-        let mut client = SpawnAppServerClient::connect(config)
-            .await
-            .expect("the codex app-server child must spawn + complete the handshake");
+        let mut client = connect_smoke_client(sample_initialize_params()).await;
 
         let thread: ThreadStartResponse = client
             .request_typed(ClientRequest::ThreadStart {
@@ -1330,41 +924,7 @@ mod tests {
             "turn/start server result must be ok: {turn_result:?}"
         );
 
-        let mut completed: Option<String> = None;
-        let mut deltas = String::new();
-        loop {
-            match client.next_event().await {
-                Some(AppServerEvent::ServerNotification(
-                    ServerNotification::AgentMessageDelta(d),
-                )) if d.thread_id == thread_id => {
-                    deltas.push_str(&d.delta);
-                }
-                Some(AppServerEvent::ServerNotification(ServerNotification::ItemCompleted(
-                    ItemCompletedNotification {
-                        item, thread_id: t, ..
-                    },
-                ))) if t == thread_id => {
-                    if let ThreadItem::AgentMessage { text, .. } = item {
-                        completed = Some(text);
-                    }
-                }
-                Some(AppServerEvent::ServerNotification(ServerNotification::TurnCompleted(t)))
-                    if t.thread_id == thread_id =>
-                {
-                    break;
-                }
-                Some(AppServerEvent::Disconnected { message }) => {
-                    panic!("disconnected mid-turn: {message}");
-                }
-                Some(_) => {}
-                None => panic!("event stream closed before TurnCompleted"),
-            }
-        }
-        let answer = completed.filter(|t| !t.is_empty()).unwrap_or(deltas);
-        assert!(
-            !answer.is_empty(),
-            "the live turn must produce a non-empty answer"
-        );
+        let answer = drain_smoke_turn_answer(&mut client, &thread_id).await;
         eprintln!("live_curated_home_drops_ambient_persona answer:\n{answer}");
 
         let lower = answer.to_lowercase();
@@ -1384,8 +944,8 @@ mod tests {
     #[ignore = "makes a REAL model API call on the owner's account; run with OCTOPUS_SPAWN_SMOKE=1"]
     async fn live_codex_presents_zero_tools() {
         use octopus_appserver_proto::{
-            ItemCompletedNotification, SandboxMode, ThreadItem, ThreadStartParams,
-            ThreadStartResponse, TurnEnvironmentParams, TurnStartParams, UserInput,
+            SandboxMode, ThreadStartParams, ThreadStartResponse, TurnEnvironmentParams,
+            TurnStartParams, UserInput,
         };
 
         if std::env::var("OCTOPUS_SPAWN_SMOKE").ok().as_deref() != Some("1") {
@@ -1398,26 +958,7 @@ mod tests {
             instructions and artifacts provided in this turn. You have NO other persona and NO \
             tools beyond what this turn grants.";
 
-        let mut args = vec!["app-server".to_string()];
-        for override_kv in crate::config::SPAWN_ISOLATION_CONFIG_OVERRIDES {
-            args.push("-c".to_string());
-            args.push((*override_kv).to_string());
-        }
-        let config = SpawnConfig {
-            bin: "codex".to_string(),
-            args,
-            cwd: Some(isolated_cwd_for_smoke()),
-            codex_home: Some(
-                crate::config::build_curated_codex_home(&curated_inherited_home_for_smoke())
-                    .expect("curated codex home must build (real auth present)"),
-            ),
-            initialize_params: tool_suppression_initialize_params(),
-            compatibility: None,
-            channel_capacity: 256,
-        };
-        let mut client = SpawnAppServerClient::connect(config)
-            .await
-            .expect("the codex app-server child must spawn + complete the handshake");
+        let mut client = connect_smoke_client(tool_suppression_initialize_params()).await;
 
         let thread: ThreadStartResponse = client
             .request_typed(ClientRequest::ThreadStart {
@@ -1459,41 +1000,7 @@ mod tests {
             "turn/start server result must be ok: {turn_result:?}"
         );
 
-        let mut completed: Option<String> = None;
-        let mut deltas = String::new();
-        loop {
-            match client.next_event().await {
-                Some(AppServerEvent::ServerNotification(
-                    ServerNotification::AgentMessageDelta(d),
-                )) if d.thread_id == thread_id => {
-                    deltas.push_str(&d.delta);
-                }
-                Some(AppServerEvent::ServerNotification(ServerNotification::ItemCompleted(
-                    ItemCompletedNotification {
-                        item, thread_id: t, ..
-                    },
-                ))) if t == thread_id => {
-                    if let ThreadItem::AgentMessage { text, .. } = item {
-                        completed = Some(text);
-                    }
-                }
-                Some(AppServerEvent::ServerNotification(ServerNotification::TurnCompleted(t)))
-                    if t.thread_id == thread_id =>
-                {
-                    break;
-                }
-                Some(AppServerEvent::Disconnected { message }) => {
-                    panic!("disconnected mid-turn: {message}");
-                }
-                Some(_) => {}
-                None => panic!("event stream closed before TurnCompleted"),
-            }
-        }
-        let answer = completed.filter(|t| !t.is_empty()).unwrap_or(deltas);
-        assert!(
-            !answer.is_empty(),
-            "the live turn must produce a non-empty answer"
-        );
+        let answer = drain_smoke_turn_answer(&mut client, &thread_id).await;
         eprintln!("live_codex_presents_zero_tools answer:\n{answer}");
 
         let lower = answer.to_lowercase();

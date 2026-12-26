@@ -25,7 +25,6 @@ enum DesktopPasteFormat {
         guard text.utf8.count <= 1_048_576 else {
             throw DesktopFailure(code: "invalid_paste_representation", message: "Paste source exceeds the native request bound")
         }
-        if format == .text { return try DesktopPasteRepresentations.text(text) }
         let html: String
         switch format {
         case .markdown:
@@ -33,7 +32,7 @@ enum DesktopPasteFormat {
         case .html:
             html = text
         case .text:
-            throw DesktopFailure(code: "invalid_paste_representation", message: "Rich conversion requires Markdown or HTML")
+            return try DesktopPasteRepresentations.text(text)
         }
         try Task.checkCancellation()
         try check()
