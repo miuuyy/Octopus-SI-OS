@@ -56,6 +56,7 @@ export type ClientSurfaceDescriptor = {
   label: string;
   labelKey?: MessageKey;
   description?: string;
+  descriptionKey?: MessageKey;
   glyph: GlyphName;
   rendererKind: SurfaceRendererKind;
   order: number;

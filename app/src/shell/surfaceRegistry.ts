@@ -81,6 +81,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "applications",
     label: "Applications",
+    labelKey: "nav.applications",
     glyph: "storefront",
     rendererKind: "builtin.applications",
     order: 65,
@@ -94,6 +95,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "drivers",
     label: "Drivers",
+    labelKey: "nav.drivers",
     glyph: "driversRail",
     rendererKind: "builtin.drivers",
     order: 70,
@@ -107,6 +109,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "chat",
     label: "Tasks",
+    labelKey: "nav.tasks",
     glyph: "tasks",
     rendererKind: "builtin.chat",
     order: 50,
@@ -121,6 +124,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "voice",
     label: "Home",
+    labelKey: "nav.home",
     glyph: "home",
     rendererKind: "builtin.voice",
     order: 55,
@@ -135,6 +139,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "inbox",
     label: "Inbox",
+    labelKey: "nav.inbox",
     glyph: "bell",
     rendererKind: "builtin.inbox",
     order: 58,
@@ -149,6 +154,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "scheduled",
     label: "Triggers",
+    labelKey: "shell.tasksView.triggers",
     glyph: "scheduled",
     rendererKind: "builtin.scheduled",
     order: 60,
@@ -169,11 +175,12 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
  */
 function localizedSurface(surface: ClientSurfaceDescriptor, t: Translate): ClientSurfaceDescriptor {
   const label = surface.labelKey ? t(surface.labelKey) : surface.label;
+  const description = surface.descriptionKey ? t(surface.descriptionKey) : surface.description;
   const searchPlaceholder = surface.chrome.searchPlaceholderKey
     ? t(surface.chrome.searchPlaceholderKey)
     : surface.chrome.searchPlaceholder;
-  if (label === surface.label && searchPlaceholder === surface.chrome.searchPlaceholder) return surface;
-  return { ...surface, label, chrome: { ...surface.chrome, searchPlaceholder } };
+  if (label === surface.label && description === surface.description && searchPlaceholder === surface.chrome.searchPlaceholder) return surface;
+  return { ...surface, label, description, chrome: { ...surface.chrome, searchPlaceholder } };
 }
 
 export function useClientSurfaces(accessProfile: import("../electron").OctopusClientAccessProfile): SurfaceRegistryState {

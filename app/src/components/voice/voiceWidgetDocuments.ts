@@ -1,6 +1,8 @@
 import type { GlyphName } from "../IconGlyphs";
 import type { AdmittedClientSurfaceDocument, ClientSurfaceDocument, ClientSurfaceNode, ClientSurfaceTone } from "../../client-surfaces/types";
 import { admitClientSurfaceDocument } from "../../client-surfaces/validation";
+import type { Translate } from "../../i18n/I18nProvider";
+import { formatMessage } from "../../i18n/catalog";
 
 export type VoiceWidgetItem = {
   detail?: string;
@@ -42,7 +44,7 @@ export function buildVoiceWidgetDocuments(input: {
   scheduled: UpcomingScheduledWidgetItem[];
   taskProgress: TaskProgressWidget;
   tools: VoiceWidgetItem[];
-}): AdmittedClientSurfaceDocument[] {
+}, t: Translate = (key, params) => formatMessage("en", key, params)): AdmittedClientSurfaceDocument[] {
   return [
     compileWidget({
       schema: "octopus.client_surface",
@@ -50,7 +52,7 @@ export function buildVoiceWidgetDocuments(input: {
       release_channel: "lab",
       id: "builtin.voice.live-context",
       revision: 5,
-      title: "Live context",
+      title: t("home.widget.liveContext"),
       glyph: "layers",
       target: {
         kind: "voice.widget",
@@ -78,7 +80,7 @@ export function buildVoiceWidgetDocuments(input: {
               label: item.label,
               tone: item.tone,
               value: item.detail || "—",
-            })),
+            }), t),
           ],
         },
       },
@@ -89,7 +91,7 @@ export function buildVoiceWidgetDocuments(input: {
       release_channel: "lab",
       id: "builtin.voice.insights",
       revision: 4,
-      title: "Insights",
+      title: t("home.widget.insights"),
       glyph: "insights",
       target: {
         kind: "voice.widget",
@@ -142,7 +144,7 @@ export function buildVoiceWidgetDocuments(input: {
       release_channel: "lab",
       id: "builtin.voice.task-progress",
       revision: 3,
-      title: "Task progress",
+      title: t("home.widget.taskProgress"),
       glyph: "progress",
       header: { show_glyph: true, tone: "accent" },
       target: {
@@ -167,17 +169,17 @@ export function buildVoiceWidgetDocuments(input: {
           gap: "none",
           children: input.taskProgress.unseenDone + input.taskProgress.running + input.taskProgress.waiting
             + input.taskProgress.scheduled + input.taskProgress.failed === 0
-            ? [{ type: "text", value: "No tasks yet", role: "caption", tone: "muted" }]
+            ? [{ type: "text", value: t("shell.sidebar.noTasksYet"), role: "caption", tone: "muted" }]
             : [{
             type: "donut",
             value: input.taskProgress.completion,
-            label: "Complete",
+            label: t("home.widget.complete"),
             segments: [
-              { label: "Done", value: input.taskProgress.unseenDone, tone: "positive" },
-              { label: "Running", value: input.taskProgress.running, tone: "accent" },
-              { label: "Waiting", value: input.taskProgress.waiting, tone: "warning" },
-              { label: "Failed", value: input.taskProgress.failed, tone: "danger" },
-              { label: "Scheduled", value: input.taskProgress.scheduled, tone: "muted" },
+              { label: t("common.done"), value: input.taskProgress.unseenDone, tone: "positive" },
+              { label: t("status.running"), value: input.taskProgress.running, tone: "accent" },
+              { label: t("chat.activity.waiting"), value: input.taskProgress.waiting, tone: "warning" },
+              { label: t("status.failed"), value: input.taskProgress.failed, tone: "danger" },
+              { label: t("home.widget.scheduled"), value: input.taskProgress.scheduled, tone: "muted" },
             ],
           }],
         },
@@ -189,7 +191,7 @@ export function buildVoiceWidgetDocuments(input: {
       release_channel: "lab",
       id: "builtin.voice.upcoming-scheduled",
       revision: 2,
-      title: "Upcoming scheduled",
+      title: t("home.widget.upcomingScheduled"),
       glyph: "scheduled",
       header: { show_glyph: true, tone: "accent" },
       target: {
@@ -218,7 +220,7 @@ export function buildVoiceWidgetDocuments(input: {
                 label: item.label,
                 detail: item.at,
               }))
-            : [{ type: "text", value: "No scheduled tasks", role: "caption", tone: "muted" }],
+            : [{ type: "text", value: t("home.widget.noScheduledTasks"), role: "caption", tone: "muted" }],
         },
       },
     }),
@@ -228,7 +230,7 @@ export function buildVoiceWidgetDocuments(input: {
       release_channel: "lab",
       id: "builtin.voice.active-tools",
       revision: 6,
-      title: "Active tools",
+      title: t("home.widget.activeTools"),
       glyph: "plugins",
       target: {
         kind: "voice.widget",
@@ -253,10 +255,10 @@ export function buildVoiceWidgetDocuments(input: {
           children: [
             ...widgetRows(input.tools, (item) => ({
               type: "key_value",
-              label: item.state || "Ready",
+              label: item.state || t("home.widget.ready"),
               tone: item.tone,
               value: item.label,
-            })),
+            }), t),
           ],
         },
       },
@@ -267,7 +269,7 @@ export function buildVoiceWidgetDocuments(input: {
       release_channel: "lab",
       id: "builtin.voice.current-goals",
       revision: 5,
-      title: "Current goals",
+      title: t("home.widget.currentGoals"),
       glyph: "target",
       target: {
         kind: "voice.widget",
@@ -292,7 +294,7 @@ export function buildVoiceWidgetDocuments(input: {
           children: [
             ...input.goals.map((item, index): ClientSurfaceNode => ({
               type: "key_value",
-              label: `Goal ${index + 1}`,
+              label: t("home.widget.goalNumber", { number: index + 1 }),
               tone: item.tone,
               value: item.label,
             })),
@@ -306,7 +308,7 @@ export function buildVoiceWidgetDocuments(input: {
       release_channel: "lab",
       id: "builtin.voice.memory",
       revision: 6,
-      title: "Memory",
+      title: t("home.widget.memory"),
       glyph: "memory",
       target: {
         kind: "voice.widget",
@@ -329,15 +331,15 @@ export function buildVoiceWidgetDocuments(input: {
           type: "stack",
           gap: "xs",
           children: [
-            { type: "key_value", label: "Files", value: { path: "sources.vault.files", fallback: memorySummary(input.memory), format: "number" } },
-            { type: "key_value", label: "Recent", value: { path: "sources.vault.entries.0.path", fallback: input.memory[0]?.label || "Nothing available" } },
-            { type: "key_value", label: "Source", value: { path: "sources.vault.name", fallback: input.memory.length ? "Bound artifacts" : "Not configured" } },
+            { type: "key_value", label: t("home.widget.files"), value: { path: "sources.vault.files", fallback: memorySummary(input.memory, t), format: "number" } },
+            { type: "key_value", label: t("home.widget.recent"), value: { path: "sources.vault.entries.0.path", fallback: input.memory[0]?.label || t("home.widget.nothingAvailable") } },
+            { type: "key_value", label: t("home.widget.source"), value: { path: "sources.vault.name", fallback: input.memory.length ? t("home.widget.boundArtifacts") : t("home.widget.notConfigured") } },
             ...widgetRows(input.memory.slice(1), (item) => ({
               type: "key_value",
-              label: item.state || "Artifact",
+              label: item.state || t("home.widget.artifact"),
               tone: item.tone,
               value: item.label,
-            })),
+            }), t),
           ],
         },
       },
@@ -345,10 +347,10 @@ export function buildVoiceWidgetDocuments(input: {
   ];
 }
 
-function widgetRows(items: VoiceWidgetItem[], row: (item: VoiceWidgetItem) => ClientSurfaceNode): ClientSurfaceNode[] {
+function widgetRows(items: VoiceWidgetItem[], row: (item: VoiceWidgetItem) => ClientSurfaceNode, t: Translate): ClientSurfaceNode[] {
   if (items.length <= WIDGET_ROW_LIMIT) return items.map(row);
   const shown = items.slice(0, WIDGET_ROW_LIMIT - 1);
-  return [...shown.map(row), { type: "key_value", label: "More", tone: "muted", value: String(items.length - shown.length) }];
+  return [...shown.map(row), { type: "key_value", label: t("home.widget.more"), tone: "muted", value: String(items.length - shown.length) }];
 }
 
 function compileWidget(document: ClientSurfaceDocument): AdmittedClientSurfaceDocument {
@@ -361,7 +363,7 @@ function compileWidget(document: ClientSurfaceDocument): AdmittedClientSurfaceDo
   return result.admitted;
 }
 
-function memorySummary(items: VoiceWidgetItem[]): string {
-  if (!items.length) return "No memory";
-  return `${items.length} bound artifact${items.length === 1 ? "" : "s"}`;
+function memorySummary(items: VoiceWidgetItem[], t: Translate): string {
+  if (!items.length) return t("home.widget.noMemory");
+  return t(items.length === 1 ? "home.widget.memorySummary_one" : "home.widget.memorySummary_other", { count: items.length });
 }

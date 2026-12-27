@@ -23,6 +23,7 @@ type BuiltinSurfaceContribution = {
   label: string;
   labelKey?: MessageKey;
   description: string;
+  descriptionKey?: MessageKey;
   glyph: ClientSurfaceDescriptor["glyph"];
   order: number;
   placements: ClientSurfaceDescriptor["placements"];
@@ -37,6 +38,7 @@ const CONTRIBUTIONS = [
     label: "Metrics",
     labelKey: "dashboard.metrics.title",
     description: "Read-only activity and distribution lenses.",
+    descriptionKey: "settings.surfaces.descriptionMetrics",
     glyph: "metrics",
     order: 45,
     placements: ["shell"],
@@ -53,7 +55,9 @@ const CONTRIBUTIONS = [
   {
     surfaceId: "usage",
     label: "Usage",
+    labelKey: "usage.usage.title",
     description: "Local provider token activity and API-equivalent cost.",
+    descriptionKey: "settings.surfaces.descriptionUsage",
     glyph: "dollar",
     order: 46,
     placements: ["shell"],
@@ -61,6 +65,7 @@ const CONTRIBUTIONS = [
       topbar: "wide",
       workspace: "panel",
       searchPlaceholder: "Search usage rows...",
+      searchPlaceholderKey: "usage.usage.searchPlaceholder",
     },
     hostClassName: "is-usage",
     component: UsageExtensionSurface,
@@ -86,6 +91,7 @@ export function materializeBuiltinClientExtensionSurface(
     label: contribution.label,
     labelKey: contribution.labelKey,
     description: contribution.description,
+    descriptionKey: contribution.descriptionKey,
     glyph: contribution.glyph,
     rendererKind: "extension.builtin",
     order: contribution.order,
