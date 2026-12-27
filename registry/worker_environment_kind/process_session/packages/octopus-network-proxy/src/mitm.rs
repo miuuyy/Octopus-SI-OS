@@ -18,15 +18,10 @@ use anyhow::Result;
 use anyhow::anyhow;
 use rama_core::Layer;
 use rama_core::Service;
-use rama_core::bytes::Bytes;
-use rama_core::error::BoxError;
 use rama_core::extensions::ExtensionsRef;
-use rama_core::futures::stream::Stream as FuturesStream;
 use rama_core::io::Io;
 use rama_core::rt::Executor;
 use rama_core::service::service_fn;
-use rama_http::Body;
-use rama_http::BodyDataStream;
 use rama_http::HeaderMap;
 use rama_http::HeaderValue;
 use rama_http::Request;
@@ -41,18 +36,12 @@ use rama_net::stream::SocketInfo;
 use rama_net::uri::Uri;
 use rama_tls::server::TlsServerConfig;
 use rama_tls_rustls::server::TlsAcceptorLayer;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::task::Context as TaskContext;
-use std::task::Poll;
-use tracing::info;
 use tracing::warn;
 
 pub struct MitmState {
     ca: ManagedMitmCa,
     upstream: UpstreamClient,
-    inspect: bool,
-    max_body_bytes: usize,
 }
 
 pub(crate) struct MitmUpstreamConfig {
@@ -81,15 +70,9 @@ enum MitmPolicyDecision {
     Block(Response),
 }
 
-const MITM_INSPECT_BODIES: bool = false;
-const MITM_MAX_BODY_BYTES: usize = 4096;
-
 impl std::fmt::Debug for MitmState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MitmState")
-            .field("inspect", &self.inspect)
-            .field("max_body_bytes", &self.max_body_bytes)
-            .finish_non_exhaustive()
+        f.debug_struct("MitmState").finish_non_exhaustive()
     }
 }
 
@@ -105,24 +88,11 @@ impl MitmState {
             UpstreamClient::direct_with_allow_local_binding(config.allow_local_binding)
         };
 
-        Ok(Self {
-            ca,
-            upstream,
-            inspect: MITM_INSPECT_BODIES,
-            max_body_bytes: MITM_MAX_BODY_BYTES,
-        })
+        Ok(Self { ca, upstream })
     }
 
     fn tls_server_config_for_host(&self, host: &str) -> Result<TlsServerConfig> {
         self.ca.tls_server_config_for_host(host)
-    }
-
-    pub(crate) fn inspect_enabled(&self) -> bool {
-        self.inspect
-    }
-
-    pub(crate) fn max_body_bytes(&self) -> usize {
-        self.max_body_bytes
     }
 }
 
@@ -198,9 +168,7 @@ async fn forward_request(req: Request, request_ctx: &MitmRequestContext) -> Resu
     let target_port = request_ctx.policy.target_port;
     let mitm = request_ctx.mitm.clone();
 
-    let method = req.method().as_str().to_string();
     let path = path_and_query(req.uri());
-    let log_path = path_for_log(req.uri());
 
     let (mut parts, body) = req.into_parts();
     apply_mitm_hook_actions(&mut parts.headers, hook_actions.as_ref());
@@ -210,43 +178,8 @@ async fn forward_request(req: Request, request_ctx: &MitmRequestContext) -> Resu
         .headers
         .insert(HOST, HeaderValue::from_str(&authority)?);
 
-    let inspect = mitm.inspect_enabled();
-    let max_body_bytes = mitm.max_body_bytes();
-    let body = if inspect {
-        inspect_body(
-            body,
-            max_body_bytes,
-            RequestLogContext {
-                host: authority.clone(),
-                method: method.clone(),
-                path: log_path.clone(),
-            },
-        )
-    } else {
-        body
-    };
-
     let upstream_req = Request::from_parts(parts, body);
-    let upstream_resp = mitm.upstream.serve(upstream_req).await?;
-    respond_with_inspection(
-        upstream_resp,
-        inspect,
-        max_body_bytes,
-        &method,
-        &log_path,
-        &authority,
-    )
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-async fn mitm_blocking_response(
-    req: &Request,
-    policy: &MitmPolicyContext,
-) -> Result<Option<Response>> {
-    match evaluate_mitm_policy(req, policy).await? {
-        MitmPolicyDecision::Allow { .. } => Ok(None),
-        MitmPolicyDecision::Block(response) => Ok(Some(response)),
-    }
+    Ok(mitm.upstream.serve(upstream_req).await?)
 }
 
 async fn evaluate_mitm_policy(
@@ -379,114 +312,6 @@ fn apply_mitm_hook_actions(headers: &mut HeaderMap, actions: Option<&MitmHookAct
     }
     for injected_header in &actions.inject_request_headers {
         headers.insert(injected_header.name.clone(), injected_header.value.clone());
-    }
-}
-
-fn respond_with_inspection(
-    resp: Response,
-    inspect: bool,
-    max_body_bytes: usize,
-    method: &str,
-    log_path: &str,
-    authority: &str,
-) -> Result<Response> {
-    if !inspect {
-        return Ok(resp);
-    }
-
-    let (parts, body) = resp.into_parts();
-    let body = inspect_body(
-        body,
-        max_body_bytes,
-        ResponseLogContext {
-            host: authority.to_string(),
-            method: method.to_string(),
-            path: log_path.to_string(),
-            status: parts.status,
-        },
-    );
-    Ok(Response::from_parts(parts, body))
-}
-
-fn inspect_body<T: BodyLoggable + Send + 'static>(
-    body: Body,
-    max_body_bytes: usize,
-    ctx: T,
-) -> Body {
-    Body::from_stream(InspectStream {
-        inner: Box::pin(body.into_data_stream()),
-        ctx: Some(Box::new(ctx)),
-        len: 0,
-        max_body_bytes,
-    })
-}
-
-struct InspectStream<T> {
-    inner: Pin<Box<BodyDataStream>>,
-    ctx: Option<Box<T>>,
-    len: usize,
-    max_body_bytes: usize,
-}
-
-impl<T: BodyLoggable> FuturesStream for InspectStream<T> {
-    type Item = Result<Bytes, BoxError>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.get_mut();
-        match this.inner.as_mut().poll_next(cx) {
-            Poll::Ready(Some(Ok(bytes))) => {
-                this.len = this.len.saturating_add(bytes.len());
-                Poll::Ready(Some(Ok(bytes)))
-            }
-            Poll::Ready(Some(Err(err))) => Poll::Ready(Some(Err(err))),
-            Poll::Ready(None) => {
-                if let Some(ctx) = this.ctx.take() {
-                    ctx.log(this.len, this.len > this.max_body_bytes);
-                }
-                Poll::Ready(None)
-            }
-            Poll::Pending => Poll::Pending,
-        }
-    }
-}
-
-struct RequestLogContext {
-    host: String,
-    method: String,
-    path: String,
-}
-
-struct ResponseLogContext {
-    host: String,
-    method: String,
-    path: String,
-    status: StatusCode,
-}
-
-trait BodyLoggable {
-    fn log(self, len: usize, truncated: bool);
-}
-
-impl BodyLoggable for RequestLogContext {
-    fn log(self, len: usize, truncated: bool) {
-        let host = self.host;
-        let method = self.method;
-        let path = self.path;
-        info!(
-            "MITM inspected request body (host={host}, method={method}, path={path}, body_len={len}, truncated={truncated})"
-        );
-    }
-}
-
-impl BodyLoggable for ResponseLogContext {
-    fn log(self, len: usize, truncated: bool) {
-        let host = self.host;
-        let method = self.method;
-        let path = self.path;
-        let status = self.status;
-        info!(
-            "MITM inspected response body (host={host}, method={method}, path={path}, status={status}, body_len={len}, truncated={truncated})"
-        );
     }
 }
 

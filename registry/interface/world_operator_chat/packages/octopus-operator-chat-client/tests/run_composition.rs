@@ -80,6 +80,23 @@ fn enable_native_profile(root: &std::path::Path) {
     write(root, path, provider);
 }
 
+fn install_test_pulse(root: &std::path::Path) {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../registry/interface/world_cron/interface.json");
+    let mut trigger: Value = serde_json::from_slice(&std::fs::read(source).unwrap()).unwrap();
+    trigger["id"] = json!("world_test_pulse");
+    write(root, "registry/interface/world_test_pulse/interface.json", trigger);
+    for (file, pointer) in [
+        ("registry/ee_template/existence/ee_template.json", "/allowed_interfaces"),
+        ("ee/ee_existence.json", "/policy_narrowing/allowed_interfaces"),
+        ("registry/interface/system_worker_template/policy.json", "/ceiling/interfaces"),
+    ] {
+        let mut value: Value = serde_json::from_slice(&std::fs::read(root.join(file)).unwrap()).unwrap();
+        value.pointer_mut(pointer).unwrap().as_array_mut().unwrap().push(json!("world_test_pulse"));
+        write(root, file, value);
+    }
+}
+
 #[test]
 fn current_amendment_checks_future_routes_before_they_can_disable_control() {
     use octopus_operator_chat_client::run_composition::current_run::*;
@@ -141,16 +158,7 @@ fn current_selection_amends_a_run_whose_turn_waits_on_a_tool_result() {
     let root = temp.path().canonicalize().unwrap();
     let request = support::client_fixture(&root);
     enable_native_profile(&root);
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../../registry/interface/world_cron/interface.json");
-    let mut trigger: Value = serde_json::from_slice(&std::fs::read(source).unwrap()).unwrap();
-    trigger["id"] = json!("world_test_pulse");
-    write(&root, "registry/interface/world_test_pulse/interface.json", trigger);
-    for (file, pointer) in [("registry/ee_template/existence/ee_template.json", "/allowed_interfaces"),
-        ("ee/ee_existence.json", "/policy_narrowing/allowed_interfaces"), ("registry/interface/system_worker_template/policy.json", "/ceiling/interfaces")] {
-        let mut value: Value = serde_json::from_slice(&std::fs::read(root.join(file)).unwrap()).unwrap();
-        value.pointer_mut(pointer).unwrap().as_array_mut().unwrap().push(json!("world_test_pulse"));
-        write(&root, file, value);
-    }
+    install_test_pulse(&root);
     let composition = plan_run_composition(&request).unwrap();
     for file in composition_candidate_writes(&composition) {
         std::fs::create_dir_all(file.path.parent().unwrap()).unwrap();
@@ -186,16 +194,7 @@ fn current_change_retires_a_standing_external_input() {
     let root = temp.path().canonicalize().unwrap();
     let mut request = support::client_fixture(&root);
     enable_native_profile(&root);
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../../registry/interface/world_cron/interface.json");
-    let mut trigger: Value = serde_json::from_slice(&std::fs::read(source).unwrap()).unwrap();
-    trigger["id"] = json!("world_test_pulse");
-    write(&root, "registry/interface/world_test_pulse/interface.json", trigger);
-    for (file, pointer) in [("registry/ee_template/existence/ee_template.json", "/allowed_interfaces"),
-        ("ee/ee_existence.json", "/policy_narrowing/allowed_interfaces"), ("registry/interface/system_worker_template/policy.json", "/ceiling/interfaces")] {
-        let mut value: Value = serde_json::from_slice(&std::fs::read(root.join(file)).unwrap()).unwrap();
-        value.pointer_mut(pointer).unwrap().as_array_mut().unwrap().push(json!("world_test_pulse"));
-        write(&root, file, value);
-    }
+    install_test_pulse(&root);
     let pulse = ExternalInputSeed { checkpoint_id: "pulse".into(), interface_id: "world_test_pulse".into(),
         artifact_names: vec!["cron.current_time".into()], required_verified_artifacts: Vec::new(), allowed_operations: None };
     request.external_inputs.push(pulse.clone());
@@ -1404,26 +1403,7 @@ fn current_change_preserves_delegated_output_selection_and_parent_return_roles()
     request.metadata.runtime.as_mut().unwrap().run_record_hash =
         Some(ContentHash::of_bytes(&parent_bytes).to_hex());
 
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../../registry/interface/world_cron/interface.json");
-    let mut trigger: Value = serde_json::from_slice(&std::fs::read(source).unwrap()).unwrap();
-    trigger["id"] = json!("world_test_pulse");
-    write(&root, "registry/interface/world_test_pulse/interface.json", trigger);
-    for (file, pointer) in [
-        ("registry/ee_template/existence/ee_template.json", "/allowed_interfaces"),
-        ("ee/ee_existence.json", "/policy_narrowing/allowed_interfaces"),
-        ("registry/interface/system_worker_template/policy.json", "/ceiling/interfaces"),
-    ] {
-        let mut value: Value =
-            serde_json::from_slice(&std::fs::read(root.join(file)).unwrap()).unwrap();
-        value
-            .pointer_mut(pointer)
-            .unwrap()
-            .as_array_mut()
-            .unwrap()
-            .push(json!("world_test_pulse"));
-        write(&root, file, value);
-    }
+    install_test_pulse(&root);
 
     let descriptor: Value = serde_json::from_slice(
         &std::fs::read(root.join("registry/interface/world_provider_fixture/interface.json"))

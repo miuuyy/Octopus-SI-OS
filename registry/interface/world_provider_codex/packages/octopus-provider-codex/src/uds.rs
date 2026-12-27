@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::io::Result as IoResult;
 use std::path::Path;
 use std::pin::Pin;
@@ -10,18 +8,12 @@ use tokio::io::AsyncRead;
 use tokio::io::AsyncWrite;
 use tokio::io::ReadBuf;
 
-pub async fn prepare_private_socket_directory(socket_dir: impl AsRef<Path>) -> IoResult<()> {
-    platform::prepare_private_socket_directory(socket_dir.as_ref()).await
-}
-
-pub async fn is_stale_socket_path(socket_path: impl AsRef<Path>) -> IoResult<bool> {
-    platform::is_stale_socket_path(socket_path.as_ref()).await
-}
-
+#[cfg(test)]
 pub struct UnixListener {
     inner: platform::Listener,
 }
 
+#[cfg(test)]
 impl UnixListener {
     pub async fn bind(socket_path: impl AsRef<Path>) -> IoResult<Self> {
         platform::bind_listener(socket_path.as_ref())
@@ -72,57 +64,24 @@ impl AsyncWrite for UnixStream {
 
 #[cfg(unix)]
 mod platform {
-    use std::io;
-    use std::io::ErrorKind;
     use std::io::Result as IoResult;
-    use std::os::unix::fs::FileTypeExt;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
-    use tokio::fs;
+    #[cfg(test)]
     use tokio::net::UnixListener;
     use tokio::net::UnixStream;
 
-    const SOCKET_DIR_MODE: u32 = 0o700;
-    const SOCKET_DIR_PERMISSION_BITS: u32 = 0o777;
-
     pub(super) type Stream = UnixStream;
 
+    #[cfg(test)]
     pub(super) struct Listener(UnixListener);
 
-    pub(super) async fn prepare_private_socket_directory(socket_dir: &Path) -> IoResult<()> {
-        let mut dir_builder = fs::DirBuilder::new();
-        dir_builder.mode(SOCKET_DIR_MODE);
-        match dir_builder.create(socket_dir).await {
-            Ok(()) => return Ok(()),
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(err),
-        }
-
-        let metadata = fs::symlink_metadata(socket_dir).await?;
-        if !metadata.is_dir() {
-            return Err(io::Error::new(
-                ErrorKind::AlreadyExists,
-                format!(
-                    "socket directory path exists and is not a directory: {}",
-                    socket_dir.display()
-                ),
-            ));
-        }
-
-        let permissions = metadata.permissions();
-        if permissions.mode() & SOCKET_DIR_PERMISSION_BITS != SOCKET_DIR_MODE {
-            fs::set_permissions(socket_dir, std::fs::Permissions::from_mode(SOCKET_DIR_MODE))
-                .await?;
-        }
-
-        Ok(())
-    }
-
+    #[cfg(test)]
     pub(super) async fn bind_listener(socket_path: &Path) -> IoResult<Listener> {
         UnixListener::bind(socket_path).map(Listener)
     }
 
+    #[cfg(test)]
     impl Listener {
         pub(super) async fn accept(&mut self) -> IoResult<Stream> {
             self.0.accept().await.map(|(stream, _addr)| stream)
@@ -131,13 +90,6 @@ mod platform {
 
     pub(super) async fn connect_stream(socket_path: &Path) -> IoResult<Stream> {
         UnixStream::connect(socket_path).await
-    }
-
-    pub(super) async fn is_stale_socket_path(socket_path: &Path) -> IoResult<bool> {
-        Ok(fs::symlink_metadata(socket_path)
-            .await?
-            .file_type()
-            .is_socket())
     }
 }
 
@@ -166,12 +118,10 @@ mod platform {
 
     pub(super) struct Stream(Compat<Async<WindowsUnixStream>>);
 
-    pub(super) async fn prepare_private_socket_directory(socket_dir: &Path) -> IoResult<()> {
-        tokio::fs::create_dir_all(socket_dir).await
-    }
-
+    #[cfg(test)]
     pub(super) struct Listener(Async<WindowsUnixListener>);
 
+    #[cfg(test)]
     pub(super) async fn bind_listener(socket_path: &Path) -> IoResult<Listener> {
         let socket_path = socket_path.to_path_buf();
         let listener =
@@ -179,6 +129,7 @@ mod platform {
         Async::new(WindowsUnixListener::from(listener)).map(Listener)
     }
 
+    #[cfg(test)]
     impl Listener {
         pub(super) async fn accept(&mut self) -> IoResult<Stream> {
             let (stream, _addr) = self.0.read_with(|listener| listener.accept()).await?;
@@ -197,10 +148,6 @@ mod platform {
             .map(Stream)
     }
 
-    pub(super) async fn is_stale_socket_path(socket_path: &Path) -> IoResult<bool> {
-        tokio::fs::try_exists(socket_path).await
-    }
-
     async fn spawn_blocking_io<T>(
         tool: impl FnOnce() -> IoResult<T> + Send + 'static,
     ) -> IoResult<T>
@@ -212,14 +159,17 @@ mod platform {
             .map_err(|err| io::Error::other(format!("blocking socket task failed: {err}")))?
     }
 
+    #[cfg(test)]
     pub(super) struct WindowsUnixListener(uds_windows::UnixListener);
 
+    #[cfg(test)]
     impl From<uds_windows::UnixListener> for WindowsUnixListener {
         fn from(listener: uds_windows::UnixListener) -> Self {
             Self(listener)
         }
     }
 
+    #[cfg(test)]
     impl Deref for WindowsUnixListener {
         type Target = uds_windows::UnixListener;
 
@@ -228,6 +178,7 @@ mod platform {
         }
     }
 
+    #[cfg(test)]
     impl AsSocket for WindowsUnixListener {
         fn as_socket(&self) -> BorrowedSocket<'_> {
             unsafe { BorrowedSocket::borrow_raw(self.as_raw_socket()) }
@@ -303,6 +254,7 @@ mod platform {
         }
     }
 
+    #[cfg(test)]
     unsafe impl async_io::IoSafe for WindowsUnixListener {}
     unsafe impl async_io::IoSafe for WindowsUnixStream {}
 }

@@ -27,7 +27,7 @@ const stubbed = {
   PasswordGate: 'export function PasswordGate() { return createElement("div", { "data-password-gate": "" }); } export function WatcherProfileDialog() { return null; }',
   ChatGptSignInGate: "export function ChatGptSignInGate() { return null; }",
   MorphVideoDotCloud: "export function StateMorphDotCloud() { return null; }",
-  OctopusDotCloud: 'export function OctopusDotCloud({ skipReveal }) { return createElement("div", { "data-skip-reveal": String(skipReveal) }); }',
+  OctopusDotCloud: 'export function OctopusDotCloud({ skipReveal }) { return createElement("div", { "data-skip-reveal": String(skipReveal) }); } export function sampleImagePixels() { return []; }',
   TrafficLights: "export function TrafficLights() { return null; }",
   QuickTaskWindow: "export function QuickTaskWindow() { return null; } export function QuickTaskAccessUnavailable() { return null; }",
   WorkerEnvironmentWindow: "export function WorkerEnvironmentWindow() { return null; } export function WorkerEnvironmentWindowAccessUnavailable() { return null; }",

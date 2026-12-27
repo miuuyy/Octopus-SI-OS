@@ -60,9 +60,7 @@ function requiredAbsoluteOption(options, name) {
 function publicationPrivateRoots() {
   const configured = typeof process.env.OCTOPUS_HOME === "string" ? process.env.OCTOPUS_HOME.trim() : "";
   if (configured && !path.isAbsolute(configured)) throw new Error("OCTOPUS_HOME must be absolute when publishing");
-  return [...new Set([
-    path.resolve(configured || path.join(os.homedir(), ".octopus")),
-  ])];
+  return [path.resolve(configured || path.join(os.homedir(), ".octopus"))];
 }
 
 function pathContains(root, candidate) {
@@ -158,7 +156,6 @@ async function readPublicationLicense(options, privateRoots) {
   const source = assertOutsidePrivateRoots(requiredAbsoluteOption(options, "license-file"), "license file", privateRoots);
   await assertOutsideDetectedOctopusHome(source, "license file");
   const { body } = await requireRegularFile(source, "license file", 1024 * 1024);
-  if (body.byteLength === 0) throw new Error("license file must not be empty");
   const publicationPath = path.basename(source);
   if (["packages", "publication.json", "registry"].includes(publicationPath)) {
     throw new Error(`license filename is reserved by the publication layout: ${publicationPath}`);

@@ -379,11 +379,6 @@ bool Receiver::MatchesIdentity(OCTPIPStackIdentity* identity) const {
   MainThread();
   return published() && [impl_->stack_identity isEqual:identity];
 }
-bool Receiver::HasHost(NSString* host_id, NSString* generation, NSWindow* window) const {
-  MainThread();
-  auto owner = impl_->host_owner.lock();
-  return authenticated() && owner && owner->HasHost(host_id, generation, window);
-}
 void Receiver::InstallAuthenticatedConnection(NSXPCConnection* connection, const Identity& verified,
                                                OCTPIPStack* stack, std::shared_ptr<StackHostOwner> host_owner,
                                                NSString* group_id, NSString* batch_id) {
@@ -437,10 +432,6 @@ void Receiver::Detach(const std::string& id, uint64_t generation) {
   if (id != impl_->attachment_id || generation != impl_->generation) return;
   if (impl_->attachment) impl_->attachment->Detach();
   impl_->attachment.reset(); impl_->attachment_id.clear(); impl_->generation = 0;
-}
-void Receiver::RemoveHost(const std::string& host_id, const std::string& generation) {
-  MainThread();
-  if (auto host_owner = impl_->host_owner.lock()) host_owner->RemoveHost(host_id, generation);
 }
 void Receiver::Publish(NSXPCConnection* sender, const Identity& identity, uint32_t context, CGSize size) {
   CheckPeer(sender, identity);

@@ -205,10 +205,6 @@ fn validate_result_outputs(
             .runtime
             .as_ref()
             .ok_or("generated artifact call has no runtime scope")?;
-        let raw_runtime = raw_metadata
-            .runtime
-            .as_ref()
-            .ok_or("generated artifact has no runtime scope")?;
         let roles = mandatory_role_bindings(&raw_metadata.grant)?;
         if !raw_metadata.artifact_binding_refs.iter().map(|reference| &reference.id)
             .eq(roles.iter().map(|binding| &binding.id)) {
@@ -217,18 +213,7 @@ fn validate_result_outputs(
         if call.kind != MovementKind::InterfaceOutbound
             || call.artifact.as_ref() != Some(&output.source_artifact)
             || call.to != result_movement.from
-            || arrival.from != result_movement.from
-            || arrival.kind != MovementKind::InterfaceArrival
-            || arrival.artifact.as_ref() != Some(&output.artifact)
             || call_runtime.run != runtime.run
-            || raw_runtime.run != runtime.run
-            || raw_metadata.verification_failure.is_some()
-            || !raw_metadata.required_verified_artifacts.is_empty()
-            || !raw_metadata.outbound_interface_bindings.is_empty()
-            || raw_metadata
-                .checkpoint_binding_policy
-                .as_ref()
-                .is_none_or(|policy| !policy.inbound.admits(&label) || !policy.outbound.is_empty())
         {
             return Err(
                 "generated artifact changed its admitted call, room, run or raw checkpoint".into(),

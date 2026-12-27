@@ -1,4 +1,4 @@
-module.exports = { assertNoExternalTaskTopologyReferences, assertNoRunRecordReferencesEe, assertRunPrivateStateIsOwned, assertRunUsesOnlyOwnedInterfaces, assertTaskWorkerEnvironmentsReleased, assertTaskWorkerPinRemainsTaskLocal, assertTopologyIsPrivateToRun, deleteOctopusOsReadOnlyTask, deleteOctopusOsTask, directJsonDigests, exactStringReferencePaths, filterDescriptorStringList, octopusOsOwnedArtifactTopology, octopusOsOwnedInterfaceIds, octopusOsOwnedToolTopology, octopusOsOwnedWriterRuns, octopusOsOwnedWriterRunsAtRoot, octopusOsTaskGroupArtifactTopology, octopusOsTaskLifecycleGroup, registryControlJsonFiles, removalSnapshot, requirePrivatePublicationDirectory, requireUnchangedRemoval, requiredGoal, runInterfaceReferences, scopeEnvironmentChain, scopedRecordPath, snapshotOwnedInterfaceDirectories, snapshotOwnedInterfaceStateDirectories, snapshotOwnedRegistryDirectories, snapshotReleasedRunWorkerEnvironmentStateDirectories, snapshotRemovalDirectory, snapshotRemovalFile, taskOwnedInterfaceIds, taskLifecycleHelpers, taskLifecycleRetirementRequest, taskTopologyPolicyWrites };
+module.exports = { assertNoExternalTaskTopologyReferences, assertRunPrivateStateIsOwned, assertTaskWorkerEnvironmentsReleased, assertTaskWorkerPinRemainsTaskLocal, assertTopologyIsPrivateToRun, deleteOctopusOsReadOnlyTask, deleteOctopusOsTask, directJsonDigests, exactStringReferencePaths, filterDescriptorStringList, octopusOsOwnedArtifactTopology, octopusOsOwnedInterfaceIds, octopusOsOwnedToolTopology, octopusOsOwnedWriterRuns, octopusOsOwnedWriterRunsAtRoot, octopusOsTaskGroupArtifactTopology, octopusOsTaskLifecycleGroup, registryControlJsonFiles, removalSnapshot, requirePrivatePublicationDirectory, requireUnchangedRemoval, runInterfaceReferences, scopeEnvironmentChain, scopedRecordPath, snapshotOwnedInterfaceDirectories, snapshotOwnedInterfaceStateDirectories, snapshotOwnedRegistryDirectories, snapshotReleasedRunWorkerEnvironmentStateDirectories, snapshotRemovalDirectory, snapshotRemovalFile, taskOwnedInterfaceIds, taskLifecycleHelpers, taskLifecycleRetirementRequest, taskTopologyPolicyWrites };
 
 const fs = require("node:fs/promises");
 const { fileIdentityValue, privateEntry } = require("../windowsStorage.cjs");
@@ -321,14 +321,6 @@ async function deleteOctopusOsReadOnlyTask(
   };
 }
 
-function requiredGoal(value) {
-  const goal = requiredString(value, "goal");
-  if (goal.length > 512 || /[\u0000-\u001f\u007f]/.test(goal)) {
-    throw new Error("goal must be at most 512 visible characters");
-  }
-  return goal;
-}
-
 async function scopedRecordPath(octopusHomeRoot, projectedPath, relativeRoot, fallbackName) {
   const root = await fs.realpath(path.join(octopusHomeRoot, relativeRoot));
   const candidate = stringValue(projectedPath) || path.join(root, fallbackName);
@@ -467,20 +459,6 @@ async function octopusOsOwnedInterfaceIds(registryRoot, ownerInterface) {
   return ids;
 }
 
-function assertRunUsesOnlyOwnedInterfaces(run, exactInterfaces, runId) {
-  const used = runInterfaceReferences(run);
-  for (const checkpoint of arrayValue(run?.checkpoints)) {
-    if (stringValue(checkpoint?.run) !== runId) {
-      throw new Error(`task run '${runId}' has a checkpoint owned by another run`);
-    }
-  }
-  for (const interfaceId of used) {
-    if (!interfaceId || !exactInterfaces.has(interfaceId)) {
-      throw new Error(`task run '${runId}' binds interface '${interfaceId || "<empty>"}' outside its exact client topology`);
-    }
-  }
-}
-
 function assertRunPrivateStateIsOwned(run, exactInterfaces, runId) {
   const worker = stringValue(run?.worker);
   if (!worker || !exactInterfaces.has(worker)) {
@@ -508,12 +486,7 @@ async function assertTaskWorkerPinRemainsTaskLocal(
   const writers = await octopusOsOwnedWriterRuns(octopusHomeRoot, run, exactInterfaces);
   const runRoot = await fs.realpath(path.join(octopusHomeRoot, "state", "runs"));
   for (const file of await listDirectFiles(runRoot, isRunRecordJsonPath)) {
-    let candidate;
-    try {
-      candidate = await readRegularJsonDocument(file, `run record ${file}`);
-    } catch {
-      continue;
-    }
+    const candidate = await readRegularJsonDocument(file, `run record ${file}`);
     if (stringValue(candidate.document?.worker) !== workerInterface) continue;
     const writer = writers.records.get(candidate.document?.id);
     if (writer && candidate.digest === writer.digest && file === writer.file) continue;
@@ -1119,15 +1092,5 @@ async function requirePrivatePublicationDirectory(directory) {
   const stat = await fs.lstat(directory);
   if (!stat.isDirectory() || stat.isSymbolicLink() || !privateEntry(directory, stat.mode) || await fs.realpath(directory) !== directory) {
     throw new Error("Publication metadata must be a plain private directory");
-  }
-}
-
-async function assertNoRunRecordReferencesEe(octopusHomeRoot, eeId) {
-  const runRoot = await fs.realpath(path.join(octopusHomeRoot, "state", "runs"));
-  for (const file of await listDirectFiles(runRoot, isRunRecordJsonPath)) {
-    const candidate = await readRegularJsonDocument(file, `run record ${file}`);
-    if (stringValue(candidate.document?.ee) === eeId) {
-      throw new Error(`EE '${eeId}' is still referenced by run '${stringValue(candidate.document?.id)}'`);
-    }
   }
 }

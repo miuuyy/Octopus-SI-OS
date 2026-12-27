@@ -1,7 +1,6 @@
 use std::error::Error as StdError;
 use std::time::Duration;
 
-use crate::inlined::build_reqwest_client_with_custom_ca;
 use crate::jsonrpc_lite::JSONRPCErrorError;
 use bytes::Bytes;
 use futures::FutureExt;
@@ -14,9 +13,11 @@ use reqwest::header::HeaderName;
 use reqwest::header::HeaderValue;
 
 use super::HttpResponseBodyStream;
+use super::response_body_stream::checked_stream_total;
 use super::response_body_stream::send_body_delta;
 use crate::HttpClient;
 use crate::client::ExecServerError;
+use crate::client::decode_http_request_failure;
 use crate::protocol::HTTP_REQUEST_FAILURE_ERROR_CODE;
 use crate::protocol::HttpHeader;
 use crate::protocol::HttpRequestBodyDeltaNotification;
@@ -51,7 +52,8 @@ impl ReqwestHttpClient {
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .referer(false);
-        build_reqwest_client_with_custom_ca(builder)
+        builder
+            .build()
             .map_err(|error| ExecServerError::HttpRequest(error.to_string()))
     }
 }
@@ -195,7 +197,7 @@ impl ReqwestHttpRequestRunner {
         while let Some(chunk) = body.next().await {
             match chunk {
                 Ok(bytes) => {
-                    observed_response_bytes = match checked_observed_response_bytes(
+                    observed_response_bytes = match checked_stream_total(
                         observed_response_bytes,
                         bytes.len(),
                         max_response_bytes,
@@ -299,7 +301,7 @@ impl ReqwestHttpRequestRunner {
         while let Some(chunk) = stream.next().await {
             let chunk =
                 chunk.map_err(|error| http_request_failure(response_body_read_failure(error)))?;
-            observed_response_bytes = checked_observed_response_bytes(
+            observed_response_bytes = checked_stream_total(
                 observed_response_bytes,
                 chunk.len(),
                 max_response_bytes,
@@ -347,18 +349,8 @@ impl ReqwestHttpRequestRunner {
 }
 
 fn map_http_request_error(error: JSONRPCErrorError) -> ExecServerError {
-    if error.code == HTTP_REQUEST_FAILURE_ERROR_CODE {
-        let Some(data) = error.data else {
-            return ExecServerError::Protocol(
-                "http/request returned typed failure code without failure data".to_string(),
-            );
-        };
-        return match serde_json::from_value::<HttpRequestFailure>(data) {
-            Ok(failure) => ExecServerError::HttpRequestBoundary(failure),
-            Err(parse_error) => ExecServerError::Protocol(format!(
-                "http/request returned malformed typed failure data: {parse_error}"
-            )),
-        };
+    if let Some(mapped) = decode_http_request_failure(error.code, error.data) {
+        return mapped;
     }
     ExecServerError::HttpRequest(error.message)
 }
@@ -383,42 +375,11 @@ fn response_body_read_failure(error: reqwest::Error) -> HttpRequestFailure {
     }
 }
 
-fn checked_observed_response_bytes(
-    observed_response_bytes: u64,
-    chunk_bytes: usize,
-    max_response_bytes: u64,
-) -> Result<u64, HttpRequestFailure> {
-    let chunk_bytes =
-        u64::try_from(chunk_bytes).map_err(|_| HttpRequestFailure::ResponseBodyTooLarge {
-            max_response_bytes,
-            observed_response_bytes: u64::MAX,
-        })?;
-    let observed_response_bytes = observed_response_bytes.checked_add(chunk_bytes).ok_or(
-        HttpRequestFailure::ResponseBodyTooLarge {
-            max_response_bytes,
-            observed_response_bytes: u64::MAX,
-        },
-    )?;
-    if observed_response_bytes > max_response_bytes {
-        return Err(HttpRequestFailure::ResponseBodyTooLarge {
-            max_response_bytes,
-            observed_response_bytes,
-        });
-    }
-    Ok(observed_response_bytes)
-}
-
 fn copy_bounded_chunk(
     bytes: &Bytes,
     max_response_bytes: u64,
 ) -> Result<Vec<u8>, HttpRequestFailure> {
     let bytes_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    if bytes_len > max_response_bytes {
-        return Err(HttpRequestFailure::ResponseBodyTooLarge {
-            max_response_bytes,
-            observed_response_bytes: bytes_len,
-        });
-    }
     let mut chunk = Vec::new();
     chunk.try_reserve_exact(bytes.len()).map_err(|_| {
         HttpRequestFailure::ResponseBodyBufferAllocationFailed {

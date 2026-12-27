@@ -3,7 +3,8 @@ const fs = require("node:fs");
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
 const Ajv2020 = require("ajv/dist/2020");
-const { createPrivateDirectory, moveFile, openOwnedFile, openPlainFile, syncDirectory } = require("./windowsStorage.cjs");
+const { createPrivateDirectory, moveFile, openOwnedFile, recoverInterruptedWrites: recoverInterruptedWritesIn, stableReadFile, syncDirectory } = require("./windowsStorage.cjs");
+const { stableJson } = require("./projection/jsonFiles.cjs");
 
 const clientExtensionManifestSchema = require("../schemas/client_extension_manifest.schema.json");
 const clientSurfaceDocumentSchema = require("../schemas/client_surface_document.schema.json");
@@ -285,7 +286,7 @@ function createClientExtensionStore(options) {
   }
 
   async function recoverInterruptedWrites() {
-    for (const directory of [root, receiptsRoot, credentialsRoot]) await recoverInterruptedWritesIn(directory);
+    for (const directory of [root, receiptsRoot, credentialsRoot]) await recoverInterruptedWritesIn(directory, "client extension");
     const entries = await fsPromises.readdir(operationsRoot, { withFileTypes: true });
     for (const entry of entries) {
       if (!EXTENSION_ID.test(entry.name)) {
@@ -296,24 +297,8 @@ function createClientExtensionStore(options) {
       if (!entry.isDirectory() || !stat.isDirectory() || stat.isSymbolicLink()) {
         throw new Error(`client extension lifecycle operation path '${directory}' is not a real directory`);
       }
-      await recoverInterruptedWritesIn(directory);
+      await recoverInterruptedWritesIn(directory, "client extension");
     }
-  }
-
-  async function recoverInterruptedWritesIn(directory) {
-    const entries = await fsPromises.readdir(directory, { withFileTypes: true });
-    let changedDirectory = false;
-    for (const entry of entries) {
-      if (!/^\.[A-Za-z0-9._-]+\.json-[0-9]+-[0-9a-f-]{36}\.tmp$/.test(entry.name)) continue;
-      const file = path.join(directory, entry.name);
-      const stat = await fsPromises.lstat(file);
-      if (!entry.isFile() || !stat.isFile() || stat.isSymbolicLink()) {
-        throw new Error(`client extension interrupted write '${file}' is not a regular file`);
-      }
-      await fsPromises.unlink(file);
-      changedDirectory = true;
-    }
-    if (changedDirectory) await syncDirectory(directory);
   }
 
   async function writeBootstrapReceipt(id, operationId, desiredState, revision) {
@@ -796,22 +781,6 @@ async function walkDirectory(root, relativeDirectory, depth, entries, state) {
   }
 }
 
-async function stableReadFile(filePath, maximumBytes, label, open = openPlainFile) {
-  const handle = await open(filePath);
-  try {
-    const before = await handle.stat();
-    if (!before.isFile() || before.size > maximumBytes) throw new Error(`${label} exceeds ${maximumBytes} bytes or is not a regular file`);
-    const bytes = await handle.readFile();
-    const after = await handle.stat();
-    if (bytes.byteLength !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs) {
-      throw new Error(`${label} changed while it was being read`);
-    }
-    return bytes;
-  } finally {
-    await handle.close();
-  }
-}
-
 function normalizeState(value) {
   if (!value || typeof value !== "object" || Array.isArray(value) || value.schema_version !== 2) {
     throw new Error("unsupported extension state; initialize a fresh Home");
@@ -1185,14 +1154,6 @@ async function writeBytesAtomic(file, bytes, replace = true) {
     await fsPromises.unlink(temporary).catch(() => undefined);
     throw error;
   }
-}
-
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 function withExtensionStateLock(root, operation) {

@@ -268,6 +268,11 @@ test("fractional screenshot scale uses capture rounding for clicks and truncatio
     const expected = operation === "click" ? ["4", "3"] : ["3", "2"];
     assert.deepEqual(m.guards.at(-1).slice(-2), expected);
   }
+  m.window = { ...record, width: 3202, height: 2401 };
+  const asymTarget = await select(m);
+  const { observation_id, screenshot_id } = await m.driver.observe(asymTarget);
+  await m.driver.act(asymTarget, "scroll", { observation_id, screenshot_id, x: 10, y: 1000, direction: "up" });
+  assert.deepEqual(m.guards.at(-1).slice(-2), ["20", "1999"]);
 });
 
 test("Stop during an effect kills the worker, reports uncertainty and never retries", async t => {

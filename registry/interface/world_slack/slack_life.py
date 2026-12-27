@@ -1380,8 +1380,22 @@ def process_request(api, config, source_seq, content, run):
 
 def outbound_loop(api, config):
     next_seq = load_cursor()
+    cursor_dirty = False
     while True:
-        rows = read_outbound(next_seq, config=config)
+        if cursor_dirty:
+            try:
+                commit_cursor(next_seq)
+                cursor_dirty = False
+            except Exception as error:
+                throttled_stderr(config, f"outbound:cursor:{next_seq}", f"Slack outbound cursor commit at {next_seq} failed: {error}")
+                time.sleep(0.25)
+                continue
+        try:
+            rows = read_outbound(next_seq, config=config)
+        except Exception as error:
+            throttled_stderr(config, f"outbound:read:{next_seq}", f"Slack outbound ledger read at {next_seq} failed: {error}")
+            time.sleep(0.25)
+            continue
         for source_seq, content, run in rows:
             try:
                 process_request(api, config, source_seq, content, run)
@@ -1390,7 +1404,13 @@ def outbound_loop(api, config):
                 time.sleep(0.25)
                 break
             next_seq = source_seq + 1
-            commit_cursor(next_seq)
+            try:
+                commit_cursor(next_seq)
+            except Exception as error:
+                cursor_dirty = True
+                throttled_stderr(config, f"outbound:cursor:{next_seq}", f"Slack outbound cursor commit at {next_seq} failed: {error}")
+                time.sleep(0.25)
+                break
         time.sleep(0.05)
 
 

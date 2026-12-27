@@ -185,9 +185,9 @@ function parseClientAgentCatalog(value, file = "Client Agent catalog") {
       ],
       `${file} Agent ${index}`,
     );
-    const id = requiredClientId(candidate.id, `${file} Agent ${index} id`);
-    const name = requiredHumanText(candidate.name, `${file} Agent ${index} name`, 80);
-    const icon = requiredAgentIcon(candidate.icon, `${file} Agent ${index} icon`);
+    const id = requiredClientAgentId(candidate.id, `${file} Agent ${index} id`);
+    const name = requiredClientAgentName(candidate.name, `${file} Agent ${index} name`);
+    const icon = requiredClientAgentIcon(candidate.icon, `${file} Agent ${index} icon`);
     const projectEeId = requiredExactId(candidate.project_ee_id, `${file} Agent ${index} Project EE`);
     const workerInterface = requiredExactId(candidate.worker_interface, `${file} Agent ${index} worker interface`);
     const createdAtMs = requiredTimestamp(candidate.created_at_ms, `${file} Agent ${index} created_at_ms`);
@@ -245,7 +245,7 @@ function requiredExactId(value, label) {
   return value;
 }
 
-function requiredClientId(value, label) {
+function requiredClientAgentId(value, label = "Client Agent id") {
   if (
     typeof value !== "string"
     || !value
@@ -258,36 +258,24 @@ function requiredClientId(value, label) {
   return value;
 }
 
-function requiredHumanText(value, label, maximum) {
+function requiredClientAgentName(value, label = "Client Agent name") {
   if (
     typeof value !== "string"
     || !value
     || value.trim() !== value
-    || value.length > maximum
+    || value.length > 80
     || /[\u0000-\u001f\u007f]/.test(value)
   ) {
-    throw new Error(`${label} must be trimmed text up to ${maximum} characters`);
+    throw new Error(`${label} must be trimmed text up to 80 characters`);
   }
   return value;
 }
 
-function requiredAgentIcon(value, label) {
+function requiredClientAgentIcon(value, label = "Client Agent icon") {
   if (typeof value !== "string" || !CLIENT_AGENT_CATALOG_ICONS.has(value)) {
     throw new Error(`${label} is not a declared Agent icon`);
   }
   return value;
-}
-
-function requiredClientAgentId(value, label = "Client Agent id") {
-  return requiredClientId(value, label);
-}
-
-function requiredClientAgentName(value, label = "Client Agent name") {
-  return requiredHumanText(value, label, 80);
-}
-
-function requiredClientAgentIcon(value, label = "Client Agent icon") {
-  return requiredAgentIcon(value, label);
 }
 
 function requiredTimestamp(value, label) {

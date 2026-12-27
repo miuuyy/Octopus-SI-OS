@@ -82,44 +82,6 @@ pub struct NetworkPolicyRequest {
     pub environment_id: Option<String>,
     pub client_addr: Option<String>,
     pub method: Option<String>,
-    pub command: Option<String>,
-    pub exec_policy_hint: Option<String>,
-}
-
-pub struct NetworkPolicyRequestArgs {
-    pub protocol: NetworkProtocol,
-    pub host: String,
-    pub port: u16,
-    pub environment_id: Option<String>,
-    pub client_addr: Option<String>,
-    pub method: Option<String>,
-    pub command: Option<String>,
-    pub exec_policy_hint: Option<String>,
-}
-
-impl NetworkPolicyRequest {
-    pub fn new(args: NetworkPolicyRequestArgs) -> Self {
-        let NetworkPolicyRequestArgs {
-            protocol,
-            host,
-            port,
-            environment_id,
-            client_addr,
-            method,
-            command,
-            exec_policy_hint,
-        } = args;
-        Self {
-            protocol,
-            host,
-            port,
-            environment_id,
-            client_addr,
-            method,
-            command,
-            exec_policy_hint,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,7 +103,11 @@ impl NetworkDecision {
         Self::ask_with_source(reason, NetworkDecisionSource::Decider)
     }
 
-    pub fn deny_with_source(reason: impl Into<String>, source: NetworkDecisionSource) -> Self {
+    fn with_source(
+        reason: impl Into<String>,
+        source: NetworkDecisionSource,
+        decision: NetworkPolicyDecision,
+    ) -> Self {
         let reason = reason.into();
         let reason = if reason.is_empty() {
             REASON_POLICY_DENIED.to_string()
@@ -151,22 +117,16 @@ impl NetworkDecision {
         Self::Deny {
             reason,
             source,
-            decision: NetworkPolicyDecision::Deny,
+            decision,
         }
     }
 
+    pub fn deny_with_source(reason: impl Into<String>, source: NetworkDecisionSource) -> Self {
+        Self::with_source(reason, source, NetworkPolicyDecision::Deny)
+    }
+
     pub fn ask_with_source(reason: impl Into<String>, source: NetworkDecisionSource) -> Self {
-        let reason = reason.into();
-        let reason = if reason.is_empty() {
-            REASON_POLICY_DENIED.to_string()
-        } else {
-            reason
-        };
-        Self::Deny {
-            reason,
-            source,
-            decision: NetworkPolicyDecision::Ask,
-        }
+        Self::with_source(reason, source, NetworkPolicyDecision::Ask)
     }
 }
 
@@ -618,16 +578,14 @@ mod tests {
             }
         });
 
-        let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
+        let request = NetworkPolicyRequest {
             protocol: NetworkProtocol::Http,
             host: "example.com".to_string(),
             port: 80,
             environment_id: None,
             client_addr: None,
             method: None,
-            command: None,
-            exec_policy_hint: None,
-        });
+        };
 
         let (decision, events) = capture_events(|| async {
             evaluate_host_policy(&state, Some(&decider), &request)
@@ -680,16 +638,14 @@ mod tests {
             network.set_denied_domains(vec!["blocked.com".to_string()]);
             network
         });
-        let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
+        let request = NetworkPolicyRequest {
             protocol: NetworkProtocol::Http,
             host: "blocked.com".to_string(),
             port: 80,
             environment_id: None,
             client_addr: Some("127.0.0.1:1234".to_string()),
             method: Some("GET".to_string()),
-            command: None,
-            exec_policy_hint: None,
-        });
+        };
 
         let (decision, events) = capture_events(|| async {
             evaluate_host_policy(&state, None, &request).await.unwrap()
@@ -722,16 +678,14 @@ mod tests {
         let state = network_proxy_state_for_policy(NetworkProxySettings::default());
         let decider: Arc<dyn NetworkPolicyDecider> =
             Arc::new(|_req| async { NetworkDecision::ask(REASON_NOT_ALLOWED) });
-        let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
+        let request = NetworkPolicyRequest {
             protocol: NetworkProtocol::Http,
             host: "example.com".to_string(),
             port: 80,
             environment_id: None,
             client_addr: None,
             method: Some("GET".to_string()),
-            command: None,
-            exec_policy_hint: None,
-        });
+        };
 
         let (decision, events) = capture_events(|| async {
             evaluate_host_policy(&state, Some(&decider), &request)
@@ -773,16 +727,14 @@ mod tests {
             slug: Some("gpt-5.3-codex".to_string()),
         };
         let state = state_with_metadata(metadata);
-        let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
+        let request = NetworkPolicyRequest {
             protocol: NetworkProtocol::Http,
             host: "example.com".to_string(),
             port: 80,
             environment_id: None,
             client_addr: None,
             method: Some("GET".to_string()),
-            command: None,
-            exec_policy_hint: None,
-        });
+        };
 
         let (_decision, events) = capture_events(|| async {
             evaluate_host_policy(&state, None, &request).await.unwrap()
@@ -858,16 +810,14 @@ mod tests {
             network.allow_local_binding = false;
             network
         });
-        let request = NetworkPolicyRequest::new(NetworkPolicyRequestArgs {
+        let request = NetworkPolicyRequest {
             protocol: NetworkProtocol::Http,
             host: "127.0.0.1".to_string(),
             port: 80,
             environment_id: None,
             client_addr: None,
             method: Some("GET".to_string()),
-            command: None,
-            exec_policy_hint: None,
-        });
+        };
 
         let decision = evaluate_host_policy(&state, None, &request).await.unwrap();
         assert_eq!(

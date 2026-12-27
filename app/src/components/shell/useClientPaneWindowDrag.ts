@@ -62,6 +62,7 @@ export function useClientPaneWindowDrag(options: Options) {
     let reference: ClientPaneDragPayload | null = null;
     let started = false;
     let ending = false;
+    let finishing = false;
     let floating = false;
     let strip: Strip | null = null;
     let target = -1;
@@ -196,6 +197,7 @@ export function useClientPaneWindowDrag(options: Options) {
       beginning = bridge!.beginClientPaneDrag(request).then((result) => {
         if (result?.phase === "cancelled" && !ending) { reference = null; cancel(); }
       }).catch((error) => {
+        if (finishing) throw error;
         if (!ending) { cancel(); latest.current.onError(error); }
       });
       return beginning;
@@ -219,6 +221,7 @@ export function useClientPaneWindowDrag(options: Options) {
     const finish = (input: PointerEvent) => {
       if (input.pointerId !== pointerId || ending) return;
       ending = true;
+      finishing = true;
       releasePointer();
       if (!reference) { settleStrip(false); chrome.style.opacity = opacity; return; }
       const preventClick = (click: MouseEvent) => { click.preventDefault(); click.stopImmediatePropagation(); };

@@ -21,8 +21,7 @@ export function providerModels(provider: OctopusProviderInterface): OctopusProvi
 export function providerDefaultModel(provider: OctopusProviderInterface): OctopusProviderModel | null {
   const models = providerModels(provider);
   if (provider.model) return models.find((model) => model.model === provider.model) ?? null;
-  return models.find((model) => model.model === provider.model)
-    ?? models.find((model) => model.isDefault)
+  return models.find((model) => model.isDefault)
     ?? models[0]
     ?? null;
 }

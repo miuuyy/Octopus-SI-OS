@@ -182,6 +182,7 @@ class GestureRecognitionController {
       const worker = await this.landmarkWorker();
       if (generation !== this.generation) return;
       await this.refreshDevices();
+      if (generation !== this.generation) return;
       const activeDeviceId = stream.getVideoTracks()[0]?.getSettings().deviceId ?? options.cameraDeviceId;
       this.publish({ activeDeviceId, phase: "running", error: "" });
       this.tick(generation, worker, options);

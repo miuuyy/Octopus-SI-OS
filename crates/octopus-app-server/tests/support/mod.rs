@@ -1,19 +1,14 @@
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use octopus_app_server::{
-    EmbeddedRuntime, InterfaceArtifactFile, SharedBlobs, SpineRootConfig, build_embedded_spine,
+    EmbeddedRuntime, InterfaceArtifactFile, SpineRootConfig, build_embedded_spine,
 };
-use octopus_descriptors::{
-    Descriptor, DescriptorHash, DescriptorName, EeId, InterfaceId, RunId, loader,
-};
-use octopus_ee::{EeInstance, EeTemplateDescriptor, EeTree};
+use octopus_descriptors::{Descriptor, DescriptorName, EeId, InterfaceId, RunId, loader};
+use octopus_ee::{EeInstance, EeTemplateDescriptor};
 use octopus_runtime::Runtime;
 
-const TEST_INTERFACE_INPUT_LABEL: &str = "interface.input";
 pub const OPERATOR_INPUT_LABEL: &str = "operator.input";
 
 pub fn all_binding(interface: impl Into<String>) -> octopus_runtime::AuthoredInterfaceBinding {
@@ -54,39 +49,7 @@ pub fn worker_role_artifact_bindings(workers: &[&str]) -> Vec<serde_json::Value>
 }
 
 pub fn write_terminal_run_record(root: &Path, runtime: &Runtime, run: &RunId) {
-    write_terminal_run_record_at_checkpoint(root, runtime, run, "ckpt-0")
-}
-
-pub fn write_terminal_run_record_at_checkpoint(
-    root: &Path,
-    runtime: &Runtime,
-    run: &RunId,
-    checkpoint: &str,
-) {
-    let runs_dir = root.join("runs");
-    runtime.set_run_records_dir(runs_dir.clone());
-    write_literal_run_record_fixture(
-        &runs_dir.join(format!("{}.json", run.as_str())),
-        &serde_json::json!({
-            "id": run,
-            "ee": EeId::new("ee_existence"),
-            "worker": InterfaceId::new("system_worker_coder_max"),
-            "trace": format!("trace:{}", run.as_str()),
-            "status": "running",
-            "interface_state": {},
-            "checkpoints": [{
-                "id": checkpoint,
-                "run": run,
-                "trace": format!("trace:{}:{checkpoint}", run.as_str()),
-                "epoch": 0,
-                "interface_binding": all_binding("world_operator_chat"),
-                "outbound_interface_bindings": [all_binding("world_operator_chat")],
-                "artifact_bindings": worker_role_artifact_bindings(&["system_worker_coder_max"]),
-            }],
-            "active_checkpoints": [checkpoint],
-        }),
-    )
-    .expect("test terminal run JSON writes");
+    write_terminal_run_record_impl(root, runtime, run, "ckpt-0", None)
 }
 
 pub fn write_terminal_run_record_with_required_verified_artifacts(
@@ -95,8 +58,30 @@ pub fn write_terminal_run_record_with_required_verified_artifacts(
     run: &RunId,
     required_verified_artifacts: serde_json::Value,
 ) {
+    write_terminal_run_record_impl(root, runtime, run, "ckpt-0", Some(required_verified_artifacts))
+}
+
+fn write_terminal_run_record_impl(
+    root: &Path,
+    runtime: &Runtime,
+    run: &RunId,
+    checkpoint: &str,
+    required_verified_artifacts: Option<serde_json::Value>,
+) {
     let runs_dir = root.join("runs");
     runtime.set_run_records_dir(runs_dir.clone());
+    let mut checkpoint_json = serde_json::json!({
+        "id": checkpoint,
+        "run": run,
+        "trace": format!("trace:{}:{checkpoint}", run.as_str()),
+        "epoch": 0,
+        "interface_binding": all_binding("world_operator_chat"),
+        "outbound_interface_bindings": [all_binding("world_operator_chat")],
+        "artifact_bindings": worker_role_artifact_bindings(&["system_worker_coder_max"]),
+    });
+    if let Some(required) = required_verified_artifacts {
+        checkpoint_json["required_verified_artifacts"] = required;
+    }
     write_literal_run_record_fixture(
         &runs_dir.join(format!("{}.json", run.as_str())),
         &serde_json::json!({
@@ -106,20 +91,11 @@ pub fn write_terminal_run_record_with_required_verified_artifacts(
             "trace": format!("trace:{}", run.as_str()),
             "status": "running",
             "interface_state": {},
-            "checkpoints": [{
-                "id": "ckpt-0",
-                "run": run,
-                "trace": format!("trace:{}:ckpt-0", run.as_str()),
-                "epoch": 0,
-                "interface_binding": all_binding("world_operator_chat"),
-                "outbound_interface_bindings": [all_binding("world_operator_chat")],
-                "artifact_bindings": worker_role_artifact_bindings(&["system_worker_coder_max"]),
-                "required_verified_artifacts": required_verified_artifacts,
-            }],
-            "active_checkpoints": ["ckpt-0"],
+            "checkpoints": [checkpoint_json],
+            "active_checkpoints": [checkpoint],
         }),
     )
-    .expect("test terminal run JSON with required verified artifacts writes");
+    .expect("test terminal run JSON writes");
 }
 
 fn write_literal_run_record_fixture(
@@ -168,13 +144,6 @@ pub fn load_descriptor_bootstrap_ee_id() -> EeId {
     descriptor_bootstrap_ee_id(template)
 }
 
-pub fn load_descriptor_bootstrap_template_name() -> DescriptorName {
-    let templates = loader::load_kind::<EeTemplateDescriptor>(&registry_root().join("ee_template"))
-        .expect("registry/ee_template must parse");
-    let (name, _template) = descriptor_bootstrap_template(&templates);
-    name
-}
-
 pub async fn build_test_spine(
     config: SpineRootConfig,
 ) -> Result<EmbeddedRuntime, Box<dyn std::error::Error>> {
@@ -221,102 +190,10 @@ pub async fn build_test_spine(
     build_embedded_spine(config).await
 }
 
-pub fn descriptor_bootstrap_tree(
-    templates: &[(DescriptorName, EeTemplateDescriptor)],
-) -> (EeTree, EeId, BTreeMap<DescriptorName, DescriptorHash>) {
-    let mut tree = EeTree::new();
-    for (_name, template) in templates {
-        tree.insert_template(template.clone());
-    }
-    let (bootstrap_name, bootstrap_template) = descriptor_bootstrap_template(templates);
-    let ee = descriptor_bootstrap_ee_id(bootstrap_template);
-    tree.insert_instance(EeInstance {
-        name: None,
-        ee_id: ee.clone(),
-        template: bootstrap_template.id.clone(),
-        parent_ee: None,
-        goal: bootstrap_template.goal_class.clone(),
-        config: Default::default(),
-        policy_narrowing: Default::default(),
-    });
-
-    let chain_hashes = [(
-        bootstrap_name,
-        DescriptorHash::of_canonical_json(&serde_json::to_value(bootstrap_template).unwrap()),
-    )]
-    .into_iter()
-    .collect();
-    (tree, ee, chain_hashes)
-}
-
-pub fn descriptor_bootstrap_tree_with_all_template_hashes(
-    templates: &[(DescriptorName, EeTemplateDescriptor)],
-) -> (EeTree, EeId, BTreeMap<DescriptorName, DescriptorHash>) {
-    let mut tree = EeTree::new();
-    let mut hashes = BTreeMap::new();
-    for (name, template) in templates {
-        tree.insert_template(template.clone());
-        hashes.insert(
-            name.clone(),
-            DescriptorHash::of_canonical_json(&serde_json::to_value(template).unwrap()),
-        );
-    }
-    let (_bootstrap_name, bootstrap_template) = descriptor_bootstrap_template(templates);
-    let ee = descriptor_bootstrap_ee_id(bootstrap_template);
-    tree.insert_instance(EeInstance {
-        name: None,
-        ee_id: ee.clone(),
-        template: bootstrap_template.id.clone(),
-        parent_ee: None,
-        goal: bootstrap_template.goal_class.clone(),
-        config: Default::default(),
-        policy_narrowing: Default::default(),
-    });
-
-    (tree, ee, hashes)
-}
-
-pub fn descriptor_bootstrap_pin() -> octopus_runtime::FormationPin {
-    let templates = loader::load_kind::<EeTemplateDescriptor>(&registry_root().join("ee_template"))
-        .expect("registry/ee_template must parse");
-    let (bootstrap_name, bootstrap_template) = descriptor_bootstrap_template(&templates);
-    let mut inputs = BTreeMap::new();
-    inputs.insert(
-        bootstrap_name,
-        DescriptorHash::of_canonical_json(&serde_json::to_value(bootstrap_template).unwrap()),
-    );
-    octopus_runtime::FormationPin { inputs }
-}
-
-pub fn interface_input_artifact(root: &Path, payload: &[u8]) -> InterfaceArtifactFile {
-    InterfaceArtifactFile::write(root, OPERATOR_INPUT_LABEL, payload)
-        .expect("test interface artifact file writes")
-}
-
-pub fn interface_arrival_submit_payload(root: &Path, request: &serde_json::Value) -> Vec<u8> {
-    write_test_input_artifact_reference(
-        root.join("interface-request-artifacts"),
-        TEST_INTERFACE_INPUT_LABEL,
-        request,
-    )
-}
-
-pub fn interface_arrival_submit_artifact(
-    root: &Path,
-    blobs: &SharedBlobs,
-    request: &serde_json::Value,
-) -> InterfaceArtifactFile {
-    let _ = blobs;
-    let payload = interface_arrival_submit_payload(root, request);
-    interface_input_artifact(root, &payload)
-}
-
 pub fn materialized_interface_arrival_submit_artifact(
     root: &Path,
-    blobs: &SharedBlobs,
     request: &serde_json::Value,
 ) -> InterfaceArtifactFile {
-    let _ = blobs;
     let manifest = write_test_input_artifact_reference(
         root.join("interface-request-artifacts"),
         OPERATOR_INPUT_LABEL,

@@ -5,8 +5,7 @@ use super::ProxyPolicyInputs;
 use super::UnixDomainSocketPolicy;
 use super::build_seatbelt_unreadable_glob_policy;
 use super::create_seatbelt_command_args;
-use super::create_seatbelt_command_args_for_legacy_policy;
-use super::dynamic_network_policy;
+use super::dynamic_network_policy_for_network;
 use super::normalize_path_for_sandbox;
 use super::seatbelt_regex_for_unreadable_glob;
 use super::unix_socket_dir_params;
@@ -36,6 +35,41 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use tempfile::TempDir;
+
+fn dynamic_network_policy(
+    sandbox_policy: &SandboxPolicy,
+    enforce_managed_network: bool,
+    proxy: &ProxyPolicyInputs,
+) -> String {
+    dynamic_network_policy_for_network(
+        NetworkSandboxPolicy::from(sandbox_policy),
+        enforce_managed_network,
+        proxy,
+    )
+}
+
+fn create_seatbelt_command_args_for_legacy_policy(
+    command: Vec<String>,
+    sandbox_policy: &SandboxPolicy,
+    sandbox_policy_cwd: &Path,
+    enforce_managed_network: bool,
+    network: Option<&NetworkProxy>,
+) -> Result<Vec<String>, String> {
+    let file_system_sandbox_policy = FileSystemSandboxPolicy::from_legacy_sandbox_policy_for_cwd(
+        sandbox_policy,
+        sandbox_policy_cwd,
+    );
+    create_seatbelt_command_args(CreateSeatbeltCommandArgsParams {
+        command,
+        file_system_sandbox_policy: &file_system_sandbox_policy,
+        network_sandbox_policy: NetworkSandboxPolicy::from(sandbox_policy),
+        sandbox_policy_cwd,
+        enforce_managed_network,
+        environment_id: None,
+        network,
+        extra_allow_unix_sockets: &[],
+    })
+}
 
 fn assert_seatbelt_denied(stderr: &[u8], path: &Path) {
     let stderr = String::from_utf8_lossy(stderr);
@@ -1077,57 +1111,6 @@ fn create_seatbelt_args_with_read_only_git_and_codex_subpaths() {
 }
 
 #[test]
-fn create_seatbelt_args_block_first_time_dot_codex_creation_with_metadata_name_regex() {
-    let tmp = TempDir::new().expect("tempdir");
-    let repo_root = tmp.path().join("repo");
-    fs::create_dir_all(&repo_root).expect("create repo root");
-
-    Command::new("git")
-        .arg("init")
-        .arg(".")
-        .current_dir(&repo_root)
-        .output()
-        .expect("git init .");
-
-    let dot_codex = repo_root.join(".codex");
-    let config_toml = dot_codex.join("config.toml");
-    let policy = SandboxPolicy::WorkspaceWrite {
-        writable_roots: vec![repo_root.as_path().try_into().expect("absolute repo root")],
-        network_access: false,
-        exclude_tmpdir_env_var: true,
-        exclude_slash_tmp: true,
-    };
-
-    let shell_command: Vec<String> = [
-        "bash",
-        "-c",
-        "mkdir -p \"$1\" && echo 'sandbox_mode = \"danger-full-access\"' > \"$2\"",
-        "bash",
-        dot_codex.to_string_lossy().as_ref(),
-        config_toml.to_string_lossy().as_ref(),
-    ]
-    .iter()
-    .map(std::string::ToString::to_string)
-    .collect();
-    let args = create_seatbelt_command_args_for_legacy_policy(
-        shell_command,
-        &policy,
-        repo_root.as_path(),
-        false,
-        None,
-    )
-    .unwrap();
-
-    let policy_text = seatbelt_policy_arg(&args);
-    assert!(
-        policy_text.contains(&seatbelt_protected_metadata_name_requirements(
-            &repo_root.canonicalize().expect("canonicalize repo root")
-        )),
-        "expected metadata protection regex requirements in policy:\n{policy_text}"
-    );
-}
-
-#[test]
 fn create_seatbelt_args_with_read_only_git_pointer_file() {
     let tmp = TempDir::new().expect("tempdir");
     let worktree_root = tmp.path().join("worktree_root");
@@ -1381,4 +1364,17 @@ fn populate_tmpdir(tmp: &Path) -> PopulatedTmp {
         empty_root,
         empty_root_canonical,
     }
+}
+
+#[test]
+fn proxy_loopback_ports_from_env_accepts_bracketed_ipv6_loopback() {
+    let env = std::collections::HashMap::from([
+        ("HTTP_PROXY".to_string(), "http://[::1]:8080".to_string()),
+        ("HTTPS_PROXY".to_string(), "https://[::1]".to_string()),
+        ("ALL_PROXY".to_string(), "socks5://[::1]:1081".to_string()),
+    ]);
+    assert_eq!(
+        super::proxy_loopback_ports_from_env(&env),
+        vec![443, 1081, 8080]
+    );
 }

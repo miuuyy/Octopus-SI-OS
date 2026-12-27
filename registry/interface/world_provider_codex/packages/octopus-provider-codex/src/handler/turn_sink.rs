@@ -819,21 +819,7 @@ pub(crate) fn emit_lifecycle_trigger(
     emitter_run: &str,
     trigger: LifecycleTrigger,
 ) -> Result<bool, InterfaceDriverError> {
-    let Some(lifecycle) = lifecycle else {
-        return Ok(false);
-    };
-    let trigger = attach_lifecycle_provider_continuity(sink, emitter_run, trigger)?;
-    let plan = lifecycle
-        .plan_trigger(emitter_run, trigger)
-        .map_err(InterfaceDriverError::FailedClosed)?;
-    for output in plan.reactive {
-        sink.send_lifecycle(output)?;
-    }
-    if let Some(output) = plan.blocking {
-        sink.send_lifecycle(output)?;
-        return Ok(true);
-    }
-    Ok(false)
+    emit_lifecycle_trigger_set(sink, lifecycle, emitter_run, vec![trigger])
 }
 
 pub(crate) fn attach_lifecycle_provider_continuity(

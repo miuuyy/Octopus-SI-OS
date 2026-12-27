@@ -42,6 +42,7 @@ import {
   OcAnimatedActionSlot,
   OcButton,
   OcCard,
+  OcDialog,
   OcEmptyState,
   OcFieldRow,
   OcIconButton,
@@ -80,7 +81,6 @@ import {
 import { Glyph, type GlyphName } from "./IconGlyphs";
 import { OctopusLoadingState } from "./OctopusLoadingLogo";
 import { PackageInstallReviewDialog } from "./applications/PackageInstallReviewDialog";
-import { SetupDialogShell } from "./SetupDialogShell";
 import { appToast, useAppErrorToast } from "../toasts";
 import { useTranslate, type Translate } from "../i18n/I18nProvider";
 import type { MessageKey } from "../i18n/catalog";
@@ -2006,7 +2006,7 @@ function ApplicationRemovalDialog({ application, lifecycle, onCancel, onConfirm 
   const t = useTranslate();
   const busy = lifecycle && lifecycle.phase !== "failed";
   return (
-    <SetupDialogShell ariaLabel={application ? t("applications.shared.removeNamed", { name: application.name }) : t("applications.remove.aria")} busy={Boolean(busy)} onClose={onCancel} open={Boolean(application)} panelClassName="max-w-md">
+    <OcDialog ariaLabel={application ? t("applications.shared.removeNamed", { name: application.name }) : t("applications.remove.aria")} busy={Boolean(busy)} onClose={onCancel} open={Boolean(application)} panelClassName="max-w-md">
       {application ? (
         <>
           <div className="px-6 pt-8 pb-6">
@@ -2020,7 +2020,7 @@ function ApplicationRemovalDialog({ application, lifecycle, onCancel, onConfirm 
           </footer>
         </>
       ) : null}
-    </SetupDialogShell>
+    </OcDialog>
   );
 }
 

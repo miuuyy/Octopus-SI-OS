@@ -258,42 +258,11 @@ pub(super) fn dynamic_import_callback<'s>(
     let specifier = specifier.to_rust_string_lossy(scope);
     let resolver = v8::PromiseResolver::new(scope)?;
 
-    match resolve_module(scope, &specifier) {
-        Some(module) => {
-            if module.get_status() == v8::ModuleStatus::Uninstantiated
-                && module
-                    .instantiate_module(scope, resolve_module_callback)
-                    .is_none()
-            {
-                let error = v8::String::new(scope, "failed to instantiate module")
-                    .map(Into::into)
-                    .unwrap_or_else(|| v8::undefined(scope).into());
-                resolver.reject(scope, error);
-                return Some(resolver.get_promise(scope));
-            }
-            if matches!(
-                module.get_status(),
-                v8::ModuleStatus::Instantiated | v8::ModuleStatus::Evaluated
-            ) && module.evaluate(scope).is_none()
-            {
-                let error = v8::String::new(scope, "failed to evaluate module")
-                    .map(Into::into)
-                    .unwrap_or_else(|| v8::undefined(scope).into());
-                resolver.reject(scope, error);
-                return Some(resolver.get_promise(scope));
-            }
-            let namespace = module.get_module_namespace();
-            resolver.resolve(scope, namespace);
-            Some(resolver.get_promise(scope))
-        }
-        None => {
-            let error = v8::String::new(scope, "unsupported import in exec")
-                .map(Into::into)
-                .unwrap_or_else(|| v8::undefined(scope).into());
-            resolver.reject(scope, error);
-            Some(resolver.get_promise(scope))
-        }
-    }
+    let error = v8::String::new(scope, &format!("Unsupported import in exec: {specifier}"))
+        .map(Into::into)
+        .unwrap_or_else(|| v8::undefined(scope).into());
+    resolver.reject(scope, error);
+    Some(resolver.get_promise(scope))
 }
 
 fn resolve_module<'s>(

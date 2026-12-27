@@ -1,5 +1,4 @@
 use octopus_descriptors::{CheckpointId, InterfaceId};
-use octopus_interface_projection::resolve_interface_arrival_payload;
 use octopus_interfaces::{DeliveryVerdict, InterfaceArtifactFile, InvocationMetadata};
 use octopus_ledger::{
     ArtifactRef, BlobStore, Endpoint, Lamport, MovementDraft, MovementKind, MovementLog, Seq,
@@ -186,11 +185,6 @@ pub async fn admit_interface_artifact_arrival(
     )
     .with_embedded(embedded);
     let dispatch = arrival.arrive_artifact_for_run(&arrival_artifact_file).await?;
-    if dispatch.records.is_empty() {
-        return Err(InterfaceArtifactArrivalAdmissionError::Arrival(
-            ArrivalError::Malformed("interface artifact arrival produced no arrival record".into()),
-        ));
-    }
     Ok(InterfaceArtifactArrivalAdmissionOutcome {
         admission: InterfaceArtifactArrivalAdmission { records: dispatch.records },
     })
@@ -238,7 +232,7 @@ async fn prepare_interface_artifact_arrival(
             )
         })?;
     let arrival_artifact_file =
-        resolve_interface_arrival_payload(arrival_artifact_file).map_err(|e| {
+        arrival_artifact_file.require_captured().map_err(|e| {
             record_boundary_refusal(
                 log,
                 arriving_interface,
@@ -272,7 +266,8 @@ pub async fn admit_system_interface_emission(
                 InterfaceArtifactArrivalAdmissionError::registry(e, "interface emission"),
             )
         })?;
-    let emission_artifact_file = resolve_interface_arrival_payload(emission_artifact_file)
+    let emission_artifact_file = emission_artifact_file
+        .require_captured()
         .map_err(|e| {
             record_boundary_refusal(
                 log,

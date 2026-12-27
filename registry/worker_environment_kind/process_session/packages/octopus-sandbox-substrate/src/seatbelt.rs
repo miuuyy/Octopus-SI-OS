@@ -5,7 +5,6 @@ use crate::network_proxy::proxy_url_env_value;
 use octopus_substrate_contract::permissions::FileSystemSandboxPolicy;
 use octopus_substrate_contract::permissions::NetworkSandboxPolicy;
 use octopus_substrate_contract::permissions::PROTECTED_METADATA_PATH_NAMES;
-use octopus_substrate_contract::sandbox_policy::SandboxPolicy;
 use octopus_substrate_contract::sandbox_policy::WritableRoot;
 use octopus_util_abspath::AbsolutePathBuf;
 use std::collections::BTreeMap;
@@ -25,6 +24,7 @@ const MACOS_RESTRICTED_READ_ONLY_PLATFORM_DEFAULTS: &str =
 pub const MACOS_PATH_TO_SEATBELT_EXECUTABLE: &str = "/usr/bin/sandbox-exec";
 
 fn is_loopback_host(host: &str) -> bool {
+    let host = host.trim_matches(|c| c == '[' || c == ']');
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
 }
 
@@ -231,19 +231,6 @@ fn unix_socket_policy(proxy: &ProxyPolicyInputs) -> String {
     policy
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-fn dynamic_network_policy(
-    sandbox_policy: &SandboxPolicy,
-    enforce_managed_network: bool,
-    proxy: &ProxyPolicyInputs,
-) -> String {
-    dynamic_network_policy_for_network(
-        NetworkSandboxPolicy::from(sandbox_policy),
-        enforce_managed_network,
-        proxy,
-    )
-}
-
 fn dynamic_network_policy_for_network(
     network_policy: NetworkSandboxPolicy,
     enforce_managed_network: bool,
@@ -280,14 +267,6 @@ fn dynamic_network_policy_for_network(
             policy.push_str(&unix_socket_policy);
         }
         return format!("{policy}{MACOS_SEATBELT_NETWORK_POLICY}");
-    }
-
-    if proxy.has_proxy_config {
-        return String::new();
-    }
-
-    if enforce_managed_network {
-        return String::new();
     }
 
     if network_policy.is_enabled() {
@@ -537,30 +516,6 @@ fn seatbelt_regex_for_unreadable_glob(pattern: &str) -> Option<String> {
     }
     regex.push('$');
     Some(regex)
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-fn create_seatbelt_command_args_for_legacy_policy(
-    command: Vec<String>,
-    sandbox_policy: &SandboxPolicy,
-    sandbox_policy_cwd: &Path,
-    enforce_managed_network: bool,
-    network: Option<&NetworkProxy>,
-) -> Result<Vec<String>, String> {
-    let file_system_sandbox_policy = FileSystemSandboxPolicy::from_legacy_sandbox_policy_for_cwd(
-        sandbox_policy,
-        sandbox_policy_cwd,
-    );
-    create_seatbelt_command_args(CreateSeatbeltCommandArgsParams {
-        command,
-        file_system_sandbox_policy: &file_system_sandbox_policy,
-        network_sandbox_policy: NetworkSandboxPolicy::from(sandbox_policy),
-        sandbox_policy_cwd,
-        enforce_managed_network,
-        environment_id: None,
-        network,
-        extra_allow_unix_sockets: &[],
-    })
 }
 
 #[derive(Debug)]

@@ -51,14 +51,6 @@ pub struct GranularApprovalConfig {
 }
 
 impl GranularApprovalConfig {
-    pub const fn allows_sandbox_approval(self) -> bool {
-        self.sandbox_approval
-    }
-
-    pub const fn allows_rules_approval(self) -> bool {
-        self.rules
-    }
-
     pub const fn allows_skill_approval(self) -> bool {
         self.skill_approval
     }

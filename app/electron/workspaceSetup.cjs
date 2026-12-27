@@ -194,44 +194,84 @@ async function initializeWorkspace(options) {
       try { await rollbackSetupPlans(); } catch (rollbackError) { throw new AggregateError([error, rollbackError], "Workspace staging rollback failed"); }
       throw error;
     }
+    return commitTransactionWithRecovery({
+      roots,
+      transactionRoot,
+      operationId: request.operationId,
+      requestDigest: request.digest,
+      onProgress: options.onProgress,
+      readReceipt,
+      verifyReceipt: (durableReceipt) => verifyWorkspaceReceiptIdentity(roots, durableReceipt),
+      toOutcome: (durableReceipt) => receiptOutcome(durableReceipt, true),
+      missingReceiptError: "published workspace setup has no durable receipt",
+      committedMissingReceiptError: "workspace setup committed without a durable receipt",
+      recoveryFailurePrefix: "published workspace recovery failed closed",
+      rollbackFailurePrefix: "workspace rollback failed closed",
+      onExtraRollback: rollbackSetupPlans,
+    });
+  });
+}
+
+async function commitTransactionWithRecovery({
+  roots,
+  transactionRoot,
+  operationId,
+  requestDigest,
+  onProgress,
+  readReceipt: loadReceipt,
+  verifyReceipt,
+  toOutcome,
+  missingReceiptError,
+  committedMissingReceiptError,
+  mismatchReceiptError,
+  recoveryFailurePrefix,
+  rollbackFailurePrefix,
+  onExtraRollback,
+}) {
+  try {
+    await commitTransaction(roots, transactionRoot, onProgress);
+  } catch (error) {
+    const durableReceipt = await loadReceipt(roots, operationId).catch(() => null);
+    if (durableReceipt && durableReceipt.request_digest === requestDigest) {
+      if (verifyReceipt) await verifyReceipt(durableReceipt);
+      return toOutcome(durableReceipt);
+    }
+    let journal;
     try {
-      await commitTransaction(roots, transactionRoot, options.onProgress);
-    } catch (error) {
-      const durableReceipt = await readReceipt(roots, request.operationId).catch(() => null);
-      if (durableReceipt && durableReceipt.request_digest === request.digest) {
-        await verifyWorkspaceReceiptIdentity(roots, durableReceipt);
-        return receiptOutcome(durableReceipt, true);
-      }
-      let journal;
+      journal = await readJournal(roots, transactionRoot);
+    } catch {}
+    if (journal && ["published", "committed"].includes(journal.phase)) {
       try {
-        journal = await readJournal(roots, transactionRoot);
-      } catch {}
-      if (journal && ["published", "committed"].includes(journal.phase)) {
-        try {
-          await recoverTransaction(roots, transactionRoot);
-          const recovered = await readReceipt(roots, request.operationId);
-          if (!recovered) throw new Error("published workspace setup has no durable receipt");
-          await verifyWorkspaceReceiptIdentity(roots, recovered);
-          return receiptOutcome(recovered, true);
-        } catch (recoveryError) {
-          throw new Error(`${errorMessage(error)}; published workspace recovery failed closed: ${errorMessage(recoveryError)}`);
+        await recoverTransaction(roots, transactionRoot);
+        const recovered = await loadReceipt(roots, operationId);
+        if (!recovered) throw new Error(missingReceiptError);
+        if (mismatchReceiptError && recovered.request_digest !== requestDigest) {
+          throw new Error(mismatchReceiptError);
         }
+        if (verifyReceipt) await verifyReceipt(recovered);
+        return toOutcome(recovered);
+      } catch (recoveryError) {
+        throw new Error(`${errorMessage(error)}; ${recoveryFailurePrefix}: ${errorMessage(recoveryError)}`);
       }
-      try {
+    }
+    try {
+      if (onExtraRollback) {
         const failures = [];
         try { await rollbackTransaction(roots, transactionRoot); } catch (failure) { failures.push(failure); }
-        try { await rollbackSetupPlans(); } catch (failure) { failures.push(failure); }
+        try { await onExtraRollback(); } catch (failure) { failures.push(failure); }
         if (failures.length) throw new AggregateError(failures, "Workspace rollback did not fully complete");
-      } catch (rollbackError) {
-        throw new Error(`${errorMessage(error)}; workspace rollback failed closed: ${errorMessage(rollbackError)}`);
+      } else {
+        await rollbackTransaction(roots, transactionRoot);
       }
-      throw error;
+    } catch (rollbackError) {
+      throw new Error(`${errorMessage(error)}; ${rollbackFailurePrefix}: ${errorMessage(rollbackError)}`);
     }
-    const completed = await readReceipt(roots, request.operationId);
-    if (!completed) throw new Error("workspace setup committed without a durable receipt");
-    await verifyWorkspaceReceiptIdentity(roots, completed);
-    return receiptOutcome(completed, true);
-  });
+    throw error;
+  }
+  const completed = await loadReceipt(roots, operationId);
+  if (!completed) throw new Error(committedMissingReceiptError);
+  if (verifyReceipt) await verifyReceipt(completed);
+  return toOutcome(completed);
 }
 
 async function mutateWorkspaceProject(options) {
@@ -269,40 +309,19 @@ async function mutateWorkspaceProject(options) {
         : await planProjectPresentationUpdate(roots, scope, request, workspaceReceipt);
     const receipt = projectMutationReceipt(request, planned);
     const staged = await stageProjectTransaction(roots, request, planned.writes, receipt);
-    try {
-      await commitTransaction(roots, staged);
-    } catch (error) {
-      const durableReceipt = await readProjectReceipt(roots, request.operationId).catch(() => null);
-      if (durableReceipt && durableReceipt.request_digest === request.digest) {
-        return projectReceiptOutcome(durableReceipt, true);
-      }
-      let journal;
-      try {
-        journal = await readJournal(roots, staged);
-      } catch {}
-      if (journal && ["published", "committed"].includes(journal.phase)) {
-        try {
-          await recoverTransaction(roots, staged);
-          const recovered = await readProjectReceipt(roots, request.operationId);
-          if (!recovered) throw new Error("published workspace Project mutation has no durable receipt");
-          if (recovered.request_digest !== request.digest) {
-            throw new Error(`workspace Project operation '${request.operationId}' recovered a different request`);
-          }
-          return projectReceiptOutcome(recovered, true);
-        } catch (recoveryError) {
-          throw new Error(`${errorMessage(error)}; published workspace Project recovery failed closed: ${errorMessage(recoveryError)}`);
-        }
-      }
-      try {
-        await rollbackTransaction(roots, staged);
-      } catch (rollbackError) {
-        throw new Error(`${errorMessage(error)}; workspace project rollback failed closed: ${errorMessage(rollbackError)}`);
-      }
-      throw error;
-    }
-    const completed = await readProjectReceipt(roots, request.operationId);
-    if (!completed) throw new Error("workspace project mutation committed without a durable receipt");
-    return projectReceiptOutcome(completed, true);
+    return commitTransactionWithRecovery({
+      roots,
+      transactionRoot: staged,
+      operationId: request.operationId,
+      requestDigest: request.digest,
+      readReceipt: readProjectReceipt,
+      toOutcome: (durableReceipt) => projectReceiptOutcome(durableReceipt, true),
+      missingReceiptError: "published workspace Project mutation has no durable receipt",
+      committedMissingReceiptError: "workspace project mutation committed without a durable receipt",
+      mismatchReceiptError: `workspace Project operation '${request.operationId}' recovered a different request`,
+      recoveryFailurePrefix: "published workspace Project recovery failed closed",
+      rollbackFailurePrefix: "workspace project rollback failed closed",
+    });
   });
 }
 
@@ -691,22 +710,21 @@ function parseRetirementDirectoryInventory(value) {
 }
 
 function parseHeldRetirementProof(value, ctx) {
-  const fields = ["schema_version", "phase", "operation_id", "selection_digest", ...(ctx.directory_inventory ? ["directory_inventory_digest"] : []),
+  const fields = ["schema_version", "phase", "operation_id", "selection_digest", "directory_inventory_digest",
     "interface_ids", "originals", "retired", "ledger_boundary"];
   const proof = exactObject(value, fields, fields, "Task retirement held proof");
   const originals = ctx.originals.map(({ file, expected_digest }) => ({ file, expected_digest }));
-  const version = ctx.directory_inventory ? 2 : 1;
-  const inventoryDigest = ctx.directory_inventory ? sha256(Buffer.from(stableJson(ctx.directory_inventory))) : null;
-  if (proof.schema_version !== version || proof.phase !== "held" || proof.operation_id !== ctx.operation_id
-    || inventoryDigest !== null && proof.directory_inventory_digest !== inventoryDigest
+  const inventoryDigest = sha256(Buffer.from(stableJson(ctx.directory_inventory)));
+  if (proof.schema_version !== 2 || proof.phase !== "held" || proof.operation_id !== ctx.operation_id
+    || proof.directory_inventory_digest !== inventoryDigest
     || proof.selection_digest !== ctx.selection_digest || stableJson(proof.interface_ids) !== stableJson(ctx.selection.interface_ids)
     || stableJson(proof.originals) !== stableJson(originals) || stableJson(proof.retired) !== stableJson(ctx.retired)) {
     throw new Error("Task retirement held proof differs from the exact operation, inventory and preimages");
   }
   const boundary = exactObject(proof.ledger_boundary, ["complete_offset", "sequence", "sha256"],
     ["complete_offset", "sequence", "sha256"], "Task retirement ledger boundary");
-  return { schema_version: version, phase: "held", operation_id: ctx.operation_id, selection_digest: ctx.selection_digest,
-    ...(inventoryDigest !== null ? { directory_inventory_digest: inventoryDigest } : {}),
+  return { schema_version: 2, phase: "held", operation_id: ctx.operation_id, selection_digest: ctx.selection_digest,
+    directory_inventory_digest: inventoryDigest,
     interface_ids: [...ctx.selection.interface_ids], originals, retired: ctx.retired.map(entry => ({ ...entry })),
     ledger_boundary: { complete_offset: requiredFileIdentityNumber(boundary.complete_offset, "Task retirement ledger offset"),
       sequence: requiredFileIdentityNumber(boundary.sequence, "Task retirement ledger sequence"),
@@ -2450,55 +2468,13 @@ async function stageWorkspaceTransaction(roots, request, writes, receipt, schema
   const publicationAttempt = crypto.randomUUID();
   try {
     await runBounded(writes.map((write, index) => ({ write, index })), async ({ write, index }) => {
-      const destinationRoot = allowedDestinationRoot(roots, write.destination);
-      await validateExistingPath(destinationRoot, write.destination);
-      const before = await readFileIfPresent(write.destination);
-      const beforeDigest = before ? sha256(before) : null;
-      if (before && !Buffer.from(before.toString("utf8")).equals(before)) throw new Error(`Workspace destination '${write.tag}' is not reversible through its UTF-8 publication contract`);
-      if (beforeDigest === write.afterDigest) {
-        if (beforeDigest !== write.expectedBeforeDigest) {
-          throw new Error(`Workspace write '${write.tag}' changed before staging`);
-        }
-        journalWrites[index] = {
-          destination: write.destination,
-          expected_before_digest: write.expectedBeforeDigest,
-          before_digest: beforeDigest,
-          after_digest: write.afterDigest,
-          after_file: "",
-          before_file: "",
-          tag: write.tag,
-          publish_barrier: write.publishBarrier,
-          state: "unchanged",
-        };
-        return;
-      }
-      if (beforeDigest !== write.expectedBeforeDigest) {
-        throw new Error(`Workspace write '${write.tag}' expected ${write.expectedBeforeDigest ?? "an absent file"}, found ${beforeDigest ?? "an absent file"}`);
-      }
-      if (write.afterDigest === null && beforeDigest === null) {
-        throw new Error(`Client authoring deletion '${write.tag}' expected an existing file`);
-      }
-      let afterFile = "";
-      if (write.content !== null) {
-        afterFile = path.join("after", `${String(index).padStart(4, "0")}.bin`);
-        await writeSyncedFile(path.join(stagingRoot, afterFile), Buffer.from(write.content), 0o600, "wx");
-      }
-      let beforeFile = "";
-      if (before) {
-        beforeFile = path.join("before", `${String(index).padStart(4, "0")}.bin`);
-        await writeSyncedFile(path.join(stagingRoot, beforeFile), before, 0o600, "wx");
-      }
-      journalWrites[index] = {
-        destination: write.destination,
-        expected_before_digest: write.expectedBeforeDigest,
-        before_digest: beforeDigest,
-        after_digest: write.afterDigest,
-        after_file: afterFile,
-        before_file: beforeFile,
-        tag: write.tag,
-        publish_barrier: write.publishBarrier,
-        state: "staged",
-      };
+      journalWrites[index] = await stageWriteEntry(roots, stagingRoot, write, index, {
+        allowUnchanged: true,
+        utf8Label: "Workspace",
+        writeLabel: "Workspace",
+        checkUnchangedBeforeExpected: true,
+        rejectAbsentDeletion: true,
+      });
     });
     if (journalWrites.some((write) => write.after_file)) {
       await syncDirectory(path.join(stagingRoot, "after"));
@@ -2530,6 +2506,59 @@ async function stageWorkspaceTransaction(roots, request, writes, receipt, schema
   }
 }
 
+async function stageWriteEntry(roots, stagingRoot, write, index, {
+  allowUnchanged,
+  utf8Label,
+  writeLabel,
+  checkUnchangedBeforeExpected = false,
+  rejectAbsentDeletion = false,
+}) {
+  const destinationRoot = allowedDestinationRoot(roots, write.destination);
+  await validateExistingPath(destinationRoot, write.destination);
+  const before = await readFileIfPresent(write.destination);
+  const beforeDigest = before ? sha256(before) : null;
+  if (before && !Buffer.from(before.toString("utf8")).equals(before)) {
+    throw new Error(`${utf8Label} destination '${write.tag}' is not reversible through its UTF-8 publication contract`);
+  }
+  const buildEntry = (afterFile, beforeFile, state) => ({
+    destination: write.destination,
+    expected_before_digest: write.expectedBeforeDigest,
+    before_digest: beforeDigest,
+    after_digest: write.afterDigest,
+    after_file: afterFile,
+    before_file: beforeFile,
+    tag: write.tag,
+    publish_barrier: write.publishBarrier,
+    state,
+  });
+  if (checkUnchangedBeforeExpected && beforeDigest === write.afterDigest) {
+    if (beforeDigest !== write.expectedBeforeDigest) {
+      throw new Error(`${writeLabel} write '${write.tag}' changed before staging`);
+    }
+    return buildEntry("", "", "unchanged");
+  }
+  if (beforeDigest !== write.expectedBeforeDigest) {
+    throw new Error(`${writeLabel} write '${write.tag}' expected ${write.expectedBeforeDigest ?? "an absent file"}, found ${beforeDigest ?? "an absent file"}`);
+  }
+  if (!checkUnchangedBeforeExpected && allowUnchanged && beforeDigest === write.afterDigest) {
+    return buildEntry("", "", "unchanged");
+  }
+  if (rejectAbsentDeletion && write.afterDigest === null && beforeDigest === null) {
+    throw new Error(`Client authoring deletion '${write.tag}' expected an existing file`);
+  }
+  let afterFile = "";
+  if (write.content !== null) {
+    afterFile = path.join("after", `${String(index).padStart(4, "0")}.bin`);
+    await writeSyncedFile(path.join(stagingRoot, afterFile), Buffer.from(write.content), 0o600, "wx");
+  }
+  let beforeFile = "";
+  if (before) {
+    beforeFile = path.join("before", `${String(index).padStart(4, "0")}.bin`);
+    await writeSyncedFile(path.join(stagingRoot, beforeFile), before, 0o600, "wx");
+  }
+  return buildEntry(afterFile, beforeFile, "staged");
+}
+
 async function stageClientAuthoringTransaction(roots, plan) {
   if (plan.condition && plan.condition.octopus_home !== roots.octopusHomeRoot) throw new Error("Client publication condition belongs to another Home");
   if (plan.retirement) {
@@ -2556,51 +2585,11 @@ async function stageClientAuthoringTransaction(roots, plan) {
   try {
     const journalWrites = [];
     for (const [index, write] of plan.writes.entries()) {
-      const destinationRoot = allowedDestinationRoot(roots, write.destination);
-      await validateExistingPath(destinationRoot, write.destination);
-      const before = await readFileIfPresent(write.destination);
-      const beforeDigest = before ? sha256(before) : null;
-      if (before && !Buffer.from(before.toString("utf8")).equals(before)) throw new Error(`Client destination '${write.tag}' is not reversible through its UTF-8 publication contract`);
-      if (beforeDigest !== write.expectedBeforeDigest) {
-        throw new Error(
-          `Client authoring write '${write.tag}' expected ${write.expectedBeforeDigest ?? "an absent file"}, found ${beforeDigest ?? "an absent file"}`,
-        );
-      }
-      if (beforeDigest === write.afterDigest && !plan.condition) {
-        journalWrites.push({
-          destination: write.destination,
-          expected_before_digest: write.expectedBeforeDigest,
-          before_digest: beforeDigest,
-          after_digest: write.afterDigest,
-          after_file: "",
-          before_file: "",
-          tag: write.tag,
-          publish_barrier: write.publishBarrier,
-          state: "unchanged",
-        });
-        continue;
-      }
-      let afterFile = "";
-      if (write.content !== null) {
-        afterFile = path.join("after", `${String(index).padStart(4, "0")}.bin`);
-        await writeSyncedFile(path.join(stagingRoot, afterFile), Buffer.from(write.content), 0o600, "wx");
-      }
-      let beforeFile = "";
-      if (before) {
-        beforeFile = path.join("before", `${String(index).padStart(4, "0")}.bin`);
-        await writeSyncedFile(path.join(stagingRoot, beforeFile), before, 0o600, "wx");
-      }
-      journalWrites.push({
-        destination: write.destination,
-        expected_before_digest: write.expectedBeforeDigest,
-        before_digest: beforeDigest,
-        after_digest: write.afterDigest,
-        after_file: afterFile,
-        before_file: beforeFile,
-        tag: write.tag,
-        publish_barrier: write.publishBarrier,
-        state: "staged",
-      });
+      journalWrites.push(await stageWriteEntry(roots, stagingRoot, write, index, {
+        allowUnchanged: !plan.condition,
+        utf8Label: "Client",
+        writeLabel: "Client authoring",
+      }));
     }
     const journalRemovals = [];
     for (const [index, removal] of plan.removals.entries()) {
@@ -3391,40 +3380,7 @@ async function applyJournalBatch(roots, transactionRoot, journal, indices) {
   }
   for (const index of toPublish) journal.writes[index].publication.started = true;
   await writeJournal(transactionRoot, journal);
-  const accept = (receipts) => {
-    if (!Array.isArray(receipts) || receipts.length > toPublish.length) {
-      throw new Error("Workspace batch publication returned a malformed receipt prefix");
-    }
-    for (const [position, receipt] of receipts.entries()) {
-      const write = journal.writes[toPublish[position]];
-      const publication = write.publication;
-      if (position && receipts[position - 1].outcome !== "applied") {
-        throw new Error("Workspace batch publication continued after refusal");
-      }
-      const exact = parsePublicationReceipt(
-        receipt,
-        publication.operation_id,
-        write.destination,
-        write.before_digest,
-        write.after_digest,
-        publication.bytes,
-      );
-      if (publication.receipt && stableJson(publication.receipt) !== stableJson(exact)) {
-        throw new Error("Workspace batch publication changed its retained original receipt");
-      }
-      publication.receipt = exact;
-      if (exact.outcome === "applied") {
-        write.state = "applied";
-      } else {
-        for (const tail of toPublish.slice(position + 1)) {
-          if (journal.writes[tail].publication.receipt) {
-            throw new Error("Workspace batch publication has evidence after refusal");
-          }
-          journal.writes[tail].publication.started = false;
-        }
-      }
-    }
-  };
+  const accept = (receipts) => acceptPublicationReceipts(journal, toPublish, receipts, "Workspace batch publication", "malformed receipt prefix");
   const condition = journal.condition
     ? { octopus_home: journal.condition.octopus_home, preimages: journal.condition.preimages }
     : undefined;
@@ -3488,6 +3444,40 @@ async function publishJournalOperation(roots, transactionRoot, journal, index, c
   }
 }
 
+function acceptPublicationReceipts(journal, indices, receipts, label, prefixLabel) {
+  if (!Array.isArray(receipts) || receipts.length > indices.length) {
+    throw new Error(`${label} returned a ${prefixLabel}`);
+  }
+  for (const [position, receipt] of receipts.entries()) {
+    const write = journal.writes[indices[position]], publication = write.publication;
+    if (position && receipts[position - 1].outcome !== "applied") {
+      throw new Error(`${label} continued after refusal`);
+    }
+    const exact = parsePublicationReceipt(
+      receipt,
+      publication.operation_id,
+      write.destination,
+      write.before_digest,
+      write.after_digest,
+      publication.bytes,
+    );
+    if (publication.receipt && stableJson(publication.receipt) !== stableJson(exact)) {
+      throw new Error(`${label} changed its retained original receipt`);
+    }
+    publication.receipt = exact;
+    if (exact.outcome === "applied") {
+      write.state = "applied";
+    } else {
+      for (const tail of indices.slice(position + 1)) {
+        if (journal.writes[tail].publication.receipt) {
+          throw new Error(`${label} has evidence after refusal`);
+        }
+        journal.writes[tail].publication.started = false;
+      }
+    }
+  }
+}
+
 async function publishConditionedJournal(roots, transactionRoot, journal, ordered) {
   if (ordered.every(index => journal.writes[index].publication.receipt?.outcome === "applied")) {
     for (const index of ordered) journal.writes[index].state = "applied";
@@ -3503,22 +3493,7 @@ async function publishConditionedJournal(roots, transactionRoot, journal, ordere
   }));
   for (const index of ordered) journal.writes[index].publication.started = true;
   await writeJournal(transactionRoot, journal);
-  const accept = receipts => {
-    if (!Array.isArray(receipts) || receipts.length > ordered.length) throw new Error("Workspace conditioned publication returned a malformed prefix");
-    for (const [position, receipt] of receipts.entries()) {
-      const write = journal.writes[ordered[position]], publication = write.publication;
-      if (position && receipts[position - 1].outcome !== "applied") throw new Error("Workspace conditioned publication continued after refusal");
-      const exact = parsePublicationReceipt(receipt, publication.operation_id, write.destination,
-        write.before_digest, write.after_digest, publication.bytes);
-      if (publication.receipt && stableJson(publication.receipt) !== stableJson(exact)) throw new Error("Workspace conditioned publication changed its retained original receipt");
-      publication.receipt = exact;
-      if (exact.outcome === "applied") write.state = "applied";
-      else for (const tail of ordered.slice(position + 1)) {
-        if (journal.writes[tail].publication.receipt) throw new Error("Workspace conditioned publication has evidence after refusal");
-        journal.writes[tail].publication.started = false;
-      }
-    }
-  };
+  const accept = (receipts) => acceptPublicationReceipts(journal, ordered, receipts, "Workspace conditioned publication", "malformed prefix");
   try {
     const receipts = await roots.publishFiles(writes, journal.condition);
     accept(receipts);
@@ -3843,10 +3818,22 @@ async function readJournal(roots, transactionRoot) {
 
 function parseJournal(value) {
   if (value?.schema === "octopus.workspace_setup_transaction") {
-    return parseSetupJournal(value);
+    return parseWorkspaceTransactionJournal(value, {
+      schema: "octopus.workspace_setup_transaction",
+      allowDeletion: false,
+      parseReceiptFn: parseReceipt,
+      label: "Workspace transaction",
+      publishedLabel: "Published workspace transaction",
+    });
   }
   if (value?.schema === "octopus.workspace_project_transaction") {
-    return parseProjectJournal(value);
+    return parseWorkspaceTransactionJournal(value, {
+      schema: "octopus.workspace_project_transaction",
+      allowDeletion: true,
+      parseReceiptFn: parseProjectReceipt,
+      label: "Workspace Project transaction",
+      publishedLabel: "Published Workspace Project transaction",
+    });
   }
   if (value?.schema === "octopus.client_authoring_transaction") {
     return parseClientAuthoringJournal(value);
@@ -3957,15 +3944,13 @@ function parseClientAuthoringJournalRemoval(value, index, journal) {
     state: removal.state,
   };
   if (sha256(Buffer.from(stableJson(treeEntries))) !== parsed.tree_digest) throw new Error("Workspace directory tree digest differs from its staged entries");
-  if (Object.hasOwn(removal, "publication")) {
-    const publication = parsed.publication = parseDirectoryPlan(removal.publication);
-    if (!publication.operation_id.startsWith(`${journal.operation_id}:remove:`) || !publication.operation_id.endsWith(`:${index}`)
-      || publication.moves.length && publication.moves[0].source !== parsed.destination
-      || parsed.tombstone !== path.join("removed", String(index).padStart(4, "0"))
-      || parsed.state !== "staged" && publication.receipts[0]?.outcome !== "applied"
-      || publication.reclaimed !== (parsed.state === "reclaimed")) throw new Error("Workspace directory row differs from its exact native plan");
-    if (publication.moves.length) assertDirectoryTree(publication.moves[0].expected, parsed.expected_dev, parsed.expected_ino, treeEntries);
-  } else if (parsed.state === "reclaimed") throw new Error("Workspace reclaimed directory lacks its exact native proof");
+  const publication = parsed.publication = parseDirectoryPlan(removal.publication);
+  if (!publication.operation_id.startsWith(`${journal.operation_id}:remove:`) || !publication.operation_id.endsWith(`:${index}`)
+    || publication.moves.length && publication.moves[0].source !== parsed.destination
+    || parsed.tombstone !== path.join("removed", String(index).padStart(4, "0"))
+    || parsed.state !== "staged" && publication.receipts[0]?.outcome !== "applied"
+    || publication.reclaimed !== (parsed.state === "reclaimed")) throw new Error("Workspace directory row differs from its exact native plan");
+  if (publication.moves.length) assertDirectoryTree(publication.moves[0].expected, parsed.expected_dev, parsed.expected_ino, treeEntries);
   return parsed;
 }
 
@@ -4052,76 +4037,30 @@ function parseDirectoryPlan(value) {
   return { operation_id: publication.operation_id, moves, receipts, started: publication.started, reclaimed: publication.reclaimed };
 }
 
-function parseSetupJournal(value) {
+function parseWorkspaceTransactionJournal(value, { schema, allowDeletion, parseReceiptFn, label, publishedLabel }) {
   const journal = exactObject(
     value,
     ["schema", "schema_version", "operation_id", "request_digest", "phase", "receipt", "writes"],
     ["schema", "schema_version", "operation_id", "request_digest", "phase", "receipt", "writes"],
-    "Workspace transaction journal",
+    `${label} journal`,
   );
-  if (journal.schema !== "octopus.workspace_setup_transaction" || journal.schema_version !== 2) {
-    throw new Error("Workspace transaction journal has an unsupported schema");
+  if (journal.schema !== schema || journal.schema_version !== 2) {
+    throw new Error(`${label} journal has an unsupported schema`);
   }
   const phases = new Set(["staged", "committing", "published", "committed", "rolling_back"]);
-  if (!phases.has(journal.phase)) throw new Error("Workspace transaction journal has an invalid phase");
-  if (!Array.isArray(journal.writes) || !journal.writes.length) throw new Error("Workspace transaction journal has no writes");
-  const writes = journal.writes.map((write, index) => parseJournalWrite(write, index, false, journal));
-  if (writes.filter((write) => write.publish_barrier).length !== 1) {
-    throw new Error("Workspace transaction journal must have exactly one publish barrier");
-  }
-  const operationId = requiredOperationId(journal.operation_id);
-  const requestDigest = requiredDigest(journal.request_digest, "Workspace transaction request digest");
-  const receipt = parseReceipt(journal.receipt);
-  if (receipt.operation_id !== operationId || receipt.request_digest !== requestDigest) {
-    throw new Error("Workspace transaction receipt disagrees with its operation or request");
-  }
-  const receiptWrites = writes.map((write) => ({
-    path: write.destination,
-    digest: write.after_digest,
-    tag: write.tag,
-    publish_barrier: write.publish_barrier,
-  }));
-  if (stableJson(receipt.writes) !== stableJson(receiptWrites)) {
-    throw new Error("Workspace transaction receipt disagrees with its journal writes");
-  }
-  if (["published", "committed"].includes(journal.phase) && !receipt.completed_at) {
-    throw new Error("Published workspace transaction has no completion time");
-  }
-  return {
-    schema: journal.schema,
-    schema_version: journal.schema_version,
-    operation_id: operationId,
-    request_digest: requestDigest,
-    phase: journal.phase,
-    receipt,
-    writes,
-  };
-}
-
-function parseProjectJournal(value) {
-  const journal = exactObject(
-    value,
-    ["schema", "schema_version", "operation_id", "request_digest", "phase", "receipt", "writes"],
-    ["schema", "schema_version", "operation_id", "request_digest", "phase", "receipt", "writes"],
-    "Workspace Project transaction journal",
-  );
-  if (journal.schema !== "octopus.workspace_project_transaction" || journal.schema_version !== 2) {
-    throw new Error("Workspace Project transaction journal has an unsupported schema");
-  }
-  const phases = new Set(["staged", "committing", "published", "committed", "rolling_back"]);
-  if (!phases.has(journal.phase)) throw new Error("Workspace Project transaction journal has an invalid phase");
+  if (!phases.has(journal.phase)) throw new Error(`${label} journal has an invalid phase`);
   if (!Array.isArray(journal.writes) || !journal.writes.length) {
-    throw new Error("Workspace Project transaction journal has no writes");
+    throw new Error(`${label} journal has no writes`);
   }
-  const writes = journal.writes.map((write, index) => parseJournalWrite(write, index, true, journal));
+  const writes = journal.writes.map((write, index) => parseJournalWrite(write, index, allowDeletion, journal));
   if (writes.filter((write) => write.publish_barrier).length !== 1) {
-    throw new Error("Workspace Project transaction journal must have exactly one publish barrier");
+    throw new Error(`${label} journal must have exactly one publish barrier`);
   }
   const operationId = requiredOperationId(journal.operation_id);
-  const requestDigest = requiredDigest(journal.request_digest, "Workspace Project transaction request digest");
-  const receipt = parseProjectReceipt(journal.receipt);
+  const requestDigest = requiredDigest(journal.request_digest, `${label} request digest`);
+  const receipt = parseReceiptFn(journal.receipt);
   if (receipt.operation_id !== operationId || receipt.request_digest !== requestDigest) {
-    throw new Error("Workspace Project transaction receipt disagrees with its operation or request");
+    throw new Error(`${label} receipt disagrees with its operation or request`);
   }
   const receiptWrites = writes.map((write) => ({
     path: write.destination,
@@ -4130,10 +4069,10 @@ function parseProjectJournal(value) {
     publish_barrier: write.publish_barrier,
   }));
   if (stableJson(receipt.writes) !== stableJson(receiptWrites)) {
-    throw new Error("Workspace Project transaction receipt disagrees with its journal writes");
+    throw new Error(`${label} receipt disagrees with its journal writes`);
   }
   if (["published", "committed"].includes(journal.phase) && !receipt.completed_at) {
-    throw new Error("Published Workspace Project transaction has no completion time");
+    throw new Error(`${publishedLabel} has no completion time`);
   }
   return {
     schema: journal.schema,
@@ -4525,9 +4464,8 @@ function parsePublicationEvidence(value, operationId, writes) {
     const write = { destination: writes[index].path ?? writes[index].destination, before_digest: before,
       after_digest: writes[index].digest, state: entry.state };
     if (!["applied", "unchanged"].includes(entry.state) || entry.state === "unchanged" && before !== write.after_digest
-      || evidence.schema_version >= 2 && entry.publication === null) throw new Error("Workspace publication evidence lacks its exact applied write");
-    return { before_digest: before, state: entry.state, publication: entry.publication === null ? null
-      : parseJournalPublication(entry.publication, write, index, { operation_id: operationId, schema_version: evidence.schema_version }) };
+      || entry.publication === null) throw new Error("Workspace publication evidence lacks its exact applied write");
+    return { before_digest: before, state: entry.state, publication: parseJournalPublication(entry.publication, write, index, { operation_id: operationId, schema_version: evidence.schema_version }) };
   }) };
 }
 
@@ -5461,15 +5399,6 @@ async function runBounded(items, operation, concurrency = 16) {
   }));
   if (failures.length > 0) {
     throw failures.reduce((first, failure) => (failure.index < first.index ? failure : first)).error;
-  }
-}
-
-async function syncFile(file) {
-  const handle = await openPlainFile(file, process.platform === "win32" ? fsSync.constants.O_RDWR : fsSync.constants.O_RDONLY);
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
   }
 }
 

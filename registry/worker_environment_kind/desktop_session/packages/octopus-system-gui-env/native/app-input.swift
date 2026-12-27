@@ -426,8 +426,14 @@ final class DesktopAppInput {
 
     private func windowAtPoint(_ point: CGPoint, check: () throws -> Void) throws -> CGWindowID? {
         try check()
-        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) else { return nil }
-        let cocoa = CGPoint(x: point.x, y: screen.frame.height - point.y)
+        let screens = NSScreen.screens
+        guard point.x.isFinite, point.y.isFinite,
+              let zero = screens.first(where: { $0.frame.origin == CGPoint.zero }) ?? screens.first(where: { $0.frame.contains(CGPoint.zero) }),
+              screens.contains(where: {
+                  CGRect(x: $0.frame.minX, y: zero.frame.maxY - $0.frame.maxY,
+                         width: $0.frame.width, height: $0.frame.height).contains(point)
+              }) else { return nil }
+        let cocoa = CGPoint(x: point.x, y: zero.frame.maxY - point.y)
         let id = NSWindow.windowNumber(at: cocoa, belowWindowWithWindowNumber: 0)
         try check()
         return id > 0 && id <= Int(UInt32.max) ? CGWindowID(id) : nil

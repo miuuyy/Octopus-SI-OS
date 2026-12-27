@@ -99,20 +99,8 @@ pub(super) fn validate_transition(
             .map_err(|error| error.to_string())?;
     for item in &next.items {
         if !topology.checkpoints.iter().any(|template| {
-            let expected = pending_output_checkpoint(
-                template,
-                item.checkpoint.id.as_str(),
-                &item.artifact_label,
-                &[],
-                &[],
-            );
             template.role == RunAuthoringCheckpointRole::ProviderArtifactOutput
-                && template.interface_binding.admits(&item.artifact_label)
-                && item.checkpoint.interface_binding == expected.interface_binding
-                && item.checkpoint.outbound_interface_bindings
-                    == expected.outbound_interface_bindings
-                && item.checkpoint.required_verified_artifacts
-                    == expected.required_verified_artifacts
+                && pending_output_matches_template(item, template)
         }) {
             return Err("source settlement cannot dispatch an effect".into());
         }
@@ -176,64 +164,17 @@ fn validate_input_rows(
     publication: bool,
 ) -> Result<(), String> {
     let bindings = publication_bindings(before, config, if publication { prior } else { next })?;
-    let initial_bindings = provider_context_bindings(before, &config.provider_interface)?
-        .iter()
-        .map(serde_json::to_value)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
-    let prefix = checkpoint_prefix(
-        &before.id,
-        &next.items[0].artifact_id,
-        optional_u64(
-            &after.interface_state[&config.provider_interface],
-            "authoring_generation",
-        )?,
-    );
-    let mut expected = serde_json::to_value(before).map_err(|error| error.to_string())?;
-    let root = expected
-        .as_object_mut()
-        .ok_or("source settlement input record is not an object")?;
-    replace_context_checkpoints(
-        root,
+    let expected = serde_json::to_value(before).map_err(|error| error.to_string())?;
+    source_withdrawal::validate_expected_input_rows(
+        before,
+        after,
         config,
-        &before.id,
-        &prefix,
-        if publication {
-            &bindings
-        } else {
-            &initial_bindings
-        },
-    )?;
-    if publication && !result_inputs::enabled(config) {
-        replace_verified_input_checkpoints(root, config, config, &before.id, &prefix, &bindings)?;
-    }
-    let expected =
-        RunRecord::from_bytes(&serde_json::to_vec(&expected).map_err(|error| error.to_string())?)
-            .map_err(|error| error.to_string())?;
-    for template in config
-        .checkpoints
-        .iter()
-        .filter(|template| template.role.is_provider_input())
-    {
-        let rows = |record: &RunRecord| {
-            record
-                .checkpoints
-                .iter()
-                .filter(|checkpoint| {
-                    record.active_checkpoints.contains(&checkpoint.id)
-                        && checkpoint_record_matches_template(checkpoint, template, &record.id)
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-        };
-        if rows(&expected) != rows(after) {
-            return Err(
-                "source settlement changed its canonical input coordinates or artifact rights"
-                    .into(),
-            );
-        }
-    }
-    Ok(())
+        expected,
+        &next.items[0].artifact_id,
+        publication,
+        &bindings,
+        "source settlement changed its canonical input coordinates or artifact rights",
+    )
 }
 
 impl ProviderHandoffSession {
@@ -574,60 +515,15 @@ impl ProviderOutputHandoff {
                 file_write_result_label: self.config.file_write_result_label.clone(),
             },
         )?;
-        let provider_writer = CheckedRunWriter {
-            owner: config.provider_interface.clone(),
-            source: config.authoring_source_interface.clone(),
-            door: config
-                .checkpoint_for_role(RunAuthoringCheckpointRole::AuthoringResult)?
-                .interface()
-                .clone(),
-            tool: config.file_write_tool.clone(),
-            call_label: config.file_write_label.clone(),
-            result_label: config.file_write_result_label.clone(),
-        };
-        let mut writers = config
-            .checkpoints
-            .iter()
-            .filter_map(|checkpoint| checkpoint.owner_authoring.clone())
-            .collect::<Vec<_>>();
-        writers.push(provider_writer.clone());
-        let writers = declared_writer_closure(&original, writers)?;
-        let limits = self.ctx.required_host_io_limits()?;
-        let evidence = CheckedRunEvidence {
-            movements_path: &self.ctx.movements_path,
-            ledger_index_path: &self.ctx.ledger_index_path,
-            blobs_dir: &self.ctx.blobs_dir,
-            max_control_frame_bytes: limits.max_control_frame_bytes,
-            max_manifest_bytes: limits.max_manifest_bytes,
-            max_payload_bytes: limits.max_payload_bytes,
-        };
-        let chain =
-            stable_run_observation(&self.run_path, current, limits.max_payload_bytes, || {
-                if bytes == current { return Ok(Vec::new()); }
-                let start = concurrent_writer_evidence_start(
-                    &evidence,
-                    &self.run_path,
-                    &original,
-                    &bytes,
-                    self.source_movement_seq,
-                    &writers,
-                )?;
-                let mut reader = FileCheckedRunReader::open(&evidence, Some(start))?
-                    .with_provider_context(&self.ctx);
-                let scan_start = reader.next_sequence();
-                checked_run_file_chain_with_reader(&mut reader, &self.run_path, &bytes,
-                    CheckedRunTarget::Snapshot(current), start, scan_start, None, &writers,
-                    &[], Some(&config), None)
-            })
-            .map_err(String::from)?;
-        for transition in &chain {
-            if transition.writer == provider_writer {
-                validate_checked_provider_transition(transition)?;
-            } else {
-                validate_checked_owner_transition(transition)?;
-            }
-        }
-        Ok(chain)
+        self.validated_source_chain(
+            &config,
+            &original,
+            &bytes,
+            current,
+            self.source_movement_seq,
+            true,
+            Some(&config),
+        )
     }
 
     pub async fn recover_completed_source_with_outcomes(

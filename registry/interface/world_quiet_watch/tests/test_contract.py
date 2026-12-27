@@ -402,6 +402,19 @@ class Contract(unittest.TestCase):
                 self.w.watch_stars(self.github("github_stars"), ARMED, None)
             hand.assert_not_called()
 
+    def test_github_watch_survives_http_exception_and_null_commit_fields(self):
+        null_response = type("Response", (), {
+            "headers": {}, "__enter__": lambda s: s, "__exit__": lambda *a: None,
+            "read": lambda s, n: b'[{"commit":{"committer":null}}]'})()
+        with patch.object(self.w.urllib.request, "urlopen", return_value=null_response):
+            with self.assertRaises(ValueError):
+                self.w.read_last_commit("example/project", None)
+        with patch.object(self.w, "read_stars", side_effect=self.w.http.client.IncompleteRead(b"")), patch.object(
+                self.w.time, "sleep", side_effect=StopPoll), patch.object(self.w, "deliver") as hand:
+            with self.assertRaises(StopPoll):
+                self.w.watch_stars(self.github("github_stars"), ARMED, None)
+            hand.assert_not_called()
+
     def test_private_state_rejects_symlink_and_corrupt_admission(self):
         state = self.prepared()
         Path(self.w.STATE_PATH).unlink()

@@ -1,11 +1,9 @@
 use super::*;
 
-pub(crate) fn find_artifact_admission(
+pub(crate) fn open_authoritative_source_scan(
     ctx: &InterfaceLiftContext,
-    run: &RunId,
     source_movement_seq: u64,
-    expected: &ArtifactRef,
-) -> Result<ArtifactAdmissionScan, String> {
+) -> Result<(std::fs::File, u64, u64, DurableMovementDecoder, u64, u64), String> {
     let (mut file, snapshot_len, max_row_bytes) = open_arbitration_snapshot(ctx)?;
     let decoder = DurableMovementDecoder::for_log(&ctx.movements_path);
     let (start_offset, expected_seq) = authoritative_source_scan_start(
@@ -16,6 +14,24 @@ pub(crate) fn find_artifact_admission(
         &decoder,
         source_movement_seq,
     );
+    Ok((
+        file,
+        snapshot_len,
+        max_row_bytes,
+        decoder,
+        start_offset,
+        expected_seq,
+    ))
+}
+
+pub(crate) fn find_artifact_admission(
+    ctx: &InterfaceLiftContext,
+    run: &RunId,
+    source_movement_seq: u64,
+    expected: &ArtifactRef,
+) -> Result<ArtifactAdmissionScan, String> {
+    let (mut file, snapshot_len, max_row_bytes, decoder, start_offset, expected_seq) =
+        open_authoritative_source_scan(ctx, source_movement_seq)?;
     let mut source_verified = false;
     let mut admitted = None;
     let scan = scan_scoped_snapshot(

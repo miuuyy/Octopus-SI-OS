@@ -388,7 +388,7 @@ async fn read_file(
                 tool_id: tool_id.to_string(),
                 reason: format!(
                     "file '{}' is not UTF-8 at byte {}",
-                    relative_room_path(ctx, tool_id, &abs)?,
+                    display_room_path(&ctx.room_root, abs.as_path()),
                     offset.saturating_add(error.valid_up_to() as u64)
                 ),
             });
@@ -412,14 +412,14 @@ async fn read_file(
             tool_id: tool_id.to_string(),
             reason: format!(
                 "file '{}' cannot make UTF-8 progress with max_bytes={max_bytes}",
-                relative_room_path(ctx, tool_id, &abs)?
+                display_room_path(&ctx.room_root, abs.as_path())
             ),
         });
     }
     let truncated = next_offset < read.file_size;
     Ok(ToolHandlerResult::new(serde_json::json!({
         "result": "file_read",
-        "path": relative_room_path(ctx, tool_id, &abs)?,
+        "path": display_room_path(&ctx.room_root, abs.as_path()),
         "file_size_bytes": read.file_size,
         "offset_bytes": read.offset,
         "bytes_read": valid_len,
@@ -459,7 +459,7 @@ pub(crate) async fn view_image(
         });
     }
     let abs = resolve_room_path(ctx, tool_id, &path)?;
-    let display_path = relative_room_path(ctx, tool_id, &abs)?;
+    let display_path = display_room_path(&ctx.room_root, abs.as_path());
     let read = ctx
         .fs
         .read_range(&abs, 0, MAX_IMAGE_FILE_BYTES + 1)
@@ -656,14 +656,14 @@ async fn list_dir(
         .iter()
         .skip(offset)
         .take(limit)
-        .map(|entry| relative_room_path(ctx, tool_id, entry))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|entry| display_room_path(&ctx.room_root, entry.as_path()))
+        .collect::<Vec<_>>();
     let next_offset = offset
         .checked_add(entries.len())
         .filter(|next| *next < total_entry_count);
     Ok(ToolHandlerResult::new(serde_json::json!({
         "result": "directory_listed",
-        "path": relative_room_path(ctx, tool_id, &abs)?,
+        "path": display_room_path(&ctx.room_root, abs.as_path()),
         "entries": entries,
         "offset": offset,
         "total_entry_count": total_entry_count,
@@ -724,7 +724,7 @@ async fn grep(
                 "result": "content_searched",
                 "mode": "content",
                 "query": query,
-                "path": relative_room_path(ctx, &tool_id, &search_root)?,
+                "path": display_room_path(&ctx.room_root, search_root.as_path()),
                 "case_sensitive": case_sensitive,
                 "matches": scan.matches,
                 "returned_match_count": scan.returned_match_count,
@@ -800,7 +800,7 @@ async fn grep(
                 "result": "file_paths_searched",
                 "mode": "path",
                 "query": query,
-                "path": relative_room_path(ctx, &tool_id, &search_root)?,
+                "path": display_room_path(&ctx.room_root, search_root.as_path()),
                 "matches": matches,
                 "returned_match_count": matches.len(),
                 "total_match_count": results.total_match_count,
@@ -1183,15 +1183,7 @@ fn resolve_authorized_path(
     Ok(resolved)
 }
 
-pub(crate) fn relative_room_path(
-    ctx: &ToolHandlerContext,
-    _tool_id: &str,
-    path: &AbsPath,
-) -> Result<String, ToolHandlerError> {
-    Ok(display_room_path(&ctx.room_root, path.as_path()))
-}
-
-fn display_room_path(room_root: &Path, path: &Path) -> String {
+pub(crate) fn display_room_path(room_root: &Path, path: &Path) -> String {
     let Ok(relative) = path.strip_prefix(room_root) else {
         return path.to_string_lossy().to_string();
     };
@@ -1202,7 +1194,7 @@ fn display_room_path(room_root: &Path, path: &Path) -> String {
     }
 }
 
-fn bounded_optional_usize_argument(
+pub(crate) fn bounded_optional_usize_argument(
     tool_id: &str,
     arguments: &serde_json::Value,
     name: &str,
@@ -1231,7 +1223,7 @@ fn bounded_optional_usize_argument(
     }
 }
 
-fn bounded_optional_u64_argument(
+pub(crate) fn bounded_optional_u64_argument(
     tool_id: &str,
     arguments: &serde_json::Value,
     name: &str,
@@ -1259,7 +1251,7 @@ fn bounded_optional_u64_argument(
     }
 }
 
-fn optional_bool_argument(
+pub(crate) fn optional_bool_argument(
     tool_id: &str,
     arguments: &serde_json::Value,
     name: &str,

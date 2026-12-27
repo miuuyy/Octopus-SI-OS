@@ -551,12 +551,11 @@ function StatsTable({ rows, dense = false }: { rows: StatRow[]; dense?: boolean 
   );
 }
 
-function interfaceArtifactTransferValue(transfer: InterfaceSummary["artifactTransfer"], t: Translate): string {
-  if (!transfer) return t("inspector.interface.transferUnknown");
+function interfaceArtifactTransferValue(transfer: NonNullable<InterfaceSummary["artifactTransfer"]>, t: Translate): string {
+  if (transfer.status === "policy_denied") return t("inspector.interface.transferPolicyDenied");
   if (transfer.status === "ready") return t("inspector.interface.transferReady");
   if (transfer.status === "unavailable") return t("inspector.interface.transferUnavailable");
   if (transfer.status === "unbound") return t("inspector.interface.transferUnbound");
-  if (transfer.status === "policy_denied") return t("inspector.interface.transferPolicyDenied");
   if (transfer.status === "unknown") return t("inspector.interface.transferUnknown");
   return transfer.status;
 }

@@ -2,7 +2,7 @@ use octopus_context_collections::{CollectionSelection, ScopeContext};
 use octopus_interfaces::{ArtifactBindingPayload, GrantProjection};
 use octopus_ledger::{ArtifactRef, ContentHash};
 use octopus_operator_chat_client::{
-    ArtifactBindingSeed, OperatorChatPlanRequest, WriteHashAlgorithm, plan_operator_chat_topology,
+    ArtifactBindingSeed, OperatorChatPlanRequest, plan_operator_chat_topology,
     publication_selection::{
         PublicationSelectionSeeds, PublicationSourceAuthority, resolve_publication_selection,
         validate_publication_expansion_receipt, validate_publication_snapshot_refs,
@@ -155,7 +155,6 @@ fn resolve(
             context_bindings: &request.context_artifact_bindings,
             payload_bindings: &[],
         },
-        WriteHashAlgorithm::Blake3,
     )
 }
 
@@ -703,7 +702,6 @@ fn native_selection_requires_exact_readable_source_and_refuses_scope_revision_an
             &[pin.clone()],
             Default::default(),
             PublicationSourceAuthority::Native { metadata },
-            WriteHashAlgorithm::Blake3,
         )
     };
     assert!(native(&metadata, &target, &pin).is_err());

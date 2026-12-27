@@ -6,16 +6,6 @@ use octopus_policy::WorkerInterfacePolicy;
 
 use crate::{InterfaceDescriptor, InterfaceType};
 
-/// A worker System-interface's ceiling reference to an interface that has no
-/// registry folder. A typed dangling FACT, never boot poison — the boot lives,
-/// and any emission toward the absent interface refuses at send time through
-/// the delivery protocol.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct DanglingWorkerInterfaceRef {
-    pub worker: InterfaceId,
-    pub interface: InterfaceId,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct WorkerInterfacePolicyScan {
     pub policies: BTreeMap<InterfaceId, WorkerInterfacePolicy>,
@@ -120,28 +110,4 @@ pub fn scan_worker_interface_policies(
         }
     }
     WorkerInterfacePolicyScan { policies, refusals }
-}
-
-/// Surface every ceiling reference to an interface absent from the loaded
-/// registry as typed dangling boot evidence.
-pub fn dangling_worker_interface_refs(
-    policies: &BTreeMap<InterfaceId, WorkerInterfacePolicy>,
-    interfaces: &[(octopus_descriptors::DescriptorName, InterfaceDescriptor)],
-) -> Vec<DanglingWorkerInterfaceRef> {
-    let known: std::collections::BTreeSet<&str> = interfaces
-        .iter()
-        .map(|(_, descriptor)| descriptor.id.as_str())
-        .collect();
-    let mut dangling = Vec::new();
-    for (worker, policy) in policies {
-        for interface in &policy.ceiling.interfaces {
-            if !known.contains(interface.as_str()) {
-                dangling.push(DanglingWorkerInterfaceRef {
-                    worker: worker.clone(),
-                    interface: interface.clone(),
-                });
-            }
-        }
-    }
-    dangling
 }

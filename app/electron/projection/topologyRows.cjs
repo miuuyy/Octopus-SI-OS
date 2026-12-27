@@ -62,7 +62,7 @@ function topologyRowsProjection(store) {
         },
         trace: includeLedger
           ? { events: limitRows(envelopesByRun.get(runId) ?? [], { limit: 80 }) }
-          : { envelopes: [] },
+          : { events: [] },
       };
     }
     return {

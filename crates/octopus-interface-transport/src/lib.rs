@@ -12,15 +12,18 @@ pub use life_ownership::InterfaceLifeOwnership;
 pub use octopus_verifiers::process_authority;
 
 pub use interface_life::{
-    NEUTRAL_WORK_ROOT_ENV, INTERFACE_HOST_IO_LIMITS_ENV, InterfaceHostIoLimits, InterfaceLifeFuture, InterfaceLiftContext,
-    InterfaceLiftFn, InterfaceLifeReadyPublication, RESOLVED_INTERFACE_DESCRIPTOR_ENV, ResolvedSpawnLifeConfig,
-    ResolvedSpawnLifeExecutable, SpawnLifeArgument, SpawnLifeCommand, SpawnLifeConfig,
-    SpawnLifeDoctorCommand, SpawnLifeRepositoryFileArgument, ValidatedSpawnLifeConfig,
-    INHERITED_SOCKETS_ENV, InterfaceSleepDeclaration,
-    capture_spawned_artifact, interfaces_mentioned_in_live_runs, read_private_environment_document,
-    resolve_interface_descriptor, resolve_spawn_life_config,
-    resolve_spawn_life_executable, spawn_life_config_of, spawn_process_life,
-    validate_spawn_life_config,
+    BoundedJsonLineReader, NEUTRAL_WORK_ROOT_ENV, INTERFACE_HOST_IO_LIMITS_ENV,
+    InterfaceHostIoLimits, InterfaceLedgerReadHandles, InterfaceLifeFuture, InterfaceLiftContext,
+    InterfaceLiftFn, InterfaceLifeReadyPublication, RESOLVED_INTERFACE_DESCRIPTOR_ENV,
+    ResolvedSpawnLifeConfig, ResolvedSpawnLifeExecutable, SpawnLifeArgument, SpawnLifeCommand,
+    SpawnLifeConfig, SpawnLifeDoctorCommand, SpawnLifeRepositoryFileArgument,
+    SpawnedEvidenceLine, SpawnedLifeEmissionArtifact, SpawnedLifeInput, SpawnedLifeOutput,
+    ValidatedSpawnLifeConfig, INHERITED_SOCKETS_ENV, InterfaceSleepDeclaration,
+    capture_spawned_artifact, drain_bounded_stderr, interface_descriptor_from_process_env,
+    interfaces_mentioned_in_live_runs, read_bounded_line, read_private_environment_document,
+    resolve_interface_descriptor, resolve_spawn_life_config, resolve_spawn_life_executable,
+    resolved_interface_descriptor_from_parts, serialize_bounded_json_line, spawn_life_config_of,
+    spawn_process_life, validate_retained_delivery_id, validate_spawn_life_config,
 };
 #[cfg(unix)]
 pub use interface_life::{InheritedSocketHandles, take_inherited_socket};
@@ -505,17 +508,16 @@ impl InterfaceActivationReconciler {
         Ok(Some(resolved))
     }
 
-    async fn reconcile_interface_lives(
+    async fn prepare_reconcile_state(
         &mut self,
-        scope: Option<&BTreeSet<InterfaceId>>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<(PathBuf, BTreeMap<String, PathBuf>, BTreeSet<InterfaceId>)>, String> {
         if self.root_cancel.is_cancelled() {
             self.stop_all_lives().await;
             return Err("interface lifecycle reconciliation cancelled".to_string());
         }
         let Some(durable_root) = self.durable_root.clone() else {
             self.stop_all_lives().await;
-            return Ok(());
+            return Ok(None);
         };
         let root_slots = match life_root_slots(
             &self.registry_root,
@@ -549,21 +551,9 @@ impl InterfaceActivationReconciler {
             self.defer_sleep_checkpoint();
         }
         self.cold_sleep.retain(|id, _| mentioned.contains(id));
-        let considered = match scope {
-            Some(scope) => mentioned.intersection(scope).cloned().collect::<BTreeSet<_>>(),
-            None => mentioned.clone(),
-        };
-        let activation_scan = scan_activation_lives(&self.registry_root, &considered);
         self.failures.send_modify(|failures| {
             failures.retain(|interface, _| mentioned.contains(interface));
         });
-        match scope {
-            Some(scope) => self.deferred_lifts.retain(|interface| {
-                !scope.contains(interface) && mentioned.contains(interface)
-            }),
-            None => self.deferred_lifts.clear(),
-        }
-        let mut failures = Vec::new();
         let stale = self
             .lifted
             .keys()
@@ -575,6 +565,40 @@ impl InterfaceActivationReconciler {
             self.resolved_lives.remove(&interface);
             self.clear_failure(&interface);
         }
+        Ok(Some((durable_root, root_slots, mentioned)))
+    }
+
+    async fn reconcile_interface_lives(
+        &mut self,
+        scope: Option<&BTreeSet<InterfaceId>>,
+    ) -> Result<(), String> {
+        let Some((durable_root, root_slots, mentioned)) = self.prepare_reconcile_state().await?
+        else {
+            return Ok(());
+        };
+        self.reconcile_prepared_lives(durable_root, root_slots, mentioned, scope)
+            .await
+    }
+
+    async fn reconcile_prepared_lives(
+        &mut self,
+        durable_root: PathBuf,
+        root_slots: BTreeMap<String, PathBuf>,
+        mentioned: BTreeSet<InterfaceId>,
+        scope: Option<&BTreeSet<InterfaceId>>,
+    ) -> Result<(), String> {
+        let considered = match scope {
+            Some(scope) => mentioned.intersection(scope).cloned().collect::<BTreeSet<_>>(),
+            None => mentioned.clone(),
+        };
+        let activation_scan = scan_activation_lives(&self.registry_root, &considered);
+        match scope {
+            Some(scope) => self.deferred_lifts.retain(|interface| {
+                !scope.contains(interface) && mentioned.contains(interface)
+            }),
+            None => self.deferred_lifts.clear(),
+        }
+        let mut failures = Vec::new();
         let mut verification = std::mem::take(&mut self.imported_executables);
         for interface in considered {
             tokio::task::yield_now().await;
@@ -1053,7 +1077,7 @@ impl InterfaceActivationReconciler {
                     .is_some_and(|lifted| lifted.lift_id == lift_id);
                 if current {
                     let scope = BTreeSet::from([interface.clone()]);
-                    if let Err(error) = self.reconcile_scope(Some(&scope)).await {
+                    if let Err(error) = self.reconcile_interface_lives(Some(&scope)).await {
                         eprintln!(
                             "interface life '{}' could not be lifted again: {error}",
                             interface.as_str()
@@ -1225,7 +1249,7 @@ impl InterfaceActivationReconciler {
     async fn movement_reached(&mut self, interface: InterfaceId, seq: u64) {
         if self.cold_sleep.get(&interface).is_some_and(|point| seq >= point.through) {
             self.cold_sleep.remove(&interface);
-            if let Err(error) = self.reconcile_scope(Some(&BTreeSet::from([interface.clone()]))).await {
+            if let Err(error) = self.reconcile_interface_lives(Some(&BTreeSet::from([interface.clone()]))).await {
                 tracing::warn!(%error, "could not lift restored sleeping life");
             }
         }
@@ -1264,7 +1288,7 @@ impl InterfaceActivationReconciler {
         life.woken = true;
         life.asleep_through = None;
         let scope = BTreeSet::from([interface.clone()]);
-        if let Err(error) = self.reconcile_scope(Some(&scope)).await {
+        if let Err(error) = self.reconcile_interface_lives(Some(&scope)).await {
             tracing::warn!(
                 interface = interface.as_str(),
                 error = %error,
@@ -1291,7 +1315,7 @@ impl InterfaceActivationReconciler {
                 .cloned()
                 .collect::<BTreeSet<_>>();
             let deferred = self.deferred_lifts.len();
-            if let Err(error) = self.reconcile_scope(Some(&scope)).await {
+            if let Err(error) = self.reconcile_interface_lives(Some(&scope)).await {
                 tracing::warn!(
                     error = %error,
                     "interface life reconciliation failed closed while lifting deferred lives"
@@ -1492,64 +1516,14 @@ impl InterfaceActivationReconciler {
     }
 
     async fn reconcile_run_records_change(&mut self) -> Result<(), String> {
-        if self.root_cancel.is_cancelled() {
-            self.stop_all_lives().await;
-            return Err("interface lifecycle reconciliation cancelled".to_string());
-        }
-        if self.durable_root.is_none() {
-            self.stop_all_lives().await;
+        let Some((durable_root, root_slots, mentioned)) = self.prepare_reconcile_state().await?
+        else {
             return Ok(());
-        }
-        let root_slots = match life_root_slots(
-            &self.registry_root,
-            &self.octopus_home,
-            &self.interface_life_install_root,
-        ) {
-            Ok(root_slots) => root_slots,
-            Err(error) => {
-                self.stop_all_lives().await;
-                return Err(error);
-            }
         };
-        let Some(run_records_dir) = root_slots.get("run_records_root").cloned() else {
-            self.stop_all_lives().await;
-            return Err(
-                "host manifest resolved no run_records_root slot for interface life reconciliation"
-                    .to_string(),
-            );
-        };
-        if let Err(error) = self.run_index.catch_up(&run_records_dir) {
-            self.stop_all_lives().await;
-            return Err(format!(
-                "run records directory '{}' cannot be indexed for interface life reconciliation: {error}",
-                run_records_dir.display()
-            ));
-        }
-        let mentioned = self.run_index.interfaces_requiring_life();
-        #[cfg(unix)]
-        if !self.sleep_journal.published.is_subset(&mentioned) {
-            self.disarm_live_sleep().map_err(|e| format!("cannot disarm unbound sleep checkpoint: {e}"))?;
-            self.defer_sleep_checkpoint();
-        }
-        self.cold_sleep.retain(|id, _| mentioned.contains(id));
-        self.failures.send_modify(|failures| {
-            failures.retain(|interface, _| mentioned.contains(interface));
-        });
         self.deferred_lifts
             .retain(|interface| mentioned.contains(interface));
         self.latest_movements
             .retain(|interface, _| mentioned.contains(interface));
-        let stale = self
-            .lifted
-            .keys()
-            .filter(|interface| !mentioned.contains(*interface))
-            .cloned()
-            .collect::<Vec<_>>();
-        for interface in stale {
-            self.stop_life(&interface).await;
-            self.resolved_lives.remove(&interface);
-            self.clear_failure(&interface);
-        }
         let scope = {
             let failures = self.failures.borrow();
             mentioned
@@ -1567,11 +1541,8 @@ impl InterfaceActivationReconciler {
         if scope.is_empty() {
             return Ok(());
         }
-        self.reconcile_interface_lives(Some(&scope)).await
-    }
-
-    async fn reconcile_scope(&mut self, scope: Option<&BTreeSet<InterfaceId>>) -> Result<(), String> {
-        self.reconcile_interface_lives(scope).await
+        self.reconcile_prepared_lives(durable_root, root_slots, mentioned, Some(&scope))
+            .await
     }
 }
 

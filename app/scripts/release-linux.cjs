@@ -1,8 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
-const { copyTree, copyFile, deduplicateRegularFiles } = require("./package-copy.cjs");
+const { copyTree, copyFile, hashRegularFileNoFollow: sha256File, deduplicateRegularFiles } = require("./package-copy.cjs");
 
 const appRootDefault = path.resolve(__dirname, "..");
 const RUNTIME_NODE_MODULE_ROOTS = Object.freeze(["@noble/hashes", "ajv", "ws"]);
@@ -30,22 +29,6 @@ function parseArguments(argv, { appRoot = appRootDefault } = {}) {
     throw new Error("release output must be outside the CLI build directory");
   }
   return options;
-}
-
-function sha256File(file) {
-  const hash = crypto.createHash("sha256");
-  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  const buffer = Buffer.allocUnsafe(1024 * 1024);
-  try {
-    for (;;) {
-      const count = fs.readSync(descriptor, buffer, 0, buffer.length, null);
-      if (!count) break;
-      hash.update(buffer.subarray(0, count));
-    }
-  } finally {
-    fs.closeSync(descriptor);
-  }
-  return hash.digest("hex");
 }
 
 function requireRegularFile(file, label) {

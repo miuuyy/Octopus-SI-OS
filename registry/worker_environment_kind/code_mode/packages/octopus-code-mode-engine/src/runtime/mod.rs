@@ -135,6 +135,7 @@ pub(super) struct RuntimeState {
     event_tx: mpsc::UnboundedSender<RuntimeEvent>,
     pending_tool_calls: HashMap<String, v8::Global<v8::PromiseResolver>>,
     pending_timeouts: HashMap<u64, timers::ScheduledTimeout>,
+    timer_scheduler: timers::TimerScheduler,
     stored_values: HashMap<String, JsonValue>,
     stored_value_writes: HashMap<String, JsonValue>,
     enabled_tools: Vec<EnabledToolMetadata>,
@@ -215,6 +216,7 @@ fn run_runtime(
         event_tx: event_tx.clone(),
         pending_tool_calls: HashMap::new(),
         pending_timeouts: HashMap::new(),
+        timer_scheduler: timers::TimerScheduler::default(),
         stored_values: config.stored_values,
         stored_value_writes: HashMap::new(),
         enabled_tools: config.enabled_tools,
@@ -253,7 +255,6 @@ fn run_runtime(
         CompletionState::Pending => {}
     }
 
-    let mut pending_promise = pending_promise;
     while let Some(command) =
         next_runtime_command(&event_tx, &command_rx, &control_rx, pending_mode)
     {
@@ -294,13 +295,6 @@ fn run_runtime(
                 return;
             }
             CompletionState::Pending => {}
-        }
-
-        if let Some(promise) = pending_promise.as_ref() {
-            let promise = v8::Local::new(scope, promise);
-            if promise.state() != v8::PromiseState::Pending {
-                pending_promise = None;
-            }
         }
     }
 }
@@ -483,5 +477,104 @@ await new Promise(() => {});
         runtime_control_tx
             .send(RuntimeControlCommand::Terminate)
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn dynamic_import_rejects_cleanly_without_pending_v8_exception() {
+        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+        let (_runtime_tx, _runtime_control_tx, _runtime_terminate_handle) = spawn_runtime(
+            HashMap::new(),
+            execute_request(
+                r#"
+try {
+    await import("fs");
+    text("unexpected");
+} catch (err) {
+    text(`caught:${String(err)}`);
+}
+"#,
+            ),
+            event_tx,
+            PendingRuntimeMode::Continue,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            RuntimeEvent::Started
+        ));
+        let content_event = tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let RuntimeEvent::ContentItem(FunctionCallOutputContentItem::InputText { text }) =
+            content_event
+        else {
+            panic!("expected caught dynamic import output");
+        };
+        assert!(text.contains("Unsupported import in exec: fs"), "{text}");
+        let result_event = tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            result_event,
+            RuntimeEvent::Result { error_text: None, .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn large_and_cleared_timeouts_shut_down_cleanly_without_hanging() {
+        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+        let (_runtime_tx, _runtime_control_tx, _runtime_terminate_handle) = spawn_runtime(
+            HashMap::new(),
+            execute_request(
+                r#"
+const id1 = setTimeout(() => text("never1"), 1e12);
+const id2 = setTimeout(() => text("never2"), 1e20);
+clearTimeout(id1);
+clearTimeout(id2);
+await new Promise((resolve) => setTimeout(resolve, 10));
+text("done");
+"#,
+            ),
+            event_tx,
+            PendingRuntimeMode::Continue,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            RuntimeEvent::Started
+        ));
+        loop {
+            match tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
+                .await
+                .unwrap()
+                .unwrap()
+            {
+                RuntimeEvent::Pending => continue,
+                RuntimeEvent::ContentItem(FunctionCallOutputContentItem::InputText { text }) => {
+                    assert_eq!(text, "done");
+                }
+                RuntimeEvent::Result { error_text, .. } => {
+                    assert_eq!(error_text, None);
+                    break;
+                }
+                other => panic!("unexpected runtime event: {other:?}"),
+            }
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }

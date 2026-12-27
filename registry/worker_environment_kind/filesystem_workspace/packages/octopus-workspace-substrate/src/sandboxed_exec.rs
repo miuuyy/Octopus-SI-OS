@@ -125,7 +125,7 @@ fn platform_sandboxed_room_process_argv(
     cwd: &AbsPath,
     argv: Vec<String>,
 ) -> Result<Vec<String>, WorkerEnvError> {
-    let profile = crate::permission_profile_for_projected_sandbox(sandbox, cwd.as_path()).map_err(
+    let profile = crate::permission_profile_for_projected_sandbox(sandbox).map_err(
         |error| WorkerEnvError::ExecFailed(format!("sandbox floor translation failed: {error}")),
     )?;
     let (file_system_sandbox_policy, network_sandbox_policy) = profile.to_runtime_permissions();
@@ -451,7 +451,7 @@ impl OwnedCommand {
         #[cfg(target_os = "macos")]
         { self.group.signal(libc::SIGKILL).map(|_| ()) }
         #[cfg(all(unix, not(target_os = "macos")))]
-        { kill_command_group(self.process_group) }
+        { octopus_util_pty::process_group::kill_process_group(self.process_group) }
         #[cfg(windows)]
         { self.job.terminate(1) }
     }
@@ -481,11 +481,6 @@ impl Drop for OwnedCommand {
             let _ = self.observe_exit();
         }
     }
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn kill_command_group(process_group: u32) -> std::io::Result<()> {
-    octopus_util_pty::process_group::kill_process_group(process_group)
 }
 
 struct CommandCapture<R> {

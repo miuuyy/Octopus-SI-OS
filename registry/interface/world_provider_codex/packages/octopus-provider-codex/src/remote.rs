@@ -10,7 +10,6 @@ use crate::RequestResult;
 use crate::SHUTDOWN_TIMEOUT;
 use crate::TypedRequestError;
 use crate::request_method_name;
-use crate::rustls_provider::ensure_rustls_crypto_provider;
 use crate::uds::UnixStream;
 use futures::SinkExt;
 use futures::StreamExt;
@@ -28,6 +27,7 @@ use octopus_appserver_proto::JSONRPCResponse;
 use octopus_appserver_proto::RequestId;
 use octopus_appserver_proto::Result as JsonRpcResult;
 use octopus_appserver_proto::ServerRequest;
+use octopus_login::ensure_rustls_crypto_provider;
 use octopus_util_abspath::AbsolutePathBuf;
 use serde::de::DeserializeOwned;
 use tokio::io::AsyncRead;
@@ -109,9 +109,10 @@ pub(crate) fn websocket_url_supports_auth_token(url: &Url) -> bool {
     }
 }
 
-enum RemoteClientCommand {
+pub(crate) enum RpcClientCommand<Req> {
     Request {
-        request: Box<JSONRPCRequest>,
+        request_id: RequestId,
+        payload: Req,
         response_tx: oneshot::Sender<IoResult<RequestResult>>,
     },
     Notify {
@@ -133,18 +134,755 @@ enum RemoteClientCommand {
     },
 }
 
-pub struct RemoteAppServerClient {
-    command_tx: mpsc::Sender<RemoteClientCommand>,
+pub(crate) trait RpcTransport: Send + 'static {
+    type RequestPayload: Send + 'static;
+
+    fn kind(&self) -> &'static str;
+    fn endpoint(&self) -> &str;
+    fn write_request(
+        &mut self,
+        payload: Self::RequestPayload,
+    ) -> impl std::future::Future<Output = IoResult<()>> + Send;
+    fn write_message(
+        &mut self,
+        message: JSONRPCMessage,
+    ) -> impl std::future::Future<Output = IoResult<()>> + Send;
+    fn next_message(
+        &mut self,
+    ) -> impl std::future::Future<Output = Result<Option<String>, (ErrorKind, String)>> + Send;
+    fn close(&mut self) -> impl std::future::Future<Output = IoResult<()>> + Send;
+
+    fn observe_notification(
+        &mut self,
+        _event: &AppServerEvent,
+    ) -> Result<(), (ErrorKind, String)> {
+        Ok(())
+    }
+
+    fn handle_server_request(
+        &mut self,
+        request: ServerRequest,
+    ) -> impl std::future::Future<Output = Result<Option<ServerRequest>, (ErrorKind, String)>> + Send
+    {
+        async move { Ok(Some(request)) }
+    }
+
+    fn cleanup(&mut self) -> impl std::future::Future<Output = ()> + Send {
+        async {}
+    }
+}
+
+pub(crate) struct RpcClientCore<Req> {
+    command_tx: mpsc::Sender<RpcClientCommand<Req>>,
     event_rx: crate::AppServerEventReceiver,
     pending_events: VecDeque<AppServerEvent>,
     server_version: Option<String>,
     codex_home: Option<String>,
     worker_handle: tokio::task::JoinHandle<()>,
+    label: &'static str,
+}
+
+pub(crate) struct RpcRequestHandleCore<Req> {
+    command_tx: mpsc::Sender<RpcClientCommand<Req>>,
+    label: &'static str,
+}
+
+impl<Req> Clone for RpcRequestHandleCore<Req> {
+    fn clone(&self) -> Self {
+        Self {
+            command_tx: self.command_tx.clone(),
+            label: self.label,
+        }
+    }
+}
+
+impl<Req> RpcClientCore<Req> {
+    pub(crate) fn new(
+        command_tx: mpsc::Sender<RpcClientCommand<Req>>,
+        event_rx: crate::AppServerEventReceiver,
+        pending_events: Vec<AppServerEvent>,
+        server_version: Option<String>,
+        codex_home: Option<String>,
+        worker_handle: tokio::task::JoinHandle<()>,
+        label: &'static str,
+    ) -> Self {
+        Self {
+            command_tx,
+            event_rx,
+            pending_events: pending_events.into(),
+            server_version,
+            codex_home,
+            worker_handle,
+            label,
+        }
+    }
+
+    pub(crate) fn server_version(&self) -> Option<&str> {
+        self.server_version.as_deref()
+    }
+
+    pub(crate) fn codex_home(&self) -> Option<&str> {
+        self.codex_home.as_deref()
+    }
+
+    pub(crate) fn request_handle(&self) -> RpcRequestHandleCore<Req> {
+        RpcRequestHandleCore {
+            command_tx: self.command_tx.clone(),
+            label: self.label,
+        }
+    }
+
+    fn channel_closed(&self, which: &str) -> IoError {
+        IoError::new(
+            ErrorKind::BrokenPipe,
+            format!("{} app-server {which} channel is closed", self.label),
+        )
+    }
+
+    pub(crate) async fn notify(&self, notification: ClientNotification) -> IoResult<()> {
+        let (response_tx, response_rx) = oneshot::channel();
+        self.command_tx
+            .send(RpcClientCommand::Notify {
+                notification,
+                response_tx,
+            })
+            .await
+            .map_err(|_| self.channel_closed("worker"))?;
+        response_rx
+            .await
+            .map_err(|_| self.channel_closed("notify"))?
+    }
+
+    pub(crate) async fn resolve_server_request(
+        &self,
+        request_id: RequestId,
+        result: JsonRpcResult,
+    ) -> IoResult<()> {
+        let (response_tx, response_rx) = oneshot::channel();
+        self.command_tx
+            .send(RpcClientCommand::ResolveServerRequest {
+                request_id,
+                result,
+                response_tx,
+            })
+            .await
+            .map_err(|_| self.channel_closed("worker"))?;
+        response_rx
+            .await
+            .map_err(|_| self.channel_closed("resolve"))?
+    }
+
+    pub(crate) async fn reject_server_request(
+        &self,
+        request_id: RequestId,
+        error: JSONRPCErrorError,
+    ) -> IoResult<()> {
+        let (response_tx, response_rx) = oneshot::channel();
+        self.command_tx
+            .send(RpcClientCommand::RejectServerRequest {
+                request_id,
+                error,
+                response_tx,
+            })
+            .await
+            .map_err(|_| self.channel_closed("worker"))?;
+        response_rx
+            .await
+            .map_err(|_| self.channel_closed("reject"))?
+    }
+
+    pub(crate) async fn next_event(&mut self) -> Option<AppServerEvent> {
+        if let Some(event) = self.pending_events.pop_front() {
+            return Some(event);
+        }
+        self.event_rx.recv().await
+    }
+
+    pub(crate) fn take_ready_events(&mut self) -> Vec<AppServerEvent> {
+        let mut events: Vec<_> = self.pending_events.drain(..).collect();
+        while let Ok(event) = self.event_rx.try_recv() {
+            events.push(event);
+        }
+        events
+    }
+
+    pub(crate) fn restore_ready_events(&mut self, events: Vec<AppServerEvent>) {
+        for event in events.into_iter().rev() {
+            self.pending_events.push_front(event);
+        }
+    }
+
+    pub(crate) fn event_arrivals(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.event_rx.arrivals()
+    }
+
+    pub(crate) async fn shutdown(self, strict_worker_timeout: bool) -> IoResult<()> {
+        let Self {
+            command_tx,
+            event_rx,
+            pending_events: _pending_events,
+            server_version: _server_version,
+            codex_home: _codex_home,
+            mut worker_handle,
+            label,
+        } = self;
+        let (response_tx, response_rx) = oneshot::channel();
+        let close_result = match timeout(
+            SHUTDOWN_TIMEOUT,
+            command_tx.send(RpcClientCommand::Shutdown { response_tx }),
+        )
+        .await
+        {
+            Ok(Ok(())) => match timeout(SHUTDOWN_TIMEOUT, response_rx).await {
+                Ok(Ok(result)) => Some(result),
+                Ok(Err(_)) => None,
+                Err(_) => Some(Err(IoError::new(
+                    ErrorKind::TimedOut,
+                    format!("timed out waiting for {label} app-server shutdown response"),
+                ))),
+            },
+            Ok(Err(_)) => None,
+            Err(_) => Some(Err(IoError::new(
+                ErrorKind::TimedOut,
+                format!("timed out queuing {label} app-server shutdown command"),
+            ))),
+        };
+        let worker_result = match timeout(SHUTDOWN_TIMEOUT, &mut worker_handle).await {
+            Ok(result) => result.map_err(|err| {
+                IoError::other(format!("{label} app-server shutdown worker failed: {err}"))
+            }),
+            Err(_) => {
+                worker_handle.abort();
+                match worker_handle.await {
+                    Err(err) if err.is_panic() => Err(IoError::other(format!(
+                        "{label} app-server shutdown worker failed: {err}"
+                    ))),
+                    _ if strict_worker_timeout => Err(IoError::new(
+                        ErrorKind::TimedOut,
+                        format!("timed out joining {label} app-server shutdown worker"),
+                    )),
+                    _ => Ok(()),
+                }
+            }
+        };
+        drop(event_rx);
+        match (close_result, worker_result) {
+            (Some(Err(close)), Err(worker)) => {
+                Err(IoError::new(close.kind(), format!("{close}; {worker}")))
+            }
+            (Some(Err(close)), Ok(())) => Err(close),
+            (_, Err(worker)) => Err(worker),
+            (Some(Ok(())), Ok(())) | (None, Ok(())) => Ok(()),
+        }
+    }
+}
+
+impl<Req> RpcRequestHandleCore<Req> {
+    pub(crate) async fn send_request(
+        &self,
+        request_id: RequestId,
+        payload: Req,
+    ) -> IoResult<RequestResult> {
+        let (response_tx, response_rx) = oneshot::channel();
+        self.command_tx
+            .send(RpcClientCommand::Request {
+                request_id,
+                payload,
+                response_tx,
+            })
+            .await
+            .map_err(|_| {
+                IoError::new(
+                    ErrorKind::BrokenPipe,
+                    format!("{} app-server worker channel is closed", self.label),
+                )
+            })?;
+        response_rx.await.map_err(|_| {
+            IoError::new(
+                ErrorKind::BrokenPipe,
+                format!("{} app-server request channel is closed", self.label),
+            )
+        })?
+    }
+}
+
+pub(crate) fn decode_typed_response<T>(
+    method: String,
+    response: IoResult<RequestResult>,
+) -> Result<T, TypedRequestError>
+where
+    T: DeserializeOwned,
+{
+    let response = response.map_err(|source| TypedRequestError::Transport {
+        method: method.clone(),
+        source,
+    })?;
+    let result = response.map_err(|source| TypedRequestError::Server {
+        method: method.clone(),
+        source,
+    })?;
+    serde_json::from_value(result).map_err(|source| TypedRequestError::Deserialize { method, source })
+}
+
+pub(crate) async fn initialize_rpc_connection<T: RpcTransport>(
+    transport: &mut T,
+    params: InitializeParams,
+    initialize_timeout: Duration,
+) -> IoResult<(Vec<AppServerEvent>, Option<String>, Option<String>)> {
+    let initialize_request_id = RequestId::String("initialize".to_string());
+    let mut pending_events = Vec::new();
+    let mut server_version = None;
+    let mut codex_home = None;
+    let kind = transport.kind();
+    let endpoint = transport.endpoint().to_string();
+
+    transport
+        .write_message(JSONRPCMessage::Request(jsonrpc_request_from_client_request(
+            ClientRequest::Initialize {
+                request_id: initialize_request_id.clone(),
+                params,
+            },
+        )))
+        .await?;
+
+    timeout(initialize_timeout, async {
+        loop {
+            match transport.next_message().await {
+                Ok(Some(text)) => {
+                    let message = serde_json::from_str::<JSONRPCMessage>(&text).map_err(|err| {
+                        IoError::other(format!(
+                            "{kind} app-server `{endpoint}` sent invalid initialize message: {err}"
+                        ))
+                    })?;
+                    match message {
+                        JSONRPCMessage::Response(response)
+                            if response.id == initialize_request_id =>
+                        {
+                            server_version = response
+                                .result
+                                .get("userAgent")
+                                .and_then(serde_json::Value::as_str)
+                                .and_then(|user_agent| {
+                                    let (_, rest) = user_agent.split_once('/')?;
+                                    rest.split_whitespace().next().map(str::to_string)
+                                });
+                            codex_home = response
+                                .result
+                                .get("codexHome")
+                                .and_then(serde_json::Value::as_str)
+                                .filter(|codex_home| !codex_home.is_empty())
+                                .map(str::to_string);
+                            break Ok(());
+                        }
+                        JSONRPCMessage::Error(error) if error.id == initialize_request_id => {
+                            break Err(IoError::other(format!(
+                                "{kind} app-server `{endpoint}` rejected initialize: {}",
+                                error.error.message
+                            )));
+                        }
+                        JSONRPCMessage::Notification(notification) => {
+                            pending_events.push(AppServerEvent::from_notification(notification));
+                        }
+                        JSONRPCMessage::Request(request) => {
+                            let request_id = request.id.clone();
+                            let method = request.method.clone();
+                            match ServerRequest::try_from(request) {
+                                Ok(request) => {
+                                    pending_events.push(AppServerEvent::ServerRequest(request));
+                                }
+                                Err(err) => {
+                                    warn!(
+                                        %err,
+                                        method,
+                                        kind,
+                                        "rejecting unknown app-server request during initialize"
+                                    );
+                                    transport
+                                        .write_message(JSONRPCMessage::Error(JSONRPCError {
+                                            error: JSONRPCErrorError {
+                                                code: -32601,
+                                                message: format!(
+                                                    "unsupported {kind} app-server request `{method}`"
+                                                ),
+                                                data: None,
+                                            },
+                                            id: request_id,
+                                        }))
+                                        .await?;
+                                }
+                            }
+                        }
+                        JSONRPCMessage::Response(_) | JSONRPCMessage::Error(_) => {}
+                    }
+                }
+                Ok(None) => {
+                    break Err(IoError::new(
+                        ErrorKind::UnexpectedEof,
+                        format!("{kind} app-server `{endpoint}` closed during initialize"),
+                    ));
+                }
+                Err((err_kind, message)) => {
+                    break Err(IoError::new(err_kind, message));
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|_| {
+        IoError::new(
+            ErrorKind::TimedOut,
+            format!("timed out waiting for initialize response from `{endpoint}`"),
+        )
+    })??;
+
+    transport
+        .write_message(JSONRPCMessage::Notification(
+            jsonrpc_notification_from_client_notification(ClientNotification::Initialized),
+        ))
+        .await?;
+
+    Ok((pending_events, server_version, codex_home))
+}
+
+pub(crate) fn spawn_rpc_worker<T: RpcTransport>(
+    mut transport: T,
+    channel_capacity: usize,
+) -> (
+    mpsc::Sender<RpcClientCommand<T::RequestPayload>>,
+    crate::AppServerEventReceiver,
+    tokio::task::JoinHandle<()>,
+) {
+    let (command_tx, mut command_rx) =
+        mpsc::channel::<RpcClientCommand<T::RequestPayload>>(channel_capacity);
+    let (event_tx, event_rx) = crate::app_server_event_channel();
+    let kind = transport.kind();
+    let endpoint = transport.endpoint().to_string();
+
+    let worker_handle = tokio::spawn(async move {
+        let mut pending_requests =
+            HashMap::<RequestId, oneshot::Sender<IoResult<RequestResult>>>::new();
+        let mut worker_exit_error: Option<(ErrorKind, String)> = None;
+        loop {
+            tokio::select! {
+                command = command_rx.recv() => {
+                    let Some(command) = command else {
+                        let _ = transport.close().await;
+                        break;
+                    };
+                    match command {
+                        RpcClientCommand::Request { request_id, payload, response_tx } => {
+                            if pending_requests.contains_key(&request_id) {
+                                let _ = response_tx.send(Err(IoError::new(
+                                    ErrorKind::InvalidInput,
+                                    format!("duplicate {kind} app-server request id `{request_id}`"),
+                                )));
+                                continue;
+                            }
+                            pending_requests.insert(request_id.clone(), response_tx);
+                            if let Err(err) = transport.write_request(payload).await {
+                                let message = format!(
+                                    "{kind} app-server `{endpoint}` write failed: {err}"
+                                );
+                                if let Some(response_tx) = pending_requests.remove(&request_id) {
+                                    let _ = response_tx.send(Err(err));
+                                }
+                                let _ = deliver_event(
+                                    &event_tx,
+                                    kind,
+                                    AppServerEvent::Disconnected {
+                                        message: message.clone(),
+                                    },
+                                );
+                                worker_exit_error = Some((ErrorKind::BrokenPipe, message));
+                                break;
+                            }
+                        }
+                        RpcClientCommand::Notify { notification, response_tx } => {
+                            let result = transport
+                                .write_message(JSONRPCMessage::Notification(
+                                    jsonrpc_notification_from_client_notification(notification),
+                                ))
+                                .await;
+                            let _ = response_tx.send(result);
+                        }
+                        RpcClientCommand::ResolveServerRequest {
+                            request_id,
+                            result,
+                            response_tx,
+                        } => {
+                            let result = transport
+                                .write_message(JSONRPCMessage::Response(JSONRPCResponse {
+                                    id: request_id,
+                                    result,
+                                }))
+                                .await;
+                            let _ = response_tx.send(result);
+                        }
+                        RpcClientCommand::RejectServerRequest {
+                            request_id,
+                            error,
+                            response_tx,
+                        } => {
+                            let result = transport
+                                .write_message(JSONRPCMessage::Error(JSONRPCError {
+                                    error,
+                                    id: request_id,
+                                }))
+                                .await;
+                            let _ = response_tx.send(result);
+                        }
+                        RpcClientCommand::Shutdown { response_tx } => {
+                            let close_result = transport.close().await;
+                            let _ = response_tx.send(close_result);
+                            break;
+                        }
+                    }
+                }
+                incoming = transport.next_message() => {
+                    match incoming {
+                        Ok(Some(text)) => {
+                            match serde_json::from_str::<JSONRPCMessage>(&text) {
+                                Ok(JSONRPCMessage::Response(response)) => {
+                                    if let Some(response_tx) = pending_requests.remove(&response.id) {
+                                        let _ = response_tx.send(Ok(Ok(response.result)));
+                                    }
+                                }
+                                Ok(JSONRPCMessage::Error(error)) => {
+                                    if let Some(response_tx) = pending_requests.remove(&error.id) {
+                                        let _ = response_tx.send(Ok(Err(error.error)));
+                                    }
+                                }
+                                Ok(JSONRPCMessage::Notification(notification)) => {
+                                    let event = AppServerEvent::from_notification(notification);
+                                    if let Err((err_kind, message)) =
+                                        transport.observe_notification(&event)
+                                    {
+                                        let _ = deliver_event(
+                                            &event_tx,
+                                            kind,
+                                            AppServerEvent::Disconnected {
+                                                message: message.clone(),
+                                            },
+                                        );
+                                        worker_exit_error = Some((err_kind, message));
+                                        break;
+                                    }
+                                    if let Err(err) = deliver_event(&event_tx, kind, event) {
+                                        warn!(%err, kind, "failed to deliver app-server event");
+                                        break;
+                                    }
+                                }
+                                Ok(JSONRPCMessage::Request(request)) => {
+                                    let request_id = request.id.clone();
+                                    let method = request.method.clone();
+                                    match ServerRequest::try_from(request) {
+                                        Ok(request) => match transport.handle_server_request(request).await {
+                                            Ok(Some(request)) => {
+                                                if let Err(err) = deliver_event(
+                                                    &event_tx,
+                                                    kind,
+                                                    AppServerEvent::ServerRequest(request),
+                                                ) {
+                                                    warn!(%err, kind, "failed to deliver app-server server request");
+                                                    break;
+                                                }
+                                            }
+                                            Ok(None) => {}
+                                            Err((err_kind, message)) => {
+                                                let _ = deliver_event(
+                                                    &event_tx,
+                                                    kind,
+                                                    AppServerEvent::Disconnected {
+                                                        message: message.clone(),
+                                                    },
+                                                );
+                                                worker_exit_error = Some((err_kind, message));
+                                                break;
+                                            }
+                                        },
+                                        Err(err) => {
+                                            warn!(%err, method, kind, "rejecting unknown app-server request");
+                                            if let Err(reject_err) = transport
+                                                .write_message(JSONRPCMessage::Error(JSONRPCError {
+                                                    error: JSONRPCErrorError {
+                                                        code: -32601,
+                                                        message: format!(
+                                                            "unsupported {kind} app-server request `{method}`"
+                                                        ),
+                                                        data: None,
+                                                    },
+                                                    id: request_id,
+                                                }))
+                                                .await
+                                            {
+                                                let message = format!(
+                                                    "{kind} app-server `{endpoint}` write failed: {reject_err}"
+                                                );
+                                                let _ = deliver_event(
+                                                    &event_tx,
+                                                    kind,
+                                                    AppServerEvent::Disconnected {
+                                                        message: message.clone(),
+                                                    },
+                                                );
+                                                worker_exit_error =
+                                                    Some((ErrorKind::BrokenPipe, message));
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                Err(err) => {
+                                    let message = format!(
+                                        "{kind} app-server `{endpoint}` sent invalid JSON-RPC: {err}"
+                                    );
+                                    let _ = deliver_event(
+                                        &event_tx,
+                                        kind,
+                                        AppServerEvent::Disconnected {
+                                            message: message.clone(),
+                                        },
+                                    );
+                                    worker_exit_error = Some((ErrorKind::InvalidData, message));
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(None) => {
+                            let message = format!(
+                                "{kind} app-server `{endpoint}` closed the connection"
+                            );
+                            let _ = deliver_event(
+                                &event_tx,
+                                kind,
+                                AppServerEvent::Disconnected {
+                                    message: message.clone(),
+                                },
+                            );
+                            worker_exit_error = Some((ErrorKind::UnexpectedEof, message));
+                            break;
+                        }
+                        Err((err_kind, message)) => {
+                            let _ = deliver_event(
+                                &event_tx,
+                                kind,
+                                AppServerEvent::Disconnected {
+                                    message: message.clone(),
+                                },
+                            );
+                            worker_exit_error = Some((err_kind, message));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        transport.cleanup().await;
+
+        let (err_kind, err_message) = worker_exit_error.unwrap_or_else(|| {
+            (
+                ErrorKind::BrokenPipe,
+                format!("{kind} app-server worker channel is closed"),
+            )
+        });
+        for (_, response_tx) in pending_requests {
+            let _ = response_tx.send(Err(IoError::new(err_kind, err_message.clone())));
+        }
+    });
+
+    (command_tx, event_rx, worker_handle)
+}
+
+struct RemoteWebSocketTransport<S> {
+    endpoint: String,
+    stream: WebSocketStream<S>,
+}
+
+impl<S> RpcTransport for RemoteWebSocketTransport<S>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    type RequestPayload = Box<JSONRPCRequest>;
+
+    fn kind(&self) -> &'static str {
+        "remote"
+    }
+
+    fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    async fn write_request(&mut self, payload: Self::RequestPayload) -> IoResult<()> {
+        write_jsonrpc_message(
+            &mut self.stream,
+            JSONRPCMessage::Request(*payload),
+            &self.endpoint,
+        )
+        .await
+    }
+
+    async fn write_message(&mut self, message: JSONRPCMessage) -> IoResult<()> {
+        write_jsonrpc_message(&mut self.stream, message, &self.endpoint).await
+    }
+
+    async fn next_message(&mut self) -> Result<Option<String>, (ErrorKind, String)> {
+        loop {
+            match self.stream.next().await {
+                Some(Ok(Message::Text(text))) => return Ok(Some(text.to_string())),
+                Some(Ok(Message::Close(frame))) => {
+                    let reason = frame
+                        .as_ref()
+                        .map(|frame| frame.reason.to_string())
+                        .filter(|reason| !reason.is_empty())
+                        .unwrap_or_else(|| "connection closed".to_string());
+                    return Err((
+                        ErrorKind::ConnectionAborted,
+                        format!(
+                            "remote app server at `{}` disconnected: {reason}",
+                            self.endpoint
+                        ),
+                    ));
+                }
+                Some(Ok(Message::Binary(_)))
+                | Some(Ok(Message::Ping(_)))
+                | Some(Ok(Message::Pong(_)))
+                | Some(Ok(Message::Frame(_))) => {}
+                Some(Err(err)) => {
+                    return Err((
+                        ErrorKind::InvalidData,
+                        format!(
+                            "remote app server at `{}` transport failed: {err}",
+                            self.endpoint
+                        ),
+                    ));
+                }
+                None => return Ok(None),
+            }
+        }
+    }
+
+    async fn close(&mut self) -> IoResult<()> {
+        self.stream.close(None).await.or_else(|err| {
+            if websocket_close_error_is_already_closed(&err) {
+                Ok(())
+            } else {
+                Err(IoError::other(format!(
+                    "failed to close websocket app server `{}`: {err}",
+                    self.endpoint
+                )))
+            }
+        })
+    }
+}
+
+pub struct RemoteAppServerClient {
+    core: RpcClientCore<Box<JSONRPCRequest>>,
 }
 
 #[derive(Clone)]
 pub struct RemoteAppServerRequestHandle {
-    command_tx: mpsc::Sender<RemoteClientCommand>,
+    core: RpcRequestHandleCore<Box<JSONRPCRequest>>,
 }
 
 impl RemoteAppServerClient {
@@ -170,11 +908,11 @@ impl RemoteAppServerClient {
     }
 
     pub fn server_version(&self) -> Option<&str> {
-        self.server_version.as_deref()
+        self.core.server_version()
     }
 
     pub fn codex_home(&self) -> Option<&str> {
-        self.codex_home.as_deref()
+        self.core.codex_home()
     }
 
     async fn connect_with_stream<S>(
@@ -186,290 +924,27 @@ impl RemoteAppServerClient {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let mut stream = stream;
-        let (pending_events, server_version, codex_home) = initialize_remote_connection(
-            &mut stream,
-            &endpoint,
-            initialize_params,
-            INITIALIZE_TIMEOUT,
-        )
-        .await?;
-
-        let (command_tx, mut command_rx) = mpsc::channel::<RemoteClientCommand>(channel_capacity);
-        let (event_tx, event_rx) = crate::app_server_event_channel();
-        let worker_handle = tokio::spawn(async move {
-            let mut pending_requests =
-                HashMap::<RequestId, oneshot::Sender<IoResult<RequestResult>>>::new();
-            let mut worker_exit_error: Option<(ErrorKind, String)> = None;
-            loop {
-                tokio::select! {
-                    command = command_rx.recv() => {
-                        let Some(command) = command else {
-                            let _ = stream.close(None).await;
-                            break;
-                        };
-                        match command {
-                            RemoteClientCommand::Request { request, response_tx } => {
-                                let request_id = request.id.clone();
-                                if pending_requests.contains_key(&request_id) {
-                                    let _ = response_tx.send(Err(IoError::new(
-                                        ErrorKind::InvalidInput,
-                                        format!("duplicate remote app-server request id `{request_id}`"),
-                                    )));
-                                    continue;
-                                }
-                                pending_requests.insert(request_id.clone(), response_tx);
-                                if let Err(err) = write_jsonrpc_message(
-                                    &mut stream,
-                                    JSONRPCMessage::Request(*request),
-                                    &endpoint,
-                                )
-                                .await
-                                {
-                                    let err_message = err.to_string();
-                                    let message = format!(
-                                        "remote app server at `{endpoint}` write failed: {err_message}"
-                                    );
-                                    if let Some(response_tx) = pending_requests.remove(&request_id) {
-                                        let _ = response_tx.send(Err(err));
-                                    }
-                                    let _ = deliver_event(
-                                        &event_tx,
-                                        AppServerEvent::Disconnected {
-                                            message: message.clone(),
-                                        },
-                                    );
-                                    worker_exit_error = Some((ErrorKind::BrokenPipe, message));
-                                    break;
-                                }
-                            }
-                            RemoteClientCommand::Notify { notification, response_tx } => {
-                                let result = write_jsonrpc_message(
-                                    &mut stream,
-                                    JSONRPCMessage::Notification(
-                                        jsonrpc_notification_from_client_notification(notification),
-                                    ),
-                                    &endpoint,
-                                )
-                                .await;
-                                let _ = response_tx.send(result);
-                            }
-                            RemoteClientCommand::ResolveServerRequest {
-                                request_id,
-                                result,
-                                response_tx,
-                            } => {
-                                let result = write_jsonrpc_message(
-                                    &mut stream,
-                                    JSONRPCMessage::Response(JSONRPCResponse {
-                                        id: request_id,
-                                        result,
-                                    }),
-                                    &endpoint,
-                                )
-                                .await;
-                                let _ = response_tx.send(result);
-                            }
-                            RemoteClientCommand::RejectServerRequest {
-                                request_id,
-                                error,
-                                response_tx,
-                            } => {
-                                let result = write_jsonrpc_message(
-                                    &mut stream,
-                                    JSONRPCMessage::Error(JSONRPCError {
-                                        error,
-                                        id: request_id,
-                                    }),
-                                    &endpoint,
-                                )
-                                .await;
-                                let _ = response_tx.send(result);
-                            }
-                            RemoteClientCommand::Shutdown { response_tx } => {
-                                let close_result = stream.close(None).await.or_else(|err| {
-                                    if websocket_close_error_is_already_closed(&err) {
-                                        Ok(())
-                                    } else {
-                                        Err(IoError::other(format!(
-                                            "failed to close websocket app server `{endpoint}`: {err}"
-                                        )))
-                                    }
-                                });
-                                let _ = response_tx.send(close_result);
-                                break;
-                            }
-                        }
-                    }
-                    message = stream.next() => {
-                        match message {
-                            Some(Ok(Message::Text(text))) => {
-                                match serde_json::from_str::<JSONRPCMessage>(&text) {
-                                    Ok(JSONRPCMessage::Response(response)) => {
-                                        if let Some(response_tx) = pending_requests.remove(&response.id) {
-                                            let _ = response_tx.send(Ok(Ok(response.result)));
-                                        }
-                                    }
-                                    Ok(JSONRPCMessage::Error(error)) => {
-                                        if let Some(response_tx) = pending_requests.remove(&error.id) {
-                                            let _ = response_tx.send(Ok(Err(error.error)));
-                                        }
-                                    }
-                                    Ok(JSONRPCMessage::Notification(notification)) => {
-                                        if let Err(err) = deliver_event(
-                                            &event_tx,
-                                            AppServerEvent::from_notification(notification),
-                                        )
-                                            {
-                                                warn!(%err, "failed to deliver remote app-server event");
-                                                break;
-                                            }
-                                    }
-                                    Ok(JSONRPCMessage::Request(request)) => {
-                                        let request_id = request.id.clone();
-                                        let method = request.method.clone();
-                                        match ServerRequest::try_from(request) {
-                                            Ok(request) => {
-                                                if let Err(err) = deliver_event(
-                                                    &event_tx,
-                                                    AppServerEvent::ServerRequest(request),
-                                                )
-                                                {
-                                                    warn!(%err, "failed to deliver remote app-server server request");
-                                                    break;
-                                                }
-                                            }
-                                            Err(err) => {
-                                                warn!(%err, method, "rejecting unknown remote app-server request");
-                                                if let Err(reject_err) = write_jsonrpc_message(
-                                                    &mut stream,
-                                                    JSONRPCMessage::Error(JSONRPCError {
-                                                        error: JSONRPCErrorError {
-                                                            code: -32601,
-                                                            message: format!(
-                                                                "unsupported remote app-server request `{method}`"
-                                                            ),
-                                                            data: None,
-                                                        },
-                                                        id: request_id,
-                                                    }),
-                                                    &endpoint,
-                                                )
-                                                .await
-                                                {
-                                                    let err_message = reject_err.to_string();
-                                                    let message = format!(
-                                                        "remote app server at `{endpoint}` write failed: {err_message}"
-                                                    );
-                                                    let _ = deliver_event(
-                                                        &event_tx,
-                                                        AppServerEvent::Disconnected {
-                                                            message: message.clone(),
-                                                        },
-                                                    );
-                                                    worker_exit_error =
-                                                        Some((ErrorKind::BrokenPipe, message));
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Err(err) => {
-                                        let message = format!(
-                                            "remote app server at `{endpoint}` sent invalid JSON-RPC: {err}"
-                                        );
-                                        let _ = deliver_event(
-                                            &event_tx,
-                                            AppServerEvent::Disconnected {
-                                                message: message.clone(),
-                                            },
-                                        );
-                                        worker_exit_error =
-                                            Some((ErrorKind::InvalidData, message));
-                                        break;
-                                    }
-                                }
-                            }
-                            Some(Ok(Message::Close(frame))) => {
-                                let reason = frame
-                                    .as_ref()
-                                    .map(|frame| frame.reason.to_string())
-                                    .filter(|reason| !reason.is_empty())
-                                    .unwrap_or_else(|| "connection closed".to_string());
-                                let message = format!(
-                                    "remote app server at `{endpoint}` disconnected: {reason}"
-                                );
-                                let _ = deliver_event(
-                                    &event_tx,
-                                    AppServerEvent::Disconnected {
-                                        message: message.clone(),
-                                    },
-                                );
-                                worker_exit_error = Some((
-                                    ErrorKind::ConnectionAborted,
-                                    message,
-                                ));
-                                break;
-                            }
-                            Some(Ok(Message::Binary(_)))
-                            | Some(Ok(Message::Ping(_)))
-                            | Some(Ok(Message::Pong(_)))
-                            | Some(Ok(Message::Frame(_))) => {}
-                            Some(Err(err)) => {
-                                let message = format!(
-                                    "remote app server at `{endpoint}` transport failed: {err}"
-                                );
-                                let _ = deliver_event(
-                                    &event_tx,
-                                    AppServerEvent::Disconnected {
-                                        message: message.clone(),
-                                    },
-                                );
-                                worker_exit_error = Some((ErrorKind::InvalidData, message));
-                                break;
-                            }
-                            None => {
-                                let message = format!(
-                                    "remote app server at `{endpoint}` closed the connection"
-                                );
-                                let _ = deliver_event(
-                                    &event_tx,
-                                    AppServerEvent::Disconnected {
-                                        message: message.clone(),
-                                    },
-                                );
-                                worker_exit_error = Some((ErrorKind::UnexpectedEof, message));
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-
-            let (err_kind, err_message) = worker_exit_error.unwrap_or_else(|| {
-                (
-                    ErrorKind::BrokenPipe,
-                    "remote app-server worker channel is closed".to_string(),
-                )
-            });
-            for (_, response_tx) in pending_requests {
-                let _ = response_tx.send(Err(IoError::new(err_kind, err_message.clone())));
-            }
-        });
-
+        let mut transport = RemoteWebSocketTransport { endpoint, stream };
+        let (pending_events, server_version, codex_home) =
+            initialize_rpc_connection(&mut transport, initialize_params, INITIALIZE_TIMEOUT)
+                .await?;
+        let (command_tx, event_rx, worker_handle) = spawn_rpc_worker(transport, channel_capacity);
         Ok(Self {
-            command_tx,
-            event_rx,
-            pending_events: pending_events.into(),
-            server_version,
-            codex_home,
-            worker_handle,
+            core: RpcClientCore::new(
+                command_tx,
+                event_rx,
+                pending_events,
+                server_version,
+                codex_home,
+                worker_handle,
+                "remote",
+            ),
         })
     }
 
     pub fn request_handle(&self) -> RemoteAppServerRequestHandle {
         RemoteAppServerRequestHandle {
-            command_tx: self.command_tx.clone(),
+            core: self.core.request_handle(),
         }
     }
 
@@ -481,42 +956,11 @@ impl RemoteAppServerClient {
     where
         T: DeserializeOwned,
     {
-        let method = request_method_name(&request);
-        let response =
-            self.request(request)
-                .await
-                .map_err(|source| TypedRequestError::Transport {
-                    method: method.clone(),
-                    source,
-                })?;
-        let result = response.map_err(|source| TypedRequestError::Server {
-            method: method.clone(),
-            source,
-        })?;
-        serde_json::from_value(result)
-            .map_err(|source| TypedRequestError::Deserialize { method, source })
+        self.request_handle().request_typed(request).await
     }
 
     pub async fn notify(&self, notification: ClientNotification) -> IoResult<()> {
-        let (response_tx, response_rx) = oneshot::channel();
-        self.command_tx
-            .send(RemoteClientCommand::Notify {
-                notification,
-                response_tx,
-            })
-            .await
-            .map_err(|_| {
-                IoError::new(
-                    ErrorKind::BrokenPipe,
-                    "remote app-server worker channel is closed",
-                )
-            })?;
-        response_rx.await.map_err(|_| {
-            IoError::new(
-                ErrorKind::BrokenPipe,
-                "remote app-server notify channel is closed",
-            )
-        })?
+        self.core.notify(notification).await
     }
 
     pub async fn resolve_server_request(
@@ -524,26 +968,7 @@ impl RemoteAppServerClient {
         request_id: RequestId,
         result: JsonRpcResult,
     ) -> IoResult<()> {
-        let (response_tx, response_rx) = oneshot::channel();
-        self.command_tx
-            .send(RemoteClientCommand::ResolveServerRequest {
-                request_id,
-                result,
-                response_tx,
-            })
-            .await
-            .map_err(|_| {
-                IoError::new(
-                    ErrorKind::BrokenPipe,
-                    "remote app-server worker channel is closed",
-                )
-            })?;
-        response_rx.await.map_err(|_| {
-            IoError::new(
-                ErrorKind::BrokenPipe,
-                "remote app-server resolve channel is closed",
-            )
-        })?
+        self.core.resolve_server_request(request_id, result).await
     }
 
     pub async fn reject_server_request(
@@ -551,110 +976,27 @@ impl RemoteAppServerClient {
         request_id: RequestId,
         error: JSONRPCErrorError,
     ) -> IoResult<()> {
-        let (response_tx, response_rx) = oneshot::channel();
-        self.command_tx
-            .send(RemoteClientCommand::RejectServerRequest {
-                request_id,
-                error,
-                response_tx,
-            })
-            .await
-            .map_err(|_| {
-                IoError::new(
-                    ErrorKind::BrokenPipe,
-                    "remote app-server worker channel is closed",
-                )
-            })?;
-        response_rx.await.map_err(|_| {
-            IoError::new(
-                ErrorKind::BrokenPipe,
-                "remote app-server reject channel is closed",
-            )
-        })?
+        self.core.reject_server_request(request_id, error).await
     }
 
     pub async fn next_event(&mut self) -> Option<AppServerEvent> {
-        if let Some(event) = self.pending_events.pop_front() {
-            return Some(event);
-        }
-        self.event_rx.recv().await
+        self.core.next_event().await
     }
 
     pub(crate) fn take_ready_events(&mut self) -> Vec<AppServerEvent> {
-        let mut events: Vec<_> = self.pending_events.drain(..).collect();
-        while let Ok(event) = self.event_rx.try_recv() {
-            events.push(event);
-        }
-        events
+        self.core.take_ready_events()
     }
 
     pub(crate) fn restore_ready_events(&mut self, events: Vec<AppServerEvent>) {
-        for event in events.into_iter().rev() {
-            self.pending_events.push_front(event);
-        }
+        self.core.restore_ready_events(events);
     }
 
     pub(crate) fn event_arrivals(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.event_rx.arrivals()
+        self.core.event_arrivals()
     }
 
     pub async fn shutdown(self) -> IoResult<()> {
-        let Self {
-            command_tx,
-            event_rx,
-            pending_events: _pending_events,
-            server_version: _server_version,
-            codex_home: _codex_home,
-            worker_handle,
-        } = self;
-        let mut worker_handle = worker_handle;
-        let (response_tx, response_rx) = oneshot::channel();
-        let close_result = match timeout(
-            SHUTDOWN_TIMEOUT,
-            command_tx.send(RemoteClientCommand::Shutdown { response_tx }),
-        )
-        .await
-        {
-            Ok(Ok(())) => match timeout(SHUTDOWN_TIMEOUT, response_rx).await {
-                Ok(Ok(result)) => Some(result),
-                Ok(Err(_)) => None,
-                Err(_) => Some(Err(IoError::new(
-                    ErrorKind::TimedOut,
-                    "timed out waiting for remote app-server shutdown response",
-                ))),
-            },
-            Ok(Err(_)) => None,
-            Err(_) => Some(Err(IoError::new(
-                ErrorKind::TimedOut,
-                "timed out queuing remote app-server shutdown command",
-            ))),
-        };
-        let worker_result = match timeout(SHUTDOWN_TIMEOUT, &mut worker_handle).await {
-            Ok(result) => result.map_err(|err| {
-                IoError::other(format!("remote app-server shutdown worker failed: {err}"))
-            }),
-            Err(_) => {
-                worker_handle.abort();
-                match worker_handle.await {
-                    Err(err) if err.is_panic() => Err(IoError::other(format!(
-                        "remote app-server shutdown worker failed: {err}"
-                    ))),
-                    _ => Err(IoError::new(
-                        ErrorKind::TimedOut,
-                        "timed out joining remote app-server shutdown worker",
-                    )),
-                }
-            }
-        };
-        drop(event_rx);
-        match (close_result, worker_result) {
-            (Some(Err(close)), Err(worker)) => {
-                Err(IoError::new(close.kind(), format!("{close}; {worker}")))
-            }
-            (Some(Err(close)), Ok(())) => Err(close),
-            (_, Err(worker)) => Err(worker),
-            (Some(Ok(())), Ok(())) | (None, Ok(())) => Ok(()),
-        }
+        self.core.shutdown(true).await
     }
 }
 
@@ -665,25 +1007,9 @@ impl RemoteAppServerRequestHandle {
     }
 
     pub async fn request_json_rpc(&self, request: JSONRPCRequest) -> IoResult<RequestResult> {
-        let (response_tx, response_rx) = oneshot::channel();
-        self.command_tx
-            .send(RemoteClientCommand::Request {
-                request: Box::new(request),
-                response_tx,
-            })
+        self.core
+            .send_request(request.id.clone(), Box::new(request))
             .await
-            .map_err(|_| {
-                IoError::new(
-                    ErrorKind::BrokenPipe,
-                    "remote app-server worker channel is closed",
-                )
-            })?;
-        response_rx.await.map_err(|_| {
-            IoError::new(
-                ErrorKind::BrokenPipe,
-                "remote app-server request channel is closed",
-            )
-        })?
     }
 
     pub async fn request_typed<T>(&self, request: ClientRequest) -> Result<T, TypedRequestError>
@@ -691,19 +1017,8 @@ impl RemoteAppServerRequestHandle {
         T: DeserializeOwned,
     {
         let method = request_method_name(&request);
-        let response =
-            self.request(request)
-                .await
-                .map_err(|source| TypedRequestError::Transport {
-                    method: method.clone(),
-                    source,
-                })?;
-        let result = response.map_err(|source| TypedRequestError::Server {
-            method: method.clone(),
-            source,
-        })?;
-        serde_json::from_value(result)
-            .map_err(|source| TypedRequestError::Deserialize { method, source })
+        let response = self.request(request).await;
+        decode_typed_response(method, response)
     }
 }
 
@@ -819,156 +1134,15 @@ fn remote_websocket_config() -> WebSocketConfig {
         .max_message_size(Some(REMOTE_APP_SERVER_MAX_WEBSOCKET_MESSAGE_SIZE))
 }
 
-async fn initialize_remote_connection<S>(
-    stream: &mut WebSocketStream<S>,
-    endpoint: &str,
-    params: InitializeParams,
-    initialize_timeout: Duration,
-) -> IoResult<(Vec<AppServerEvent>, Option<String>, Option<String>)>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let initialize_request_id = RequestId::String("initialize".to_string());
-    let mut pending_events = Vec::new();
-    let mut server_version = None;
-    let mut codex_home = None;
-    write_jsonrpc_message(
-        stream,
-        JSONRPCMessage::Request(jsonrpc_request_from_client_request(
-            ClientRequest::Initialize {
-                request_id: initialize_request_id.clone(),
-                params,
-            },
-        )),
-        endpoint,
-    )
-    .await?;
-
-    timeout(initialize_timeout, async {
-        loop {
-            match stream.next().await {
-                Some(Ok(Message::Text(text))) => {
-                    let message = serde_json::from_str::<JSONRPCMessage>(&text).map_err(|err| {
-                        IoError::other(format!(
-                            "remote app server at `{endpoint}` sent invalid initialize response: {err}"
-                        ))
-                    })?;
-                    match message {
-                        JSONRPCMessage::Response(response) if response.id == initialize_request_id => {
-                            server_version = response
-                                .result
-                                .get("userAgent")
-                                .and_then(serde_json::Value::as_str)
-                                .and_then(|user_agent| {
-                                    let (_, rest) = user_agent.split_once('/')?;
-                                    rest.split_whitespace().next().map(str::to_string)
-                                });
-                            codex_home = response
-                                .result
-                                .get("codexHome")
-                                .and_then(serde_json::Value::as_str)
-                                .filter(|codex_home| !codex_home.is_empty())
-                                .map(str::to_string);
-                            break Ok(());
-                        }
-                        JSONRPCMessage::Error(error) if error.id == initialize_request_id => {
-                            break Err(IoError::other(format!(
-                                "remote app server at `{endpoint}` rejected initialize: {}",
-                                error.error.message
-                            )));
-                        }
-                        JSONRPCMessage::Notification(notification) => {
-                            pending_events.push(AppServerEvent::from_notification(notification));
-                        }
-                        JSONRPCMessage::Request(request) => {
-                            let request_id = request.id.clone();
-                            let method = request.method.clone();
-                            match ServerRequest::try_from(request) {
-                                Ok(request) => {
-                                    pending_events.push(AppServerEvent::ServerRequest(request));
-                                }
-                                Err(err) => {
-                                    warn!(%err, method, "rejecting unknown remote app-server request during initialize");
-                                    write_jsonrpc_message(
-                                        stream,
-                                        JSONRPCMessage::Error(JSONRPCError {
-                                            error: JSONRPCErrorError {
-                                                code: -32601,
-                                                message: format!(
-                                                    "unsupported remote app-server request `{method}`"
-                                                ),
-                                                data: None,
-                                            },
-                                            id: request_id,
-                                        }),
-                                        endpoint,
-                                    )
-                                    .await?;
-                                }
-                            }
-                        }
-                        JSONRPCMessage::Response(_) | JSONRPCMessage::Error(_) => {}
-                    }
-                }
-                Some(Ok(Message::Binary(_)))
-                | Some(Ok(Message::Ping(_)))
-                | Some(Ok(Message::Pong(_)))
-                | Some(Ok(Message::Frame(_))) => {}
-                Some(Ok(Message::Close(frame))) => {
-                    let reason = frame
-                        .as_ref()
-                        .map(|frame| frame.reason.to_string())
-                        .filter(|reason| !reason.is_empty())
-                        .unwrap_or_else(|| "connection closed during initialize".to_string());
-                    break Err(IoError::new(
-                        ErrorKind::ConnectionAborted,
-                        format!(
-                            "remote app server at `{endpoint}` closed during initialize: {reason}"
-                        ),
-                    ));
-                }
-                Some(Err(err)) => {
-                    break Err(IoError::other(format!(
-                        "remote app server at `{endpoint}` transport failed during initialize: {err}"
-                    )));
-                }
-                None => {
-                    break Err(IoError::new(
-                        ErrorKind::UnexpectedEof,
-                        format!("remote app server at `{endpoint}` closed during initialize"),
-                    ));
-                }
-            }
-        }
-    })
-    .await
-    .map_err(|_| {
-        IoError::new(
-            ErrorKind::TimedOut,
-            format!("timed out waiting for initialize response from `{endpoint}`"),
-        )
-    })??;
-
-    write_jsonrpc_message(
-        stream,
-        JSONRPCMessage::Notification(jsonrpc_notification_from_client_notification(
-            ClientNotification::Initialized,
-        )),
-        endpoint,
-    )
-    .await?;
-
-    Ok((pending_events, server_version, codex_home))
-}
-
-fn deliver_event(
+pub(crate) fn deliver_event(
     event_tx: &crate::AppServerEventSender,
+    kind: &str,
     event: AppServerEvent,
 ) -> IoResult<()> {
     event_tx.send(event).map_err(|_| {
         IoError::new(
             ErrorKind::BrokenPipe,
-            "remote app-server event consumer channel is closed",
+            format!("{kind} app-server event consumer channel is closed"),
         )
     })
 }
@@ -1038,12 +1212,15 @@ mod tests {
             let _ = command_rx.recv().await;
         });
         let client = RemoteAppServerClient {
-            command_tx,
-            event_rx,
-            pending_events: VecDeque::new(),
-            server_version: None,
-            codex_home: None,
-            worker_handle,
+            core: RpcClientCore::new(
+                command_tx,
+                event_rx,
+                Vec::new(),
+                None,
+                None,
+                worker_handle,
+                "remote",
+            ),
         };
 
         client
@@ -1060,7 +1237,7 @@ mod tests {
             let (finished_tx, mut finished_rx) = oneshot::channel::<()>();
             let worker_handle = tokio::spawn(async move {
                 let _finished = finished_tx;
-                let Some(RemoteClientCommand::Shutdown { response_tx }) = command_rx.recv().await
+                let Some(RpcClientCommand::Shutdown { response_tx }) = command_rx.recv().await
                 else {
                     panic!("expected shutdown command");
                 };
@@ -1084,12 +1261,15 @@ mod tests {
                 }
             });
             let client = RemoteAppServerClient {
-                command_tx,
-                event_rx,
-                pending_events: VecDeque::new(),
-                server_version: None,
-                codex_home: None,
-                worker_handle,
+                core: RpcClientCore::new(
+                    command_tx,
+                    event_rx,
+                    Vec::new(),
+                    None,
+                    None,
+                    worker_handle,
+                    "remote",
+                ),
             };
             let error = client.shutdown().await.expect_err(failure);
             assert!(matches!(

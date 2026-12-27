@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use octopus_app_server::{
@@ -15,10 +14,6 @@ use octopus_ledger::{
 use octopus_runtime::Runtime;
 
 mod support;
-
-fn registry_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../registry")
-}
 
 const WORKER_INTERFACE: &str = "system_worker_planner";
 const UNRELATED_INTERFACE: &str = "system_worker_other";
@@ -66,7 +61,7 @@ async fn worker_interface_delivers_executor_artifact_cross_run_to_the_planner_th
         line!()
     ));
     let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new("run_executor_b"),
         blobs: blobs.clone(),
         interface_artifact_root: artifact_root.clone(),
@@ -313,7 +308,7 @@ async fn worker_interface_delivers_executor_artifact_cross_run_to_the_planner_th
             });
         }
         let resumed = support::build_test_spine(SpineRootConfig {
-            registry_root: registry_root(),
+            registry_root: support::registry_root(),
             run: RunId::new("run_executor_b"),
             blobs: blobs.clone(),
             interface_artifact_root: artifact_root.clone(),
@@ -481,7 +476,7 @@ async fn interface_addressed_reference_emission_preserves_artifact_identity() {
         line!()
     ));
     let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new("run_reference_emitter"),
         blobs: blobs.clone(),
         interface_artifact_root: artifact_root.clone(),
@@ -657,7 +652,7 @@ async fn a_failing_edge_records_its_own_verdict_and_never_poisons_the_sibling_ed
         line!()
     ));
     let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new("run_executor_edges"),
         blobs: blobs.clone(),
         interface_artifact_root: artifact_root.clone(),
@@ -876,7 +871,7 @@ async fn a_driver_backed_door_outbound_is_not_relayed_into_its_result_checkpoint
         line!()
     ));
     let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new("run_door_turn"),
         blobs: blobs.clone(),
         interface_artifact_root: artifact_root.clone(),
@@ -996,7 +991,7 @@ async fn the_same_boundary_artifact_admits_each_freshly_armed_checkpoint() {
         line!()
     ));
     let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new("run_repeat_turn"),
         blobs: blobs.clone(),
         interface_artifact_root: artifact_root.clone(),
@@ -1130,7 +1125,7 @@ async fn retained_fanout_recovers_only_original_unfinished_edges_after_restart()
     let root = tempfile::tempdir().unwrap();
     let blobs: SharedBlobs = Arc::new(std::sync::Mutex::new(InMemoryBlobs::new()));
     let config = || SpineRootConfig {
-        registry_root: registry_root(), run: RunId::new("first"), blobs: blobs.clone(),
+        registry_root: support::registry_root(), run: RunId::new("first"), blobs: blobs.clone(),
         interface_artifact_root: root.path().into(), run_records_root: root.path().join("runs"),
         ee_instances_root: root.path().join("ee_instances"),
     };
@@ -1268,7 +1263,7 @@ async fn spent_sibling_does_not_mask_concurrent_run_rewrite_on_open_checkpoint()
     let root = tempfile::tempdir().unwrap();
     let blobs: SharedBlobs = Arc::new(std::sync::Mutex::new(InMemoryBlobs::new()));
     let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(), run: RunId::new("run_race"), blobs: blobs.clone(),
+        registry_root: support::registry_root(), run: RunId::new("run_race"), blobs: blobs.clone(),
         interface_artifact_root: root.path().into(), run_records_root: root.path().join("runs"), ee_instances_root: root.path().join("ee_instances"),
     }).await.unwrap();
     let record = |ids: &[&str]| serde_json::json!({

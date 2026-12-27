@@ -20,7 +20,6 @@ PAYLOADS_DIR = os.path.join(VAR_DIR, "payloads")
 DUPLICATE_MESSAGE = "arrival evidence already exists in the movement ledger"
 HEX_HASH = re.compile(r"[0-9a-f]{64}")
 SINGLE_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
-MAX_REFUSAL_DETAIL_BYTES = 16384
 _NEXT_REQUEST_ID = 1
 
 
@@ -58,14 +57,6 @@ def require_keys(value, required, optional, name):
 def require_int(value, name, minimum=0):
     if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
         raise ValueError(f"{name} must be an integer >= {minimum}")
-    return value
-
-
-def require_string(value, name, maximum=4096):
-    if not isinstance(value, str) or not value or value.strip() != value:
-        raise ValueError(f"{name} must be a non-empty trimmed string")
-    if len(value.encode("utf-8")) > maximum:
-        raise ValueError(f"{name} exceeds {maximum} bytes")
     return value
 
 

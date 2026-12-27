@@ -14,10 +14,8 @@ const CHIP_BUTTON_CLASS = "border-token-border no-drag cursor-interaction flex i
 const CHIP_FOREGROUND_CLASS = "text-token-text-primary [&_svg]:size-4 [&_svg]:text-current";
 const CHIP_ICON_CLASS = `flex size-4 shrink-0 items-center justify-center self-center leading-none [&_svg]:block ${CHIP_FOREGROUND_CLASS}`;
 const CHIP_TEXT_CLASS = "composer-utility-dropdown-label-text inline-flex min-w-0 -translate-y-px items-center gap-1 text-left";
-const CHIP_CATEGORY_CLASS = "composer-utility-dropdown-label-category hidden shrink-0 font-normal text-token-text-primary";
 const CHIP_VALUE_CLASS = `composer-utility-dropdown-label-value min-w-0 truncate font-normal whitespace-nowrap ${CHIP_FOREGROUND_CLASS}`;
 const CHIP_VALUE_CONTENT_CLASS = "composer-utility-dropdown-label-value-content block max-w-full min-w-0 truncate";
-const CHIP_CHEVRON_CLASS = `composer-utility-dropdown-label-chevron icon-xs shrink-0 ${CHIP_FOREGROUND_CLASS}`;
 const CHIP_COLLAPSIBLE_CHEVRON_CLASS = "composer-utility-secondary-chevron composer-utility-dropdown-label-chevron inline-flex size-4 items-center justify-center self-center";
 const CLEAR_GROUP_CLASS = "group/project-selector relative inline-flex shrink-0 rounded-full";
 const CLEAR_BUTTON_CLASS = "composer-utility-project-clear-button no-drag pointer-events-none absolute inset-y-0 left-0 z-10 flex aspect-square cursor-interaction items-center justify-center rounded-full text-token-text-tertiary opacity-0 focus:outline-none focus-visible:ring-1 focus-visible:ring-token-focus-border hover:text-token-foreground";
@@ -107,7 +105,7 @@ export function ComposerUtilityBar({
       : allAgentOptions;
   const workerApplications = selectedWorker?.applications ?? [];
   const workerDrivers = selectedWorker?.drivers ?? [];
-  const attachedRooms = uniqueRooms(rooms.filter((room) => room.runId === runId && roomIsAvailable(room)));
+  const attachedRooms = uniqueRooms(rooms.filter((room) => room.runId === runId && room.live));
   const partialIds = new Set(partialTaskApplications.map(({ application }) => application.id));
   const applications = workerApplications.filter((application) => !partialIds.has(application.id) && (selectedAgent
     ? selectedAgent.applicationIds.includes(application.id)
@@ -413,10 +411,8 @@ export function ComposerUtilityBar({
             drivers.map((driver) => ({
               id: driver.name,
               label: displayDriverName(driver.name),
-              selectedByDefault: driver.selectedByDefault,
             })),
             t("chat.utilityBar.workerEnvironments"),
-            false,
             t,
           )}
           valueClassName="max-w-40 text-sm"
@@ -509,25 +505,23 @@ function ProjectClearSlot({
 }
 
 function UtilityBarDropdown({
-  categoryLabel,
   children,
   collapse = "none",
   disabled,
   icon,
   iconMarked = false,
-  indicator = "chevron",
+  indicator = "none",
   navigationTarget,
   title,
   value,
   valueClassName = "",
 }: {
   children: (close: () => void, query: string) => ReactNode;
-  categoryLabel?: string;
   collapse?: "none" | "sm" | "xs";
   disabled: boolean;
   icon: ReactNode;
   iconMarked?: boolean;
-  indicator?: "none" | "chevron" | "collapsible-chevron";
+  indicator?: "none" | "collapsible-chevron";
   navigationTarget: string;
   title: string;
   value: string;
@@ -586,7 +580,6 @@ function UtilityBarDropdown({
           type="button"
         >
           <ChipLabel
-            categoryLabel={categoryLabel}
             collapse={collapse}
             icon={icon}
             iconMarked={iconMarked}
@@ -621,7 +614,6 @@ function UtilityBarDropdown({
 }
 
 function ChipLabel({
-  categoryLabel,
   collapse,
   icon,
   iconMarked = false,
@@ -629,11 +621,10 @@ function ChipLabel({
   value,
   valueClassName,
 }: {
-  categoryLabel?: string;
   collapse: "none" | "sm" | "xs";
   icon: ReactNode;
   iconMarked?: boolean;
-  indicator: "none" | "chevron" | "collapsible-chevron";
+  indicator: "none" | "collapsible-chevron";
   value: string;
   valueClassName: string;
 }) {
@@ -653,8 +644,7 @@ function ChipLabel({
       <span className="inline-flex shrink-0" data-project-selector-icon={iconMarked ? true : undefined}>
         <span className={CHIP_ICON_CLASS}>{icon}</span>
       </span>
-      <span className={`${CHIP_TEXT_CLASS}${categoryLabel ? " composer-utility-dropdown-label-text-with-category" : ""}`}>
-        {categoryLabel ? <span className={CHIP_CATEGORY_CLASS}>{categoryLabel}</span> : null}
+      <span className={CHIP_TEXT_CLASS}>
         <span className={`${CHIP_VALUE_CLASS} ${collapseClass(collapse)} ${valueClassName}`} ref={valueRef}>
           <span
             className={`${CHIP_VALUE_CONTENT_CLASS}${valueOverflowing ? " composer-utility-dropdown-label-value-overflowing" : ""}`}
@@ -665,7 +655,6 @@ function ChipLabel({
           </span>
         </span>
       </span>
-      {indicator === "chevron" ? <Glyph className={CHIP_CHEVRON_CLASS} name="chevronDown" size={16} /> : null}
       {indicator === "collapsible-chevron" ? (
         <span className={CHIP_COLLAPSIBLE_CHEVRON_CLASS}>
           <Glyph className={`icon-xs shrink-0 ${CHIP_FOREGROUND_CLASS}`} name="chevronDown" size={16} />
@@ -708,9 +697,8 @@ function matches(value: string, query: string): boolean {
 
 function selectionLabel(
   selectedIds: readonly string[],
-  choices: readonly { id: string; label: string; selectedByDefault: boolean }[],
+  choices: readonly { id: string; label: string }[],
   pluralLabel: string,
-  showProjectDefaults: boolean,
   t: Translate,
 ): string {
   const selected = choices.filter((choice) => selectedIds.includes(choice.id));
@@ -720,15 +708,7 @@ function selectionLabel(
   }
   if (!choices.length) return t("chat.utilityBar.noLabelAvailable", { label: pluralLabel });
   if (!selected.length) return t("chat.utilityBar.noLabel", { label: pluralLabel });
-  const projectDefaults = choices.filter((choice) => choice.selectedByDefault);
-  const selectedIsProjectDefault = showProjectDefaults
-    && projectDefaults.length > 0
-    && projectDefaults.length === selected.length
-    && projectDefaults.every((choice) => selectedIds.includes(choice.id));
-  if (selected.length === 1) return selectedIsProjectDefault
-    ? t("chat.utilityBar.labelDefault", { label: selected[0].label })
-    : selected[0].label;
-  if (selectedIsProjectDefault) return t("chat.utilityBar.defaultLabelCount", { count: selected.length, label: pluralLabel });
+  if (selected.length === 1) return selected[0].label;
   return t("chat.utilityBar.labelCount", { count: selected.length, label: pluralLabel });
 }
 
@@ -925,10 +905,6 @@ function uniqueRooms(rooms: ChatWorkerEnvironmentRoom[]): ChatWorkerEnvironmentR
     seen.add(room.doorInterfaceId);
     return true;
   });
-}
-
-function roomIsAvailable(room: ChatWorkerEnvironmentRoom): boolean {
-  return room.live;
 }
 
 function displayDriverName(value: string): string {

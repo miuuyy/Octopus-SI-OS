@@ -563,7 +563,7 @@ pub fn plan_maintenance_observer(
         None,
         &OperationRoutes::default(),
     )?;
-    let content = finish_observer_record(content, &identity, &projection, &entries_root, cfg)?;
+    let content = finish_observer_record(content, &identity)?;
     let content = context_bindings::configure_tool_context(registry, &identity, content, None)?;
     let (content, mut run_writes) = detach_writer(request, &run_id, content)?;
     narrow_detached_writer_roots(
@@ -1249,20 +1249,16 @@ fn configure_reader_and_writer_roots(
 fn finish_observer_record(
     content: String,
     identity: &PlannedIdentity,
-    _projection: &ContextProjectionConfig,
-    _entries: &Path,
-    _cfg: &MaintenanceObserverConfig,
 ) -> Result<String, String> {
     let mut record: Value = serde_json::from_str(&content).map_err(|e| e.to_string())?;
-    let unwanted = format!("cp_worker_input_initial");
     record["checkpoints"]
         .as_array_mut()
         .ok_or("observer has no checkpoints")?
-        .retain(|cp| cp["id"] != unwanted);
+        .retain(|cp| cp["id"] != "cp_worker_input_initial");
     record["active_checkpoints"]
         .as_array_mut()
         .ok_or("observer has no active checkpoints")?
-        .retain(|id| id != &json!(unwanted));
+        .retain(|id| id != "cp_worker_input_initial");
     let templates = record["interface_state"][&identity.model_interface_id]
         ["run_authoring_binding"]["checkpoints"]
         .as_array_mut()
@@ -1722,13 +1718,6 @@ pub fn wire_source_terminal_declaration(
         return Err(
             "existing source observer relay is not confined to its accepted terminal owner".into(),
         );
-    }
-    let mut labels = BTreeSet::new();
-    if output_labels
-        .iter()
-        .any(|label| label.is_empty() || !labels.insert(label.clone()))
-    {
-        return Err("source provider output labels are malformed or repeated".into());
     }
     let nonterminal = output_labels
         .iter()

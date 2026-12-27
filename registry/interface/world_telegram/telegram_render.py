@@ -29,7 +29,7 @@ def utf16_len(text):
     return len(text.encode("utf-16-le")) // 2
 
 
-def safe_link_url(url):
+def safe_link_url(url, allow_mailto=True):
     if not isinstance(url, str) or not url or url.strip() != url or len(url) > 2048 or any(ord(character) < 33 or ord(character) == 127 for character in url):
         return None
     scheme = url.split(":", 1)[0].lower() if ":" in url else ""
@@ -41,7 +41,7 @@ def safe_link_url(url):
         return url if parsed.netloc and parsed.hostname else None
     if scheme == "tg" and url.lower().startswith("tg://") and len(url) > 5:
         return url
-    if scheme == "mailto" and "@" in url:
+    if allow_mailto and scheme == "mailto" and "@" in url:
         return url
     return None
 

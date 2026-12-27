@@ -51,11 +51,4 @@ export async function validateRuntimeEndpoint(endpoint: string): Promise<Octopus
   throw new Error("Endpoint validation is unavailable outside the desktop app or development server.");
 }
 
-export function displayEndpoint(baseUrl: string): string {
-  return baseUrl.replace(/^https?:\/\//, "");
-}
-
-export function formatRuntimeError(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  return String(error);
-}
+export { formatProjectionError as formatRuntimeError } from "./projectionClient";

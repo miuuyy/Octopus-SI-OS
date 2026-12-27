@@ -1,130 +1,19 @@
-use std::{fs, path::Path, sync::Arc};
+mod support;
 
-use octopus_ledger::{GrantProjection, RefusedReason, VerifierPackagePin};
-use octopus_run_record::GrantEpoch;
+use std::{fs, path::Path};
+
+use octopus_ledger::RefusedReason;
 use octopus_runtime::*;
 use serde_json::json;
 
-const INTERFACES: [&str; 2] = ["world_test", "world_client"];
-
-struct FixtureGrant(CapSet<InterfaceId>);
-
-impl RunGrantResolver for FixtureGrant {
-    fn resolve_run_grant(&self, query: RunGrantQuery<'_>) -> Result<RunGrantResolution, String> {
-        let grant = form_policy(
-            ContextGrant {
-                interfaces: CapSet::from_allowed(INTERFACES.map(InterfaceId::new)),
-                mark_outcomes: CapSet::from_allowed(["first.ok", "second.ok"].map(MarkId::new)),
-                ..Default::default()
-            },
-            &[PolicyLayer {
-                interfaces: Some(self.0.clone()),
-                ..Default::default()
-            }],
-            &[PolicyLayer {
-                interfaces: Some(CapSet::from_allowed(
-                    query.authored_interfaces.iter().cloned(),
-                )),
-                ..Default::default()
-            }],
-            FormationPin::default(),
-        );
-        let projection = GrantProjection::from_formed(&grant);
-        RunGrantResolution::new(grant, projection)
-    }
-}
-
-struct FixtureVerifier;
-
-impl VerifiedArtifactAdmission for FixtureVerifier {
-    fn prepare_required_verified_artifact(
-        &self,
-        required: &RequiredVerifiedArtifact,
-        input: VerificationInput,
-    ) -> Result<Box<dyn PreparedVerification>, VerifiedArtifactError> {
-        assert_eq!(required.artifact_label, input.artifact_label);
-        Ok(Box::new(ReadyVerification::passed(
-            Mark::passed_with_class(
-                required.mark.clone(),
-                input.checkpoint,
-                input.run,
-                input.epoch,
-                MarkClass::Success,
-                input.artifact,
-                required.verifier.clone(),
-                VerifierPackagePin {
-                    descriptor_content: ContentHash::of_bytes(b"fixture verifier descriptor"),
-                    script_content: ContentHash::of_bytes(b"fixture verifier script"),
-                },
-                json!({"passed": true}),
-            ),
-        )))
-    }
-}
+use support::{INTERFACES, arrival};
 
 fn runtime(dir: &Path, allowed_interfaces: &[&str]) -> Runtime {
-    let catalog = RuntimeInterfaceCatalog::from_classes(INTERFACES.map(|name| {
-        (
-            InterfaceId::new(name),
-            InterfaceClass::new(
-                InterfaceType::World,
-                InterfaceRuntimeDisposition::ExternalReader,
-            )
-            .unwrap(),
-        )
-    }));
-    let runtime = Runtime::open(RuntimeServices {
-        interface_catalog: Arc::new(catalog),
-    })
-    .unwrap();
-    runtime.set_run_records_dir(dir.to_path_buf());
-    runtime.set_run_grant_resolver(Arc::new(FixtureGrant(CapSet::from_allowed(
-        allowed_interfaces
-            .iter()
-            .map(|name| InterfaceId::new(*name)),
-    ))));
-    runtime.set_verified_artifact_admission(Arc::new(FixtureVerifier));
-    runtime
-}
-
-fn arrival(label: &str) -> InterfaceArtifactAdmission {
-    InterfaceArtifactAdmission {
-        run: RunId::new("r1"),
-        checkpoint: Some(CheckpointId::new("c1")),
-        epoch: GrantEpoch(0),
-        interface: InterfaceId::new("world_test"),
-        artifact: ArtifactRef {
-            id: ArtifactId::new(label),
-            content: ContentHash::of_bytes(label.as_bytes()),
-        },
-        artifact_label: label.into(),
-        run_record_hash: None,
-    }
-}
-
-fn proof_rows(observation: &Observation, label: &str, seq: u64) -> [Movement; 2] {
-    let runtime = observation.invocation_metadata.runtime.as_ref().unwrap();
-    let mark = &observation.admitted_mark_outcomes[0];
-    let arrival = Movement {
-        seq: Seq(seq),
-        lamport: Lamport(seq + 1),
-        recorded_at_unix_ms: seq + 1,
-        trace: TraceId("checkpoint-coordinate-replay".into()),
-        kind: MovementKind::InterfaceArrival,
-        from: Endpoint::Interface(runtime.interface.clone()),
-        to: Endpoint::Interface(runtime.worker.clone()),
-        artifact: Some(arrival(label).artifact),
-        invocation_metadata: Some(observation.invocation_metadata.clone().into()),
-    };
-    let mark = Movement {
-        seq: Seq(seq + 1),
-        lamport: Lamport(seq + 2),
-        recorded_at_unix_ms: seq + 2,
-        kind: MovementKind::MarkOutcomeAdmitted(mark.name.clone()),
-        invocation_metadata: Some(mark.clone().into()),
-        ..arrival.clone()
-    };
-    [arrival, mark]
+    support::fixture_runtime(
+        dir,
+        allowed_interfaces,
+        ["first.ok", "second.ok"].map(MarkId::new),
+    )
 }
 
 #[tokio::test]
@@ -179,7 +68,7 @@ async fn record_only_edit_preserves_partial_checkpoint_live_and_on_cold_replay()
             .complete
     );
     assert!(first.outbound_artifact_transfers.is_empty());
-    let mut rows = proof_rows(&first, "first", 0).to_vec();
+    let mut rows = support::proof_rows(&first, "first", 0, "checkpoint-coordinate-replay").to_vec();
     let partial_replay = runtime(&dir, &INTERFACES);
     partial_replay
         .reconstruct_spent_checkpoints_from_movements(&rows)
@@ -240,7 +129,7 @@ async fn record_only_edit_preserves_partial_checkpoint_live_and_on_cold_replay()
         assert_eq!(metadata.run_record_hash.as_ref(), Some(snapshot));
     }
 
-    rows.extend(proof_rows(&second, "second", 2));
+    rows.extend(support::proof_rows(&second, "second", 2, "checkpoint-coordinate-replay"));
     let history_path = dir.join("checkpoint-movements.json");
     fs::write(&history_path, serde_json::to_vec(&rows).unwrap()).unwrap();
     drop((live, partial_replay, revoked, first, second, rows));

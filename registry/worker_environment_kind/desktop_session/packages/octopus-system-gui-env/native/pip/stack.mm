@@ -159,7 +159,6 @@ static CIFilter *PIPControlColor(NSString *name,double white) {
 @property(nonatomic) BOOL embeddedVisible;
 @property(nonatomic,strong) OCTPIPStackIdentity *identity;
 @property(nonatomic,copy) NSString *groupID;
-@property(nonatomic,copy) NSString *batchID;
 @property(nonatomic,strong) CALayer *root;
 @property(nonatomic,strong) CALayer *appearance;
 @property(nonatomic,strong) CALayer *shadow;
@@ -169,7 +168,6 @@ static CIFilter *PIPControlColor(NSString *name,double white) {
 @property(nonatomic,strong) id<OCTPIPStackAttachment> attachment;
 @property(nonatomic,copy) OCTPIPStackAttachmentFactory factory;
 @property(nonatomic,strong) NSImage *image;
-@property(nonatomic,strong) NSImage *completionIcon;
 @property(nonatomic) CGSize sourceSize;
 @property(nonatomic) CGSize displaySize;
 @property(nonatomic) CGFloat maxSize;
@@ -310,7 +308,7 @@ static CIFilter *PIPControlColor(NSString *name,double white) {
   _iconMask.opacity=0;
 }
 - (void)showCompletion:(NSImage *)icon {
-  [self stopCompletion];_completed=YES;_completionIcon=icon;uint64_t generation=_effectGeneration;
+  [self stopCompletion];_completed=YES;uint64_t generation=_effectGeneration;
   _shade=[CALayer layer];_shade.backgroundColor=PIPColor(0,0,0,.17);_shade.compositingFilter=@"sourceAtop";
   [_content addSublayer:_shade];
   [_shade addAnimation:PIPBasic(@"opacity",@0,@1,.35,kCAMediaTimingFunctionEaseOut) forKey:@"opacity"];
@@ -338,7 +336,7 @@ static CIFilter *PIPControlColor(NSString *name,double white) {
   ++_effectGeneration;_completed=NO;
   for(id l in @[_shade?:[NSNull null],_iconLayer?:[NSNull null],_iconMask?:[NSNull null],_checkLayer?:[NSNull null],_badge?:[NSNull null]])
     if([l isKindOfClass:CALayer.class]){[l removeAllAnimations];[l removeFromSuperlayer];}
-  _shade=nil;_iconLayer=nil;_iconMask=nil;_checkLayer=nil;_badge=nil;_completionIcon=nil;
+  _shade=nil;_iconLayer=nil;_iconMask=nil;_checkLayer=nil;_badge=nil;
 }
 - (void)detach {
   if(_detached)return;_detached=YES;++_appearanceGeneration;[self stopCompletion];
@@ -443,10 +441,8 @@ struct PIPDisplayState : std::enable_shared_from_this<PIPDisplayState> {
   CIFilter *_hideColor,*_placeColor;
   CGRect _hideFrame,_placeFrame,_fogFrame;
   BOOL _controlsVisible;
-  BOOL _usesVariableBlur;
   CGFloat _iconScale;
   CALayer *_blurMask,*_shadowMask;
-  NSString *_hoverControl;
 }
 - (BOOL)validItem:(PIPItem *)item;
 - (BOOL)validHost:(PIPHost *)host visible:(BOOL)visible;
@@ -502,7 +498,7 @@ struct PIPDisplayState : std::enable_shared_from_this<PIPDisplayState> {
   if(!(self=[super init]))return nil;
   _closed=YES;
   if(!NSThread.isMainThread){PIPFail(error,@"PiP presentation requires the main thread.");return nil;}
-  if(!callbacks.checkIdentity||!callbacks.checkHost||!callbacks.shouldShowGroup||!callbacks.focusRequested||!callbacks.maxDisplaySizeRequested||!callbacks.hideGroupsRequested||!callbacks.returnToMainRequested||!callbacks.hostChanged||!callbacks.anchorCommitted||!callbacks.restSizeChanged||!callbacks.lookTargetChanged||!callbacks.interrupted){PIPFail(error,@"PiP requires complete native identity, host and client action callbacks.");return nil;}
+  if(!callbacks.checkIdentity||!callbacks.checkHost||!callbacks.shouldShowGroup||!callbacks.focusRequested||!callbacks.maxDisplaySizeRequested||!callbacks.hideGroupsRequested||!callbacks.returnToMainRequested||!callbacks.hostChanged||!callbacks.anchorCommitted||!callbacks.restSizeChanged||!callbacks.interrupted){PIPFail(error,@"PiP requires complete native identity, host and client action callbacks.");return nil;}
   if(!text.closeTooltip.length||!text.hide.length||!text.hideForGroup.length||!text.hideForAllGroups.length||!text.placementTooltip.length||!url.isFileURL){PIPFail(error,@"PiP control text and the owned placement asset are required.");return nil;}
   NSData *data=[NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:error];
   if(!data)return nil;
@@ -515,7 +511,7 @@ struct PIPDisplayState : std::enable_shared_from_this<PIPDisplayState> {
   _callbacks.checkIdentity=callbacks.checkIdentity;_callbacks.checkHost=callbacks.checkHost;_callbacks.shouldShowGroup=callbacks.shouldShowGroup;
   _callbacks.focusRequested=callbacks.focusRequested;_callbacks.maxDisplaySizeRequested=callbacks.maxDisplaySizeRequested;
   _callbacks.hideGroupsRequested=callbacks.hideGroupsRequested;_callbacks.returnToMainRequested=callbacks.returnToMainRequested;_callbacks.sendToAccessoryRequested=callbacks.sendToAccessoryRequested;
-  _callbacks.hostChanged=callbacks.hostChanged;_callbacks.anchorCommitted=callbacks.anchorCommitted;_callbacks.restSizeChanged=callbacks.restSizeChanged;_callbacks.lookTargetChanged=callbacks.lookTargetChanged;_callbacks.interrupted=callbacks.interrupted;
+  _callbacks.hostChanged=callbacks.hostChanged;_callbacks.anchorCommitted=callbacks.anchorCommitted;_callbacks.restSizeChanged=callbacks.restSizeChanged;_callbacks.interrupted=callbacks.interrupted;
   _text=[OCTPIPStackControlText new];_text.closeTooltip=text.closeTooltip;_text.hide=text.hide;_text.hideForGroup=text.hideForGroup;_text.hideForAllGroups=text.hideForAllGroups;_text.placementTooltip=text.placementTooltip;
   _items=[NSMutableDictionary dictionary];_exits=[NSMutableDictionary dictionary];_order=[NSMutableArray array];_hosts=[NSMutableDictionary dictionary];_preferences=[NSMutableDictionary dictionary];_suppressed=[NSSet set];_observers=[NSMutableArray array];
   _maxSize=200;_preferred=OCTPIPStackTopRight;_floating=YES;_white=1;_pendingRole=-1;_closed=NO;
@@ -681,12 +677,12 @@ struct PIPDisplayState : std::enable_shared_from_this<PIPDisplayState> {
 - (BOOL)publishRemoteItem:(OCTPIPStackIdentity *)identity sourceSize:(CGSize)size groupID:(NSString *)groupID batchID:(NSString *)batchID factory:(OCTPIPStackAttachmentFactory)factory animated:(BOOL)animated error:(NSError **)error {
   PIPMain();if(_closed||!identity||!PIPSize(size)||!groupID.length||!batchID.length||!factory)return PIPFail(error,@"Invalid native PiP publication.");
   PIPItem *item=[[PIPItem alloc] initWithSize:size max:_maxSize image:nil];if(!item)return PIPFail(error,@"PiP item layers are unavailable.");
-  item.identity=identity;item.groupID=groupID;item.batchID=batchID;item.factory=factory;return [self installItem:item animated:animated error:error];
+  item.identity=identity;item.groupID=groupID;item.factory=factory;return [self installItem:item animated:animated error:error];
 }
 - (BOOL)publishImageItem:(OCTPIPStackIdentity *)identity image:(NSImage *)image groupID:(NSString *)groupID batchID:(NSString *)batchID animated:(BOOL)animated error:(NSError **)error {
   PIPMain();if(_closed||!identity||!PIPSize(image.size)||!PIPCGImage(image)||!groupID.length||!batchID.length)return PIPFail(error,@"Invalid native PiP image publication.");
   PIPItem *item=[[PIPItem alloc] initWithSize:image.size max:_customMax?_maxSize:400 image:image];if(!item)return PIPFail(error,@"PiP image layers are unavailable.");
-  item.identity=identity;item.groupID=groupID;item.batchID=batchID;return [self installItem:item animated:animated error:error];
+  item.identity=identity;item.groupID=groupID;return [self installItem:item animated:animated error:error];
 }
 - (BOOL)updateImage:(NSImage *)image identity:(OCTPIPStackIdentity *)identity error:(NSError **)error {
   PIPMain();PIPItem *item=_items[identity];if(![self validItem:item]||!item.imageItem||!PIPSize(image.size)||!PIPCGImage(image))return PIPFail(error,@"PiP image update is invalid or stale.");
@@ -932,10 +928,6 @@ struct PIPDisplayState : std::enable_shared_from_this<PIPDisplayState> {
   PIPAnchor *anchor=[self anchorForHost:host alignment:alignment];if(!anchor)return PIPFail(error,@"The requested native PiP host has no admitted anchor.");
   _pendingRole=-1;_pendingPlacement=nil;_floating=host.scope!=OCTPIPStackAll;[self beginMove:anchor from:[self currentAnchor]];return !_closed;
 }
-- (BOOL)moveFromScreenPoint:(CGPoint)start toScreenPoint:(CGPoint)end error:(NSError **)error {
-  PIPMain();if(!PIPPoint(start)||!PIPPoint(end)||![self validHost:_host visible:YES])return PIPFail(error,@"PiP movement requires finite native screen coordinates and a current host.");
-  [self beginMove:[PIPAnchor at:end alignment:_target?_target.alignment:_preferred host:_host] from:start];return !_closed;
-}
 - (BOOL)canRequestAccessory {
   if(_closed)return NO;
   NSUInteger matches=0;
@@ -965,7 +957,7 @@ struct PIPDisplayState : std::enable_shared_from_this<PIPDisplayState> {
     _blurShape=[CALayer layer];_blurShape.backgroundColor=NSColor.blackColor.CGColor;
     id shapeBlur=PIPFilter(@"gaussianBlur");[shapeBlur setValue:@14 forKey:@"inputRadius"];_blurShape.filters=@[shapeBlur];
     if(@available(macOS 26.0,*)){
-      _usesVariableBlur=YES;_blurShape.name=[@"remote-hosted-pip-control-blur-mask-" stringByAppendingString:NSUUID.UUID.UUIDString];
+      _blurShape.name=[@"remote-hosted-pip-control-blur-mask-" stringByAppendingString:NSUUID.UUID.UUIDString];
       id blur=PIPFilter(@"variableBlur");[blur setValue:@6 forKey:@"inputRadius"];[blur setValue:@YES forKey:@"inputFade"];[blur setValue:@YES forKey:@"inputNormalizeEdges"];[blur setValue:_blurShape.name forKey:@"inputSourceSublayerName"];
       _blurBackdrop.filters=@[blur];[_blurBackdrop addSublayer:_blurShape];
     }else{
@@ -1036,7 +1028,7 @@ struct PIPDisplayState : std::enable_shared_from_this<PIPDisplayState> {
 - (void)updateHover:(CGPoint)p {
   if(_closed||_resize)return;
   PIPItem *item=[self itemAt:p];OCTPIPStackAlignment alignment;BOOL resize=[self resizeAt:p alignment:&alignment]!=nil;
-  BOOL near=item||(_controlsVisible&&CGRectContainsPoint(_fogFrame,p));NSString *control=resize?nil:[self controlAt:p];_hoverControl=control;
+  BOOL near=item||(_controlsVisible&&CGRectContainsPoint(_fogFrame,p));NSString *control=resize?nil:[self controlAt:p];
   [CATransaction begin];[CATransaction setDisableActions:YES];
   for(PIPItem *other in [self orderedItems])[other setHover:other==item&&!resize];
   _hideIcon.opacity=[control isEqual:@"hide"]?1:.7;_hideText.opacity=_hideIcon.opacity;_placeIcon.opacity=[control isEqual:@"placement"]?1:.7;[CATransaction commit];
@@ -1138,7 +1130,7 @@ struct PIPDisplayState : std::enable_shared_from_this<PIPDisplayState> {
   if(!PIPPoint(screen))return NO;
   OCTPIPStackAlignment alignment;PIPItem *item=[self resizeAt:point alignment:&alignment];
   if(!item||![self validItem:item])return NO;
-  _drag=nil;_move=nil;_motion=NO;_hostFollow=NO;_hoverControl=nil;_hasFrozenEnvelope=NO;_expandedSize=CGSizeZero;
+  _drag=nil;_move=nil;_motion=NO;_hostFollow=NO;_hasFrozenEnvelope=NO;_expandedSize=CGSizeZero;
   [self stopDisplayLink];[self updateOffsets];
   if(_closed||![self validItem:item])return NO;
   PIPResize *resize=[PIPResize new];resize.leader=item;resize.alignment=alignment;resize.start=screen;
@@ -1175,7 +1167,7 @@ struct PIPDisplayState : std::enable_shared_from_this<PIPDisplayState> {
 - (BOOL)beginDrag:(CGPoint)point {
   if(_resize)return NO;
   PIPItem *item=[self itemAt:point];if(!item)return NO;
-  _move=nil;_hostFollow=NO;_hoverControl=nil;[self updateOffsets];
+  _move=nil;_hostFollow=NO;[self updateOffsets];
   if(_closed||![self validItem:item])return NO;
   CGPoint screen=[_panel convertPointToScreen:[_view convertPoint:point toView:nil]];
   PIPDrag *drag=[PIPDrag new];drag.leader=item;drag.start=screen;drag.pointer=screen;

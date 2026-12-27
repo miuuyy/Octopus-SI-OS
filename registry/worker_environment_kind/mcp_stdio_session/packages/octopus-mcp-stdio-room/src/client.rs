@@ -302,7 +302,8 @@ impl StdioMcpClient {
             pending: Arc::clone(&self.inner),
         };
         if let Err(error) = self
-            .send(&json!({
+            .inner
+            .send_value(&json!({
                 "jsonrpc": "2.0",
                 "id": id,
                 "method": method,
@@ -361,7 +362,8 @@ impl StdioMcpClient {
 
     pub(crate) async fn notify(&self, method: &str, params: Value) -> Result<(), String> {
         self.ensure_alive().await?;
-        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }))
+        self.inner
+            .send_value(&json!({ "jsonrpc": "2.0", "method": method, "params": params }))
             .await
     }
 
@@ -372,6 +374,8 @@ impl StdioMcpClient {
         wait_ms: u64,
     ) -> Result<Vec<Value>, String> {
         let notified = self.inner.event_changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
         let current = self.event_cursor().await;
         if after_cursor > current {
             return Err(format!(
@@ -468,33 +472,6 @@ impl StdioMcpClient {
             .map_err(|error| format!("MCP stdio child wait failed: {error}"))?;
         Ok(())
     }
-
-    async fn send(&self, value: &Value) -> Result<(), String> {
-        if self.inner.closed.load(Ordering::Acquire) {
-            return Err("MCP stdio transport is closed".to_string());
-        }
-        let mut bytes = serde_json::to_vec(value)
-            .map_err(|error| format!("MCP stdio message did not serialize: {error}"))?;
-        if bytes.len() > self.inner.max_message_bytes {
-            return Err(format!(
-                "MCP stdio outbound message exceeds {} bytes",
-                self.inner.max_message_bytes
-            ));
-        }
-        bytes.push(b'\n');
-        let mut stdin = self.inner.stdin.lock().await;
-        if self.inner.closed.load(Ordering::Acquire) {
-            return Err("MCP stdio transport is closed".to_string());
-        }
-        stdin
-            .write_all(&bytes)
-            .await
-            .map_err(|error| format!("MCP stdio stdin write failed: {error}"))?;
-        stdin
-            .flush()
-            .await
-            .map_err(|error| format!("MCP stdio stdin flush failed: {error}"))
-    }
 }
 
 impl StdioMcpClientInner {
@@ -579,6 +556,9 @@ impl StdioMcpClientInner {
         }
         bytes.push(b'\n');
         let mut stdin = self.stdin.lock().await;
+        if self.closed.load(Ordering::Acquire) {
+            return Err("MCP stdio transport is closed".to_string());
+        }
         stdin
             .write_all(&bytes)
             .await

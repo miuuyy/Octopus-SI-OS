@@ -1,6 +1,5 @@
 import base64
 import hashlib
-import http.client
 import ipaddress
 import json
 import os
@@ -354,9 +353,6 @@ class SlackApi:
             raise SlackWireError("response_too_large", f"Slack file exceeds {maximum} bytes")
         return body, headers.get("Content-Type")
 
-    def upload_external(self, channel_id, filename, content, title=None, initial_comment=None, thread_ts=None, team_id=None):
-        return self.upload_multiple_external(channel_id, [{"filename": filename, "content": content, "title": title}], initial_comment, thread_ts, team_id)
-
     def upload_multiple_external(self, channel_id, files, initial_comment=None, thread_ts=None, team_id=None):
         if not isinstance(files, list) or not files:
             raise ValueError("Slack upload files must be a non-empty array")
@@ -428,61 +424,73 @@ class WebSocket:
         if parsed.scheme != "wss" or not parsed.hostname or parsed.username or parsed.password:
             raise SlackWireError("boundary_rejected", "Socket Mode URL must use wss")
         port = parsed.port or 443
-        if self.proxy_url:
-            sock = proxy_tunnel(self.proxy_url, parsed.hostname, port, self.connect_timeout)
-        else:
-            raw = socket.create_connection((parsed.hostname, port), timeout=self.connect_timeout)
-            context = ssl.create_default_context()
-            sock = context.wrap_socket(raw, server_hostname=parsed.hostname)
-        path = parsed.path or "/"
-        if parsed.query:
-            path += "?" + parsed.query
-        key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
-        request = (
-            f"GET {path} HTTP/1.1\r\n"
-            f"Host: {parsed.hostname}:{port}\r\n"
-            "Upgrade: websocket\r\n"
-            "Connection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\n"
-            "Sec-WebSocket-Version: 13\r\n"
-            "User-Agent: octopus-world-slack/1\r\n\r\n"
-        ).encode("ascii")
-        sock.sendall(request)
-        response = bytearray()
-        while b"\r\n\r\n" not in response:
-            chunk = sock.recv(4096)
-            if not chunk:
-                raise SlackWireError("transport_error", "Socket Mode handshake closed")
-            response.extend(chunk)
-            if len(response) > 65536:
-                raise SlackWireError("malformed_response", "Socket Mode handshake is too large")
-        head, extra = bytes(response).split(b"\r\n\r\n", 1)
-        lines = head.split(b"\r\n")
-        status_line = lines[0] if lines else b""
-        if re.fullmatch(br"HTTP/1\.[01] 101(?: .*)?", status_line) is None:
-            status_match = re.fullmatch(br"HTTP/1\.[01] ([0-9]{3})(?: .*)?", status_line)
-            status = int(status_match.group(1)) if status_match is not None else None
-            raise SlackWireError(
-                "http_error",
-                "Socket Mode handshake failed",
-                status=status,
-                details=_body_observation(head),
-            )
-        headers = {}
-        for line in lines[1:]:
-            if b":" not in line:
-                raise SlackWireError("malformed_response", "Socket Mode handshake header is malformed")
-            name, value = line.split(b":", 1)
-            headers[name.decode("ascii").lower()] = value.decode("ascii").strip()
-        expected = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()).decode("ascii")
-        if headers.get("sec-websocket-accept") != expected:
-            raise SlackWireError("malformed_response", "Socket Mode handshake accept digest mismatched")
-        if headers.get("upgrade", "").lower() != "websocket" or "upgrade" not in {item.strip().lower() for item in headers.get("connection", "").split(",")}:
-            raise SlackWireError("malformed_response", "Socket Mode handshake upgrade headers are invalid")
-        sock.settimeout(None)
-        self.sock = sock
-        self.buffer = bytearray(extra)
-        return self
+        raw = None
+        sock = None
+        try:
+            if self.proxy_url:
+                sock = proxy_tunnel(self.proxy_url, parsed.hostname, port, self.connect_timeout)
+            else:
+                raw = socket.create_connection((parsed.hostname, port), timeout=self.connect_timeout)
+                context = ssl.create_default_context()
+                sock = context.wrap_socket(raw, server_hostname=parsed.hostname)
+                raw = None
+            path = parsed.path or "/"
+            if parsed.query:
+                path += "?" + parsed.query
+            key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
+            request = (
+                f"GET {path} HTTP/1.1\r\n"
+                f"Host: {parsed.hostname}:{port}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n"
+                "User-Agent: octopus-world-slack/1\r\n\r\n"
+            ).encode("ascii")
+            sock.sendall(request)
+            response = bytearray()
+            while b"\r\n\r\n" not in response:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise SlackWireError("transport_error", "Socket Mode handshake closed")
+                response.extend(chunk)
+                if len(response) > 65536:
+                    raise SlackWireError("malformed_response", "Socket Mode handshake is too large")
+            head, extra = bytes(response).split(b"\r\n\r\n", 1)
+            lines = head.split(b"\r\n")
+            status_line = lines[0] if lines else b""
+            if re.fullmatch(br"HTTP/1\.[01] 101(?: .*)?", status_line) is None:
+                status_match = re.fullmatch(br"HTTP/1\.[01] ([0-9]{3})(?: .*)?", status_line)
+                status = int(status_match.group(1)) if status_match is not None else None
+                raise SlackWireError(
+                    "http_error",
+                    "Socket Mode handshake failed",
+                    status=status,
+                    details=_body_observation(head),
+                )
+            headers = {}
+            for line in lines[1:]:
+                if b":" not in line:
+                    raise SlackWireError("malformed_response", "Socket Mode handshake header is malformed")
+                name, value = line.split(b":", 1)
+                headers[name.decode("ascii").lower()] = value.decode("ascii").strip()
+            expected = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()).decode("ascii")
+            if headers.get("sec-websocket-accept") != expected:
+                raise SlackWireError("malformed_response", "Socket Mode handshake accept digest mismatched")
+            if headers.get("upgrade", "").lower() != "websocket" or "upgrade" not in {item.strip().lower() for item in headers.get("connection", "").split(",")}:
+                raise SlackWireError("malformed_response", "Socket Mode handshake upgrade headers are invalid")
+            sock.settimeout(None)
+            self.sock = sock
+            self.buffer = bytearray(extra)
+            sock = None
+            return self
+        finally:
+            for handle in (sock, raw):
+                if handle is not None:
+                    try:
+                        handle.close()
+                    except OSError:
+                        pass
 
     def close(self):
         sock = self.sock

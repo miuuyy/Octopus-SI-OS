@@ -9,6 +9,7 @@ const { createClientAccessController } = require("../electron/clientAccess.cjs")
 const { createWatchProfileStore, normalizeWatchProfileInput, probeWatchSource } = require("../electron/watchProfiles.cjs");
 const { createWatchProjectionStore } = require("../electron/watchProjection.cjs");
 const { createWatchStreamerServer, resolveWatchSourceLayout } = require("../electron/watchStreamer.cjs");
+const { FIXTURE_LEDGER_INDEX_SCHEMA_DDL } = require("./support/fixture-ledger-index.cjs");
 
 async function createLedgerOnlyFixture(root) {
   const ledgerDir = path.join(root, "ledger");
@@ -17,29 +18,7 @@ async function createLedgerOnlyFixture(root) {
   const db = new DatabaseSync(indexPath);
   let manifestHash;
   try {
-    db.exec(`
-      CREATE TABLE index_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE movements(
-        seq INTEGER PRIMARY KEY,
-        lamport INTEGER NOT NULL,
-        recorded_at_unix_ms INTEGER NOT NULL,
-        trace TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        mark TEXT,
-        from_kind TEXT NOT NULL,
-        from_id TEXT NOT NULL,
-        to_kind TEXT NOT NULL,
-        to_id TEXT NOT NULL,
-        artifact_id TEXT,
-        artifact_label TEXT,
-        artifact_content TEXT,
-        runtime_run TEXT,
-        runtime_checkpoint TEXT,
-        runtime_interface TEXT,
-        start_offset INTEGER,
-        end_offset INTEGER
-      );
-    `);
+    db.exec(FIXTURE_LEDGER_INDEX_SCHEMA_DDL);
     const now = Date.now();
     const insert = db.prepare(`
       INSERT INTO movements (

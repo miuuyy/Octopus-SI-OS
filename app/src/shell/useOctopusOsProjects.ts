@@ -74,7 +74,6 @@ type ScopeEnvironment = {
   name: string;
   parentEeId: string;
   templateName: string;
-  goal: string;
   status: string;
   recordDigest: string;
   allowedChildTemplateIds: string[];
@@ -85,7 +84,6 @@ type ScopeEnvironment = {
 type ScopeSnapshot = {
   status: string;
   rootEeId: string;
-  spaceName: string;
   homeRunId: string;
   homeInterfaceId: string;
   homeSidecarDigest: string;
@@ -107,7 +105,6 @@ type ProjectPresentation = {
 const EMPTY_SCOPE: ScopeSnapshot = {
   status: "unbound",
   rootEeId: "",
-  spaceName: "",
   homeRunId: "",
   homeInterfaceId: "",
   homeSidecarDigest: "",
@@ -162,7 +159,7 @@ export function useOctopusOsProjects(profile: OctopusClientAccessProfile, runtim
         return;
       }
       const next = normalizeScope(raw);
-      const merged = mergeProjectedProjects(next, projectPresentationRows(next));
+      const merged = mergeProjectedProjects(next);
       saveClientChatProjects(merged, profile);
       projectsRef.current = merged;
       setProjects(merged);
@@ -504,12 +501,11 @@ function normalizeScope(value: unknown): ScopeSnapshot {
   return { ...home, rootEnvironment, projects, projectPresentations, templates, taskDigests };
 }
 
-function normalizeHomeProjection(value: unknown): Pick<ScopeSnapshot, "status" | "rootEeId" | "spaceName" | "homeRunId" | "homeInterfaceId" | "homeSidecarDigest" | "agentCatalogDigest"> {
+function normalizeHomeProjection(value: unknown): Pick<ScopeSnapshot, "status" | "rootEeId" | "homeRunId" | "homeInterfaceId" | "homeSidecarDigest" | "agentCatalogDigest"> {
   if (!isRecord(value)) throw new Error("Octopus OS scope projection is not an object");
   return {
     status: text(value.status) || "unbound",
     rootEeId: text(value.root_ee_id),
-    spaceName: text(value.space_name),
     homeRunId: text(value.home_run_id),
     homeInterfaceId: text(value.home_interface_id),
     homeSidecarDigest: text(value.home_sidecar_digest),
@@ -556,7 +552,6 @@ function normalizeEnvironment(value: unknown): ScopeEnvironment | null {
     sourceFolders: list(isRecord(value.config) && isRecord(value.config.octopus_os) ? value.config.octopus_os.source_folders : []).map(text).filter(Boolean),
     parentEeId: text(value.parent_ee_id),
     templateName: text(value.template_name),
-    goal: text(value.goal) || eeId,
     status: text(value.status),
     recordDigest: text(value.record_digest),
     allowedChildTemplateIds: list(value.allowed_child_ee_templates).map(text).filter(Boolean),
@@ -578,14 +573,11 @@ function normalizeProjectPresentation(value: unknown): ProjectPresentation | nul
   };
 }
 
-function mergeProjectedProjects(
-  scope: ScopeSnapshot,
-  presentation: readonly ClientChatProject[],
-): ClientChatProject[] {
-  const configured = new Map(presentation.map((project) => [project.id, project]));
+function mergeProjectedProjects(scope: ScopeSnapshot): ClientChatProject[] {
+  const configured = new Map(scope.projectPresentations.map((project) => [project.eeId, project]));
   const canonical = new Map(scope.projects.map((environment) => [environment.eeId, environment]));
   const order = [
-    ...presentation.map((project) => project.id).filter((id) => canonical.has(id)),
+    ...scope.projectPresentations.map((project) => project.eeId).filter((id) => canonical.has(id)),
     ...scope.projects.map((environment) => environment.eeId).filter((id) => !configured.has(id)),
   ];
   return order.map((id) => {
@@ -606,17 +598,6 @@ function mergeProjectedProjects(
       readOnlyRunIds: environment.readOnlyRunIds,
     };
   });
-}
-
-function projectPresentationRows(scope: ScopeSnapshot): ClientChatProject[] {
-  return scope.projectPresentations.map((project) => ({
-    id: project.eeId,
-    name: project.name,
-    icon: project.icon,
-    color: project.color,
-    parentId: "",
-    chatRunIds: [],
-  }));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

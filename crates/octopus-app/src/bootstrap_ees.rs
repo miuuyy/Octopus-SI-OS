@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use octopus_descriptors::{loader, Descriptor, EeId};
+use octopus_descriptors::{loader, Descriptor};
 use octopus_ee::{bootstrap_ee_instance_id, EeInstance, EeTemplateDescriptor};
 use octopus_file_storage::publication::{self, DigestAlgorithm, DirectoryMove, PublicationOutcome};
 
@@ -114,17 +114,6 @@ fn validate_existing_root(path: &Path, expected: &EeInstance, bytes: &[u8]) -> R
     {
         return Err(format!(
             "bootstrap EE instance '{}' does not declare root identity/template/goal for '{}'",
-            path.display(),
-            expected.ee_id.as_str()
-        ));
-    }
-    let stem = path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("");
-    if EeId::new(stem) != expected.ee_id {
-        return Err(format!(
-            "boot EE instance path '{}' does not match id '{}'",
             path.display(),
             expected.ee_id.as_str()
         ));

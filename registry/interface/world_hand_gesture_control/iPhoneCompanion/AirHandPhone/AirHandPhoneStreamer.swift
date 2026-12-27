@@ -12,6 +12,7 @@ final class AirHandPhoneStreamer: NSObject, ObservableObject {
 
     private let captureQueue = DispatchQueue(label: "airhand.phone.capture", qos: .userInteractive)
     private let networkQueue = DispatchQueue(label: "airhand.phone.network", qos: .userInteractive)
+    private let stateLock = NSLock()
     private let ciContext = CIContext()
     private var browser: NWBrowser?
     private var connection: NWConnection?
@@ -35,9 +36,13 @@ final class AirHandPhoneStreamer: NSObject, ObservableObject {
     func stop() {
         isRunning = false
         browser?.cancel()
-        connection?.cancel()
         browser = nil
+        stateLock.lock()
+        let activeConnection = connection
         connection = nil
+        isSending = false
+        stateLock.unlock()
+        activeConnection?.cancel()
         captureQueue.async {
             if self.session.isRunning {
                 self.session.stopRunning()
@@ -133,41 +138,71 @@ final class AirHandPhoneStreamer: NSObject, ObservableObject {
     }
 
     private func connect(to endpoint: NWEndpoint) {
-        guard connection == nil else { return }
-        let connection = NWConnection(to: endpoint, using: .tcp)
-        self.connection = connection
-        connection.stateUpdateHandler = { [weak self] state in
-            DispatchQueue.main.async {
-                switch state {
-                case .ready:
-                    self?.status = "Connected to AirHand"
-                case .failed(let error):
-                    self?.status = "Connection failed: \(error.localizedDescription)"
-                    self?.connection = nil
-                case .cancelled:
-                    self?.connection = nil
-                default:
-                    break
+        let nextConnection = NWConnection(to: endpoint, using: .tcp)
+        stateLock.lock()
+        guard connection == nil else {
+            stateLock.unlock()
+            return
+        }
+        connection = nextConnection
+        isSending = false
+        stateLock.unlock()
+
+        nextConnection.stateUpdateHandler = { [weak self, weak nextConnection] state in
+            guard let self, let nextConnection else { return }
+            switch state {
+            case .ready:
+                DispatchQueue.main.async {
+                    self.status = "Connected to AirHand"
                 }
+            case .failed(let error):
+                self.clearConnectionIfMatching(nextConnection)
+                DispatchQueue.main.async {
+                    self.status = "Connection failed: \(error.localizedDescription)"
+                }
+            case .cancelled:
+                self.clearConnectionIfMatching(nextConnection)
+            default:
+                break
             }
         }
-        connection.start(queue: networkQueue)
+        nextConnection.start(queue: networkQueue)
+    }
+
+    private func clearConnectionIfMatching(_ candidate: NWConnection) {
+        stateLock.lock()
+        if connection === candidate {
+            connection = nil
+            isSending = false
+        }
+        stateLock.unlock()
     }
 
     private func send(_ data: Data) {
-        guard let connection, !isSending else { return }
+        stateLock.lock()
+        guard let activeConnection = connection, !isSending else {
+            stateLock.unlock()
+            return
+        }
         isSending = true
+        stateLock.unlock()
+
         var length = UInt32(data.count).bigEndian
         var packet = Data(bytes: &length, count: 4)
         packet.append(data)
-        connection.send(content: packet, completion: .contentProcessed { [weak self] error in
+        activeConnection.send(content: packet, completion: .contentProcessed { [weak self, weak activeConnection] error in
+            guard let self else { return }
+            self.stateLock.lock()
+            if let activeConnection, self.connection === activeConnection {
+                self.isSending = false
+            }
+            self.stateLock.unlock()
             DispatchQueue.main.async {
-                self?.isSending = false
                 if let error {
-                    self?.status = "Send failed: \(error.localizedDescription)"
+                    self.status = "Send failed: \(error.localizedDescription)"
                     return
                 }
-                self?.sentFrames += 1
+                self.sentFrames += 1
             }
         })
     }

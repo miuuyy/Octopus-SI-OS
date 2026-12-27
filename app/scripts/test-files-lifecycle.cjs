@@ -265,14 +265,13 @@ test("actual Files leaf retains drafts and rejects stale file-read completions",
   const stub = (p, value) => stubs.set(path.resolve(root, `src/${p}`), value);
   const noop = () => null, node = ({ children }) => React.createElement("div", null, children);
   stub("appearance", { useShouldReduceMotion: () => false, useAppearance: () => ({ darkCodeTheme: "default", lightCodeTheme: "default", themeMode: "light", codeFontSize: 12 }) });
-  stub("design-system/components", { OcButton: noop, OcIconButton: noop, OcMenuItem: noop });
+  stub("design-system/components", { OcButton: noop, OcDialog: noop, OcIconButton: noop, OcMenuItem: noop });
   stub("design-system/OcDropdown", { OcDropdown: noop }); stub("runtimeFormat", { copyText: async () => true }); stub("toasts", { appToast: { danger() {}, success() {} } });
   stub("components/artifacts/ArtifactPreview", { ArtifactPreview: noop }); stub("components/artifacts/artifactFileOperations", { safeArtifactFilename: (s) => s });
   stub("components/files/filesPierreSetup", { adoptFilesStyles() {} });
   stub("components/IconGlyphs", { Glyph: noop }); stub("components/navigation/OctopusSpinner", { OctopusSpinner: noop });
   let openPath, treeMounted = false;
   stub("components/OctopusSurface", { OctopusFileTree: (props) => { openPath = props.onOpenPath; return null; }, OctopusFilterField: noop, OctopusPanelNote: node, octopusTreeAncestors: () => [] });
-  stub("components/SetupDialogShell", { SetupDialogShell: noop });
   stub("components/shell/PanelResizeHandle", { PanelResizeHandle: noop, useAnimatedPanelSize: () => ({ mounted: treeMounted }) });
   stub("components/files/FilesBreadcrumb", { FilesBreadcrumb: noop });
   stub("components/settings/octopusDiffThemes", { octopusDiffThemeName: () => "test" });

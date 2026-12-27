@@ -88,14 +88,6 @@ impl OAuthSettings {
         }
         Ok(path)
     }
-
-    fn configured_client_id(&self) -> Result<Option<String>, OAuthError> {
-        read_optional_secret_handle(self.client_id_env.as_deref())
-    }
-
-    fn configured_client_secret(&self) -> Result<Option<String>, OAuthError> {
-        read_optional_secret_handle(self.client_secret_env.as_deref())
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -325,8 +317,6 @@ impl OAuthClient {
                         });
                 }
                 Err(error) => {
-                    self.state.tokens = None;
-                    write_state(&self.state_path, &self.state)?;
                     if !matches!(
                         error,
                         OAuthError::HttpStatus {
@@ -336,6 +326,8 @@ impl OAuthClient {
                     ) {
                         return Err(error);
                     }
+                    self.state.tokens = None;
+                    write_state(&self.state_path, &self.state)?;
                 }
             }
         }
@@ -675,10 +667,13 @@ impl OAuthClient {
     }
 
     fn resolved_client(&self) -> Result<Option<StoredClient>, OAuthError> {
-        if let Some(client_id) = self.settings.configured_client_id()? {
+        if let Some(client_id) = read_optional_secret_handle(self.settings.client_id_env.as_deref())?
+        {
             return Ok(Some(StoredClient {
                 client_id,
-                client_secret: self.settings.configured_client_secret()?,
+                client_secret: read_optional_secret_handle(
+                    self.settings.client_secret_env.as_deref(),
+                )?,
             }));
         }
         Ok(self.state.client.clone())
@@ -1252,13 +1247,9 @@ fn validate_single_line(field: &str, value: &str) -> Result<(), OAuthError> {
 
 fn random_urlsafe(bytes: usize) -> Result<String, OAuthError> {
     let mut value = vec![0u8; bytes];
-    fill_secure_random(&mut value)?;
+    getrandom::fill(&mut value)
+        .map_err(|error| OAuthError::Config(format!("secure randomness failed: {error}")))?;
     Ok(base64_urlsafe_no_pad(&value))
-}
-
-fn fill_secure_random(value: &mut [u8]) -> Result<(), OAuthError> {
-    getrandom::fill(value)
-        .map_err(|error| OAuthError::Config(format!("secure randomness failed: {error}")))
 }
 
 fn base64_urlsafe_no_pad(value: &[u8]) -> String {
@@ -1542,6 +1533,80 @@ mod tests {
         assert!(state.metadata.is_none());
         assert!(state.tokens.is_none());
         assert!(state.pending.is_none());
+    }
+
+    #[tokio::test]
+    async fn transient_refresh_error_preserves_stored_refresh_token() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request).await;
+            let body = r#"{"error":"temporarily_unavailable"}"#;
+            let head = format!(
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).await.unwrap();
+            stream.write_all(body.as_bytes()).await.unwrap();
+        });
+        let root = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let state_path = root.path().join("state.json");
+        let initial = OAuthState {
+            schema_version: 1,
+            client: Some(StoredClient {
+                client_id: "client".to_string(),
+                client_secret: None,
+            }),
+            metadata: Some(OAuthMetadata {
+                issuer: format!("http://{address}"),
+                authorization_endpoint: format!("http://{address}/authorize"),
+                token_endpoint: format!("http://{address}/token"),
+                registration_endpoint: None,
+                scopes_supported: Vec::new(),
+            }),
+            tokens: Some(StoredTokens {
+                access_token: "expired-access".to_string(),
+                token_type: "Bearer".to_string(),
+                refresh_token: Some("keep-this-refresh".to_string()),
+                scope: None,
+                expires_at_unix_secs: Some(1),
+            }),
+            pending: None,
+        };
+        write_state(&state_path, &initial).unwrap();
+        let mut client = OAuthClient {
+            settings: OAuthSettings {
+                state_path_env: "TEST_MCP_OAUTH_STATE".to_string(),
+                client_id_env: None,
+                client_secret_env: None,
+                redirect_uri: "http://127.0.0.1:9876/callback".to_string(),
+                scopes: vec!["mcp:tools".to_string()],
+                authorization_server: None,
+                token_timeout_ms: 1000,
+                max_response_bytes: DEFAULT_RESPONSE_BYTES,
+            },
+            resource_url: "https://mcp.example/mcp".to_string(),
+            state_path: state_path.clone(),
+            state: initial,
+            http: build_http_client(1000).unwrap(),
+        };
+        let error = client.access_token().await.unwrap_err();
+        assert!(matches!(error, OAuthError::HttpStatus { status: 503, .. }));
+        let persisted = read_state(&state_path).unwrap();
+        assert_eq!(
+            persisted
+                .tokens
+                .as_ref()
+                .and_then(|tokens| tokens.refresh_token.as_deref()),
+            Some("keep-this-refresh")
+        );
     }
 
     #[test]

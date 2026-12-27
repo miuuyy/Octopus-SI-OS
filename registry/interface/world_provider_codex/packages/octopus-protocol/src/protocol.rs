@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fmt;
 use std::ops::Mul;
@@ -16,14 +15,11 @@ use crate::config_types::ModeKind;
 use crate::config_types::MultiAgentMode;
 use crate::config_types::Personality;
 use crate::config_types::ReasoningSummary as ReasoningSummaryConfig;
-use crate::config_types::WindowsSandboxLevel;
 use crate::dynamic_tools::DynamicToolCallOutputContentItem;
 use crate::dynamic_tools::DynamicToolCallRequest;
-use crate::dynamic_tools::DynamicToolResponse;
 use crate::dynamic_tools::DynamicToolSpec;
 use crate::items::TurnItem;
 use crate::mcp::CallToolResult;
-use crate::mcp::RequestId;
 use crate::models::ActivePermissionProfile;
 use crate::models::AgentMessageInputContent;
 use crate::models::BaseInstructions;
@@ -41,9 +37,6 @@ use crate::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use crate::parse_command::ParsedCommand;
 use crate::plan_tool::UpdatePlanArgs;
 use crate::request_permissions::RequestPermissionsEvent;
-use crate::request_permissions::RequestPermissionsResponse;
-use crate::request_user_input::RequestUserInputResponse;
-use crate::user_input::UserInput;
 use octopus_util_abspath::AbsolutePathBuf;
 use octopus_util_pathuri::PathUri;
 use schemars::JsonSchema;
@@ -61,7 +54,6 @@ pub use crate::approvals::ExecPolicyAmendment;
 pub use crate::approvals::GuardianAssessmentAction;
 pub use crate::approvals::GuardianAssessmentDecisionSource;
 pub use crate::approvals::GuardianAssessmentEvent;
-pub use crate::approvals::GuardianAssessmentOutcome;
 pub use crate::approvals::GuardianAssessmentStatus;
 pub use crate::approvals::GuardianCommandSource;
 pub use crate::approvals::GuardianRiskLevel;
@@ -98,38 +90,6 @@ pub const REALTIME_CONVERSATION_OPEN_TAG: &str = "<realtime_conversation>";
 pub const REALTIME_CONVERSATION_CLOSE_TAG: &str = "</realtime_conversation>";
 pub const USER_MESSAGE_BEGIN: &str = "## My request for Codex:";
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct TurnEnvironmentSelection {
-    pub environment_id: String,
-    pub cwd: PathUri,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct TurnEnvironmentSelections {
-    pub legacy_fallback_cwd: AbsolutePathBuf,
-    pub environments: Vec<TurnEnvironmentSelection>,
-}
-
-impl TurnEnvironmentSelections {
-    pub fn new(
-        legacy_fallback_cwd: AbsolutePathBuf,
-        environments: Vec<TurnEnvironmentSelection>,
-    ) -> Self {
-        Self {
-            legacy_fallback_cwd,
-            environments,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Submission {
-    pub id: String,
-    pub op: Op,
-    pub client_user_message_id: Option<String>,
-    pub trace: Option<W3cTraceContext>,
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
 pub struct W3cTraceContext {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,35 +98,6 @@ pub struct W3cTraceContext {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub tracestate: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct McpServerRefreshConfig {
-    pub mcp_servers: Value,
-    pub mcp_oauth_credentials_store_mode: Value,
-    pub auth_keyring_backend_kind: Value,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ConversationStartParams {
-    pub client_managed_handoffs: bool,
-    pub codex_responses_as_items: bool,
-    pub codex_response_item_prefix: Option<String>,
-    pub codex_response_handoff_prefix: Option<String>,
-    pub model: Option<String>,
-    pub output_modality: RealtimeOutputModality,
-    pub include_startup_context: bool,
-    pub prompt: Option<Option<String>>,
-    pub realtime_session_id: Option<String>,
-    pub transport: Option<ConversationStartTransport>,
-    pub version: Option<RealtimeConversationVersion>,
-    pub voice: Option<RealtimeVoice>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum ConversationStartTransport {
-    Websocket,
-    Webrtc { sdp: String },
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
@@ -356,17 +287,6 @@ pub enum RealtimeEvent {
     Error(String),
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ConversationAudioParams {
-    pub frame: RealtimeAudioFrame,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ConversationTextParams {
-    pub text: String,
-    pub role: ConversationTextRole,
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(rename_all = "snake_case")]
@@ -377,177 +297,11 @@ pub enum ConversationTextRole {
     Assistant,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ConversationSpeechParams {
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ThreadSettingsOverrides {
-    pub environments: Option<TurnEnvironmentSelections>,
-
-    pub workspace_roots: Option<Vec<AbsolutePathBuf>>,
-
-    pub profile_workspace_roots: Option<Vec<AbsolutePathBuf>>,
-
-    pub approval_policy: Option<AskForApproval>,
-
-    pub approvals_reviewer: Option<ApprovalsReviewer>,
-
-    pub sandbox_policy: Option<SandboxPolicy>,
-
-    pub permission_profile: Option<PermissionProfile>,
-
-    pub active_permission_profile: Option<ActivePermissionProfile>,
-
-    pub windows_sandbox_level: Option<WindowsSandboxLevel>,
-
-    pub model: Option<String>,
-
-    pub effort: Option<Option<ReasoningEffortConfig>>,
-
-    pub summary: Option<ReasoningSummaryConfig>,
-
-    pub service_tier: Option<Option<String>>,
-
-    pub collaboration_mode: Option<CollaborationMode>,
-
-    pub multi_agent_mode: Option<MultiAgentMode>,
-
-    pub personality: Option<Personality>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AdditionalContextKind {
-    Untrusted,
-    Application,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdditionalContextEntry {
-    pub value: String,
-    pub kind: AdditionalContextKind,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-#[allow(clippy::large_enum_variant)]
-#[non_exhaustive]
-pub enum Op {
-    Interrupt,
-
-    CleanBackgroundTerminals,
-
-    RealtimeConversationStart(ConversationStartParams),
-
-    RealtimeConversationAudio(ConversationAudioParams),
-
-    RealtimeConversationText(ConversationTextParams),
-
-    RealtimeConversationSpeech(ConversationSpeechParams),
-
-    RealtimeConversationClose,
-
-    RealtimeConversationListVoices,
-
-    UserInput {
-        items: Vec<UserInput>,
-        final_output_json_schema: Option<Value>,
-        responsesapi_client_metadata: Option<HashMap<String, String>>,
-        additional_context: BTreeMap<String, AdditionalContextEntry>,
-
-        thread_settings: ThreadSettingsOverrides,
-    },
-
-    ThreadSettings {
-        thread_settings: ThreadSettingsOverrides,
-    },
-
-    InterAgentCommunication {
-        communication: InterAgentCommunication,
-    },
-
-    ExecApproval {
-        id: String,
-        turn_id: Option<String>,
-        decision: ReviewDecision,
-    },
-
-    PatchApproval {
-        id: String,
-        decision: ReviewDecision,
-    },
-
-    ResolveElicitation {
-        server_name: String,
-        request_id: RequestId,
-        decision: ElicitationAction,
-        content: Option<Value>,
-        meta: Option<Value>,
-    },
-
-    UserInputAnswer {
-        id: String,
-        response: RequestUserInputResponse,
-    },
-
-    RequestPermissionsResponse {
-        id: String,
-        response: RequestPermissionsResponse,
-    },
-
-    DynamicToolResponse {
-        id: String,
-        response: DynamicToolResponse,
-    },
-
-    RefreshMcpServers {
-        config: McpServerRefreshConfig,
-    },
-
-    ReloadUserConfig,
-
-    Compact,
-
-    SetThreadMemoryMode {
-        mode: ThreadMemoryMode,
-    },
-
-    ThreadRollback {
-        num_turns: u32,
-    },
-
-    Review {
-        review_request: ReviewRequest,
-    },
-
-    ApproveGuardianDeniedAction {
-        event: GuardianAssessmentEvent,
-    },
-
-    Shutdown,
-
-    RunUserShellCommand {
-        command: String,
-    },
-}
-
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ThreadMemoryMode {
     Enabled,
     Disabled,
-}
-
-impl From<Vec<UserInput>> for Op {
-    fn from(value: Vec<UserInput>) -> Self {
-        Op::UserInput {
-            items: value,
-            final_output_json_schema: None,
-            responsesapi_client_metadata: None,
-            additional_context: Default::default(),
-            thread_settings: ThreadSettingsOverrides::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
@@ -656,39 +410,6 @@ impl InterAgentCommunication {
                 serde_json::from_str(text).ok()
             }
             _ => None,
-        }
-    }
-}
-
-impl Op {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Interrupt => "interrupt",
-            Self::CleanBackgroundTerminals => "clean_background_terminals",
-            Self::RealtimeConversationStart(_) => "realtime_conversation_start",
-            Self::RealtimeConversationAudio(_) => "realtime_conversation_audio",
-            Self::RealtimeConversationText(_) => "realtime_conversation_text",
-            Self::RealtimeConversationSpeech(_) => "realtime_conversation_speech",
-            Self::RealtimeConversationClose => "realtime_conversation_close",
-            Self::RealtimeConversationListVoices => "realtime_conversation_list_voices",
-            Self::UserInput { .. } => "user_input",
-            Self::ThreadSettings { .. } => "thread_settings",
-            Self::InterAgentCommunication { .. } => "inter_agent_communication",
-            Self::ExecApproval { .. } => "exec_approval",
-            Self::PatchApproval { .. } => "patch_approval",
-            Self::ResolveElicitation { .. } => "resolve_elicitation",
-            Self::UserInputAnswer { .. } => "user_input_answer",
-            Self::RequestPermissionsResponse { .. } => "request_permissions_response",
-            Self::DynamicToolResponse { .. } => "dynamic_tool_response",
-            Self::RefreshMcpServers { .. } => "refresh_mcp_servers",
-            Self::ReloadUserConfig => "reload_user_config",
-            Self::Compact => "compact",
-            Self::SetThreadMemoryMode { .. } => "set_thread_memory_mode",
-            Self::ThreadRollback { .. } => "thread_rollback",
-            Self::Review { .. } => "review",
-            Self::ApproveGuardianDeniedAction { .. } => "approve_guardian_denied_action",
-            Self::Shutdown => "shutdown",
-            Self::RunUserShellCommand { .. } => "run_user_shell_command",
         }
     }
 }
@@ -1179,12 +900,8 @@ pub struct ItemCompletedEvent {
     pub thread_id: String,
     pub turn_id: String,
     pub item: TurnItem,
-    #[serde(default = "default_item_completed_at_ms")]
+    #[serde(default)]
     pub completed_at_ms: i64,
-}
-
-const fn default_item_completed_at_ms() -> i64 {
-    0
 }
 
 pub trait HasLegacyEvent {
@@ -1211,12 +928,6 @@ pub struct AgentMessageContentDeltaEvent {
     pub delta: String,
 }
 
-impl HasLegacyEvent for AgentMessageContentDeltaEvent {
-    fn as_legacy_events(&self, _: bool) -> Vec<EventMsg> {
-        Vec::new()
-    }
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]
 pub struct PlanDeltaEvent {
     pub thread_id: String,
@@ -1235,12 +946,6 @@ pub struct ReasoningContentDeltaEvent {
     pub summary_index: i64,
 }
 
-impl HasLegacyEvent for ReasoningContentDeltaEvent {
-    fn as_legacy_events(&self, _: bool) -> Vec<EventMsg> {
-        Vec::new()
-    }
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]
 pub struct ReasoningRawContentDeltaEvent {
     pub thread_id: String,
@@ -1251,26 +956,11 @@ pub struct ReasoningRawContentDeltaEvent {
     pub content_index: i64,
 }
 
-impl HasLegacyEvent for ReasoningRawContentDeltaEvent {
-    fn as_legacy_events(&self, _: bool) -> Vec<EventMsg> {
-        Vec::new()
-    }
-}
-
 impl HasLegacyEvent for EventMsg {
     fn as_legacy_events(&self, show_raw_agent_reasoning: bool) -> Vec<EventMsg> {
         match self {
             EventMsg::ItemStarted(event) => event.as_legacy_events(show_raw_agent_reasoning),
             EventMsg::ItemCompleted(event) => event.as_legacy_events(show_raw_agent_reasoning),
-            EventMsg::AgentMessageContentDelta(event) => {
-                event.as_legacy_events(show_raw_agent_reasoning)
-            }
-            EventMsg::ReasoningContentDelta(event) => {
-                event.as_legacy_events(show_raw_agent_reasoning)
-            }
-            EventMsg::ReasoningRawContentDelta(event) => {
-                event.as_legacy_events(show_raw_agent_reasoning)
-            }
             _ => Vec::new(),
         }
     }
@@ -2533,23 +2223,12 @@ pub struct ReviewRequest {
     pub user_facing_hint: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
 pub struct ReviewOutputEvent {
     pub findings: Vec<ReviewFinding>,
     pub overall_correctness: String,
     pub overall_explanation: String,
     pub overall_confidence_score: f32,
-}
-
-impl Default for ReviewOutputEvent {
-    fn default() -> Self {
-        Self {
-            findings: Vec::new(),
-            overall_correctness: String::default(),
-            overall_explanation: String::default(),
-            overall_confidence_score: 0.0,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
@@ -2692,11 +2371,6 @@ pub struct StreamErrorEvent {
     pub codex_error_info: Option<CodexErrorInfo>,
     #[serde(default)]
     pub additional_details: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, TS)]
-pub struct StreamInfoEvent {
-    pub message: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, TS)]
@@ -3135,13 +2809,6 @@ pub enum FileChange {
         unified_diff: String,
         move_path: Option<PathBuf>,
     },
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, TS)]
-pub struct Chunk {
-    pub orig_index: u32,
-    pub deleted_lines: Vec<String>,
-    pub inserted_lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, TS)]
@@ -4402,7 +4069,7 @@ mod tests {
 
     #[test]
     fn user_input_text_serializes_empty_text_elements() -> Result<()> {
-        let input = UserInput::Text {
+        let input = crate::user_input::UserInput::Text {
             text: "hello".to_string(),
             text_elements: Vec::new(),
         };

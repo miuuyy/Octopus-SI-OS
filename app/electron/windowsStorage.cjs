@@ -173,7 +173,40 @@ async function moveDirectory(source, destination) {
   await fs.promises.rename(source, destination);
 }
 
+async function recoverInterruptedWrites(directory, label) {
+  const entries = await fs.promises.readdir(directory, { withFileTypes: true });
+  let changed = false;
+  for (const entry of entries) {
+    if (!/^\.[A-Za-z0-9._-]+\.json-[0-9]+-[0-9a-f-]{36}\.tmp$/.test(entry.name)) continue;
+    const file = path.join(directory, entry.name);
+    const stat = await fs.promises.lstat(file);
+    if (!entry.isFile() || !stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`${label} interrupted write '${file}' is not a regular file`);
+    }
+    await fs.promises.unlink(file);
+    changed = true;
+  }
+  if (changed) await syncDirectory(directory);
+}
+
+async function stableReadFile(filePath, maximumBytes, label, open = openPlainFile) {
+  const handle = await open(filePath);
+  try {
+    const before = await handle.stat();
+    if (!before.isFile() || before.size > maximumBytes) throw new Error(`${label} exceeds ${maximumBytes} bytes or is not a regular file`);
+    const bytes = await handle.readFile();
+    const after = await handle.stat();
+    if (bytes.byteLength !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs) {
+      throw new Error(`${label} changed while it was being read`);
+    }
+    return bytes;
+  } finally {
+    await handle.close();
+  }
+}
+
 module.exports = {
   nativeWindowsStorage, windowsSegment, absoluteHostPath, fileIdentityValue, isIdentityValue, privateEntry, readPrivateFileSync,
   privateDirectorySync, prepareAccountDirectory, preparePublicationLock, createPrivateDirectory, openPlainFile, openOwnedFile, verifyOpenedFile, syncDirectory, moveFile, moveDirectory,
+  recoverInterruptedWrites, stableReadFile,
 };

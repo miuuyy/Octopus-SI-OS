@@ -3,7 +3,6 @@ import { motion } from "motion/react";
 import { useShouldReduceMotion } from "../../appearance";
 import { CadencedShimmerText, ShimmerActivityScope } from "../CadencedShimmerText";
 import { Glyph } from "../IconGlyphs";
-import { MessageContent } from "./MessageContent";
 import { reasoningSummaryHeading } from "./reasoningSummary";
 import { baseDynamicToolId, dynamicToolGlyph, dynamicToolPresentation, dynamicToolSummary, webSearchActivityDetail } from "./toolPresentation";
 import { conversationTraceAdmission, isFinalAssistantResponse } from "./conversationTrace";
@@ -546,11 +545,6 @@ function multiAgentRowAction(action: MultiAgentAction, status: MultiAgentStatus,
   }
 }
 
-function multiAgentSendInputAction(status: MultiAgentStatus, t: Translate): string {
-  return status === "inProgress" ? t("chat.activity.multiAgent.sendInputMessaging")
-    : status === "failed" ? t("chat.activity.multiAgent.sendInputFailed") : t("chat.activity.multiAgent.sendInputMessaged");
-}
-
 function multiAgentStateLabel(status: MultiAgentStateStatus, t: Translate): string {
   switch (status) {
     case "pendingInit": return t("chat.activity.multiAgent.statePendingInit");
@@ -615,13 +609,7 @@ function multiAgentRows(items: MultiAgentActivityItem[], t: Translate): Array<{ 
             })}
           </span>
         ) : sendWithPrompt ? (
-          <span className="octopus-multi-agent-row-nowrap">
-            {activityTemplate(t("chat.activity.multiAgent.sendWithPrompt"), {
-              action: multiAgentSendInputAction(item.status, t),
-              agent,
-              prompt: multiAgentPrompt(item.prompt),
-            })}
-          </span>
+          <span className="octopus-multi-agent-row-nowrap">{multiAgentHeaderAction("sendInput", item.status, 1, t)} {agent}: {multiAgentPrompt(item.prompt)}</span>
         ) : (
           <>{multiAgentRowAction(item.action, item.status, t)} {agent}{multiAgentStateSuffix(item, agentId, t)}</>
         );
@@ -1611,14 +1599,10 @@ function completedGroupSummary(entries: ActivityEntry[], toolPresentations: Chat
     if (target) changedPaths.add(target);
     else anonymousFileChanges += 1;
   });
-  const allMcp = [
+  const mcp = [
     ...(logical.get("mcp") ?? []),
     ...(logical.get("hooks") ?? []),
   ];
-  const mcpCommands = allMcp.filter((entry) => (
-    text(record(entry.messages.at(-1)?.eventData).server) === "node_repl"
-  ));
-  const mcp = allMcp.filter((entry) => !mcpCommands.includes(entry));
   const genericDynamicTools = dynamicTools.filter((_, index) => dynamicFamilies[index] === "tool");
   const nativeExploration = exec.reduce((count, entry) => (
     count + (execCategory(entry) === "read" ? 1 : 0)
@@ -1629,7 +1613,6 @@ function completedGroupSummary(entries: ActivityEntry[], toolPresentations: Chat
   const listings = exec.reduce((count, entry) => count + (execCategory(entry) === "list" ? 1 : 0), 0);
   const nativeCommands = Math.max(0, exec.length - nativeExploration - searches - listings);
   const commands = nativeCommands
-    + mcpCommands.length
     + dynamicFamilies.filter((family) => family === "exec").length;
 
   const namedMcp = mcp.map((entry) => {

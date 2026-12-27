@@ -4,11 +4,10 @@ import { scheduledSuggestions, type ScheduledSuggestion } from "./scheduledSugge
 import type { ScheduledInterfaceProjection } from "./types";
 import { useTranslate } from "../../i18n/I18nProvider";
 
-export function ScheduledLanding({ disabledReason, onCreate, templates, timeDisabledReason }: {
+export function ScheduledLanding({ disabledReason, onCreate, templates }: {
   disabledReason: string;
   onCreate: (suggestion?: ScheduledSuggestion) => void;
   templates: ScheduledInterfaceProjection[];
-  timeDisabledReason: string;
 }) {
   const t = useTranslate();
   const installed = templates.filter((template) => template.template).map((template): ScheduledSuggestion => ({
@@ -20,7 +19,7 @@ export function ScheduledLanding({ disabledReason, onCreate, templates, timeDisa
     schedule: describeSchedule(template),
     templateInterfaceId: template.interfaceId,
   }));
-  const suggestions = [...installed.map((suggestion) => ({ suggestion, reason: disabledReason })), ...scheduledSuggestions.map((suggestion) => ({ suggestion, reason: timeDisabledReason }))];
+  const suggestions = [...installed, ...scheduledSuggestions];
   return (
     <div className="@container h-full min-h-0 overflow-y-auto" data-scheduled-landing="">
       <div className="flex min-h-full w-full flex-col items-center justify-center px-3 py-6 pb-11 select-none">
@@ -37,13 +36,13 @@ export function ScheduledLanding({ disabledReason, onCreate, templates, timeDisa
           <div className="flex w-full flex-wrap items-center justify-center gap-2">
             {suggestions.length ? (
               <ul aria-label={t("scheduled.landing.suggestions")} className="m-0 grid w-full grid-cols-1 gap-5 p-0 @min-[39rem]:grid-cols-2">
-                {suggestions.map(({ suggestion, reason }) => (
+                {suggestions.map((suggestion) => (
                   <li className="list-none" data-automation-card="" key={suggestion.id}>
                     <button
                       className="flex h-full min-h-27 w-full cursor-interaction items-center gap-4 rounded-[24px] border border-dashed border-default bg-transparent p-5 text-start not-disabled:hover:bg-primary-ghost-hover disabled:cursor-default focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                      disabled={Boolean(reason)}
+                      disabled={Boolean(disabledReason)}
                       onClick={() => onCreate(suggestion)}
-                      title={reason || undefined}
+                      title={disabledReason || undefined}
                       type="button"
                     >
                       <span className="flex size-6 shrink-0 items-center justify-center text-tertiary">

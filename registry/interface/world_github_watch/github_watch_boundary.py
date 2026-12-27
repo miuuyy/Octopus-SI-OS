@@ -17,8 +17,6 @@ VAR_DIR = os.path.abspath(os.environ["OCTOPUS_VAR_DIR"])
 MOVEMENTS_JSONL = os.path.abspath(os.environ["OCTOPUS_MOVEMENTS_JSONL"])
 PAYLOADS_DIR = os.path.join(VAR_DIR, "payloads")
 DUPLICATE_MESSAGE = "arrival evidence already exists in the movement ledger"
-HEX_HASH = re.compile(r"[0-9a-f]{64}")
-MAX_REFUSAL_DETAIL_BYTES = 16384
 _NEXT_REQUEST_ID = 1
 
 class Refused(RuntimeError):
@@ -31,20 +29,8 @@ class Refused(RuntimeError):
             f"{json.dumps(self.detail, ensure_ascii=False, sort_keys=True)[:2048]}"
         )
 
-    def transient(self):
-        return self.reason == "registry_unstable" or (
-            self.reason == "stale_epoch" and self.detail.get("reason_detail") == "arrival_target_changed"
-        )
-
     def duplicate_of(self, artifact_id):
         return self.detail.get("artifact_id") == artifact_id and self.detail.get("message") == DUPLICATE_MESSAGE
-
-    def record(self):
-        detail = self.detail
-        encoded = canonical_json(detail)
-        if len(encoded) > MAX_REFUSAL_DETAIL_BYTES:
-            detail = {"truncated": encoded[:MAX_REFUSAL_DETAIL_BYTES].decode("utf-8", "ignore")}
-        return {"reason": self.reason if isinstance(self.reason, str) else None, "detail": detail}
 
 
 def require_object(value, name):
@@ -67,20 +53,6 @@ def require_keys(value, required, optional, name):
 def require_int(value, name, minimum=0):
     if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
         raise ValueError(f"{name} must be an integer >= {minimum}")
-    return value
-
-
-def require_string(value, name, maximum=4096):
-    if not isinstance(value, str) or not value or value.strip() != value:
-        raise ValueError(f"{name} must be a non-empty trimmed string")
-    if len(value.encode("utf-8")) > maximum:
-        raise ValueError(f"{name} exceeds {maximum} bytes")
-    return value
-
-
-def require_hash(value, name):
-    if not isinstance(value, str) or HEX_HASH.fullmatch(value) is None:
-        raise ValueError(f"{name} must be a 64-character lowercase hex content hash")
     return value
 
 

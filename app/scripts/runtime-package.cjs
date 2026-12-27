@@ -228,16 +228,7 @@ function createRuntimePackager({ repoRoot, appRoot, outputRoot, platform = proce
   }
 
   function visitJson(root, visit) {
-    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-      const candidate = path.join(root, entry.name);
-      if (!registryCopyFilter(candidate)) continue;
-      if (entry.isDirectory()) {
-        visitJson(candidate, visit);
-        continue;
-      }
-      if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-      walkJson(JSON.parse(fs.readFileSync(candidate, "utf8")), visit);
-    }
+    visitJsonFiles(root, (_file, value) => walkJson(value, visit));
   }
 
   function walkJson(value, visit) {

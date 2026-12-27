@@ -1,4 +1,5 @@
 import type { WorkerEnvironmentSurfaceProjection } from "../../data/topology";
+import { trimmedString as stringValue } from "../../runtimeFormat";
 
 export function surfaceHasProjectedChanges(surface?: WorkerEnvironmentSurfaceProjection): boolean {
   if (!surface) return false;
@@ -14,8 +15,4 @@ function objectList(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value)
     ? value.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object" && !Array.isArray(entry))
     : [];
-}
-
-function stringValue(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
 }

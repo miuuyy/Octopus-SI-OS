@@ -104,6 +104,13 @@ pub struct WritableRoot {
 
 impl WritableRoot {
     pub fn is_path_writable(&self, path: &Path) -> bool {
+        if path
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+        {
+            return false;
+        }
+
         if !path.starts_with(&self.root) {
             return false;
         }
@@ -273,5 +280,25 @@ impl SandboxPolicy {
                     .collect()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writable_root_rejects_parent_dir_traversal() {
+        let root = WritableRoot {
+            root: AbsolutePathBuf::from_absolute_path(Path::new("/tmp/workspace")).unwrap(),
+            read_only_subpaths: vec![
+                AbsolutePathBuf::from_absolute_path(Path::new("/tmp/workspace/.git")).unwrap(),
+            ],
+            protected_metadata_names: vec![".codex".to_string()],
+        };
+        assert!(root.is_path_writable(Path::new("/tmp/workspace/src/main.rs")));
+        assert!(!root.is_path_writable(Path::new("/tmp/workspace/../outside")));
+        assert!(!root.is_path_writable(Path::new("/tmp/workspace/src/../.git/config")));
+        assert!(!root.is_path_writable(Path::new("/tmp/workspace/src/../.codex/config.toml")));
     }
 }

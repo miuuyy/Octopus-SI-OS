@@ -63,7 +63,7 @@
         )
         .unwrap();
 
-        assert_eq!(load_own_descriptor(&ctx).unwrap(), lifted);
+        assert_eq!(ctx.resolved_interface_descriptor().unwrap(), lifted);
         assert_eq!(load_current_own_descriptor(&ctx).unwrap(), current);
     }
 

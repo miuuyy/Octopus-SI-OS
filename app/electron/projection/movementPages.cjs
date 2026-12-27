@@ -1,8 +1,6 @@
 module.exports = { movementPagesProjection };
 
-const fsSync = require("node:fs");
-const fs = require("node:fs/promises");
-const { compareMovementOrder, escapeSqlLike, indexedUnsignedInteger, matchesMovementPage, movementBaseKind, movementKindText, movementPageRequiresIndex, movementRows, normalizeIndexedProjectionMovement, normalizedMovementKindFilter, openValidatedLedgerIndex, optionalUnsignedInteger, projectMovementRows } = require("./movementRows.cjs");
+const { compareMovementOrder, escapeSqlLike, indexedUnsignedInteger, matchesMovementPage, movementBaseKind, movementPageRequiresIndex, movementRows, normalizeIndexedProjectionMovement, normalizedMovementKindFilter, openValidatedLedgerIndex, optionalUnsignedInteger, projectMovementRows, projectTailMovementRow, scanMovementLedgerTail } = require("./movementRows.cjs");
 const { readMovementSummary } = require("./movementSummary.cjs");
 const { preserveProjectionEvidenceError } = require("./registryRows.cjs");
 const { ledgerArtifactLabel, limitRows, numberValue, stringValue } = require("./values.cjs");
@@ -24,11 +22,15 @@ function movementPagesProjection(store) {
       throw new Error("ledger index is required for cursor paging or search");
     }
     await store.refreshLedgerProjection(projection);
-    const movements = await movementRows(projection);
+    const kinds = normalizedMovementKindFilter(params);
+    const sourceRows = kinds.length > 0
+      ? projection.ledgerRows.filter((row) => kinds.includes(movementBaseKind(row)))
+      : projection.ledgerRows;
+    const movements = projectMovementRows(projection, sourceRows);
     return {
       movements: limitRows(movements, params),
       total: movements.length,
-      next_seq: movements.reduce((next, row) => Math.max(next, row.seq + 1), 0),
+      next_seq: projection.ledgerRows.reduce((next, row) => Math.max(next, numberValue(row.seq, -1) + 1), 0),
     };
   }
 
@@ -138,40 +140,15 @@ function movementPagesProjection(store) {
   }
 
   async function readMovementLedgerTailPage(ledgerPath, startOffset, expectedSeq, filter) {
-    const stat = await fs.stat(ledgerPath);
-    if (stat.size < startOffset) return null;
-    if (stat.size === startOffset) return { rows: [], total: 0, nextSeq: expectedSeq };
     const rows = [];
     let total = 0;
-    let pending = Buffer.alloc(0);
-    for await (const chunk of fsSync.createReadStream(ledgerPath, { start: startOffset, end: stat.size - 1 })) {
-      const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-      let recordStart = 0;
-      for (;;) {
-        const newline = bytes.indexOf(0x0a, recordStart);
-        if (newline < 0) break;
-        const end = newline > recordStart && bytes[newline - 1] === 0x0d ? newline - 1 : newline;
-        const raw = bytes.subarray(recordStart, end);
-        recordStart = newline + 1;
-        if (!raw.length) continue;
-        const movement = store.parseCanonicalMovement(raw, ledgerPath, expectedSeq + 1);
-        const seq = indexedUnsignedInteger(movement?.seq);
-        if (seq === null || seq !== expectedSeq) return null;
-        expectedSeq += 1;
-        if (!matchesMovementPage(movement, seq, filter)) continue;
-        total += 1;
-        rows.push({
-          ...movement,
-          kind: movementKindText(movement.kind),
-          envelope_id: stringValue(movement.envelope_id ?? movement.id) || `movements:${seq + 1}`,
-          source_file: ledgerPath,
-          source_line: seq + 1,
-        });
-        if (rows.length >= filter.limit * 2) rows.splice(0, rows.length - filter.limit);
-      }
-      pending = bytes.subarray(recordStart);
-    }
-    return { rows: rows.slice(-filter.limit), total, nextSeq: expectedSeq };
+    const nextSeq = await scanMovementLedgerTail(store, ledgerPath, startOffset, expectedSeq, (movement, seq) => {
+      if (!matchesMovementPage(movement, seq, filter)) return;
+      total += 1;
+      rows.push(projectTailMovementRow(movement, ledgerPath, seq));
+      if (rows.length >= filter.limit * 2) rows.splice(0, rows.length - filter.limit);
+    }, { boundToStatSize: true });
+    return nextSeq === null ? null : { rows: rows.slice(-filter.limit), total, nextSeq };
   }
 
   async function readIndexedFilteredMovements(projection, kinds, limit) {
@@ -218,39 +195,14 @@ function movementPagesProjection(store) {
   }
 
   async function readFilteredLedgerTail(ledgerPath, startOffset, expectedSeq, kinds) {
-    const stat = await fs.stat(ledgerPath);
-    if (stat.size < startOffset) return null;
-    if (stat.size === startOffset) return { rows: [], count: 0 };
     const rows = [];
     let count = 0;
-    let pending = Buffer.alloc(0);
-    for await (const chunk of fsSync.createReadStream(ledgerPath, { start: startOffset })) {
-      const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-      let recordStart = 0;
-      for (;;) {
-        const newline = bytes.indexOf(0x0a, recordStart);
-        if (newline < 0) break;
-        const end = newline > recordStart && bytes[newline - 1] === 0x0d ? newline - 1 : newline;
-        const raw = bytes.subarray(recordStart, end);
-        recordStart = newline + 1;
-        if (!raw.length) continue;
-        const movement = store.parseCanonicalMovement(raw, ledgerPath, expectedSeq + 1);
-        const seq = indexedUnsignedInteger(movement?.seq);
-        if (seq === null || seq !== expectedSeq) return null;
-        expectedSeq += 1;
-        if (!kinds.has(movementBaseKind(movement))) continue;
-        count += 1;
-        rows.push({
-          ...movement,
-          kind: movementKindText(movement.kind),
-          envelope_id: stringValue(movement.envelope_id ?? movement.id) || `movements:${seq + 1}`,
-          source_file: ledgerPath,
-          source_line: seq + 1,
-        });
-      }
-      pending = bytes.subarray(recordStart);
-    }
-    return { rows, count };
+    const nextSeq = await scanMovementLedgerTail(store, ledgerPath, startOffset, expectedSeq, (movement, seq) => {
+      if (!kinds.has(movementBaseKind(movement))) return;
+      count += 1;
+      rows.push(projectTailMovementRow(movement, ledgerPath, seq));
+    });
+    return nextSeq === null ? null : { rows, count };
   }
 
   function artifactLabelMatches(value, label, namespace = false) {
@@ -302,37 +254,12 @@ function movementPagesProjection(store) {
   }
 
   async function readArtifactLabelLedgerTail(ledgerPath, startOffset, expectedSeq, label, namespace = false) {
-    const stat = await fs.stat(ledgerPath);
-    if (stat.size < startOffset) return null;
-    if (stat.size === startOffset) return [];
     const rows = [];
-    let pending = Buffer.alloc(0);
-    for await (const chunk of fsSync.createReadStream(ledgerPath, { start: startOffset })) {
-      const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-      let recordStart = 0;
-      for (;;) {
-        const newline = bytes.indexOf(0x0a, recordStart);
-        if (newline < 0) break;
-        const end = newline > recordStart && bytes[newline - 1] === 0x0d ? newline - 1 : newline;
-        const raw = bytes.subarray(recordStart, end);
-        recordStart = newline + 1;
-        if (!raw.length) continue;
-        const movement = store.parseCanonicalMovement(raw, ledgerPath, expectedSeq + 1);
-        const seq = indexedUnsignedInteger(movement?.seq);
-        if (seq === null || seq !== expectedSeq) return null;
-        expectedSeq += 1;
-        if (!artifactLabelMatches(ledgerArtifactLabel(movement), label, namespace)) continue;
-        rows.push({
-          ...movement,
-          kind: movementKindText(movement.kind),
-          envelope_id: stringValue(movement.envelope_id ?? movement.id) || `movements:${seq + 1}`,
-          source_file: ledgerPath,
-          source_line: seq + 1,
-        });
-      }
-      pending = bytes.subarray(recordStart);
-    }
-    return rows;
+    const nextSeq = await scanMovementLedgerTail(store, ledgerPath, startOffset, expectedSeq, (movement, seq) => {
+      if (!artifactLabelMatches(ledgerArtifactLabel(movement), label, namespace)) return;
+      rows.push(projectTailMovementRow(movement, ledgerPath, seq));
+    });
+    return nextSeq === null ? null : rows;
   }
 
   return { artifactLabelMatches, filteredMovementRows, indexedArtifactLabelRows, readArtifactLabelLedgerTail, readFilteredLedgerTail, readIndexedFilteredMovements, readIndexedMovementPage, readMovementLedgerTailPage, readMovementPage };

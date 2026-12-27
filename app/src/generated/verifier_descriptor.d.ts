@@ -23,6 +23,8 @@ export interface ProcessAuthoritySpec {
   allow_network: boolean;
   allow_process_signals?: boolean;
   allow_sandbox_delegation?: boolean;
+  allow_windows_identity_services?: boolean;
+  allow_windows_registry_read?: boolean;
   executable_argument_paths?: ProcessArgumentPathSpec[];
   executable_commands: string[];
   executable_env_paths: string[];
@@ -47,6 +49,7 @@ export interface ProcessAuthoritySpec {
   read_paths: string[];
   read_root_slots: string[];
   sandbox_mode?: ProcessSandboxMode & string;
+  windows_runtime_libraries?: ProcessExecutableRelativePathSpec[];
   write_argument_paths?: ProcessArgumentPathSpec[];
   write_env_paths: string[];
   write_env_subpaths?: ProcessEnvironmentSubpathSpec[];

@@ -421,11 +421,6 @@ fn current_run_requires_complete_effects_and_exact_final_readback_with_original_
     let receipt = |pending: &NativePending, proof: &FileProof| json!(ToolResultArtifact::success(&pending.effect.tool,Some(pending.effect.correlation_id.clone()),
         json!({"result":"ordered_file_writes","writes":[{"path":proof.path,"before_hash":proof.before_hash,"after_hash":proof.after_hash,
             "bytes":proof.bytes,"outcome":"applied","observed_hash":proof.after_hash,"error":null}]})));
-    let mut legacy_wire = json!(pending);
-    legacy_wire["state"]["phase"] = json!("current_run");
-    legacy_wire["state"].as_object_mut().unwrap().remove("publication_read_refs");
-    let legacy: NativePending = serde_json::from_value(legacy_wire.clone()).unwrap();
-    assert_eq!(json!(legacy), legacy_wire);
     let mut incomplete = receipt(&pending,&dependency);
     incomplete["body"]["writes"][0]["outcome"]=json!("not_applied");
     assert!(pending.advance(&incomplete).unwrap_err().contains("uncertain"));
@@ -471,11 +466,6 @@ fn current_run_requires_complete_effects_and_exact_final_readback_with_original_
     assert_eq!(result["receipts"][2]["body"]["content_hash"], result["readback_hash"]);
     assert!(result.to_string().len() < 10_000);
     assert_eq!(result["receipts"].as_array().unwrap().len(),3);assert_eq!(result["work_completed"],false);
-    let NativeStep::AmendmentEffect { pending:legacy_activation, .. } = legacy.advance(&receipt(&legacy,&dependency)).unwrap() else { panic!("legacy dependency settlement lost activation"); };
-    assert_eq!(json!(legacy_activation)["state"]["phase"], "current_run");
-    let NativeStep::Effect { pending:legacy_readback, .. } = legacy_activation.advance(&receipt(&legacy_activation,&activation)).unwrap() else { panic!("legacy activation lost readback"); };
-    let NativeStep::Complete { result:legacy_result } = legacy_readback.advance(&final_receipt).unwrap() else { panic!("legacy readback did not settle"); };
-    assert_eq!(legacy_result, result);
 }
 
 #[test]
@@ -774,11 +764,6 @@ fn full_authored_run_preserves_wait_return_and_verification_then_checks_real_ord
     };
     assert!(outgoing_bindings.is_empty());
     assert_eq!(effect.arguments["ordered"], true);
-    let mut legacy_wire = json!(pending);
-    legacy_wire["state"]["phase"] = json!("applying");
-    legacy_wire["state"].as_object_mut().unwrap().remove("publication_read_refs");
-    let legacy: NativePending = serde_json::from_value(legacy_wire.clone()).unwrap();
-    assert_eq!(json!(legacy), legacy_wire);
     let payload = serde_json::to_vec(&json!({"tool":effect.tool,"arguments":effect.arguments,"correlation_id":effect.correlation_id})).unwrap();
     let kinds = vec!["system_room".to_string()];
     let envelope = InterfaceInvocationEnvelope {
@@ -842,17 +827,6 @@ fn full_authored_run_preserves_wait_return_and_verification_then_checks_real_ord
     };
     assert_eq!(outgoing_bindings.len(), 1);
     assert_eq!(seed.arguments["payload"], plan.seed.payload);
-    let NativeStep::Effect { effect:legacy_seed, pending:legacy_seeding, .. } = legacy.advance(&receipt).unwrap() else { panic!("legacy applied receipt must continue directly to seed"); };
-    assert_eq!(json!(legacy_seed), json!(seed));
-    let legacy_wire = json!(legacy_seeding);
-    assert_eq!(legacy_wire["state"]["phase"], "applied_seeding");
-    assert!(legacy_wire["state"].get("publication_read_refs").is_none());
-    let legacy_seeding: NativePending = serde_json::from_value(legacy_wire.clone()).unwrap();
-    assert_eq!(json!(legacy_seeding), legacy_wire);
-    let NativeStep::Complete { result:legacy_result } = legacy_seeding.advance(&json!(ToolResultArtifact::success(
-        &legacy_seed.tool, Some(legacy_seed.correlation_id), json!({"admitted":{"seq":17}})))).unwrap() else { panic!("legacy transfer receipt did not settle"); };
-    assert_eq!(legacy_result["seed_admitted"], true);
-    assert_eq!(legacy_result["call_id"], legacy.call_id);
     let installed = RunRecord::load(&plan.run_id.clone().into(), &request.roots.run_records_root)
         .unwrap()
         .unwrap();

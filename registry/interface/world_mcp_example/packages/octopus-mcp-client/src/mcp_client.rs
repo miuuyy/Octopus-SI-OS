@@ -452,16 +452,9 @@ impl McpClient {
                 false,
             )
             .await?;
-        validate_initialize(&result, &config.protocol_versions)?;
-        let protocol =
-            result["protocolVersion"]
-                .as_str()
-                .ok_or_else(|| McpClientError::Protocol {
-                    method: "initialize".to_string(),
-                    reason: "validated protocolVersion disappeared".to_string(),
-                })?;
+        let (protocol, capabilities) = validate_initialize(&result, &config.protocol_versions)?;
         client.transport.set_protocol(protocol).await?;
-        client.capabilities = McpCapabilities::parse(&result)?;
+        client.capabilities = capabilities;
         client.initialize_result = result;
         client
             .notify("notifications/initialized", json!({}))
@@ -1001,7 +994,10 @@ fn initialize_params(protocol_version: &str, client_name: &str, client_version: 
     })
 }
 
-fn validate_initialize(result: &Value, supported: &[String]) -> Result<(), McpClientError> {
+fn validate_initialize<'a>(
+    result: &'a Value,
+    supported: &[String],
+) -> Result<(&'a str, McpCapabilities), McpClientError> {
     let object = result.as_object().ok_or_else(|| McpClientError::Protocol {
         method: "initialize".to_string(),
         reason: "initialize result is not an object".to_string(),
@@ -1029,8 +1025,8 @@ fn validate_initialize(result: &Value, supported: &[String]) -> Result<(), McpCl
             reason: "initialize result has no serverInfo object".to_string(),
         });
     }
-    McpCapabilities::parse(result)?;
-    Ok(())
+    let capabilities = McpCapabilities::parse(result)?;
+    Ok((protocol, capabilities))
 }
 
 fn insert_progress_token(params: &mut Value, token: Option<Value>) -> Result<(), McpClientError> {
@@ -1251,7 +1247,6 @@ impl StreamableHttpClient {
         auth: HttpAuth,
     ) -> Result<Self, McpClientError> {
         let url = resolve_base_url(transport)?;
-        validate_remote_url(&url)?;
         let max_response_bytes = max_response_bytes(transport)?;
         let extra_headers = resolve_extra_headers(transport, &auth.owned_header_names()?)?;
         Ok(Self {
@@ -1489,6 +1484,26 @@ impl StreamableHttpClient {
     }
 }
 
+struct AbortTaskGuard(Option<tokio::task::JoinHandle<()>>);
+
+impl AbortTaskGuard {
+    fn new(handle: tokio::task::JoinHandle<()>) -> Self {
+        Self(Some(handle))
+    }
+
+    fn into_inner(mut self) -> tokio::task::JoinHandle<()> {
+        self.0.take().expect("abort task guard already disarmed")
+    }
+}
+
+impl Drop for AbortTaskGuard {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.abort();
+        }
+    }
+}
+
 struct LegacySseClient {
     http: reqwest::Client,
     source_url: String,
@@ -1512,7 +1527,6 @@ impl LegacySseClient {
         auth: HttpAuth,
     ) -> Result<Self, McpClientError> {
         let source_url = resolve_base_url(transport)?;
-        validate_remote_url(&source_url)?;
         let max_response_bytes = max_response_bytes(transport)?;
         let extra_headers = resolve_extra_headers(transport, &auth.owned_header_names()?)?;
         let mut retried_auth = false;
@@ -1560,7 +1574,11 @@ impl LegacySseClient {
             });
         }
         let (tx, mut rx) = mpsc::channel::<Result<SseFrame, String>>(LEGACY_SSE_FRAME_BUFFER);
-        let reader = tokio::spawn(read_sse_stream(response, tx, max_response_bytes));
+        let reader = AbortTaskGuard::new(tokio::spawn(read_sse_stream(
+            response,
+            tx,
+            max_response_bytes,
+        )));
         let frame = tokio::time::timeout(Duration::from_secs(30), rx.recv())
             .await
             .map_err(|_| McpClientError::Timeout {
@@ -1601,7 +1619,7 @@ impl LegacySseClient {
             pending,
             retired,
             events: Mutex::new(events),
-            reader,
+            reader: reader.into_inner(),
             dispatcher,
             max_response_bytes,
         })
@@ -1708,9 +1726,15 @@ impl LegacySseClient {
     async fn poll(&self, wait: Duration) -> Result<Vec<WireEvent>, McpClientError> {
         let mut messages = self.events.lock().await;
         let mut events = Vec::new();
-        let first = tokio::time::timeout(wait, messages.recv()).await;
-        let Ok(Some(first)) = first else {
-            return Ok(events);
+        let first = match tokio::time::timeout(wait, messages.recv()).await {
+            Ok(Some(first)) => first,
+            Ok(None) => {
+                return Err(McpClientError::Protocol {
+                    method: "events/poll".to_string(),
+                    reason: "legacy SSE reader stopped".to_string(),
+                });
+            }
+            Err(_) => return Ok(events),
         };
         let first = first.map_err(|reason| McpClientError::Protocol {
             method: "events/poll".to_string(),
@@ -1777,6 +1801,14 @@ impl LegacySseClient {
             "pending_requests": self.pending.lock().map(|value| value.len()).unwrap_or(0),
             "auth": self.auth.status().await,
         })
+    }
+}
+
+impl Drop for LegacySseClient {
+    fn drop(&mut self) {
+        self.reader.abort();
+        self.dispatcher.abort();
+        fail_legacy_pending(&self.pending, "legacy SSE transport closed");
     }
 }
 
@@ -2118,14 +2150,21 @@ impl SseParser {
     }
 
     fn finish(mut self) -> Result<Vec<SseFrame>, McpClientError> {
-        let mut frames = self.push(b"\n\n")?;
         if !self.buffer.is_empty() {
             return Err(McpClientError::Protocol {
                 method: "sse".to_string(),
                 reason: "SSE stream ended with an incomplete frame".to_string(),
             });
         }
-        Ok(std::mem::take(&mut frames))
+        let mut frames = Vec::new();
+        if !self.data.is_empty() {
+            frames.push(SseFrame {
+                event: self.event.take(),
+                id: self.id.take(),
+                data: std::mem::take(&mut self.data),
+            });
+        }
+        Ok(frames)
     }
 
     fn parse_complete(bytes: &[u8], max_bytes: usize) -> Result<Vec<SseFrame>, McpClientError> {
@@ -2566,7 +2605,7 @@ impl EventJournal {
     }
 }
 
-fn archived_event_segments(path: &Path) -> Result<Vec<(u64, u64, PathBuf)>, McpClientError> {
+fn event_journal_parent_and_stem(path: &Path) -> Result<(&Path, &str), McpClientError> {
     let parent = path.parent().ok_or_else(|| {
         McpClientError::Journal(format!("event journal '{}' has no parent", path.display()))
     })?;
@@ -2585,6 +2624,11 @@ fn archived_event_segments(path: &Path) -> Result<Vec<(u64, u64, PathBuf)>, McpC
             path.display()
         ))
     })?;
+    Ok((parent, stem))
+}
+
+fn archived_event_segments(path: &Path) -> Result<Vec<(u64, u64, PathBuf)>, McpClientError> {
+    let (parent, stem) = event_journal_parent_and_stem(path)?;
     let prefix = format!("{stem}.");
     let mut segments = Vec::new();
     for entry in
@@ -2627,24 +2671,7 @@ fn archived_event_segment_path(
     start: u64,
     end: u64,
 ) -> Result<PathBuf, McpClientError> {
-    let parent = path.parent().ok_or_else(|| {
-        McpClientError::Journal(format!("event journal '{}' has no parent", path.display()))
-    })?;
-    let active_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| {
-            McpClientError::Journal(format!(
-                "event journal '{}' has a non-UTF-8 name",
-                path.display()
-            ))
-        })?;
-    let stem = active_name.strip_suffix(".jsonl").ok_or_else(|| {
-        McpClientError::Journal(format!(
-            "event journal '{}' is not a .jsonl file",
-            path.display()
-        ))
-    })?;
+    let (parent, stem) = event_journal_parent_and_stem(path)?;
     Ok(parent.join(format!("{stem}.{start:020}-{end:020}.jsonl")))
 }
 
@@ -3562,6 +3589,54 @@ mod tests {
         assert!(rendered.contains("invalid_grant"));
         assert!(rendered.contains("body_blake3"));
         assert!(rendered.contains("body_bytes"));
+    }
+
+    #[test]
+    fn sse_finish_rejects_unterminated_line_even_at_max_bytes() {
+        let partial = b"data: {\"jsonrpc\":\"2.0\"";
+        let error = SseParser::parse_complete(partial, partial.len()).unwrap_err();
+        assert!(
+            matches!(error, McpClientError::Protocol { ref reason, .. } if reason.contains("incomplete frame")),
+            "unexpected error: {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_sse_poll_fails_closed_on_channel_disconnect() {
+        let (event_tx, events) = mpsc::channel::<Result<WireEvent, String>>(1);
+        drop(event_tx);
+        let (drop_tx, drop_rx) = oneshot::channel::<()>();
+        let client = LegacySseClient {
+            http: reqwest::Client::new(),
+            source_url: "http://127.0.0.1/events".to_string(),
+            endpoint_url: "http://127.0.0.1/messages".to_string(),
+            auth: HttpAuth {
+                static_header: None,
+                oauth: None,
+                account: None,
+            },
+            extra_headers: HeaderMap::new(),
+            protocol_version: Mutex::new("2025-06-18".to_string()),
+            pending: Arc::new(std::sync::Mutex::new(BTreeMap::new())),
+            retired: Arc::new(std::sync::Mutex::new(BTreeSet::new())),
+            events: Mutex::new(events),
+            reader: tokio::spawn(async move {
+                let _hold = drop_tx;
+                std::future::pending::<()>().await;
+            }),
+            dispatcher: tokio::spawn(std::future::pending::<()>()),
+            max_response_bytes: 1024,
+        };
+        let error = client.poll(Duration::from_millis(50)).await.unwrap_err();
+        assert!(
+            matches!(error, McpClientError::Protocol { ref method, ref reason } if method == "events/poll" && reason.contains("stopped")),
+            "unexpected error: {error:?}"
+        );
+        drop(client);
+        assert!(tokio::time::timeout(Duration::from_secs(1), drop_rx)
+            .await
+            .expect("dropping LegacySseClient did not abort reader task")
+            .is_err());
     }
 
     #[test]

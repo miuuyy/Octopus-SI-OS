@@ -535,61 +535,33 @@ fn interrupted_result_closure_value(
     })?;
     let mut remaining = interrupted.clone();
     remaining.settle_outstanding(&pending_request_key(pending));
-    let (result_kind, correlation_id, turn_id) = match pending {
-        CodexPendingContinuity::DynamicTool {
-            turn_id, call_id, ..
-        } => ("tool_result", call_id, turn_id),
-        CodexPendingContinuity::InterfaceOperation {
-            turn_id, call_id, ..
-        } => ("interface_operation_result", call_id, turn_id),
-        CodexPendingContinuity::Operator { .. } => {
-            return Err("provider closure cannot arbitrate an operator request".to_string());
-        }
+    let (result_kind, correlation_id, turn_id) = pending_closure_coordinates(pending)?;
+    let native_status = interrupted
+        .native_terminal
+        .as_ref()
+        .map(|terminal| terminal.exact_turn(&interrupted.thread_id, Some(turn_id)))
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .map(|turn| turn.status);
+    let native_interrupted = native_status
+        .as_ref()
+        .map_or(true, |status| *status == TurnStatus::Interrupted);
+    let disposition = if native_status.is_some() {
+        "durably_admitted_after_native_terminal"
+    } else {
+        "durably_admitted_after_interrupt"
     };
-    let native_status = interrupted.native_terminal.as_ref().map(|terminal| terminal.exact_turn(
-        &interrupted.thread_id, Some(turn_id),
-    )).transpose().map_err(|error| error.to_string())?.map(|turn| turn.status);
-    let native_interrupted = native_status.as_ref().map_or(true, |status| *status == TurnStatus::Interrupted);
-    let disposition = if native_status.is_some() { "durably_admitted_after_native_terminal" } else { "durably_admitted_after_interrupt" };
-    if payload.get("label").and_then(serde_json::Value::as_str)
-        != Some(TURN_INTERRUPTED_RESULT_LABEL)
-        || payload
-            .get("result_kind")
-            .and_then(serde_json::Value::as_str)
-            != Some(result_kind)
-        || payload
-            .get("correlation_id")
-            .and_then(serde_json::Value::as_str)
-            != Some(correlation_id)
-        || payload.get("thread_id").and_then(serde_json::Value::as_str)
-            != Some(interrupted.thread_id.as_str())
-        || payload.get("turn_id").and_then(serde_json::Value::as_str) != Some(turn_id.as_str())
-        || payload
-            .get("ok")
-            .and_then(serde_json::Value::as_bool)
-            .is_none()
-        || payload
-            .get("turn_interrupted")
-            .and_then(serde_json::Value::as_bool)
-            != Some(native_interrupted)
-        || payload
-            .get("returned_to_model")
-            .and_then(serde_json::Value::as_bool)
-            != Some(false)
-        || payload
-            .get("result_disposition")
-            .and_then(serde_json::Value::as_str)
-            != Some(disposition)
-        || payload.get("source_artifact")
-            != Some(
-                &serde_json::to_value(source_artifact)
-                    .map_err(|error| format!("source artifact could not be encoded: {error}"))?,
-            )
-    {
-        return Err(
-            "provider interrupted-result closure conflicts with durable arbitration".to_string(),
-        );
-    }
+    validate_interrupted_closure_envelope(
+        &payload,
+        result_kind,
+        correlation_id,
+        &interrupted.thread_id,
+        turn_id,
+        native_interrupted,
+        disposition,
+        source_artifact,
+        "provider interrupted-result closure conflicts with durable arbitration",
+    )?;
     let closure = payload.get(CODEX_CONTINUITY_FIELD).ok_or_else(|| {
         "provider interrupted-result closure has no continuity evidence".to_string()
     })?;
@@ -638,6 +610,54 @@ fn interrupted_result_closure_value(
     Ok(Some(closure))
 }
 
+fn pending_closure_coordinates(
+    pending: &CodexPendingContinuity,
+) -> Result<(&'static str, &str, &str), String> {
+    match pending {
+        CodexPendingContinuity::DynamicTool {
+            turn_id, call_id, ..
+        } => Ok(("tool_result", call_id, turn_id)),
+        CodexPendingContinuity::InterfaceOperation {
+            turn_id, call_id, ..
+        } => Ok(("interface_operation_result", call_id, turn_id)),
+        CodexPendingContinuity::Operator { .. } => {
+            Err("provider closure cannot arbitrate an operator request".to_string())
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_interrupted_closure_envelope(
+    payload: &serde_json::Value,
+    result_kind: &str,
+    correlation_id: &str,
+    thread_id: &str,
+    turn_id: &str,
+    turn_interrupted: bool,
+    disposition: &str,
+    source_artifact: &ArtifactRef,
+    conflict_message: &str,
+) -> Result<(), String> {
+    let encoded_source = serde_json::to_value(source_artifact)
+        .map_err(|error| format!("source artifact could not be encoded: {error}"))?;
+    if payload.get("label").and_then(serde_json::Value::as_str) != Some(TURN_INTERRUPTED_RESULT_LABEL)
+        || payload.get("result_kind").and_then(serde_json::Value::as_str) != Some(result_kind)
+        || payload.get("correlation_id").and_then(serde_json::Value::as_str) != Some(correlation_id)
+        || payload.get("thread_id").and_then(serde_json::Value::as_str) != Some(thread_id)
+        || payload.get("turn_id").and_then(serde_json::Value::as_str) != Some(turn_id)
+        || payload.get("ok").and_then(serde_json::Value::as_bool).is_none()
+        || payload.get("turn_interrupted").and_then(serde_json::Value::as_bool)
+            != Some(turn_interrupted)
+        || payload.get("returned_to_model").and_then(serde_json::Value::as_bool) != Some(false)
+        || payload.get("result_disposition").and_then(serde_json::Value::as_str)
+            != Some(disposition)
+        || payload.get("source_artifact") != Some(&encoded_source)
+    {
+        return Err(conflict_message.to_string());
+    }
+    Ok(())
+}
+
 fn native_terminal_sibling_closure(
     payload: &serde_json::Value,
     source: &CodexContinuityState,
@@ -658,27 +678,23 @@ fn native_terminal_sibling_closure(
         .ok_or_else(|| refused("parallel native result closure names no correlated call"))?;
     let pending = source.outstanding_call(&key).filter(|pending| interrupted_pending_has_external_result(pending))
         .ok_or_else(|| refused("parallel native result closure names no outstanding external call"))?;
-    let (result_kind, correlation_id, turn_id) = match pending {
-        CodexPendingContinuity::DynamicTool { turn_id, call_id, .. } => ("tool_result", call_id, turn_id),
-        CodexPendingContinuity::InterfaceOperation { turn_id, call_id, .. } => ("interface_operation_result", call_id, turn_id),
-        CodexPendingContinuity::Operator { .. } => return Err(refused("provider closure cannot arbitrate an operator request")),
-    };
+    let (result_kind, correlation_id, turn_id) = pending_closure_coordinates(pending)?;
     let terminal: NativeTerminalEvidence = serde_json::from_value(
         payload.get("native_terminal").cloned().ok_or_else(|| refused("parallel native result closure has no exact terminal proof"))?,
     ).map_err(|error| error.to_string())?;
     let status = terminal.exact_turn(&source.thread_id, Some(turn_id)).map_err(|error| error.to_string())?.status;
-    if payload.get("label").and_then(serde_json::Value::as_str) != Some(TURN_INTERRUPTED_RESULT_LABEL)
-        || payload.get("result_kind").and_then(serde_json::Value::as_str) != Some(result_kind)
-        || payload.get("correlation_id").and_then(serde_json::Value::as_str) != Some(correlation_id.as_str())
-        || payload.get("thread_id").and_then(serde_json::Value::as_str) != Some(source.thread_id.as_str())
-        || payload.get("turn_id").and_then(serde_json::Value::as_str) != Some(turn_id.as_str())
-        || payload.get("ok").and_then(serde_json::Value::as_bool).is_none()
-        || payload.get("turn_interrupted").and_then(serde_json::Value::as_bool) != Some(status == TurnStatus::Interrupted)
-        || payload.get("native_terminal_status") != serde_json::to_value(status).ok().as_ref()
-        || payload.get("returned_to_model").and_then(serde_json::Value::as_bool) != Some(false)
-        || payload.get("result_disposition").and_then(serde_json::Value::as_str) != Some("durably_admitted_after_native_terminal")
-        || payload.get("source_artifact") != Some(&serde_json::to_value(source_artifact).map_err(|error| error.to_string())?)
-    {
+    validate_interrupted_closure_envelope(
+        payload,
+        result_kind,
+        correlation_id,
+        &source.thread_id,
+        turn_id,
+        status == TurnStatus::Interrupted,
+        "durably_admitted_after_native_terminal",
+        source_artifact,
+        "parallel native result closure conflicts with durable arbitration",
+    )?;
+    if payload.get("native_terminal_status") != serde_json::to_value(status).ok().as_ref() {
         return Err(refused("parallel native result closure conflicts with durable arbitration"));
     }
     let closure = parse_codex_continuity(

@@ -692,7 +692,10 @@ impl RemoteExecRoom {
                 self.process_write(store, formation, config, arguments)
                     .await
             }
-            "process_interrupt" => self.process_interrupt(store, formation, arguments).await,
+            "process_interrupt" => {
+                self.process_interrupt(store, formation, config, arguments)
+                    .await
+            }
             "process_terminate" => {
                 self.process_terminate(remote, store, formation, config, arguments)
                     .await
@@ -804,14 +807,16 @@ impl RemoteExecRoom {
             match state.processes.get(handle) {
                 Some(_) => Err(format!("remote process '{handle}' lost its formation race")),
                 None => {
-                    state.processes.insert(handle.to_string(), process_entry);
+                    state
+                        .processes
+                        .insert(handle.to_string(), process_entry.clone());
                     Ok(())
                 }
             }
         };
         if let Err(error) = inserted {
-            let cleanup = match started.process.terminate().await {
-                Ok(_) => store
+            let cleanup = match tokio::time::timeout(config.timeout(), started.process.terminate()).await {
+                Ok(Ok(_)) => store
                     .mark_process_terminal(
                         handle,
                         &durable_process.session_id,
@@ -826,7 +831,7 @@ impl RemoteExecRoom {
                             "the raced remote process was terminated but terminal evidence failed: {evidence_error}"
                         )
                     }),
-                Err(termination_error) => store
+                Ok(Err(termination_error)) => store
                     .mark_process_lost(
                         handle,
                         &durable_process.session_id,
@@ -845,6 +850,28 @@ impl RemoteExecRoom {
                             "the raced remote process could not be terminated and loss evidence failed: {evidence_error}"
                         )
                     }),
+                Err(_) => store
+                    .mark_process_lost(
+                        handle,
+                        &durable_process.session_id,
+                        &durable_process.remote_process_id,
+                        durable_process.generation,
+                        "remote_process_start_formation_race",
+                        &format!(
+                            "raced remote process termination timed out after {} ms",
+                            config.timeout().as_millis()
+                        ),
+                        unix_ms()?,
+                    )
+                    .map(|_| {
+                        "the raced remote process termination timed out and is durably lost"
+                            .to_string()
+                    })
+                    .unwrap_or_else(|evidence_error| {
+                        format!(
+                            "the raced remote process termination timed out and loss evidence failed: {evidence_error}"
+                        )
+                    }),
             };
             return Err(format!("{error}; {cleanup}"));
         }
@@ -855,9 +882,22 @@ impl RemoteExecRoom {
             durable_process.generation,
             unix_ms()?,
         ) {
-            return Err(format!(
+            let _ = self
+                .release_process_if(formation, handle, &process_entry)
+                .await;
+            let failure = format!(
                 "remote process started but its durable active record failed: {error}"
-            ));
+            );
+            let resolution = retire_remote_process_after_failure(
+                store,
+                &durable_process,
+                &started.process,
+                config.timeout(),
+                "remote_process_active_evidence_failed",
+                &failure,
+            )
+            .await;
+            return Err(format!("{failure}; {resolution}"));
         }
         Ok(json!({
             "process_id": handle,
@@ -907,21 +947,7 @@ impl RemoteExecRoom {
         .and_then(|result| result.map_err(|error| format!("remote.process_read failed: {error}")));
         let response = match response {
             Ok(response) => response,
-            Err(error) => {
-                store.mark_process_lost(
-                    handle,
-                    &process.session_id,
-                    &process.remote_process_id,
-                    process.generation,
-                    "remote_process_unreachable",
-                    &error,
-                    unix_ms()?,
-                )?;
-                self.remove_process(formation, handle, &process).await;
-                return Err(format!(
-                    "{error}; durable process state is lost and requires explicit remote.process_terminate resolution"
-                ));
-            }
+            Err(error) => return self.fail_lost_process(store, formation, handle, &process, "remote_process_unreachable", error).await,
         };
         let exited = response.exited;
         let closed = response.closed;
@@ -991,21 +1017,7 @@ impl RemoteExecRoom {
             });
         let response = match response {
             Ok(response) => response,
-            Err(error) => {
-                store.mark_process_lost(
-                    handle,
-                    &process.session_id,
-                    &process.remote_process_id,
-                    process.generation,
-                    "remote_process_unreachable",
-                    &error,
-                    unix_ms()?,
-                )?;
-                self.remove_process(formation, handle, &process).await;
-                return Err(format!(
-                    "{error}; durable process state is lost and requires explicit remote.process_terminate resolution"
-                ));
-            }
+            Err(error) => return self.fail_lost_process(store, formation, handle, &process, "remote_process_unreachable", error).await,
         };
         if response.status != WriteStatus::Accepted {
             return Err(format!(
@@ -1024,28 +1036,34 @@ impl RemoteExecRoom {
         &self,
         store: &RecoveryStore,
         formation: &WorkerEnvironmentFormation,
+        config: &RemoteExecConfig,
         arguments: &Value,
     ) -> Result<Value, String> {
         let object = strict_object("remote.process_interrupt", arguments, &["process_id"])?;
         let handle = valid_process_handle(required_string(object, "process_id")?)?;
         let process = self.process(store, formation, handle).await?;
-        let response = match process.process.signal(ProcessSignal::Interrupt).await {
+        let response = tokio::time::timeout(
+            config.timeout(),
+            process.process.signal(ProcessSignal::Interrupt),
+        )
+        .await
+        .map_err(|_| "remote.process_interrupt timed out".to_string())
+        .and_then(|result| {
+            result.map_err(|error| format!("remote.process_interrupt failed: {error}"))
+        });
+        let response = match response {
             Ok(response) => response,
             Err(error) => {
-                let error = format!("remote.process_interrupt failed: {error}");
-                store.mark_process_lost(
-                    handle,
-                    &process.session_id,
-                    &process.remote_process_id,
-                    process.generation,
-                    "remote_process_unreachable",
-                    &error,
-                    unix_ms()?,
-                )?;
-                self.remove_process(formation, handle, &process).await;
-                return Err(format!(
-                    "{error}; durable process state is lost and requires explicit remote.process_terminate resolution"
-                ));
+                return self
+                    .fail_lost_process(
+                        store,
+                        formation,
+                        handle,
+                        &process,
+                        "remote_process_unreachable",
+                        error,
+                    )
+                    .await;
             }
         };
         if !response.delivered {
@@ -1148,41 +1166,8 @@ impl RemoteExecRoom {
             .await
         {
             Ok(Ok(response)) => response,
-            Ok(Err(error)) => {
-                let error = format!("remote.process_terminate failed: {error}");
-                store.mark_process_lost(
-                    handle,
-                    &process.session_id,
-                    &process.remote_process_id,
-                    process.generation,
-                    "remote_process_unreachable",
-                    &error,
-                    unix_ms()?,
-                )?;
-                self.remove_process(formation, handle, &process).await;
-                return Err(format!(
-                    "{error}; durable process state is lost and requires explicit remote.process_terminate resolution"
-                ));
-            }
-            Err(_) => {
-                let error = format!(
-                    "remote.process_terminate timed out after {} ms",
-                    config.timeout().as_millis()
-                );
-                store.mark_process_lost(
-                    handle,
-                    &process.session_id,
-                    &process.remote_process_id,
-                    process.generation,
-                    "remote_process_termination_timeout",
-                    &error,
-                    unix_ms()?,
-                )?;
-                self.remove_process(formation, handle, &process).await;
-                return Err(format!(
-                    "{error}; durable process state is lost and requires explicit remote.process_terminate resolution"
-                ));
-            }
+            Ok(Err(error)) => return self.fail_lost_process(store, formation, handle, &process, "remote_process_unreachable", format!("remote.process_terminate failed: {error}")).await,
+            Err(_) => return self.fail_lost_process(store, formation, handle, &process, "remote_process_termination_timeout", format!("remote.process_terminate timed out after {} ms", config.timeout().as_millis())).await,
         };
         store.mark_process_terminal(
             handle,
@@ -1279,13 +1264,28 @@ impl RemoteExecRoom {
         }
     }
 
-    async fn remove_process(
+    async fn fail_lost_process<T>(
         &self,
+        store: &RecoveryStore,
         formation: &WorkerEnvironmentFormation,
         handle: &str,
         process: &RemoteProcessState,
-    ) {
+        code: &str,
+        error: String,
+    ) -> Result<T, String> {
+        store.mark_process_lost(
+            handle,
+            &process.session_id,
+            &process.remote_process_id,
+            process.generation,
+            code,
+            &error,
+            unix_ms()?,
+        )?;
         let _ = self.release_process_if(formation, handle, process).await;
+        Err(format!(
+            "{error}; durable process state is lost and requires explicit remote.process_terminate resolution"
+        ))
     }
 
     async fn room_entry(
@@ -1327,8 +1327,8 @@ impl RemoteExecRoom {
         let mut terminated = Vec::new();
         let mut errors = Vec::new();
         for (handle, process) in processes {
-            match process.process.terminate().await {
-                Ok(_) => match store.mark_process_terminal(
+            match tokio::time::timeout(request_timeout, process.process.terminate()).await {
+                Ok(Ok(_)) => match store.mark_process_terminal(
                     &handle,
                     &process.session_id,
                     &process.remote_process_id,
@@ -1341,8 +1341,12 @@ impl RemoteExecRoom {
                         "remote process '{handle}' terminated but terminal evidence failed: {error}"
                     )),
                 },
-                Err(error) => errors.push(format!(
+                Ok(Err(error)) => errors.push(format!(
                     "remote process '{handle}' could not be terminated during worker-environment release: {error}"
+                )),
+                Err(_) => errors.push(format!(
+                    "remote process '{handle}' termination timed out during worker-environment release after {} ms",
+                    request_timeout.as_millis()
                 )),
             }
         }
@@ -1471,8 +1475,8 @@ impl RemoteExecRoom {
             .await?;
         let mut errors = Vec::new();
         for (handle, process) in processes {
-            match process.process.terminate().await {
-                Ok(_) => {
+            match tokio::time::timeout(config.timeout(), process.process.terminate()).await {
+                Ok(Ok(_)) => {
                     if let Err(error) = store.mark_process_terminal(
                         &handle,
                         &process.session_id,
@@ -1486,8 +1490,12 @@ impl RemoteExecRoom {
                         ));
                     }
                 }
-                Err(error) => errors.push(format!(
+                Ok(Err(error)) => errors.push(format!(
                     "remote process '{handle}' could not be terminated during cold worker-environment release: {error}"
+                )),
+                Err(_) => errors.push(format!(
+                    "remote process '{handle}' termination timed out during cold worker-environment release after {} ms",
+                    config.timeout().as_millis()
                 )),
             }
         }
@@ -1985,9 +1993,9 @@ async fn resolve_unknown_remote_process(
     detail: &str,
 ) -> String {
     let process_id = ProcessId::new(durable_process.remote_process_id.clone());
-    let attached = remote.attach_exec_process(&process_id).await;
+    let attached = tokio::time::timeout(timeout, remote.attach_exec_process(&process_id)).await;
     match attached {
-        Ok(started) => {
+        Ok(Ok(started)) => {
             retire_remote_process_after_failure(
                 store,
                 durable_process,
@@ -1998,11 +2006,20 @@ async fn resolve_unknown_remote_process(
             )
             .await
         }
-        Err(attach_error) => record_lost_process(
+        Ok(Err(attach_error)) => record_lost_process(
             store,
             durable_process,
             code,
             &format!("{detail}; exact process attachment failed: {attach_error}"),
+        ),
+        Err(_) => record_lost_process(
+            store,
+            durable_process,
+            code,
+            &format!(
+                "{detail}; exact process attachment timed out after {} ms",
+                timeout.as_millis()
+            ),
         ),
     }
 }
@@ -2086,9 +2103,14 @@ async fn terminate_exact_remote_process(
     timeout: Duration,
 ) -> Result<bool, String> {
     let process_id = ProcessId::new(remote_process_id.to_string());
-    let started = remote
-        .attach_exec_process(&process_id)
+    let started = tokio::time::timeout(timeout, remote.attach_exec_process(&process_id))
         .await
+        .map_err(|_| {
+            format!(
+                "exact remote process attachment timed out after {} ms",
+                timeout.as_millis()
+            )
+        })?
         .map_err(|error| format!("exact remote process attachment failed: {error}"))?;
     tokio::time::timeout(timeout, started.process.terminate())
         .await

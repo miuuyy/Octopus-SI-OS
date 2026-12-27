@@ -178,52 +178,58 @@ export function ProjectedFilePicker({
     });
   }, [attachingPath, autoFocusSearch, externalQuery, onAttach, onClose, source]);
 
+  const handlePickerKeyDown = useCallback((
+    event: Pick<globalThis.KeyboardEvent, "altKey" | "ctrlKey" | "key" | "metaKey" | "preventDefault" | "stopPropagation">,
+    mode: "global" | "search",
+  ) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (
+      currentPath
+      && !attachingPath
+      && ((event.key === "Backspace" && localQuery === "") || (mode === "global" && event.key === "ArrowLeft" && event.altKey))
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      stepBackToParent();
+      return;
+    }
+    if ((event.key === "ArrowDown" || (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "n")) && filteredEntries.length) {
+      event.preventDefault();
+      event.stopPropagation();
+      setNavSource("keyboard");
+      setSelectedIndex((current) => (current + 1) % filteredEntries.length);
+      return;
+    }
+    if ((event.key === "ArrowUp" || (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "p")) && filteredEntries.length) {
+      event.preventDefault();
+      event.stopPropagation();
+      setNavSource("keyboard");
+      setSelectedIndex((current) => (current - 1 + filteredEntries.length) % filteredEntries.length);
+      return;
+    }
+    if (event.key === "Enter" || event.key === "Tab") {
+      const entry = filteredEntries[selectedIndex];
+      if (!entry && mode === "global") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (entry) choose(entry);
+    }
+  }, [attachingPath, choose, currentPath, filteredEntries, localQuery, onClose, selectedIndex, stepBackToParent]);
+
   useEffect(() => {
     if (autoFocusSearch) return;
     const onGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-        return;
-      }
-      if (
-        currentPath &&
-        !attachingPath &&
-        ((event.key === "Backspace" && localQuery === "") ||
-          (event.key === "ArrowLeft" && event.altKey))
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        stepBackToParent();
-        return;
-      }
-      if ((event.key === "ArrowDown" || (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "n")) && filteredEntries.length) {
-        event.preventDefault();
-        event.stopPropagation();
-        setNavSource("keyboard");
-        setSelectedIndex((current) => (current + 1) % filteredEntries.length);
-        return;
-      }
-      if ((event.key === "ArrowUp" || (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "p")) && filteredEntries.length) {
-        event.preventDefault();
-        event.stopPropagation();
-        setNavSource("keyboard");
-        setSelectedIndex((current) => (current - 1 + filteredEntries.length) % filteredEntries.length);
-        return;
-      }
-      if (event.key === "Enter" || event.key === "Tab") {
-        const entry = filteredEntries[selectedIndex];
-        if (!entry) return;
-        event.preventDefault();
-        event.stopPropagation();
-        choose(entry);
-      }
+      handlePickerKeyDown(event, "global");
     };
     window.addEventListener("keydown", onGlobalKeyDown, true);
     return () => window.removeEventListener("keydown", onGlobalKeyDown, true);
-  }, [attachingPath, autoFocusSearch, choose, currentPath, filteredEntries, localQuery, onClose, selectedIndex, stepBackToParent]);
+  }, [autoFocusSearch, handlePickerKeyDown]);
 
   const header = autoFocusSearch ? (
     <div className="flex min-w-0 items-center gap-1 px-row-x">
@@ -248,40 +254,7 @@ export function ProjectedFilePicker({
           setLocalQuery(event.currentTarget.value);
           setSelectedIndex(0);
         }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            onClose();
-            return;
-          }
-          if (event.key === "Backspace" && !localQuery && currentPath && !attachingPath) {
-            event.preventDefault();
-            event.stopPropagation();
-            stepBackToParent();
-            return;
-          }
-          if ((event.key === "ArrowDown" || (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "n")) && filteredEntries.length) {
-            event.preventDefault();
-            event.stopPropagation();
-            setNavSource("keyboard");
-            setSelectedIndex((current) => (current + 1) % filteredEntries.length);
-            return;
-          }
-          if ((event.key === "ArrowUp" || (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "p")) && filteredEntries.length) {
-            event.preventDefault();
-            event.stopPropagation();
-            setNavSource("keyboard");
-            setSelectedIndex((current) => (current - 1 + filteredEntries.length) % filteredEntries.length);
-            return;
-          }
-          if (event.key === "Enter" || event.key === "Tab") {
-            event.preventDefault();
-            event.stopPropagation();
-            const entry = filteredEntries[selectedIndex];
-            if (entry) choose(entry);
-          }
-        }}
+        onKeyDown={(event) => handlePickerKeyDown(event, "search")}
         placeholder={t("chat.projectedFilePicker.searchPlaceholder")}
         ref={searchRef}
         type="text"

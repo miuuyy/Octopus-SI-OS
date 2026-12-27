@@ -32,7 +32,6 @@ type UsageTotals = {
   cacheSavingsUsd: number;
   pricedTokens: number;
   unpricedTokens: number;
-  records: number;
 };
 
 type UsageRow = UsageTotals & {
@@ -61,7 +60,6 @@ const EMPTY_TOTALS: UsageTotals = {
   cacheSavingsUsd: 0,
   pricedTokens: 0,
   unpricedTokens: 0,
-  records: 0,
 };
 
 const VIEW_WIDTH = 920;
@@ -453,7 +451,6 @@ function addBucket(total: UsageTotals, bucket: OctopusCodexUsageBucket): UsageTo
     cacheSavingsUsd: total.cacheSavingsUsd + bucket.cacheSavingsUsd,
     pricedTokens: total.pricedTokens + (bucket.priced ? bucket.totalTokens : 0),
     unpricedTokens: total.unpricedTokens + (bucket.priced ? 0 : bucket.totalTokens),
-    records: total.records + bucket.records,
   };
 }
 

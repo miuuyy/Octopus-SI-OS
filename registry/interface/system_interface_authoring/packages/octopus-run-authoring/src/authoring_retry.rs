@@ -119,25 +119,12 @@ impl RejectedWrite {
     }
 }
 
-pub(super) fn rejected_write(
+fn checked_write_spec(
     ctx: &InterfaceLiftContext,
     config: &RunAuthoringConfig,
     authored: &AuthoredRun,
-) -> Result<Option<RejectedWrite>, String> {
-    if let Some(result) = rejected_write_through(ctx, config, authored, None)? {
-        return Ok(Some(result));
-    }
-    let writer = CheckedRunWriter {
-        owner: config.provider_interface.clone(),
-        source: config.authoring_source_interface.clone(),
-        door: config
-            .checkpoint_for_role(RunAuthoringCheckpointRole::AuthoringResult)?
-            .interface()
-            .clone(),
-        tool: config.file_write_tool.clone(),
-        call_label: config.file_write_label.clone(),
-        result_label: config.file_write_result_label.clone(),
-    };
+) -> Result<(CheckedRunWriter, CheckedRunEdit), String> {
+    let writer = writer_run::writer(config)?;
     let edit = CheckedRunEdit {
         json_format: authored.json_format,
         path: octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?)
@@ -149,6 +136,18 @@ pub(super) fn rejected_write(
         content: authored.content.clone(),
         patch: authored.patch.clone(),
     };
+    Ok((writer, edit))
+}
+
+pub(super) fn rejected_write(
+    ctx: &InterfaceLiftContext,
+    config: &RunAuthoringConfig,
+    authored: &AuthoredRun,
+) -> Result<Option<RejectedWrite>, String> {
+    if let Some(result) = rejected_write_through(ctx, config, authored, None)? {
+        return Ok(Some(result));
+    }
+    let (writer, edit) = checked_write_spec(ctx, config, authored)?;
     checked_edit_verification_failure(
         ctx,
         &writer,
@@ -211,18 +210,7 @@ fn rejected_write_through(
             if result.correlation_id.as_deref() != Some(&authored.correlation_id) { continue; }
             let Some((call_seq, exact, path)) = pending.take() else { continue; };
             if !exact { continue; }
-            let writer = CheckedRunWriter {
-                owner: config.provider_interface.clone(), source: config.authoring_source_interface.clone(),
-                door: template.interface().clone(), tool: config.file_write_tool.clone(),
-                call_label: config.file_write_label.clone(), result_label: config.file_write_result_label.clone(),
-            };
-            let edit = CheckedRunEdit {
-        json_format: authored.json_format,
-                path: octopus_file_storage::canonicalize(ctx.root_slot("run_records_root")?).map_err(|error| error.to_string())?
-                    .join(format!("{}.json", config.run)),
-                before_hash: authored.before_hash.clone(), after_hash: authored.after_hash.clone(),
-                correlation_id: authored.correlation_id.clone(), content: authored.content.clone(), patch: authored.patch.clone(),
-            };
+            let (writer, edit) = checked_write_spec(ctx, config, authored)?;
             let (failed, snapshot) = match failed_run_write_evidence(&evidence, &writer, &edit, call_seq, Vec::new()) {
                 Ok(Some(proof)) => proof,
                 Ok(None) | Err(CheckedRunError::AwaitingResults { .. }) => return Ok(None),
@@ -651,15 +639,16 @@ pub(super) fn validate_rejected_result(
         let hash = ContentHash::from_hex(&call.arguments.expected_before_hash)
             .ok_or("provider rejected result has no canonical preimage")?;
         let (before, original) = pinned_run_record(ctx, &hash, "provider rejected result")?;
+        let original_config = attempt_config(&original, config)?;
         let attempt = validate_authoring_attempt_source(AuthoringAttemptSourceValidation {
             ctx,
             record: &original,
             record_bytes: &before,
-            config,
+            config: &original_config,
             call,
             manifest_path: path,
         })?;
-        if rejected_write_through(ctx, config, &attempt.authored, Some(movement.seq.0))?
+        if rejected_write_through(ctx, &original_config, &attempt.authored, Some(movement.seq.0))?
             .is_some_and(|rejection| rejection.result_seq == movement.seq.0)
         {
             if found {

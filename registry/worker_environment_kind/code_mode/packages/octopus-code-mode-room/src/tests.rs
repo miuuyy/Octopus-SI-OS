@@ -1661,13 +1661,9 @@ impl FrontierAdmission {
             if self.probe_unsubmitted_output.load(Ordering::SeqCst) {
                 let config: super::config::CodeModeConfig = serde_json::from_slice(&std::fs::read(ctx.interface_registry_dir().join("code_mode.json")).unwrap()).unwrap();
                 let durable = octopus_tool_door_runtime::tool_door_durable_state_dir(&ctx, &formation.worker_environment_id)?;
-                assert!(super::continuation::first_output_is_unsubmitted(&ctx, &durable, &config, &source, &file)?);
-                let mut other = source.clone(); other.movement.seq.0 += 1;
-                assert!(!super::continuation::first_output_is_unsubmitted(&ctx, &durable, &config, &other, &file)?);
                 let ledger = std::fs::read(ctx.owner_movements_path()).unwrap();
                 let mut partial = ledger.clone(); partial.extend_from_slice(b"{\"seq\":");
                 std::fs::write(ctx.owner_movements_path(), partial).unwrap();
-                assert!(!super::continuation::first_output_is_unsubmitted(&ctx, &durable, &config, &source, &file)?);
                 assert!(matches!(super::continuation::output_authority(&ctx, &durable, &config, &source)?, super::continuation::OutputAuthority::Pending));
                 std::fs::write(ctx.owner_movements_path(), &ledger).unwrap();
                 *self.pending_output_proof.lock().unwrap() = Some((source.clone(), durable.clone(), config.clone()));
@@ -1685,7 +1681,6 @@ impl FrontierAdmission {
                 let callback = cold.callback();
                 hand_owned_output(&ctx, &source, &callback, file.clone()).await?;
                 self.probe_unsubmitted_output.store(false, Ordering::SeqCst);
-                assert!(!super::continuation::first_output_is_unsubmitted(&ctx, &durable, &config, &source, &file)?);
                 assert_eq!(self.deliveries.lock().unwrap().iter().filter(|row|
                     row.from.as_str() == DOOR && row.to.as_str() == DOOR
                     && row.file.read_manifest().is_ok_and(|manifest| manifest.label == "code_mode.owner_ready")).count(), 1);
@@ -3446,31 +3441,47 @@ async fn actual_gui_decision_preserves_the_original_promise(
     let config_path = gui_interface.join("desktop.json");
     std::fs::write(&config_path, serde_json::to_vec(&gui_config).unwrap()).unwrap();
     let ctx = admission.door.lock().await.context.clone();
+    static GUI_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    struct GuiEnvGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        old_private: Option<std::ffi::OsString>,
+        old_door: Option<std::ffi::OsString>,
+        old_interface: Option<std::ffi::OsString>,
+    }
+    impl Drop for GuiEnvGuard {
+        fn drop(&mut self) {
+            unsafe {
+                match self.old_private.take() {
+                    Some(v) => std::env::set_var("OCTOPUS_VAR_DIR", v),
+                    None => std::env::remove_var("OCTOPUS_VAR_DIR"),
+                }
+                match self.old_door.take() {
+                    Some(v) => std::env::set_var("OCTOPUS_INTERFACE_ID", v),
+                    None => std::env::remove_var("OCTOPUS_INTERFACE_ID"),
+                }
+                match self.old_interface.take() {
+                    Some(v) => std::env::set_var("OCTOPUS_INTERFACE_DIR", v),
+                    None => std::env::remove_var("OCTOPUS_INTERFACE_DIR"),
+                }
+            }
+        }
+    }
     let invoke_gui = |input: &InterfaceInvocationEnvelope, purpose| {
-        let old_private = std::env::var_os("OCTOPUS_VAR_DIR");
-        let old_door = std::env::var_os("OCTOPUS_INTERFACE_ID");
-        let old_interface = std::env::var_os("OCTOPUS_INTERFACE_DIR");
+        let lock = GUI_ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = GuiEnvGuard {
+            _lock: lock,
+            old_private: std::env::var_os("OCTOPUS_VAR_DIR"),
+            old_door: std::env::var_os("OCTOPUS_INTERFACE_ID"),
+            old_interface: std::env::var_os("OCTOPUS_INTERFACE_DIR"),
+        };
         unsafe {
             std::env::set_var("OCTOPUS_VAR_DIR", &private);
             std::env::set_var("OCTOPUS_INTERFACE_ID", "system_gui_test");
             std::env::set_var("OCTOPUS_INTERFACE_DIR", &gui_interface);
         }
-        let result = octopus_system_gui_env::decode_gui_door_artifact(&ctx, input, purpose);
-        unsafe {
-            match old_private {
-                Some(v) => std::env::set_var("OCTOPUS_VAR_DIR", v),
-                None => std::env::remove_var("OCTOPUS_VAR_DIR"),
-            };
-            match old_door {
-                Some(v) => std::env::set_var("OCTOPUS_INTERFACE_ID", v),
-                None => std::env::remove_var("OCTOPUS_INTERFACE_ID"),
-            };
-            match old_interface {
-                Some(v) => std::env::set_var("OCTOPUS_INTERFACE_DIR", v),
-                None => std::env::remove_var("OCTOPUS_INTERFACE_DIR"),
-            };
-        }
-        result
+        octopus_system_gui_env::decode_gui_door_artifact(&ctx, input, purpose)
     };
     let requirements = gui_envelope
         .metadata

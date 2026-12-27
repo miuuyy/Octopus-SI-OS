@@ -37,13 +37,12 @@ pub(crate) async fn forward_provider_emissions(
     } = forwarding;
     let mut pending = Vec::new();
     let mut forwarded = ForwardedProviderEmissions::default();
-    let mut interrupted_closure = None;
     let mut terminal_group_handed = false;
     loop {
         let Some(stream_emission) = emit_rx.recv().await else {
             break;
         };
-        if interrupted_closure.is_some() || terminal_group_handed {
+        if terminal_group_handed {
             return Err(
                 "provider emitted another artifact after its Codex-local terminal group"
                     .to_string(),
@@ -232,7 +231,6 @@ pub(crate) async fn forward_provider_emissions(
                 {
                     InterruptedResultAdmission::Admitted(count) => forwarded.outputs += count,
                 }
-                interrupted_closure = Some(closure_ref);
                 terminal_group_handed = true;
             }
             ProviderStreamEmission::ContextBoundary {
@@ -333,7 +331,6 @@ pub(crate) async fn forward_provider_emissions(
                 match result {
                     Ok(()) => {
                         let _ = admitted.send(Ok(()));
-                        forwarded.dispatches += 1;
                     }
                     Err(error) => {
                         let _ = admitted.send(Err(error.clone()));
@@ -350,41 +347,14 @@ pub(crate) async fn forward_provider_emissions(
         }
         return Ok::<ForwardedProviderEmissions, String>(forwarded);
     }
-    let (flushed, last) = close_stream_emissions(
-        &handoff,
-        &mut pending,
-        terminal || interrupted_closure.is_some(),
-    )
-    .await?;
+    let (flushed, last) = close_stream_emissions(&handoff, &mut pending, terminal).await?;
     forwarded.outputs += flushed;
     if terminal && last.is_none() && forwarded.outputs > 0 {
         return Err(
             "provider stream completed without closing its terminal handoff boundary".to_string(),
         );
     }
-    if let Some(outcome) = last {
-        if let Some(closure) = interrupted_closure {
-            match outcome {
-                ProviderHandoffOutcome::Admitted { seq, artifact } => {
-                    let admitted = DurableArtifactAdmission {
-                        artifact,
-                        movement_seq: seq,
-                    };
-                    interrupted_effects
-                        .complete_closing(&run, result_source_movement_seq, &closure, &admitted)
-                        .await?;
-                }
-                ProviderHandoffOutcome::TerminalFailure {
-                    failure_seq,
-                    failure_class,
-                    ..
-                } => {
-                    return Err(format!(
-                        "interrupted-result closure was replaced by terminal run-authoring failure '{failure_class}' at movement {failure_seq}"
-                    ));
-                }
-            }
-        }
+    if last.is_some() {
         forwarded.outputs += 1;
     }
     Ok(forwarded)

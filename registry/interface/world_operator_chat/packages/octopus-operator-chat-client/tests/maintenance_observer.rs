@@ -382,14 +382,6 @@ fn selected_native_capture_keeps_companion_exact_on_operator_revisions() {
         previous = serde_json::from_str(&content).unwrap();
         std::fs::write(&plan.run_write.path, &content).unwrap();
     }
-    if let Some(path) = std::env::var_os("OCTOPUS_MAINTENANCE_PLAN_EXPORT") {
-        std::fs::write(
-            path,
-            serde_json::to_vec(&json!({"fixture_root":root,"plan":plan})).unwrap(),
-        )
-        .unwrap();
-        let _ = dir.keep();
-    }
 }
 
 fn read_created_id(write: &PlannedClientWrite) -> String {

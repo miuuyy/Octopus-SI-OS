@@ -263,16 +263,6 @@ pub enum NetworkCeiling {
     Full,
 }
 
-impl NetworkCeiling {
-    pub fn min(self, other: Self) -> Self {
-        if (self as u8) <= (other as u8) {
-            self
-        } else {
-            other
-        }
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WekLifecycle {

@@ -200,12 +200,10 @@ function VoiceCallWaveform({
     session.getOutputMeterSnapshot,
   );
   const levelsRef = useRef({ input: 0, output: 0 });
-  levelsRef.current = accessProfile === "lab"
-    ? simulatedLevels(performance.now())
-    : {
-      input: muted ? 0 : clampUnit(inputMeter.level),
-      output: clampUnit(outputMeter.level),
-    };
+  levelsRef.current = {
+    input: muted ? 0 : clampUnit(inputMeter.level),
+    output: clampUnit(outputMeter.level),
+  };
 
   useEffect(() => {
     let frame = 0;
@@ -226,7 +224,7 @@ function VoiceCallWaveform({
       const userColor = style.color || "#fff";
       const assistantColor = style.getPropertyValue("--voice-call-puck-assistant").trim()
         || "rgb(255 255 255 / 62%)";
-      const level = levelsRef.current;
+      const level = accessProfile === "lab" ? simulatedLevels(now) : levelsRef.current;
       const assistant = level.output > level.input;
       const active = Math.max(level.input, level.output);
       const seconds = now / 1000;

@@ -13,6 +13,7 @@ import { ChatComposer } from "./chat/ChatComposer";
 import { MessageContent } from "./chat/MessageContent";
 import { QueuedMessageList } from "./chat/QueuedMessageList";
 import { useChatWorkspace } from "./chat/useChatWorkspace";
+import { workspaceChatComposerProps, workspaceQueuedMessageListProps } from "./chat/workspaceComposerProps";
 import { Glyph } from "./IconGlyphs";
 import { useTranslate } from "../i18n/I18nProvider";
 import "./chat/chat.css";
@@ -173,86 +174,8 @@ export function QuickTaskWindow({ accessProfile, runtimeReady, runtimeHome }: {
       {!runtimeReady ? <div className="quick-task-runtime-state"><Glyph name="warning" size={14} />{t("quickTask.runtimeUnavailable")}</div> : null}
 
       <footer className="quick-task-composer">
-        <QueuedMessageList
-          messages={chat.queuedTurns}
-          paused={chat.queuePaused}
-          sendNowAvailable={chat.canSendQueued}
-          onDelete={chat.deleteQueuedTurn}
-          onEdit={chat.editQueuedTurn}
-          onSendNow={chat.steerQueuedTurn}
-          onReorder={chat.reorderQueuedTurns}
-          onResume={chat.resumeQueuedTurns}
-          onRetry={chat.retryQueuedTurn}
-        />
-        <ChatComposer
-          accessProfile={chat.accessProfile}
-          activeProvider={chat.activeProvider}
-          agentPresetId={chat.agentPresetId}
-          accessMode={chat.accessMode}
-          fullAccessUnavailableReason={chat.fullAccessUnavailableReason}
-          agentPresets={chat.composerAgentPresets}
-          attachments={chat.attachments}
-          applicationIds={chat.applicationIds}
-          eventListeners={chat.eventListeners}
-          partialTaskApplications={chat.partialTaskApplications}
-          onSetApplicationConnected={chat.setDesiredApplicationConnected}
-          applicationSelectionLocked={chat.applicationSelectionLocked}
-          applicationSelectionLockReason={chat.applicationSelectionLockReason}
-          canSubmit={chat.canSubmit}
-          blockingReason={chat.runtimeBlockReason}
-          contextUsage={chat.contextUsage}
-          hasQueuedMessages={chat.queuedTurns.length > 0}
-          canQueue={chat.canQueue}
-          onQueue={chat.queueCurrentTurn}
-          editingQueuedTurn={chat.editingQueuedTurn}
-          onCancelQueuedEdit={chat.cancelQueuedEdit}
-          driverNames={chat.driverNames}
-          eeId={chat.eeId}
-          executionContextLocked={Boolean(chat.activeRunId)}
-          executionContexts={chat.executionContexts}
-          fileInputRef={chat.fileInputRef}
-          interruptPending={chat.turnControlPending}
-          isSubmitting={chat.submitting}
-          onFilesPicked={chat.onFilesPicked}
-          onAgentPresetChange={chat.setAgentPresetId}
-          onAccessModeChange={chat.setAccessMode}
-          onApplicationToggle={chat.toggleApplication}
-          onDriverToggle={chat.toggleDriver}
-          onEeChange={chat.setEeId}
-          onKeyDown={chat.onComposerKeyDown}
-          onInterrupt={chat.interruptActiveTurn}
-          onResume={chat.resumeActiveTurn}
-          onProviderInterfaceChange={chat.setProviderInterfaceId}
-          onProviderModelChange={chat.setProviderModel}
-          onProviderModelsRefresh={chat.refreshProviderModels}
-          onReasoningEffortChange={chat.setReasoningEffort}
-          onServiceTierChange={chat.chooseServiceTier}
-          onRemoveAttachment={chat.removeAttachment}
-          onResolvePausedQueueSubmission={chat.resolvePausedQueueSubmission}
-          onSubmit={chat.submit}
-          onTextChange={chat.setText}
-          providerInterfaceId={chat.providerInterfaceId}
-          pausedQueueSubmissionCount={chat.pausedQueueSubmissionCount}
-          providerModel={chat.providerModel}
-          providerInterfaces={chat.providerInterfaces}
-          providerInterfacesLoaded={chat.providerInterfacesLoaded}
-          providerInterfacesRefreshing={chat.providerInterfacesRefreshing}
-          modelSelectionLoading={chat.modelSelectionLoading}
-          reasoningEffort={chat.reasoningEffort}
-          serviceTier={chat.serviceTier}
-          resumeAvailable={chat.resumeAvailable}
-          runId={chat.activeRunId}
-          suggestionSourceSequence={chat.activeRun?.lastTerminalMessage?.movementSeq}
-          runtimeHome={runtimeHome}
-          submissionMode={chat.busy ? "queue" : "send"}
-          canSteer={chat.canSteer}
-          onSteer={chat.steerCurrentTurn}
-          submitBlockReason={chat.submitBlockReason}
-          text={chat.text}
-          turnOpen={chat.turnOpen}
-          workerEnvironmentRooms={chat.workerEnvironmentRooms}
-          workerInterfaceId={chat.workerInterfaceId}
-        />
+        <QueuedMessageList {...workspaceQueuedMessageListProps(chat)} />
+        <ChatComposer {...workspaceChatComposerProps(chat)} runtimeHome={runtimeHome} />
       </footer>
     </main>
   );

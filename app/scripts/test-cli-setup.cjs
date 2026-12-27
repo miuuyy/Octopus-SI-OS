@@ -2,8 +2,6 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const net = require("node:net");
-const vm = require("node:vm");
-const crypto = require("node:crypto");
 const { promisify } = require("node:util");
 const { execFile } = require("node:child_process");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -11,8 +9,7 @@ const { resolveEnvironment, createEnvironment } = require("../cli/environment.cj
 const { compileSetupPlan, setupReference, ensureSignIn } = require("../cli/setup.cjs");
 const { main: runCli, argumentsFor, HELP, formatSetupProgress } = require("../cli/index.cjs");
 const { createClientSetupStore } = require("../electron/clientSetup.cjs");
-const { readWorkspaceSetupState, readPublishedWorkspace, withUnpublishedWorkspace, recoverWorkspaceTransactions } = require("../electron/workspaceSetup.cjs");
-const { commitProjectionClientAuthoring } = require("../electron/clientWorkspaceAuthoring.cjs");
+const { readWorkspaceSetupState, readPublishedWorkspace, withUnpublishedWorkspace } = require("../electron/workspaceSetup.cjs");
 const { readProviderInterfaceDescriptors } = require("../electron/projection.cjs");
 const { createClientProviderMetadata } = require("../electron/clientProviderMetadata.cjs");
 const { installLocalPackages, inspectLocalPackageInstallation } = require("../electron/localPackages.cjs");
@@ -97,9 +94,8 @@ process.on('SIGTERM',()=>{let closed=0;const finish=()=>{if(++closed===2){fs.rmS
 `, { mode: 0o700 });
   const options = { home, installationRoot, env: { PATH: process.env.PATH } };
   const blank = createEnvironment({ ...options, home: path.join(root, "blank") });
-  const blankProgress = [];
   try {
-    await blank.start({ interfaceId: "fixture_home", timeoutMs: 5000, onProgress: (row) => blankProgress.push(row) });
+    await blank.start({ interfaceId: "fixture_home", timeoutMs: 5000 });
     await assert.rejects(fs.access(path.join(blank.home, "registry/interface")), { code: "ENOENT" });
   } finally {
     const current = await blank.status({ interfaceId: "fixture_home" });

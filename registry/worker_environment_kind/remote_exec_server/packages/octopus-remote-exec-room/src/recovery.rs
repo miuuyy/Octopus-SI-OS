@@ -1497,22 +1497,7 @@ fn current_errno() -> i32 {
         target_os = "dragonfly"
     ))
 ))]
-fn set_errno_zero() {}
-
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "linux",
-        target_os = "android",
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "dragonfly"
-    ))
-))]
-fn current_errno() -> i32 {
-    0
-}
+compile_error!("remote_exec_server recovery requires errno access on this Unix target");
 
 #[cfg(unix)]
 fn leaf_c_string(leaf: &str) -> Result<std::ffi::CString, String> {

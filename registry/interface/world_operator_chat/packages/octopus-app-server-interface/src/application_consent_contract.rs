@@ -164,7 +164,7 @@ impl ConsentPolicy {
     }
 }
 
-fn canonical_browser_origin(origin: &str) -> Result<url::Url, String> {
+pub(crate) fn canonical_browser_origin(origin: &str) -> Result<url::Url, String> {
     exact_text(origin)?;
     let url = url::Url::parse(origin).map_err(string_error)?;
     require(matches!(url.scheme(), "http" | "https") && url.origin().ascii_serialization() == origin,
@@ -334,20 +334,6 @@ pub enum ConsentEligibility {
 }
 
 impl ConsentOffer {
-    pub fn new(authority: ArtifactRef, session: ConsentSession, subject: ConsentSubject,
-        eligibility: ConsentEligibility, policy: &ConsentPolicy) -> Result<Self, String> {
-        let mut offer = Self { authority, session, subject, eligibility, offered_choices: Vec::new() };
-        offer.offered_choices = offer.choices(policy)?;
-        offer.validate(&offer.authority, policy)?;
-        Ok(offer)
-    }
-
-    pub fn native_application(authority: ArtifactRef, session: ConsentSession,
-        native_policy: NativeAppPolicy, policy: &ConsentPolicy) -> Result<Self, String> {
-        Self::new(authority, session, ConsentSubject::NativeApplication { bundle_id: native_policy.target.bundle_id.clone() },
-            ConsentEligibility::NativeApplication { native_policy }, policy)
-    }
-
     pub fn native_policy(&self) -> Option<&NativeAppPolicy> {
         match &self.eligibility { ConsentEligibility::NativeApplication { native_policy } => Some(native_policy), _ => None }
     }
@@ -530,36 +516,6 @@ pub struct ConsentPolicyAuthorization {
 pub struct CheckedRunInstall {
     pub call: ConsentEvidenceRef,
     pub result: ConsentEvidenceRef,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SelectedConsentBinding {
-    pub authority: ArtifactRef,
-    pub policy: ArtifactRef,
-    pub home_interface: InterfaceId,
-    pub client_interface: InterfaceId,
-}
-
-impl SelectedConsentBinding {
-    pub fn intake_checkpoint(&self, owner: &InterfaceId) -> Result<(String, octopus_interfaces::CheckpointBindingPolicySnapshot), String> {
-        self.validate()?;
-        require(owner != &self.home_interface && owner != &self.client_interface, "selected consent intake requires its original independent owner")?;
-        let binding: octopus_interfaces::CheckpointBindingPolicySnapshot = serde_json::from_value(serde_json::json!({
-            "inbound":{"interface":owner,"config":{"artifact_policy":{"mode":"allow","names":["application.consent.intake"],"namespaces":[]}}},
-            "outbound":[{"interface":self.home_interface,"config":{"artifact_policy":{"mode":"allow","names":["application.consent.intake"],"namespaces":[]}}}]
-        })).map_err(|e|e.to_string())?;
-        let digest = Sha256::digest(octopus_descriptors::canonical_bytes(&serde_json::to_value(&binding).map_err(|e|e.to_string())?));
-        Ok((format!("application_consent_intake_{}", hex::encode(digest)), binding))
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        for value in [self.authority.id.as_str(), self.policy.id.as_str(), self.home_interface.as_str(), self.client_interface.as_str()] {
-            exact_text(value)?;
-        }
-        require(self.authority.id != self.policy.id && self.home_interface != self.client_interface,
-            "selected consent requires distinct immutable authority/policy and Home/task client")
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

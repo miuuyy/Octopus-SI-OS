@@ -66,13 +66,6 @@ pub enum GuardianUserAuthorization {
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "lowercase")]
-pub enum GuardianAssessmentOutcome {
-    Allow,
-    Deny,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum GuardianAssessmentStatus {
     InProgress,
@@ -208,61 +201,6 @@ pub struct ExecApprovalRequestEvent {
     #[ts(optional)]
     pub available_decisions: Option<Vec<ReviewDecision>>,
     pub parsed_cmd: Vec<ParsedCommand>,
-}
-
-impl ExecApprovalRequestEvent {
-    pub fn effective_approval_id(&self) -> String {
-        self.approval_id
-            .clone()
-            .unwrap_or_else(|| self.call_id.clone())
-    }
-
-    pub fn effective_available_decisions(&self) -> Vec<ReviewDecision> {
-        match &self.available_decisions {
-            Some(decisions) => decisions.clone(),
-            None => Self::default_available_decisions(
-                self.network_approval_context.as_ref(),
-                self.proposed_execpolicy_amendment.as_ref(),
-                self.proposed_network_policy_amendments.as_deref(),
-                self.additional_permissions.as_ref(),
-            ),
-        }
-    }
-
-    pub fn default_available_decisions(
-        network_approval_context: Option<&NetworkApprovalContext>,
-        proposed_execpolicy_amendment: Option<&ExecPolicyAmendment>,
-        proposed_network_policy_amendments: Option<&[NetworkPolicyAmendment]>,
-        additional_permissions: Option<&AdditionalPermissionProfile>,
-    ) -> Vec<ReviewDecision> {
-        if network_approval_context.is_some() {
-            let mut decisions = vec![ReviewDecision::Approved, ReviewDecision::ApprovedForSession];
-            if let Some(amendment) = proposed_network_policy_amendments.and_then(|amendments| {
-                amendments
-                    .iter()
-                    .find(|amendment| amendment.action == NetworkPolicyRuleAction::Allow)
-            }) {
-                decisions.push(ReviewDecision::NetworkPolicyAmendment {
-                    network_policy_amendment: amendment.clone(),
-                });
-            }
-            decisions.push(ReviewDecision::Abort);
-            return decisions;
-        }
-
-        if additional_permissions.is_some() {
-            return vec![ReviewDecision::Approved, ReviewDecision::Abort];
-        }
-
-        let mut decisions = vec![ReviewDecision::Approved];
-        if let Some(prefix) = proposed_execpolicy_amendment {
-            decisions.push(ReviewDecision::ApprovedExecpolicyAmendment {
-                proposed_execpolicy_amendment: prefix.clone(),
-            });
-        }
-        decisions.push(ReviewDecision::Abort);
-        decisions
-    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]

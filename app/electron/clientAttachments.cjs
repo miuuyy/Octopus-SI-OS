@@ -1,4 +1,5 @@
 const { createPrivateDirectory, moveFile, openOwnedFile } = require("./windowsStorage.cjs");
+const { requiredString } = require("./projection/values.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash, randomBytes } = require("node:crypto");
@@ -182,7 +183,7 @@ function createClientAttachmentStagingStore({ root }) {
     const name = boundedString(request?.name, "attachment.name", 255);
     const label = boundedString(request?.label, "attachment.label", 160);
     const type = boundedString(request?.type || "application/octet-stream", "attachment.type", 160);
-    const size = boundedSize(request?.size, "attachment.size");
+    const size = nonNegativeInteger(request?.size, "attachment.size");
     const lastModified = nonNegativeInteger(request?.lastModified, "attachment.lastModified");
     if (size > MAX_SELECTED_FILE_BYTES) throw new Error(`Attachment '${name}' exceeds ${MAX_SELECTED_FILE_BYTES} bytes.`);
     const stageRoot = path.join(path.resolve(root()), "attachment-staging");
@@ -492,11 +493,6 @@ function owned(entries, owner, id) {
   return entry;
 }
 
-function boundedSize(value, field) {
-  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${field} must be a non-negative integer.`);
-  return value;
-}
-
 function nonNegativeInteger(value, field) {
   if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${field} must be a non-negative integer.`);
   return value;
@@ -506,12 +502,6 @@ function boundedString(value, field, maximum) {
   const output = typeof value === "string" ? value.trim() : "";
   if (!output) throw new Error(`${field} is required.`);
   if (output.length > maximum) throw new Error(`${field} exceeds ${maximum} characters.`);
-  return output;
-}
-
-function requiredString(value, field) {
-  const output = typeof value === "string" ? value.trim() : "";
-  if (!output) throw new Error(`${field} is required.`);
   return output;
 }
 

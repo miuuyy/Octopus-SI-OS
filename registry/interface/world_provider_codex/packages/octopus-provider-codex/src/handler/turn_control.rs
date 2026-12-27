@@ -468,102 +468,32 @@ impl CodexTurnControlBroker {
                     thread_id,
                     turn_id,
                 } => {
+                    let late_calls = None;
                     let output = output.upgrade();
                     let effect_guard = effect_gate.lock_owned().await;
                     if state.has_changed().unwrap_or(true) {
                         drop(effect_guard);
                         continue;
                     }
-                    let continuity = match output.as_ref() {
-                        Some(output) => output.continuity_snapshot(),
-                        None => continuity,
-                    };
-                    if let Err(error) = validate_pending_steer_target(
-                        &control, continuity.as_ref(), &thread_id, &turn_id,
-                        &pending_requests, &scope, &effect_guard, &turn_interrupted,
-                    ).await {
-                        return Ok(CodexTurnControlApplied {
-                            result: failed_control_result(
-                                &control,
-                                Some(thread_id),
-                                Some(turn_id),
-                                &error,
-                            ),
-                            disposition: CodexTurnControlDisposition::Applied,
+                    return self
+                        .apply_locked_active_turn_target(
+                            control,
+                            &mut before_external_effect,
+                            handle,
+                            request_ids,
+                            pending_requests,
+                            attachments,
+                            scope,
                             output,
-                            handoff_barrier: Some(handoff_barrier),
-                            durable_interrupt_handoff: None,
-                            effect_guard: Some(effect_guard),
-                        });
-                    }
-                    if control.requires_external_effect() {
-                        before_external_effect(CodexTurnControlEffectIntent::Initial)?;
-                    }
-                    let control = control.with_attachments(&attachments, &scope);
-                    let carried = control.carried_attachments();
-                    let ControlTargetApplication {
-                        mut result,
-                        disposition,
-                    } = apply_control_to_target(
-                        control,
-                        handle,
-                        request_ids,
-                        thread_id,
-                        turn_id,
-                        continuity,
-                        &mut before_external_effect,
-                    )
-                    .await?;
-                    if result.acknowledged && let Some(carried) = carried {
-                        carried.record(&attachments, &scope);
-                    }
-                    if result.acknowledged && result.action == "steer"
-                        && let Some(output) = &output {
-                        output.record_control_continuity(&result);
-                    }
-                    let mut durable_interrupt_handoff = None;
-                    if result.acknowledged && matches!(result.action.as_str(), "interrupt" | "stop")
-                    {
-                        turn_interrupted.store(true, std::sync::atomic::Ordering::Release);
-                        let retained_effect = retain_interrupted_effect_request(
-                            &pending_requests,
-                            &scope,
-                            result.thread_id.as_deref(),
-                            result.turn_id.as_deref(),
+                            continuity,
+                            handoff_barrier,
+                            effect_guard,
+                            turn_interrupted,
+                            thread_id,
+                            turn_id,
+                            late_calls,
                         )
                         .await;
-                        if !retained_effect {
-                            self.finish();
-                        }
-                        reconcile_interrupted_control_result(&mut result, retained_effect);
-                        if let Some(output) = &output {
-                            output.record_control_continuity(&result);
-                        }
-                        if retained_effect {
-                            let durable_handoff = ProviderHandoffBarrier::new();
-                            self.publish(CodexTurnControlTarget::InterruptedPending {
-                                output: output.as_ref().map(Arc::downgrade).unwrap_or_default(),
-                                durable_handoff: durable_handoff.clone(),
-                                thread_id: result
-                                    .thread_id
-                                    .clone()
-                                    .expect("acknowledged interrupt has thread id"),
-                                turn_id: result
-                                    .turn_id
-                                    .clone()
-                                    .expect("acknowledged interrupt has turn id"),
-                            });
-                            durable_interrupt_handoff = Some(durable_handoff);
-                        }
-                    }
-                    return Ok(CodexTurnControlApplied {
-                        result,
-                        disposition,
-                        output,
-                        handoff_barrier: Some(handoff_barrier),
-                        durable_interrupt_handoff,
-                        effect_guard: Some(effect_guard),
-                    });
                 }
                 CodexTurnControlTarget::Suspended {
                     handle,
@@ -586,102 +516,148 @@ impl CodexTurnControlBroker {
                         drop(effect_guard);
                         continue;
                     }
-                    if let Some(wake) = &late_calls {
-                        wake.hold_for_control(control.control_id());
-                    }
-                    let continuity = match output.as_ref() {
-                        Some(output) => output.continuity_snapshot(),
-                        None => continuity,
-                    };
-                    if let Err(error) = validate_pending_steer_target(
-                        &control, continuity.as_ref(), &thread_id, &turn_id,
-                        &pending_requests, &scope, &effect_guard, &turn_interrupted,
-                    ).await {
-                        return Ok(CodexTurnControlApplied {
-                            result: failed_control_result(
-                                &control,
-                                Some(thread_id),
-                                Some(turn_id),
-                                &error,
-                            ),
-                            disposition: CodexTurnControlDisposition::Applied,
+                    return self
+                        .apply_locked_active_turn_target(
+                            control,
+                            &mut before_external_effect,
+                            handle,
+                            request_ids,
+                            pending_requests,
+                            attachments,
+                            scope,
                             output,
-                            handoff_barrier: Some(handoff_barrier),
-                            durable_interrupt_handoff: None,
-                            effect_guard: Some(effect_guard),
-                        });
-                    }
-                    if control.requires_external_effect() {
-                        before_external_effect(CodexTurnControlEffectIntent::Initial)?;
-                    }
-                    let control = control.with_attachments(&attachments, &scope);
-                    let carried = control.carried_attachments();
-                    let ControlTargetApplication {
-                        mut result,
-                        disposition,
-                    } = apply_control_to_target(
-                        control,
-                        handle,
-                        request_ids,
-                        thread_id,
-                        turn_id,
-                        continuity,
-                        &mut before_external_effect,
-                    )
-                    .await?;
-                    if result.acknowledged && let Some(carried) = carried {
-                        carried.record(&attachments, &scope);
-                    }
-                    if result.acknowledged && result.action == "steer"
-                        && let Some(output) = &output {
-                        output.record_control_continuity(&result);
-                    }
-                    let mut durable_interrupt_handoff = None;
-                    if result.acknowledged && matches!(result.action.as_str(), "interrupt" | "stop")
-                    {
-                        turn_interrupted.store(true, std::sync::atomic::Ordering::Release);
-                        let retained_effect = retain_interrupted_effect_request(
-                            &pending_requests,
-                            &scope,
-                            result.thread_id.as_deref(),
-                            result.turn_id.as_deref(),
+                            continuity,
+                            handoff_barrier,
+                            effect_guard,
+                            turn_interrupted,
+                            thread_id,
+                            turn_id,
+                            late_calls,
                         )
                         .await;
-                        if !retained_effect {
-                            self.finish();
-                        }
-                        reconcile_interrupted_control_result(&mut result, retained_effect);
-                        if let Some(output) = &output {
-                            output.record_control_continuity(&result);
-                        }
-                        if retained_effect {
-                            let durable_handoff = ProviderHandoffBarrier::new();
-                            self.publish(CodexTurnControlTarget::InterruptedPending {
-                                output: output.as_ref().map(Arc::downgrade).unwrap_or_default(),
-                                durable_handoff: durable_handoff.clone(),
-                                thread_id: result
-                                    .thread_id
-                                    .clone()
-                                    .expect("acknowledged interrupt has thread id"),
-                                turn_id: result
-                                    .turn_id
-                                    .clone()
-                                    .expect("acknowledged interrupt has turn id"),
-                            });
-                            durable_interrupt_handoff = Some(durable_handoff);
-                        }
-                    }
-                    return Ok(CodexTurnControlApplied {
-                        result,
-                        disposition,
-                        output,
-                        handoff_barrier: Some(handoff_barrier),
-                        durable_interrupt_handoff,
-                        effect_guard: Some(effect_guard),
-                    });
                 }
             }
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn apply_locked_active_turn_target(
+        &self,
+        control: CodexTurnControl,
+        before_external_effect: &mut impl FnMut(CodexTurnControlEffectIntent) -> Result<(), String>,
+        handle: AppServerRequestHandle,
+        request_ids: Arc<std::sync::atomic::AtomicI64>,
+        pending_requests: PendingServerRequests,
+        attachments: SharedAttachments,
+        scope: TransportStateScope,
+        output: Option<Arc<ProviderOutputStream>>,
+        continuity: Option<CodexContinuityState>,
+        handoff_barrier: Arc<ProviderHandoffBarrier>,
+        effect_guard: tokio::sync::OwnedMutexGuard<()>,
+        turn_interrupted: Arc<std::sync::atomic::AtomicBool>,
+        thread_id: String,
+        turn_id: String,
+        late_calls: Option<Arc<LateCallWake>>,
+    ) -> Result<CodexTurnControlApplied, String> {
+        if let Some(wake) = &late_calls {
+            wake.hold_for_control(control.control_id());
+        }
+        let continuity = match output.as_ref() {
+            Some(output) => output.continuity_snapshot(),
+            None => continuity,
+        };
+        if let Err(error) = validate_pending_steer_target(
+            &control,
+            continuity.as_ref(),
+            &thread_id,
+            &turn_id,
+            &pending_requests,
+            &scope,
+            &effect_guard,
+            &turn_interrupted,
+        )
+        .await
+        {
+            return Ok(CodexTurnControlApplied {
+                result: failed_control_result(&control, Some(thread_id), Some(turn_id), &error),
+                disposition: CodexTurnControlDisposition::Applied,
+                output,
+                handoff_barrier: Some(handoff_barrier),
+                durable_interrupt_handoff: None,
+                effect_guard: Some(effect_guard),
+            });
+        }
+        if control.requires_external_effect() {
+            before_external_effect(CodexTurnControlEffectIntent::Initial)?;
+        }
+        let control = control.with_attachments(&attachments, &scope);
+        let carried = control.carried_attachments();
+        let ControlTargetApplication {
+            mut result,
+            disposition,
+        } = apply_control_to_target(
+            control,
+            handle,
+            request_ids,
+            thread_id,
+            turn_id,
+            continuity,
+            before_external_effect,
+        )
+        .await?;
+        if result.acknowledged
+            && let Some(carried) = carried
+        {
+            carried.record(&attachments, &scope);
+        }
+        if result.acknowledged
+            && result.action == "steer"
+            && let Some(output) = &output
+        {
+            output.record_control_continuity(&result);
+        }
+        let mut durable_interrupt_handoff = None;
+        if result.acknowledged && matches!(result.action.as_str(), "interrupt" | "stop") {
+            turn_interrupted.store(true, std::sync::atomic::Ordering::Release);
+            let retained_effect = retain_interrupted_effect_request(
+                &pending_requests,
+                &scope,
+                result.thread_id.as_deref(),
+                result.turn_id.as_deref(),
+            )
+            .await;
+            if !retained_effect {
+                self.finish();
+            }
+            reconcile_interrupted_control_result(&mut result, retained_effect);
+            if let Some(output) = &output {
+                output.record_control_continuity(&result);
+            }
+            if retained_effect {
+                let durable_handoff = ProviderHandoffBarrier::new();
+                self.publish(CodexTurnControlTarget::InterruptedPending {
+                    output: output.as_ref().map(Arc::downgrade).unwrap_or_default(),
+                    durable_handoff: durable_handoff.clone(),
+                    thread_id: result
+                        .thread_id
+                        .clone()
+                        .expect("acknowledged interrupt has thread id"),
+                    turn_id: result
+                        .turn_id
+                        .clone()
+                        .expect("acknowledged interrupt has turn id"),
+                });
+                durable_interrupt_handoff = Some(durable_handoff);
+            }
+        }
+        Ok(CodexTurnControlApplied {
+            result,
+            disposition,
+            output,
+            handoff_barrier: Some(handoff_barrier),
+            durable_interrupt_handoff,
+            effect_guard: Some(effect_guard),
+        })
     }
 }
 

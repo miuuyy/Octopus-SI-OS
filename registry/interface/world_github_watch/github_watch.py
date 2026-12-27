@@ -54,7 +54,6 @@ class Watcher:
         previous = self.read("state")
         candidate = previous or {"schema_version": 1, "identity": self.identity,
                                  "seeded_at": observed_at, "resources": {}, "watermarks": {}}
-        candidate = json.loads(json.dumps(candidate))
         notices, suppressed = [], 0
         ignored = {a.casefold() for a in self.c["ignore_comment_authors"]}
         for key, event in sorted(events.items()):

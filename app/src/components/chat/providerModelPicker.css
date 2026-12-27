@@ -189,7 +189,6 @@
   @keyframes provider-particles-enter { to { opacity: 1; } }
   @keyframes provider-burst { from { opacity: 0; transform: translate(-50%, -50%) scale(.25); } 22% { opacity: 1; transform: translate(-50%, -50%) scale(1.28); } to { opacity: 0; transform: translate(calc(-50% + var(--burst-x)), calc(-50% + var(--burst-y))) scale(.55); } }
   @keyframes provider-field-reveal { from { --provider-fill-reveal: 100%; } to { --provider-fill-reveal: 0%; } }
-  .provider-model-menu[data-view=advanced] > .provider-model-controls { display: none; }
   .provider-model-section-label { line-height: var(--text-sm--line-height, calc(1.25 / .875)); padding: 4px var(--padding-row-x, 8px); font-size: var(--text-xs); color: var(--color-text-description); }
   .provider-model-menu[data-reduced-motion=true], .provider-model-menu[data-reduced-motion=true] *, .provider-model-menu[data-reduced-motion=true] *::before { animation: none; transition: none; }
 

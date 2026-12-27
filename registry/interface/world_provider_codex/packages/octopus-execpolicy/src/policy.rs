@@ -3,13 +3,11 @@ use crate::error::Error;
 use crate::error::Result;
 use crate::executable_name::executable_path_lookup_key;
 use crate::rule::NetworkRule;
-use crate::rule::NetworkRuleProtocol;
 use crate::rule::PatternToken;
 use crate::rule::PrefixPattern;
 use crate::rule::PrefixRule;
 use crate::rule::RuleMatch;
 use crate::rule::RuleRef;
-use crate::rule::normalize_network_rule_host;
 use multimap::MultiMap;
 use octopus_util_abspath::AbsolutePathBuf;
 use serde::Deserialize;
@@ -108,56 +106,6 @@ impl Policy {
 
         self.rules_by_program.insert(first_token.clone(), rule);
         Ok(())
-    }
-
-    pub fn add_network_rule(
-        &mut self,
-        host: &str,
-        protocol: NetworkRuleProtocol,
-        decision: Decision,
-        justification: Option<String>,
-    ) -> Result<()> {
-        let host = normalize_network_rule_host(host)?;
-        if let Some(raw) = justification.as_deref()
-            && raw.trim().is_empty()
-        {
-            return Err(Error::InvalidRule(
-                "justification cannot be empty".to_string(),
-            ));
-        }
-        self.network_rules.push(NetworkRule {
-            host,
-            protocol,
-            decision,
-            justification,
-        });
-        Ok(())
-    }
-
-    pub fn merge_overlay(&self, overlay: &Policy) -> Policy {
-        let mut combined_rules = self.rules_by_program.clone();
-        for (program, rules) in overlay.rules_by_program.iter_all() {
-            for rule in rules {
-                combined_rules.insert(program.clone(), rule.clone());
-            }
-        }
-
-        let mut combined_network_rules = self.network_rules.clone();
-        combined_network_rules.extend(overlay.network_rules.iter().cloned());
-
-        let mut host_executables_by_name = self.host_executables_by_name.clone();
-        host_executables_by_name.extend(
-            overlay
-                .host_executables_by_name
-                .iter()
-                .map(|(name, paths)| (name.clone(), paths.clone())),
-        );
-
-        Policy::from_parts(
-            combined_rules,
-            combined_network_rules,
-            host_executables_by_name,
-        )
     }
 
     pub fn compiled_network_domains(&self) -> (Vec<String>, Vec<String>) {
@@ -335,12 +283,6 @@ pub struct Evaluation {
 }
 
 impl Evaluation {
-    pub fn is_match(&self) -> bool {
-        self.matched_rules
-            .iter()
-            .any(|rule_match| !matches!(rule_match, RuleMatch::HeuristicsRuleMatch { .. }))
-    }
-
     fn from_matches(matched_rules: Vec<RuleMatch>) -> Self {
         let decision = matched_rules.iter().map(RuleMatch::decision).max();
         #[allow(clippy::expect_used)]

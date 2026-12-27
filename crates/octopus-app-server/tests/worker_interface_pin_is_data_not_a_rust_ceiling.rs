@@ -7,7 +7,6 @@
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use octopus_app_server::{AuthoredBindings, SharedBlobs, SpineRootConfig, form_worker_run_policy};
@@ -21,15 +20,11 @@ use octopus_ledger::InMemoryBlobs;
 use octopus_policy::ArtifactAccess;
 use octopus_runtime::RunId;
 
-fn registry_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../registry")
-}
-
 const FLASH_WORKER: &str = "system_worker_flash";
 
 fn load_real_worker_policies()
 -> std::collections::BTreeMap<InterfaceId, octopus_policy::WorkerInterfacePolicy> {
-    let interface_root = registry_root().join("interface");
+    let interface_root = support::registry_root().join("interface");
     let interfaces = loader::load_kind::<InterfaceDescriptor>(&interface_root)
         .expect("registry/interface must parse through the strict loader");
     load_worker_interface_policies(&interface_root, &interfaces)
@@ -193,7 +188,7 @@ async fn non_coder_pins_hold_no_worktree_and_the_real_registry_boots() {
         line!()
     ));
     support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new("run_non_coder_boot"),
         blobs,
         interface_artifact_root: interface_artifact_root.clone(),
@@ -213,7 +208,7 @@ async fn the_formation_pin_carries_the_worker_pin_ceiling_hash() {
         line!()
     ));
     let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new("run_worker_pin_boot"),
         blobs,
         interface_artifact_root: interface_artifact_root.clone(),

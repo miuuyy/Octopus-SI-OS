@@ -255,13 +255,11 @@ impl RpcClient {
                         if let Err(err) =
                             handle_server_message(&pending_for_reader, &event_tx, message).await
                         {
-                            let _ = err;
-                            break None;
+                            break Some(err);
                         }
                     }
                     JsonRpcConnectionEvent::MalformedMessage { reason } => {
-                        let _ = reason;
-                        break None;
+                        break Some(reason);
                     }
                     JsonRpcConnectionEvent::Disconnected { reason } => {
                         break reason;

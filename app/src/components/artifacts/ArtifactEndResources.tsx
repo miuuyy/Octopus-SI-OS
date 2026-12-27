@@ -16,7 +16,7 @@ import {
   startArtifactFileDrag,
   type ArtifactFile,
 } from "./artifactFileOperations";
-import { artifactKindHint } from "./rendererRegistry";
+import { artifactKindHint, basename, firstText, object } from "./rendererRegistry";
 import type { ArtifactReference, ArtifactRendererKind } from "./types";
 
 export type ArtifactEndResource = {
@@ -53,8 +53,8 @@ export function ArtifactEndResources({ resources }: { resources: ArtifactEndReso
 
 export function artifactEndResourceFromMessage(message: ChatRenderMessage): ArtifactEndResource | null {
   if (!message.artifactId || message.role === "user" || message.eventKind !== "event") return null;
-  const event = record(message.eventData);
-  const media = record(event.media);
+  const event = object(message.eventData);
+  const media = object(event.media);
   const explicitFilename = firstText(
     media.name,
     event.file_name,
@@ -336,16 +336,4 @@ function revealLabel(t: Translate): string {
 function fileExtension(value: string): string {
   const index = value.lastIndexOf(".");
   return index < 0 ? "" : value.slice(index + 1);
-}
-
-function basename(value: string): string {
-  return value.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
-}
-
-function firstText(...values: unknown[]): string {
-  return values.find((value): value is string => typeof value === "string" && Boolean(value.trim()))?.trim() ?? "";
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }

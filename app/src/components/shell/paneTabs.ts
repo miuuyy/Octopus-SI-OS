@@ -108,7 +108,6 @@ export function usePaneTabModel<Tab extends PaneTabIdentity>(
       if (index < 0) return current;
       const withoutReplacement = current.tabs.filter((candidate) => candidate.id !== tab.id || candidate.id === tabId);
       const replacementIndex = withoutReplacement.findIndex((candidate) => candidate.id === tabId);
-      if (replacementIndex < 0) return current;
       const tabs = withoutReplacement.map((candidate, candidateIndex) => candidateIndex === replacementIndex ? tab : candidate);
       return {
         activeTabId: current.activeTabId === tabId ? tab.id : current.activeTabId,

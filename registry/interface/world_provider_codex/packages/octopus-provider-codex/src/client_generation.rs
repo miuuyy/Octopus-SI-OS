@@ -1,4 +1,4 @@
-use super::composer_prediction::{PredictionFailure, effect_rpc};
+use super::composer_prediction::{PredictionFailure, effect_rpc, persist_result};
 use super::*;
 use octopus_interface_transport::{InterfaceLiftContext, SystemInterfaceEmissionArtifact};
 use octopus_run_authoring::{CheckedRunEvidence, CheckedRunEvidenceReader, FileCheckedRunReader};
@@ -81,7 +81,7 @@ pub(crate) async fn run(
         .join(sequence.to_string());
     let receipt = root.join("result.json");
     let expected = json!({"request":request, "input":input.artifact});
-    let output = match std::fs::read(&receipt) {
+    let (output, failure) = match std::fs::read(&receipt) {
         Ok(bytes) => {
             let retained: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             if retained["request"] != expected["request"]
@@ -92,39 +92,55 @@ pub(crate) async fn run(
                     "client generation receipt has a different input or invalid result".into(),
                 );
             }
-            retained
+            (retained, None)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let text = source_text(ctx, input, &request, sequence)?;
             let mut output = expected;
             output["result"] = json!({"ok":false,"error":"Client generation was interrupted before its result was saved; the model request will not be repeated."});
-            persist(&root, &receipt, &output)?;
+            persist_result(&root, &receipt, &output)?;
             let result = driver
                 .generate_client_text(input, &request, text, &ctx.cancel)
                 .await;
-            output["result"] = match result {
-                Ok(value) => json!({"ok":true,"value":value}),
-                Err(error) => json!({"ok":false,"error":error.to_string()}),
+            let (value, failure) = match result {
+                Ok(value) => (json!({"ok":true,"value":value}), None),
+                Err(error) => (
+                    json!({"ok":false,"error":error.to_string()}),
+                    error.retires_driver().then_some(error),
+                ),
             };
-            persist(&root, &receipt, &output)?;
-            output
+            output["result"] = value;
+            persist_result(&root, &receipt, &output).map_err(|e| match failure.as_ref() {
+                Some(failure) => PredictionFailure::UnsettledFatal(format!("{failure}; result: {e}")),
+                None => PredictionFailure::Boundary(e),
+            })?;
+            (output, failure)
         }
         Err(error) => return Err(error.to_string().into()),
     };
-    let artifact = InterfaceArtifactFile::write(
-        root,
-        RESULT_LABEL,
-        &serde_json::to_vec(&output).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    ctx.hand_system_emission(
-        SystemInterfaceEmissionArtifact::Materialized(artifact),
-        sequence,
-        request.reply_to,
-    )
-    .await
-    .map_err(PredictionFailure::Boundary)?;
-    Ok(())
+    let result_error = |failure: Option<&PredictionFailure>, message: String| match failure {
+        Some(failure) => PredictionFailure::UnsettledFatal(format!("{failure}; result: {message}")),
+        None => PredictionFailure::Boundary(message),
+    };
+    let bytes = serde_json::to_vec(&output)
+        .map_err(|e| result_error(failure.as_ref(), e.to_string()))?;
+    let artifact = InterfaceArtifactFile::write(root, RESULT_LABEL, &bytes)
+        .map_err(|e| result_error(failure.as_ref(), e.to_string()))?;
+    let verdict = ctx
+        .hand_system_emission(
+            SystemInterfaceEmissionArtifact::Materialized(artifact),
+            sequence,
+            request.reply_to,
+        )
+        .await
+        .map_err(|e| result_error(failure.as_ref(), e))?;
+    match verdict {
+        octopus_interfaces::DeliveryVerdict::Admitted { .. } => failure.map_or(Ok(()), Err),
+        other => Err(result_error(
+            failure.as_ref(),
+            format!("client generation result was not admitted: {other:?}"),
+        )),
+    }
 }
 
 fn source_text(
@@ -171,19 +187,6 @@ fn source_text(
         serde_json::to_string(&json!({"text":excerpt,"truncated":excerpt.len() < text.len()}))
             .map_err(|e| e.to_string())?,
     )
-}
-
-fn persist(root: &Path, receipt: &Path, output: &Value) -> Result<(), String> {
-    use std::io::Write;
-    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
-    let temporary = root.join("result.tmp");
-    let mut file = std::fs::File::create(&temporary).map_err(|e| e.to_string())?;
-    file.write_all(&serde_json::to_vec(output).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    std::fs::rename(temporary, receipt).map_err(|e| e.to_string())?;
-    octopus_file_storage::sync_directory_ordered(root)
-        .map_err(|e| e.to_string())
 }
 
 impl CodexAppServerInterfaceDriver {
@@ -285,8 +288,24 @@ impl CodexAppServerInterfaceDriver {
                         if value["params"]["threadId"] == thread { return Err("client generation requested a tool with no tool grant".into()); }
                         deferred.push(AppServerEvent::ServerRequest(request));
                     }
-                    Some(AppServerEvent::Disconnected { message }) => return Err(PredictionFailure::Transport(message)),
-                    Some(AppServerEvent::Lagged { skipped }) => return Err(PredictionFailure::Integrity(format!("client generation lost {skipped} events"))),
+                    Some(event @ AppServerEvent::Disconnected { .. }) => {
+                        let AppServerEvent::Disconnected { message } = &event else {
+                            unreachable!()
+                        };
+                        let error = PredictionFailure::Transport(message.clone());
+                        deferred.push(event);
+                        return Err(error);
+                    }
+                    Some(event @ AppServerEvent::Lagged { .. }) => {
+                        let AppServerEvent::Lagged { skipped } = &event else {
+                            unreachable!()
+                        };
+                        let error = PredictionFailure::Integrity(format!(
+                            "client generation lost {skipped} events"
+                        ));
+                        deferred.push(event);
+                        return Err(error);
+                    }
                     None => return Err(PredictionFailure::Transport("client generation connection closed".into())),
                     Some(event) => deferred.push(event),
                 }
@@ -322,9 +341,30 @@ impl CodexAppServerInterfaceDriver {
         )
         .await;
         client.restore_ready_events(deferred);
-        interrupted?;
-        closed?;
-        operation
+        let combine_cleanup = |primary: PredictionFailure, cleanup: PredictionFailure| {
+            let message = format!("{primary}; cleanup: {cleanup}");
+            match primary {
+                PredictionFailure::Transport(_) => PredictionFailure::Transport(message),
+                PredictionFailure::UnknownEffect(_) => PredictionFailure::UnknownEffect(message),
+                PredictionFailure::Integrity(_) => PredictionFailure::Integrity(message),
+                PredictionFailure::UnsettledFatal(_) => PredictionFailure::UnsettledFatal(message),
+                _ => cleanup,
+            }
+        };
+        let mut result = operation;
+        if let Err(cleanup) = interrupted {
+            result = Err(match result {
+                Err(primary) if primary.retires_driver() => combine_cleanup(primary, cleanup),
+                _ => cleanup,
+            });
+        }
+        if let Err(cleanup) = closed {
+            result = Err(match result {
+                Err(primary) if primary.retires_driver() => combine_cleanup(primary, cleanup),
+                _ => cleanup,
+            });
+        }
+        result
     }
 }
 
@@ -493,5 +533,91 @@ mod tests {
                 Some("thread/unsubscribe")
             );
         }
+    }
+
+    #[tokio::test]
+    async fn client_generation_restores_disconnected_event_and_retires_driver() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut socket = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+                .await
+                .unwrap();
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let request: Value = serde_json::from_str(&text).unwrap();
+                if request.get("id").is_none() {
+                    continue;
+                }
+                let method = request["method"].as_str().unwrap();
+                let result = match method {
+                    "initialize" => json!({"userAgent":"test","codexHome":"/tmp"}),
+                    "thread/start" => json!({"thread":{"id":"temporary"},"model":"chosen-model"}),
+                    "turn/start" => json!({"turn":{"id":"generation"}}),
+                    _ => break,
+                };
+                socket
+                    .send(Message::Text(json!({"id":request["id"],"result":result}).to_string().into()))
+                    .await
+                    .unwrap();
+                if method == "turn/start" {
+                    let _ = socket.close(None).await;
+                    break;
+                }
+            }
+        });
+        let client = crate::RemoteAppServerClient::connect(crate::RemoteAppServerConnectArgs {
+            endpoint: crate::RemoteAppServerEndpoint::WebSocket {
+                websocket_url: format!("ws://{address}"),
+                auth_token: None,
+            },
+            client_name: "test".into(),
+            client_version: "0".into(),
+            experimental_api: true,
+            mcp_server_openai_form_elicitation: false,
+            opt_out_notification_methods: Vec::new(),
+            channel_capacity: 16,
+        })
+        .await
+        .unwrap();
+        let mut driver = CodexAppServerInterfaceDriver::new(AppServerClient::Remote(client));
+        driver.interface_private_config.insert("model".into(), json!("chosen-model"));
+        let root = tempfile::tempdir().unwrap();
+        let file = InterfaceArtifactFile::write(root.path().to_path_buf(), REQUEST_LABEL, b"{}").unwrap();
+        let mut grant = octopus_interfaces::GrantProjection::default();
+        grant.interface_policy.insert("provider".into(), BTreeMap::from([("models".into(), json!(["chosen-model"]))]));
+        let input = InterfaceInvocationEnvelope {
+            artifact: ArtifactRef { id: ArtifactId::new("request"), content: ContentHash::of_bytes(b"{}") },
+            artifact_file: file,
+            artifact_binding_payloads: Vec::new(),
+            metadata: Some(octopus_interfaces::InvocationMetadata::new(grant).with_runtime(
+                RuntimeInvocationMetadata {
+                    run: octopus_interfaces::RunId::new("title"),
+                    ee: octopus_descriptors::EeId::new("client"),
+                    worker: InterfaceId::new("worker"),
+                    checkpoint: octopus_descriptors::CheckpointId::new("input"),
+                    interface: InterfaceId::new("provider"),
+                    epoch: 0,
+                    run_record_hash: None,
+                },
+            )),
+        };
+        let request = GenerationRequest {
+            request_id: "title".into(),
+            reply_to: InterfaceId::new("result"),
+            source: input.artifact.clone(),
+            source_movement_seq: 1,
+            text_pointer: "/text".into(),
+            instructions: "Name the supplied text".into(),
+            output_schema: json!({"type":"object"}),
+        };
+        let err = driver
+            .generate_client_text(&input, &request, "bound".into(), &tokio_util::sync::CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(err.retires_driver(), "disconnect must retire driver: {err:?}");
+        assert!(err.result_admitted());
+        let restored = driver.client.lock().await.next_event().await;
+        assert!(matches!(restored, Some(AppServerEvent::Disconnected { .. })), "got {restored:?}");
+        server.await.unwrap();
     }
 }

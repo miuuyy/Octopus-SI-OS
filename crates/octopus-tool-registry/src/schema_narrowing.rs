@@ -156,10 +156,18 @@ fn has_semantic_keywords(map: &Map<String, Value>) -> bool {
     map.keys().any(|k| !is_annotation(k))
 }
 
+fn has_unknown_keyword(map: &Map<String, Value>) -> bool {
+    map.keys()
+        .any(|k| !is_annotation(k) && !is_known_semantic(k))
+}
+
 fn contains_ref(value: &Value) -> bool {
     match value {
         Value::Object(map) => {
-            map.contains_key("$ref") || map.values().any(contains_ref)
+            map.contains_key("$ref")
+                || map.contains_key("$dynamicRef")
+                || map.contains_key("$recursiveRef")
+                || map.values().any(contains_ref)
         }
         Value::Array(items) => items.iter().any(contains_ref),
         _ => false,
@@ -313,27 +321,8 @@ fn object_schema_narrows(
     orig_root: &Value,
     depth: usize,
 ) -> bool {
-    // Reject unknown keywords unless identically matched with no `$ref`s.
-    let copy_unknown: BTreeSet<&str> = copy_obj
-        .keys()
-        .map(String::as_str)
-        .filter(|k| !is_annotation(k) && !is_known_semantic(k))
-        .collect();
-    let orig_unknown: BTreeSet<&str> = orig_obj
-        .keys()
-        .map(String::as_str)
-        .filter(|k| !is_annotation(k) && !is_known_semantic(k))
-        .collect();
-    if copy_unknown != orig_unknown {
+    if has_unknown_keyword(copy_obj) || has_unknown_keyword(orig_obj) {
         return false;
-    }
-    for key in &orig_unknown {
-        let (Some(cv), Some(ov)) = (copy_obj.get(*key), orig_obj.get(*key)) else {
-            return false;
-        };
-        if cv != ov || contains_ref(cv) {
-            return false;
-        }
     }
 
     // Expand `copy`'s `$ref` + `allOf` conjuncts.
@@ -350,6 +339,9 @@ fn object_schema_narrows(
         .iter()
         .filter_map(|c| c.as_value().as_object())
         .collect();
+    if copy_maps.iter().any(|c| has_unknown_keyword(c)) {
+        return false;
+    }
 
     // If every branch of a disjunctive `anyOf`/`oneOf` inside `copy` independently narrows
     // the full `original` schema, then `L(copy) ⊆ ⋃ L(branch) ⊆ L(original)`.

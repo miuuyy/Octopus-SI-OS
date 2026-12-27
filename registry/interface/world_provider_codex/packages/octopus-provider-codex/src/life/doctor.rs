@@ -60,7 +60,7 @@ pub(crate) fn validate_provider_descriptor_contract(
             ));
         }
     };
-    validate_codex_projection_descriptor_contract(descriptor).map_err(|error| {
+    codex_projection_output_labels(descriptor).map_err(|error| {
         format!(
             "codex interface '{}' projection contract is invalid: {error}",
             descriptor.id

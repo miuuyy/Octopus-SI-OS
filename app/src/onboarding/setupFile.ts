@@ -13,6 +13,7 @@ import {
   PROJECT_COLORS,
   PROJECT_ICONS,
   SAFE_ID,
+  topologicalProjects,
   validateWorkspaceSetupDraft,
   type WorkspaceSetupCapability,
   type WorkspaceSetupCapabilityKind,
@@ -163,7 +164,7 @@ export function serializeSetupFile(file: SetupFile): string {
 export function setupFileFromDraft(value: WorkspaceSetupDraft): SetupFile {
   const draft = validateWorkspaceSetupDraft(value);
   const fileIds = projectFileIds(draft.projects);
-  const projects = orderedProjects(draft.projects).map((project) => ({
+  const projects = topologicalProjects(draft.projects).map((project) => ({
     id: required(fileIds.get(project.key)),
     parent: project.parentKey === null ? null : required(fileIds.get(project.parentKey)),
     name: project.name,
@@ -343,7 +344,7 @@ export function setupFileFromHome(sources: HomeSetupSources): SetupFile {
       name: String(root.name || scope.space_name || "My space").trim(),
       goal: String(root.goal || root.name || "My space").trim(),
     },
-    projects: orderedProjects(draftProjects).map((project) => ({
+    projects: topologicalProjects(draftProjects).map((project) => ({
       id: required(fileIds.get(project.key)),
       parent: project.parentKey === null ? null : required(fileIds.get(project.parentKey)),
       name: project.name,
@@ -499,26 +500,10 @@ function parseModel(value: unknown): SetupFileModel {
   };
 }
 
-function orderedProjects(projects: readonly WorkspaceSetupProject[]): WorkspaceSetupProject[] {
-  const placed = new Set<string>();
-  const ordered: WorkspaceSetupProject[] = [];
-  let pending = [...projects];
-  while (pending.length) {
-    const ready = pending.filter((project) => project.parentKey === null || placed.has(project.parentKey));
-    if (!ready.length) throw new Error("The project tree cannot be ordered.");
-    for (const project of ready) {
-      placed.add(project.key);
-      ordered.push(project);
-    }
-    pending = pending.filter((project) => !placed.has(project.key));
-  }
-  return ordered;
-}
-
 function projectFileIds(projects: readonly WorkspaceSetupProject[]): Map<string, string> {
   const used = new Set<string>();
   const ids = new Map<string, string>();
-  for (const project of orderedProjects(projects)) {
+  for (const project of topologicalProjects(projects)) {
     const base = slugify(project.name) || "project";
     let candidate = base;
     for (let suffix = 2; used.has(candidate); suffix += 1) candidate = `${base}-${suffix}`;

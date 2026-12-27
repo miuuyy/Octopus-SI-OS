@@ -8,66 +8,12 @@ use octopus_substrate_contract::permission_profile::PermissionProfile;
 use octopus_substrate_contract::shell_env_config::WindowsSandboxLevel;
 use octopus_util_abspath::AbsolutePathBuf;
 
-pub(crate) fn find_codex_home() -> std::io::Result<AbsolutePathBuf> {
-    let codex_home_env = std::env::var("CODEX_HOME")
-        .ok()
-        .filter(|val| !val.is_empty());
-    find_codex_home_from_env(codex_home_env.as_deref())
-}
-
-fn find_codex_home_from_env(codex_home_env: Option<&str>) -> std::io::Result<AbsolutePathBuf> {
-    match codex_home_env {
-        Some(val) => {
-            let path = PathBuf::from(val);
-            let metadata = std::fs::metadata(&path).map_err(|err| match err.kind() {
-                std::io::ErrorKind::NotFound => std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    format!("CODEX_HOME points to {val:?}, but that path does not exist"),
-                ),
-                _ => std::io::Error::new(
-                    err.kind(),
-                    format!("failed to read CODEX_HOME {val:?}: {err}"),
-                ),
-            })?;
-
-            if !metadata.is_dir() {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    format!("CODEX_HOME points to {val:?}, but that path is not a directory"),
-                ))
-            } else {
-                let canonical = octopus_util_abspath::canonicalize_path(&path).map_err(|err| {
-                    std::io::Error::new(
-                        err.kind(),
-                        format!("failed to canonicalize CODEX_HOME {val:?}: {err}"),
-                    )
-                })?;
-                AbsolutePathBuf::from_absolute_path(canonical)
-            }
-        }
-        None => {
-            let mut p = dirs::home_dir().ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "Could not find home directory",
-                )
-            })?;
-            p.push(".codex");
-            AbsolutePathBuf::from_absolute_path(p)
-        }
-    }
-}
-
 fn sandbox_dir(codex_home: &Path) -> PathBuf {
     codex_home.join(".sandbox")
 }
 
 fn sandbox_bin_dir(codex_home: &Path) -> PathBuf {
     codex_home.join(".sandbox-bin")
-}
-
-fn helper_bin_dir(codex_home: &Path) -> PathBuf {
-    sandbox_bin_dir(codex_home)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,7 +26,7 @@ pub(crate) fn resolve_exe_for_launch(source: &Path, codex_home: &Path) -> PathBu
     let Some(file_name) = source.file_name() else {
         return source.to_path_buf();
     };
-    let destination = helper_bin_dir(codex_home).join(file_name);
+    let destination = sandbox_bin_dir(codex_home).join(file_name);
     match copy_from_source_if_needed(source, &destination) {
         Ok(_) => destination,
         Err(err) => {
@@ -112,24 +58,18 @@ fn copy_from_source_if_needed(source: &Path, destination: &Path) -> std::io::Res
     })?;
     fs::create_dir_all(destination_dir)?;
 
-    let temp_path = tempfile::NamedTempFile::new_in(destination_dir)?.into_temp_path();
-    let temp_path_buf = temp_path.to_path_buf();
-
     let mut source_file = fs::File::open(source)?;
-    let mut temp_file = fs::OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .open(&temp_path_buf)?;
+    let mut temp_file = tempfile::NamedTempFile::new_in(destination_dir)?;
 
     std::io::copy(&mut source_file, &mut temp_file)?;
     temp_file.flush()?;
-    drop(temp_file);
+    let temp_path = temp_file.into_temp_path();
 
     if destination.exists() {
         fs::remove_file(destination)?;
     }
 
-    match fs::rename(&temp_path_buf, destination) {
+    match fs::rename(&temp_path, destination) {
         Ok(()) => Ok(CopyOutcome::ReCopied),
         Err(rename_err) => {
             if destination_is_fresh(source, destination)? {
@@ -191,23 +131,17 @@ pub(crate) fn create_windows_sandbox_command_args_for_permission_profile(
     deny_write_paths_override: &[AbsolutePathBuf],
     codex_home: &Path,
 ) -> Vec<String> {
-    let permission_profile_json = serde_json::to_string(permission_profile)
-        .unwrap_or_else(|err| panic!("failed to serialize permission profile: {err}"));
-    let env_json = serde_json::to_string(env_map)
-        .unwrap_or_else(|err| panic!("failed to serialize env: {err}"));
     let mut args = vec![
         CODEX_WINDOWS_SANDBOX_ARG1.to_string(),
         CODEX_HOME_FLAG.to_string(),
         codex_home.to_string_lossy().into_owned(),
         COMMAND_CWD_FLAG.to_string(),
         command_cwd.as_path().to_string_lossy().into_owned(),
-        PERMISSION_PROFILE_FLAG.to_string(),
-        permission_profile_json,
-        ENV_JSON_FLAG.to_string(),
-        env_json,
-        SANDBOX_LEVEL_FLAG.to_string(),
-        windows_sandbox_level.to_string(),
     ];
+    push_json_arg(&mut args, PERMISSION_PROFILE_FLAG, permission_profile);
+    push_json_arg(&mut args, ENV_JSON_FLAG, env_map);
+    args.push(SANDBOX_LEVEL_FLAG.to_string());
+    args.push(windows_sandbox_level.to_string());
     let workspace_roots = if workspace_roots.is_empty() {
         std::slice::from_ref(command_cwd)
     } else {

@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use octopus_app_server::{
@@ -10,10 +9,6 @@ use octopus_runtime::RunId;
 
 mod support;
 
-fn registry_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../registry")
-}
-
 #[tokio::test]
 async fn embedded_spine_drives_a_live_turn_through_the_shared_root() {
     let blobs: SharedBlobs = Arc::new(std::sync::Mutex::new(InMemoryBlobs::new()));
@@ -24,7 +19,7 @@ async fn embedded_spine_drives_a_live_turn_through_the_shared_root() {
     ));
 
     let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new("run_embedded_tui"),
         blobs: blobs.clone(),
         interface_artifact_root: interface_artifact_root.clone(),
@@ -51,7 +46,6 @@ async fn embedded_spine_drives_a_live_turn_through_the_shared_root() {
             std::process::id(),
             line!()
         )),
-        &blobs,
         &prompt,
     );
     let run = embedded.run.clone();
@@ -82,61 +76,6 @@ async fn embedded_spine_drives_a_live_turn_through_the_shared_root() {
 }
 
 #[tokio::test]
-async fn embedded_spine_admits_artifact_movement_without_mounted_interface_transport() {
-    let blobs: SharedBlobs = Arc::new(std::sync::Mutex::new(InMemoryBlobs::new()));
-    let interface_artifact_root = std::env::temp_dir().join(format!(
-        "octopus-app-server-test-artifacts-{}-{}",
-        std::process::id(),
-        line!()
-    ));
-    let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
-        run: RunId::new("run_embedded_tui_no_interface_transport"),
-        blobs: blobs.clone(),
-        interface_artifact_root: interface_artifact_root.clone(),
-        run_records_root: interface_artifact_root.join("runs"),
-        ee_instances_root: interface_artifact_root.join("ee_instances"),
-    })
-    .await
-    .expect("the spine must boot without mounting interface transport code");
-    support::write_terminal_run_record(
-        &embedded.interface_artifact_root,
-        &embedded.runtime,
-        &embedded.run,
-    );
-
-    let mut log = LiveMovementLog::new(InMemoryLog::new());
-    let submit = support::materialized_interface_arrival_submit_artifact(
-        &std::env::temp_dir().join(format!(
-            "octopus-app-server-test-arrivals-{}-{}",
-            std::process::id(),
-            line!()
-        )),
-        &blobs,
-        &serde_json::json!({"prompt":"hi"}),
-    );
-    let mut blob_handle = SharedBlobHandle::new(blobs.clone());
-    let outcome = admit_interface_artifact_arrival(
-        &embedded,
-        &mut log,
-        &mut blob_handle,
-        &submit,
-        &InterfaceId::new("world_operator_chat"),
-    )
-    .await
-    .expect("the act flows through runtime admission as artifact movement");
-
-    assert_eq!(
-        outcome.admission.records.first().map(|record| &record.run),
-        Some(&embedded.run)
-    );
-    assert!(
-        outcome.admission.first_outbound_artifact().is_some(),
-        "runtime admission succeeds or fails on artifact movement and grant, then records outbound transfers"
-    );
-}
-
-#[tokio::test]
 async fn failed_verifier_gate_records_durable_movements_and_no_mark() {
     use octopus_app_server::ArrivalError;
     use octopus_ledger::MovementKind;
@@ -148,7 +87,7 @@ async fn failed_verifier_gate_records_durable_movements_and_no_mark() {
         line!()
     ));
     let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new("run_embedded_failed_verification"),
         blobs: blobs.clone(),
         interface_artifact_root: interface_artifact_root.clone(),
@@ -176,7 +115,6 @@ async fn failed_verifier_gate_records_durable_movements_and_no_mark() {
             std::process::id(),
             line!()
         )),
-        &blobs,
         &serde_json::json!({"prompt":"hello from the TUI"}),
     );
     let mut blob_handle = SharedBlobHandle::new(blobs.clone());
@@ -267,7 +205,7 @@ async fn a_failed_verification_never_poisons_the_pair_for_retry() {
         line!()
     ));
     let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new("run_embedded_failed_then_retry"),
         blobs: blobs.clone(),
         interface_artifact_root: interface_artifact_root.clone(),
@@ -297,7 +235,6 @@ async fn a_failed_verification_never_poisons_the_pair_for_retry() {
             std::process::id(),
             line!()
         )),
-        &blobs,
         &serde_json::json!({"prompt":"hello from the TUI"}),
     );
     let error = admit_interface_artifact_arrival(
@@ -325,7 +262,6 @@ async fn a_failed_verification_never_poisons_the_pair_for_retry() {
             std::process::id(),
             line!()
         )),
-        &blobs,
         &serde_json::json!({"prompt":"the retry token 9b1"}),
     );
     admit_interface_artifact_arrival(
@@ -362,7 +298,7 @@ async fn passing_verifier_gate_records_the_mark_tick() {
         line!()
     ));
     let embedded = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new("run_embedded_passing_verification"),
         blobs: blobs.clone(),
         interface_artifact_root: interface_artifact_root.clone(),
@@ -390,7 +326,6 @@ async fn passing_verifier_gate_records_the_mark_tick() {
             std::process::id(),
             line!()
         )),
-        &blobs,
         &serde_json::json!({"prompt":"hello from the TUI"}),
     );
     let mut blob_handle = SharedBlobHandle::new(blobs.clone());
@@ -447,7 +382,7 @@ async fn passing_verifier_gate_records_the_mark_tick() {
     assert!(arrival.lamport < mark.lamport && mark.lamport < outbound.lamport);
 
     let resumed = support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: embedded.run.clone(),
         blobs: blobs.clone(),
         interface_artifact_root: interface_artifact_root.clone(),

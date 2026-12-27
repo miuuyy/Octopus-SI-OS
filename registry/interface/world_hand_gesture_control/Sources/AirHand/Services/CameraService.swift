@@ -9,7 +9,6 @@ struct CameraDevice: Identifiable, Equatable {
     var name: String
     var isExternal: Bool
     var isContinuityCamera: Bool
-    var isDeskView: Bool
     var kindLabel: String
 }
 
@@ -23,7 +22,6 @@ final class CameraService: NSObject, ObservableObject {
     @Published private(set) var activeDeviceName = "None"
     @Published private(set) var frameCount = 0
     @Published private(set) var videoAspectRatio: Double = 16.0 / 9.0
-    @Published private(set) var lastFrame: CGImage?
 
     let session = AVCaptureSession()
     var frameHandler: ((CMSampleBuffer) -> Void)?
@@ -35,7 +33,6 @@ final class CameraService: NSObject, ObservableObject {
     private var deliveredFrameCount = 0
     private var deliveredVideoAspectRatio = 16.0 / 9.0
     private let targetFrameRate: Double = 60
-    private let previewOnlyDiagnostic = false
 
     override init() {
         super.init()
@@ -95,7 +92,6 @@ final class CameraService: NSObject, ObservableObject {
                 name: $0.localizedName,
                 isExternal: Self.isExternal($0),
                 isContinuityCamera: $0.isContinuityCamera,
-                isDeskView: $0.deviceType == .deskViewCamera,
                 kindLabel: Self.kindLabel(for: $0)
             )
         }
@@ -181,7 +177,6 @@ final class CameraService: NSObject, ObservableObject {
                 self.activeDeviceName = device.localizedName
                 self.frameCount = 0
                 self.videoAspectRatio = 16.0 / 9.0
-                self.lastFrame = nil
                 self.errorMessage = nil
                 self.statusMessage = "Opening \(device.localizedName)"
             }
@@ -198,22 +193,20 @@ final class CameraService: NSObject, ObservableObject {
                 self.session.addInput(input)
                 self.currentInput = input
 
-                if !self.previewOnlyDiagnostic {
-                    let output = AVCaptureVideoDataOutput()
-                    output.alwaysDiscardsLateVideoFrames = true
-                    output.setSampleBufferDelegate(self, queue: self.videoQueue)
+                let output = AVCaptureVideoDataOutput()
+                output.alwaysDiscardsLateVideoFrames = true
+                output.setSampleBufferDelegate(self, queue: self.videoQueue)
 
-                    guard self.session.canAddOutput(output) else {
-                        self.finishConfigurationWithError("Cannot attach video output")
-                        return
-                    }
-                    self.session.addOutput(output)
+                guard self.session.canAddOutput(output) else {
+                    self.finishConfigurationWithError("Cannot attach video output")
+                    return
+                }
+                self.session.addOutput(output)
 
-                    if let connection = output.connection(with: .video) {
-                        connection.isEnabled = true
-                        if connection.isVideoMirroringSupported {
-                            connection.isVideoMirrored = false
-                        }
+                if let connection = output.connection(with: .video) {
+                    connection.isEnabled = true
+                    if connection.isVideoMirroringSupported {
+                        connection.isVideoMirrored = false
                     }
                 }
 
@@ -223,13 +216,9 @@ final class CameraService: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     self.errorMessage = nil
                     self.isRunning = self.session.isRunning
-                    if self.session.isRunning, self.previewOnlyDiagnostic {
-                        self.statusMessage = "Preview-only diagnostic: \(device.localizedName) \(configuredFormat)"
-                    } else {
-                        self.statusMessage = self.session.isRunning
-                            ? "Camera running: \(device.localizedName) \(configuredFormat)"
-                            : "Camera did not start: \(device.localizedName)"
-                    }
+                    self.statusMessage = self.session.isRunning
+                        ? "Camera running: \(device.localizedName) \(configuredFormat)"
+                        : "Camera did not start: \(device.localizedName)"
                 }
             } catch {
                 self.finishConfigurationWithError(error.localizedDescription)

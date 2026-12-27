@@ -1,11 +1,10 @@
 module.exports = { interfaceArtifactsProjection };
 
 const crypto = require("node:crypto");
-const fsSync = require("node:fs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { ARTIFACT_MANIFEST_PREVIEW_MAX_BYTES, ARTIFACT_PREVIEW_MAX_BYTES, INTERFACE_MEDIA_MAX_BYTES } = require("./constants.cjs");
-const { artifactAttachmentBytes, artifactMovementCoordinates, artifactPayloadFilename, artifactPayloadMimeType, compareMovementOrder, indexedUnsignedInteger, interfaceArtifactTransferTargetRow, ledgerRowsForRun, movementKindText, movementRunId, nestedArtifactMedia, normalizeIndexedProjectionMovement, openValidatedLedgerIndex, readStableContentAddressedArtifactBytes } = require("./movementRows.cjs");
+const { artifactAttachmentBytes, artifactMovementCoordinates, artifactPayloadFilename, artifactPayloadMimeType, compareMovementOrder, interfaceArtifactTransferTargetRow, ledgerRowsForRun, movementRunId, nestedArtifactMedia, normalizeIndexedProjectionMovement, openValidatedLedgerIndex, projectTailMovementRow, readStableContentAddressedArtifactBytes, scanMovementLedgerTail } = require("./movementRows.cjs");
 const { operatorChatAttachments } = require("./operatorChatEvents.cjs");
 const { baseInterfaceRows, interfaceActivationEntries, preserveProjectionEvidenceError } = require("./registryRows.cjs");
 const { arrayValue, contentHashHex, dedupeRows, interfaceArtifactTransferProjection, isAdmittedInterfaceArtifactMovement, ledgerArtifactId, ledgerArtifactLabel, limitRows, numberValue, objectOrEmpty, requiredContentHash, requiredString, stringValue, timestampOf } = require("./values.cjs");
@@ -133,40 +132,12 @@ function interfaceArtifactsProjection(store) {
   }
 
   async function readArtifactLedgerTail(ledgerPath, startOffset, expectedSeq, artifactId) {
-    const stat = await fs.stat(ledgerPath);
-    if (stat.size < startOffset) return null;
-    if (stat.size === startOffset) return [];
     const rows = [];
-    let pending = Buffer.alloc(0);
-    for await (const chunk of fsSync.createReadStream(ledgerPath, { start: startOffset })) {
-      const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-      let recordStart = 0;
-      for (;;) {
-        const newline = bytes.indexOf(0x0a, recordStart);
-        if (newline < 0) break;
-        const end = newline > recordStart && bytes[newline - 1] === 0x0d ? newline - 1 : newline;
-        const raw = bytes.subarray(recordStart, end);
-        recordStart = newline + 1;
-        if (!raw.length) continue;
-        const movement = store.parseCanonicalMovement(raw, ledgerPath, expectedSeq + 1);
-        const seq = indexedUnsignedInteger(movement?.seq);
-        if (seq === null || seq !== expectedSeq) return null;
-        expectedSeq += 1;
-        if (
-          ledgerArtifactId(movement) !== artifactId
-          || !isAdmittedInterfaceArtifactMovement(movement)
-        ) continue;
-        rows.push({
-          ...movement,
-          kind: movementKindText(movement.kind),
-          envelope_id: stringValue(movement.envelope_id ?? movement.id) || `movements:${seq + 1}`,
-          source_file: ledgerPath,
-          source_line: seq + 1,
-        });
-      }
-      pending = bytes.subarray(recordStart);
-    }
-    return rows;
+    const nextSeq = await scanMovementLedgerTail(store, ledgerPath, startOffset, expectedSeq, (movement, seq) => {
+      if (ledgerArtifactId(movement) !== artifactId || !isAdmittedInterfaceArtifactMovement(movement)) return;
+      rows.push(projectTailMovementRow(movement, ledgerPath, seq));
+    });
+    return nextSeq === null ? null : rows;
   }
 
   async function readIndexedInterfaceArtifactRows(
@@ -248,44 +219,19 @@ function interfaceArtifactsProjection(store) {
     afterSeq,
     outboundRecipientOnly = false,
   ) {
-    const stat = await fs.stat(ledgerPath);
-    if (stat.size < startOffset) return null;
-    if (stat.size === startOffset) return [];
     const rows = [];
-    let pending = Buffer.alloc(0);
-    for await (const chunk of fsSync.createReadStream(ledgerPath, { start: startOffset })) {
-      const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-      let recordStart = 0;
-      for (;;) {
-        const newline = bytes.indexOf(0x0a, recordStart);
-        if (newline < 0) break;
-        const end = newline > recordStart && bytes[newline - 1] === 0x0d ? newline - 1 : newline;
-        const raw = bytes.subarray(recordStart, end);
-        recordStart = newline + 1;
-        if (!raw.length) continue;
-        const movement = store.parseCanonicalMovement(raw, ledgerPath, expectedSeq + 1);
-        const seq = indexedUnsignedInteger(movement?.seq);
-        if (seq === null || seq !== expectedSeq) return null;
-        expectedSeq += 1;
-        const projected = {
-          ...movement,
-          kind: movementKindText(movement.kind),
-          envelope_id: stringValue(movement.envelope_id ?? movement.id) || `movements:${seq + 1}`,
-          source_file: ledgerPath,
-          source_line: seq + 1,
-        };
-        if (matchesInterfaceArtifactMovement(
-          projected,
-          runId,
-          interfaceId,
-          labels,
-          afterSeq,
-          outboundRecipientOnly,
-        )) rows.push(projected);
-      }
-      pending = bytes.subarray(recordStart);
-    }
-    return rows;
+    const nextSeq = await scanMovementLedgerTail(store, ledgerPath, startOffset, expectedSeq, (movement, seq) => {
+      const projected = projectTailMovementRow(movement, ledgerPath, seq);
+      if (matchesInterfaceArtifactMovement(
+        projected,
+        runId,
+        interfaceId,
+        labels,
+        afterSeq,
+        outboundRecipientOnly,
+      )) rows.push(projected);
+    });
+    return nextSeq === null ? null : rows;
   }
 
   function activityAttachments(payload, artifactId, label, createdAtMs) {
@@ -422,36 +368,72 @@ function interfaceArtifactsProjection(store) {
   }
 
   async function admittedToolResultMovement(projection, runId, callId) {
-    const index = await openValidatedLedgerIndex(projection);
-    let rows;
-    if (index) {
-      try {
-        rows = index.database.prepare(
-          `SELECT
-             seq, lamport, recorded_at_unix_ms, trace, kind, mark,
-             from_kind, from_id, to_kind, to_id,
-             artifact_id, artifact_content,
-             runtime_run, runtime_checkpoint, runtime_interface
-           FROM movements
-           WHERE runtime_run = ? AND kind = 'InterfaceOutbound' AND artifact_id LIKE '%.result:%'
-           ORDER BY seq ASC`,
-        ).all(runId).map((row) => normalizeIndexedProjectionMovement(row, index.ledgerPath));
-      } finally {
-        index.database.close();
-      }
-    } else {
+    let rows = await readIndexedToolResultRows(projection, runId);
+    if (rows === null) {
       await store.refreshLedgerProjection(projection);
       rows = projection.ledgerRows.filter((row) => (
         movementRunId(row) === runId
         && stringValue(row.kind) === "InterfaceOutbound"
         && ledgerArtifactLabel(row).endsWith(".result")
+        && isAdmittedInterfaceArtifactMovement(row)
       ));
     }
-    for (const row of rows.filter(isAdmittedInterfaceArtifactMovement)) {
+    for (const row of rows) {
       const payload = objectOrEmpty(await store.resolveLedgerArtifactPayload(row));
       if (stringValue(payload.call_id ?? payload.correlation_id) === callId) return row;
     }
     return null;
+  }
+
+  async function readIndexedToolResultRows(projection, runId) {
+    const index = await openValidatedLedgerIndex(projection);
+    if (!index) return null;
+    try {
+      const indexedRows = index.database.prepare(
+        `SELECT
+           seq, lamport, recorded_at_unix_ms, trace, kind, mark,
+           from_kind, from_id, to_kind, to_id,
+           artifact_id, artifact_content,
+           runtime_run, runtime_checkpoint, runtime_interface
+         FROM movements
+         WHERE runtime_run = ? AND kind = 'InterfaceOutbound' AND artifact_id LIKE '%.result:%'
+         ORDER BY seq ASC`,
+      ).all(runId).map((row) => normalizeIndexedProjectionMovement(row, index.ledgerPath));
+      const tail = await readToolResultLedgerTail(
+        index.ledgerPath,
+        index.durableEndOffset,
+        index.watermark,
+        runId,
+      );
+      if (tail === null) return null;
+      return [...indexedRows, ...tail]
+        .filter((row) => (
+          movementRunId(row) === runId
+          && stringValue(row.kind) === "InterfaceOutbound"
+          && ledgerArtifactLabel(row).endsWith(".result")
+          && isAdmittedInterfaceArtifactMovement(row)
+        ))
+        .sort(compareMovementOrder);
+    } catch (error) {
+      preserveProjectionEvidenceError(error);
+      return null;
+    } finally {
+      index.database.close();
+    }
+  }
+
+  async function readToolResultLedgerTail(ledgerPath, startOffset, expectedSeq, runId) {
+    const rows = [];
+    const nextSeq = await scanMovementLedgerTail(store, ledgerPath, startOffset, expectedSeq, (movement, seq) => {
+      const projected = projectTailMovementRow(movement, ledgerPath, seq);
+      if (
+        movementRunId(projected) === runId
+        && stringValue(projected.kind) === "InterfaceOutbound"
+        && ledgerArtifactLabel(projected).endsWith(".result")
+        && isAdmittedInterfaceArtifactMovement(projected)
+      ) rows.push(projected);
+    });
+    return nextSeq === null ? null : rows;
   }
 
   async function attachInterfaceArtifactTransferProjection(row, readinessCache) {

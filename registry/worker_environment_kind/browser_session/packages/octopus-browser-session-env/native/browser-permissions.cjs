@@ -1,14 +1,11 @@
 'use strict';
 
 const fs = require('node:fs/promises');
-const { createBrowserStorage } = require('./browser-storage.cjs');
+const { createBrowserStorage, canonical, canonicalDigest: hash, isExactObject } = require('./browser-storage.cjs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const canonical = value => Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object'
-  ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value);
-const hash = value => crypto.createHash('sha256').update(canonical(value)).digest('hex');
 function assert(ok, message) { if (!ok) throw Object.assign(new Error(message), { code: 'browser_permission_invalid' }); }
-function exact(value, fields) { assert(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key)), 'Browser permission fields differ'); }
+function exact(value, fields) { assert(isExactObject(value, fields), 'Browser permission fields differ'); }
 function text(value) { assert(typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= 4096 && value.trim() === value && !value.includes('\0'), 'Browser permission identity is invalid'); }
 function reference(value) { exact(value, ['id', 'content']); text(value.id); assert(Array.isArray(value.content) && value.content.length === 32 && value.content.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255), 'Browser permission artifact identity is invalid'); }
 function offer(request) {

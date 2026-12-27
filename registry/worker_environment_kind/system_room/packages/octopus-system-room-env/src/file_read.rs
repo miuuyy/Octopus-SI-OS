@@ -173,7 +173,14 @@ fn execute(
             let args: ReadArgs =
                 serde_json::from_value(arguments.clone()).map_err(|error| error.to_string())?;
             let path = admitted_path(&args.path, roots)?;
-            let mut file = crate::file_write::open_regular(&path).map_err(|error| error.to_string())?;
+            let mut file = crate::file_write::open_regular(&path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::IsADirectory {
+                    "file.read accepts regular files only; use file.list for directories"
+                        .to_string()
+                } else {
+                    error.to_string()
+                }
+            })?;
             let before = file.metadata().map_err(|error| error.to_string())?;
             if !before.is_file() {
                 return Err(

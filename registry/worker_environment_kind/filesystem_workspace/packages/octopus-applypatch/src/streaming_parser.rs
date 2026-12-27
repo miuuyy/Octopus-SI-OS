@@ -153,9 +153,15 @@ impl StreamingPatchParser {
 
     pub fn finish(&mut self) -> Result<Vec<Hunk>, ParseError> {
         if !self.line_buffer.is_empty() {
-            let line = std::mem::take(&mut self.line_buffer);
+            let mut line = std::mem::take(&mut self.line_buffer);
+            line.truncate(line.strip_suffix('\r').map_or(line.len(), str::len));
             self.line_number += 1;
-            if line.trim() == END_PATCH_MARKER {
+            if line.trim() == END_PATCH_MARKER
+                && !matches!(
+                    self.state.mode,
+                    StreamingParserMode::NotStarted | StreamingParserMode::EndedPatch
+                )
+            {
                 self.ensure_update_hunk_is_not_empty(line.trim())?;
                 self.state.mode = StreamingParserMode::EndedPatch;
             } else {
@@ -224,7 +230,7 @@ impl StreamingPatchParser {
                     line_number: self.line_number,
                 })
             }
-            StreamingParserMode::UpdateFile { hunk_line_number } => {
+            StreamingParserMode::UpdateFile { .. } => {
                 let update_line = line.trim_end();
                 if self.handle_hunk_headers_and_end_patch(update_line)? {
                     return Ok(());
@@ -255,7 +261,6 @@ impl StreamingPatchParser {
                         && let Some(move_to_path) = update_line.strip_prefix(MOVE_TO_MARKER)
                     {
                         *move_path = Some(PathBuf::from(move_to_path));
-                        self.state.mode = StreamingParserMode::UpdateFile { hunk_line_number };
                         return Ok(());
                     }
 
@@ -275,7 +280,6 @@ impl StreamingPatchParser {
 
                     if update_line == EMPTY_CHANGE_CONTEXT_MARKER {
                         chunks.push(UpdateFileChunk::default());
-                        self.state.mode = StreamingParserMode::UpdateFile { hunk_line_number };
                         return Ok(());
                     }
 
@@ -284,7 +288,6 @@ impl StreamingPatchParser {
                             change_context: Some(change_context.to_string()),
                             ..UpdateFileChunk::default()
                         });
-                        self.state.mode = StreamingParserMode::UpdateFile { hunk_line_number };
                         return Ok(());
                     }
 
@@ -300,7 +303,6 @@ impl StreamingPatchParser {
                         if let Some(chunk) = chunks.last_mut() {
                             chunk.is_end_of_file = true;
                         }
-                        self.state.mode = StreamingParserMode::UpdateFile { hunk_line_number };
                         return Ok(());
                     }
 
@@ -311,7 +313,6 @@ impl StreamingPatchParser {
                         if let Some(chunk) = chunks.last_mut() {
                             chunk.push_context_line(String::new());
                         }
-                        self.state.mode = StreamingParserMode::UpdateFile { hunk_line_number };
                         return Ok(());
                     }
 
@@ -322,7 +323,6 @@ impl StreamingPatchParser {
                         if let Some(chunk) = chunks.last_mut() {
                             chunk.push_context_line(line_to_add.to_string());
                         }
-                        self.state.mode = StreamingParserMode::UpdateFile { hunk_line_number };
                         return Ok(());
                     }
 
@@ -333,7 +333,6 @@ impl StreamingPatchParser {
                         if let Some(chunk) = chunks.last_mut() {
                             chunk.new_lines.push(line_to_add.to_string());
                         }
-                        self.state.mode = StreamingParserMode::UpdateFile { hunk_line_number };
                         return Ok(());
                     }
 
@@ -344,7 +343,6 @@ impl StreamingPatchParser {
                         if let Some(chunk) = chunks.last_mut() {
                             chunk.old_lines.push(line_to_remove.to_string());
                         }
-                        self.state.mode = StreamingParserMode::UpdateFile { hunk_line_number };
                         return Ok(());
                     }
 
@@ -917,6 +915,30 @@ mod tests {
                     .to_string(),
                 line_number: 4,
             })
+        );
+    }
+
+    #[test]
+    fn test_finish_validates_state_for_unterminated_end_patch_marker() {
+        let mut parser = StreamingPatchParser::default();
+        assert_eq!(parser.push_delta("*** End Patch"), Ok(vec![]));
+        assert_eq!(
+            parser.finish(),
+            Err(InvalidPatchError(
+                "The first line of the patch must be '*** Begin Patch'".to_string(),
+            ))
+        );
+
+        let mut parser = StreamingPatchParser::default();
+        assert_eq!(
+            parser.push_delta("*** Begin Patch\n*** End Patch\n*** End Patch"),
+            Ok(vec![])
+        );
+        assert_eq!(
+            parser.finish(),
+            Err(InvalidPatchError(
+                "The last line of the patch must be '*** End Patch'".to_string(),
+            ))
         );
     }
 }

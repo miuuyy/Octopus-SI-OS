@@ -23,6 +23,7 @@ import { useProjectionStructureGeneration } from "../projectionLive";
 import {
   OcAnimatedActionSlot,
   OcButton,
+  OcDialog,
   OcDialogFooter,
   OcEmptyState,
   OcIconButton,
@@ -42,7 +43,6 @@ import {
 import { Glyph, type GlyphName } from "./IconGlyphs";
 import { OctopusLoadingState } from "./OctopusLoadingLogo";
 import { PackageInstallReviewDialog } from "./applications/PackageInstallReviewDialog";
-import { SetupDialogShell } from "./SetupDialogShell";
 import { useAppErrorToast } from "../toasts";
 import { useTranslate, type Translate } from "../i18n/I18nProvider";
 import { driverCopy } from "../driverCopy";
@@ -683,7 +683,7 @@ export function DriversView({
           packages: installReview.install_packages ?? [],
         } : null}
       />
-      <SetupDialogShell open={Boolean(addingPreset)} busy={presetSaving} onClose={() => setAddingPreset(null)} ariaLabel={t("drivers.preset.aria")} panelClassName="max-w-md">
+      <OcDialog open={Boolean(addingPreset)} busy={presetSaving} onClose={() => setAddingPreset(null)} ariaLabel={t("drivers.preset.aria")} panelClassName="max-w-md">
         <div className="flex flex-col gap-4 p-5"><h2 className="text-lg font-medium">{t("drivers.preset.title", { name: addingPreset?.preset.name ?? "" })}</h2>
           <OcSelect label={t("drivers.preset.project")} value={presetProject} placeholder={t("drivers.preset.chooseProject")} options={projects.filter((project) => addingPreset?.preset.project_ee_ids.includes(project.ee_id)).map((project) => ({ value: project.ee_id, label: project.name }))} onChange={setPresetProject} />
           <OcSelect label={t("drivers.preset.provider")} value={presetProvider} placeholder={t("drivers.preset.chooseProvider")} options={presetProviders.map((provider) => ({ value: provider.id, label: provider.label }))} onChange={(value) => { setPresetProvider(value); setPresetEffort(presetProviders.find((provider) => provider.id === value)?.reasoningEffort ?? ""); }} />
@@ -691,7 +691,7 @@ export function DriversView({
           {selectedPresetModel?.supportedReasoningEfforts.length ? <OcSelect label={t("drivers.preset.reasoning")} value={presetEffort} options={selectedPresetModel.supportedReasoningEfforts.map((effort) => ({ value: effort, label: effort }))} onChange={setPresetEffort} /> : null}
           <OcDialogFooter><OcButton variant="secondary" onClick={() => setAddingPreset(null)} disabled={presetSaving}>{t("drivers.shared.cancel")}</OcButton><OcButton disabled={presetSaving || !presetProject || !selectedPresetModel} onClick={() => void addAgentPreset()}>{t("drivers.preset.add")}</OcButton></OcDialogFooter>
         </div>
-      </SetupDialogShell>
+      </OcDialog>
       <div className="relative h-full min-h-0">
         <div aria-hidden={Boolean(selected) || undefined} className={cx("h-full min-h-0", selected && "pointer-events-none invisible absolute inset-0")}>
           <CatalogRouteTransition className="h-full min-h-0" direction={routeDirection} viewKey={`drivers-${catalogView}`}>
@@ -1302,7 +1302,7 @@ function DriverRemovalDialog({ accessProfile, driver, lifecycle, onCancel, onCon
   const t = useTranslate();
   const busy = driverLifecycleBusy(lifecycle);
   return (
-    <SetupDialogShell ariaLabel={driver ? t("drivers.shared.removeNamed", { name: driver.name }) : t("drivers.remove.aria")} busy={Boolean(busy)} onClose={onCancel} open={Boolean(driver)} panelClassName="max-w-md">
+    <OcDialog ariaLabel={driver ? t("drivers.shared.removeNamed", { name: driver.name }) : t("drivers.remove.aria")} busy={Boolean(busy)} onClose={onCancel} open={Boolean(driver)} panelClassName="max-w-md">
       {driver ? (
         <>
           <div className="px-6 pt-8 pb-6">
@@ -1316,7 +1316,7 @@ function DriverRemovalDialog({ accessProfile, driver, lifecycle, onCancel, onCon
           </OcDialogFooter>
         </>
       ) : null}
-    </SetupDialogShell>
+    </OcDialog>
   );
 }
 
@@ -1351,7 +1351,7 @@ function DriverSetupDialog({
   const projectById = new Map(projects.map((project) => [project.ee_id, project]));
   const rootSlots = driver ? driverRootSlots(driver) : [];
   return (
-    <SetupDialogShell ariaLabel={driver ? t("drivers.setup.ariaNamed", { name: driver.name }) : t("drivers.setup.aria")} busy={saving} onClose={onCancel} open={Boolean(driver)} size="xwide">
+    <OcDialog ariaLabel={driver ? t("drivers.setup.ariaNamed", { name: driver.name }) : t("drivers.setup.aria")} busy={saving} onClose={onCancel} open={Boolean(driver)} size="xwide">
       {driver ? (
         <>
         <div className="flex items-start gap-4 px-6 pt-8 pb-6">
@@ -1423,7 +1423,7 @@ function DriverSetupDialog({
         </div>
         </>
       ) : null}
-    </SetupDialogShell>
+    </OcDialog>
   );
 }
 

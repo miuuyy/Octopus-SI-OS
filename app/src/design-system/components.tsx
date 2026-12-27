@@ -57,7 +57,6 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
 }
 
-export const OCTOPUS_COMPACT_SURFACE_CLASS = "border-default bg-surface-elevated-secondary relative flex w-full flex-col overflow-hidden rounded-[var(--radius-suggestion-menu,var(--radius-2xl))] border p-1 text-sm";
 export const OCTOPUS_FLOATING_SURFACE_CLASS = "group relative z-40 flex w-full flex-col overflow-hidden rounded-2xl bg-token-main-surface-primary/70 text-token-foreground shadow-lg ring-[0.5px] ring-token-border";
 export const OCTOPUS_WIDGET_SURFACE_CLASS = "group relative flex w-full flex-col overflow-hidden rounded-xl border border-token-foreground/5 bg-token-foreground/[0.01] text-token-foreground";
 
@@ -125,38 +124,6 @@ export function OcMenuMessage({ className, ...props }: HTMLAttributes<HTMLDivEle
         className,
       )}
     />
-  );
-}
-
-type OcMenuSettingRowProps = HTMLAttributes<HTMLDivElement> & {
-  description?: ReactNode;
-  label: ReactNode;
-  trailing: ReactNode;
-};
-
-export function OcMenuSettingRow({
-  className,
-  description,
-  label,
-  trailing,
-  ...props
-}: OcMenuSettingRowProps) {
-  return (
-    <div
-      {...props}
-      className={cx(
-        "oc-menu-setting-row no-drag flex w-full items-center gap-3 rounded-lg px-[var(--padding-row-x)] py-[var(--padding-row-y)] text-left text-sm text-token-foreground outline-hidden",
-        className,
-      )}
-    >
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="min-w-0 truncate">{label}</span>
-        {description == null ? null : (
-          <span className="min-w-0 truncate text-sm text-token-description-foreground">{description}</span>
-        )}
-      </span>
-      <span className="flex shrink-0 items-center">{trailing}</span>
-    </div>
   );
 }
 
@@ -252,37 +219,6 @@ export function OcMenuItem({
           {end}
         </span>
       )}
-    </button>
-  );
-}
-
-type OcCompactActionProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  trailing?: ReactNode;
-};
-
-export function OcCompactAction({
-  children,
-  className,
-  disabled,
-  trailing,
-  type = "button",
-  ...props
-}: OcCompactActionProps) {
-  return (
-    <button
-      {...props}
-      className={cx(
-        "oc-compact-action no-drag flex w-full shrink-0 items-center justify-between gap-1.5 overflow-hidden rounded-lg px-[var(--padding-row-x)] py-[var(--padding-row-y)] text-left text-sm outline-hidden",
-        disabled
-          ? "cursor-default opacity-50"
-          : "cursor-interaction opacity-75 hover:bg-token-list-hover-background hover:opacity-100 focus:bg-token-list-hover-background focus:opacity-100",
-        className,
-      )}
-      disabled={disabled}
-      type={type}
-    >
-      <span className="min-w-0 flex-1 truncate">{children}</span>
-      {trailing}
     </button>
   );
 }
@@ -404,7 +340,7 @@ export function OcIconButton({
   label,
   selected = false,
   tone = "neutral",
-  variant = "secondary",
+  variant = "ghost",
   size = "sm",
   className,
   type = "button",
@@ -412,6 +348,11 @@ export function OcIconButton({
   ...props
 }: OcIconButtonProps) {
   const tooltipLabel = title ?? label;
+  const variantClass = variant === "ghost"
+    ? "border-transparent text-token-icon-foreground enabled:hover:bg-primary-ghost-hover data-[state=open]:bg-primary-ghost-hover"
+    : tone === "danger"
+      ? OCTOPUS_BUTTON_DANGER_VARIANT[variant]
+      : OCTOPUS_BUTTON_VARIANT[variant];
   const button = appearance !== "default" ? <button
     {...props}
     aria-label={label}
@@ -427,7 +368,8 @@ export function OcIconButton({
       className={cx(
         "oc-icon-button-root",
         `oc-tone-${tone}`,
-        "no-drag cursor-interaction flex shrink-0 items-center justify-center rounded-lg border border-transparent text-token-icon-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0 disabled:cursor-default disabled:opacity-40 enabled:hover:bg-primary-ghost-hover data-[state=open]:bg-primary-ghost-hover",
+        "no-drag cursor-interaction flex shrink-0 items-center justify-center rounded-lg border focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0 disabled:cursor-default disabled:opacity-40",
+        variantClass,
         size === "xs" ? "size-token-button-composer-sm" : size === "md" ? "size-toolbar" : "size-token-button-composer",
         selected && "is-selected bg-token-foreground/10",
         className,
@@ -456,7 +398,6 @@ type OcSegmentedProps<T extends string> = {
   onChange: (next: T) => void;
   className?: string;
   size?: OcControlSize;
-  variant?: "default" | "form" | "ghost";
 };
 
 export function OcSegmented<T extends string>({
@@ -610,31 +551,6 @@ export function OcStatus({ label, detail, tone = "neutral", className }: OcStatu
   );
 }
 
-type OcSurfaceHeaderProps = {
-  kicker?: ReactNode;
-  title: ReactNode;
-  detail?: ReactNode;
-  actions?: ReactNode;
-  className?: string;
-};
-
-export function OcSurfaceHeader({ kicker, title, detail, actions, className }: OcSurfaceHeaderProps) {
-  return (
-    <header className={cx("oc-surface-header", className)} data-oc-surface-header>
-      <div className="oc-surface-header__copy">
-        {kicker ? <span>{kicker}</span> : null}
-        <strong>{title}</strong>
-        {detail ? <em>{detail}</em> : null}
-      </div>
-      {actions ? <div className="oc-surface-header__actions">{actions}</div> : null}
-    </header>
-  );
-}
-
-export function OcKbd({ children }: { children: ReactNode }) {
-  return <kbd className="oc-kbd">{children}</kbd>;
-}
-
 export type OcCheckboxProps = Omit<
   InputHTMLAttributes<HTMLInputElement>,
   "checked" | "children" | "onChange" | "readOnly" | "type"
@@ -713,47 +629,6 @@ export function OcCheckbox({
   );
 }
 
-export type OcSelectionCardProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
-  description?: ReactNode;
-  label: ReactNode;
-  selected: boolean;
-};
-
-export function OcSelectionCard({
-  className,
-  description,
-  disabled,
-  label,
-  selected,
-  type = "button",
-  ...props
-}: OcSelectionCardProps) {
-  return (
-    <button
-      {...props}
-      aria-pressed={selected}
-      className={cx(
-        "relative flex min-h-10 min-w-0 cursor-interaction items-center justify-center overflow-hidden rounded-xl border px-3 py-2 text-center text-sm leading-5 font-normal text-token-foreground outline-none focus-visible:ring-2 focus-visible:ring-token-focus-border disabled:cursor-not-allowed disabled:opacity-40",
-        selected
-          ? "border-token-foreground/20 bg-token-foreground/[0.06]"
-          : "border-token-border bg-token-main-surface-primary hover:bg-token-foreground/[0.03]",
-        Boolean(description) && "min-h-14",
-        className,
-      )}
-      data-oc-control="selection-card"
-      data-state={selected ? "selected" : "unselected"}
-      disabled={disabled}
-      type={type}
-    >
-      {selected ? <Glyph aria-hidden="true" className="absolute left-2 size-4 text-token-foreground" name="check" size={16} /> : null}
-      <span className="min-w-0 px-3">
-        <span className="block truncate">{label}</span>
-        {description ? <span className="mt-0.5 block line-clamp-2 text-xs leading-4 text-token-text-secondary">{description}</span> : null}
-      </span>
-    </button>
-  );
-}
-
 export type OcSwitchProps = {
   label: ReactNode;
   description?: ReactNode;
@@ -780,8 +655,8 @@ export function OcSwitch({
   checked,
 }: OcSwitchProps) {
   const generatedId = useId();
-  const labelId = id ?? `${generatedId}-label`;
-  const descriptionId = description ? `${generatedId}-description` : undefined;
+  const labelId = showLabel ? (id ?? `${generatedId}-label`) : undefined;
+  const descriptionId = showLabel && description ? `${generatedId}-description` : undefined;
   const state = checked ? "checked" : "unchecked";
   const neutralCheckedStyle = tone === "neutral" && checked
     ? {
@@ -885,7 +760,6 @@ export function OcSelect<T extends string>({
   id,
   disabled,
   title,
-  ...selectProps
 }: OcSelectProps<T>) {
   const generatedId = useId();
   const selectId = id ?? generatedId;
@@ -1307,87 +1181,6 @@ export function OcExpandableList<T>({
   );
 }
 
-export type OcTreePreviewItem = {
-  description?: ReactNode;
-  id: string;
-  label: ReactNode;
-  leading?: ReactNode;
-  meta?: ReactNode;
-  parentId?: string | null;
-};
-
-export type OcTreePreviewProps = Omit<HTMLAttributes<HTMLDivElement>, "children"> & {
-  items: readonly OcTreePreviewItem[];
-  label: string;
-};
-
-export function OcTreePreview({ items, label, className, ...props }: OcTreePreviewProps) {
-  const reducedMotion = useShouldReduceMotion();
-  const rows = useMemo(() => flattenTreePreviewItems(items), [items]);
-  const transition = reducedMotion ? { duration: 0 } : { duration: 0.3, ease: [0.19, 1, 0.22, 1] as const };
-  return (
-    <div {...props} aria-label={label} className={cx("flex min-w-0 flex-col gap-px", className)} data-oc-control="tree-preview" role="list">
-      <AnimatePresence initial={false}>
-        {rows.map(({ depth, item }) => (
-          <motion.div
-            animate={{ height: "auto", opacity: 1, transitionEnd: { overflow: "visible" } }}
-            className="overflow-hidden"
-            exit={{ height: 0, opacity: 0, overflow: "hidden" }}
-            initial={{ height: 0, opacity: 0 }}
-            key={item.id}
-            layout="position"
-            role="listitem"
-            transition={transition}
-          >
-            <div
-              className="flex min-h-[var(--height-token-row)] min-w-0 items-center gap-1 rounded-[var(--radius-token-row)] text-sm text-token-foreground"
-              style={depth > 0 ? { paddingLeft: depth * 14 } : undefined}
-            >
-              <span aria-hidden="true" className="flex size-[var(--height-token-row)] shrink-0 items-center justify-center">
-                {item.leading ?? <Glyph className="icon-xs text-token-text-secondary" name="folder" size={16} />}
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col py-1 pr-1">
-                <span className="min-w-0 truncate text-base text-token-foreground"><span className="sr-only">Level {depth + 1}. </span>{item.label}</span>
-                {item.description ? <span className="min-w-0 truncate text-xs text-token-description-foreground">{item.description}</span> : null}
-              </span>
-              {item.meta ? <span className="mr-2 shrink-0 text-xs text-token-text-secondary">{item.meta}</span> : null}
-            </div>
-          </motion.div>
-        ))}
-      </AnimatePresence>
-    </div>
-  );
-}
-
-function flattenTreePreviewItems(items: readonly OcTreePreviewItem[]): Array<{ item: OcTreePreviewItem; depth: number }> {
-  const knownIds = new Set(items.map((item) => item.id));
-  const childrenByParent = new Map<string, OcTreePreviewItem[]>();
-  for (const item of items) {
-    const parentId = item.parentId && knownIds.has(item.parentId) ? item.parentId : "";
-    const children = childrenByParent.get(parentId) ?? [];
-    children.push(item);
-    childrenByParent.set(parentId, children);
-  }
-  const rows: Array<{ item: OcTreePreviewItem; depth: number }> = [];
-  const visited = new Set<string>();
-  const visit = (parentId: string, depth: number) => {
-    for (const item of childrenByParent.get(parentId) ?? []) {
-      if (visited.has(item.id)) continue;
-      visited.add(item.id);
-      rows.push({ item, depth });
-      visit(item.id, depth + 1);
-    }
-  };
-  visit("", 0);
-  for (const item of items) {
-    if (visited.has(item.id)) continue;
-    visited.add(item.id);
-    rows.push({ item, depth: 0 });
-    visit(item.id, 1);
-  }
-  return rows;
-}
-
 export const OC_SEARCH_FIELD_CLASS = "no-drag flex h-8 min-w-0 items-center gap-2 rounded-full border border-token-input-border bg-token-input-background/90 px-2.5 py-0 text-base leading-[18px] backdrop-blur-sm electron:dark:bg-token-dropdown-background";
 const OC_SEARCH_FIELD_SIDEBAR_CLASS = "no-drag sidebar-item flex h-[var(--height-token-row)] min-w-0 items-center gap-2 rounded-[var(--radius-lg)] border-0 bg-background-secondary-soft-alpha ps-[var(--padding-row-cell-x,var(--padding-row-x))] pe-[var(--padding-row-cell-x,var(--padding-row-x))] py-0 text-base leading-[18px]";
 const OC_SEARCH_FIELD_SETTINGS_DIALOG_CLASS = "no-drag flex h-10 min-w-0 items-center gap-2 rounded-full border border-primary-outline bg-transparent px-3 py-0 text-sm leading-5";
@@ -1472,12 +1265,6 @@ export function OcSearchField({
       ) : trailing}
     </div>
   );
-}
-
-export type OcNumberFieldProps = Omit<OcTextFieldProps, "type">;
-
-export function OcNumberField(props: OcNumberFieldProps) {
-  return <OcTextField {...props} type="number" />;
 }
 
 export type OcSliderProps = Omit<
@@ -1896,9 +1683,7 @@ export function OcPopover({
     pointerEvents: "auto",
     transformOrigin: geometry?.transformOrigin ?? `${align === "end" ? "right" : align === "center" ? "center" : "left"} ${resolvedSide === "top" ? "bottom" : "top"}`,
     animation: "none",
-    "--radix-popover-content-available-height": `${geometry?.maxHeight ?? 0}px`,
-    "--radix-popover-content-available-width": `${geometry?.maxWidth ?? 0}px`,
-  } as CSSProperties;
+  };
 
   const portalContent = typeof document === "undefined" ? null : createPortal(
     <AnimatePresence initial={false}>

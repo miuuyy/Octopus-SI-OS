@@ -260,7 +260,7 @@ export async function readProviderInterfaces(): Promise<OctopusProviderInterface
   } catch (failure) {
     return {
       ...response,
-      error: response.error ?? `Provider usage projection unavailable: ${failure instanceof Error ? failure.message : String(failure)}`,
+      error: `Provider usage projection unavailable: ${failure instanceof Error ? failure.message : String(failure)}`,
     };
   }
 }
@@ -400,23 +400,12 @@ export async function readOperatorChatArtifacts(
   if (bridge?.readOperatorChatArtifacts) {
     return bridge.readOperatorChatArtifacts(request);
   }
-  if (import.meta.env.DEV) {
-    const response = await fetch(DEV_OPERATOR_CHAT_ARTIFACTS_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(request),
-    });
-    const payload = await response.json();
-    if (!response.ok) {
-      throw new Error(
-        typeof payload?.error === "string"
-          ? payload.error
-          : `operator chat artifact read failed: ${response.status}`,
-      );
-    }
-    return payload as OctopusOperatorChatArtifactsResponse;
-  }
-  throw new Error("no exact operator chat artifact reader is available");
+  return devPostRequest<OctopusOperatorChatArtifactsResponse>(
+    DEV_OPERATOR_CHAT_ARTIFACTS_URL,
+    request,
+    "no exact operator chat artifact reader is available",
+    "operator chat artifact read failed",
+  );
 }
 
 export async function submitOperatorTurnControl(
@@ -479,17 +468,12 @@ export async function submitOperatorSteer(request: OctopusChatSteerRequest): Pro
 export async function updateOperatorChatPins(request: OctopusChatPinsRequest): Promise<OctopusChatPinsResponse> {
   const bridge = window.octopusTransport;
   if (bridge?.updateChatPins) return bridge.updateChatPins(request);
-  if (!import.meta.env.DEV) throw new Error("no local operator chat editor is available");
-  const response = await fetch(DEV_CHAT_PINS_URL, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(request),
-  });
-  const payload = await response.json();
-  if (!response.ok) {
-    throw new Error(typeof payload?.error === "string" ? payload.error : `pin update failed: ${response.status}`);
-  }
-  return payload as OctopusChatPinsResponse;
+  return devPostRequest<OctopusChatPinsResponse>(
+    DEV_CHAT_PINS_URL,
+    request,
+    "no local operator chat editor is available",
+    "pin update failed",
+  );
 }
 
 export async function refreshProviderModels(
@@ -506,17 +490,12 @@ export async function submitInterfaceArtifact(request: OctopusInterfaceArtifactR
   if (window.octopusTransport?.submitInterfaceArtifact) {
     return window.octopusTransport.submitInterfaceArtifact(request);
   }
-  if (!import.meta.env.DEV) throw new Error("No interface artifact writer is available.");
-  const response = await fetch(DEV_INTERFACE_ARTIFACT_URL, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(request),
-  });
-  const payload = await response.json();
-  if (!response.ok) {
-    throw new Error(typeof payload?.error === "string" ? payload.error : `interface artifact submit failed: ${response.status}`);
-  }
-  return payload as OctopusInterfaceArtifactResponse;
+  return devPostRequest<OctopusInterfaceArtifactResponse>(
+    DEV_INTERFACE_ARTIFACT_URL,
+    request,
+    "No interface artifact writer is available.",
+    "interface artifact submit failed",
+  );
 }
 
 export async function transcribeDictation(request: OctopusDictationRequest): Promise<OctopusDictationResponse> {
@@ -549,14 +528,28 @@ export async function abortInterfaceArtifactStream(request: OctopusArtifactStrea
 }
 
 async function artifactStreamRequest<T>(operation: "begin" | "append" | "finalize" | "abort", request: unknown): Promise<T> {
-  if (!import.meta.env.DEV) throw new Error("No interface artifact stream transport is available.");
-  const response = await fetch(`${DEV_ARTIFACT_STREAM_URL}/${operation}`, {
+  return devPostRequest<T>(
+    `${DEV_ARTIFACT_STREAM_URL}/${operation}`,
+    request,
+    "No interface artifact stream transport is available.",
+    `artifact stream ${operation} failed`,
+  );
+}
+
+async function devPostRequest<T>(
+  url: string,
+  body: unknown,
+  unavailableMessage: string,
+  failurePrefix: string,
+): Promise<T> {
+  if (!import.meta.env.DEV) throw new Error(unavailableMessage);
+  const response = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(request),
+    body: JSON.stringify(body),
   });
   const payload = await response.json();
-  if (!response.ok) throw new Error(typeof payload?.error === "string" ? payload.error : `artifact stream ${operation} failed: ${response.status}`);
+  if (!response.ok) throw new Error(typeof payload?.error === "string" ? payload.error : `${failurePrefix}: ${response.status}`);
   return payload as T;
 }
 

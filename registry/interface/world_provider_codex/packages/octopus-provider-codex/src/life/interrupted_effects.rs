@@ -168,10 +168,6 @@ impl InterruptedEffectArbiter {
             InterruptedEffectPhase::Closing {
                 result_source_movement_seq: current_source,
                 ..
-            }
-            | InterruptedEffectPhase::Reconciled {
-                result_source_movement_seq: current_source,
-                ..
             } if *current_source == result_source_movement_seq => return Ok(true),
             _ => {
                 return Err(format!(
@@ -606,16 +602,8 @@ pub(crate) fn scan_provider_transport_dispatch_admissions(
     run: &RunId,
     source_movement_seq: u64,
 ) -> Result<ProviderTransportDispatchAdmissionScan, String> {
-    let (mut file, snapshot_len, max_row_bytes) = open_arbitration_snapshot(ctx)?;
-    let decoder = DurableMovementDecoder::for_log(&ctx.movements_path);
-    let (start_offset, expected_seq) = authoritative_source_scan_start(
-        ctx,
-        &mut file,
-        snapshot_len,
-        max_row_bytes,
-        &decoder,
-        source_movement_seq,
-    );
+    let (mut file, snapshot_len, max_row_bytes, decoder, start_offset, expected_seq) =
+        open_authoritative_source_scan(ctx, source_movement_seq)?;
     let mut source_verified = false;
     let mut admissions = Vec::new();
     let mut seen = BTreeSet::new();

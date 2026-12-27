@@ -321,6 +321,13 @@ class LifecycleDecisionVerifierTest(unittest.TestCase):
             },
         )
         self.assertTrue(admitted["passed"], admitted)
+        null_context = verify(
+            "pre_tool_use",
+            "allow",
+            body_patch={"additional_context_artifacts": None},
+        )
+        self.assertTrue(null_context["passed"], null_context)
+        self.assertEqual(null_context["details"]["additional_context_artifacts"], 0)
         refused_context = verify(
             "pre_compact",
             "continue",

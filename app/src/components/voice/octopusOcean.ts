@@ -33,7 +33,6 @@ type Obstacle = Rect & { element: Element; present: boolean; weight: number };
 
 type Octopus = {
   id: string;
-  slot: number;
   x: number;
   y: number;
   vx: number;
@@ -396,7 +395,6 @@ export function createOctopusOcean(
         const depth = layout === "home" ? HOME_DEPTHS[slot % HOME_DEPTHS.length] : { scale: 1, alpha: 1 };
         octopus = {
           id: creature.id,
-          slot,
           x: width / 2,
           y: height / 2,
           vx: 0,
@@ -428,7 +426,6 @@ export function createOctopusOcean(
         place(octopus);
         octopuses.set(creature.id, octopus);
       }
-      octopus.slot = slot;
       octopus.wanted = creature;
       if (octopus.colorSource !== creature.color) {
         octopus.colorSource = creature.color;

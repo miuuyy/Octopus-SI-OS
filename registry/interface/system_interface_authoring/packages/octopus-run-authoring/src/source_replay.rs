@@ -41,25 +41,26 @@ impl ProviderOutputHandoff {
         Ok(completed)
     }
 
-    fn completed_input_source_evidence(
-        &self, current_bytes: &[u8], sequence: u64, artifact: &ArtifactRef,
-    ) -> Result<Option<u64>, String> {
-        let limits = self.ctx.required_host_io_limits()?;
-        let (before, original) = self.checked_input_artifact_record(sequence, artifact)?;
-        self.checked_input_artifact_record(self.source_movement_seq, artifact)?;
-        let current = RunRecord::from_bytes(current_bytes).map_err(|error| error.to_string())?;
-        let provider_writer = CheckedRunWriter {
-            owner: self.config.provider_interface.clone(),
-            source: self.config.authoring_source_interface.clone(),
-            door: self.config.checkpoint_for_role(RunAuthoringCheckpointRole::AuthoringResult)?.interface().clone(),
-            tool: self.config.file_write_tool.clone(),
-            call_label: self.config.file_write_label.clone(),
-            result_label: self.config.file_write_result_label.clone(),
-        };
-        let mut writers = self.config.checkpoints.iter()
-            .filter_map(|checkpoint| checkpoint.owner_authoring.clone()).collect::<Vec<_>>();
+    pub(super) fn observe_checked_source_chain<T>(
+        &self,
+        config: &RunAuthoringConfig,
+        original: &RunRecord,
+        before: &[u8],
+        current: &[u8],
+        source_seq: u64,
+        short_circuit_equal: bool,
+        connection_config: Option<&RunAuthoringConfig>,
+        mut on_chain: impl FnMut(&CheckedRunWriter, Vec<CheckedRunTransition>) -> Result<T, CheckedRunError>,
+    ) -> Result<T, String> {
+        let provider_writer = writer_run::writer(config)?;
+        let mut writers = config
+            .checkpoints
+            .iter()
+            .filter_map(|checkpoint| checkpoint.owner_authoring.clone())
+            .collect::<Vec<_>>();
         writers.push(provider_writer.clone());
-        let writers = declared_writer_closure(&original, writers)?;
+        let writers = declared_writer_closure(original, writers)?;
+        let limits = self.ctx.required_host_io_limits()?;
         let evidence = CheckedRunEvidence {
             movements_path: &self.ctx.movements_path,
             ledger_index_path: &self.ctx.ledger_index_path,
@@ -68,12 +69,85 @@ impl ProviderOutputHandoff {
             max_manifest_bytes: limits.max_manifest_bytes,
             max_payload_bytes: limits.max_payload_bytes,
         };
-        stable_run_observation(&self.run_path, current_bytes, limits.max_payload_bytes, || {
-            let start = concurrent_writer_evidence_start(&evidence, &self.run_path, &original, &before, sequence, &writers)?;
-            let mut reader = FileCheckedRunReader::open(&evidence, Some(start))?.with_provider_context(&self.ctx);
-            let scan_start = reader.next_sequence();
-            let chain = checked_run_file_chain_with_reader(&mut reader, &self.run_path, &before,
-                CheckedRunTarget::Snapshot(current_bytes), start, scan_start, None, &writers, &[], None, None)?;
+        stable_run_observation(&self.run_path, current, limits.max_payload_bytes, || {
+            let chain = if short_circuit_equal && before == current {
+                Vec::new()
+            } else {
+                let start = concurrent_writer_evidence_start(
+                    &evidence,
+                    &self.run_path,
+                    original,
+                    before,
+                    source_seq,
+                    &writers,
+                )?;
+                let mut reader = FileCheckedRunReader::open(&evidence, Some(start))?
+                    .with_provider_context(&self.ctx);
+                let scan_start = reader.next_sequence();
+                checked_run_file_chain_with_reader(
+                    &mut reader,
+                    &self.run_path,
+                    before,
+                    CheckedRunTarget::Snapshot(current),
+                    start,
+                    scan_start,
+                    None,
+                    &writers,
+                    &[],
+                    connection_config,
+                    None,
+                )?
+            };
+            on_chain(&provider_writer, chain)
+        })
+        .map_err(String::from)
+    }
+
+    pub(super) fn validated_source_chain(
+        &self,
+        config: &RunAuthoringConfig,
+        original: &RunRecord,
+        before: &[u8],
+        current: &[u8],
+        source_seq: u64,
+        short_circuit_equal: bool,
+        connection_config: Option<&RunAuthoringConfig>,
+    ) -> Result<Vec<CheckedRunTransition>, String> {
+        let (provider_writer, chain) = self.observe_checked_source_chain(
+            config,
+            original,
+            before,
+            current,
+            source_seq,
+            short_circuit_equal,
+            connection_config,
+            |provider_writer, chain| Ok((provider_writer.clone(), chain)),
+        )?;
+        for transition in &chain {
+            if transition.writer == provider_writer {
+                validate_checked_provider_transition(transition)?;
+            } else {
+                validate_checked_owner_transition(transition)?;
+            }
+        }
+        Ok(chain)
+    }
+
+    fn completed_input_source_evidence(
+        &self, current_bytes: &[u8], sequence: u64, artifact: &ArtifactRef,
+    ) -> Result<Option<u64>, String> {
+        let (before, original) = self.checked_input_artifact_record(sequence, artifact)?;
+        self.checked_input_artifact_record(self.source_movement_seq, artifact)?;
+        let current = RunRecord::from_bytes(current_bytes).map_err(|error| error.to_string())?;
+        self.observe_checked_source_chain(
+            &self.config,
+            &original,
+            &before,
+            current_bytes,
+            sequence,
+            false,
+            None,
+            |provider_writer, chain| {
             let mut previous = persisted_pending_handoff(&original, &self.config.provider_interface)?;
             let mut sources = BTreeMap::new();
             if let Some(prior) = &previous {
@@ -83,7 +157,7 @@ impl ProviderOutputHandoff {
                 sources.insert(prior.source_movement_seq, prior.clone());
             }
             for transition in &chain {
-                if transition.writer == provider_writer {
+                if &transition.writer == provider_writer {
                     validate_checked_provider_transition(transition)?;
                 } else {
                     validate_checked_owner_transition(transition)?;
@@ -124,7 +198,7 @@ impl ProviderOutputHandoff {
             }
             self.admitted_replay_handoff(completed)?;
             Ok(Some(sequence))
-        }).map_err(String::from)
+        })
     }
 
     fn checked_input_artifact_record(
@@ -183,34 +257,15 @@ impl ProviderOutputHandoff {
         let (before, original) = self.checked_input_artifact_record(self.source_movement_seq, &source.artifact)?;
         let mut later_context = self.validate_completed_handoff_source(pending, &original)?;
         let prior = persisted_pending_handoff(&original, &self.config.provider_interface)?;
-        let provider_writer = CheckedRunWriter {
-            owner: self.config.provider_interface.clone(),
-            source: self.config.authoring_source_interface.clone(),
-            door: self.config.checkpoint_for_role(RunAuthoringCheckpointRole::AuthoringResult)?.interface().clone(),
-            tool: self.config.file_write_tool.clone(),
-            call_label: self.config.file_write_label.clone(),
-            result_label: self.config.file_write_result_label.clone(),
-        };
-        let mut writers = self.config.checkpoints.iter()
-            .filter_map(|checkpoint| checkpoint.owner_authoring.clone()).collect::<Vec<_>>();
-        writers.push(provider_writer.clone());
-        let writers = declared_writer_closure(&original, writers)?;
-        let limits = self.ctx.required_host_io_limits()?;
-        let evidence = CheckedRunEvidence {
-            movements_path: &self.ctx.movements_path,
-            ledger_index_path: &self.ctx.ledger_index_path,
-            blobs_dir: &self.ctx.blobs_dir,
-            max_control_frame_bytes: limits.max_control_frame_bytes,
-            max_manifest_bytes: limits.max_manifest_bytes,
-            max_payload_bytes: limits.max_payload_bytes,
-        };
-        let chain = stable_run_observation(&self.run_path, current, limits.max_payload_bytes, || {
-            let start = concurrent_writer_evidence_start(&evidence, &self.run_path, &original, &before, self.source_movement_seq, &writers)?;
-            let mut reader = FileCheckedRunReader::open(&evidence, Some(start))?.with_provider_context(&self.ctx);
-            let scan_start = reader.next_sequence();
-            checked_run_file_chain_with_reader(&mut reader, &self.run_path, &before,
-                CheckedRunTarget::Snapshot(current), start, scan_start, None, &writers, &[], None, None)
-        }).map_err(String::from)?;
+        let chain = self.validated_source_chain(
+            &self.config,
+            &original,
+            &before,
+            current,
+            self.source_movement_seq,
+            false,
+            None,
+        )?;
         if chain.is_empty() {
             return Err("overtaken provider source has no checked authoring chain".into());
         }
@@ -219,11 +274,6 @@ impl ProviderOutputHandoff {
         let mut later_sources = BTreeMap::new();
         let mut earlier_sources = BTreeMap::new();
         for transition in &chain {
-            if transition.writer == provider_writer {
-                validate_checked_provider_transition(transition)?;
-            } else {
-                validate_checked_owner_transition(transition)?;
-            }
             let record = RunRecord::from_bytes(&transition.after).map_err(|error| error.to_string())?;
             let next = persisted_pending_handoff(&record, &self.config.provider_interface)?
                 .ok_or("checked source replay lost its pending handoff")?;

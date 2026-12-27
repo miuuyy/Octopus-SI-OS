@@ -12,11 +12,11 @@
   "files": [
     {
       "path": "receiver.h",
-      "sha256": "909a5a4662614d299d9d554c9c05638c34f73351837c28b4f3fe98a73e64411b"
+      "sha256": "4d32e3444d9abe794a80be3cdbad3270efa6d3dbe07f189fb19b9efa0fb66667"
     },
     {
       "path": "receiver.mm",
-      "sha256": "ba0d4f27ced0fef702b070f877d04bf90f2c3a7f06d12001805cfea38a2df889"
+      "sha256": "bbf2c171df7ba5235eea2d2d65a941d152caa8f3d298af81c741ba3cdda74fdd"
     },
     {
       "path": "bootstrap.h",
@@ -24,7 +24,7 @@
     },
     {
       "path": "bootstrap.mm",
-      "sha256": "e13c21fec34541e11951861b0804bff8d9d365b06443133eb3ba279b256c4acc"
+      "sha256": "f81ff5b80ee21419312bd9f8bdac63cf7086e72436d0a090e8e6595494c6df1c"
     },
     {
       "path": "transport.h",
@@ -32,7 +32,7 @@
     },
     {
       "path": "binding.mm",
-      "sha256": "66ce2a178f41f965c5cd4e6ffa592fae5b85889ec6b50ac4505c7b766f609b14"
+      "sha256": "86444f9a8a05265c3877d7702bdb34034e881ee9c69e682b242da01c302fb08c"
     },
     {
       "path": "build.cjs",
@@ -40,15 +40,15 @@
     },
     {
       "path": "receiver-spec.mm",
-      "sha256": "a857b88e65bebcece4553aadbfdb16d5f68ae9002b6c151e5f42e0bc58355074"
+      "sha256": "cf7d70f06402b166106cad43c1a9e3d31935362d00fea33c7990909f24eb4e3f"
     },
     {
       "path": "stack.h",
-      "sha256": "ba46c2f8fb3d411c727d9173aa9f51b7566336bf1bb42c82fe2746681b9c330b"
+      "sha256": "b0a1a9f044ccb3f895ed523c9f47f15041f481f8812a06ca2379c1af2bb83e47"
     },
     {
       "path": "stack.mm",
-      "sha256": "d4868de16c10b2ba1ac5e0fff627426f715e997845831f0fff01d69c193742a2"
+      "sha256": "244756481d7f4ff12296d78ab42b87148b9160d113d102c816ed737f1c6c58e7"
     },
     {
       "path": "permissions.h",

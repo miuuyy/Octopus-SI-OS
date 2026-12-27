@@ -1,4 +1,3 @@
-use octopus_util_abspath::AbsolutePathBuf;
 use schemars::JsonSchema;
 use schemars::r#gen::SchemaGenerator;
 use schemars::schema::InstanceType;
@@ -8,8 +7,6 @@ use schemars::schema::SchemaObject;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
-use std::num::NonZeroU64;
-use std::time::Duration;
 use strum_macros::Display;
 use strum_macros::EnumIter;
 use ts_rs::TS;
@@ -219,67 +216,6 @@ impl WebSearchToolConfig {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq, JsonSchema, TS)]
-#[schemars(deny_unknown_fields)]
-pub struct WebSearchFilters {
-    pub allowed_domains: Option<Vec<String>>,
-}
-
-#[derive(
-    Debug, Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq, Display, JsonSchema, TS,
-)]
-#[serde(rename_all = "lowercase")]
-#[strum(serialize_all = "lowercase")]
-pub enum WebSearchUserLocationType {
-    #[default]
-    Approximate,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq, JsonSchema, TS)]
-#[schemars(deny_unknown_fields)]
-pub struct WebSearchUserLocation {
-    #[serde(default)]
-    pub r#type: WebSearchUserLocationType,
-    pub country: Option<String>,
-    pub region: Option<String>,
-    pub city: Option<String>,
-    pub timezone: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq, JsonSchema, TS)]
-#[schemars(deny_unknown_fields)]
-pub struct WebSearchConfig {
-    pub filters: Option<WebSearchFilters>,
-    pub user_location: Option<WebSearchUserLocation>,
-    pub search_context_size: Option<WebSearchContextSize>,
-}
-
-impl From<WebSearchLocation> for WebSearchUserLocation {
-    fn from(location: WebSearchLocation) -> Self {
-        Self {
-            r#type: WebSearchUserLocationType::Approximate,
-            country: location.country,
-            region: location.region,
-            city: location.city,
-            timezone: location.timezone,
-        }
-    }
-}
-
-impl From<WebSearchToolConfig> for WebSearchConfig {
-    fn from(config: WebSearchToolConfig) -> Self {
-        Self {
-            filters: config
-                .allowed_domains
-                .map(|allowed_domains| WebSearchFilters {
-                    allowed_domains: Some(allowed_domains),
-                }),
-            user_location: config.location.map(Into::into),
-            search_context_size: config.context_size,
-        }
-    }
-}
-
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Display, JsonSchema, TS)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
@@ -297,14 +233,6 @@ impl ServiceTier {
             Self::Flex => "flex",
         }
     }
-
-    pub fn from_request_value(value: &str) -> Option<Self> {
-        match value {
-            "fast" | "priority" => Some(Self::Fast),
-            "flex" => Some(Self::Flex),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Display, JsonSchema, TS)]
@@ -313,80 +241,6 @@ impl ServiceTier {
 pub enum ForcedLoginMethod {
     Chatgpt,
     Api,
-}
-
-const DEFAULT_PROVIDER_AUTH_TIMEOUT_MS: u64 = 5_000;
-const DEFAULT_PROVIDER_AUTH_REFRESH_INTERVAL_MS: u64 = 300_000;
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct ModelProviderAuthInfo {
-    pub command: String,
-
-    #[serde(default)]
-    pub args: Vec<String>,
-
-    #[serde(default = "default_provider_auth_timeout_ms")]
-    pub timeout_ms: NonZeroU64,
-
-    #[serde(default = "default_provider_auth_refresh_interval_ms")]
-    pub refresh_interval_ms: u64,
-
-    #[serde(default = "default_provider_auth_cwd")]
-    #[schemars(skip_serializing_if = "is_default_provider_auth_cwd")]
-    pub cwd: AbsolutePathBuf,
-}
-
-impl ModelProviderAuthInfo {
-    pub fn timeout(&self) -> Duration {
-        Duration::from_millis(self.timeout_ms.get())
-    }
-
-    pub fn refresh_interval(&self) -> Option<Duration> {
-        NonZeroU64::new(self.refresh_interval_ms).map(|value| Duration::from_millis(value.get()))
-    }
-}
-
-fn default_provider_auth_timeout_ms() -> NonZeroU64 {
-    non_zero_u64(
-        DEFAULT_PROVIDER_AUTH_TIMEOUT_MS,
-        "model_providers.<id>.auth.timeout_ms",
-    )
-}
-
-fn default_provider_auth_refresh_interval_ms() -> u64 {
-    DEFAULT_PROVIDER_AUTH_REFRESH_INTERVAL_MS
-}
-
-fn non_zero_u64(value: u64, field_name: &str) -> NonZeroU64 {
-    match NonZeroU64::new(value) {
-        Some(value) => value,
-        None => panic!("{field_name} must be non-zero"),
-    }
-}
-
-fn default_provider_auth_cwd() -> AbsolutePathBuf {
-    let deserializer = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(".");
-    if let Ok(cwd) = AbsolutePathBuf::deserialize(deserializer) {
-        return cwd;
-    }
-
-    match AbsolutePathBuf::current_dir() {
-        Ok(cwd) => cwd,
-        Err(err) => panic!("provider auth cwd must resolve: {err}"),
-    }
-}
-
-fn is_default_provider_auth_cwd(path: &AbsolutePathBuf) -> bool {
-    path == &default_provider_auth_cwd()
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Display, JsonSchema, TS)]
-#[serde(rename_all = "lowercase")]
-#[strum(serialize_all = "lowercase")]
-pub enum TrustLevel {
-    Trusted,
-    Untrusted,
 }
 
 #[derive(
@@ -403,37 +257,6 @@ pub enum ModeKind {
         alias = "custom"
     )]
     Default,
-    #[doc(hidden)]
-    #[serde(skip_serializing, skip_deserializing)]
-    #[schemars(skip)]
-    #[ts(skip)]
-    PairProgramming,
-    #[doc(hidden)]
-    #[serde(skip_serializing, skip_deserializing)]
-    #[schemars(skip)]
-    #[ts(skip)]
-    Execute,
-}
-
-pub const TUI_VISIBLE_COLLABORATION_MODES: [ModeKind; 2] = [ModeKind::Default, ModeKind::Plan];
-
-impl ModeKind {
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::Plan => "Plan",
-            Self::Default => "Default",
-            Self::PairProgramming => "Pair Programming",
-            Self::Execute => "Execute",
-        }
-    }
-
-    pub const fn is_tui_visible(self) -> bool {
-        matches!(self, Self::Plan | Self::Default)
-    }
-
-    pub const fn allows_request_user_input(self) -> bool {
-        matches!(self, Self::Plan)
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, JsonSchema, TS)]
@@ -441,58 +264,6 @@ impl ModeKind {
 pub struct CollaborationMode {
     pub mode: ModeKind,
     pub settings: Settings,
-}
-
-impl CollaborationMode {
-    fn settings_ref(&self) -> &Settings {
-        &self.settings
-    }
-
-    pub fn model(&self) -> &str {
-        self.settings_ref().model.as_str()
-    }
-
-    pub fn reasoning_effort(&self) -> Option<ReasoningEffort> {
-        self.settings_ref().reasoning_effort.clone()
-    }
-
-    pub fn with_updates(
-        &self,
-        model: Option<String>,
-        effort: Option<Option<ReasoningEffort>>,
-        developer_instructions: Option<Option<String>>,
-    ) -> Self {
-        let settings = self.settings_ref();
-        let updated_settings = Settings {
-            model: model.unwrap_or_else(|| settings.model.clone()),
-            reasoning_effort: effort.unwrap_or_else(|| settings.reasoning_effort.clone()),
-            developer_instructions: developer_instructions
-                .unwrap_or_else(|| settings.developer_instructions.clone()),
-        };
-
-        CollaborationMode {
-            mode: self.mode,
-            settings: updated_settings,
-        }
-    }
-
-    pub fn apply_mask(&self, mask: &CollaborationModeMask) -> Self {
-        let settings = self.settings_ref();
-        CollaborationMode {
-            mode: mask.mode.unwrap_or(self.mode),
-            settings: Settings {
-                model: mask.model.clone().unwrap_or_else(|| settings.model.clone()),
-                reasoning_effort: mask
-                    .reasoning_effort
-                    .clone()
-                    .unwrap_or_else(|| settings.reasoning_effort.clone()),
-                developer_instructions: mask
-                    .developer_instructions
-                    .clone()
-                    .unwrap_or_else(|| settings.developer_instructions.clone()),
-            },
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, JsonSchema, TS)]
@@ -515,35 +286,6 @@ pub struct CollaborationModeMask {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
-
-    #[test]
-    fn apply_mask_can_clear_optional_fields() {
-        let mode = CollaborationMode {
-            mode: ModeKind::Default,
-            settings: Settings {
-                model: "gpt-5.2-codex".to_string(),
-                reasoning_effort: Some(ReasoningEffort::High),
-                developer_instructions: Some("stay focused".to_string()),
-            },
-        };
-        let mask = CollaborationModeMask {
-            name: "Clear".to_string(),
-            mode: None,
-            model: None,
-            reasoning_effort: Some(None),
-            developer_instructions: Some(None),
-        };
-
-        let expected = CollaborationMode {
-            mode: ModeKind::Default,
-            settings: Settings {
-                model: "gpt-5.2-codex".to_string(),
-                reasoning_effort: None,
-                developer_instructions: None,
-            },
-        };
-        assert_eq!(expected, mode.apply_mask(&mask));
-    }
 
     #[test]
     fn mode_kind_deserializes_alias_values_to_default() {
@@ -577,19 +319,6 @@ mod tests {
             };
             assert_eq!(expected, reviewer);
         }
-    }
-
-    #[test]
-    fn tui_visible_collaboration_modes_match_mode_kind_visibility() {
-        let expected = [ModeKind::Default, ModeKind::Plan];
-        assert_eq!(expected, TUI_VISIBLE_COLLABORATION_MODES);
-
-        for mode in TUI_VISIBLE_COLLABORATION_MODES {
-            assert!(mode.is_tui_visible());
-        }
-
-        assert!(!ModeKind::PairProgramming.is_tui_visible());
-        assert!(!ModeKind::Execute.is_tui_visible());
     }
 
     #[test]

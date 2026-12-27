@@ -1,7 +1,7 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import { MessageContent } from "../chat/MessageContent";
 import { Glyph } from "../IconGlyphs";
-import { payloadText } from "./rendererRegistry";
+import { array, firstText, joinedText, notebookRecord, object, payloadText } from "./rendererRegistry";
 import type { ArtifactPreviewModel } from "./types";
 import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 
@@ -141,7 +141,7 @@ function NotebookPreview({ model }: { model: ArtifactPreviewModel }) {
 function NotebookCell({ cell, index, total }: { cell: unknown; index: number; total: number }) {
   const t = useTranslate();
   const row = object(cell);
-  const type = text(row.cell_type) || "raw";
+  const type = firstText(row.cell_type) || "raw";
   const source = joinedText(row.source);
   const outputs = array(row.outputs);
   const title = notebookCellTitle(row, type, index + 1, t);
@@ -168,11 +168,11 @@ function NotebookCell({ cell, index, total }: { cell: unknown; index: number; to
 function NotebookOutput({ output, outputIndex }: { output: unknown; outputIndex: number }) {
   const t = useTranslate();
   const row = object(output);
-  const outputType = text(row.output_type);
+  const outputType = firstText(row.output_type);
   if (outputType === "stream") return <pre className="artifact-notebook-output-text">{joinedText(row.text)}</pre>;
   if (outputType === "error") {
-    const name = text(row.ename) || t("artifacts.artifactPreview.errorFallback");
-    const value = text(row.evalue);
+    const name = firstText(row.ename) || t("artifacts.artifactPreview.errorFallback");
+    const value = firstText(row.evalue);
     const traceback = joinedText(row.traceback);
     return <div className="artifact-notebook-error"><strong>{name}{value ? `: ${value}` : ""}</strong>{traceback ? <pre>{traceback}</pre> : null}</div>;
   }
@@ -212,7 +212,7 @@ function documentPages(payload: unknown, fallback: string): string[] {
   const pages = array(record.pages).map((page) => {
     if (typeof page === "string") return page;
     const row = object(page);
-    return text(row.text) || text(row.content) || prettyJson(page);
+    return firstText(row.text, row.content) || prettyJson(page);
   }).filter(Boolean);
   if (pages.length) return pages;
   const source = payloadText(payload) || fallback;
@@ -220,18 +220,9 @@ function documentPages(payload: unknown, fallback: string): string[] {
   return split.length ? split : [source];
 }
 
-function notebookRecord(payload: unknown): { cells: unknown[] } | null {
-  const direct = object(payload);
-  if (Array.isArray(direct.cells)) return { cells: direct.cells };
-  const nested = object(direct.notebook);
-  if (Array.isArray(nested.cells)) return { cells: nested.cells };
-  const document = object(direct.document);
-  return Array.isArray(document.cells) ? { cells: document.cells } : null;
-}
-
 function notebookCellTitle(row: Record<string, unknown>, type: string, number: number, t: Translate): string {
   const metadata = object(row.metadata);
-  const configured = text(metadata.title) || text(metadata.cellTitle) || text(metadata.cell_title);
+  const configured = firstText(metadata.title, metadata.cellTitle, metadata.cell_title);
   if (configured) return configured;
   if (type === "markdown") {
     const heading = /^\s*#{1,6}\s+(.+)$/m.exec(joinedText(row.source))?.[1]?.trim();
@@ -268,23 +259,6 @@ function prettyJson(value: unknown): string {
   }
 }
 
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function array(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-function text(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-function joinedText(value: unknown): string {
-  if (typeof value === "string") return value;
-  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string").join("") : "";
-}
-
 function cellKey(cell: unknown, index: number): string {
-  return text(object(cell).id) || String(index);
+  return firstText(object(cell).id) || String(index);
 }

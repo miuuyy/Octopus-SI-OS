@@ -139,7 +139,7 @@ impl BlockedRequest {
             decision,
             source,
             port,
-            timestamp: unix_timestamp(),
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
         }
     }
 }
@@ -296,17 +296,13 @@ impl NetworkProxyState {
     }
 
     pub async fn force_reload(&self) -> Result<()> {
-        let previous_cfg = {
-            let guard = self.state.read().await;
-            guard.config.clone()
-        };
-
         match self.reloader.reload_now().await {
             Ok(mut new_state) => {
-                log_policy_changes(&previous_cfg, &new_state.config);
                 {
                     let mut guard = self.state.write().await;
-                    new_state.blocked = guard.blocked.clone();
+                    log_policy_changes(&guard.config, &new_state.config);
+                    new_state.blocked = std::mem::take(&mut guard.blocked);
+                    new_state.blocked_total = guard.blocked_total;
                     *guard = new_state;
                 }
                 let source = self.reloader.source_label();
@@ -581,14 +577,9 @@ impl NetworkProxyState {
 
         loop {
             self.reload_if_needed().await?;
-            let (previous_cfg, constraints, blocked, blocked_total) = {
+            let (previous_cfg, constraints) = {
                 let guard = self.state.read().await;
-                (
-                    guard.config.clone(),
-                    guard.constraints.clone(),
-                    guard.blocked.clone(),
-                    guard.blocked_total,
-                )
+                (guard.config.clone(), guard.constraints.clone())
             };
 
             let mut candidate = previous_cfg.clone();
@@ -616,8 +607,6 @@ impl NetworkProxyState {
 
             let mut new_state = build_config_state(candidate.clone(), constraints.clone())
                 .with_context(|| format!("failed to compile updated network {list_name}"))?;
-            new_state.blocked = blocked;
-            new_state.blocked_total = blocked_total;
 
             let mut guard = self.state.write().await;
             if guard.constraints != constraints || guard.config != previous_cfg {
@@ -626,6 +615,8 @@ impl NetworkProxyState {
             }
 
             log_policy_changes(&guard.config, &candidate);
+            new_state.blocked = std::mem::take(&mut guard.blocked);
+            new_state.blocked_total = guard.blocked_total;
             *guard = new_state;
             info!("updated network {list_name} with {normalized_host}");
             return Ok(());
@@ -636,19 +627,11 @@ impl NetworkProxyState {
         match self.reloader.maybe_reload().await? {
             None => Ok(()),
             Some(mut new_state) => {
-                let (previous_cfg, blocked, blocked_total) = {
-                    let guard = self.state.read().await;
-                    (
-                        guard.config.clone(),
-                        guard.blocked.clone(),
-                        guard.blocked_total,
-                    )
-                };
-                log_policy_changes(&previous_cfg, &new_state.config);
-                new_state.blocked = blocked;
-                new_state.blocked_total = blocked_total;
                 {
                     let mut guard = self.state.write().await;
+                    log_policy_changes(&guard.config, &new_state.config);
+                    new_state.blocked = std::mem::take(&mut guard.blocked);
+                    new_state.blocked_total = guard.blocked_total;
                     *guard = new_state;
                 }
                 let source = self.reloader.source_label();
@@ -803,9 +786,6 @@ fn is_explicit_local_allowlisted(allowed_domains: &[String], host: &Host) -> boo
     let unscoped_host = unscoped_ip_literal(normalized_host);
     allowed_domains.iter().any(|pattern| {
         let pattern = pattern.trim();
-        if pattern == "*" || pattern.starts_with("*.") || pattern.starts_with("**.") {
-            return false;
-        }
         if pattern.contains('*') || pattern.contains('?') {
             return false;
         }
@@ -813,10 +793,6 @@ fn is_explicit_local_allowlisted(allowed_domains: &[String], host: &Host) -> boo
         normalized_pattern == normalized_host
             || unscoped_host.is_some_and(|ip| normalized_pattern == ip)
     })
-}
-
-fn unix_timestamp() -> i64 {
-    OffsetDateTime::now_utc().unix_timestamp()
 }
 
 #[cfg(test)]
@@ -1869,5 +1845,53 @@ mod tests {
         });
 
         assert!(!state.is_unix_socket_allowed(&socket_path).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn force_reload_preserves_blocked_total() {
+        struct ReloadOnceReloader(ConfigState);
+        impl ConfigReloader for ReloadOnceReloader {
+            fn source_label(&self) -> String {
+                "test reloader".to_string()
+            }
+            fn maybe_reload(&self) -> ConfigReloaderFuture<'_, Option<ConfigState>> {
+                let state = self.0.clone();
+                Box::pin(async move { Ok(Some(state)) })
+            }
+            fn reload_now(&self) -> ConfigReloaderFuture<'_, ConfigState> {
+                let state = self.0.clone();
+                Box::pin(async move { Ok(state) })
+            }
+        }
+
+        let cfg = NetworkProxyConfig {
+            network: network_settings(&["example.com"], &[]),
+        };
+        let initial = build_config_state(cfg, NetworkProxyConstraints::default()).unwrap();
+        let state = NetworkProxyState::with_reloader(
+            initial.clone(),
+            Arc::new(ReloadOnceReloader(initial)),
+        );
+        state
+            .record_blocked(BlockedRequest::new(BlockedRequestArgs {
+                host: "blocked.example".to_string(),
+                reason: "not_allowed".to_string(),
+                client: None,
+                method: Some("GET".to_string()),
+                mode: Some(NetworkMode::Full),
+                protocol: "http".to_string(),
+                decision: None,
+                source: None,
+                port: Some(80),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(state.state.read().await.blocked_total, 1);
+
+        state.force_reload().await.unwrap();
+
+        let guard = state.state.read().await;
+        assert_eq!(guard.blocked_total, 1);
+        assert_eq!(guard.blocked.len(), 1);
     }
 }

@@ -641,10 +641,6 @@ impl InvocationMetadata {
         self.grant.goal.as_deref()
     }
 
-    pub fn role_artifacts(&self) -> &[String] {
-        &self.grant.role_artifacts
-    }
-
     pub fn worker_environment_kinds(&self) -> &[String] {
         &self.grant.worker_environment_kinds
     }
@@ -887,24 +883,12 @@ pub fn encode_durable_movement_row(
                         message: "invocation metadata did not encode as an object".to_string(),
                     }
                 })?;
-                let removed = object.remove("grant").ok_or_else(|| {
+                object.remove("grant").ok_or_else(|| {
                     LedgerError::MalformedMovementMetadata {
                         line,
                         message: "invocation metadata encoded without its grant".to_string(),
                     }
                 })?;
-                let expected = serde_json::to_value(&invocation.grant).map_err(|error| {
-                    LedgerError::MalformedMovementMetadata {
-                        line,
-                        message: error.to_string(),
-                    }
-                })?;
-                if removed != expected {
-                    return Err(LedgerError::MalformedMovementMetadata {
-                        line,
-                        message: "invocation metadata grant encoding drifted".to_string(),
-                    });
-                }
                 let bytes = serde_json::to_vec(&invocation.grant).map_err(|error| {
                     LedgerError::MalformedMovementMetadata {
                         line,

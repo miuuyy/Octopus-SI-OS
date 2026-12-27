@@ -459,11 +459,6 @@ impl LocalProcess {
                 || has_new_terminal_event
                 || tokio::time::Instant::now() >= deadline
             {
-                let _total_bytes: usize = response
-                    .chunks
-                    .iter()
-                    .map(|chunk| chunk.chunk.0.len())
-                    .sum();
                 return Ok(response);
             }
 
@@ -479,7 +474,6 @@ impl LocalProcess {
         &self,
         params: WriteParams,
     ) -> Result<WriteResponse, JSONRPCErrorError> {
-        let _input_bytes = params.chunk.0.len();
         if params.write_id.is_empty() {
             return Err(invalid_params("writeId must not be empty".to_string()));
         }
@@ -613,7 +607,7 @@ fn child_env(params: &ExecParams) -> HashMap<String, String> {
     };
 
     let policy = shell_environment_policy(env_policy);
-    let mut env = shell_environment::create_env(&policy, None);
+    let mut env = shell_environment::create_env(&policy);
     env.extend(params.env.clone());
     env
 }
@@ -633,7 +627,6 @@ fn shell_environment_policy(env_policy: &ExecEnvPolicy) -> ShellEnvironmentPolic
             .iter()
             .map(|pattern| EnvironmentVariablePattern::new_case_insensitive(pattern))
             .collect(),
-        use_profile: false,
     }
 }
 
@@ -841,7 +834,6 @@ async fn stream_output(
     output_notify: Arc<Notify>,
 ) {
     while let Some(chunk) = receiver.recv().await {
-        let _chunk_len = chunk.len();
         let notification = {
             let mut processes = inner.processes.lock().await;
             let Some(entry) = processes.get_mut(&process_id) else {

@@ -165,28 +165,32 @@ function createDesktopSurfaceHost(options) {
     else if (connection.ambient !== environment()[connection.key] || connection.generation !== await fileGeneration(connection.paths)) throw new Error("Desktop connection configuration changed; attach a new view");
   }
 
+  async function postBoundedJson(connection, route, body, signal, limit, unavailableError, boundError, reflectedError, { noBodyError, parseError } = {}) {
+    const response = await (options.fetch || fetch)(new URL(route, connection.base), { method: "POST", redirect: "error", signal, headers: { "Content-Type": "application/json", Authorization: `Bearer ${connection.secret}` }, body: JSON.stringify(body) });
+    if (!response.ok) throw new Error(typeof unavailableError === "function" ? unavailableError(response.status) : unavailableError);
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error(noBodyError ?? (typeof unavailableError === "function" ? unavailableError(response.status) : unavailableError));
+    const chunks = []; let length = 0;
+    try {
+      for (;;) {
+        const chunk = await reader.read(); if (chunk.done) break;
+        length += chunk.value.byteLength;
+        if (length > limit) throw new Error(boundError);
+        chunks.push(Buffer.from(chunk.value));
+      }
+    } finally { await reader.cancel().catch(() => {}); }
+    const text = Buffer.concat(chunks).toString("utf8");
+    if (text.includes(connection.secret)) throw new Error(reflectedError);
+    try { return JSON.parse(text); } catch (error) { if (parseError) throw new Error(parseError); throw error; }
+  }
+
   async function exchange(connection, record, type, input) {
     const body = { schema_version: 2, worker_environment_id: input.workerEnvironmentId, request_id: randomUUID(), tool: "operator.desktop", action: { type, view_id: record.wireId, ...(input.screenId ? { screen_id: input.screenId } : {}), ...(["take_control", "release_control"].includes(type) ? { control_generation: input.controlGeneration } : {}), ...(type === "view" && connection.imageSha256 ? { known_image_sha256: connection.imageSha256 } : {}) } };
-    const url = new URL(type === "view" || type === "status" ? "/v1/view" : "/v1/operator", connection.base);
+    const route = type === "view" || type === "status" ? "/v1/view" : "/v1/operator";
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(new Error("Desktop service exceeded its declared request timeout")), connection.timeout);
     try {
-      const response = await (options.fetch || fetch)(url, { method: "POST", redirect: "error", signal: abort.signal, headers: { "Content-Type": "application/json", Authorization: `Bearer ${connection.secret}` }, body: JSON.stringify(body) });
-      if (!response.ok) throw new Error(`Desktop service returned HTTP ${response.status}`);
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error("Desktop service returned no body");
-      const parts = []; let length = 0;
-      try {
-        while (true) {
-          const chunk = await reader.read(); if (chunk.done) break;
-          length += chunk.value.byteLength;
-          if (length > 48 * 1024 * 1024) throw new Error("Desktop response exceeded its evidence limit");
-          parts.push(Buffer.from(chunk.value));
-        }
-      } finally { await reader.cancel().catch(() => {}); }
-      const raw = Buffer.concat(parts).toString("utf8");
-      if (raw.includes(connection.secret)) throw new Error("Desktop service reflected authentication material");
-      const value = JSON.parse(raw);
+      const value = await postBoundedJson(connection, route, body, abort.signal, 48 * 1024 * 1024, (status) => `Desktop service returned HTTP ${status}`, "Desktop response exceeded its evidence limit", "Desktop service reflected authentication material", { noBodyError: "Desktop service returned no body" });
       if (value.schema_version !== 2 || value.worker_environment_id !== body.worker_environment_id || value.request_id !== body.request_id || value.operation !== type || typeof value.accepted !== "boolean") throw new Error("Desktop service returned mismatched room/request identity");
       if (!value.accepted) throw new Error(`${value.error?.code || "desktop_refused"}: ${value.error?.message || "No failure evidence"}`);
       if (value.error != null) throw new Error("Desktop service accepted an action while reporting an error");
@@ -224,16 +228,7 @@ function createDesktopSurfaceHost(options) {
       const timer = setTimeout(() => abort.abort(new Error('Native presentation completion outcome is uncertain after its declared timeout')), connection.timeout);
       signal?.addEventListener('abort', cancel, { once: true }); if (signal?.aborted) cancel();
       try {
-        const response = await (options.fetch || fetch)(new URL('/v1/operator', connection.base), { method: 'POST', redirect: 'error', signal: abort.signal,
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${connection.secret}` }, body: JSON.stringify(body) });
-        if (!response.ok || !response.body) throw new Error('Native presentation completion private host response failed');
-        const reader = response.body.getReader(), chunks = []; let length = 0;
-        try { for (;;) { const chunk = await reader.read(); if (chunk.done) break; length += chunk.value.byteLength;
-          if (length > 128 * 1024) throw new Error('Native presentation completion exceeds its fixed control bound'); chunks.push(Buffer.from(chunk.value)); }
-        } finally { await reader.cancel().catch(() => {}); }
-        const text = Buffer.concat(chunks).toString('utf8');
-        if (text.includes(connection.secret)) throw new Error('Native presentation completion reflected the private credential');
-        const value = JSON.parse(text);
+        const value = await postBoundedJson(connection, '/v1/operator', body, abort.signal, 128 * 1024, 'Native presentation completion private host response failed', 'Native presentation completion exceeds its fixed control bound', 'Native presentation completion reflected the private credential');
         if (value.schema_version !== 2 || value.worker_environment_id !== body.worker_environment_id || value.request_id !== body.request_id
           || value.operation !== 'presentation_complete' || value.accepted !== true || value.error != null || value.receiver_bootstrap != null) throw new Error('Native presentation completion did not admit the exact source request');
         const result = value.presentation_result, expected = { ...body.action }; delete expected.type;
@@ -258,16 +253,7 @@ function createDesktopSurfaceHost(options) {
         signal?.addEventListener('abort', cancel, { once: true }); if (signal?.aborted) cancel();
         let key;
         try {
-          const response = await (options.fetch || fetch)(new URL('/v1/operator', connection.base), { method: 'POST', redirect: 'error', signal: abort.signal,
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${connection.secret}` }, body: JSON.stringify(body) });
-          if (!response.ok || !response.body) throw new Error('Native presentation private host response failed');
-          const reader = response.body.getReader(), chunks = []; let length = 0;
-          try { for (;;) { const chunk = await reader.read(); if (chunk.done) break; length += chunk.value.byteLength;
-            if (length > 128 * 1024) throw new Error('Native presentation bootstrap exceeds its fixed control bound'); chunks.push(Buffer.from(chunk.value)); }
-          } finally { await reader.cancel().catch(() => {}); }
-          const bytes = Buffer.concat(chunks), text = bytes.toString('utf8');
-          if (text.includes(connection.secret)) throw new Error('Native presentation response reflected the private host credential');
-          let value; try { value = JSON.parse(text); } catch { throw new Error('Native presentation response is malformed'); }
+          const value = await postBoundedJson(connection, '/v1/operator', body, abort.signal, 128 * 1024, 'Native presentation private host response failed', 'Native presentation bootstrap exceeds its fixed control bound', 'Native presentation response reflected the private host credential', { parseError: 'Native presentation response is malformed' });
           if (value.schema_version !== 2 || value.request_id !== body.request_id || value.worker_environment_id !== body.worker_environment_id || value.operation !== 'receiver_bootstrap'
             || value.accepted !== true || value.error != null || value.evidence != null || value.application_result != null) throw new Error('Native presentation response did not admit the exact source request');
           const result = value.receiver_bootstrap;
@@ -295,15 +281,7 @@ function createDesktopSurfaceHost(options) {
       await check(); if (signal.aborted) throw signal.reason;
       const body = { schema_version: 2, worker_environment_id: input.workerEnvironmentId, request_id: randomUUID(), tool: 'operator.desktop',
         action: { type: 'permission_settings_source', permission_request_id: requestId } };
-      const response = await (options.fetch || fetch)(new URL('/v1/operator', connection.base), { method: 'POST', redirect: 'error', signal,
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${connection.secret}` }, body: JSON.stringify(body) });
-      if (!response.ok || !response.body) throw new Error('Native Settings source observation is unavailable');
-      const reader = response.body.getReader(), parts = []; let count = 0;
-      try { for (;;) { const item = await reader.read(); if (item.done) break; count += item.value.byteLength;
-        if (count > 128 * 1024) throw new Error('Native Settings source exceeded its control bound'); parts.push(Buffer.from(item.value)); }
-      } finally { await reader.cancel().catch(() => {}); }
-      const text = Buffer.concat(parts).toString('utf8'); if (text.includes(connection.secret)) throw new Error('Native Settings source reflected private credentials');
-      const value = JSON.parse(text);
+      const value = await postBoundedJson(connection, '/v1/operator', body, signal, 128 * 1024, 'Native Settings source observation is unavailable', 'Native Settings source exceeded its control bound', 'Native Settings source reflected private credentials');
       if (!value || typeof value !== 'object' || Array.isArray(value)
         || Object.keys(value).some(key => !['schema_version', 'worker_environment_id', 'request_id', 'operation', 'accepted', 'evidence', 'error', 'permission_settings_source'].includes(key))
         || value.schema_version !== 2 || value.worker_environment_id !== body.worker_environment_id || value.request_id !== body.request_id
@@ -349,15 +327,7 @@ function createDesktopSurfaceHost(options) {
         })().catch(error => { if (!watch.signal.aborted) return settingsObserver.unavailable(error); });
       }
       try {
-        const response = await (options.fetch || fetch)(new URL('/v1/operator', connection.base), { method: 'POST', redirect: 'error', signal: abort.signal,
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${connection.secret}` }, body: JSON.stringify(body) });
-        if (!response.ok || !response.body) throw new Error('Native permission helper did not return a response');
-        const reader = response.body.getReader(), parts = []; let count = 0;
-        try { for (;;) { const item = await reader.read(); if (item.done) break; count += item.value.byteLength;
-          if (count > 128 * 1024) throw new Error('Native permission status exceeded its control bound'); parts.push(Buffer.from(item.value)); }
-        } finally { await reader.cancel().catch(() => {}); }
-        const text = Buffer.concat(parts).toString('utf8'); if (text.includes(connection.secret)) throw new Error('Native permission helper reflected private credentials');
-        const value = JSON.parse(text);
+        const value = await postBoundedJson(connection, '/v1/operator', body, abort.signal, 128 * 1024, 'Native permission helper did not return a response', 'Native permission status exceeded its control bound', 'Native permission helper reflected private credentials');
         if (value.schema_version !== 2 || value.worker_environment_id !== body.worker_environment_id || value.request_id !== body.request_id
           || value.operation !== 'permissions' || typeof value.accepted !== 'boolean') throw new Error('Native permission response changed its room or request');
         if (!value.accepted) throw new Error(value.error?.message || 'Native permission request was refused');
@@ -513,15 +483,7 @@ function createDesktopSurfaceHost(options) {
       action: { type: 'application_permissions', operation: raw.operation, host_generation: raw.hostGeneration, ...(raw.operation === 'remove' ? { bundle_id: raw.bundleId } : {}) } };
     try {
       await check();
-      const response = await (options.fetch || fetch)(new URL('/v1/operator', connection.base), { method: 'POST', redirect: 'error', signal: abort.signal,
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${connection.secret}` }, body: JSON.stringify(body) });
-      if (!response.ok || !response.body) throw new Error('Saved application permission host is unavailable');
-      const reader = response.body.getReader(), parts = []; let count = 0;
-      try { for (;;) { const item = await reader.read(); if (item.done) break; count += item.value.byteLength;
-        if (count > connection.responseLimit) throw new Error('Saved application permission response exceeded its declared bound'); parts.push(Buffer.from(item.value)); }
-      } finally { await reader.cancel().catch(() => {}); }
-      const text = Buffer.concat(parts).toString('utf8'); if (text.includes(connection.secret)) throw new Error('Saved application permission host reflected credentials');
-      const value = JSON.parse(text);
+      const value = await postBoundedJson(connection, '/v1/operator', body, abort.signal, connection.responseLimit, 'Saved application permission host is unavailable', 'Saved application permission response exceeded its declared bound', 'Saved application permission host reflected credentials');
       if (!value || typeof value !== 'object' || Array.isArray(value)
         || Object.keys(value).some(key => !['schema_version','worker_environment_id','request_id','operation','accepted','evidence','error','application_result','receiver_bootstrap','presentation_result','permission_result','permission_settings_source'].includes(key))
         || value.schema_version !== 2 || value.worker_environment_id !== body.worker_environment_id

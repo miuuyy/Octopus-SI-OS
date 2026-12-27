@@ -213,10 +213,6 @@
   }
 }
 
-:root {
-  --octopus-corner-shape: round;
-}
-
 @keyframes edge-fade {
   0%, 1% {
     --top-fade: var(--edge-fade-fixed-top, 0px);
@@ -261,14 +257,8 @@
   color: var(--color-token-foreground);
 }
 
-.composer-utility-home .composer-utility-dropdown-label-chevron,
-.composer-utility-home .composer-utility-default-utility-bar-only,
-.composer-utility-home .composer-utility-run-location-environment-suffix {
+.composer-utility-home .composer-utility-dropdown-label-chevron {
   display: none;
-}
-
-.composer-utility-home .composer-utility-home-utility-bar-only {
-  display: inline;
 }
 
 .composer-utility-home .composer-utility-label-sm {
@@ -281,11 +271,6 @@
 
 .composer-agent-access-control .composer-utility-label {
   max-width: 100%;
-}
-
-.composer-utility-static .composer-utility-dropdown-label-value,
-.composer-utility-static svg {
-  color: var(--color-token-text-tertiary);
 }
 
 .composer-utility-project-clear-available:hover [data-project-selector-icon], .composer-utility-project-clear-available:has(.composer-utility-project-clear-button:focus-visible) [data-project-selector-icon] {
@@ -706,27 +691,12 @@
   animation-delay: var(--fade-delay, 0s);
 }
 
-.octopus-markdown-root[data-markdown-animated] .octopus-markdown-fade-list-decoration::marker {
-  animation: octopus-markdown-fade-in-marker var(--duration, var(--transition-duration-basic)) var(--fade-easing, cubic-bezier(.37, .55, .86, .88)) forwards;
-  animation-delay: var(--fade-delay, 0s);
-}
-
-.octopus-markdown-root .octopus-markdown-image-enter {
-  transform-origin: 50%;
-  animation: .18s ease-out both octopus-markdown-image-enter;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .octopus-markdown-root[data-markdown-animated] :is(.octopus-markdown-fade-in, hr, li, tr, blockquote), .octopus-markdown-root .octopus-markdown-image-enter {
+  .octopus-markdown-root[data-markdown-animated] :is(.octopus-markdown-fade-in, hr, li, tr, blockquote) {
     --duration: 0s;
     opacity: 1;
     animation-duration: 0s;
     transform: scale(1);
-    animation-delay: 0s !important;
-  }
-
-  .octopus-markdown-root[data-markdown-animated] .octopus-markdown-fade-list-decoration::marker {
-    animation-duration: 0s;
     animation-delay: 0s !important;
   }
 }
@@ -768,69 +738,8 @@
   container: composer-footer / inline-size;
 }
 
-.sidebar-header-fade-mask {
-  --edge-fade-distance: calc(var(--spacing) * 10);
-  --sidebar-scroll-footer-edge: 100%;
-  --sidebar-scroll-footer-fade-distance: calc(var(--spacing) * 10);
-  --sidebar-scroll-footer-fade-start: calc(var(--sidebar-scroll-footer-edge) - var(--sidebar-scroll-footer-fade-distance));
-  --sidebar-scroll-header-mask-distance: var(--sidebar-scroll-header-fade-distance, var(--sidebar-scroll-header-spacing, calc(var(--spacing) * 2)));
-  --sidebar-scroll-header-mask-start: var(--sidebar-scroll-header-fade-start, 0px);
-  --sidebar-scroll-mask-image: linear-gradient(180deg,
-    #0000 0 var(--sidebar-scroll-header-mask-start),
-    #000 calc(var(--sidebar-scroll-header-mask-start) + var(--sidebar-scroll-header-mask-distance)) var(--sidebar-scroll-footer-fade-start),
-    rgb(0 0 0 / calc(224 / 255)) calc(var(--sidebar-scroll-footer-edge) - 6 * var(--spacing)),
-    rgb(0 0 0 / calc(133 / 255)) calc(var(--sidebar-scroll-footer-edge) - 3 * var(--spacing)),
-    rgb(0 0 0 / calc(46 / 255)) calc(var(--sidebar-scroll-footer-edge) - var(--spacing)),
-    #0000 var(--sidebar-scroll-footer-edge) 100%);
-  -webkit-mask-image: var(--sidebar-scroll-mask-image);
-  mask-image: var(--sidebar-scroll-mask-image);
-  -webkit-mask-size: 100% 100%;
-  mask-size: 100% 100%;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-}
-
-@supports (animation-timeline: --scroll-fade) {
-  .sidebar-header-fade-mask { --sidebar-scroll-footer-fade-distance: var(--bottom-fade); }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-}
-
-.applications-catalog-container {
-  container-type: inline-size;
-}
-
-.applications-catalog-grid {
-  grid-template-columns: repeat(1, minmax(0, 1fr));
-}
-
-@container (width >= 581px) {
-  .applications-catalog-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @keyframes octopus-markdown-fade-in {
   to {
     opacity: 1;
-  }
-}
-
-@keyframes octopus-markdown-fade-in-marker {
-  0% {
-    color: #0000;
-  }
-}
-
-@keyframes octopus-markdown-image-enter {
-  0% {
-    opacity: 0;
-    transform: scale(.98);
-  }
-
-  to {
-    opacity: 1;
-    transform: scale(1);
   }
 }

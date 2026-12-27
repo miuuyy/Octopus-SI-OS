@@ -31,6 +31,7 @@ struct OctopusDesktopNative {
             FileHandle.standardError.write(Data("native inherited device reference is invalid\n".utf8))
             exit(EXIT_FAILURE)
         }
+        var failed = false
         let streams = await MainActor.run { DesktopStreams() }
         await withTaskGroup(of: Void.self) { pending in
             var pendingCount = 0
@@ -67,12 +68,19 @@ struct OctopusDesktopNative {
                     if !permissionRequest { previousOperation = task }
                     if pendingCount == 64 { _ = await pending.next(); pendingCount -= 1 }
                 }
-            } catch { }
+            } catch let error as DesktopFailure {
+                failed = true
+                FileHandle.standardError.write(Data("native desktop request loop failed (\(error.code)): \(error.message)\n".utf8))
+            } catch {
+                failed = true
+                FileHandle.standardError.write(Data("native desktop request loop failed: \(error)\n".utf8))
+            }
             inputLeases.close()
             await pending.waitForAll()
         }
         await streams.close()
         device.close()
+        if failed { exit(EXIT_FAILURE) }
     }
 
     static func output(_ value: [String: Any]) throws {

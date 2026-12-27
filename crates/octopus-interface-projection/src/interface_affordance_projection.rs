@@ -22,10 +22,6 @@ impl InterfaceToolOwnerMap {
     pub fn owning_interface(&self, tool_id: &ToolId) -> Option<&InterfaceId> {
         self.owner.get(tool_id)
     }
-
-    pub fn grant_contains_owner(&self, grant: &ContextGrant, owner: &InterfaceId) -> bool {
-        grant.interfaces.contains(owner)
-    }
 }
 
 pub fn interface_tool_is_admissible(
@@ -38,7 +34,7 @@ pub fn interface_tool_is_admissible(
     }
     ownership
         .owning_interface(tool_id)
-        .map(|owner| ownership.grant_contains_owner(grant, owner))
+        .map(|owner| grant.interfaces.contains(owner))
         .unwrap_or(true)
 }
 
@@ -55,24 +51,8 @@ pub fn admissible_interface_tools(
 pub struct InterfaceToolAffordanceList(pub Vec<InterfaceToolAffordance>);
 
 impl InterfaceToolAffordanceList {
-    pub fn new(affordances: Vec<InterfaceToolAffordance>) -> Self {
-        Self(affordances)
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = &InterfaceToolAffordance> {
         self.0.iter()
-    }
-
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    pub fn into_inner(self) -> Vec<InterfaceToolAffordance> {
-        self.0
     }
 
     pub fn sorted_names(&self) -> Vec<String> {
@@ -104,8 +84,6 @@ pub trait InterfaceToolDescriptionView: Send + Sync {
 
 #[derive(Debug, thiserror::Error)]
 pub enum InterfaceAffordanceProjectionError {
-    #[error("projected interface tool {0} is outside the worker ceiling")]
-    AffordanceExceedsCeiling(String),
     #[error("projected interface tool {0} has no loaded tool descriptor")]
     MissingToolDescriptor(String),
 }
@@ -119,25 +97,8 @@ pub fn project_interface_tool_affordances(
     let admissible = admissible_interface_tools(grant, ownership);
     let projected = allowed_tools.intersect(&admissible);
 
-    for t in admissible.iter() {
-        if !allowed_tools.contains(t) && projected.contains(t) {
-            return Err(
-                InterfaceAffordanceProjectionError::AffordanceExceedsCeiling(
-                    t.as_str().to_string(),
-                ),
-            );
-        }
-    }
-
     let mut affordances = Vec::with_capacity(projected.len());
     for tool in projected.iter() {
-        if !allowed_tools.contains(tool) {
-            return Err(
-                InterfaceAffordanceProjectionError::AffordanceExceedsCeiling(
-                    tool.as_str().to_string(),
-                ),
-            );
-        }
         let described = tool_descriptions.describe(tool).ok_or_else(|| {
             InterfaceAffordanceProjectionError::MissingToolDescriptor(tool.as_str().to_string())
         })?;

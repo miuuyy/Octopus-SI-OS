@@ -48,10 +48,6 @@ export type StoredSecondaryPaneState = {
 
 const SECONDARY_PANE_STATE_STORAGE_KEY = "octopus.home.secondary-pane.v1";
 
-export function isSidebarOnlySurface(surface: Pick<ClientSurfaceDescriptor, "id">): boolean {
-  return false;
-}
-
 export function secondaryPaneTab(
   workspaceKey: ClientWorkspaceKey,
   surfaceId: string,

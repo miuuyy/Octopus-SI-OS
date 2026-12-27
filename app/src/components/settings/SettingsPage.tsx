@@ -348,13 +348,6 @@ export function SettingsPage({
                 surfaces={surfaces}
               />
             ) : null}
-            {!activeSection ? (
-              <section className="settings-section settings-empty-section">
-                <Glyph name="search" size={22} />
-                <h1>{t("settings.frame.noMatchingSettings")}</h1>
-                <p>{t("settings.frame.noMatchingSettingsDetail")}</p>
-              </section>
-            ) : null}
           </div>
         </main>
       </div>

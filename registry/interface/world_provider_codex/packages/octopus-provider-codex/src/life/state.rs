@@ -27,7 +27,6 @@ pub(crate) struct CodexTurnScope<'a> {
 #[derive(Default)]
 pub(crate) struct ForwardedProviderEmissions {
     pub(crate) outputs: usize,
-    pub(crate) dispatches: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]

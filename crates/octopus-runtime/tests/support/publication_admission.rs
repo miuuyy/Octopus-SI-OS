@@ -21,7 +21,7 @@ async fn changed_sources_after_verification_do_not_admit_or_spend_the_checkpoint
         runtime.set_run_records_dir(root.clone());
         let grant = grant_with_interfaces(&["world_test"], &["coder.build.ok"]);
         runtime.set_run_authority(RunId::new("r1"), grant.clone(), GrantEpoch(0));
-        let path = literal_boundary_run_record_fixture(&root, &RunId::new("r1"), &InterfaceId::new("world_test"), &grant);
+        let path = literal_boundary_run_record_fixture(&root, &RunId::new("r1"), &InterfaceId::new("world_test"));
         set_required_verified_artifacts(&path, serde_json::json!([{
             "mark":"coder.build.ok", "artifact_label":"coder.build.result", "verifier":"build_success", "params":{}
         }]));

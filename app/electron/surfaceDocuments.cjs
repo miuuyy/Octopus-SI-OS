@@ -2,13 +2,14 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
+const { requiredAbsolutePath } = require("./projection/values.cjs");
 
 const MAX_DOCUMENTS = 128;
 const MAX_DOCUMENT_BYTES = 640 * 1024;
 const DOCUMENT_SUFFIX = ".surface.json";
 
 function createClientSurfaceDocumentStore(options) {
-  const root = path.resolve(requiredString(options?.root, "client surface root"));
+  const root = path.resolve(requiredAbsolutePath(options?.root, "client surface root"));
   const onChange = typeof options?.onChange === "function" ? options.onChange : () => {};
   let generation = 0;
   let watcher = null;
@@ -107,25 +108,7 @@ function createClientSurfaceDocumentStore(options) {
 function filterClientSurfaceSnapshot(snapshot, profile) {
   if (profile !== "live" && profile !== "lab") throw new Error(`Unknown client access profile: ${profile}`);
   if (profile === "live") return { ...snapshot, documents: [], errors: [] };
-  const documents = snapshot.documents.filter((source) => {
-    let document;
-    try {
-      document = JSON.parse(source.text);
-    } catch {
-      return true;
-    }
-    if (document?.release_channel === "stable") return true;
-    if (document?.release_channel === "lab") return true;
-    return true;
-  });
-  return { ...snapshot, documents };
-}
-
-function requiredString(value, name) {
-  const text = typeof value === "string" ? value.trim() : "";
-  if (!text) throw new Error(`${name} is required`);
-  if (!path.isAbsolute(text)) throw new Error(`${name} must be absolute`);
-  return text;
+  return snapshot;
 }
 
 function formatError(error) {

@@ -5,7 +5,7 @@ const { readCompleteLedgerEndOffset, readCompleteLedgerTail, readLedgerMovementA
 const { liveLedgerCursors } = require("./constants.cjs");
 const { normalizeLiveCursor, persistLiveCursor, readPersistedLiveCursor, rememberLiveCursor, watchLedgerChange } = require("./liveCursors.cjs");
 const { delayProviderLoginPoll, providerAccountEvidence, providerAccountEvidenceFromCoordinates, providerAccountSnapshotCoordinates, providerLoginRemainingMs, providerModelCatalogRemainingMs, waitForProviderAccountObservation, waitForProviderLoginStarted, waitForProviderLoginStatus, waitForProviderModelCatalogObservation } = require("./providerObservations.cjs");
-const { providerAccountLoginRequest, providerAccountRequest, providerAccountRequestCoordinates, providerAccountSubmissionSeq, providerModelCatalogRequest, providerOperationRequestCoordinates, providerOperationSubmissionSeq, resolveProviderAccountContext, resolveProviderModelCatalogContext } = require("./providerRoutes.cjs");
+const { providerAccountLoginRequest, providerAccountRequest, providerAccountRequestCoordinates, providerModelCatalogRequest, providerOperationRequestCoordinates, providerOperationSubmissionSeq, resolveProviderAccountContext, resolveProviderModelCatalogContext } = require("./providerRoutes.cjs");
 const { withRunAuthoringLock } = require("./publication.cjs");
 const { canonicalJson } = require("./topologyPlan.cjs");
 const { absolutePath, exactArrivalRuntime, invocationRuntime, isObject, nonNegativeInteger, requiredFunction } = require("./values.cjs");
@@ -38,7 +38,7 @@ async function verifyProviderAccount(options, request) {
       payload,
       timeoutMs: input.timeoutMs,
     });
-    const requestSeq = providerAccountSubmissionSeq(submission, input, context.requestLabel, payload);
+    const requestSeq = providerOperationSubmissionSeq(submission, input, context.requestLabel, payload);
     if (requestSeq <= input.afterSeq) {
       throw new Error("provider account request admission is not after the required ledger sequence");
     }

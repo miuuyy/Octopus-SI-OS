@@ -37,14 +37,6 @@ export function DashboardViewMenu({ activeSurfaceId, pinnedSurfaceIds, surfaces,
   const views = useMemo(() => dashboardViews(surfaces, pinnedSurfaceIds), [pinnedSurfaceIds, surfaces]);
   const activeView = views.find((view) => view.id === activeSurfaceId);
   const pinned = pinnedSurfaceIds.includes(activeSurfaceId);
-  const MenuSeparator = OcMenuSeparator ?? (() => (
-    <div
-      className="oc-menu-separator w-full px-[var(--app-menu-separator-inset,var(--padding-row-x))] py-[var(--app-menu-separator-gutter,var(--spacing))]"
-      role="separator"
-    >
-      <div className="h-px w-full bg-border" />
-    </div>
-  ));
 
   return <span className="dashboard-view-menu no-drag" onPointerDown={(event) => event.stopPropagation()}>
     <ShellTooltip asChild label={t("dashboard.shell.switchView")} disabled={open}>
@@ -69,7 +61,7 @@ export function DashboardViewMenu({ activeSurfaceId, pinnedSurfaceIds, surfaces,
         selected={view.id === activeSurfaceId}
       />)}
       {activeView && !isFixedDashboardSurfaceId(activeSurfaceId) ? <>
-        <MenuSeparator />
+        <OcMenuSeparator />
         <OcMenuItem
           label={t(pinned ? "nav.unpin" : "nav.pin", { name: activeView.label })}
           leadingIcon="pin"

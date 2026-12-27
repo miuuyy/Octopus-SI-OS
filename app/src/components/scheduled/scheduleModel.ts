@@ -1,4 +1,5 @@
 import type { OctopusScheduledDraft } from "../../electron";
+import { trimmedString as stringValue } from "../../runtimeFormat";
 import type { ChangeJournal, ChangeJournalEntry, InactivityState, ScheduledDelivery, ScheduledEditorDraft, ScheduledInterfaceProjection, ScheduledScopeOption } from "./types";
 
 export function normalizeScheduledInterface(value: unknown): ScheduledInterfaceProjection | null {
@@ -195,16 +196,6 @@ export function draftFromScheduledInterface(task: ScheduledInterfaceProjection):
   };
 }
 
-export function draftFromTemplate(source: ScheduledInterfaceProjection): ScheduledEditorDraft {
-  const base = draftFromScheduledInterface(source);
-  return {
-    ...base,
-    interfaceId: nextScheduledInterfaceId(source.interfaceId),
-    sourceInterfaceId: source.interfaceId,
-    fireOnStart: false,
-  };
-}
-
 export function mutationDraft(draft: ScheduledEditorDraft): OctopusScheduledDraft {
   return {
     type: draft.type,
@@ -338,10 +329,6 @@ export function resolvedTimezone(timezone: string): string {
   return !value || value === "local" ? localTimezone() || "UTC" : value;
 }
 
-export function clockLabel(hour: number, minute: number): string {
-  return formatClock(hour, minute);
-}
-
 export function timezoneName(timezone: string, at: number = Date.now()): string {
   try {
     return new Intl.DateTimeFormat(undefined, { timeZone: resolvedTimezone(timezone), timeZoneName: "shortGeneric" })
@@ -380,13 +367,6 @@ export function describeSchedule(task: Pick<ScheduledInterfaceProjection, "sched
     return Number.isFinite(at) ? `Once · ${formatEvidenceTime(at)}` : "Choose a date and time";
   }
   return describeCron(task.schedule.cron);
-}
-
-export function scheduleExpression(task: Pick<ScheduledInterfaceProjection, "schedule">): string {
-  if (!task.schedule) return "None";
-  if (task.schedule.type === "once") return task.schedule.dueAt;
-  if (task.schedule.type === "inactivity") return `${task.schedule.seconds}s without activity`;
-  return task.schedule.type === "cron" ? task.schedule.cron : `${task.schedule.intervalSeconds}s interval`;
 }
 
 export function localTimezone(): string {
@@ -455,16 +435,16 @@ function joinClock(prefix: string, time: string): string {
 function clockText(fields: CronFields): string {
   const minute = [...fields.minutes][0];
   const hours = [...fields.hours].sort((left, right) => left - right);
-  if (hours.length === 1) return formatClock(hours[0], minute);
+  if (hours.length === 1) return clockLabel(hours[0], minute);
   if (hours.length > 3) {
     const step = hours[1] - hours[0];
     const even = hours.every((hour, index) => index === 0 || hour - hours[index - 1] === step);
     if (even) return `every ${plural(step, "hour", "hours")}`;
   }
-  return hours.map((hour) => formatClock(hour, minute)).join(", ");
+  return hours.map((hour) => clockLabel(hour, minute)).join(", ");
 }
 
-function formatClock(hour: number, minute: number): string {
+export function clockLabel(hour: number, minute: number): string {
   const date = new Date(Date.UTC(2024, 0, 1, hour, minute));
   return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(date);
 }
@@ -516,14 +496,19 @@ function parseCron(expression: string): CronFields | null {
 function parseCronField(field: string, min: number, max: number): Set<number> | null {
   const values = new Set<number>();
   for (const chunk of field.split(",")) {
-    const [range, stepText] = chunk.split("/");
+    if (!chunk) return null;
+    const pieces = chunk.split("/");
+    if (pieces.length > 2) return null;
+    const [range, stepText] = pieces;
+    if (!range) return null;
+    if (stepText !== undefined && !/^[0-9]+$/.test(stepText)) return null;
     const step = stepText === undefined ? 1 : Number(stepText);
     if (!Number.isInteger(step) || step < 1) return null;
     let start = min;
     let end = max;
-    if (range !== "*" && range !== "") {
+    if (range !== "*") {
       const bounds = range.split("-");
-      if (bounds.length > 2) return null;
+      if (bounds.length > 2 || bounds.some((bound) => !/^[0-9]+$/.test(bound))) return null;
       start = Number(bounds[0]);
       end = bounds.length === 2 ? Number(bounds[1]) : stepText === undefined ? start : max;
       if (!Number.isInteger(start) || !Number.isInteger(end) || start < min || end > max || start > end) return null;
@@ -631,11 +616,6 @@ export function relativeEvidenceTime(timestamp: number | null): string {
   return formatter.format(Math.round(delta / 86_400_000), "day");
 }
 
-function nextScheduledInterfaceId(source: string): string {
-  const stem = source.replace(/^(world|system)_/, "").replace(/_cron$/, "").replace(/[^a-z0-9_-]/g, "_");
-  return `world_${stem || "scheduled"}_${new Date().toISOString().slice(0, 10).replaceAll("-", "")}`;
-}
-
 function validCronExpression(expression: string): boolean {
   const fields = expression.trim().split(/\s+/);
   return fields.length === 5 && fields.every((field) => /^[0-9*/,-]+$/.test(field));
@@ -647,10 +627,6 @@ function plural(value: number, singular: string, pluralForm: string): string {
 
 function objectValue(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
-function stringValue(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
 }
 
 function stringArray(value: unknown): string[] {

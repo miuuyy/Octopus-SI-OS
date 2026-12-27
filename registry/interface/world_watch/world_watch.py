@@ -125,10 +125,6 @@ def _validate_http_source(raw):
         auth_type = auth_raw["type"]
         if auth_type not in {"bearer", "header"}:
             raise ValueError("probe.source.auth.type must be 'bearer' or 'header'")
-        has_file = "token_file" in auth_raw
-        has_env = "env" in auth_raw
-        if has_file == has_env:
-            raise ValueError("probe.source.auth must specify exactly one of token_file or env")
         auth = {"type": auth_type}
         if auth_type == "header":
             header_name = auth_raw.get("header")
@@ -137,16 +133,7 @@ def _validate_http_source(raw):
             auth["header"] = header_name
         elif "header" in auth_raw:
             raise ValueError("probe.source.auth.header is only allowed when type is 'header'")
-        if has_file:
-            token_file = auth_raw["token_file"]
-            if not isinstance(token_file, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", token_file) is None or token_file in {".", ".."}:
-                raise ValueError("probe.source.auth.token_file must be a single filename inside OCTOPUS_VAR_DIR")
-            auth["token_file"] = token_file
-        if has_env:
-            env_name = auth_raw["env"]
-            if not isinstance(env_name, str) or ENV_NAME_PATTERN.fullmatch(env_name) is None:
-                raise ValueError("probe.source.auth.env must be a valid environment variable name")
-            auth["env"] = env_name
+        _validate_auth_secret(auth_raw, auth)
     conditional = _require_bool(raw.get("conditional", True), "probe.source.conditional")
     max_redirects = _require_int_range(raw.get("max_redirects", 3), "probe.source.max_redirects", 0, 5)
     return {
@@ -158,6 +145,23 @@ def _validate_http_source(raw):
         "conditional": conditional,
         "max_redirects": max_redirects,
     }
+
+
+def _validate_auth_secret(auth_raw, auth):
+    has_file = "token_file" in auth_raw
+    has_env = "env" in auth_raw
+    if has_file == has_env:
+        raise ValueError("probe.source.auth must specify exactly one of token_file or env")
+    if has_file:
+        token_file = auth_raw["token_file"]
+        if not isinstance(token_file, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", token_file) is None:
+            raise ValueError("probe.source.auth.token_file must be a single filename inside OCTOPUS_VAR_DIR")
+        auth["token_file"] = token_file
+    if has_env:
+        env_name = auth_raw["env"]
+        if not isinstance(env_name, str) or ENV_NAME_PATTERN.fullmatch(env_name) is None:
+            raise ValueError("probe.source.auth.env must be a valid environment variable name")
+        auth["env"] = env_name
 
 
 def _validate_file_source(raw):
@@ -213,10 +217,6 @@ def _validate_webhook_source(raw):
         auth_type = auth_raw["type"]
         if auth_type not in {"bearer", "header", "hmac_sha256"}:
             raise ValueError("probe.source.auth.type must be 'bearer', 'header', or 'hmac_sha256'")
-        has_file = "token_file" in auth_raw
-        has_env = "env" in auth_raw
-        if has_file == has_env:
-            raise ValueError("probe.source.auth must specify exactly one of token_file or env")
         auth = {"type": auth_type}
         if auth_type in {"header", "hmac_sha256"}:
             header_name = auth_raw.get("header")
@@ -231,20 +231,7 @@ def _validate_webhook_source(raw):
         else:
             if "header" in auth_raw or "prefix" in auth_raw:
                 raise ValueError("probe.source.auth.header/prefix are not allowed for bearer auth")
-        if has_file:
-            token_file = auth_raw["token_file"]
-            if (
-                not isinstance(token_file, str)
-                or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", token_file) is None
-                or token_file in {".", ".."}
-            ):
-                raise ValueError("probe.source.auth.token_file must be a single filename inside OCTOPUS_VAR_DIR")
-            auth["token_file"] = token_file
-        if has_env:
-            env_name = auth_raw["env"]
-            if not isinstance(env_name, str) or ENV_NAME_PATTERN.fullmatch(env_name) is None:
-                raise ValueError("probe.source.auth.env must be a valid environment variable name")
-            auth["env"] = env_name
+        _validate_auth_secret(auth_raw, auth)
     return {
         "kind": "webhook",
         "bind": bind,
@@ -596,15 +583,7 @@ class HttpProbe:
         auth = self.c["source"].get("auth")
         if auth is None:
             return None, None
-        if "token_file" in auth:
-            try:
-                token = self.b.read_private_token(auth["token_file"])
-            except (OSError, ValueError, UnicodeDecodeError) as error:
-                raise ProbeError("auth_unavailable", str(error)) from None
-        else:
-            token = os.environ.get(auth["env"], "").strip()
-            if not token or any(ord(ch) < 33 or ord(ch) > 126 for ch in token):
-                raise ProbeError("auth_unavailable", f"environment variable {auth['env']} is missing or invalid")
+        token = _load_auth_secret(auth, self.b)
         if auth["type"] == "bearer":
             return "Authorization", f"Bearer {token}"
         return auth["header"], token
@@ -727,16 +706,7 @@ def _source_identity(config):
     return {"kind": "webhook", "bind": source["bind"], "port": source["port"], "path": source["path"]}
 
 
-def _public_source_descriptor(config):
-    source = config["source"]
-    if source["kind"] == "http":
-        return {"kind": "http", "url": source["url"], "method": source["method"]}
-    if source["kind"] == "file":
-        return {"kind": "file", "path": source["path"]}
-    return {"kind": "webhook", "bind": source["bind"], "port": source["port"], "path": source["path"]}
-
-
-def _load_webhook_secret(auth, boundary):
+def _load_auth_secret(auth, boundary):
     if "token_file" in auth:
         try:
             return boundary.read_private_token(auth["token_file"])
@@ -751,7 +721,7 @@ def _load_webhook_secret(auth, boundary):
 def verify_webhook_auth(auth, headers, raw_body, boundary):
     if auth is None:
         return True
-    secret = _load_webhook_secret(auth, boundary)
+    secret = _load_auth_secret(auth, boundary)
     auth_type = auth["type"]
     if auth_type == "bearer":
         supplied = headers.get("Authorization") or ""
@@ -1232,7 +1202,7 @@ class Watcher:
             "observed_at": observed_at,
             "generation": candidate["generation"],
             "reason": reason,
-            "source": _public_source_descriptor(self.c),
+            "source": _source_identity(self.c),
             "status_code": status_code,
             "exists": exists,
             "digest": digest,
@@ -1267,7 +1237,7 @@ class Watcher:
             "observed_at": observed_at,
             "generation": candidate["generation"],
             "reason": "probe_error",
-            "source": _public_source_descriptor(self.c),
+            "source": _source_identity(self.c),
             "error_code": error.code,
             "error_detail": error.detail,
             "note": self.c["note"],

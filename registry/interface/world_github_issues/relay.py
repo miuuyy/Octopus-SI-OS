@@ -80,7 +80,6 @@ class RelaySupervisor:
         self.status = {"connected": False, "ready": False, "error": None,
                        "last_delivery": None, "hook_id": None, "state": "stopped"}
         self.lock = threading.Lock()
-        self.connection = None
         self.socket = None
         self.last_event_id = None
 
@@ -129,8 +128,6 @@ class RelaySupervisor:
                     self.publish(state="connecting", connected=False, ready=False, error=None)
                     target = urlsplit(self.c["relay"]["url"])
                     connection = self.connection_factory(target.hostname, timeout=10)
-                    with self.lock:
-                        self.connection = connection
                     connection.connect()
                     with self.lock:
                         self.socket = connection.sock
@@ -170,7 +167,6 @@ class RelaySupervisor:
                     if connection is not None:
                         connection.close()
                     with self.lock:
-                        self.connection = None
                         self.socket = None
                 if stop.wait(backoff):
                     break

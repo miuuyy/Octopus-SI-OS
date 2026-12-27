@@ -1204,7 +1204,6 @@ function markRows(projection) {
     return projection.ledgerRows.flatMap((row) => {
     const match = /^MarkOutcomeAdmitted\((.+)\)$/.exec(stringValue(row.kind));
     if (!match) return [];
-    const metadata = objectOrEmpty(row.invocation_metadata);
     const runId = movementRunId(row);
     const run = runs.get(runId);
     return [{

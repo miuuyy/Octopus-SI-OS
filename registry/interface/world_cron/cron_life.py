@@ -79,7 +79,6 @@ def load_host_io_limits():
 
 
 HOST_IO_LIMITS = load_host_io_limits()
-MAX_AUTHORING_MANIFEST_BYTES = HOST_IO_LIMITS["max_manifest_bytes"]
 MAX_RUN_RECORD_BYTES = HOST_IO_LIMITS["max_payload_bytes"]
 MAX_LEDGER_ROW_BYTES = HOST_IO_LIMITS["max_control_frame_bytes"]
 
@@ -806,53 +805,42 @@ def commit_interval_state(
     )
 
 
-def prepared_manifest_path(label, manifest_hash):
+def _verified_staging_pair(manifest_hash, *, label=None, error_type=ValueError, surface="staging"):
+    if not isinstance(manifest_hash, str) or re.fullmatch(r"[0-9a-f]{64}", manifest_hash) is None:
+        raise error_type(f"invalid {surface} manifest hash")
     path = os.path.join(PAYLOADS_DIR, f"artifact-{manifest_hash}.artifact.json")
-    body = read_regular_file_bounded(
-        path,
-        HOST_IO_LIMITS["max_manifest_bytes"],
-        "cron prepared artifact manifest",
-        private=True,
-    )
+    body = read_regular_file_bounded(path, HOST_IO_LIMITS["max_manifest_bytes"], f"{surface} manifest", private=True)
     if octopus_content_hash(body) != manifest_hash:
-        raise RuntimeError("cron prepared artifact manifest hash mismatch")
+        raise error_type(f"{surface} manifest hash mismatch")
     try:
         manifest = json.loads(body)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise RuntimeError("cron prepared artifact manifest is malformed") from error
+        raise error_type(f"{surface} manifest is malformed") from error
     if not isinstance(manifest, dict):
-        raise RuntimeError("cron prepared artifact manifest must be an object")
-    exact_keys(
-        manifest,
-        {"label", "payload_path", "payload_content_hash"},
-        {"label", "payload_path", "payload_content_hash"},
-        "cron prepared artifact manifest",
-    )
-    if manifest["label"] != label:
-        raise RuntimeError("cron prepared artifact label changed")
-    payload_hash = manifest["payload_content_hash"]
+        raise error_type(f"{surface} manifest must be an object")
+    if label is not None:
+        exact_keys(
+            manifest,
+            {"label", "payload_path", "payload_content_hash"},
+            {"label", "payload_path", "payload_content_hash"},
+            f"{surface} manifest",
+        )
+        if manifest["label"] != label:
+            raise error_type(f"{surface} label changed")
+    payload_hash = manifest.get("payload_content_hash")
     if not isinstance(payload_hash, str) or re.fullmatch(r"[0-9a-f]{64}", payload_hash) is None:
-        raise RuntimeError("cron prepared artifact payload hash is invalid")
-    payload_path = manifest["payload_path"]
-    expected_payload_path = os.path.join(
-        PAYLOADS_DIR,
-        f"artifact-{payload_hash}.payload",
-    )
-    if (
-        not isinstance(payload_path, str)
-        or not os.path.isabs(payload_path)
-        or payload_path != expected_payload_path
-    ):
-        raise RuntimeError("cron prepared artifact payload path is invalid")
-    payload = read_regular_file_bounded(
-        payload_path,
-        HOST_IO_LIMITS["max_payload_bytes"],
-        "cron prepared artifact payload",
-        private=True,
-    )
+        raise error_type(f"invalid {surface} payload hash")
+    payload_path = os.path.join(PAYLOADS_DIR, f"artifact-{payload_hash}.payload")
+    if manifest.get("payload_path") != payload_path:
+        raise error_type(f"{surface} payload escapes its content-addressed path")
+    payload = read_regular_file_bounded(payload_path, HOST_IO_LIMITS["max_payload_bytes"], f"{surface} payload", private=True)
     if octopus_content_hash(payload) != payload_hash:
-        raise RuntimeError("cron prepared artifact payload hash mismatch")
-    return path
+        raise error_type(f"{surface} payload hash mismatch")
+    return path, payload_path
+
+
+def prepared_manifest_path(label, manifest_hash):
+    return _verified_staging_pair(manifest_hash, label=label, error_type=RuntimeError, surface="cron prepared artifact")[0]
 
 
 def hand_artifact_with_evidence(manifest_path, evidence):
@@ -966,23 +954,7 @@ def materialize_artifact(label, payload, root=PAYLOADS_DIR):
 
 
 def staging_pair(manifest_hash):
-    if not isinstance(manifest_hash, str) or re.fullmatch(r"[0-9a-f]{64}", manifest_hash) is None:
-        raise ValueError("invalid staging manifest hash")
-    path = os.path.join(PAYLOADS_DIR, "artifact-" + manifest_hash + ".artifact.json")
-    raw = read_regular_file_bounded(path, HOST_IO_LIMITS["max_manifest_bytes"], "staging manifest", private=True)
-    if octopus_content_hash(raw) != manifest_hash:
-        raise ValueError("staging manifest hash mismatch")
-    manifest = json.loads(raw)
-    digest = manifest.get("payload_content_hash")
-    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
-        raise ValueError("invalid staging payload hash")
-    payload = os.path.join(PAYLOADS_DIR, "artifact-" + digest + ".payload")
-    if manifest.get("payload_path") != payload:
-        raise ValueError("staging payload escapes its content-addressed path")
-    raw_payload = read_regular_file_bounded(payload, HOST_IO_LIMITS["max_payload_bytes"], "staging payload", private=True)
-    if octopus_content_hash(raw_payload) != digest:
-        raise ValueError("staging payload hash mismatch")
-    return path, payload
+    return _verified_staging_pair(manifest_hash)
 
 
 def reclaim_staging_pair(manifest_hash, protected_hashes):
@@ -1203,10 +1175,6 @@ def prepare_time_artifact(schedule, moment, reminder, schedule_kind, scheduled_u
     return TIME_LABEL, manifest_path, manifest_hash
 
 
-def deliver_time_artifact(schedule, label, manifest_path, manifest_hash):
-    return hand_artifact_idempotent(manifest_path, label, manifest_hash)
-
-
 def working_pinning_runs():
     working = []
     root = root_slots()["run_records_root"]
@@ -1325,7 +1293,7 @@ def run_one_shot(schedule, reminder):
             raise RuntimeError("cron one-shot completion is missing its recorded arrival evidence")
         return state["admitted_seq"]
     manifest_path = prepared_manifest_path(label, manifest_hash)
-    sequence = deliver_time_artifact(schedule, label, manifest_path, manifest_hash)
+    sequence = hand_artifact_idempotent(manifest_path, label, manifest_hash)
     state["status"] = "admitted"
     state["admitted_seq"] = sequence
     atomic_write_json(one_shot_state_path(schedule), state)
@@ -1355,7 +1323,7 @@ def emit_interval_due(schedule, reminder, state):
             label,
             manifest_hash,
         )
-    admitted_seq = deliver_time_artifact(schedule, label, manifest_path, manifest_hash)
+    admitted_seq = hand_artifact_idempotent(manifest_path, label, manifest_hash)
     next_due = next_interval_due(
         due_unix_ns,
         schedule["interval_ns"],
@@ -1392,7 +1360,7 @@ def emit_fire_on_start(moment, reminder, schedule_kind, schedule):
             manifest_hash,
             None,
         )
-    admitted_seq = deliver_time_artifact(schedule, label, manifest_path, manifest_hash)
+    admitted_seq = hand_artifact_idempotent(manifest_path, label, manifest_hash)
     commit_fire_on_start_state(
         schedule,
         "admitted",
@@ -1465,7 +1433,7 @@ def run_cron(schedule, reminder):
             hold_while_pinning_runs_work()
             label, _, manifest_hash = prepare_time_artifact(schedule, minute, reminder, "cron")
             manifest_path = prepared_manifest_path(label, manifest_hash)
-            admitted_seq = deliver_time_artifact(schedule, label, manifest_path, manifest_hash)
+            admitted_seq = hand_artifact_idempotent(manifest_path, label, manifest_hash)
             last_minute = minute_key
             commit_last_fired_minute(minute_key)
             reclaim_completed_artifact(label, manifest_hash, admitted_seq)

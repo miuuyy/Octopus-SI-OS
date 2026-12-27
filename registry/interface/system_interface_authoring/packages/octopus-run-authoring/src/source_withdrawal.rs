@@ -91,19 +91,16 @@ fn validate_transition(before: &RunRecord, after: &RunRecord, config: &RunAuthor
         return Err("source withdrawal changed its exact context generation".into());
     }
     let bindings = publication_bindings(before, config, if publication { &prior } else { &next })?;
-    let prior_bindings = provider_context_bindings(before, provider)?.iter().map(serde_json::to_value)
-        .collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
-    let prefix = checkpoint_prefix(&before.id, &next.items[0].artifact_id, optional_u64(current, "authoring_generation")?);
-    let root = expected.as_object_mut().ok_or("withdrawal is not an object")?;
-    replace_context_checkpoints(root, config, &before.id, &prefix, if publication { &bindings } else { &prior_bindings })?;
-    if publication && !result_inputs::enabled(config) { replace_verified_input_checkpoints(root, config, config, &before.id, &prefix, &bindings)?; }
-    let expected = RunRecord::from_bytes(&serde_json::to_vec(&expected).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
-    for template in config.checkpoints.iter().filter(|template| template.role.is_provider_input()) {
-        let rows = |record: &RunRecord| record.checkpoints.iter().filter(|checkpoint|
-            record.active_checkpoints.contains(&checkpoint.id) && checkpoint_record_matches_template(checkpoint, template, &record.id)
-        ).cloned().collect::<Vec<_>>();
-        if rows(&expected) != rows(after) { return Err("source withdrawal changed canonical input rows or artifact rights".into()); }
-    }
+    validate_expected_input_rows(
+        before,
+        after,
+        config,
+        expected,
+        &next.items[0].artifact_id,
+        publication,
+        &bindings,
+        "source withdrawal changed canonical input rows or artifact rights",
+    )?;
     let future_outputs = validate_pending_output_frontier(after, provider, &next)?;
     for item in &proof.predecessor.items {
         if after.active_checkpoints.contains(&item.checkpoint.id) || after.checkpoints.iter().any(|checkpoint|
@@ -115,13 +112,70 @@ fn validate_transition(before: &RunRecord, after: &RunRecord, config: &RunAuthor
     }
     let item = &next.items[0];
     if !config.checkpoints.iter().any(|template| {
-        let expected = pending_output_checkpoint(template, item.checkpoint.id.as_str(), &item.artifact_label, &[], &[]);
         template.role == RunAuthoringCheckpointRole::ProviderArtifactOutput
-            && template.interface_binding.admits(&item.artifact_label)
-            && item.checkpoint.interface_binding == expected.interface_binding
-            && item.checkpoint.outbound_interface_bindings == expected.outbound_interface_bindings
-            && item.checkpoint.required_verified_artifacts == expected.required_verified_artifacts
+            && pending_output_matches_template(item, template)
     }) { return Err("withdrawal closure cannot dispatch an effect".into()); }
+    Ok(())
+}
+
+pub(super) fn validate_expected_input_rows(
+    before: &RunRecord,
+    after: &RunRecord,
+    config: &RunAuthoringConfig,
+    mut expected: serde_json::Value,
+    next_artifact_id: &ArtifactId,
+    publication: bool,
+    bindings: &[serde_json::Value],
+    error_message: &str,
+) -> Result<(), String> {
+    let provider = &config.provider_interface;
+    let prior_bindings = provider_context_bindings(before, provider)?
+        .iter()
+        .map(serde_json::to_value)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    let prefix = checkpoint_prefix(
+        &before.id,
+        next_artifact_id,
+        optional_u64(&after.interface_state[provider], "authoring_generation")?,
+    );
+    let root = expected
+        .as_object_mut()
+        .ok_or("expected input record is not an object")?;
+    replace_context_checkpoints(
+        root,
+        config,
+        &before.id,
+        &prefix,
+        if publication { bindings } else { &prior_bindings },
+    )?;
+    if publication && !result_inputs::enabled(config) {
+        replace_verified_input_checkpoints(root, config, config, &before.id, &prefix, bindings)?;
+    }
+    let expected = RunRecord::from_bytes(
+        &serde_json::to_vec(&expected).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
+    for template in config
+        .checkpoints
+        .iter()
+        .filter(|template| template.role.is_provider_input())
+    {
+        let rows = |record: &RunRecord| {
+            record
+                .checkpoints
+                .iter()
+                .filter(|checkpoint| {
+                    record.active_checkpoints.contains(&checkpoint.id)
+                        && checkpoint_record_matches_template(checkpoint, template, &record.id)
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        if rows(&expected) != rows(after) {
+            return Err(error_message.into());
+        }
+    }
     Ok(())
 }
 

@@ -6,7 +6,6 @@ struct RelativeCursorMotionController {
         var smoothing: Double
         var sensitivity: Double
         var deadZonePixels: Double
-        var stabilizationRadiusPixels: Double
         var maxStepPixels: Double
         var speedScale: Double = 1
     }

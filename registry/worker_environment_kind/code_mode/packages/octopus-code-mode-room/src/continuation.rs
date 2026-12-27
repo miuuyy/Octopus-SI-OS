@@ -456,7 +456,7 @@ pub(crate) fn result_locator(
     if !id.starts_with("code-mode-tool:") {
         return Ok(None);
     }
-    let (worker, _) = parse_correlation(id)?;
+    let (worker, _) = parse_owner_correlation(id, "code-mode-tool")?;
     Ok(Some(worker))
 }
 
@@ -621,26 +621,6 @@ fn result_witness(
     })
 }
 
-fn parse_correlation(id: &str) -> Result<(WorkerEnvironmentId, &str), String> {
-    let mut parts = id.split(':');
-    if parts.next() != Some("code-mode-tool") {
-        return Err("unknown code mode correlation".into());
-    }
-    let worker = WorkerEnvironmentId::parse(
-        parts
-            .next()
-            .ok_or("code mode correlation has no worker environment")?,
-    )
-    .map_err(|e| e.to_string())?;
-    let hash = parts
-        .next()
-        .ok_or("code mode correlation has no pending digest")?;
-    if DescriptorHash::from_hex(hash).is_none() || parts.next().is_some() {
-        return Err("malformed code mode pending digest".into());
-    }
-    Ok((worker, hash))
-}
-
 fn read_pending_result(
     root: &Path,
     envelope: &InterfaceInvocationEnvelope,
@@ -655,11 +635,12 @@ fn read_pending_result(
     }
     let result: ToolResultArtifact = serde_json::from_slice(&captured.payload_bytes)
         .map_err(|e| format!("code mode incoming ToolResult is malformed: {e}"))?;
-    let (worker, hash) = parse_correlation(
+    let (worker, hash) = parse_owner_correlation(
         result
             .correlation_id
             .as_deref()
             .ok_or("code mode result has no correlation")?,
+        "code-mode-tool",
     )?;
     let pending: PreparedCall = read_record(&root.join(format!("{hash}.pending.json")))?;
     pending.validate()?;
@@ -898,10 +879,11 @@ pub fn prepared_call_for_output(
     call: &ToolCallArtifact,
     formation: &WorkerEnvironmentFormation,
 ) -> Result<PreparedCall, String> {
-    let (worker, key) = parse_correlation(
+    let (worker, key) = parse_owner_correlation(
         call.correlation_id
             .as_deref()
             .ok_or("owner output has no immutable pending correlation")?,
+        "code-mode-tool",
     )?;
     let pending: PreparedCall = read_record(&root.join(format!("{key}.pending.json")))?;
     pending.validate()?;
@@ -1859,7 +1841,7 @@ pub fn record_application_projection(
     if application.request.request_id != value.request_id || value.checkpoints != expected {
         return Err("application projection does not match its exact request and paired checkpoints".into());
     }
-    create_record(
+    prepare_record(
         &root.join(format!(
             "{}.{}.application-projected.json",
             value.pending_digest, value.boundary.run_record_hash
@@ -1959,7 +1941,7 @@ fn application_locator(
     let Some(call) = call.filter(|c| c.starts_with("code-mode-tool:")) else {
         return Ok(None);
     };
-    let (worker, key) = parse_correlation(call)?;
+    let (worker, key) = parse_owner_correlation(call, "code-mode-tool")?;
     Ok(Some((worker, key.to_string())))
 }
 
@@ -2011,6 +1993,21 @@ pub(crate) fn decode_application(
                 .map_err(|e| e.to_string())?)
     {
         return Err("application continuation context changed or retired".into());
+    }
+    if purpose == ToolDoorArtifactDecodePurpose::Dispatch
+        && (root
+            .join(format!("{key}.accepted.json"))
+            .try_exists()
+            .map_err(|e| e.to_string())?
+            || (is_decision
+                && root
+                    .join(format!("{key}.application-retired.json"))
+                    .try_exists()
+                    .map_err(|e| e.to_string())?))
+    {
+        return Err(
+            "application continuation was already accepted; duplicate settlement refused".into(),
+        );
     }
     let suffix = if is_decision {
         let response = application.request.parse_operator_response(payload.get("operator_approval_response")
@@ -2068,7 +2065,7 @@ pub(crate) fn decode_application(
             return Err("application decision did not cross its exact verifier/mark and paired owner/GUI checkpoint".into());
         }
         if purpose == ToolDoorArtifactDecodePurpose::Dispatch {
-            create_record(
+            prepare_record(
                 &root.join(format!("{key}.application-decision.json")),
                 &ApplicationDecision {
                     request_id: application.request.request_id.clone(),
@@ -2121,11 +2118,11 @@ pub(crate) fn decode_application(
             },
             source.seq.0,
         )?;
-        create_record(
+        prepare_record(
             &root.join(format!("{key}.{suffix}-admitted.json")),
             &witness,
         )?;
-        create_record(&root.join(format!("{key}.{suffix}-payload.json")), &payload)?;
+        prepare_record(&root.join(format!("{key}.{suffix}-payload.json")), &payload)?;
     }
     application_call(&pending, &payload, suffix)
 }
@@ -2365,92 +2362,6 @@ pub fn checked_recovery_observation<T>(
         if reread == current { return result; }
         std::thread::yield_now();
     }
-}
-
-pub fn first_output_is_unsubmitted(
-    ctx: &octopus_tool_door_runtime::InterfaceLiftContext,
-    root: &Path,
-    config: &CodeModeConfig,
-    source: &octopus_tool_door_runtime::ToolDoorOutputSource,
-    output: &octopus_interfaces::InterfaceArtifactFile,
-) -> Result<bool, String> {
-    use std::io::BufRead;
-    let context: ContextRecord = read_record(&root.join("context.json"))?;
-    let Some(topology) = context.identity.owner_topology.as_ref() else { return Ok(false); };
-    let Some(writer) = topology.coauthor.as_ref() else { return Ok(false); };
-    let original = OriginalRun::from_envelope(&source.envelope, source.movement.seq.0)?;
-    if context.identity.config != *config || context.generation != digest(&context.identity)?
-        || context.identity.first_run != original
-        || source.formation.as_ref() != Some(&context.identity.formation)
-        || context.identity.formation.door_interface != *ctx.owner_interface()
-        || config.resolve_owner_topology(&source.envelope)? != *topology
-        || root.join("retired.json").try_exists().map_err(|e| e.to_string())?
-    { return Ok(false); }
-    validate_admitted_coauthor(ctx, &source.envelope, topology)?;
-    let ResolvedContext::Persistent { artifact, payload, .. } = config.resolve_context(&source.envelope)? else { return Ok(false); };
-    if artifact != context.identity.prelude_artifact
-        || DescriptorHash::of_bytes(&payload).to_hex() != context.identity.prelude_payload_hash
-    { return Err("unsubmitted output changed its admitted prelude".into()); }
-    let limits = ctx.owner_io_limits()?;
-    let captured = output.read_bounded(limits.max_manifest_bytes, limits.max_payload_bytes).map_err(|e| e.to_string())?;
-    let result: ToolResultArtifact = serde_json::from_slice(&captured.payload_bytes).map_err(|e| e.to_string())?;
-    if result.tool != original.tool || result.correlation_id.as_deref() != Some(original.correlation_id.as_str())
-        || result.label != captured.manifest.label || result.label != format!("{}.result", original.tool)
-    { return Ok(false); }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)] {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let ledger = options.open(ctx.owner_movements_path()).map_err(|e| e.to_string())?;
-    let metadata = ledger.metadata().map_err(|e| e.to_string())?;
-    if !metadata.is_file() { return Err("unsubmitted output ledger is not a regular file".into()); }
-    let length = metadata.len();
-    let mut reader = std::io::BufReader::new(ledger.take(length));
-    let decoder = octopus_ledger_store::DurableMovementDecoder::for_log(ctx.owner_movements_path());
-    let mut sequence = 0;
-    let mut source_seen = false;
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let count = Read::by_ref(&mut reader).take(limits.max_control_frame_bytes.saturating_add(1))
-            .read_until(b'\n', &mut line).map_err(|e| e.to_string())?;
-        if count == 0 { break; }
-        if count as u64 > limits.max_control_frame_bytes { return Err("unsubmitted output ledger row exceeds its bound".into()); }
-        let Some(bytes) = line.strip_suffix(b"\n") else { return Ok(false); };
-        let row = decoder.decode(bytes, sequence).map_err(|e| e.to_string())?;
-        if row.seq.0 != sequence as u64 { return Err("unsubmitted output ledger sequence changed".into()); }
-        sequence += 1;
-        if row.seq == source.movement.seq {
-            if row != source.movement { return Err("unsubmitted output source differs from its admitted movement".into()); }
-            source_seen = true;
-        } else if row.seq > source.movement.seq && row.kind == octopus_ledger::MovementKind::InterfaceOutbound
-            && row.from == Endpoint::Interface(ctx.owner_interface().clone()) {
-            return Ok(false);
-        }
-    }
-    if !source_seen { return Err("unsubmitted output has no exact admitted source".into()); }
-    let run_root = octopus_file_storage::canonicalize(ctx.owner_root_slot("run_records_root")?).map_err(|e| e.to_string())?;
-    let path = octopus_file_storage::canonicalize(run_root.join(format!("{}.json", topology.run))).map_err(|e| e.to_string())?;
-    if path.parent() != Some(run_root.as_path()) { return Err("unsubmitted output run escapes its granted root".into()); }
-    let before = octopus_interfaces::read_artifact_carrier_file_bounded(
-        &ctx.owner_blobs_dir().join(&original.run_record_hash), limits.max_payload_bytes).map_err(|e| e.to_string())?;
-    if ContentHash::of_bytes(&before).to_hex() != original.run_record_hash { return Err("unsubmitted output snapshot integrity mismatch".into()); }
-    let evidence = octopus_run_authoring::CheckedRunEvidence {
-        movements_path: ctx.owner_movements_path(), ledger_index_path: ctx.owner_ledger_index_path(), blobs_dir: ctx.owner_blobs_dir(),
-        max_control_frame_bytes: limits.max_control_frame_bytes, max_manifest_bytes: limits.max_manifest_bytes, max_payload_bytes: limits.max_payload_bytes,
-    };
-    let cancel = ctx.owner_cancel();
-    let unchanged_owner = checked_recovery_observation(
-        || octopus_interfaces::read_artifact_carrier_file_bounded(&path, limits.max_payload_bytes).map_err(|e| e.to_string()),
-        |current| Ok(octopus_run_authoring::checked_declared_run_advance(
-            &evidence, &path, &before, current, original.source_movement_seq, vec![writer.clone()])?
-            .iter().all(|transition| transition.writer == *writer)),
-        || cancel.is_cancelled(),
-    )?;
-    let after = reader.get_ref().get_ref().metadata().map_err(|e| e.to_string())?;
-    Ok(unchanged_owner && after.len() == length && after.modified().ok() == metadata.modified().ok())
 }
 
 pub enum OutputAuthority {

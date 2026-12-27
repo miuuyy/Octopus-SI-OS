@@ -129,7 +129,6 @@ pub(crate) fn plan_provider_interface(
             }
         }
     }
-    driver_config.private_config.remove("run_authoring");
     driver_config.private_config.insert(
         "run_authoring_profile".to_string(),
         serde_json::json!({

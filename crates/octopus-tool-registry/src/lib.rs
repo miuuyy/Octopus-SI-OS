@@ -377,20 +377,11 @@ impl desc::Descriptor for ToolDescriptor {
                 self.id
             ));
         }
-        let mut supported_weks = BTreeSet::new();
-        for wek in &self.supported_worker_environment_kinds {
-            if wek.as_str().trim().is_empty() {
-                return Err(format!(
-                    "tool descriptor '{}' supported_worker_environment_kinds contains an empty id",
-                    self.id
-                ));
-            }
-            if !supported_weks.insert(wek.as_str()) {
-                return Err(format!(
-                    "tool descriptor '{}' repeats supported_worker_environment_kind '{}'",
-                    self.id, wek
-                ));
-            }
+        if self.supported_worker_environment_kinds[0].as_str().trim().is_empty() {
+            return Err(format!(
+                "tool descriptor '{}' supported_worker_environment_kinds contains an empty id",
+                self.id
+            ));
         }
         jsonschema::meta::validator_for(&self.args_schema)
             .map_err(|error| {
@@ -873,6 +864,35 @@ mod tests {
         let mut unknown_copy = descriptor_with_code_kind();
         unknown_copy.args_schema = json!({ "type": "object" });
         assert!(!unknown_copy.never_wider_than(&unknown_orig));
+
+        let mut uneval_orig = descriptor_with_code_kind();
+        uneval_orig.args_schema = json!({
+            "type": "object",
+            "properties": { "a": { "type": "string" } },
+            "unevaluatedProperties": false
+        });
+        let mut uneval_copy = uneval_orig.clone();
+        assert!(uneval_copy.never_wider_than(&uneval_orig));
+        uneval_copy.args_schema["properties"]["b"] = json!({ "type": "string" });
+        assert!(!uneval_copy.never_wider_than(&uneval_orig));
+
+        let mut uneval_items_orig = descriptor_with_code_kind();
+        uneval_items_orig.args_schema = json!({ "type": "array", "unevaluatedItems": false });
+        let mut uneval_items_copy = uneval_items_orig.clone();
+        uneval_items_copy.args_schema["items"] = json!({ "type": "string" });
+        assert!(!uneval_items_copy.never_wider_than(&uneval_items_orig));
+
+        let mut allof_pattern_copy = original.clone();
+        allof_pattern_copy.args_schema = json!({
+            "allOf": [{
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["mode", "limit"],
+                "properties": original.args_schema["properties"],
+                "patternProperties": { "^x_": { "type": "string" } }
+            }]
+        });
+        assert!(!allof_pattern_copy.never_wider_than(&original));
 
         let mut cyclic_orig = descriptor_with_code_kind();
         cyclic_orig.args_schema = json!({

@@ -1,6 +1,6 @@
 const hostPlatform = require("../hostPlatform.cjs");
 const { absoluteHostPath, moveFile, syncDirectory } = require("../windowsStorage.cjs");
-module.exports = { arrayValue, atomicWriteJson, capSetStrings, contentHashHex, createJsonFile, dedupeRows, descriptorIdentity, endpointId, exactObjectKeys, filterByString, groupRowsBy, interfaceActivationRefs, interfaceArtifactTransferProjection, interfaceBindingArtifactNames, interfaceBindingId, isAdmittedInterfaceArtifactMovement, isEeInstanceJsonPath, isPathInside, isPlainRecord, isRunRecordJsonPath, isSortedUniqueStrings, isStringPathMap, ledgerArtifactId, ledgerArtifactLabel, limitRows, mapConcurrentOrdered, numberValue, objectOrEmpty, requiredAbsolutePath, requiredApplicationOperationId, requiredArtifactBindingId, requiredBoolean, requiredContentHash, requiredContractToken, requiredDigest, requiredLocalPackageId, requiredSafeRegistryId, requiredSafeToolId, requiredString, rowTimeMs, safeInterfacePathSegment, streamFragmentValue, stringValue, syncDirectory, timestampOf, topologyArtifactRow, unixSocketReadiness, validHostSlotPath, validJsonPointer, validWorkerEnvironmentFormation, validateAuthoredInterfaceBinding };
+module.exports = { arrayValue, atomicWriteJson, capSetStrings, contentHashHex, createJsonFile, dedupeRows, descriptorIdentity, endpointId, exactObjectKeys, filterByString, groupRowsBy, interfaceActivationRefs, interfaceArtifactTransferProjection, interfaceBindingArtifactNames, interfaceBindingId, isAdmittedInterfaceArtifactMovement, isEeInstanceJsonPath, isPathInside, isPlainRecord, isRunRecordJsonPath, isSortedUniqueStrings, isStringPathMap, ledgerArtifactId, ledgerArtifactLabel, limitRows, mapConcurrentOrdered, numberValue, objectOrEmpty, requiredAbsolutePath, requiredApplicationOperationId, requiredArtifactBindingId, requiredBoolean, requiredContentHash, requiredContractToken, requiredDigest, requiredLocalPackageId, requiredSafeRegistryId, requiredString, rowTimeMs, safeInterfacePathSegment, streamFragmentValue, stringValue, syncDirectory, timestampOf, topologyArtifactRow, unixSocketReadiness, validHostSlotPath, validJsonPointer, validWorkerEnvironmentFormation, validateAuthoredInterfaceBinding };
 
 const fsSync = require("node:fs");
 const fs = require("node:fs/promises");
@@ -71,12 +71,6 @@ function requiredArtifactBindingId(value, label) {
 function requiredSafeRegistryId(value, label) {
   const id = requiredString(value, label);
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(id)) throw new Error(`${label} must be a registry-safe id`);
-  return id;
-}
-
-function requiredSafeToolId(value, label) {
-  const id = requiredString(value, label);
-  if (!/^[a-z0-9][a-z0-9._-]*$/.test(id)) throw new Error(`${label} must be a tool-safe id`);
   return id;
 }
 

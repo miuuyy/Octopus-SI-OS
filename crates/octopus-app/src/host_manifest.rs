@@ -312,13 +312,8 @@ fn fold_wek_declared_slots(declaration: &WekSlotDeclaration, slots: &mut BTreeMa
         if slot.is_empty() || slot == "cwd" {
             continue;
         }
-        note_slot(slots, slot, false);
+        slots.entry(slot.to_string()).or_insert(false);
     }
-}
-
-fn note_slot(slots: &mut BTreeMap<String, bool>, slot: &str, required: bool) {
-    let entry = slots.entry(slot.to_string()).or_insert(false);
-    *entry = *entry || required;
 }
 
 pub fn resolve_host_roots(

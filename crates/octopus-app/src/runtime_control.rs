@@ -146,13 +146,14 @@ impl RuntimeControl {
         let handle = std::thread::Builder::new()
             .name("octopus-runtime-control".into())
             .spawn(move || {
-                executor.block_on(async move {
-                    let serving = self.serve(octopus_home, cancel, restart, #[cfg(windows)] listener);
-                    tokio::select! {
-                        () = serving => {}
-                        () = stop.cancelled() => {}
-                    }
-                });
+                executor.block_on(self.serve(
+                    octopus_home,
+                    cancel,
+                    restart,
+                    stop,
+                    #[cfg(windows)]
+                    listener,
+                ));
             })
             .map_err(|error| format!("runtime control thread cannot start: {error}"))?;
         Ok(ControlThread { shutdown, handle: Some(handle) })
@@ -163,6 +164,7 @@ impl RuntimeControl {
         octopus_home: PathBuf,
         cancel: CancellationToken,
         restart: Arc<AtomicBool>,
+        stop: CancellationToken,
         #[cfg(windows)] listener: local_pipe::LocalListener,
     ) {
         #[cfg(unix)]
@@ -176,26 +178,32 @@ impl RuntimeControl {
                 return;
             }
         };
+        let mut tasks = tokio::task::JoinSet::new();
         loop {
-            let (stream, _) = match listener.accept().await {
-                Ok(accepted) => accepted,
-                Err(error) => {
-                    eprintln!(
-                        "octopus: runtime control socket '{}' stopped accepting: {error}",
-                        self.path.display()
-                    );
-                    return;
-                }
+            while tasks.try_join_next().is_some() {}
+            let (stream, _) = tokio::select! {
+                () = stop.cancelled() => break,
+                accepted = listener.accept() => match accepted {
+                    Ok(accepted) => accepted,
+                    Err(error) => {
+                        eprintln!(
+                            "octopus: runtime control socket '{}' stopped accepting: {error}",
+                            self.path.display()
+                        );
+                        break;
+                    }
+                },
             };
             let home = octopus_home.clone();
             let cancel = cancel.clone();
             let restart = restart.clone();
+            let stop = stop.clone();
             let stopping = self.stopping.clone();
             let interface_failures = self.interface_failures.clone();
-            tokio::spawn(async move {
+            tasks.spawn(async move {
                 if let Err(error) = tokio::time::timeout(
                     CONNECTION_TIMEOUT,
-                    answer(stream, &home, &cancel, &restart, &stopping, &interface_failures),
+                    answer(stream, &home, &cancel, &restart, &stop, &stopping, &interface_failures),
                 )
                 .await
                 .map_err(|_| "control connection timed out".to_string())
@@ -205,6 +213,8 @@ impl RuntimeControl {
                 }
             });
         }
+        drop(listener);
+        while tasks.join_next().await.is_some() {}
     }
 }
 
@@ -229,6 +239,7 @@ async fn answer(
     octopus_home: &Path,
     cancel: &CancellationToken,
     restart: &AtomicBool,
+    stop: &CancellationToken,
     stopping: &std::sync::Mutex<Option<RuntimeControlRequest>>,
     interface_failures: &OnceLock<InterfaceFailures>,
 ) -> Result<(), String> {
@@ -246,10 +257,14 @@ async fn answer(
         ResponseFrame::Refused { error }
     } else {
         let mut line = String::new();
-        tokio::io::BufReader::new(tokio::io::AsyncReadExt::take(reader, MAX_FRAME_BYTES))
-            .read_line(&mut line)
-            .await
-            .map_err(|error| format!("control request cannot be read: {error}"))?;
+        let mut reader =
+            tokio::io::BufReader::new(tokio::io::AsyncReadExt::take(reader, MAX_FRAME_BYTES));
+        let read = tokio::select! {
+            biased;
+            () = stop.cancelled() => return Ok(()),
+            result = reader.read_line(&mut line) => result,
+        };
+        read.map_err(|error| format!("control request cannot be read: {error}"))?;
         match serde_json::from_str::<RequestFrame>(&line) {
             Err(error) => ResponseFrame::Refused {
                 error: format!("control request is not a strict request frame: {error}"),
@@ -508,5 +523,26 @@ mod tests {
         drop(instance);
         assert!(matches!(ask(RuntimeControlRequest::Status).unwrap(), Answer::Unreachable(_)));
         await_departure(&home, Instant::now()).unwrap();
+    }
+
+    #[test]
+    fn stop_response_is_flushed_even_when_control_thread_drops_immediately_on_cancel() {
+        let temporary = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(temporary.path()).unwrap();
+        let _instance = crate::runtime_instance::RuntimeInstance::acquire(&home).unwrap();
+        let control = RuntimeControl::bind(&home).unwrap();
+        let cancel = CancellationToken::new();
+        let restart = Arc::new(AtomicBool::new(false));
+        let server = control.serve_on_own_thread(home.clone(), cancel.clone(), restart).unwrap();
+        let dropper = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            rt.block_on(cancel.cancelled());
+            drop(server);
+        });
+        let Answer::Status(status) = request(&home, RuntimeControlRequest::Stop).unwrap() else {
+            panic!("stop response must flush before ControlThread drop tears down");
+        };
+        assert_eq!(status.stopping, Some(RuntimeControlRequest::Stop));
+        dropper.join().unwrap();
     }
 }

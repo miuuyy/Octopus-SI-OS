@@ -47,6 +47,7 @@ export function OctopusDotCloud({ src, framing = "bottom", motion = "tilt", onAs
   onAssembledRef.current = onAssembled;
 
   useEffect(() => {
+    assembledRef.current = false;
     let stopped = false;
     let rafId = 0;
     let isVisible = true;
@@ -388,12 +389,13 @@ function loadDots(srcUrl: string, target: number): Promise<{ dots: Dot[]; aspect
   });
 }
 
-// Organic distribution via rejection sampling at continuous positions —
-// no grid lattice, so it reads as a cloud, not an infographic.
-function sampleRandom(image: HTMLImageElement, target: number, random: () => number): { dots: Dot[]; aspect: number } {
+export function sampleImagePixels(
+  image: HTMLImageElement,
+  sampleSize: number,
+): { aspect: number; sw: number; sh: number; data: Uint8ClampedArray } {
   const aspect = image.naturalWidth / Math.max(1, image.naturalHeight);
-  const sw = aspect >= 1 ? SAMPLE_SIZE : Math.round(SAMPLE_SIZE * aspect);
-  const sh = aspect >= 1 ? Math.round(SAMPLE_SIZE / aspect) : SAMPLE_SIZE;
+  const sw = aspect >= 1 ? sampleSize : Math.round(sampleSize * aspect);
+  const sh = aspect >= 1 ? Math.round(sampleSize / aspect) : sampleSize;
   const canvas = document.createElement("canvas");
   canvas.width = sw;
   canvas.height = sh;
@@ -401,7 +403,13 @@ function sampleRandom(image: HTMLImageElement, target: number, random: () => num
   if (!ctx) throw new Error("2d context unavailable for sampling");
   ctx.clearRect(0, 0, sw, sh);
   ctx.drawImage(image, 0, 0, sw, sh);
-  const data = ctx.getImageData(0, 0, sw, sh).data;
+  return { aspect, sw, sh, data: ctx.getImageData(0, 0, sw, sh).data };
+}
+
+// Organic distribution via rejection sampling at continuous positions —
+// no grid lattice, so it reads as a cloud, not an infographic.
+function sampleRandom(image: HTMLImageElement, target: number, random: () => number): { dots: Dot[]; aspect: number } {
+  const { aspect, sw, sh, data } = sampleImagePixels(image, SAMPLE_SIZE);
 
   const dots: Dot[] = [];
   const maxAttempts = target * 60;

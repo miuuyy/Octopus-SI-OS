@@ -181,26 +181,17 @@ pub(crate) fn extract_interface_operation_affordances(
                 input_schema: operation.input_schema,
                 defer_loading: false,
             }));
-            let name = operation.name.clone();
-            if interface_operations
-                .insert(
-                    name.clone(),
-                    InterfaceOperationAffordance {
-                        name,
-                        interface: catalog.interface.clone(),
-                        request_label: operation.request_label,
-                        output_label: operation.output_label,
-                        input_labels: catalog.task_input_labels.clone(),
-                        operator_approval: catalog.operator_approval,
-                    },
-                )
-                .is_some()
-            {
-                return Err(InterfaceDriverError::FailedClosed(format!(
-                    "formed interface operation '{}' has more than one exact owner",
-                    operation.name
-                )));
-            }
+            interface_operations.insert(
+                operation.name.clone(),
+                InterfaceOperationAffordance {
+                    name: operation.name,
+                    interface: catalog.interface.clone(),
+                    request_label: operation.request_label,
+                    output_label: operation.output_label,
+                    input_labels: catalog.task_input_labels.clone(),
+                    operator_approval: catalog.operator_approval,
+                },
+            );
         }
     }
     Ok(interface_operations)

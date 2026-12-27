@@ -47,7 +47,9 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 
-use octopus_descriptors::{ArtifactId, InterfaceId};
+#[cfg(test)]
+use octopus_descriptors::ArtifactId;
+use octopus_descriptors::InterfaceId;
 use octopus_interfaces::{
     ArtifactBindingPayload, InterfaceArtifactFile, InterfaceArtifactManifest, InterfaceDescriptor,
     InterfaceInvocationEnvelope, InvocationMetadata,
@@ -73,7 +75,7 @@ use tokio::io::AsyncWriteExt;
 use door_life::{
     BoundedJsonLineReader, INTERFACE_HOST_IO_LIMITS_ENV, RESOLVED_INTERFACE_DESCRIPTOR_ENV,
     capture_spawned_artifact, drain_bounded_stderr, interface_descriptor_from_process_env,
-    resolve_interface_descriptor, serialize_bounded_json_line,
+    serialize_bounded_json_line,
 };
 pub use door_life::{
     InterfaceHostIoLimits, InterfaceLedgerReadHandles, InterfaceLifeFuture, InterfaceLiftContext, InterfaceLiftFn,
@@ -134,15 +136,6 @@ pub trait ToolDoorOutputHandler: Send + Sync {
         artifact: InterfaceArtifactFile,
         dispatch: ToolDoorOutputDispatch,
     ) -> ToolDoorOutputFuture;
-
-    fn can_resume_unsubmitted(
-        &self,
-        _ctx: &InterfaceLiftContext,
-        _source: &ToolDoorOutputSource,
-        _artifact: &InterfaceArtifactFile,
-    ) -> Result<bool, String> {
-        Ok(false)
-    }
 }
 
 pub type ToolDoorOutputCallback = Arc<dyn ToolDoorOutputHandler>;
@@ -227,73 +220,13 @@ async fn hand_tool_process_output_with_dispatch(
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct InterfaceActivationEvidence {
-    pub interface_id: InterfaceId,
-    pub artifact_id: ArtifactId,
-    pub label: String,
-    pub bytes: Vec<u8>,
-}
-
-#[derive(Debug)]
-pub(crate) struct InterfaceActivationArrival {
-    pub artifact: InterfaceArtifactFile,
-    pub evidence: Vec<InterfaceActivationEvidence>,
-    pub verdict_tx: Option<tokio::sync::oneshot::Sender<DeliveryVerdict>>,
-    pub retained: Option<RetainedInterfaceArrival>,
-}
-
-#[derive(Debug)]
-pub(crate) struct RetainedInterfaceArrival {
-    pub id: String,
-    pub reply: tokio::sync::oneshot::Sender<Result<octopus_ledger::ArtifactDelivery, String>>,
-}
-
-#[derive(Debug)]
-pub enum SystemInterfaceEmissionArtifact {
-    Materialized(InterfaceArtifactFile),
-    Reference(ArtifactRef),
-}
-
-#[derive(Debug)]
-pub(crate) struct SystemInterfaceEmission {
-    artifact: SystemInterfaceEmissionArtifact,
-    source_movement_seq: u64,
-    to_interface: InterfaceId,
-    verdict_tx: tokio::sync::oneshot::Sender<DeliveryVerdict>,
-}
-
-impl SystemInterfaceEmission {
-    pub(crate) fn host_attested(
-        artifact: SystemInterfaceEmissionArtifact,
-        source_movement_seq: u64,
-        to_interface: InterfaceId,
-        verdict_tx: tokio::sync::oneshot::Sender<DeliveryVerdict>,
-    ) -> Self {
-        Self {
-            artifact,
-            source_movement_seq,
-            to_interface,
-            verdict_tx,
-        }
-    }
-
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        SystemInterfaceEmissionArtifact,
-        u64,
-        InterfaceId,
-        tokio::sync::oneshot::Sender<DeliveryVerdict>,
-    ) {
-        (
-            self.artifact,
-            self.source_movement_seq,
-            self.to_interface,
-            self.verdict_tx,
-        )
-    }
-}
+#[cfg(any(test, feature = "owner-contract-tests"))]
+pub(crate) use octopus_interface_transport::InterfaceActivationArrival;
+#[cfg(feature = "owner-contract-tests")]
+pub(crate) use octopus_interface_transport::SystemInterfaceEmission;
+#[cfg(test)]
+pub(crate) use octopus_interface_transport::RetainedInterfaceArrival;
+pub use octopus_interface_transport::SystemInterfaceEmissionArtifact;
 
 impl ToolDoorOwner {
     fn effective_context(
@@ -505,31 +438,11 @@ impl ToolProcessEnvironment {
     }
 
     pub fn resolved_interface_descriptor(&self) -> Result<InterfaceDescriptor, String> {
-        if let Some(descriptor) = &self.descriptor_snapshot {
-            if descriptor.id != self.interface || !descriptor.has_interface_driver() {
-                return Err(format!(
-                    "descriptor snapshot does not describe executable interface '{}'",
-                    self.interface.as_str()
-                ));
-            }
-            return Ok(descriptor.clone());
-        }
-        let registry_root = self
-            .interface_dir
-            .parent()
-            .and_then(Path::parent)
-            .ok_or_else(|| {
-                format!(
-                    "tool process interface directory '{}' has no registry root",
-                    self.interface_dir.display()
-                )
-            })?;
-        resolve_interface_descriptor(registry_root, &self.interface)?.ok_or_else(|| {
-            format!(
-                "tool process interface '{}' resolves no descriptor",
-                self.interface.as_str()
-            )
-        })
+        door_life::resolved_interface_descriptor_from_parts(
+            &self.interface,
+            &self.interface_dir,
+            self.descriptor_snapshot.as_ref(),
+        )
     }
 
     pub fn load_formed_json_sidecar<T: serde::de::DeserializeOwned>(
@@ -1414,16 +1327,15 @@ impl ToolProcessIo {
         .await
     }
 
-    pub async fn record_worker_environment_lifecycle(
+    async fn send_worker_environment_record(
         &self,
-        formation: &WorkerEnvironmentFormation,
-        lifecycle: WorkerEnvironmentLifecycle,
+        label: &str,
+        output: impl FnOnce(u64) -> ToolProcessOutput,
     ) -> Result<(), String> {
         if !self.input_open.load(Ordering::Acquire) {
-            return Err(
-                "tool-process input closed before worker-environment lifecycle acknowledgement"
-                    .to_string(),
-            );
+            return Err(format!(
+                "tool-process input closed before worker-environment {label} acknowledgement"
+            ));
         }
         let event_id = self.next_delivery_event_id()?;
         let (recorded_tx, recorded_rx) = tokio::sync::oneshot::channel();
@@ -1436,30 +1348,18 @@ impl ToolProcessIo {
                 .lock()
                 .await
                 .remove(&(self.request_id, event_id));
-            return Err(
-                "tool-process input closed before worker-environment lifecycle acknowledgement"
-                    .to_string(),
-            );
+            return Err(format!(
+                "tool-process input closed before worker-environment {label} acknowledgement"
+            ));
         }
-        if self
-            .output
-            .send(ToolProcessOutput::WorkerEnvironmentLifecycle {
-                request_id: self.request_id,
-                event_id,
-                worker_environment_id: formation.worker_environment_id.as_str().to_string(),
-                lifecycle,
-            })
-            .await
-            .is_err()
-        {
+        if self.output.send(output(event_id)).await.is_err() {
             self.pending_worker_environment_records
                 .lock()
                 .await
                 .remove(&(self.request_id, event_id));
-            return Err(
-                "tool-process output channel closed during worker-environment lifecycle"
-                    .to_string(),
-            );
+            return Err(format!(
+                "tool-process output channel closed during worker-environment {label}"
+            ));
         }
         match recorded_rx.await {
             Ok(result) => result,
@@ -1468,9 +1368,28 @@ impl ToolProcessIo {
                     .lock()
                     .await
                     .remove(&(self.request_id, event_id));
-                Err("tool-process worker-environment lifecycle acknowledgement dropped".to_string())
+                Err(format!(
+                    "tool-process worker-environment {label} acknowledgement dropped"
+                ))
             }
         }
+    }
+
+    pub async fn record_worker_environment_lifecycle(
+        &self,
+        formation: &WorkerEnvironmentFormation,
+        lifecycle: WorkerEnvironmentLifecycle,
+    ) -> Result<(), String> {
+        let worker_environment_id = formation.worker_environment_id.as_str().to_string();
+        self.send_worker_environment_record("lifecycle", |event_id| {
+            ToolProcessOutput::WorkerEnvironmentLifecycle {
+                request_id: self.request_id,
+                event_id,
+                worker_environment_id,
+                lifecycle,
+            }
+        })
+        .await
     }
 
     pub async fn record_worker_environment_live_state(
@@ -1483,61 +1402,17 @@ impl ToolProcessIo {
                 "tool-process worker-environment live state must be a JSON object".to_string(),
             );
         }
-        if !self.input_open.load(Ordering::Acquire) {
-            return Err(
-                "tool-process input closed before worker-environment live-state acknowledgement"
-                    .to_string(),
-            );
-        }
-        let event_id = self.next_delivery_event_id()?;
-        let (recorded_tx, recorded_rx) = tokio::sync::oneshot::channel();
-        self.pending_worker_environment_records
-            .lock()
-            .await
-            .insert((self.request_id, event_id), recorded_tx);
-        if !self.input_open.load(Ordering::Acquire) {
-            self.pending_worker_environment_records
-                .lock()
-                .await
-                .remove(&(self.request_id, event_id));
-            return Err(
-                "tool-process input closed before worker-environment live-state acknowledgement"
-                    .to_string(),
-            );
-        }
-        if self
-            .output
-            .send(ToolProcessOutput::WorkerEnvironmentLiveState {
+        let worker_environment_id = formation.worker_environment_id.as_str().to_string();
+        let state = state.clone();
+        self.send_worker_environment_record("live-state", |event_id| {
+            ToolProcessOutput::WorkerEnvironmentLiveState {
                 request_id: self.request_id,
                 event_id,
-                worker_environment_id: formation.worker_environment_id.as_str().to_string(),
-                state: state.clone(),
-            })
-            .await
-            .is_err()
-        {
-            self.pending_worker_environment_records
-                .lock()
-                .await
-                .remove(&(self.request_id, event_id));
-            return Err(
-                "tool-process output channel closed during worker-environment live state"
-                    .to_string(),
-            );
-        }
-        match recorded_rx.await {
-            Ok(result) => result,
-            Err(_) => {
-                self.pending_worker_environment_records
-                    .lock()
-                    .await
-                    .remove(&(self.request_id, event_id));
-                Err(
-                    "tool-process worker-environment live-state acknowledgement dropped"
-                        .to_string(),
-                )
+                worker_environment_id,
+                state,
             }
-        }
+        })
+        .await
     }
 }
 
@@ -2368,9 +2243,6 @@ impl PreparedToolLaunch {
                 authority
                     .preflight_invocation_paths(&authority_roots, arguments)
                     .map_err(|error| match error {
-                        ProcessInvocationAuthorityError::Unavailable(error) => {
-                            ToolProcessInvokeError::Unavailable(error)
-                        }
                         ProcessInvocationAuthorityError::Refused(error) => {
                             ToolProcessInvokeError::Capability(error)
                         }
@@ -2548,9 +2420,6 @@ impl ToolProcessClient {
             None => Ok(empty_invocation_authority_hash()),
         }
         .map_err(|error| match error {
-            ProcessInvocationAuthorityError::Unavailable(error) => {
-                ToolProcessInvokeError::Unavailable(error)
-            }
             ProcessInvocationAuthorityError::Refused(error) => {
                 ToolProcessInvokeError::Capability(error)
             }
@@ -2915,23 +2784,7 @@ impl ToolProcessClient {
                     event_id,
                     worker_environment_id,
                     state,
-                } if output_request == request_id => {
-                    self.acknowledge_worker_environment_live_state(
-                        ctx,
-                        formation.as_ref(),
-                        output_request,
-                        event_id,
-                        worker_environment_id,
-                        state,
-                    )
-                    .await?;
-                }
-                ToolProcessOutput::WorkerEnvironmentLiveState {
-                    request_id: output_request,
-                    event_id,
-                    worker_environment_id,
-                    state,
-                } if output_request < request_id => {
+                } if output_request <= request_id => {
                     self.acknowledge_worker_environment_live_state(
                         ctx,
                         formation.as_ref(),
@@ -3441,9 +3294,29 @@ pub(crate) struct ToolProcessBrokerHost {
 struct ToolProcessBrokerShards {
     by_key: BTreeMap<ToolProcessKey, Arc<tokio::sync::Mutex<ToolProcessBrokerState>>>,
     by_tool: BTreeMap<String, BTreeSet<ToolProcessKey>>,
+    draining: BTreeMap<ToolProcessKey, usize>,
 }
 
 impl ToolProcessBrokerShards {
+    fn active_generations(&self) -> Result<BTreeSet<String>, String> {
+        self.by_key
+            .keys()
+            .chain(self.draining.keys())
+            .map(tool_process_generation_key_from_process_key)
+            .collect()
+    }
+
+    fn finish_draining(&mut self, key: &ToolProcessKey) {
+        if let Some(count) = self.draining.get_mut(key) {
+            if *count <= 1 {
+                self.draining.remove(key);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+
+    #[cfg(test)]
     fn route(
         &mut self,
         tool: String,
@@ -3451,6 +3324,36 @@ impl ToolProcessBrokerShards {
     ) -> (
         Arc<tokio::sync::Mutex<ToolProcessBrokerState>>,
         Vec<(Arc<tokio::sync::Mutex<ToolProcessBrokerState>>, bool)>,
+        bool,
+    ) {
+        let (shard, stale, sole) = self.route_inner(tool, process_key, false);
+        let stale = stale
+            .into_iter()
+            .map(|(_, state, terminal)| (state, terminal))
+            .collect();
+        (shard, stale, sole)
+    }
+
+    fn route_and_drain(
+        &mut self,
+        tool: String,
+        process_key: ToolProcessKey,
+    ) -> (
+        Arc<tokio::sync::Mutex<ToolProcessBrokerState>>,
+        Vec<(ToolProcessKey, Arc<tokio::sync::Mutex<ToolProcessBrokerState>>, bool)>,
+        bool,
+    ) {
+        self.route_inner(tool, process_key, true)
+    }
+
+    fn route_inner(
+        &mut self,
+        tool: String,
+        process_key: ToolProcessKey,
+        track_draining: bool,
+    ) -> (
+        Arc<tokio::sync::Mutex<ToolProcessBrokerState>>,
+        Vec<(ToolProcessKey, Arc<tokio::sync::Mutex<ToolProcessBrokerState>>, bool)>,
         bool,
     ) {
         let mut stale_keys = BTreeSet::new();
@@ -3509,10 +3412,13 @@ impl ToolProcessBrokerShards {
                 let terminal = key.formation_id.as_ref().is_some_and(|id| {
                     !remaining_formations.contains(id) && terminal_assigned.insert(id.clone())
                 });
-                (state, terminal)
+                if track_draining {
+                    *self.draining.entry(key.clone()).or_insert(0) += 1;
+                }
+                (key, state, terminal)
             })
             .collect::<Vec<_>>();
-        stale.sort_by_key(|(_, terminal)| *terminal);
+        stale.sort_by_key(|(_, _, terminal)| *terminal);
         let sole_formation_key = process_key.formation_id.as_ref().is_some_and(|id| {
             self.by_key
                 .keys()
@@ -3731,35 +3637,32 @@ impl ToolProcessBrokerHost {
         }
         let (shard, stale, terminalize_on_failure) = {
             let mut shards = self.shards.lock().await;
-            shards.route(tool.clone(), process_key.clone())
+            shards.route_and_drain(tool.clone(), process_key.clone())
         };
-        for (stale, terminalize_formation) in stale {
-            let mut state = stale.lock().await;
-            if let Err(error) = state.shutdown(ctx, terminalize_formation).await {
-                return ToolProcessBrokerInvocation::Outcome(
-                    ToolProcessBrokerResult::generation_failure(
-                        format!("stale tool-process formation could not be released: {error}"),
-                        interrupted_recovery,
-                    ),
-                );
+        let mut stale_shutdown_error = None;
+        for (stale_key, stale_shard, terminalize_formation) in stale {
+            let result = if stale_shutdown_error.is_none() {
+                stale_shard
+                    .lock()
+                    .await
+                    .shutdown(ctx, terminalize_formation)
+                    .await
+            } else {
+                Ok(())
+            };
+            self.shards.lock().await.finish_draining(&stale_key);
+            if let Err(error) = result {
+                stale_shutdown_error = Some(error);
             }
         }
-        let active_generations = {
-            let shards = self.shards.lock().await;
-            shards
-                .by_key
-                .keys()
-                .map(tool_process_generation_key_from_process_key)
-                .collect::<Result<BTreeSet<_>, _>>()
-        };
-        let active_generations = match active_generations {
-            Ok(active) => active,
-            Err(error) => {
-                return ToolProcessBrokerInvocation::Outcome(
-                    ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
-                );
-            }
-        };
+        if let Some(error) = stale_shutdown_error {
+            return ToolProcessBrokerInvocation::Outcome(
+                ToolProcessBrokerResult::generation_failure(
+                    format!("stale tool-process formation could not be released: {error}"),
+                    interrupted_recovery,
+                ),
+            );
+        }
         let generation_root = match tool_process_generation_root(ctx) {
             Ok(root) => root,
             Err(error) => {
@@ -3768,22 +3671,48 @@ impl ToolProcessBrokerHost {
                 );
             }
         };
-        if let Err(error) =
-            quiesce_orphaned_generation_owners(&generation_root, &active_generations).await
+        let mut shard_guard = shard.lock().await;
         {
-            return ToolProcessBrokerInvocation::Outcome(
-                ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
-            );
-        }
-        if let Err(error) =
-            reconcile_tool_process_generations(&generation_root, &active_generations)
-        {
-            return ToolProcessBrokerInvocation::Outcome(
-                ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
-            );
+            let shards = self.shards.lock().await;
+            let still_active = shards
+                .by_key
+                .get(&process_key)
+                .is_some_and(|current| Arc::ptr_eq(current, &shard));
+            if !still_active {
+                return ToolProcessBrokerInvocation::Outcome(
+                    ToolProcessBrokerResult::generation_failure(
+                        format!(
+                            "tool-process shard for '{tool}' was superseded before invocation"
+                        ),
+                        interrupted_recovery,
+                    ),
+                );
+            }
+            let active_generations = match shards.active_generations() {
+                Ok(active) => active,
+                Err(error) => {
+                    return ToolProcessBrokerInvocation::Outcome(
+                        ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
+                    );
+                }
+            };
+            if let Err(error) =
+                quiesce_orphaned_generation_owners(&generation_root, &active_generations).await
+            {
+                return ToolProcessBrokerInvocation::Outcome(
+                    ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
+                );
+            }
+            if let Err(error) =
+                reconcile_tool_process_generations(&generation_root, &active_generations)
+            {
+                return ToolProcessBrokerInvocation::Outcome(
+                    ToolProcessBrokerResult::generation_failure(error, interrupted_recovery),
+                );
+            }
         }
         let mut primary_input = None;
-        let result = shard.lock().await.invoke(
+        let result = shard_guard.invoke(
             ctx, tool, arguments, envelope, process_key, terminalize_on_failure, interrupted_recovery,
             &self.owner, self.output_callback.as_ref(), &mut primary_input,
             #[cfg(windows)]
@@ -3865,14 +3794,8 @@ impl ToolProcessBrokerHost {
                 &contract.formation.worker_environment_id,
             )
             .await?;
-            let active = {
-                let shards = self.shards.lock().await;
-                shards
-                    .by_key
-                    .keys()
-                    .map(tool_process_generation_key_from_process_key)
-                    .collect::<Result<BTreeSet<_>, _>>()?
-            };
+            let shards = self.shards.lock().await;
+            let active = shards.active_generations()?;
             reconcile_tool_process_generations(&generation_root, &active)?;
             return Ok(contract.formation);
         }
@@ -3975,18 +3898,13 @@ impl ToolProcessBrokerHost {
             }
         };
 
-        let active_generations = {
+        let reconcile = {
             let shards = self.shards.lock().await;
-            shards
-                .by_key
-                .keys()
-                .map(tool_process_generation_key_from_process_key)
-                .collect::<Result<BTreeSet<_>, _>>()
+            shards.active_generations().and_then(|active| {
+                let root = tool_process_generation_root(ctx)?;
+                reconcile_tool_process_generations(&root, &active)
+            })
         };
-        let reconcile = active_generations.and_then(|active| {
-            let root = tool_process_generation_root(ctx)?;
-            reconcile_tool_process_generations(&root, &active)
-        });
         let mut errors = release.err().into_iter().collect::<Vec<_>>();
         errors.append(&mut cleanup_errors);
         errors.extend(reconcile.err());
@@ -4240,6 +4158,26 @@ impl ToolProcessBrokerState {
         owner: &ToolDoorOwner,
         formed_formation: &mut Option<WorkerEnvironmentFormation>,
     ) -> Result<(ToolProcessKey, FormedToolWorkerEnvironment), ToolProcessBrokerResult> {
+        let (key, formed, _) = self.resolve_process_key_with_descriptor(
+            ctx,
+            tool,
+            arguments,
+            envelope,
+            owner,
+            formed_formation,
+        )?;
+        Ok((key, formed))
+    }
+
+    fn resolve_process_key_with_descriptor(
+        &mut self,
+        ctx: &InterfaceLiftContext,
+        tool: &str,
+        arguments: &serde_json::Value,
+        envelope: &ToolProcessEnvelope,
+        owner: &ToolDoorOwner,
+        formed_formation: &mut Option<WorkerEnvironmentFormation>,
+    ) -> Result<(ToolProcessKey, FormedToolWorkerEnvironment, ToolDescriptor), ToolProcessBrokerResult> {
         require_tool_in_invocation_grant(envelope, tool)
             .map_err(|error| ToolProcessBrokerResult::InvocationRefused { error })?;
         let tool_root = ctx
@@ -4313,9 +4251,6 @@ impl ToolProcessBrokerState {
                 envelope.source_movement_seq,
             )
                 .map_err(|error| match error {
-                    ProcessInvocationAuthorityError::Unavailable(error) => {
-                        ToolProcessBrokerResult::Unavailable { error }
-                    }
                     ProcessInvocationAuthorityError::Refused(error) => {
                         ToolProcessBrokerResult::InvocationRefused { error }
                     }
@@ -4354,7 +4289,7 @@ impl ToolProcessBrokerState {
             invocation_authority_hash,
             execution_inputs_hash,
         };
-        Ok((key, formed))
+        Ok((key, formed, descriptor))
     }
 
     pub(crate) async fn invoke(
@@ -4385,72 +4320,17 @@ impl ToolProcessBrokerState {
         {
             return ToolProcessBrokerResult::generation_failure(error, interrupted_recovery);
         }
-        let cached_descriptor = match self.load_effective_tool_descriptor(ctx, &tool_root, &tool) {
-            Ok(Some(cached)) => cached,
-            Ok(None) => {
-                return ToolProcessBrokerResult::InvocationRefused {
-                    error: format!("tool descriptor '{tool}' is unavailable"),
-                };
-            }
-            Err(error) => {
-                return ToolProcessBrokerResult::InvocationRefused {
-                    error: format!("tool descriptor '{tool}' is malformed: {error}"),
-                };
-            }
-        };
-        let descriptor = cached_descriptor.descriptor;
-        if let Err(error) = require_owned_worker_environment_kind(&descriptor, owner) {
-            return ToolProcessBrokerResult::InvocationRefused { error };
-        }
-        if let Err(error) = self.validate_arguments(&descriptor, &arguments) {
-            return ToolProcessBrokerResult::InvocationRefused { error };
-        }
-        let ee_root_slot_allowance = envelope
-            .metadata
-            .as_ref()
-            .and_then(|metadata| metadata.grant().ee_root_slot_allowance_set());
-        let (tool_descriptor_hashes, tool_process_bins) = match self.granted_tool_descriptor_pins(
+        let (process_key, formed, descriptor) = match self.resolve_process_key_with_descriptor(
             ctx,
-            &tool_root,
+            &tool,
+            &arguments,
             &envelope,
-            &owner.worker_environment_kind,
-        ) {
-            Ok(pins) => pins,
-            Err(error) => return ToolProcessBrokerResult::Unavailable { error },
-        };
-        let wek_root = match ctx.root_slot("registry_worker_environment_kind_root") {
-            Ok(root) => root,
-            Err(error) => return ToolProcessBrokerResult::Unavailable { error },
-        };
-        if let Err(error) =
-            self.refresh_worker_environment_registry(wek_root, &owner.worker_environment_kind)
-        {
-            return ToolProcessBrokerResult::Unavailable { error };
-        }
-        let registry = self
-            .worker_environment_registry
-            .as_ref()
-            .map(|cached| &cached.registry);
-        let formed = match form_worker_environment(
-            ctx,
-            &descriptor,
-            &envelope,
-            &tool_descriptor_hashes,
-            &tool_process_bins,
             owner,
-            registry,
+            &mut None,
         ) {
-            Ok(formed) => formed,
-            Err(ToolProcessInvokeError::Capability(error)) => {
-                return ToolProcessBrokerResult::InvocationRefused { error };
-            }
-            Err(ToolProcessInvokeError::Unavailable(error)) => {
-                return ToolProcessBrokerResult::Unavailable { error };
-            }
+            Ok(resolved) => resolved,
+            Err(result) => return result,
         };
-        if let Err(error) = require_owned_formation(&formed, owner) {
-            return ToolProcessBrokerResult::InvocationRefused { error };
-        }
         let formation = formed.formation;
         let worker_environment_kind = formed.kind;
         if let Err(error) = refuse_released_worker_environment(ctx, &formation) {
@@ -4459,77 +4339,7 @@ impl ToolProcessBrokerState {
         envelope.worker_environment = Some(formation.clone());
         envelope.worker_environment_kind = Some(worker_environment_kind.clone());
         let base_declaration = descriptor.process.clone();
-        let effective_declaration = match invocation_process_declaration(
-            &descriptor,
-            &formation,
-            ee_root_slot_allowance.as_ref(),
-            &arguments,
-        ) {
-            Ok(declaration) => declaration,
-            Err(error) => return ToolProcessBrokerResult::InvocationRefused { error },
-        };
-        let effective_environment =
-            match effective_tool_process_environment(ctx, &effective_declaration) {
-                Ok(environment) => environment,
-                Err(error) => return ToolProcessBrokerResult::Unavailable { error },
-            };
-        let effective_declaration_hash = match canonical_hash(&effective_declaration) {
-            Ok(hash) => hash,
-            Err(error) => return ToolProcessBrokerResult::Unavailable { error },
-        };
-        let effective_environment_hash = tool_process_environment_hash(&effective_environment);
-        let invocation_authority_hash = if effective_declaration.authority.has_argument_paths() {
-            match scoped_invocation_authority_hash(
-                &effective_declaration.authority,
-                &ctx.root_slots,
-                &arguments,
-                #[cfg(windows)]
-                source_movement_seq,
-            ) {
-                Ok(hash) => hash,
-                Err(ProcessInvocationAuthorityError::Unavailable(error)) => {
-                    return ToolProcessBrokerResult::Unavailable { error };
-                }
-                Err(ProcessInvocationAuthorityError::Refused(error)) => {
-                    return ToolProcessBrokerResult::InvocationRefused { error };
-                }
-            }
-        } else {
-            empty_invocation_authority_hash()
-        };
-        let private_read_max_bytes = match private_read_max_bytes(
-            &base_declaration.private_read_subpaths,
-            owner.private_read_max_bytes,
-        ) {
-            Ok(maximum_bytes) => maximum_bytes,
-            Err(error) => return ToolProcessBrokerResult::Unavailable { error },
-        };
-        let private_read_snapshot_hash = match private_read_snapshot_hash(
-            &ctx.interface_var_dir(),
-            &base_declaration.private_read_subpaths,
-            private_read_max_bytes,
-        ) {
-            Ok(hash) => hash,
-            Err(error) => return ToolProcessBrokerResult::Unavailable { error },
-        };
-        let process_key = ToolProcessKey {
-            declaration: effective_declaration.clone(),
-            effective_declaration_hash,
-            formation_id: Some(formation.worker_environment_id.clone()),
-            formation_scope: Some(formation.scope_key()),
-            private_read_snapshot_hash,
-            effective_environment_hash,
-            invocation_authority_hash,
-            execution_inputs_hash: match self.execution_inputs.resolve(
-                ctx,
-                &effective_declaration,
-                Some(&worker_environment_kind),
-                &effective_environment,
-            ) {
-                Ok(inputs) => inputs.hash,
-                Err(error) => return ToolProcessBrokerResult::Unavailable { error },
-            },
-        };
+        let effective_declaration = process_key.declaration.clone();
         if process_key != routed_process_key {
             return ToolProcessBrokerResult::Unavailable {
                 error: "tool process authority changed during route formation".to_string(),
@@ -7209,15 +7019,13 @@ fn append_private_read_snapshot_entry(
     }
 }
 
-fn hash_private_read_source(
-    interface_var_dir: &Path,
+fn stream_private_read_source(
+    source: &mut std::fs::File,
     declaration: &str,
-    optional: bool,
     max_bytes: u64,
-) -> Result<Option<(blake3::Hash, u64)>, String> {
-    let Some(mut source) = open_private_read_source(interface_var_dir, declaration, optional)? else {
-        return Ok(None);
-    };
+    mut destination: Option<&mut std::fs::File>,
+    action: &str,
+) -> Result<(blake3::Hash, u64), String> {
     let before = source.metadata().map_err(|error| {
         format!(
             "tool process private read path {:?} cannot be inspected: {error}",
@@ -7263,6 +7071,14 @@ fn hash_private_read_source(
             .checked_add(read as u64)
             .ok_or_else(|| "tool process private read size overflowed".to_string())?;
         digest.update(&buffer[..read]);
+        if let Some(destination) = destination.as_deref_mut() {
+            std::io::Write::write_all(destination, &buffer[..read]).map_err(|error| {
+                format!(
+                    "tool process private snapshot for {:?} cannot be written: {error}",
+                    declaration
+                )
+            })?;
+        }
     }
     let after = source.metadata().map_err(|error| {
         format!(
@@ -7272,11 +7088,29 @@ fn hash_private_read_source(
     })?;
     if before.len() != size || after.len() != size {
         return Err(format!(
-            "tool process private read path {:?} changed while being hashed",
+            "tool process private read path {:?} changed while being {action}",
             declaration
         ));
     }
-    Ok(Some((digest.finalize(), size)))
+    Ok((digest.finalize(), size))
+}
+
+fn hash_private_read_source(
+    interface_var_dir: &Path,
+    declaration: &str,
+    optional: bool,
+    max_bytes: u64,
+) -> Result<Option<(blake3::Hash, u64)>, String> {
+    let Some(mut source) = open_private_read_source(interface_var_dir, declaration, optional)? else {
+        return Ok(None);
+    };
+    Ok(Some(stream_private_read_source(
+        &mut source,
+        declaration,
+        max_bytes,
+        None,
+        "hashed",
+    )?))
 }
 
 fn private_read_components(declaration: &str) -> Result<Vec<OsString>, String> {
@@ -7489,70 +7323,13 @@ fn materialize_private_read_source(
                 std::io::Error::last_os_error()
             ));
         }
-        let before = source.metadata().map_err(|error| {
-            format!(
-                "tool process private read path {:?} cannot be inspected: {error}",
-                declaration
-            )
-        })?;
-        if !before.is_file() {
-            return Err(format!(
-                "tool process private read path {:?} is not a regular file",
-                declaration
-            ));
-        }
-        if before.len() > max_bytes {
-            return Err(format!(
-                "tool process private read path {:?} exceeds owning life-process ceiling of {} bytes",
-                declaration, max_bytes
-            ));
-        }
-        let mut digest = blake3::Hasher::new();
-        let mut size = 0_u64;
-        let mut buffer = [0_u8; 8192];
-        loop {
-            let remaining = max_bytes.saturating_sub(size);
-            let read_limit = usize::try_from(remaining.saturating_add(1))
-                .unwrap_or(usize::MAX)
-                .min(buffer.len());
-            let read = source.read(&mut buffer[..read_limit]).map_err(|error| {
-                format!(
-                    "tool process private read path {:?} cannot be read: {error}",
-                    declaration
-                )
-            })?;
-            if read == 0 {
-                break;
-            }
-            if read as u64 > remaining {
-                return Err(format!(
-                    "tool process private read path {:?} exceeds owning life-process ceiling of {} bytes",
-                    declaration, max_bytes
-                ));
-            }
-            size = size
-                .checked_add(read as u64)
-                .ok_or_else(|| "tool process private read size overflowed".to_string())?;
-            digest.update(&buffer[..read]);
-            std::io::Write::write_all(&mut destination, &buffer[..read]).map_err(|error| {
-                format!(
-                    "tool process private snapshot for {:?} cannot be written: {error}",
-                    declaration
-                )
-            })?;
-        }
-        let after = source.metadata().map_err(|error| {
-            format!(
-                "tool process private read path {:?} cannot be reinspected: {error}",
-                declaration
-            )
-        })?;
-        if before.len() != size || after.len() != size {
-            return Err(format!(
-                "tool process private read path {:?} changed while being materialized",
-                declaration
-            ));
-        }
+        let (digest, size) = stream_private_read_source(
+            source,
+            declaration,
+            max_bytes,
+            Some(&mut destination),
+            "materialized",
+        )?;
         destination.sync_all().map_err(|error| {
             format!(
                 "tool process private snapshot for {:?} cannot be synced: {error}",
@@ -7581,7 +7358,7 @@ fn materialize_private_read_source(
                 std::io::Error::last_os_error()
             ));
         }
-        Ok((digest.finalize(), size))
+        Ok((digest, size))
     })();
     if result.is_err() {
         unsafe {
@@ -7657,44 +7434,16 @@ struct ToolDoorEffectJournal {
     source_sha256: Option<String>,
 }
 
-fn read_bounded_tool_door_receipt<R: std::io::BufRead>(
-    reader: &mut R,
-    buffer: &mut Vec<u8>,
-    maximum_bytes: usize,
-) -> Result<usize, String> {
-    buffer.clear();
-    loop {
-        let available = reader
-            .fill_buf()
-            .map_err(|error| format!("tool-door completion journal read failed: {error}"))?;
-        if available.is_empty() {
-            return Ok(buffer.len());
-        }
-        let newline = available.iter().position(|byte| *byte == b'\n');
-        let take = newline.map_or(available.len(), |index| index + 1);
-        if take > maximum_bytes.saturating_sub(buffer.len()) {
-            return Err(format!(
-                "tool-door completion journal receipt exceeds declared ceiling of {maximum_bytes} bytes"
-            ));
-        }
-        buffer.extend_from_slice(&available[..take]);
-        reader.consume(take);
-        if newline.is_some() {
-            return Ok(buffer.len());
-        }
-    }
-}
-
 impl ToolDoorEffectJournal {
-    fn open(path: PathBuf, committed_seq: u64, maximum_receipt_bytes: u64) -> Result<Self, String> {
-        Self::load(path, Some(committed_seq), maximum_receipt_bytes)
+    fn open(path: PathBuf, maximum_receipt_bytes: u64) -> Result<Self, String> {
+        Self::load(path, false, maximum_receipt_bytes)
     }
 
     fn read_only(path: PathBuf, maximum_receipt_bytes: u64) -> Result<Self, String> {
-        Self::load(path, None, maximum_receipt_bytes)
+        Self::load(path, true, maximum_receipt_bytes)
     }
 
-    fn load(path: PathBuf, committed_seq: Option<u64>, maximum_receipt_bytes: u64) -> Result<Self, String> {
+    fn load(path: PathBuf, compute_source_sha256: bool, maximum_receipt_bytes: u64) -> Result<Self, String> {
         if maximum_receipt_bytes == 0 {
             return Err("tool-door receipt ceiling must be positive".to_string());
         }
@@ -7728,16 +7477,17 @@ impl ToolDoorEffectJournal {
                     })?,
                 )?;
                 use sha2::Digest;
-                let mut hasher = committed_seq.is_none().then(sha2::Sha256::new);
+                let mut hasher = compute_source_sha256.then(sha2::Sha256::new);
                 let mut reader = std::io::BufReader::new(file);
                 let mut line = Vec::new();
                 let mut index = 0_u64;
                 loop {
                     line.clear();
-                    let read = read_bounded_tool_door_receipt(
+                    let read = door_life::read_bounded_line(
                         &mut reader,
                         &mut line,
-                        maximum_receipt_bytes,
+                        maximum_receipt_bytes as u64,
+                        "tool-door completion journal receipt",
                     )?;
                     if read == 0 {
                         break;
@@ -8089,7 +7839,7 @@ enum ToolDoorAction {
         captured: ToolProcessEnvelope,
     },
     Release {
-        request: WorkerEnvironmentReleaseRequest,
+        worker_environment_id: WorkerEnvironmentId,
         envelope: InterfaceInvocationEnvelope,
     },
 }
@@ -8300,12 +8050,11 @@ async fn tool_door_loop(
     let mut reader = LedgerTailReader::open_named(&ctx, "tool-door")?;
     let mut journal = ToolDoorEffectJournal::open(
         ctx.interface_var_dir().join(TOOL_DOOR_EFFECT_JOURNAL_FILE),
-        reader.next_seq(),
         host_io_limits.max_control_frame_bytes,
     )?;
     let mut rows = BTreeMap::<u64, ToolDoorPendingRow>::new();
     let mut tasks = tokio::task::JoinSet::<ToolDoorCompletion>::new();
-    ctx.signal_ready()?;
+    ctx.signal_ready().await?;
     completed_output::recover_consumed_sources(ctx, host.output_callback.as_ref(), reader.next_seq()).await?;
     loop {
         if ctx.cancel.is_cancelled() {
@@ -8514,7 +8263,12 @@ fn prepare_tool_door_action(
         }
     };
     match decode_worker_environment_release(&envelope) {
-        Ok(Some(request)) => return ToolDoorAction::Release { request, envelope },
+        Ok(Some(worker_environment_id)) => {
+            return ToolDoorAction::Release {
+                worker_environment_id,
+                envelope,
+            };
+        }
         Ok(None) => {}
         Err(error) => {
             return ToolDoorAction::Failure {
@@ -8594,9 +8348,18 @@ async fn execute_tool_door_action(
         ToolDoorAction::Recover { call, envelope, captured } => {
             execute_tool_invocation(ctx, host, source_movement_seq, call, envelope, captured, true, primary_input).await
         }
-        ToolDoorAction::Release { request, envelope } => {
-            execute_worker_environment_release(ctx, host, source_movement_seq, request, envelope)
-                .await
+        ToolDoorAction::Release {
+            worker_environment_id,
+            envelope,
+        } => {
+            execute_worker_environment_release(
+                ctx,
+                host,
+                source_movement_seq,
+                worker_environment_id,
+                envelope,
+            )
+            .await
         }
     }
 }
@@ -8605,24 +8368,9 @@ async fn execute_worker_environment_release(
     ctx: &InterfaceLiftContext,
     host: &ToolProcessBrokerHost,
     source_movement_seq: u64,
-    request: WorkerEnvironmentReleaseRequest,
+    worker_environment_id: WorkerEnvironmentId,
     envelope: InterfaceInvocationEnvelope,
 ) -> Result<ToolDoorJournalState, String> {
-    let worker_environment_id = match WorkerEnvironmentId::parse(&request.worker_environment_id) {
-        Ok(id) => id,
-        Err(error) => {
-            return hand_tool_failure(
-                ctx,
-                source_movement_seq,
-                "invalid_worker_environment_release_artifact",
-                serde_json::json!({ "error": error.to_string() }),
-                None,
-                ToolDoorJournalState::Completed,
-                None,
-            )
-            .await;
-        }
-    };
     match host
         .release_worker_environment(ctx, &worker_environment_id, &envelope, source_movement_seq)
         .await
@@ -8828,18 +8576,10 @@ async fn hand_tool_effect_indeterminate(
         details["tool"] = serde_json::json!(target.tool);
     }
     if let Some(error) = failure {
-        let object = details
-            .as_object_mut()
-            .ok_or_else(|| "tool effect failure details are not an object".to_string())?;
-        object.insert("error".to_string(), serde_json::json!(error));
-        object.insert(
-            "error_blake3".to_string(),
-            serde_json::json!(blake3::hash(error.as_bytes()).to_hex().to_string()),
-        );
-        object.insert(
-            "error_truncated".to_string(),
-            serde_json::json!(false),
-        );
+        details["error"] = serde_json::json!(error);
+        details["error_blake3"] =
+            serde_json::json!(blake3::hash(error.as_bytes()).to_hex().to_string());
+        details["error_truncated"] = serde_json::json!(false);
     }
     hand_tool_failure(
         ctx,
@@ -9021,30 +8761,7 @@ fn read_bounded_tool_door_ledger_line<R: BufRead>(
     buffer: &mut Vec<u8>,
     maximum_bytes: u64,
 ) -> Result<usize, String> {
-    let maximum_bytes = usize::try_from(maximum_bytes).map_err(|_| {
-        "tool-door recovery ledger row ceiling exceeds host address space".to_string()
-    })?;
-    buffer.clear();
-    loop {
-        let available = reader
-            .fill_buf()
-            .map_err(|error| format!("tool-door recovery ledger read failed: {error}"))?;
-        if available.is_empty() {
-            return Ok(buffer.len());
-        }
-        let newline = available.iter().position(|byte| *byte == b'\n');
-        let take = newline.map_or(available.len(), |index| index + 1);
-        if take > maximum_bytes.saturating_sub(buffer.len()) {
-            return Err(format!(
-                "tool-door recovery ledger row exceeds declared ceiling of {maximum_bytes} bytes"
-            ));
-        }
-        buffer.extend_from_slice(&available[..take]);
-        reader.consume(take);
-        if newline.is_some() {
-            return Ok(buffer.len());
-        }
-    }
+    door_life::read_bounded_line(reader, buffer, maximum_bytes, "tool-door recovery ledger row")
 }
 
 fn decode_tool_door_recovery_movement(
@@ -9565,7 +9282,7 @@ fn decode_tool_call(
 
 fn decode_worker_environment_release(
     envelope: &InterfaceInvocationEnvelope,
-) -> Result<Option<WorkerEnvironmentReleaseRequest>, String> {
+) -> Result<Option<WorkerEnvironmentId>, String> {
     let manifest: InterfaceArtifactManifest = envelope
         .read_artifact_manifest()
         .map_err(|error| error.to_string())?;
@@ -9577,10 +9294,11 @@ fn decode_worker_environment_release(
         .map_err(|error| error.to_string())?;
     let request: WorkerEnvironmentReleaseRequest = serde_json::from_slice(&bytes)
         .map_err(|error| format!("worker_environment.release payload is malformed: {error}"))?;
-    WorkerEnvironmentId::parse(&request.worker_environment_id).map_err(|error| {
-        format!("worker_environment.release payload has invalid worker_environment_id: {error}")
-    })?;
-    Ok(Some(request))
+    let worker_environment_id = WorkerEnvironmentId::parse(&request.worker_environment_id)
+        .map_err(|error| {
+            format!("worker_environment.release payload has invalid worker_environment_id: {error}")
+        })?;
+    Ok(Some(worker_environment_id))
 }
 
 fn required_env_path(name: &str) -> Result<PathBuf, String> {
@@ -9672,7 +9390,7 @@ mod tool_process_private_boundary_tests {
             let original = completion.artifacts[0].manifest_path().to_path_buf();
             let calls = Arc::new(AtomicU64::new(0));
             let callback: ToolDoorOutputCallback = Arc::new(CompletedOutputOwner {
-                mode: "selected", calls: Arc::clone(&calls), proofs: Arc::new(AtomicU64::new(0)), unsubmitted: false,
+                mode: "selected", calls: Arc::clone(&calls),
             });
             let mut receipt = completed_output::CompletedOutputs::retain(&ctx, &input, &completion).unwrap();
             let pending = || -> Result<octopus_ledger::ArtifactDelivery, String> { Ok(octopus_ledger::ArtifactDelivery::Pending { scope_seq: 7 }) };
@@ -9719,7 +9437,7 @@ mod tool_process_private_boundary_tests {
             let (ctx, input, completion, mut arrivals, _) = completed_fixture(&root, 1).await;
             let calls = Arc::new(AtomicU64::new(0));
             let callback: ToolDoorOutputCallback = Arc::new(CompletedOutputOwner {
-                mode: "selected", calls: Arc::clone(&calls), proofs: Arc::new(AtomicU64::new(0)), unsubmitted: false,
+                mode: "selected", calls: Arc::clone(&calls),
             });
             let mut receipt = completed_output::CompletedOutputs::retain(&ctx, &input, &completion).unwrap();
             let delivery = receipt.deliver(&ctx, &input, Some(&callback), false); tokio::pin!(delivery);
@@ -9851,13 +9569,13 @@ mod tool_process_private_boundary_tests {
             );
             tokio::pin!(door);
             assert!(tokio::time::timeout(std::time::Duration::from_millis(150), &mut door).await.is_err());
-            assert_eq!(*ctx.asleep.lock().unwrap(), None);
+            assert_eq!(ctx.slept_through(), None);
             guard.0.store(true, std::sync::atomic::Ordering::SeqCst);
             tokio::time::timeout(std::time::Duration::from_secs(5), &mut door)
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(*ctx.asleep.lock().unwrap(), Some(1));
+            assert_eq!(ctx.slept_through(), Some(1));
         }
 
         #[tokio::test]
@@ -9878,7 +9596,7 @@ mod tool_process_private_boundary_tests {
                 }
                 let root = tempfile::tempdir().unwrap();
                 let root = root.path().canonicalize().unwrap();
-                let (ctx, _, _, _outputs, source) = completed_fixture(&root, 1).await;
+                let (mut ctx, _, _, _outputs, source) = completed_fixture(&root, 1).await;
                 write_recovery_ledger(&root, &[source.clone()]);
                 let owner = ToolDoorOwner {
                     worker_environment_kind: WorkerEnvironmentKindId::new(kind),
@@ -9902,10 +9620,10 @@ mod tool_process_private_boundary_tests {
                         .await
                         .expect("an idle sleeping door ends itself")
                         .unwrap();
-                    assert_eq!(*ctx.asleep.lock().unwrap(), Some(through));
+                    assert_eq!(ctx.slept_through(), Some(through));
                     assert_eq!(LedgerTailReader::open_named(&ctx, "tool-door").unwrap().next_seq(), through);
                     if through == 1 {
-                        *ctx.asleep.lock().unwrap() = None;
+                        ctx.wake_for_test();
                         let mut second = source.clone();
                         second.seq = Seq(1);
                         second.lamport = Lamport(2);
@@ -9957,7 +9675,7 @@ mod tool_process_private_boundary_tests {
                 );
                 tokio::pin!(door);
                 assert!(tokio::time::timeout(std::time::Duration::from_millis(150), &mut door).await.is_err());
-                assert_eq!(*ctx.asleep.lock().unwrap(), None, "a cached session owner pins the door");
+                assert_eq!(ctx.slept_through(), None, "a cached session owner pins the door");
                 host.take_worker_environment_processes(&formation.worker_environment_id).await;
                 assert!(host.shards.lock().await.by_key.is_empty());
                 // A release arrival wakes the ledger reader in production. Use a
@@ -9971,7 +9689,7 @@ mod tool_process_private_boundary_tests {
                     .insert(formation.worker_environment_id.clone());
                 write_recovery_ledger(&root, &[source.clone(), second.clone()]);
                 assert!(tokio::time::timeout(std::time::Duration::from_millis(150), &mut door).await.is_err());
-                assert_eq!(*ctx.asleep.lock().unwrap(), None, "failed release must retain the sleep lease");
+                assert_eq!(ctx.slept_through(), None, "failed release must retain the sleep lease");
                 host.unsettled_releases
                     .lock()
                     .await
@@ -9984,7 +9702,7 @@ mod tool_process_private_boundary_tests {
                     .await
                     .unwrap()
                     .unwrap();
-                assert_eq!(*ctx.asleep.lock().unwrap(), Some(3));
+                assert_eq!(ctx.slept_through(), Some(3));
             }
         }
 
@@ -10017,7 +9735,7 @@ mod tool_process_private_boundary_tests {
                 );
                 tokio::pin!(door);
                 assert!(tokio::time::timeout(std::time::Duration::from_millis(150), &mut door).await.is_err());
-                assert_eq!(*ctx.asleep.lock().unwrap(), None, "an unresolved result must not be abandoned for idle sleep");
+                assert_eq!(ctx.slept_through(), None, "an unresolved result must not be abandoned for idle sleep");
                 assert_eq!(LedgerTailReader::open_named(&ctx, "tool-door").unwrap().next_seq(), 0);
                 ctx.cancel.cancel();
                 door.await.unwrap();
@@ -10112,6 +9830,13 @@ mod tool_process_private_boundary_tests {
     }
 
     fn test_formation(run: &str) -> (InterfaceId, octopus_worker_env::WorkerEnvironmentFormation) {
+        test_formation_with_release(run, true)
+    }
+
+    fn test_formation_with_release(
+        run: &str,
+        requires_release: bool,
+    ) -> (InterfaceId, octopus_worker_env::WorkerEnvironmentFormation) {
         let mut registry = WorkerEnvKindRegistry::default();
         registry
             .upsert(
@@ -10129,7 +9854,7 @@ mod tool_process_private_boundary_tests {
                         "protected_read_only_subpaths": [],
                         "network_ceiling": "denied"
                     },
-                    "lifecycle": {"requires_release": true}
+                    "lifecycle": {"requires_release": requires_release}
                 }))
                 .unwrap(),
             )
@@ -10257,7 +9982,7 @@ mod tool_process_private_boundary_tests {
                 own, movement_digest: digest.clone(), state: super::ToolDoorRowState::InFlight,
             })]);
             let journal_path = ctx.interface_var_dir().join(TOOL_DOOR_EFFECT_JOURNAL_FILE);
-            let mut journal = ToolDoorEffectJournal::open(journal_path.clone(), 0, 65536).unwrap();
+            let mut journal = ToolDoorEffectJournal::open(journal_path.clone(), 65536).unwrap();
             journal.prepare(0, &digest).unwrap(); journal.begin(0, &digest).unwrap();
             if corrupt { std::fs::write(&input_payload, vec![b'x'; payload.len()]).unwrap(); }
             let result = super::record_tool_door_completion(super::ToolDoorCompletion {
@@ -10271,7 +9996,7 @@ mod tool_process_private_boundary_tests {
             assert!(bound.exists());
             assert_eq!(captured.read_artifact_payload_bounded(limits.max_payload_bytes).unwrap(), payload);
             drop(journal);
-            let recovered = ToolDoorEffectJournal::open(journal_path, 0, 65536).unwrap();
+            let recovered = ToolDoorEffectJournal::open(journal_path, 65536).unwrap();
             assert_eq!(recovered.state(0, &digest).unwrap(), Some(ToolDoorJournalState::Completed));
         }
     }
@@ -11096,6 +10821,47 @@ mod tool_process_private_boundary_tests {
     }
 
     #[test]
+    fn route_and_drain_keeps_evicted_generation_active_until_shutdown_finishes() {
+        let declaration = process_declaration(BTreeSet::new());
+        let old = ToolProcessKey {
+            effective_declaration_hash: canonical_hash(&declaration).unwrap(),
+            declaration: declaration.clone(),
+            formation_id: None,
+            formation_scope: Some("scope".to_string()),
+            private_read_snapshot_hash: "a".repeat(64),
+            effective_environment_hash: "c".repeat(64),
+            invocation_authority_hash: "d".repeat(64),
+            execution_inputs_hash: "f".repeat(64),
+        };
+        let new = ToolProcessKey {
+            effective_declaration_hash: canonical_hash(&declaration).unwrap(),
+            declaration,
+            formation_id: None,
+            formation_scope: Some("scope".to_string()),
+            private_read_snapshot_hash: "b".repeat(64),
+            effective_environment_hash: "c".repeat(64),
+            invocation_authority_hash: "d".repeat(64),
+            execution_inputs_hash: "f".repeat(64),
+        };
+        let old_gen = super::tool_process_generation_key_from_process_key(&old).unwrap();
+        let new_gen = super::tool_process_generation_key_from_process_key(&new).unwrap();
+        let mut shards = ToolProcessBrokerShards::default();
+        let _ = shards.route_and_drain("remote.exec".to_string(), old.clone());
+        let (_, stale, _) = shards.route_and_drain("remote.exec".to_string(), new);
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0].0, old);
+
+        let during_drain = shards.active_generations().unwrap();
+        assert!(during_drain.contains(&old_gen));
+        assert!(during_drain.contains(&new_gen));
+
+        shards.finish_draining(&old);
+        let after_drain = shards.active_generations().unwrap();
+        assert!(!after_drain.contains(&old_gen));
+        assert!(after_drain.contains(&new_gen));
+    }
+
+    #[test]
     fn equal_invocation_authority_reuses_a_shard_and_changed_authority_retires_it() {
         let declaration = process_declaration(BTreeSet::new());
         let key = ToolProcessKey {
@@ -11199,74 +10965,9 @@ mod tool_process_private_boundary_tests {
     #[test]
     fn released_formation_respects_the_declared_release_contract() {
         for requires_release in [true, false] {
-            let mut registry = WorkerEnvKindRegistry::default();
-            registry
-                .upsert(
-                    &serde_json::to_vec(&serde_json::json!({
-                        "worker_environment_kind_id": "test.room",
-                        "substrate_family": "test",
-                        "door_driver_refs": ["test_door"],
-                        "tool_process_bins": ["target/debug/test-tool"],
-                        "worker_consent": "explicit_ceiling",
-                        "supported_executor_kinds": ["exec"],
-                        "capabilities": ["process_exec"],
-                        "boundary_defaults": {
-                            "read_root_refs": [],
-                            "write_root_refs": [],
-                            "protected_read_only_subpaths": [],
-                            "network_ceiling": "denied"
-                        },
-                        "lifecycle": {"requires_release": requires_release}
-                    }))
-                    .unwrap(),
-                )
-                .unwrap();
-            let door = InterfaceId::new("system_test_door");
-            let worker = InterfaceId::new("system_worker_test");
-            let kind = WorkerEnvironmentKindId::from("test.room");
-            let kinds = vec![kind.clone()];
-            let tools = vec!["test.tool".to_string()];
-            let tool_hashes = BTreeMap::from([("test.tool".to_string(), "hash-tool".to_string())]);
-            let tool_process_bins = BTreeMap::from([(
-                "test.tool".to_string(),
-                "target/debug/test-tool".to_string(),
-            )]);
-            let roots = BTreeMap::new();
-            let formation = registry
-                .form(&WorkerEnvironmentFormationRequest {
-                    door_additional_root_bindings: &Default::default(),
-                    door_interface: &door,
-                    door_descriptor_hash: "hash-door",
-                    door_driver_ref: "test_door",
-                    tool: "test.tool",
-                    tool_descriptor_hashes: &tool_hashes,
-                    tool_process_bins: &tool_process_bins,
-                    tool_worker_environment_kinds: &kinds,
-                    worker: &worker,
-                    ee: "ee_test",
-                    run: "run_test",
-                    granted_worker_environment_kinds: &kinds,
-                    granted_tools: &tools,
-                    door_root_bindings: &roots,
-                    door_instance_dir: std::path::Path::new("."),
-                    ee_root_slot_allowance: None,
-                })
-                .unwrap();
+            let (door, formation) = test_formation_with_release("run_test", requires_release);
             let root = tempfile::tempdir().unwrap();
-            let (arrivals, _receiver) = tokio::sync::mpsc::channel::<InterfaceActivationArrival>(1);
-            let ctx = InterfaceLiftContext::unprivileged(
-                door,
-                root.path()
-                    .join("registry/interface/system_test_door_instance"),
-                None,
-                root.path().join("var"),
-                root.path().join("movements.jsonl"),
-                root.path().join("blobs"),
-                root.path().join("ledger-index.sqlite"),
-                Default::default(),
-                arrivals,
-                tokio_util::sync::CancellationToken::new(),
-            );
+            let ctx = test_lift_context(root.path(), door);
             let records = WorkerEnvironmentRecordStore::new(ctx.interface_var_dir());
             records.activate(&formation, 1).unwrap();
             assert!(refuse_released_worker_environment(&ctx, &formation).is_ok());
@@ -11366,11 +11067,11 @@ mod tool_process_private_boundary_tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(TOOL_DOOR_EFFECT_JOURNAL_FILE);
         let digest = "a".repeat(64);
-        let mut journal = ToolDoorEffectJournal::open(path.clone(), 0, 64 * 1024).unwrap();
+        let mut journal = ToolDoorEffectJournal::open(path.clone(), 64 * 1024).unwrap();
         journal.prepare(9, &digest).unwrap();
         journal.begin(9, &digest).unwrap();
 
-        let mut reopened = ToolDoorEffectJournal::open(path.clone(), 0, 64 * 1024).unwrap();
+        let mut reopened = ToolDoorEffectJournal::open(path.clone(), 64 * 1024).unwrap();
         assert_eq!(
             reopened.state(9, &digest).unwrap(),
             Some(ToolDoorJournalState::InFlight)
@@ -11390,7 +11091,7 @@ mod tool_process_private_boundary_tests {
             .unwrap();
         let before = std::fs::read(&path).unwrap();
         reopened.prune_before(10).unwrap();
-        let compacted = ToolDoorEffectJournal::open(path.clone(), 10, 64 * 1024).unwrap();
+        let compacted = ToolDoorEffectJournal::open(path.clone(), 64 * 1024).unwrap();
         assert_eq!(std::fs::read(path).unwrap(), before);
         assert_eq!(compacted.state(9, &digest).unwrap(), Some(ToolDoorJournalState::Indeterminate));
         assert_eq!(
@@ -12219,9 +11920,8 @@ pub mod owner_contract_tests {
             )
             .await?;
             self.context
-                .asleep
-                .lock()
-                .map_err(|_| "sleep lock poisoned")?
+                .sleep_declaration()
+                .and_then(|declaration| declaration.through_seq)
                 .ok_or_else(|| "door ended without sleeping".into())
         }
 
@@ -12326,7 +12026,7 @@ pub mod owner_contract_tests {
             self.context.root_slots = roots;
             self.context.descriptor_snapshot = Some(descriptor);
             self.context.arrivals = arrivals;
-            self.context.emissions = emissions;
+            self.context.set_system_emission_sender(emissions);
             OwnerTransportPeer {
                 arrivals: arrival_rx,
                 emissions: emission_rx,
@@ -12513,31 +12213,7 @@ pub mod owner_contract_tests {
                         .into(),
                 ),
             };
-            let bytes =
-                octopus_ledger::encode_durable_movement_row(&movement, seq as usize, |_, grant| {
-                    let content = ContentHash::of_bytes(grant);
-                    std::fs::write(
-                        self.context
-                            .movements_path
-                            .parent()
-                            .unwrap()
-                            .join("metadata")
-                            .join(content.to_hex()),
-                        grant,
-                    )
-                    .unwrap();
-                    Ok(content)
-                })
-                .map_err(|e| e.to_string())?;
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.context.movements_path)
-                .map_err(|e| e.to_string())?;
-            writeln!(file, "{bytes}").map_err(|e| e.to_string())?;
-            self.next_seq += 1;
-            self.sources.insert(seq, movement);
+            self.append_movement(movement)?;
             let rows = self.reader.read_new_uncommitted_limit(1)?;
             let own = rows
                 .first()
@@ -12608,7 +12284,7 @@ pub mod owner_contract_tests {
                 },
                 emission = self.emissions.recv() => {
                     let emission = emission.ok_or("fixture emissions closed")?;
-                    let (artifact,seq,to,verdict) = emission.into_parts();
+                    let (artifact,_from,seq,to,verdict) = emission.into_parts();
                     let SystemInterfaceEmissionArtifact::Materialized(artifact) = artifact else {return Err("fixture received an unmaterialized artifact reference".into());};
                     Ok(OwnerTransportOutput {artifact,directed:Some((seq,to)),retained_delivery_id:None,reply:OwnerTransportReply::Ordinary(verdict)})
                 },

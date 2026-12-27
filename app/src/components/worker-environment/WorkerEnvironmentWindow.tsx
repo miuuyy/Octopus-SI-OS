@@ -12,13 +12,15 @@ import { appToast } from "../../toasts";
 import { useTranslate } from "../../i18n/I18nProvider";
 import { Glyph } from "../IconGlyphs";
 import { RunEnvironmentView } from "./RunEnvironmentView";
-import { workerEnvironmentPanelKind, workerEnvironmentSurfaceIsLaunchable } from "./surfaceRegistry";
+import { workerEnvironmentPanelKind } from "./surfaceRegistry";
 
 const PANEL_KINDS = new Set<OctopusWorkerEnvironmentPanelKind>([
   "browser",
   "connection",
   "container",
+  "files",
   "runtime",
+  "terminal",
   "worktree",
   "changes",
   "desktop",
@@ -227,7 +229,7 @@ function workerEnvironmentWindowTargetAvailable(
     });
   }
   if (target.surfaceId) {
-    return environment.surfaces.some((surface) => surface.id === target.surfaceId && workerEnvironmentSurfaceIsLaunchable(surface))
+    return environment.surfaces.some((surface) => surface.id === target.surfaceId)
       || surfaces.some((admitted) => {
         const documentTarget = admitted.document.target;
         return documentTarget.kind === "worker_environment.surface"
@@ -240,10 +242,7 @@ function workerEnvironmentWindowTargetAvailable(
     return surfaces.some((admitted) => admitted.document.target.kind === "worker_environment.surface"
       && admitted.document.target.worker_environment_id === environment.id);
   }
-  return environment.surfaces.some((surface) => (
-    workerEnvironmentSurfaceIsLaunchable(surface)
-    && workerEnvironmentPanelKind(surface) === target.panelKind
-  ));
+  return environment.surfaces.some((surface) => workerEnvironmentPanelKind(surface) === target.panelKind);
 }
 
 function boundedText(value: unknown, limit: number): string {

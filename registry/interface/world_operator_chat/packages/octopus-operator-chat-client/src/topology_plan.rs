@@ -31,7 +31,7 @@ pub(crate) fn plan_operator_chat_topology_files_for_source(
     if let Some(root) = request.interface_private_state_root.as_deref() {
         require_absolute("interface_private_state_root", root)?;
     }
-    let mut external_interfaces = validate_external_routes(
+    let mut external_interfaces = validate_external_route_shapes(
         &request.external_inputs,
         &request.external_relays,
         &request.model_outputs,
@@ -152,7 +152,7 @@ pub(crate) fn plan_operator_chat_topology_files_for_source(
         let resolved = publication_selection::resolve_publication_selection(registry_root,
             &octopus_context_collections::ScopeContext { ee_id:selection.ee_id.clone(),
                 worker_interface:selection.worker_runtime_interface.clone().unwrap_or_else(|| format!("{}_{}",selection.worker_choice_interface,chat_id)) },
-            &publications, publication_selection::PublicationSelectionSeeds::from_operator(request), authority, request.write_hash_algorithm)?;
+            &publications, publication_selection::PublicationSelectionSeeds::from_operator(request), authority)?;
         expanded_request = request.clone();
         resolved.selection.apply_operator(&mut expanded_request);
         publication_writes = resolved.artifact_writes;
@@ -160,7 +160,7 @@ pub(crate) fn plan_operator_chat_topology_files_for_source(
         publication_evidence = resolved.evidence;
         &expanded_request
     };
-    external_interfaces = validate_external_routes(&request.external_inputs, &request.external_relays, &request.model_outputs)?;
+    external_interfaces = validate_external_route_shapes(&request.external_inputs, &request.external_relays, &request.model_outputs)?;
     ensure_external_interfaces_admitted_by_ee(&topology, &external_interfaces)?;
     let topology = if publications.is_empty() { initial_topology } else {
         select_capability_topology(topology, &config, &request.selected_worker_environment_kinds, &request.selected_tools)?

@@ -166,9 +166,9 @@ pub(crate) fn build_chat_run_record(
     let authoring_result_id = format!("cp_authoring_provider_{cycle}");
     let mut cycle_checkpoints = Vec::new();
     if identity.owns_client() {
-        let chat_input_binding = operator_chat_input_binding_names(
+        let chat_input_binding = operator_chat_input_binding(
             &identity.chat_interface_id,
-            &home_outputs::operator_input_labels(identity, &config.artifact_labels.message),
+            &config.artifact_labels.message,
         )?;
         let turn_control_binding = operator_chat_input_binding(
             &identity.chat_interface_id,

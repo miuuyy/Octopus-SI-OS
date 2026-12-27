@@ -59,7 +59,11 @@ export function NavigationMenuBar({
   const barRef = useRef<HTMLElement>(null);
   const destinations = clientNavigationDestinations.filter((destination) =>
     destination.id !== "inbox" && !(homeIsDesktop && destination.id === "home") && surfaces.some((surface) => surface.id === destination.surfaceId));
-  const menuIds = destinations.flatMap((destination) => destination.id === "home" || destination.id === "inbox" ? [] : [destination.id]);
+  const menuIds = destinations.flatMap((destination) => (
+    destination.id === "home" || destination.id === "inbox" || (destination.id === "tasks" && !tasksInMenu)
+      ? []
+      : [destination.id]
+  ));
   const working = useMemo(() => runs.filter((run) => run.runId !== homeRunId && !run.archived && run.turnOpen && run.turnState === "working").length, [homeRunId, runs]);
   const tasksAnchor = useRef<HTMLButtonElement>(null);
   const tasksOpen = tasksInMenu && openMenu === "tasks";
@@ -108,6 +112,7 @@ export function NavigationMenuBar({
 
   const step = (event: KeyboardEvent<HTMLElement>, from: MenuId) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (menuIds.length === 0) return;
     event.preventDefault();
     const index = menuIds.indexOf(from) + (event.key === "ArrowRight" ? 1 : -1);
     setOpenMenu(menuIds[(index + menuIds.length) % menuIds.length]);
@@ -145,7 +150,7 @@ export function NavigationMenuBar({
                 else { setOpenMenu(null); onNavigate(id); }
               }}
               onKeyDown={(event) => { if (tasksOpen) step(event, id); }}
-              onPointerEnter={(event) => { if (openMenu !== null && event.pointerType === "mouse") setOpenMenu("tasks"); }}
+              onPointerEnter={(event) => { if (openMenu !== null && event.pointerType === "mouse") setOpenMenu(tasksInMenu ? "tasks" : null); }}
               ref={tasksAnchor}
               type="button"
             >

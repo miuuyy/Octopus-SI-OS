@@ -29,7 +29,6 @@ from typing import Any
 
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
 ARXIV_EPRINT_URL = "https://arxiv.org/e-print/{arxiv_id}"
-OPENALEX_WORKS_URL = "https://api.openalex.org/works?filter=cited_by_api_url&search={q}&per-page=5"
 LEFTTOSOLVE_API_URL = "https://lefttosolve.com/api/problems?limit={limit}&offset={offset}"
 USER_AGENT = "OctopusMathScout/1.0 (+https://github.com/miuuyy/Octopus-SI-OS)"
 

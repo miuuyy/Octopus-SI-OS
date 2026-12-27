@@ -311,10 +311,6 @@ export function octopusTreeAncestors(paths: readonly string[]): string[] {
   return [...ancestors];
 }
 
-export function octopusSurfaceGlyph(name: GlyphName, size = 32): ReactNode {
-  return <Glyph name={name} size={size} />;
-}
-
 export function OctopusSurfaceShell({ children, glyph, status, statusTone = "muted", subtitle, title }: {
   children: ReactNode;
   glyph: GlyphName;

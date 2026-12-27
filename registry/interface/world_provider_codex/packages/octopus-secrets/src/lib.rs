@@ -11,7 +11,6 @@ use sha2::Sha256;
 
 mod keyring_store;
 mod local;
-mod sanitizer;
 
 pub use keyring_store::CredentialStoreError;
 pub use keyring_store::DefaultKeyringStore;
@@ -19,7 +18,6 @@ pub use keyring_store::KeyringStore;
 pub use keyring_store::LocalFileKeyringStore;
 pub use local::LocalSecretsBackend;
 pub use local::LocalSecretsNamespace;
-pub use sanitizer::redact_secrets;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {

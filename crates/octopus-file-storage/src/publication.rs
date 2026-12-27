@@ -35,7 +35,7 @@ mod reclaim;
 pub use access::{
     DirectoryPublicationAccess, FilePublicationAccess, PublicationAncestorAccess,
     PublicationFileSelector, directory_publication_access, file_publication_access,
-    publication_ancestor_access, publication_ancestor_directories,
+    publication_ancestor_access,
 };
 pub use directory::{DirectoryEntry, DirectoryEntryKind, DirectoryMove, DirectoryMoveReceipt,
     DirectoryPreimage, DirectoryPublicationResult, publish_directory_moves, snapshot_directory};
@@ -464,7 +464,7 @@ impl Target {
         Ok(Some(receipt))
     }
 
-    fn retire_pending(&self, pending: &PendingPublication) -> io::Result<()> {
+    fn unlink_pending_artifacts(&self, pending: &PendingPublication) -> io::Result<()> {
         for path in [self.install(), self.stage(&pending.receipt.operation_id)] {
             if let Some(file) = current_file(&path)? {
                 if FileIdentity::from_file(&file)? != pending.stage_identity {
@@ -473,15 +473,18 @@ impl Target {
                 remove_file(path)?;
             }
         }
-        if pending.schema_version >= 3 {
-            let path = self.predecessor(&pending.receipt.operation_id);
-            if let Some(file) = current_file(&path)? {
-                if Some(FileIdentity::from_file(&file)?) != pending.before_identity {
-                    return Err(invalid("publication cleanup found foreign predecessor identity"));
-                }
-                remove_file(path)?;
+        let path = self.predecessor(&pending.receipt.operation_id);
+        if let Some(file) = current_file(&path)? {
+            if Some(FileIdentity::from_file(&file)?) != pending.before_identity {
+                return Err(invalid("publication cleanup found foreign predecessor identity"));
             }
+            remove_file(path)?;
         }
+        Ok(())
+    }
+
+    fn retire_pending(&self, pending: &PendingPublication) -> io::Result<()> {
+        self.unlink_pending_artifacts(pending)?;
         sync_directory(&self.root)?;
         remove_if_present(&self.pending())?;
         sync_directory(&self.root)
@@ -783,32 +786,12 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
     }
     drop(predecessor_files);
 
-    // Phase 1b: stage pending records and replacement install links, sync staged bytes, then commit pending records.
+    // Phase 1b: stage pending records, sync staged bytes, then commit pending records.
     let mut staged_pendings: Vec<StagedRecord> = Vec::new();
-    #[cfg(unix)]
-    let mut has_replacements = false;
-    #[cfg(windows)]
-    let has_replacements = false;
     for item in &active {
         if item.needs_pending_commit {
             if let Some(staged) = stage_record_once_bounded(&item.target.pending(), &item.pending, RECORD_LIMIT)? {
                 staged_pendings.push(staged);
-            }
-        }
-        #[cfg(unix)]
-        if item.req.expected_before.is_some() {
-            has_replacements = true;
-            let link = item.target.install();
-            match hard_link(&item.stage_path, &link) {
-                Ok(()) => (),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    if FileIdentity::from_file(&open_regular(&link)?)?
-                        != FileIdentity::from_file(&item.prepared)?
-                    {
-                        return Err(invalid("publication install link has foreign file identity"));
-                    }
-                }
-                Err(error) => return Err(error),
             }
         }
     }
@@ -819,8 +802,6 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
         for staged in staged_pendings {
             commit_staged_record(staged)?;
         }
-        sync_batch_barrier(&[], &touched_coord_dirs)?;
-    } else if has_replacements {
         sync_batch_barrier(&[], &touched_coord_dirs)?;
     }
 
@@ -841,6 +822,31 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
     }
     if ready_to_install.is_empty() {
         return Ok((collect_prefix_receipts(results, stop_after), stop_after.is_some()));
+    }
+
+    #[cfg(unix)]
+    {
+        let mut replacement_coord_dirs = BTreeSet::new();
+        for item in &ready_to_install {
+            if item.req.expected_before.is_some() {
+                let link = item.target.install();
+                match hard_link(&item.stage_path, &link) {
+                    Ok(()) => (),
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        if FileIdentity::from_file(&open_regular(&link)?)?
+                            != FileIdentity::from_file(&item.prepared)?
+                        {
+                            return Err(invalid("publication install link has foreign file identity"));
+                        }
+                    }
+                    Err(error) => return Err(error),
+                }
+                replacement_coord_dirs.insert(item.target.root.clone());
+            }
+        }
+        if !replacement_coord_dirs.is_empty() {
+            sync_batch_barrier(&[], &replacement_coord_dirs)?;
+        }
     }
 
     // Phase 2: verify ownership and install every target.
@@ -909,23 +915,7 @@ fn publish_batch_chunk(chunk: &[BatchPublish<'_>]) -> io::Result<(Vec<Publicatio
 
     // Phase 4: retire stage, install, predecessor, and pending files.
     for item in &ready_to_install {
-        for path in [item.target.install(), item.stage_path.clone()] {
-            if let Some(file) = current_file(&path)? {
-                if FileIdentity::from_file(&file)? != item.pending.stage_identity {
-                    return Err(invalid("publication cleanup found foreign file identity"));
-                }
-                remove_file(path)?;
-            }
-        }
-        if item.pending.schema_version >= 3 {
-            let predecessor_path = item.target.predecessor(item.req.operation_id);
-            if let Some(file) = current_file(&predecessor_path)? {
-                if Some(FileIdentity::from_file(&file)?) != item.pending.before_identity {
-                    return Err(invalid("publication cleanup found foreign predecessor identity"));
-                }
-                remove_file(predecessor_path)?;
-            }
-        }
+        item.target.unlink_pending_artifacts(&item.pending)?;
         remove_if_present(&item.target.pending())?;
     }
     sync_batch_barrier(&[], &touched_coord_dirs)?;

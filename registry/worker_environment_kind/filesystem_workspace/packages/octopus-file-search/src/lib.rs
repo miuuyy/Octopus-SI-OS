@@ -61,13 +61,6 @@ impl FileMatch {
     }
 }
 
-pub fn file_name_from_path(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string())
-}
-
 #[derive(Debug)]
 pub struct FileSearchResults {
     pub matches: Vec<FileMatch>,
@@ -203,29 +196,6 @@ pub fn run(
         matches: snapshot.matches,
         total_match_count: snapshot.total_match_count,
     })
-}
-
-#[cfg(test)]
-fn sort_matches(matches: &mut [(u32, String)]) {
-    matches.sort_by(cmp_by_score_desc_then_path_asc::<(u32, String), _, _>(
-        |t| t.0,
-        |t| t.1.as_str(),
-    ));
-}
-
-pub fn cmp_by_score_desc_then_path_asc<T, FScore, FPath>(
-    score_of: FScore,
-    path_of: FPath,
-) -> impl FnMut(&T, &T) -> std::cmp::Ordering
-where
-    FScore: Fn(&T) -> u32,
-    FPath: Fn(&T) -> &str,
-{
-    use std::cmp::Ordering;
-    move |a, b| match score_of(b).cmp(&score_of(a)) {
-        Ordering::Equal => path_of(a).cmp(path_of(b)),
-        other => other,
-    }
 }
 
 #[cfg(test)]
@@ -385,6 +355,7 @@ fn matcher_worker(
     let mut next_notify = never();
     let mut will_notify = false;
     let mut walk_complete = false;
+    let mut reported_walk_complete = false;
 
     loop {
         select! {
@@ -427,7 +398,7 @@ fn matcher_worker(
             recv(next_notify) -> _ => {
                 will_notify = false;
                 let status = nucleo.tick(TICK_TIMEOUT_MS);
-                if status.changed {
+                if status.changed || (walk_complete && !status.running && !reported_walk_complete) {
                     let snapshot = nucleo.snapshot();
                     let limit = inner.limit.min(snapshot.matched_item_count() as usize);
                     let pattern = snapshot.pattern().column_pattern(0);
@@ -466,6 +437,9 @@ fn matcher_worker(
                         scanned_file_count: snapshot.item_count() as usize,
                         walk_complete,
                     };
+                    if walk_complete {
+                        reported_walk_complete = true;
+                    }
                     inner.reporter.on_update(&snapshot);
                 }
                 if !status.running && walk_complete {
@@ -549,35 +523,6 @@ mod tests {
         let pattern = create_pattern("zzz");
         let score = pattern.score(haystack, &mut matcher);
         assert_eq!(score, None);
-    }
-
-    #[test]
-    fn tie_breakers_sort_by_path_when_scores_equal() {
-        let mut matches = vec![
-            (100, "b_path".to_string()),
-            (100, "a_path".to_string()),
-            (90, "zzz".to_string()),
-        ];
-
-        sort_matches(&mut matches);
-
-        let expected = vec![
-            (100, "a_path".to_string()),
-            (100, "b_path".to_string()),
-            (90, "zzz".to_string()),
-        ];
-
-        assert_eq!(matches, expected);
-    }
-
-    #[test]
-    fn file_name_from_path_uses_basename() {
-        assert_eq!(file_name_from_path("foo/bar.txt"), "bar.txt");
-    }
-
-    #[test]
-    fn file_name_from_path_falls_back_to_full_path() {
-        assert_eq!(file_name_from_path(""), "");
     }
 
     #[derive(Default)]
@@ -1063,5 +1008,21 @@ mod tests {
             .matches
             .iter()
             .any(|m| m.path.as_path() == Path::new(".vscode/settings.json")));
+    }
+
+    #[test]
+    fn session_reports_walk_complete_true_before_on_complete_even_when_directory_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let reporter = Arc::new(RecordingReporter::default());
+        let session = create_session(
+            vec![dir.path().to_path_buf()],
+            FileSearchOptions::default(),
+            reporter.clone(),
+            None,
+        )
+        .expect("session");
+        session.update_query("anything");
+        assert!(reporter.wait_for_complete(Duration::from_secs(5)));
+        assert!(reporter.snapshot().walk_complete);
     }
 }

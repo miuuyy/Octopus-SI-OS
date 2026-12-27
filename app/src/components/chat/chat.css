@@ -1564,17 +1564,6 @@ mark.octopus-thread-find-active {
   color: #0d0d0d;
 }
 
-.thread-scroll-to-latest {
-  border: 0;
-  cursor: var(--cursor-interaction, default);
-}
-
-.thread-scroll-to-latest:hover,
-.thread-scroll-to-latest:focus-visible {
-  background: var(--color-token-menu-background);
-  outline: 0;
-}
-
 .octopus-chat-scroll {
   flex: 1 1 0%;
   min-width: 0;
@@ -1634,22 +1623,6 @@ mark.octopus-thread-find-active {
 
 .octopus-markdown-content a:hover {
   text-decoration: underline;
-}
-
-.chat-notices {
-  width: 100%;
-}
-
-.chat-notices {
-  display: grid;
-  gap: 2px;
-  margin-bottom: 6px;
-  padding: 7px 10px;
-  border: .5px solid color-mix(in srgb, var(--vscode-errorForeground) 32%, transparent);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--vscode-errorForeground) 9%, var(--color-token-dropdown-background));
-  color: var(--vscode-errorForeground);
-  font-size: 11px;
 }
 
 .composer-file-input {
@@ -1768,14 +1741,12 @@ mark.octopus-thread-find-active {
   --composer-layout-surface-shadow: var(--elevation-composer-dark, inset 0 0 1px 0 #fff3);
 }
 
-.composer-surface-chrome[data-composer-drag-active],
 .is-drag-over .composer-surface-chrome,
 :is([data-theme="dark"], .dark, .electron-dark) .is-drag-over .composer-surface-chrome {
   --composer-layout-surface-background: var(--color-surface-elevated-secondary);
 }
 
 @supports (color: color-mix(in lab, red, red)) {
-  .composer-surface-chrome[data-composer-drag-active],
   .is-drag-over .composer-surface-chrome,
   :is([data-theme="dark"], .dark, .electron-dark) .is-drag-over .composer-surface-chrome {
     --composer-layout-surface-background: color-mix(in oklab, var(--color-surface-elevated-secondary) 50%, transparent);
@@ -2067,8 +2038,7 @@ mark.octopus-thread-find-active {
   }
 }
 
-.composer-round-button,
-.composer-primary-button {
+.composer-round-button {
   display: flex;
   width: var(--spacing-token-button-composer, 28px);
   height: var(--spacing-token-button-composer, 28px);
@@ -2096,20 +2066,6 @@ mark.octopus-thread-find-active {
   opacity: .4;
 }
 
-.composer-stop-button {
-  background: var(--color-token-button-secondary-background);
-}
-
-.composer-primary-button {
-  background: var(--color-background-composer-primary);
-  color: var(--color-text-composer-primary);
-}
-
-.composer-primary-button:disabled {
-  cursor: default;
-  opacity: .5;
-}
-
 .composer-spinner {
   display: block;
   width: 14px;
@@ -2118,23 +2074,6 @@ mark.octopus-thread-find-active {
   border-right-color: transparent;
   border-radius: 50%;
   animation: composer-spin .7s linear infinite;
-}
-
-.composer-submit-spinner {
-  display: inline-flex;
-  width: 16px;
-  height: 16px;
-  align-items: center;
-  justify-content: center;
-  animation: composer-spin 1s linear infinite;
-  contain: layout paint style;
-  line-height: 0;
-}
-
-.composer-submit-spinner > svg {
-  display: block;
-  width: 16px;
-  height: 16px;
 }
 
 @keyframes composer-spin {
@@ -2146,83 +2085,6 @@ mark.octopus-thread-find-active {
   column-gap: 5px;
   margin-bottom: calc(var(--spacing) * 2);
   padding-block: 0;
-}
-
-.octopus-composer-button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border-radius: 50%;
-  color: var(--color-token-text-tertiary);
-}
-
-.octopus-composer-button:hover {
-  background: var(--color-token-list-hover-background);
-  color: var(--color-token-text-primary);
-}
-
-.chat-transport-panel {
-  display: grid;
-  width: 100%;
-  max-width: var(--thread-content-max-width, 48rem);
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin: 0 auto 10px;
-  padding: 12px;
-  border: .5px solid var(--color-token-border);
-  border-radius: var(--radius-xl, 12px);
-  background: var(--color-token-dropdown-background);
-  box-shadow: var(--shadow-lg);
-}
-
-.chat-transport-panel label,
-.chat-provider-kinds {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.chat-transport-panel label span,
-.chat-provider-kinds span {
-  color: var(--color-token-description-foreground);
-  font-size: 11px;
-}
-
-.chat-transport-panel input,
-.chat-transport-panel select {
-  min-width: 0;
-  height: 32px;
-  padding-inline: 9px;
-  border: .5px solid var(--color-token-input-border);
-  border-radius: var(--radius-lg, 8px);
-  outline: 0;
-  background: var(--color-token-input-background);
-  color: var(--color-token-input-foreground);
-  font: inherit;
-  font-size: 12px;
-}
-
-.chat-transport-panel input:focus,
-.chat-transport-panel select:focus {
-  border-color: var(--color-token-focus-border);
-  box-shadow: 0 0 0 1px var(--color-token-focus-border);
-}
-
-.chat-provider-kinds {
-  grid-column: 1 / -1;
-}
-
-.chat-provider-kinds strong {
-  overflow-wrap: anywhere;
-  color: var(--color-token-foreground);
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.octopus-provider-picker {
-  display: contents;
 }
 
 @media (max-width: 760px) {
@@ -2246,10 +2108,6 @@ mark.octopus-thread-find-active {
 
   .chat-thread-find-count {
     display: none;
-  }
-
-  .chat-transport-panel {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .octopus-chat-scroll.is-drag-over::after {
@@ -2743,8 +2601,7 @@ mark.octopus-thread-find-active {
   overflow-wrap: anywhere;
 }
 
-.octopus-turn-error .octopus-markdown-content,
-.octopus-turn-error [class*="markdownContent"] {
+.octopus-turn-error .octopus-markdown-content {
   color: var(--color-token-conversation-body);
 }
 
@@ -2841,10 +2698,6 @@ mark.octopus-thread-find-active {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-submit-spinner {
-    animation: none;
-  }
-
   .octopus-turn-activity [class*="transition"],
   .octopus-agent-activity-chevron,
   .activity-code-block-chevron,
@@ -3956,25 +3809,6 @@ mark.octopus-thread-find-active {
   flex-wrap: wrap;
   gap: 7px;
   margin-top: 10px;
-}
-
-.octopus-message-attachment-more {
-  align-self: center;
-  border-radius: var(--radius-md);
-  padding: 4px 6px;
-  color: var(--color-token-description-foreground);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.octopus-message-attachment-more:hover,
-.octopus-message-attachment-more:focus-visible {
-  background: var(--color-token-list-hover-background);
-  color: var(--color-token-foreground);
-}
-
-@media (max-width: 760px) {
-
 }
 
 @media (prefers-reduced-motion: reduce) {

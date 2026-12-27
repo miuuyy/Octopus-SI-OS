@@ -74,8 +74,8 @@
             "gpt-5.4", "gpt-5.5"
         ])))
         .expect("formed models");
-        assert!(catalog_model_allowed("gpt-5.4", &formed));
-        assert!(!catalog_model_allowed("gpt-5.3", &formed));
+        assert!(formed.contains("gpt-5.4"));
+        assert!(!formed.contains("gpt-5.3"));
         assert!(matches!(
             required_formed_models(&model_policy_input(serde_json::json!([]))),
             Err(InterfaceDriverError::FailedClosed(error)) if error.contains("models is empty")
@@ -200,7 +200,7 @@
             if descriptor.interface_driver_ref != CODEX_APP_SERVER_INTERFACE_DRIVER_REF {
                 continue;
             }
-            validate_codex_projection_descriptor_contract(&descriptor)
+            codex_projection_output_labels(&descriptor)
                 .expect("source codex_app_server projection contract validates");
             if descriptor.id.as_str() == "world_provider_codex" {
                 let config = descriptor.interface_driver_config.as_ref().unwrap();
@@ -894,40 +894,64 @@
 
     #[test]
     fn native_continuity_closes_on_the_final_checked_effect_only() {
-        use crate::run_affordances::{CreatedRun, FileProof, NativeEffect, NativePhase};
+        use crate::run_affordances::{FileProof, NativeEffect, NativePhase, call_identity};
+        use octopus_operator_chat_client::run_composition::RegistryValidationRoots;
+        let temp = tempfile::tempdir().unwrap();
+        let registry_root = temp.path().join("registry");
+        let ee_instances_root = temp.path().join("ees");
+        let run_records_root = temp.path().join("runs");
+        std::fs::create_dir_all(&registry_root).unwrap();
+        std::fs::create_dir_all(&ee_instances_root).unwrap();
+        std::fs::create_dir_all(&run_records_root).unwrap();
+        let record_path = temp.path().join("record.json");
+        std::fs::write(&record_path, b"{}").unwrap();
+        let hash = octopus_ledger::ContentHash::of_bytes(b"{}").to_hex();
         let file = FileProof {
-            path: PathBuf::from("/fixture/record.json"), before_hash: None,
-            after_hash: octopus_ledger::ContentHash::of_bytes(b"{}").to_hex(), bytes: 2,
+            path: record_path, before_hash: None,
+            after_hash: hash.clone(), bytes: 2,
         };
-        let writing = NativePending {
+        let write_correlation = format!("{}:write", call_identity("run-a", "native-call").unwrap());
+        let validation_roots = RegistryValidationRoots { registry_root, ee_instances_root, run_records_root };
+        let allowed_issues = octopus_operator_chat_client::run_composition::validate_registry_candidate(&validation_roots, &[])
+            .unwrap()
+            .stages[0]
+            .issues
+            .clone();
+        let applying = NativePending {
             call_id: "native-call".into(), operation_name: "run_create".into(), source_run: "run-a".into(),
-            effect: NativeEffect { tool: "file.write".into(), correlation_id: "native:write".into(), arguments: serde_json::json!({}) },
-            state: NativePhase::Writing {
-                created: CreatedRun {
-                    run_id: "run-b".into(), worker_interface_id: "system_worker_b".into(),
-                    provider_interface_id: "world_provider_b".into(), receive_interface_id: "system_worker_b".into(),
-                    return_interface_ids: vec!["system_worker_a".into()], model: "model".into(), reasoning_effort: "high".into(),
-                    service_tier: None,
-                },
-                files: vec![file.clone()], outgoing_bindings: vec![],
-                seed: NativeEffect { tool: "artifact.send".into(), correlation_id: "native:seed".into(), arguments: serde_json::json!({}) },
+            effect: NativeEffect { tool: "file.write".into(), correlation_id: write_correlation.clone(), arguments: serde_json::json!({"ordered":true}) },
+            state: NativePhase::PinnedApplying {
+                created: serde_json::json!({
+                    "run_id": "run-b", "worker_interface_id": "system_worker_b",
+                    "provider_interface_id": "world_provider_b", "receive_interface_id": "system_worker_b",
+                    "return_interface_ids": ["system_worker_a"], "model": "model", "reasoning_effort": "high",
+                }),
+                files: vec![file.clone()], publication_read_refs: vec![],
+                validation_roots,
+                allowed_issues, checked_subjects: vec![], outgoing_bindings: vec![],
+                seed: Some(NativeEffect { tool: "artifact.send".into(), correlation_id: "native:seed".into(), arguments: serde_json::json!({}) }),
             },
         };
         let pending = |operation: &NativePending| CodexPendingContinuity::DynamicTool {
             turn_id: "turn-1".into(), call_id: operation.effect.correlation_id.clone(),
             tool: operation.effect.tool.clone(), native_operation: Some(serde_json::to_value(operation).unwrap()),
         };
+        let mut applied = serde_json::to_value(&file).unwrap();
+        applied["outcome"] = serde_json::json!("applied");
+        applied["observed_hash"] = serde_json::json!(hash);
+        applied["error"] = serde_json::Value::Null;
+        let write_payload = serde_json::json!({"label":"file.write.result","tool":"file.write","correlation_id":write_correlation,"ok":true,"body":{"result":"ordered_file_writes","writes":[applied]}});
         let mut evidence = SessionContinuityEvidence {
             label: "file.write.result".into(), source_key: "write-receipt".into(), source_movement_seq: Some(11),
-            payload: &serde_json::json!({"label":"file.write.result","tool":"file.write","correlation_id":"native:write","ok":true,"body":{"result":"files_written","writes":[file]}}),
+            payload: &write_payload,
         };
-        assert!(!session_evidence_targets_pending(&evidence, &pending(&writing)).unwrap());
-        let NativeStep::Effect { pending: seeding, .. } = writing.advance(&evidence.payload).unwrap() else { panic!("write must precede seed"); };
+        assert!(!session_evidence_targets_pending(&evidence, &pending(&applying)).unwrap());
+        let NativeStep::Effect { pending: seeding, .. } = applying.advance(&evidence.payload).unwrap() else { panic!("write must precede seed"); };
         evidence.label = "artifact.send.result".into();
         let answer = serde_json::json!({"label":"artifact.send.result","tool":"artifact.send","correlation_id":"native:seed","ok":true,"body":{"admitted":{"seq":12}}});
         evidence.payload = &answer;
         assert!(session_evidence_targets_pending(&evidence, &pending(&seeding)).unwrap());
-        assert!(!session_evidence_targets_pending(&evidence, &pending(&writing)).unwrap());
+        assert!(!session_evidence_targets_pending(&evidence, &pending(&applying)).unwrap());
         let mut invented = answer.clone();
         invented["body"] = serde_json::json!({"admitted":{"seq":12},"invented":true});
         evidence.payload = &invented;
@@ -5057,10 +5081,9 @@ while IFS= read -r _; do :; done
     fn assert_selected_file_projection_uses_materialized_sources() {
         use octopus_ledger::ContentHash;
         use octopus_run_record::RunRecord;
-        let root = tempfile::tempdir().unwrap().keep();
-        eprintln!("selected file projection fixture artifacts: {}", root.display());
+        let root = tempfile::tempdir().unwrap();
         let materialize = |label: &str, bytes: &[u8]| {
-            let file = InterfaceArtifactFile::write(root.as_path(), label, bytes).unwrap();
+            let file = InterfaceArtifactFile::write(root.path(), label, bytes).unwrap();
             let reference = file
                 .pin_manifest_into_blob(&mut octopus_ledger::InMemoryBlobs::new())
                 .unwrap()
@@ -5245,7 +5268,7 @@ while IFS= read -r _; do :; done
         );
         assert!(rows.iter().any(|row| row["filename"] == "résumé.zip"));
         assert!(!text.contains("payload_path"));
-        assert!(!text.contains(&root.as_path().display().to_string()));
+        assert!(!text.contains(&root.path().display().to_string()));
         assert_ne!(first_ref.content.to_hex(), sha256_hex(first.read_bytes().unwrap().as_ref()));
         let snapshot_body = serde_json::json!({"label":"interface.artifact.output","text":"Files retained",
             "session_context":{"schema_version":3,"provider_interface":"world_provider_test",
@@ -5586,95 +5609,6 @@ while IFS= read -r _; do :; done
             ),
             Err(InterfaceDriverError::Protocol(_))
         ));
-    }
-
-    #[test]
-    fn model_change_is_pure_provider_interface_json_change() {
-        let interface_a = InterfaceDriverConfig {
-            private_config: serde_json::from_value(
-                serde_json::json!({ "model": "provider-model-alpha", "reasoning_effort": "low" }),
-            )
-            .unwrap(),
-            residual_ambient: None,
-            host_slots: std::collections::BTreeMap::new(),
-            transport: None,
-            supported_reasoning_efforts: Vec::new(),
-        };
-        let interface_b = InterfaceDriverConfig {
-            private_config: serde_json::from_value(
-                serde_json::json!({ "model": "provider-model-beta", "reasoning_effort": "high" }),
-            )
-            .unwrap(),
-            residual_ambient: None,
-            host_slots: std::collections::BTreeMap::new(),
-            transport: None,
-            supported_reasoning_efforts: Vec::new(),
-        };
-
-        assert_eq!(
-            non_empty_string_field(
-                interface_a.private_config.get("model"),
-                "interface_driver_config.private_config.model"
-            )
-            .unwrap(),
-            Some("provider-model-alpha".to_string())
-        );
-        assert_eq!(
-            non_empty_string_field(
-                interface_a.private_config.get("reasoning_effort"),
-                "interface_driver_config.private_config.reasoning_effort"
-            )
-            .unwrap(),
-            Some("low".to_string())
-        );
-
-        assert_eq!(
-            non_empty_string_field(
-                interface_b.private_config.get("model"),
-                "interface_driver_config.private_config.model"
-            )
-            .unwrap(),
-            Some("provider-model-beta".to_string())
-        );
-        assert_eq!(
-            non_empty_string_field(
-                interface_b.private_config.get("reasoning_effort"),
-                "interface_driver_config.private_config.reasoning_effort"
-            )
-            .unwrap(),
-            Some("high".to_string())
-        );
-    }
-
-    #[test]
-    fn interface_private_config_comes_from_folder_config() {
-        let config = InterfaceDriverConfig {
-            private_config: serde_json::from_value(
-                serde_json::json!({ "model": "gpt-5.5", "reasoning_effort": "xhigh" }),
-            )
-            .unwrap(),
-            residual_ambient: None,
-            host_slots: std::collections::BTreeMap::new(),
-            transport: None,
-            supported_reasoning_efforts: vec!["xhigh".to_string()],
-        };
-        let extracted = config.private_config.clone();
-        assert_eq!(
-            extracted.get("model").and_then(serde_json::Value::as_str),
-            Some("gpt-5.5")
-        );
-        assert_eq!(
-            extracted
-                .get("reasoning_effort")
-                .and_then(serde_json::Value::as_str),
-            Some("xhigh")
-        );
-        assert!(
-            None::<&InterfaceDriverConfig>
-                .map(|config| config.private_config.clone())
-                .unwrap_or_default()
-                .is_empty()
-        );
     }
 
     #[test]

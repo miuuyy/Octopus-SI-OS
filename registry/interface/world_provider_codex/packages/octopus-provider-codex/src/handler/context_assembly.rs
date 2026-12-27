@@ -681,10 +681,6 @@ pub(crate) fn required_formed_models(
     Ok(models)
 }
 
-pub(crate) fn catalog_model_allowed(model: &str, formed_models: &BTreeSet<String>) -> bool {
-    formed_models.contains(model)
-}
-
 pub(crate) fn validate_model_reroute(
     selected_model: &str,
     from_model: &str,

@@ -49,8 +49,6 @@ type Scene = {
   layerInk: CanvasRenderingContext2D;
   grain: number;
   textReach: number;
-  reach: number;
-  fontSize: number;
   drops: Drop[];
   cols: number;
   rows: number;
@@ -277,8 +275,7 @@ function compose(canvas: HTMLCanvasElement, context: CanvasRenderingContext2D, i
   return {
     width, height, dpr, centerX, centerY, cells, logo: logo.canvas, color, tones, bodies,
     layer: layer.canvas, layerInk: layer.ink, grain, textReach,
-    reach: Math.hypot(width, height) / 2,
-    fontSize, drops, cols, rows, offing, farthest: offing.reduce((far, value) => Math.max(far, value), 0), sea: null, glint: [...ink],
+    drops, cols, rows, offing, farthest: offing.reduce((far, value) => Math.max(far, value), 0), sea: null, glint: [...ink],
     density: new Float32Array(cols * rows),
     spare: new Float32Array(cols * rows),
     tide: tide.canvas, tideInk: tide.ink, tidePixels: tide.ink.createImageData(tideCols, tideRows),

@@ -325,7 +325,7 @@ def main():
         owner_run=params["owner_run"],
         handler_id=params["handler_id"],
         subject_artifact=subject,
-        additional_context_artifacts=len(body.get("additional_context_artifacts", [])),
+        additional_context_artifacts=len(body.get("additional_context_artifacts") or []),
         replacement_artifact=replacement is not None,
     )))
 

@@ -236,12 +236,10 @@ function normalizePreferences(value: unknown, transientSearch = ""): ClientPrefe
     typeof value === "object" && value !== null && !Array.isArray(value)
       ? (value as Partial<ClientPreferences>)
       : {};
-  const rawCandidate = candidate as Record<string, unknown>;
-  const rawSendShortcut = rawCandidate.sendShortcut;
 
   return Object.freeze({
     sendShortcut: normalizeChoice(
-      rawSendShortcut === "cmd-enter" ? "cmd-always" : rawSendShortcut,
+      candidate.sendShortcut,
       sendShortcuts,
       defaultClientPreferences.sendShortcut,
     ),
@@ -363,27 +361,9 @@ function loadClientPreferences(profile: OctopusClientAccessProfile): ClientPrefe
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as unknown;
     const loaded = normalizePreferences(parsed);
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      const stored = parsed as Record<string, unknown>;
-      if ("startupSurface" in stored || "startupAgentSurface" in stored || "hiddenOsSurfaceIds" in stored) {
-        const { startupSurface, startupAgentSurface, hiddenOsSurfaceIds, ...current } = stored;
-        void startupSurface;
-        void startupAgentSurface;
-        void hiddenOsSurfaceIds;
-        try {
-          window.localStorage.setItem(storageKey(profile), JSON.stringify({
-            ...current,
-            startupSurfaceId: loaded.startupSurfaceId,
-            hiddenSurfaceIds: loaded.hiddenSurfaceIds,
-          }));
-        } catch {
-          void 0;
-        }
-      }
-    }
     return Object.freeze({ ...loaded, settingsSearch: "" });
   } catch {
-    return defaultClientPreferences;
+    return defaults;
   }
 }
 

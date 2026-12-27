@@ -352,13 +352,7 @@ async function mutateApplicationPrivateConfigurationUnlocked(registryRootValue, 
   const interfacePrivateRoot = path.join(octopusHomeRoot, "interfaces");
   await interfaceStorageRoot(interfacePrivateRoot, true);
   const interfacePrivateDirectory = path.join(interfacePrivateRoot, interfaceId);
-  let current;
-  try {
-    current = await readInterfacePrivateEnvironmentDocument(interfacePrivateDirectory, interfaceId, declaredNames);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-    current = { present: false, digest: "", values: new Map() };
-  }
+  const current = await readInterfacePrivateEnvironmentDocument(interfacePrivateDirectory, interfaceId, declaredNames);
   if ((current.present ? current.digest : null) !== expectedDigest) {
     throw new Error(`application private configuration '${interfaceId}' changed before the edit could be committed`);
   }

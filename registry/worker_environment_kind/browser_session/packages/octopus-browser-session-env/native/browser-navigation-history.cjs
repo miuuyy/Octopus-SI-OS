@@ -5,20 +5,14 @@ const { constants } = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { requirePackagedEngine, sourceContract } = require('./macos/engine-artifact.cjs');
+const { canonical, sha, isExactObject } = require('./browser-storage.cjs');
 const API = 'electron.ownedNavigationHistory.v1';
 const DEFINITION_BYTES = 65536;
 const RESPONSE_BYTES = 96 * 1024 * 1024;
 const directoryWrites = new Map();
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-const canonical = value => Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value !== null && typeof value === 'object'
-  ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value);
 function check(condition, message) { if (!condition) throw new Error(message); }
-function record(value, allowed, required = allowed) {
-  check(value !== null && typeof value === 'object' && !Array.isArray(value)
-    && Object.keys(value).every(key => allowed.includes(key)) && required.every(key => Object.hasOwn(value, key)), 'Navigation history object fields differ from their declared schema');
-  return value;
-}
+function record(value, allowed, required = allowed) { check(isExactObject(value, allowed, required), 'Navigation history object fields differ from their declared schema'); return value; }
 function text(value) { check(typeof value === 'string' && value.length > 0 && value.length <= 2048 && value.trim() === value && !/[\x00-\x1f\x7f]/.test(value), 'Navigation history identity is invalid'); return value; }
 function hex(value) { check(typeof value === 'string' && /^[a-f0-9]{64}$/.test(value), 'Navigation history digest is invalid'); return value; }
 function bound(value, maximum) { check(Number.isSafeInteger(value) && value > 0 && value <= maximum, 'Navigation history source bound is invalid'); return value; }

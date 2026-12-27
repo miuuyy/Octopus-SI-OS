@@ -40,7 +40,6 @@ final class DesktopAppPIPRenderer {
     private struct Aspect {
         let sourceSize: CGSize
         let displaySize: CGSize
-        let source: String
     }
     private struct CapturePlan {
         let filter: SCContentFilter
@@ -524,19 +523,19 @@ final class DesktopAppPIPRenderer {
     private static func aspect(_ sample: CMSampleBuffer, maximum: CGFloat) -> Aspect? {
         if let image = CMSampleBufferGetImageBuffer(sample) {
             let size = CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
-            if positive(size) { return Aspect(sourceSize: size, displaySize: fit(size, maximum: maximum), source: "sample-image-buffer") }
+            if positive(size) { return Aspect(sourceSize: size, displaySize: fit(size, maximum: maximum)) }
         }
         if let format = CMSampleBufferGetFormatDescription(sample) {
             let dimensions = CMVideoFormatDescriptionGetDimensions(format)
             let size = CGSize(width: Int(dimensions.width), height: Int(dimensions.height))
-            if positive(size) { return Aspect(sourceSize: size, displaySize: fit(size, maximum: maximum), source: "sample-format-description") }
+            if positive(size) { return Aspect(sourceSize: size, displaySize: fit(size, maximum: maximum)) }
         }
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let first = attachments.first else { return nil }
         if let status = first[.status] as? NSNumber, status.intValue != 0 && status.intValue != 4 { return nil }
         for key in [SCStreamFrameInfo.contentRect, .boundingRect] {
             let rect = (first[key] as? CGRect) ?? (first[key] as? NSValue)?.rectValue
-            if let rect, positive(rect.size) { return Aspect(sourceSize: rect.size, displaySize: fit(rect.size, maximum: maximum), source: key.rawValue) }
+            if let rect, positive(rect.size) { return Aspect(sourceSize: rect.size, displaySize: fit(rect.size, maximum: maximum)) }
         }
         return nil
     }

@@ -1,5 +1,4 @@
 .oc-octopus-icon-control {
-  --button-icon-offset: 0px;
   -webkit-app-region: no-drag;
   cursor: var(--cursor-interaction, pointer);
   corner-shape: round;

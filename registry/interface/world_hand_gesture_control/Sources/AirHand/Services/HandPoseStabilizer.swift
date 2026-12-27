@@ -3,9 +3,6 @@ import Foundation
 
 struct HandPoseMeasurement: Equatable {
     var controlPoint: CGPoint
-    var palmWidth: CGFloat
-    var palmLength: CGFloat
-    var palmAngle: CGFloat
 }
 
 struct HandPoseStabilizer {

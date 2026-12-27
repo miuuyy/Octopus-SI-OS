@@ -15,7 +15,6 @@ use portable_pty::SlavePty;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
-use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use tokio::task::JoinHandle;
 
@@ -260,15 +259,7 @@ impl ProcessHandle {
         Ok(())
     }
 
-    pub fn terminate(&self) -> io::Result<()> {
-        self.request_terminate()?;
-        // macOS keeps root wait ownership and any later cleanup failure until
-        // terminate_and_wait confirms closure or the handle itself is dropped.
-        #[cfg(not(any(target_os = "macos", windows)))]
-        if let Ok(mut killer) = self.killer.lock() {
-            killer.take();
-        }
-
+    fn abort_io_handles(&self) {
         if let Ok(mut h) = self.reader_handle.lock() {
             if let Some(handle) = h.take() {
                 handle.abort();
@@ -284,6 +275,18 @@ impl ProcessHandle {
                 handle.abort();
             }
         }
+    }
+
+    pub fn terminate(&self) -> io::Result<()> {
+        self.request_terminate()?;
+        // macOS keeps root wait ownership and any later cleanup failure until
+        // terminate_and_wait confirms closure or the handle itself is dropped.
+        #[cfg(not(any(target_os = "macos", windows)))]
+        if let Ok(mut killer) = self.killer.lock() {
+            killer.take();
+        }
+
+        self.abort_io_handles();
         if let Ok(mut h) = self.wait_handle.lock() {
             if let Some(handle) = h.take() {
                 drop(handle);
@@ -353,21 +356,7 @@ impl ProcessHandle {
         if let Ok(mut killer) = self.killer.lock() {
             killer.take();
         }
-        if let Ok(mut h) = self.reader_handle.lock() {
-            if let Some(handle) = h.take() {
-                handle.abort();
-            }
-        }
-        if let Ok(mut handles) = self.reader_abort_handles.lock() {
-            for handle in handles.drain(..) {
-                handle.abort();
-            }
-        }
-        if let Ok(mut h) = self.writer_handle.lock() {
-            if let Some(handle) = h.take() {
-                handle.abort();
-            }
-        }
+        self.abort_io_handles();
         Ok(())
     }
 }
@@ -489,24 +478,11 @@ pub fn spawn_from_driver(driver: ProcessDriver) -> SpawnedProcess {
 
     let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(256);
     let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>(256);
-    let (exit_seen_tx, exit_seen_rx) = watch::channel(false);
     let spawn_stream_reader =
-        |mut output_rx: broadcast::Receiver<Vec<u8>>,
-         output_tx: mpsc::Sender<Vec<u8>>,
-         mut exit_seen_rx: watch::Receiver<bool>| {
+        |mut output_rx: broadcast::Receiver<Vec<u8>>, output_tx: mpsc::Sender<Vec<u8>>| {
             tokio::spawn(async move {
                 loop {
-                    let recv_result = if *exit_seen_rx.borrow() {
-                        output_rx.recv().await
-                    } else {
-                        tokio::select! {
-                            _ = exit_seen_rx.changed() => {
-                                continue;
-                            }
-                            result = output_rx.recv() => result,
-                        }
-                    };
-                    match recv_result {
+                    match output_rx.recv().await {
                         Ok(chunk) => {
                             if output_tx.send(chunk).await.is_err() {
                                 break;
@@ -518,10 +494,10 @@ pub fn spawn_from_driver(driver: ProcessDriver) -> SpawnedProcess {
                 }
             })
         };
-    let reader_handle = spawn_stream_reader(stdout_driver_rx, stdout_tx, exit_seen_rx.clone());
+    let reader_handle = spawn_stream_reader(stdout_driver_rx, stdout_tx);
     let stderr_reader_handle = stderr_driver_rx
         .take()
-        .map(|rx| spawn_stream_reader(rx, stderr_tx, exit_seen_rx));
+        .map(|rx| spawn_stream_reader(rx, stderr_tx));
 
     let writer_handle = writer_handle.unwrap_or_else(|| tokio::spawn(async {}));
 
@@ -536,7 +512,6 @@ pub fn spawn_from_driver(driver: ProcessDriver) -> SpawnedProcess {
         if let Ok(mut guard) = wait_exit_code.lock() {
             *guard = Some(code);
         }
-        let _ = exit_seen_tx.send(true);
         let _ = exit_tx.send(code);
     });
 

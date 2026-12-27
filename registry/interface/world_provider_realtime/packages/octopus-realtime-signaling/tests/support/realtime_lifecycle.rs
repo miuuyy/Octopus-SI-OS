@@ -43,7 +43,6 @@ fn call() -> Call {
         updates: BTreeMap::new(),
         stops: BTreeMap::new(),
         client_context: None,
-        session_configuration: None,
     }
 }
 
@@ -61,10 +60,6 @@ async fn client_observation_is_retained_without_voice_messages_and_replayed_exac
     let mut owner: Call = serde_json::from_value(legacy).unwrap(); assert!(owner.client_context.is_none());
     owner.auth_owner = Some(config.private.auth.resolve().await.unwrap().owner);
     owner.client_context = Some(context("hidden")); store.state.calls.insert("offer".into(), owner);
-    let instructions = "Custom instructions from this accepted offer";
-    store.state.calls.get_mut("offer").unwrap().session_configuration = Some(json!({"instructions":instructions,
-        "audio":{"output":{"voice":"marin"}},"delegation":{"type":"client"}}));
-    let accepted_configuration = store.state.calls["offer"].session_configuration.clone();
     let (control, mut commands) = mpsc::channel::<SidebandCommand>(1);
     let controls = BTreeMap::from([("rtc_fixture".into(), control)]);
     let (_events, mut incoming) = mpsc::channel(1);
@@ -74,17 +69,21 @@ async fn client_observation_is_retained_without_voice_messages_and_replayed_exac
     }
     config.transport.request_timeout_ms = Some(10);
     let first = update("first", "visible");
-    update_call(&config, &mut store, &controls, &mut incoming, first.clone(), "first".into()).await.unwrap();
+    update_call(&config, &mut store, &controls, &mut incoming, first.clone(), "first".into(), 2).await.unwrap();
+    assert_eq!(store.state.calls["offer"].source_seq, 2);
     assert_eq!(store.state.calls["offer"].client_context, first.client_context);
-    update_call(&config, &mut store, &controls, &mut incoming, update("second", "removed"), "second".into()).await.unwrap();
+    update_call(&config, &mut store, &controls, &mut incoming, update("second", "removed"), "second".into(), 3).await.unwrap();
+    assert_eq!(store.state.calls["offer"].source_seq, 3);
     store = Store::open(root.path(), 1_048_576).unwrap();
-    update_call(&config, &mut store, &controls, &mut incoming, first, "first".into()).await.unwrap();
-    assert!(update_call(&config, &mut store, &controls, &mut incoming, update("first", "hidden"), "changed".into()).await.unwrap_err().contains("different content"));
+    update_call(&config, &mut store, &controls, &mut incoming, first, "first".into(), 4).await.unwrap();
+    assert_eq!(store.state.calls["offer"].source_seq, 4);
+    assert!(update_call(&config, &mut store, &controls, &mut incoming, update("first", "hidden"), "changed".into(), 99).await.unwrap_err().contains("different content"));
+    assert_eq!(store.state.calls["offer"].source_seq, 4);
     let mut mixed = update("mixed", "hidden"); mixed.text = "Do something".into();
-    assert!(update_call(&config, &mut store, &controls, &mut incoming, mixed, "mixed".into()).await.unwrap_err().contains("no text"));
+    assert!(update_call(&config, &mut store, &controls, &mut incoming, mixed, "mixed".into(), 100).await.unwrap_err().contains("no text"));
+    assert_eq!(store.state.calls["offer"].source_seq, 4);
     assert!(commands.try_recv().is_err(), "client metadata must never enter the voice connection");
     assert_eq!(store.state.calls["offer"].status, "attached");
-    assert_eq!(store.state.calls["offer"].session_configuration, accepted_configuration);
     assert_eq!(store.state.calls["offer"].updates.len(), 2);
     assert!(store.state.pending.iter().all(|item| item.body["status"] == "context_retained"));
     let restored = Store::open(root.path(), 1_048_576).unwrap();
@@ -94,8 +93,6 @@ async fn client_observation_is_retained_without_voice_messages_and_replayed_exac
         let event = if protocol == LiveProtocol::CodexLive { json!({"type":"delegation.created","item":{"id":"B","type":"delegation","target":"client","content":[{"type":"input_text","text":"Show it"}]}}) }
             else { json!({"type":"session.delegation.created","delegation":{"id":"B","target":"client"}}) };
         let output = accept_event(protocol, &mut call, &event, 1_048_576).unwrap();
-        assert_eq!(output.last().unwrap().1["client_context"], json!(context("removed")));
-        call.client_context = Some(context("visible"));
         assert_eq!(output.last().unwrap().1["client_context"], json!(context("removed")));
     }
     let mut oversized = context("visible"); oversized[0].text = "é".repeat(2049);
@@ -262,10 +259,6 @@ fn strict_config_and_utf8_updates_do_not_select_models_or_rewrite_channels() {
         update.text
     );
     update.channel = UpdateChannel::Commentary;
-    assert_eq!(
-        update_frames(LiveProtocol::CodexLive, &update).unwrap().last().unwrap()["channel"],
-        "speakable"
-    );
     let spoken = update_frames(LiveProtocol::CodexLive, &update).unwrap();
     assert!(spoken.iter().all(|frame| frame["channel"] == "speakable" && frame["delegation_item_id"] == "work"));
     assert_eq!(spoken.iter().map(|frame| frame["content"][0]["text"].as_str().unwrap()).collect::<String>(), update.text);
@@ -462,10 +455,6 @@ async fn http_and_sideband_contracts_preserve_call_and_operation_identity() {
         )
         .await
         .unwrap();
-        let retained = store.state.calls["offer"].session_configuration.as_ref().unwrap();
-        assert_eq!(retained["instructions"], "Custom accepted voice instructions");
-        assert_eq!(retained["audio"], config.private.session["audio"]);
-        assert!(retained.get("initial_items").is_none()); assert!(retained.get("model").is_none());
         assert_eq!(
             store.state.calls["offer"].answer.as_ref().unwrap()["sideband_connected"],
             false
@@ -505,7 +494,7 @@ async fn http_and_sideband_contracts_preserve_call_and_operation_identity() {
                 name: "client_observation".into(), text: "{\"widgets\":[\"visible\"]}".into(),
             }]),
         };
-        update_call(&config, &mut store, &controls, &mut rx, observation.clone(), "observation-digest".into()).await.unwrap();
+        update_call(&config, &mut store, &controls, &mut rx, observation.clone(), "observation-digest".into(), 1).await.unwrap();
         assert_eq!(store.state.calls["offer"].client_context, observation.client_context);
         assert_eq!(store.state.calls["offer"].updates["client-observation"].result.as_ref().unwrap()["status"], "context_retained");
         store
@@ -531,6 +520,7 @@ async fn http_and_sideband_contracts_preserve_call_and_operation_identity() {
             &mut rx,
             update.clone(),
             "update-digest".into(),
+            1,
         )
         .await
         .unwrap();
@@ -541,9 +531,27 @@ async fn http_and_sideband_contracts_preserve_call_and_operation_identity() {
             &mut rx,
             update,
             "update-digest".into(),
+            1,
         )
         .await
         .unwrap();
+        assert!(stop_call(
+            &config,
+            &mut store,
+            &mut controls,
+            &events,
+            &mut rx,
+            SessionStop {
+                call_id: "wrong_call".into(),
+                correlation_id: "offer".into(),
+                stop_id: "bad-stop".into(),
+            },
+            "bad-stop-digest".into(),
+            777,
+        )
+        .await
+        .is_err());
+        assert_eq!(store.state.calls["offer"].source_seq, 1);
         stop_call(
             &config,
             &mut store,
@@ -556,9 +564,11 @@ async fn http_and_sideband_contracts_preserve_call_and_operation_identity() {
                 stop_id: "stop".into(),
             },
             "stop-digest".into(),
+            2,
         )
         .await
         .unwrap();
+        assert_eq!(store.state.calls["offer"].source_seq, 2);
         let replay = Store::open(root.path(), 1_048_576).unwrap();
         assert_eq!(
             replay.state.calls["offer"].stops["stop"]
@@ -656,7 +666,7 @@ async fn explicit_stop_reattaches_only_the_recorded_call_and_authentication_owne
     });
     let (events, mut received) = mpsc::channel(1);
     stop_call(&config, &mut store, &mut BTreeMap::new(), &events, &mut received,
-        SessionStop { call_id: "rtc_fixture".into(), correlation_id: "offer".into(), stop_id: "explicit-stop".into() }, "stop-digest".into()).await.unwrap();
+        SessionStop { call_id: "rtc_fixture".into(), correlation_id: "offer".into(), stop_id: "explicit-stop".into() }, "stop-digest".into(), 1).await.unwrap();
     server.await.unwrap();
     let receipt = store.state.calls["offer"].stops["explicit-stop"].result.as_ref().unwrap();
     assert_eq!(receipt["sideband_reattached"], true);
@@ -926,6 +936,7 @@ async fn confirmed_closure_survives_delivery_restart_and_interrupted_stop() {
         &mut received,
         retry.clone(),
         "retry-digest".into(),
+        1,
     )
     .await
     .unwrap();
@@ -961,6 +972,7 @@ async fn confirmed_closure_survives_delivery_restart_and_interrupted_stop() {
         &mut received,
         retry,
         "retry-digest".into(),
+        1,
     )
     .await
     .unwrap();
@@ -1014,6 +1026,7 @@ async fn confirmed_closure_survives_delivery_restart_and_interrupted_stop() {
             stop_id: "after_delivery".into(),
         },
         "after-delivery-digest".into(),
+        1,
     )
     .await
     .unwrap();

@@ -199,17 +199,17 @@ pub fn generate_internal_json_schema(out_dir: &Path) -> Result<()> {
 pub fn generate_json_with_experimental(out_dir: &Path, experimental_api: bool) -> Result<()> {
     ensure_dir(out_dir)?;
     let envelope_emitters: Vec<JsonSchemaEmitter> = vec![
-        |d| write_json_schema_with_return::<crate::RequestId>(d, "RequestId"),
-        |d| write_json_schema_with_return::<crate::JSONRPCMessage>(d, "JSONRPCMessage"),
-        |d| write_json_schema_with_return::<crate::JSONRPCRequest>(d, "JSONRPCRequest"),
-        |d| write_json_schema_with_return::<crate::JSONRPCNotification>(d, "JSONRPCNotification"),
-        |d| write_json_schema_with_return::<crate::JSONRPCResponse>(d, "JSONRPCResponse"),
-        |d| write_json_schema_with_return::<crate::JSONRPCError>(d, "JSONRPCError"),
-        |d| write_json_schema_with_return::<crate::JSONRPCErrorError>(d, "JSONRPCErrorError"),
-        |d| write_json_schema_with_return::<crate::ClientRequest>(d, "ClientRequest"),
-        |d| write_json_schema_with_return::<crate::ServerRequest>(d, "ServerRequest"),
-        |d| write_json_schema_with_return::<crate::ClientNotification>(d, "ClientNotification"),
-        |d| write_json_schema_with_return::<crate::ServerNotification>(d, "ServerNotification"),
+        |d| write_json_schema::<crate::RequestId>(d, "RequestId"),
+        |d| write_json_schema::<crate::JSONRPCMessage>(d, "JSONRPCMessage"),
+        |d| write_json_schema::<crate::JSONRPCRequest>(d, "JSONRPCRequest"),
+        |d| write_json_schema::<crate::JSONRPCNotification>(d, "JSONRPCNotification"),
+        |d| write_json_schema::<crate::JSONRPCResponse>(d, "JSONRPCResponse"),
+        |d| write_json_schema::<crate::JSONRPCError>(d, "JSONRPCError"),
+        |d| write_json_schema::<crate::JSONRPCErrorError>(d, "JSONRPCErrorError"),
+        |d| write_json_schema::<crate::ClientRequest>(d, "ClientRequest"),
+        |d| write_json_schema::<crate::ServerRequest>(d, "ServerRequest"),
+        |d| write_json_schema::<crate::ClientNotification>(d, "ClientNotification"),
+        |d| write_json_schema::<crate::ServerNotification>(d, "ServerNotification"),
     ];
 
     let mut schemas: Vec<GeneratedSchema> = Vec::new();
@@ -1304,7 +1304,7 @@ fn insert_definition(
     Ok(())
 }
 
-fn write_json_schema_with_return<T>(out_dir: &Path, name: &str) -> Result<GeneratedSchema>
+pub(crate) fn write_json_schema<T>(out_dir: &Path, name: &str) -> Result<GeneratedSchema>
 where
     T: JsonSchema,
 {
@@ -1507,13 +1507,6 @@ fn detect_numbered_definition_collisions(
             "Numbered definition naming collision detected: schema={schema_name}|container={defs_key}|generated={generated_name}|base={base_name}"
         );
     }
-}
-
-pub(crate) fn write_json_schema<T>(out_dir: &Path, name: &str) -> Result<GeneratedSchema>
-where
-    T: JsonSchema,
-{
-    write_json_schema_with_return::<T>(out_dir, name)
 }
 
 fn write_pretty_json(path: PathBuf, value: &impl Serialize) -> Result<()> {
@@ -2072,7 +2065,6 @@ mod tests {
     use pretty_assertions::assert_eq;
     use std::collections::BTreeSet;
     use std::path::Path;
-    use std::path::PathBuf;
     use uuid::Uuid;
 
     #[test]
@@ -2334,7 +2326,7 @@ mod tests {
     fn stable_schema_filter_removes_mock_thread_start_field() -> Result<()> {
         let output_dir = std::env::temp_dir().join(format!("codex_schema_{}", Uuid::now_v7()));
         fs::create_dir(&output_dir)?;
-        let schema = write_json_schema_with_return::<v2::ThreadStartParams>(
+        let schema = write_json_schema::<v2::ThreadStartParams>(
             &output_dir,
             "ThreadStartParams",
         )?;
@@ -2619,18 +2611,8 @@ mod tests {
 
     #[test]
     fn experimental_type_fields_ts_filter_handles_interface_shape() -> Result<()> {
-        let output_dir = std::env::temp_dir().join(format!("codex_ts_filter_{}", Uuid::now_v7()));
-        fs::create_dir_all(&output_dir)?;
-
-        struct TempDirGuard(PathBuf);
-
-        impl Drop for TempDirGuard {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-
-        let _guard = TempDirGuard(output_dir.clone());
+        let temp_dir = tempfile::tempdir()?;
+        let output_dir = temp_dir.path();
         let path = output_dir.join("CustomParams.ts");
         let content = r#"export interface CustomParams {
   stableField: string | null;
@@ -2658,18 +2640,8 @@ mod tests {
     #[test]
     fn experimental_type_fields_ts_filter_keeps_imports_used_in_intersection_suffix() -> Result<()>
     {
-        let output_dir = std::env::temp_dir().join(format!("codex_ts_filter_{}", Uuid::now_v7()));
-        fs::create_dir_all(&output_dir)?;
-
-        struct TempDirGuard(PathBuf);
-
-        impl Drop for TempDirGuard {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-
-        let _guard = TempDirGuard(output_dir.clone());
+        let temp_dir = tempfile::tempdir()?;
+        let output_dir = temp_dir.path();
         let path = output_dir.join("Config.ts");
         let content = r#"import type { JsonValue } from "../serde_json/JsonValue";
 import type { Keep } from "./Keep";
@@ -2701,18 +2673,8 @@ export type Config = { stableField: Keep, unstableField: string | null } & ({ [k
 
     #[test]
     fn experimental_type_fields_ts_filter_handles_generated_command_params_shape() -> Result<()> {
-        let output_dir = std::env::temp_dir().join(format!("codex_ts_filter_{}", Uuid::now_v7()));
-        fs::create_dir_all(&output_dir)?;
-
-        struct TempDirGuard(PathBuf);
-
-        impl Drop for TempDirGuard {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-
-        let _guard = TempDirGuard(output_dir.clone());
+        let temp_dir = tempfile::tempdir()?;
+        let output_dir = temp_dir.path();
         let path = output_dir.join("CommandExecParams.ts");
         let content = r#"import type { CommandExecTerminalSize } from "./CommandExecTerminalSize";
 import type { SandboxPolicy } from "./SandboxPolicy";
@@ -2769,7 +2731,7 @@ permissionProfile?: string | null};
         let output_dir = std::env::temp_dir().join(format!("codex_schema_{}", Uuid::now_v7()));
         fs::create_dir(&output_dir)?;
         let schema =
-            write_json_schema_with_return::<crate::ClientRequest>(&output_dir, "ClientRequest")?;
+            write_json_schema::<crate::ClientRequest>(&output_dir, "ClientRequest")?;
         let mut bundle = build_schema_bundle(vec![schema])?;
         filter_experimental_schema(&mut bundle)?;
 

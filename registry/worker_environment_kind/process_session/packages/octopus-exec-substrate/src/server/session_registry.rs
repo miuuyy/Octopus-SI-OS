@@ -124,14 +124,6 @@ impl SessionRegistry {
         })
     }
 
-    async fn release(
-        self: &Arc<Self>,
-        entry: &Arc<SessionEntry>,
-        connection_id: ConnectionId,
-    ) -> Result<String, JSONRPCErrorError> {
-        self.release_inner(entry, connection_id).await
-    }
-
     async fn release_inner(
         &self,
         entry: &Arc<SessionEntry>,
@@ -353,6 +345,8 @@ impl SessionHandle {
     }
 
     pub(crate) async fn release(&self) -> Result<String, JSONRPCErrorError> {
-        self.registry.release(&self.entry, self.connection_id).await
+        self.registry
+            .release_inner(&self.entry, self.connection_id)
+            .await
     }
 }

@@ -1314,7 +1314,7 @@ pub(super) struct WriterHistory {
     cursor: Option<(u64, u64, ContentHash)>,
 }
 
-fn writer(config: &RunAuthoringConfig) -> Result<CheckedRunWriter, String> {
+pub(super) fn writer(config: &RunAuthoringConfig) -> Result<CheckedRunWriter, String> {
     Ok(CheckedRunWriter {
         owner: config.provider_interface.clone(),
         source: config.authoring_source_interface.clone(),

@@ -2,12 +2,6 @@ use super::*;
 
 const RETAINED_TOOL_OUTPUT_FEATURE: &str = "retain_client_tool_outputs";
 
-pub(crate) fn validate_codex_projection_descriptor_contract(
-    descriptor: &InterfaceDescriptor,
-) -> Result<(), InterfaceDriverError> {
-    codex_projection_output_labels(descriptor).map(|_| ())
-}
-
 pub(crate) fn codex_projection_output_labels(
     descriptor: &InterfaceDescriptor,
 ) -> Result<BTreeSet<String>, InterfaceDriverError> {

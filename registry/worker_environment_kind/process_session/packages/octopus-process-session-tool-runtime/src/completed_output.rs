@@ -76,21 +76,28 @@ impl OutputIdentity {
 
     fn sync(&self, artifact: &InterfaceArtifactFile, ctx: &InterfaceLiftContext) -> Result<(), String> {
         let manifest = artifact.read_manifest_bounded(ctx.required_host_io_limits()?.max_manifest_bytes).map_err(|e| e.to_string())?;
-        for path in [artifact.manifest_path(), manifest.manifest.payload_path.as_path()] {
-            let mut options = std::fs::OpenOptions::new();
-            options.read(true);
-            #[cfg(unix)] {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-            }
-            let file = options.open(path).map_err(|e| e.to_string())?;
-            if !file.metadata().map_err(|e| e.to_string())?.is_file() { return Err("dispatched output carrier is not a regular file".into()); }
-            octopus_file_storage::sync_ordered(&file).map_err(|e| e.to_string())?;
-            sync_completed_output_parent(path.parent().ok_or("dispatched output has no parent")?)?;
-        }
+        sync_output_carrier(artifact.manifest_path(), manifest.manifest.payload_path.as_path())?;
         if Self::capture(ctx, artifact)?.0 != *self { return Err("dispatched output changed while retaining its carrier".into()); }
         Ok(())
     }
+}
+
+fn sync_output_carrier(manifest_path: &Path, payload_path: &Path) -> Result<(), String> {
+    for path in [manifest_path, payload_path] {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)] {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let file = options.open(path).map_err(|e| e.to_string())?;
+        if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+            return Err("completed output carrier is not a regular file".into());
+        }
+        octopus_file_storage::sync_ordered(&file).map_err(|e| e.to_string())?;
+        sync_completed_output_parent(path.parent().ok_or("completed output has no parent")?)?;
+    }
+    Ok(())
 }
 
 impl Output {
@@ -106,7 +113,6 @@ impl Output {
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 enum OutputAdmission {
     Unattempted,
-    AwaitingVerdict { ledger_offset: u64 },
     Retained { scope_seq: Option<u64> },
     Settled { verdict: DeliveryVerdict },
 }
@@ -115,26 +121,6 @@ enum RecordedDelivery {
     Settled(DeliveryVerdict),
     Pending,
     AwaitingCurrentSource,
-}
-
-enum RecoveryProgress {
-    Ready,
-    AwaitingLedgerTail,
-    LegacyUnsubmitted { indices: Vec<usize>, ledger_length: u64 },
-}
-
-fn ledger_snapshot(ctx: &InterfaceLiftContext) -> Result<(std::io::BufReader<std::io::Take<std::fs::File>>, u64), String> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)] {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(&ctx.movements_path).map_err(|e| e.to_string())?;
-    let metadata = file.metadata().map_err(|e| e.to_string())?;
-    if !metadata.is_file() { return Err("completed-output ledger is not a regular file".into()); }
-    let length = metadata.len();
-    Ok((std::io::BufReader::new(file.take(length)), length))
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -165,40 +151,30 @@ fn read_receipt(path: &Path, maximum: u64) -> Result<CompletedOutputs, String> {
     let mut bytes = Vec::new();
     file.take(maximum.saturating_add(1)).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > maximum { return Err("completed-output receipt exceeds the host control-frame ceiling".into()); }
-    let mut receipt: CompletedOutputs = serde_json::from_slice(&bytes).map_err(|e| format!("invalid completed-output receipt: {e}"))?;
-    if !matches!(receipt.schema_version, 2 | 3 | 4) || receipt.outputs.is_empty()
+    let receipt: CompletedOutputs = serde_json::from_slice(&bytes).map_err(|e| format!("invalid completed-output receipt: {e}"))?;
+    if receipt.schema_version != 4 || receipt.outputs.is_empty()
         || receipt_name(&receipt)? != path.file_name().ok_or("receipt has no filename")?
     {
         return Err("completed-output receipt has an invalid version, source or output set".into());
     }
-    for output in &mut receipt.outputs {
-        if receipt.schema_version < 4 && (output.delivery_id.is_some() || matches!(output.admission, OutputAdmission::Retained { .. })) {
-            return Err("legacy completed-output receipt carries retained delivery state from another schema".into());
-        }
-        if receipt.schema_version == 2 {
-            if output.dispatch.is_some() || output.callback_completed {
-                return Err("legacy completed-output receipt carries dispatch state from another schema".into());
-            }
-            output.callback_completed = matches!(output.admission, OutputAdmission::Settled { .. });
-        } else if matches!(output.admission, OutputAdmission::AwaitingVerdict { .. } | OutputAdmission::Retained { .. }) && output.dispatch.is_none()
+    for output in &receipt.outputs {
+        if matches!(output.admission, OutputAdmission::Retained { .. }) && output.dispatch.is_none()
             || matches!(output.admission, OutputAdmission::Unattempted) && output.dispatch.is_some()
             || matches!(output.admission, OutputAdmission::Settled { .. }) && output.dispatch.is_none() && !output.callback_completed
             || output.callback_completed && !matches!(output.admission, OutputAdmission::Settled { .. })
         {
             return Err("completed-output receipt has inconsistent dispatch state".into());
         }
-        if receipt.schema_version == 4 {
-            match &output.admission {
-                OutputAdmission::Unattempted if output.delivery_id.is_none() => {},
-                OutputAdmission::Retained { .. } | OutputAdmission::Settled { .. } if output.delivery_id.is_some() => {
-                    let identity = output.dispatch.as_ref().ok_or("retained delivery has no exact dispatch identity")?;
-                    if output.delivery_id.as_deref() != Some(identity.delivery_id(&receipt.input)?.as_str()) {
-                        return Err("completed-output retained delivery identity differs from its exact input and dispatch".into());
-                    }
+        match &output.admission {
+            OutputAdmission::Unattempted if output.delivery_id.is_none() => {},
+            OutputAdmission::Retained { .. } | OutputAdmission::Settled { .. } if output.delivery_id.is_some() => {
+                let identity = output.dispatch.as_ref().ok_or("retained delivery has no exact dispatch identity")?;
+                if output.delivery_id.as_deref() != Some(identity.delivery_id(&receipt.input)?.as_str()) {
+                    return Err("completed-output retained delivery identity differs from its exact input and dispatch".into());
                 }
-                OutputAdmission::Settled { verdict } if !verdict.awaits_current_source() => {},
-                _ => return Err("completed-output receipt has inconsistent retained delivery state".into()),
             }
+            OutputAdmission::Settled { verdict } if !verdict.awaits_current_source() => {},
+            _ => return Err("completed-output receipt has inconsistent retained delivery state".into()),
         }
     }
     Ok(receipt)
@@ -265,20 +241,7 @@ impl CompletedOutputs {
         for artifact in &completion.artifacts {
             let captured = artifact.read_bounded(limits.max_manifest_bytes, limits.max_payload_bytes)
                 .map_err(|e| e.to_string())?;
-            for path in [artifact.manifest_path(), captured.manifest.payload_path.as_path()] {
-                let mut options = std::fs::OpenOptions::new();
-                options.read(true);
-                #[cfg(unix)] {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-                }
-                let file = options.open(path).map_err(|e| e.to_string())?;
-                if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-                    return Err("completed output carrier is not a regular file".into());
-                }
-                octopus_file_storage::sync_ordered(&file).map_err(|e| e.to_string())?;
-                sync_completed_output_parent(path.parent().ok_or("completed output has no parent")?)?;
-            }
+            sync_output_carrier(artifact.manifest_path(), captured.manifest.payload_path.as_path())?;
             outputs.push(Output {
                 manifest_path: artifact.manifest_path().to_path_buf(),
                 label: captured.manifest.label,
@@ -345,40 +308,6 @@ impl CompletedOutputs {
             let source = source.as_ref().ok_or("completed-output recovery requires the original admitted source")?;
             ctx.with_source_movement(source.movement.clone()).source_movement(&source.envelope)?;
         }
-        if self.schema_version < 4 {
-            let source = source.as_ref().ok_or("legacy completed-output recovery requires the original admitted source")?;
-            let mut watch = None;
-            loop {
-                if ctx.cancel.is_cancelled() { return Err("completed-output ledger recovery was cancelled; receipt remains retained".into()); }
-                match self.recover_admissions(ctx, source)? {
-                    RecoveryProgress::Ready => break,
-                    RecoveryProgress::AwaitingLedgerTail => match watch.as_mut() {
-                        None => watch = Some(door_life::ledger_change_watch(&ctx.movements_path, &ctx.ledger_wake)?),
-                        Some(watch) => watch.wait(&ctx.cancel, &ctx.movements_path).await?,
-                    },
-                    RecoveryProgress::LegacyUnsubmitted { indices, ledger_length } => {
-                        let handler = callback.ok_or("completed output admission has no exact verdict; retained without retry")?;
-                        for index in &indices {
-                            let artifact = self.output(ctx, *index)?;
-                            if !handler.can_resume_unsubmitted(ctx, source, &artifact)? {
-                                return Err("completed output admission has no exact verdict; retained without retry".into());
-                            }
-                        }
-                        match self.recover_admissions(ctx, source)? {
-                            RecoveryProgress::LegacyUnsubmitted { indices: observed, ledger_length: length }
-                                if observed == indices && length == ledger_length => {}
-                            _ => return Err("legacy completed-output evidence changed during unsubmitted proof".into()),
-                        }
-                        for index in indices { self.outputs[index].admission = OutputAdmission::Unattempted; }
-                        break;
-                    }
-                }
-            }
-            if self.outputs.iter().any(|output| matches!(output.admission, OutputAdmission::Unattempted)) {
-                self.schema_version = 4;
-                self.save(ctx)?;
-            }
-        }
         let mut refused = None;
         for index in 0..self.outputs.len() {
             loop {
@@ -402,7 +331,6 @@ impl CompletedOutputs {
                         refused.get_or_insert((*reason, detail.clone()));
                         break;
                     }
-                    OutputAdmission::AwaitingVerdict { .. } => return Err("completed output admission has no exact verdict; retained without retry".into()),
                     _ => {}
                 }
                 let artifact = self.output(ctx, index)?;
@@ -440,7 +368,6 @@ impl CompletedOutputs {
                     return Err("completed-output dispatch changed its pinned delivered artifact".into());
                 }
                 match &output.admission {
-                    OutputAdmission::AwaitingVerdict { .. } => return Err("completed output admission has no exact verdict; retained without retry".into()),
                     OutputAdmission::Settled { verdict } if verdict.awaits_current_source() => {
                         return Err("completed output remains retained while its current source is unresolved".into());
                     }
@@ -536,70 +463,6 @@ impl CompletedOutputs {
         };
         self.save(ctx)?;
         Ok(recorded)
-    }
-
-    fn recover_admissions(&mut self, ctx: &InterfaceLiftContext, source: &ToolDoorOutputSource) -> Result<RecoveryProgress, String> {
-        ctx.with_source_movement(source.movement.clone()).source_movement(&source.envelope)?;
-        if self.schema_version >= 4 { return Err("retained delivery must recover through its original runtime scope".into()); }
-        let mut indices = Vec::new();
-        for (index, output) in self.outputs.iter().enumerate() {
-            match &output.admission {
-                OutputAdmission::AwaitingVerdict { .. } if self.schema_version == 2 && output.dispatch.is_none() => indices.push(index),
-                OutputAdmission::AwaitingVerdict { .. } => return Err("legacy completed output has no exact verdict for its original fanout; retained without retry".into()),
-                OutputAdmission::Settled { verdict } if verdict.awaits_current_source() => {
-                    return Err("legacy completed output has no exact verdict for its original fanout; retained without retry".into());
-                }
-                OutputAdmission::Retained { .. } => return Err("legacy completed output carries a retained scope from another schema".into()),
-                _ => {},
-            }
-        }
-        if indices.is_empty() { return Ok(RecoveryProgress::Ready); }
-        let limits = ctx.required_host_io_limits()?;
-        let (mut reader, ledger_len) = ledger_snapshot(ctx)?;
-        if indices.iter().any(|index| matches!(self.outputs[*index].admission,
-            OutputAdmission::AwaitingVerdict { ledger_offset } if ledger_offset > ledger_len)) {
-            return Err("completed-output ledger was truncated below an attempted admission".into());
-        }
-        let mut line = Vec::new();
-        let mut sequence = 0;
-        let mut offset = 0;
-        let mut partial_tail = false;
-        let mut source_seen = false;
-        while offset < ledger_len {
-            let start = offset;
-            let read = read_bounded_tool_door_ledger_line(&mut reader, &mut line, limits.max_control_frame_bytes)?;
-            if read == 0 { return Err("completed-output ledger ended before its inspected boundary".into()); }
-            offset += read as u64;
-            let Some(row) = line.strip_suffix(b"\n") else { partial_tail = true; break; };
-            let route = decode_durable_movement_route(row, sequence).map_err(|e| e.to_string())?;
-            if route.seq.0 != sequence as u64 { return Err("completed-output recovery ledger sequence changed".into()); }
-            sequence += 1;
-            if route.seq == source.movement.seq {
-                let observed = decode_tool_door_recovery_movement(&ctx.movements_path, row, sequence - 1, limits.max_control_frame_bytes)?;
-                if observed != source.movement { return Err("completed-output recovery source differs from its admitted movement".into()); }
-                source_seen = true;
-                continue;
-            }
-            if route.seq.0 <= self.input.sequence || route.from != Endpoint::Interface(ctx.interface.clone()) { continue; }
-            let movement = decode_tool_door_recovery_movement(&ctx.movements_path, row, sequence - 1, limits.max_control_frame_bytes)?;
-            if indices.iter().any(|index| {
-                let output = &self.outputs[*index];
-                let OutputAdmission::AwaitingVerdict { ledger_offset } = output.admission else { return false; };
-                let identity = output.admission_identity();
-                start >= ledger_offset && movement.artifact.as_ref().is_some_and(|artifact| {
-                    artifact.content == identity.manifest_hash
-                        && artifact.id.as_str() == format!("{}:{}", identity.label, identity.manifest_hash.to_hex())
-                })
-            }) {
-                return Err("legacy submitted output has no retained original candidate scope; an aggregate edge verdict cannot complete its fanout".into());
-            }
-        }
-        let observed_length = reader.get_ref().get_ref().metadata().map_err(|e| e.to_string())?.len();
-        if observed_length < ledger_len { return Err("completed-output ledger was truncated during recovery".into()); }
-        if !source_seen { return Err("completed-output recovery has no exact admitted input".into()); }
-        if partial_tail { return Ok(RecoveryProgress::AwaitingLedgerTail); }
-        if observed_length != ledger_len { return Err("legacy completed-output ledger is not a stable complete proof".into()); }
-        Ok(RecoveryProgress::LegacyUnsubmitted { indices, ledger_length: ledger_len })
     }
 }
 
@@ -715,18 +578,7 @@ impl PreparedToolOutputRecovery {
         for index in 0..self.receipt.outputs.len() {
             let output = self.receipt.output(ctx, index)?;
             let manifest = output.read_manifest_bounded(limits.max_manifest_bytes).map_err(|e| e.to_string())?;
-            for path in [output.manifest_path(), manifest.manifest.payload_path.as_path()] {
-                let mut options = std::fs::OpenOptions::new();
-                options.read(true);
-                #[cfg(unix)] {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-                }
-                let file = options.open(path).map_err(|e| e.to_string())?;
-                if !file.metadata().map_err(|e| e.to_string())?.is_file() { return Err("selected output carrier is not regular".into()); }
-                octopus_file_storage::sync_ordered(&file).map_err(|e| e.to_string())?;
-                sync_completed_output_parent(path.parent().ok_or("selected output has no parent")?)?;
-            }
+            sync_output_carrier(output.manifest_path(), manifest.manifest.payload_path.as_path())?;
         }
         if let Some(existing) = CompletedOutputs::load(ctx, self.source.seq.0)? {
             let mut planned = self.receipt.clone();
@@ -817,11 +669,11 @@ pub fn prepare_tool_output_recovery(
         invocation_manifest_hash: ContentHash::of_bytes(&input_file.read_manifest_bounded(limits.max_manifest_bytes)
             .map_err(|e| e.to_string())?.manifest_bytes),
         receipt: CompletedOutputs {
-            schema_version: 2, input: InputIdentity::capture(&input), formation: Some(record.formation),
+            schema_version: 4, input: InputIdentity::capture(&input), formation: Some(record.formation),
             generation: generation.to_path_buf(), invocation_manifest: invocation_manifest.to_path_buf(),
             outputs: vec![Output { manifest_path: result_manifest.to_path_buf(), label: captured.manifest.label,
                 manifest_hash: ContentHash::of_bytes(&captured.manifest_bytes), payload_hash: ContentHash::of_bytes(&captured.payload_bytes),
-                admission: OutputAdmission::AwaitingVerdict { ledger_offset: 0 }, dispatch: None, delivery_id: None, callback_completed: false }],
+                admission: OutputAdmission::Unattempted, dispatch: None, delivery_id: None, callback_completed: false }],
         },
     })
 }

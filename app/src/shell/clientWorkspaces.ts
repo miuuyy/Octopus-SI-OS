@@ -107,10 +107,6 @@ export function workspaceForSurface(
   return fallback;
 }
 
-function octopusOsSurface(surfaceId: string): string {
-  return ["voice", "chat", "scheduled", "inbox", "applications", "drivers"].includes(surfaceId) ? surfaceId : "";
-}
-
 export function readStoredStringList(
   storageKey: string,
   profile: OctopusClientAccessProfile,
@@ -195,10 +191,6 @@ export function readClientChatProjects(profile: OctopusClientAccessProfile): Cli
   } catch {
     return [];
   }
-}
-
-export function hasStoredClientChatProjects(profile: OctopusClientAccessProfile): boolean {
-  return window.localStorage.getItem(profileStorageKey(PROJECTS_STORAGE_KEY, profile)) != null;
 }
 
 export function readClientProjectFilterEeId(profile: OctopusClientAccessProfile): string {
@@ -517,17 +509,6 @@ export function setClientSidebarSectionCollapsed(
   }));
 }
 
-export function clientHomeRunId(
-  runs: ReadonlyArray<{ runId: string; eeId: string; clientSurfaceRole: "home" | "task"; osRootEeId: string }>,
-): string {
-  const candidates = runs.filter((run) => (
-    run.clientSurfaceRole === "home"
-    && Boolean(run.osRootEeId)
-    && run.eeId === run.osRootEeId
-  ));
-  return candidates.length === 1 ? candidates[0].runId : "";
-}
-
 export function clientOsRootEeId(
   runs: ReadonlyArray<{ osRootEeId: string }>,
 ): string {
@@ -639,17 +620,13 @@ function normalizeRecentDestinations(value: unknown): ClientRecentDestination[] 
   return value.flatMap((candidate) => {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return [];
     const row = candidate as Partial<ClientRecentDestination>;
-    const rawWorkspaceKey = (candidate as Record<string, unknown>).workspaceKey;
-    const workspaceKey = rawWorkspaceKey === "os" ? "dashboard"
-      : rawWorkspaceKey === "agent-1" ? "octopus-os"
-        : parseClientWorkspaceKey(typeof rawWorkspaceKey === "string" ? rawWorkspaceKey : undefined)
-          ?? (octopusOsSurface(String(row.surfaceId ?? "")) ? "octopus-os" : "dashboard");
+    const workspaceKey = parseClientWorkspaceKey(typeof row.workspaceKey === "string" ? row.workspaceKey : undefined);
     const surfaceId = typeof row.surfaceId === "string" ? row.surfaceId.trim() : "";
     const runId = typeof row.runId === "string" ? row.runId.trim() : "";
     const openedAtMs = typeof row.openedAtMs === "number" && Number.isFinite(row.openedAtMs)
       ? Math.max(0, Math.round(row.openedAtMs))
       : 0;
-    if (!surfaceId || !openedAtMs) return [];
+    if (!workspaceKey || !surfaceId || !openedAtMs) return [];
     const key = `${workspaceKey}:${surfaceId}:${runId}`;
     if (keys.has(key)) return [];
     keys.add(key);

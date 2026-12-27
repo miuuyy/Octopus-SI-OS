@@ -17,14 +17,14 @@ pub(crate) struct BrowserUploadApprovalReferences {
     pub(crate) permission_policy: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BrowserConsentAuthorityReferences {
     pub(crate) authority: octopus_ledger::ArtifactRef,
     pub(crate) client_interface: InterfaceId,
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BrowserHistoryAccessReferences {
     pub(crate) request_tools: Vec<ToolDescriptorId>,
@@ -36,14 +36,13 @@ pub(crate) struct BrowserHistoryAccessReferences {
 pub(crate) fn planned_browser_history_access(
     binding: &crate::capability_formation::ToolCapabilityBinding,
     config: &ClientConfig,
-    _identity: &PlannedIdentity,
-) -> Result<Option<BrowserHistoryAccessReferences>, String> {
+) -> Result<(), String> {
     let Some(room) = binding.interface.interface_driver_config.as_ref()
-        .and_then(|driver| driver.private_config.get("browser_room")) else { return Ok(None); };
+        .and_then(|driver| driver.private_config.get("browser_room")) else { return Ok(()); };
     let room = room.as_object().ok_or("browser_room must be its declared object")?;
-    let Some(value) = room.get("history_access") else { return Ok(None); };
+    let Some(value) = room.get("history_access") else { return Ok(()); };
     let Some(mut history) = serde_json::from_value::<Option<BrowserHistoryAccessReferences>>(value.clone())
-        .map_err(|e| format!("browser_room.history_access has an invalid exact reference: {e}"))? else { return Ok(None); };
+        .map_err(|e| format!("browser_room.history_access has an invalid exact reference: {e}"))? else { return Ok(()); };
     let exact = |value: &str| !value.is_empty() && value.trim() == value && !value.contains('\0');
     let mut declared = BTreeSet::new();
     if !exact(history.resume_tool.as_str()) || !exact(history.operator_interface.as_str())
@@ -56,7 +55,7 @@ pub(crate) fn planned_browser_history_access(
     let resume_selected = binding.tools.iter().any(|tool| tool.tool.as_str() == history.resume_tool.as_str());
     if history.request_tools.is_empty() {
         if resume_selected { return Err("selected history resume has no selected request tool".into()); }
-        return Ok(None);
+        return Ok(());
     }
     if !resume_selected || history.consent_authority.client_interface.as_str() != config.interface {
         return Err("selected history request requires its declared companion and exact source task client".into());
@@ -259,11 +258,7 @@ pub(crate) fn planned_nested_approval(
                 choices.push((approval.resume_tool.to_string(), approval.operator_interface));
             }
         }
-        if let Some(history) = planned_browser_history_access(binding, config, identity)? {
-            if history.request_tools.iter().any(|tool| tool.as_str() == exact_tool) {
-                choices.push((history.resume_tool.to_string(), history.operator_interface));
-            }
-        }
+        planned_browser_history_access(binding, config)?;
     }
     if choices.len() > 1 { return Err("selected request matches more than one declared approval role".into()); }
     let Some((resume, operator)) = choices.pop() else { return Ok(None); };

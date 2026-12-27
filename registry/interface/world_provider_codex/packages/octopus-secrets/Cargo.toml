@@ -19,7 +19,6 @@ age = "0.11.5"
 base64 = "0.23.1"
 keyring = { version = "3.6", default-features = false, features = ["crypto-rust"] }
 rand = "0.10"
-regex = "1.12.3"
 schemars = "0.8.22"
 sha2 = "0.11"
 tracing = "0.1.44"

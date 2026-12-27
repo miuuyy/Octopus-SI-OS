@@ -166,9 +166,3 @@ function byteLength(value: unknown): number {
     return Number.MAX_SAFE_INTEGER;
   }
 }
-
-export function isAdmittedClientSurfaceDocument(
-  value: AdmittedClientSurfaceDocument | undefined,
-): value is AdmittedClientSurfaceDocument {
-  return value?.verdict.passed === true;
-}

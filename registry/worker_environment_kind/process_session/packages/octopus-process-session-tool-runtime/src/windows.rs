@@ -838,12 +838,10 @@ pub fn verify_windows_delegate(request: &DelegateRequest) -> Result<DelegatedLau
     let mut ctx = door_life::spawned_context_from_env(arrivals, emissions)?;
     let (source, envelope) = door_life::delegated_source(&ctx, request.movement_seq)?;
     let mut routing = ToolProcessBrokerState::default();
-    if let Some(release) = decode_worker_environment_release(&envelope)? {
+    if let Some(id) = decode_worker_environment_release(&envelope)? {
         if !request.tool.is_empty() {
             return Err("release movement cannot authorize a tool invocation".into());
         }
-        let id = WorkerEnvironmentId::parse(&release.worker_environment_id)
-            .map_err(|e| e.to_string())?;
         let records = WorkerEnvironmentRecordStore::new(ctx.interface_var_dir());
         let record = read_retained_worker_environment_record(&records, &id)?;
         if record.lifecycle == WorkerEnvironmentLifecycle::Released

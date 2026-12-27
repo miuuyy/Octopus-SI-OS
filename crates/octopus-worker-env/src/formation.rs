@@ -431,21 +431,6 @@ impl WorkerEnvironmentRecordStore {
                     reason: "record formation does not match its worker_environment_id".to_string(),
                 });
             }
-            if !matches!(
-                existing.lifecycle,
-                WorkerEnvironmentLifecycle::Active
-                    | WorkerEnvironmentLifecycle::Released
-                    | WorkerEnvironmentLifecycle::Failed
-            ) {
-                return Err(WorkerEnvError::RecordFailed {
-                    path: path.display().to_string(),
-                    reason: format!(
-                        "invalid lifecycle transition {:?} -> {:?}",
-                        existing.lifecycle,
-                        WorkerEnvironmentLifecycle::Released
-                    ),
-                });
-            }
         }
         let path = self.write_formation_lifecycle(
             formation,
@@ -454,46 +439,6 @@ impl WorkerEnvironmentRecordStore {
         )?;
         self.remove_live_state(&formation.worker_environment_id)?;
         Ok(path)
-    }
-
-    pub fn set_lifecycle(
-        &self,
-        id: &WorkerEnvironmentId,
-        lifecycle: WorkerEnvironmentLifecycle,
-    ) -> Result<(), WorkerEnvError> {
-        let path = self.record_path(id);
-        let mut record = self.read(id)?;
-        let resumable_release = record.lifecycle == WorkerEnvironmentLifecycle::Released
-            && lifecycle == WorkerEnvironmentLifecycle::Active
-            && !record.formation.requires_release;
-        let allowed = record.lifecycle == lifecycle
-            || resumable_release
-            || matches!(
-                (record.lifecycle, lifecycle),
-                (
-                    WorkerEnvironmentLifecycle::Active,
-                    WorkerEnvironmentLifecycle::Released | WorkerEnvironmentLifecycle::Failed
-                )
-            );
-        if !allowed {
-            return Err(WorkerEnvError::RecordFailed {
-                path: path.display().to_string(),
-                reason: format!(
-                    "invalid lifecycle transition {:?} -> {:?}",
-                    record.lifecycle, lifecycle
-                ),
-            });
-        }
-        record.lifecycle = lifecycle;
-        record.validate()?;
-        self.write_record(&path, &record)?;
-        if matches!(
-            lifecycle,
-            WorkerEnvironmentLifecycle::Released | WorkerEnvironmentLifecycle::Failed
-        ) {
-            self.remove_live_state(id)?;
-        }
-        Ok(())
     }
 
     pub fn write_live_state(

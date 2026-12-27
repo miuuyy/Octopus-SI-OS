@@ -820,24 +820,14 @@ impl LedgerSqliteReader {
              WHERE from_kind = 'interface' AND to_kind = 'interface' AND to_id = ?1 AND kind = 'InterfaceOutbound'
                AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
         )?;
-        let rows = stmt.query_map(
+        query_indexed_row_ranges(
+            &mut stmt,
             params![
                 interface,
                 sqlite_u64("outbound upper sequence", before_seq)?,
                 i64::try_from(limit).unwrap_or(i64::MAX),
             ],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)),
-        )?;
-        rows.map(|row| {
-            let (seq, start, end) = row?;
-            if seq < 0 {
-                return Err(SqliteIndexError::InconsistentSnapshot {
-                    message: "negative outbound sequence".into(),
-                });
-            }
-            checked_indexed_row_range(seq as u64, start, end)
-        })
-        .collect()
+        )
     }
 
     /// Positive witnesses outside an observation tail; a miss proves nothing.
@@ -849,12 +839,7 @@ impl LedgerSqliteReader {
              WHERE runtime_run = ?1 AND runtime_checkpoint = ?2 AND seq < ?3
                AND kind = 'InterfaceArrival' ORDER BY seq DESC LIMIT 8"
         )?;
-        let rows = statement.query_map(params![run, checkpoint, sqlite_u64("before", before)?],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?;
-        rows.map(|r| {
-            let (seq, start, end) = r?;
-            checked_indexed_row_range(u64::try_from(seq).map_err(|_| SqliteIndexError::InconsistentSnapshot { message: "negative sequence".into() })?, start, end)
-        }).collect()
+        query_indexed_row_ranges(&mut statement, params![run, checkpoint, sqlite_u64("before", before)?])
     }
 
     /// Bounded offset *candidates*. The caller proves completeness separately;
@@ -866,15 +851,10 @@ impl LedgerSqliteReader {
             "SELECT seq, start_offset, end_offset FROM movements INDEXED BY idx_mv_from
              WHERE from_kind = 'interface' AND from_id = ?1 AND seq < ?2 ORDER BY seq LIMIT ?3"
         )?;
-        let rows = statement.query_map(
+        query_indexed_row_ranges(
+            &mut statement,
             params![source, sqlite_u64("before sequence", before_seq)?, sqlite_u64("row limit", limit)?],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
-        )?;
-        rows.map(|row| {
-            let (seq, start, end) = row?;
-            if seq < 0 { return Err(SqliteIndexError::InconsistentSnapshot { message: "negative sequence".into() }); }
-            checked_indexed_row_range(seq as u64, start, end)
-        }).collect()
+        )
     }
 
     pub fn outbound_rows_on_edge(
@@ -891,17 +871,10 @@ impl LedgerSqliteReader {
                AND kind = 'InterfaceOutbound' AND seq >= ?3 AND seq < ?4
              ORDER BY seq ASC",
         )?;
-        let rows = statement.query_map(
+        query_indexed_row_ranges(
+            &mut statement,
             params![from, to, sqlite_u64("after sequence", after_seq)?, sqlite_u64("before sequence", before_seq)?],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)),
-        )?;
-        rows.map(|row| {
-            let (seq, start, end) = row?;
-            if seq < 0 {
-                return Err(SqliteIndexError::InconsistentSnapshot { message: "negative outbound sequence".into() });
-            }
-            checked_indexed_row_range(seq as u64, start, end)
-        }).collect()
+        )
     }
 
     pub fn movement_rows_touching_run(
@@ -920,33 +893,7 @@ impl LedgerSqliteReader {
                AND runtime_run = ?1
              ORDER BY seq ASC",
         )?;
-        let rows = stmt.query_map(params![run, after_seq as i64, before_seq as i64], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, Option<i64>>(1)?,
-                row.get::<_, Option<i64>>(2)?,
-            ))
-        })?;
-        let mut movements = Vec::new();
-        for row in rows {
-            let (seq, start_offset, end_offset) = row?;
-            let (Some(start_offset), Some(end_offset)) = (start_offset, end_offset) else {
-                return Ok(None);
-            };
-            if seq < 0 || start_offset < 0 || end_offset <= start_offset {
-                return Err(SqliteIndexError::InvalidRowRange {
-                    seq: seq.max(0) as u64,
-                    start_offset,
-                    end_offset,
-                });
-            }
-            movements.push(IndexedMovementRowRange {
-                seq: seq as u64,
-                start_offset: start_offset as u64,
-                end_offset: end_offset as u64,
-            });
-        }
-        Ok(Some(movements))
+        query_optional_indexed_row_ranges(&mut stmt, params![run, after_seq as i64, before_seq as i64])
     }
 
     /// Bounded newest-row hints, returned in ascending sequence order.
@@ -969,35 +916,13 @@ impl LedgerSqliteReader {
                AND runtime_run = ?1
              ORDER BY seq DESC LIMIT ?4",
         )?;
-        let rows = stmt.query_map(
+        let Some(mut movements) = query_optional_indexed_row_ranges(
+            &mut stmt,
             params![run, after_seq, before_seq, i64::try_from(limit).unwrap_or(i64::MAX)],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<i64>>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                ))
-            },
-        )?;
-        let mut movements = Vec::new();
-        for row in rows {
-            let (seq, start_offset, end_offset) = row?;
-            let (Some(start_offset), Some(end_offset)) = (start_offset, end_offset) else {
-                return Ok(None);
-            };
-            if seq < 0 || start_offset < 0 || end_offset <= start_offset {
-                return Err(SqliteIndexError::InvalidRowRange {
-                    seq: seq.max(0) as u64,
-                    start_offset,
-                    end_offset,
-                });
-            }
-            movements.push(IndexedMovementRowRange {
-                seq: seq as u64,
-                start_offset: start_offset as u64,
-                end_offset: end_offset as u64,
-            });
-        }
+        )?
+        else {
+            return Ok(None);
+        };
         movements.reverse();
         Ok(Some(movements))
     }
@@ -1069,37 +994,61 @@ impl LedgerSqliteReader {
              ORDER BY seq ASC"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
-        let rows = stmt.query_map(
+        query_optional_indexed_row_ranges(
+            &mut stmt,
             params![interface, after_seq as i64, before_seq as i64],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<i64>>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                ))
-            },
-        )?;
-        let mut movements = Vec::new();
-        for row in rows {
-            let (seq, start_offset, end_offset) = row?;
-            let (Some(start_offset), Some(end_offset)) = (start_offset, end_offset) else {
-                return Ok(None);
-            };
-            if seq < 0 || start_offset < 0 || end_offset <= start_offset {
-                return Err(SqliteIndexError::InvalidRowRange {
-                    seq: seq.max(0) as u64,
-                    start_offset,
-                    end_offset,
-                });
-            }
-            movements.push(IndexedMovementRowRange {
-                seq: seq as u64,
-                start_offset: start_offset as u64,
-                end_offset: end_offset as u64,
+        )
+    }
+}
+
+fn query_indexed_row_ranges(
+    stmt: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<IndexedMovementRowRange>, SqliteIndexError> {
+    let rows = stmt.query_map(params, |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
+    })?;
+    rows.map(|row| {
+        let (seq, start, end) = row?;
+        let seq = u64::try_from(seq).map_err(|_| SqliteIndexError::InconsistentSnapshot {
+            message: "negative sequence".into(),
+        })?;
+        checked_indexed_row_range(seq, start, end)
+    })
+    .collect()
+}
+
+fn query_optional_indexed_row_ranges(
+    stmt: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Option<Vec<IndexedMovementRowRange>>, SqliteIndexError> {
+    let rows = stmt.query_map(params, |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, Option<i64>>(1)?,
+            row.get::<_, Option<i64>>(2)?,
+        ))
+    })?;
+    let mut movements = Vec::new();
+    for row in rows {
+        let (seq, start_offset, end_offset) = row?;
+        let (Some(start_offset), Some(end_offset)) = (start_offset, end_offset) else {
+            return Ok(None);
+        };
+        if seq < 0 || start_offset < 0 || end_offset <= start_offset {
+            return Err(SqliteIndexError::InvalidRowRange {
+                seq: seq.max(0) as u64,
+                start_offset,
+                end_offset,
             });
         }
-        Ok(Some(movements))
+        movements.push(IndexedMovementRowRange {
+            seq: seq as u64,
+            start_offset: start_offset as u64,
+            end_offset: end_offset as u64,
+        });
     }
+    Ok(Some(movements))
 }
 
 fn checked_indexed_row_range(

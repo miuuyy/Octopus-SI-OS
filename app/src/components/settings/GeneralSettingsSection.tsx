@@ -40,7 +40,9 @@ export function GeneralSection({ accessProfile, surfaces }: { accessProfile: Oct
   );
   const extensions = useClientExtensions(accessProfile);
   const [setupExport, setSetupExport] = useState<{ busy: boolean; note: string; error: string }>({ busy: false, note: "", error: "" });
-  useAppErrorToast(providerState.error || loginItem.error || setupExport.error);
+  useAppErrorToast(providerState.error);
+  useAppErrorToast(loginItem.error);
+  useAppErrorToast(setupExport.error);
 
   async function exportHomeSetup() {
     setSetupExport({ busy: true, note: "", error: "" });

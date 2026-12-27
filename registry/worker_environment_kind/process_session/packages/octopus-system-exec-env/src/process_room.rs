@@ -265,28 +265,10 @@ impl ProcessRoom {
             arguments,
             &["command", "argv", "tty", "env"],
         )?;
-        let (workspace, transcript) = self.ensure_room(formation).await?;
-        let room = self
-            .rooms
-            .lock()
-            .await
-            .get(&formation.worker_environment_id)
-            .cloned()
-            .ok_or_else(|| {
-                format!(
-                    "worker environment '{}' disappeared while starting its process",
-                    formation.worker_environment_id
-                )
-            })?;
+        let room = self.room(formation).await?;
         let id = &formation.worker_environment_id;
         let (shell, room_workspace) = {
             let state = room.lock().await;
-            if state.workspace != workspace || state.transcript != transcript {
-                return Err(format!(
-                    "worker environment '{}' changed its private room coordinates",
-                    id
-                ));
-            }
             (state.shell.clone(), state.workspace.clone())
         };
         let mut argv = process_argv(object, &shell)?;
@@ -325,9 +307,9 @@ impl ProcessRoom {
                 state.viewer_socket.clone(),
             )
         };
-        recorder
+        let record_result = recorder
             .record_live_state(formation, &projected_state)
-            .await?;
+            .await;
         spawn_transcript_writer(
             Arc::clone(&process),
             formation.clone(),
@@ -337,6 +319,7 @@ impl ProcessRoom {
             Arc::clone(&room),
             recorder,
         );
+        record_result?;
         Ok(json!({
             "worker_environment_id": id,
             "process_id": process_id,
@@ -610,9 +593,9 @@ impl ProcessRoom {
     ) -> Result<Value, String> {
         let object = strict_object("exec.file_read", arguments, &["path", "max_bytes"])?;
         let path = required_string(object, "path")?;
-        let max_bytes =
+        let max_bytes_u64 =
             bounded_optional_u64(object, "max_bytes", 1, 16 * 1024 * 1024)?.unwrap_or(1024 * 1024);
-        let max_bytes = usize::try_from(max_bytes)
+        let max_bytes = usize::try_from(max_bytes_u64)
             .map_err(|_| "exec.file_read max_bytes exceeds usize".to_string())?;
         let (workspace, _) = self.ensure_room(formation).await?;
         let relative = normalized_relative_path("exec.file_read", path)?;
@@ -623,10 +606,8 @@ impl ProcessRoom {
         let file = tokio::fs::File::open(&absolute)
             .await
             .map_err(|error| format!("exec.file_read cannot open '{}': {error}", path))?;
-        let limit = u64::try_from(max_bytes)
-            .map_err(|_| "exec.file_read max_bytes exceeds u64".to_string())?;
         let mut bytes = Vec::with_capacity(max_bytes.min(64 * 1024));
-        file.take(limit)
+        file.take(max_bytes_u64)
             .read_to_end(&mut bytes)
             .await
             .map_err(|error| format!("exec.file_read cannot read '{}': {error}", path))?;
@@ -865,36 +846,7 @@ impl ProcessRoom {
             return Ok(());
         };
         let mut state = room.lock().await;
-        state.generation = state
-            .generation
-            .checked_add(1)
-            .ok_or_else(|| "process room generation overflowed during release".to_string())?;
-        state
-            .generation_guard
-            .store(state.generation, Ordering::Release);
-        if let Some(task) = state.viewer_task.take() {
-            task.abort();
-        }
-        remove_private_socket(&state.viewer_socket)?;
-        remove_private_file(&state.viewer_socket.with_extension("auth"))?;
-        let Some(process) = state.process.take() else {
-            return Ok(());
-        };
-        let running = process
-            .read(None, Some(1), Some(0))
-            .await
-            .map(|status| !status.exited && !status.closed)
-            .unwrap_or(true);
-        if running {
-            let response = process
-                .terminate()
-                .await
-                .map_err(|error| format!("process room release failed: {error}"))?;
-            if !response.running {
-                return Err("process room release could not prove termination".to_string());
-            }
-        }
-        Ok(())
+        teardown_room_state(&mut state, "release").await
     }
 
     async fn quiesce_all(&self) -> Result<(), String> {
@@ -906,30 +858,43 @@ impl ProcessRoom {
         };
         for room in rooms {
             let mut state = room.lock().await;
-            if let Some(task) = state.viewer_task.take() {
-                task.abort();
-            }
-            remove_private_socket(&state.viewer_socket)?;
-            remove_private_file(&state.viewer_socket.with_extension("auth"))?;
-            if let Some(process) = state.process.take() {
-                let running = process
-                    .read(None, Some(1), Some(0))
-                    .await
-                    .map(|status| !status.exited && !status.closed)
-                    .unwrap_or(true);
-                if running {
-                    let response = process
-                        .terminate()
-                        .await
-                        .map_err(|error| format!("process room quiesce failed: {error}"))?;
-                    if !response.running {
-                        return Err("process room quiesce could not prove termination".to_string());
-                    }
-                }
-            }
+            teardown_room_state(&mut state, "quiesce").await?;
         }
         Ok(())
     }
+}
+
+async fn teardown_room_state(state: &mut RoomState, action: &str) -> Result<(), String> {
+    state.generation = state
+        .generation
+        .checked_add(1)
+        .ok_or_else(|| format!("process room generation overflowed during {action}"))?;
+    state
+        .generation_guard
+        .store(state.generation, Ordering::Release);
+    if let Some(task) = state.viewer_task.take() {
+        task.abort();
+    }
+    remove_private_socket(&state.viewer_socket)?;
+    remove_private_file(&state.viewer_socket.with_extension("auth"))?;
+    let Some(process) = state.process.take() else {
+        return Ok(());
+    };
+    let running = process
+        .read(None, Some(1), Some(0))
+        .await
+        .map(|status| !status.exited && !status.closed)
+        .unwrap_or(true);
+    if running {
+        let response = process
+            .terminate()
+            .await
+            .map_err(|error| format!("process room {action} failed: {error}"))?;
+        if !response.running {
+            return Err(format!("process room {action} could not prove termination"));
+        }
+    }
+    Ok(())
 }
 
 impl ToolProcessHandler for ProcessRoom {
@@ -1881,7 +1846,6 @@ impl ViewerCommand {
 }
 
 async fn direct_write(room: &Arc<tokio::sync::Mutex<RoomState>>, data: &str) -> Result<(), String> {
-    require_interactive_tty(room).await?;
     let bytes = BASE64_STANDARD
         .decode(data)
         .map_err(|error| format!("terminal input is not valid base64: {error}"))?;
@@ -1904,7 +1868,6 @@ async fn direct_resize(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    require_interactive_tty(room).await?;
     if !(2..=500).contains(&cols) || !(1..=300).contains(&rows) {
         return Err("terminal size is outside the supported bounds".to_string());
     }
@@ -1916,7 +1879,6 @@ async fn direct_resize(
 }
 
 async fn direct_interrupt(room: &Arc<tokio::sync::Mutex<RoomState>>) -> Result<(), String> {
-    require_interactive_tty(room).await?;
     let response = running_room_process(room)
         .await?
         .signal(ProcessSignal::Interrupt)
@@ -2022,7 +1984,7 @@ async fn direct_restart(
     let recorder = Arc::clone(&state.recorder);
     let projected = room_live_state(&state);
     drop(state);
-    recorder.record_live_state(&formation, &projected).await?;
+    let record_result = recorder.record_live_state(&formation, &projected).await;
     spawn_transcript_writer(
         process,
         formation,
@@ -2032,6 +1994,7 @@ async fn direct_restart(
         Arc::clone(room),
         recorder,
     );
+    record_result?;
     Ok(())
 }
 

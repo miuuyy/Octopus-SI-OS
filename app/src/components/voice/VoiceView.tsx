@@ -120,8 +120,6 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
     window.addEventListener("storage", refresh);
     return () => window.removeEventListener("storage", refresh);
   }, [storageKeys.hiddenSurfaces]);
-  const installedWidgetIdsHydratedRef = useRef(false);
-  const previousInstalledWidgetIdsRef = useRef(new Set<string>());
   const [sessionTitle, setSessionTitle] = useState(() => readStoredText(storageKeys.title, "Home"));
   const [saveAudio] = useState(() => readStoredBoolean(storageKeys.recording, false));
   const [speakerEnabled, setSpeakerEnabled] = useState(() => readStoredBoolean(storageKeys.speaker, true));
@@ -150,11 +148,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
   const target = useMemo(() => findProjectionTarget(topology, boundRunId), [boundRunId, topology]);
   const projectedFileSources = useMemo<ProjectedFileSource[]>(() => {
     if (accessProfile !== "live" || !window.octopusTransport?.readWorkerEnvironmentFileAttachment || !target.run) return [];
-    const environments = target.run.workerEnvironments.length
-      ? target.run.workerEnvironments
-      : target.run.workerEnvironment.id
-        ? [target.run.workerEnvironment]
-        : [];
+    const environments = projectedRunWorkerEnvironments(target.run);
     return environments.flatMap((environment) => environment.surfaces.filter((surface) => (
       surface.kind === "files"
       && surface.mode === "direct"
@@ -296,9 +290,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
       || left.document.title.localeCompare(right.document.title)
   )), [builtInSurfaces, homeSurfaces.documents]);
   const surfaceVisible = (surface: AdmittedClientSurfaceDocument) => surface.sourceExtensionId
-    ? hiddenSurfaceIds !== null
-      && !hiddenSurfaceIds.has(surface.document.id)
-      && (!installedWidgetIdsHydratedRef.current || previousInstalledWidgetIdsRef.current.has(surface.document.id))
+    ? hiddenSurfaceIds !== null && !hiddenSurfaceIds.has(surface.document.id)
     : visibleHomeSurfaceIds.has(homeSurfaceIdentity(surface));
   const visibleSurfaces = allSurfaces.filter(surfaceVisible);
   const visibleSurfaceKey = visibleSurfaces.map(homeSurfaceIdentity).join("\n");
@@ -384,9 +376,6 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
 
   useEffect(() => {
     if (!installedWidgetsReady) return;
-    const previous = previousInstalledWidgetIdsRef.current;
-    previousInstalledWidgetIdsRef.current = new Set([...previous, ...installedWidgetIds]);
-    installedWidgetIdsHydratedRef.current = true;
     setHiddenSurfaceIds((current) => {
       if (current === null) return new Set(installedWidgetIds);
       return current;
@@ -1014,7 +1003,6 @@ function HomeCommandDock({ arriving, awaitingClientResult, callActive, commandsA
           onInterrupt={interrupt}
           onManageApplications={onManageApplications}
           onResume={workspace.resumeActiveTurn}
-          onProviderInterfaceChange={workspace.setProviderInterfaceId}
           onProviderModelChange={workspace.setProviderModel}
           onProviderModelsRefresh={workspace.refreshProviderModels}
           onReasoningEffortChange={workspace.setReasoningEffort}
@@ -1176,13 +1164,17 @@ function projectContext(target: ProjectionTarget, projectName: string, t: Transl
   ];
 }
 
-function projectTools(target: ProjectionTarget, t: Translate): ProjectionItem[] {
-  const run = target.run;
-  const environments = run?.workerEnvironments.length
+function projectedRunWorkerEnvironments(run: RunProjection | null | undefined) {
+  if (!run) return [];
+  return run.workerEnvironments.length
     ? run.workerEnvironments
-    : run?.workerEnvironment.id
+    : run.workerEnvironment.id
       ? [run.workerEnvironment]
       : [];
+}
+
+function projectTools(target: ProjectionTarget, t: Translate): ProjectionItem[] {
+  const environments = projectedRunWorkerEnvironments(target.run);
   const tools = environments.flatMap((environment) => environment.tools.map((tool) => ({ environment, tool })));
   if (!tools.length) return [{ glyph: "plugins", label: t("home.widget.noActiveTools"), state: t("home.widget.off") }];
   return tools.map(({ environment, tool }) => ({
@@ -1194,11 +1186,7 @@ function projectTools(target: ProjectionTarget, t: Translate): ProjectionItem[] 
 }
 
 function projectedRunRoots(run: RunProjection): string[] {
-  const environments = run.workerEnvironments.length
-    ? run.workerEnvironments
-    : run.workerEnvironment.id
-      ? [run.workerEnvironment]
-      : [];
+  const environments = projectedRunWorkerEnvironments(run);
   const roots = new Set<string>();
   for (const environment of environments) {
     const surfaceRoots = environment.surfaces

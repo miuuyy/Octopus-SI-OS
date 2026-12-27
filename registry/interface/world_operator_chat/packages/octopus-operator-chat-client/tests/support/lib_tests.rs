@@ -1734,12 +1734,9 @@
     }
 
     fn assert_browser_only_persistent_plan(registry_root: &Path, ee_root: &Path) {
-        // Recovery reads the actual durable sidecars, not just an in-memory RunRecord.
-        // Keep this source-only overlay and all planned writes for evidence; no executable runs.
-        let overlay = tempfile::tempdir().unwrap().keep();
-        copy_planner_descriptors(registry_root, &overlay);
-        let registry_root = overlay.as_path();
-        println!("browser planner source overlay retained at {}", registry_root.display());
+        let overlay = tempfile::tempdir().unwrap();
+        copy_planner_descriptors(registry_root, overlay.path());
+        let registry_root = overlay.path();
         let mut request = OperatorChatPlanRequest {
             registry_root:registry_root.into(), ee_instances_root:ee_root.into(), ee_policy_root:None, run_records_root:Some(ee_root.join("runs")),
             write_hash_algorithm:WriteHashAlgorithm::Sha256, interface_private_state_root:Some(ee_root.join("private")),

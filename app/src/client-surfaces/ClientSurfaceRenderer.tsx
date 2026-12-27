@@ -1,6 +1,6 @@
 import { ClientSurfaceVideo } from "./ClientSurfaceVideo";
 import { motion } from "motion/react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { useAppearance, type AppearanceSettings } from "../appearance";
 import { formatProjectionError, hasProjectionBridge, readProjection } from "../projectionClient";
@@ -1207,6 +1207,7 @@ function DonutChart({ label, segments, value }: {
 }
 
 function Sparkline({ label, tone = "default", values }: { label: string; tone?: ClientSurfaceTone; values: number[] }) {
+  const gradientId = useId();
   const paths = useMemo(() => {
     if (values.length < 2) return null;
     const min = Math.min(...values);
@@ -1232,12 +1233,12 @@ function Sparkline({ label, tone = "default", values }: { label: string; tone?: 
       {paths ? (
         <svg aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 100 32">
           <defs>
-            <linearGradient id="client-surface-sparkline-area" x1="0" x2="0" y1="0" y2="1">
+            <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
               <stop className="client-surface-sparkline__area-stop-a" offset="0" />
               <stop className="client-surface-sparkline__area-stop-b" offset="1" />
             </linearGradient>
           </defs>
-          <path className="client-surface-sparkline__area" d={paths.area} />
+          <path className="client-surface-sparkline__area" d={paths.area} style={{ fill: `url(#${gradientId})` }} />
           <path className="client-surface-sparkline__line" d={paths.line} />
         </svg>
       ) : <small>No series</small>}
@@ -1372,8 +1373,11 @@ function resolveValue(value: ClientSurfaceValue, context: Record<string, unknown
 
 function resolveNumber(value: ClientSurfaceNumberValue, context: Record<string, unknown>): number {
   if (typeof value === "number") return value;
-  const resolved = resolveValue(value, context);
-  return typeof resolved === "number" && Number.isFinite(resolved) ? resolved : Number(value.fallback ?? 0);
+  const resolved = readPath(context, value.path);
+  const actual = resolved == null ? value.fallback : resolved;
+  if (typeof actual === "number" && Number.isFinite(actual)) return actual;
+  const fallback = Number(value.fallback ?? 0);
+  return Number.isFinite(fallback) ? fallback : 0;
 }
 
 function resolveNumberList(value: ClientSurfaceNumberListValue, context: Record<string, unknown>): number[] {

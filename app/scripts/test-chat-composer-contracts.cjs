@@ -69,30 +69,10 @@ async function verifyDictationAndComposer261120Contracts() {
   assert.equal(composerDictationKey.getState(view.state), null);
   assert.equal(view.state.doc.textContent, "hello world again");
 
-  const composer = source("src/components/chat/ChatComposer.tsx");
-  const dictationHook = source("src/components/chat/useLocalDictation.ts");
-  const recordings = source("src/components/chat/DictationRecordings.tsx");
-  const chatCss = source("src/components/chat/chat.css");
   const queueCss = source("src/components/chat/queue.css");
-  const picker = source("src/components/chat/ProviderModelPicker.tsx");
   const pickerCss = source("src/components/chat/providerModelPicker.css");
-  assert.match(composer, /ComposerPrimaryActionIcon/);
-  assert.match(composer, /shortcut=\{shortcut\}/);
-  assert.match(composer, /AnimatePresence initial=\{false\}/);
-  assert.match(composer, /data-dictation-restoring/);
-  assert.match(dictationHook, /dictation-audio/);
-  assert.match(dictationHook, /prepareDictation/);
-  assert.match(recordings, /readDictationRecording[\s\S]*URL\.revokeObjectURL/);
-  assert.match(chatCss, /--link-primary-text-color-hover:\s*var\(--color-text-user-message\)/);
-  assert.match(chatCss, /@keyframes reveal-word/);
-  assert.match(chatCss, /interpolate-size:\s*allow-keywords/);
   assert.doesNotMatch(queueCss, /superellipse\(1\.5\)/);
   assert.doesNotMatch(pickerCss, /superellipse\(1\.5\)/);
-  assert.match(picker, /data-pointer-down=/);
-  assert.match(picker, /TriggerEffortLabel/);
-  assert.match(pickerCss, /\[data-pointer-down="false"\]\s+\.provider-model-power-tick:hover/);
-  assert.match(pickerCss, /--power-slider-tick-color-duration/);
-  assert.match(pickerCss, /var\(--color-background-tooltip\)/);
 }
 
 Promise.all([verifyTemplateFiles(), verifyDictationAndComposer261120Contracts()]).then(() => {

@@ -8,7 +8,6 @@ use crate::socks5;
 use crate::state::NetworkProxyState;
 use anyhow::Context;
 use anyhow::Result;
-use clap::Parser;
 use octopus_util_abspath::AbsolutePathBuf;
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -18,10 +17,6 @@ use std::sync::Mutex;
 use std::sync::RwLock;
 use tokio::task::JoinHandle;
 use tracing::warn;
-
-#[derive(Debug, Clone, Parser)]
-#[command(name = "codex-network-proxy", about = "Codex network sandbox proxy")]
-pub struct Args {}
 
 #[derive(Debug)]
 struct ReservedListeners {
@@ -956,13 +951,25 @@ impl Drop for NetworkProxyHandle {
         if self.completed {
             return;
         }
-        let http_task = self.http_task.take();
-        let socks_task = self.socks_task.take();
-        let environment_proxies = self.environment_proxies.clone();
-        tokio::spawn(async move {
-            abort_tasks(http_task, socks_task).await;
-            abort_environment_proxies(environment_proxies).await;
-        });
+        if let Some(task) = self.http_task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.socks_task.take() {
+            task.abort();
+        }
+        let proxies = {
+            let mut guard = self
+                .environment_proxies
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.drain().map(|(_, proxy)| proxy).collect::<Vec<_>>()
+        };
+        for proxy in proxies {
+            proxy.http_task.abort();
+            if let Some(socks_task) = proxy.socks_task {
+                socks_task.abort();
+            }
+        }
     }
 }
 
@@ -1455,5 +1462,26 @@ mod tests {
                 48081,
             )))
         );
+    }
+
+    #[test]
+    fn dropping_network_proxy_handle_outside_tokio_runtime_aborts_without_panicking() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let handle = rt.block_on(async {
+            let http_task = tokio::spawn(async {
+                std::future::pending::<Result<()>>().await
+            });
+            NetworkProxyHandle {
+                http_task: Some(http_task),
+                socks_task: None,
+                environment_proxies: Arc::new(Mutex::new(HashMap::new())),
+                completed: false,
+            }
+        });
+        drop(handle);
+        drop(rt);
     }
 }

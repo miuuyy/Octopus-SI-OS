@@ -270,39 +270,13 @@ struct MotionTrainingProfileBuilder {
             throw MotionTrainingError.movementTooSmall(label)
         }
 
-        return resampleByArcLength(path, count: resampledPointCount)
+        return MotionCalibrationProfileBuilder.resampleByArcLength(path, count: resampledPointCount)
     }
 
     private func pathLength(_ path: [CGPoint]) -> CGFloat {
         guard path.count > 1 else { return 0 }
         return (1..<path.count).reduce(CGFloat(0)) { total, index in
             total + path[index].distance(to: path[index - 1])
-        }
-    }
-
-    private func resampleByArcLength(_ samples: [CGPoint], count: Int) -> [CGPoint] {
-        guard let first = samples.first, samples.count > 1, count > 1 else { return samples }
-
-        var distances = Array(repeating: CGFloat(0), count: samples.count)
-        for index in 1..<samples.count {
-            distances[index] = distances[index - 1] + samples[index].distance(to: samples[index - 1])
-        }
-
-        guard let total = distances.last, total > 0.000_001 else {
-            return Array(repeating: first, count: count)
-        }
-
-        return (0..<count).map { outputIndex in
-            let target = total * CGFloat(outputIndex) / CGFloat(count - 1)
-            var upper = 1
-            while upper < distances.count - 1, distances[upper] < target {
-                upper += 1
-            }
-
-            let lower = max(upper - 1, 0)
-            let span = max(distances[upper] - distances[lower], 0.000_001)
-            let fraction = (target - distances[lower]) / span
-            return samples[lower] + (samples[upper] - samples[lower]) * fraction
         }
     }
 

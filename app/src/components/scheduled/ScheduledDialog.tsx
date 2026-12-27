@@ -11,7 +11,6 @@ import {
   clockLabel,
   cronClock,
   describeCron,
-  draftFromTemplate,
   intervalUnit,
   quietPeriodUnit,
   repeatMode,
@@ -52,11 +51,9 @@ export function ScheduledDialog({
   const instructionsRef = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState(initialDraft);
   const [ruleOpen, setRuleOpen] = useState(false);
-  const creating = mode.kind === "create";
-  const source = templates.find((template) => template.interfaceId === draft.sourceInterfaceId)
-    ?? (mode.kind === "create" ? mode.source : mode.task);
-  const draftError = scheduledDraftError(draft, creating);
-  const blocked = Boolean(draftError) || pending || (creating && !source.cloneEligible);
+  const source = templates.find((template) => template.interfaceId === draft.sourceInterfaceId) ?? mode.task;
+  const draftError = scheduledDraftError(draft, false);
+  const blocked = Boolean(draftError) || pending;
   const visibleError = draftError && draftError !== "Instructions are required." ? draftError : "";
 
   function submit(event: FormEvent) {
@@ -64,15 +61,8 @@ export function ScheduledDialog({
     if (!blocked) onSave(draft, source);
   }
 
-  function chooseTemplate(interfaceId: string) {
-    const selected = templates.find((template) => template.interfaceId === interfaceId);
-    if (!selected) return;
-    const replacement = draftFromTemplate(selected);
-    setDraft({ ...replacement, interfaceId: draft.interfaceId, instructions: draft.instructions.trim() ? draft.instructions : replacement.instructions });
-  }
-
   return (
-    <OcDialog ariaLabelledBy={titleId} busy={pending} initialFocusRef={creating ? instructionsRef : undefined} onClose={onCancel} open position="top" size="xwide" variant="form">
+    <OcDialog ariaLabelledBy={titleId} busy={pending} onClose={onCancel} open position="top" size="xwide" variant="form">
       <form
         aria-busy={pending || undefined}
         className="group/settings flex min-h-0 flex-col gap-0 p-5 text-base leading-normal tracking-normal"
@@ -83,7 +73,7 @@ export function ScheduledDialog({
         onSubmit={submit}
       >
         <div className="flex w-full shrink-0 flex-col">
-          <h2 className="m-0 text-form-title text-default" id={titleId}>{creating ? t("scheduled.dialog.createTitle") : t("scheduled.dialog.editTitle")}</h2>
+          <h2 className="m-0 text-form-title text-default" id={titleId}>{t("scheduled.dialog.editTitle")}</h2>
         </div>
         <div className="flex min-h-0 w-full flex-auto flex-col pt-5">
           <div className="hide-scrollbar min-h-0 overflow-y-auto">
@@ -105,7 +95,7 @@ export function ScheduledDialog({
                   </div>
                 </ScheduleFormGroup>
                 <ScheduleSection draft={draft} onChange={setDraft} onEditRule={() => setRuleOpen(true)} scopeOptions={scopeOptions} />
-                <AdvancedSection creating={creating} draft={draft} onChange={setDraft} onChooseTemplate={chooseTemplate} source={source} templates={templates} />
+                <AdvancedSection draft={draft} onChange={setDraft} source={source} />
                 {visibleError ? <p className="m-0 text-sm text-danger select-none" role="alert">{visibleError}</p> : null}
               </div>
             </fieldset>
@@ -113,11 +103,10 @@ export function ScheduledDialog({
         </div>
         <div className="flex w-full shrink-0 flex-col pt-5">
           <div className="flex w-full flex-wrap items-center justify-end gap-3">
-            {creating ? <OcButton className="shrink-0 rounded-full! px-4" disabled={pending} onClick={onCancel} size="md" variant="secondary">{t("common.cancel")}</OcButton> : null}
             <MessageTooltip label={draftError}>
               <span className="inline-flex">
                 <OcButton className="shrink-0 rounded-full! px-4" disabled={blocked} size="md" type="submit" variant="primary">
-                  {pending ? t("scheduled.dialog.saving") : creating ? t("scheduled.dialog.create") : t("common.save")}
+                  {pending ? t("scheduled.dialog.saving") : t("common.save")}
                 </OcButton>
               </span>
             </MessageTooltip>
@@ -149,7 +138,7 @@ function ScheduleSection({ draft, onChange, onEditRule, scopeOptions }: {
   const clock = cronClock(draft);
   const zoneName = timezoneName(draft.timezone);
   const rows: ReactNode[] = [
-    <ScheduleFormRow control={<RepeatSwitch checked={mode !== "once"} onChange={(repeat) => onChange(withRepeat(draft, repeat))} />} key="repeat-task" label={t("scheduled.form.repeatTask")} />,
+    <ScheduleFormRow control={<OcSwitch checked={mode !== "once"} label={t("scheduled.form.repeatTask")} onCheckedChange={(repeat) => onChange(withRepeat(draft, repeat))} />} key="repeat-task" label={t("scheduled.form.repeatTask")} />,
   ];
   if (mode === "once") {
     const at = draft.dueAt ? new Date(draft.dueAt) : new Date();
@@ -231,19 +220,15 @@ function inactivityRows(draft: ScheduledEditorDraft, onChange: (draft: Scheduled
   ];
 }
 
-function AdvancedSection({ creating, draft, onChange, onChooseTemplate, source, templates }: {
-  creating: boolean;
+function AdvancedSection({ draft, onChange, source }: {
   draft: ScheduledEditorDraft;
   onChange: (draft: ScheduledEditorDraft) => void;
-  onChooseTemplate: (interfaceId: string) => void;
   source: ScheduledInterfaceProjection;
-  templates: ScheduledInterfaceProjection[];
 }) {
   const t = useTranslate();
   const regionId = useId();
   const [expanded, setExpanded] = useState(false);
   const timeBased = draft.type === "cron" || draft.type === "interval";
-  const templateOptions = useMemo(() => templates.map((template) => ({ id: template.interfaceId, label: template.displayName })), [templates]);
   return (
     <div className="flex flex-col">
       <button
@@ -263,17 +248,7 @@ function AdvancedSection({ creating, draft, onChange, onChooseTemplate, source, 
         <div aria-labelledby={`${regionId}-trigger`} className="grid overflow-hidden" id={regionId} role="region">
           <div className="min-h-0 overflow-hidden">
             <div className="flex flex-col gap-3 pt-3 [&>*]:rounded-2xl [&>*]:border [&>*]:border-default">
-              {creating ? <ScheduleFormRow control={<ScheduleFormMenu<string> ariaLabel={t("scheduled.advanced.templateAria")} onSelect={onChooseTemplate} options={templateOptions} value={source.interfaceId} />} label={t("scheduled.advanced.template")} /> : null}
-              <ScheduleFormRow control={creating ? (
-                <input
-                  aria-label={t("scheduled.advanced.interfaceIdAria")}
-                  className="min-w-0 flex-1 bg-transparent text-end text-form-body text-secondary outline-none placeholder:text-tertiary focus:text-default"
-                  onChange={(event) => onChange({ ...draft, interfaceId: event.target.value.trim().toLowerCase() })}
-                  placeholder="world_daily_brief"
-                  spellCheck={false}
-                  value={draft.interfaceId}
-                />
-              ) : <ScheduleFormValue>{draft.interfaceId}</ScheduleFormValue>} label={t("scheduled.advanced.interface")} />
+              <ScheduleFormRow control={<ScheduleFormValue>{draft.interfaceId}</ScheduleFormValue>} label={t("scheduled.advanced.interface")} />
               {timeBased ? (
                 <ScheduleFormRow control={(
                   <input
@@ -286,7 +261,7 @@ function AdvancedSection({ creating, draft, onChange, onChooseTemplate, source, 
                   />
                 )} label={t("scheduled.advanced.timeZone")} />
               ) : null}
-              {timeBased ? <ScheduleFormRow control={<RepeatSwitch checked={draft.fireOnStart} label={t("scheduled.advanced.runOnceOnStart")} onChange={(fireOnStart) => onChange({ ...draft, fireOnStart })} />} label={t("scheduled.advanced.runOnceOnStart")} labelSizing="content" /> : null}
+              {timeBased ? <ScheduleFormRow control={<OcSwitch checked={draft.fireOnStart} label={t("scheduled.advanced.runOnceOnStart")} onCheckedChange={(fireOnStart) => onChange({ ...draft, fireOnStart })} />} label={t("scheduled.advanced.runOnceOnStart")} labelSizing="content" /> : null}
               <div className="flex flex-col [&>*:not(:last-child)]:relative [&>*:not(:last-child)]:after:pointer-events-none [&>*:not(:last-child)]:after:absolute [&>*:not(:last-child)]:after:inset-x-5 [&>*:not(:last-child)]:after:bottom-0 [&>*:not(:last-child)]:after:h-px [&>*:not(:last-child)]:after:bg-[var(--color-border-subtle)] [&>*:not(:last-child)]:after:content-['']">
                 <ScheduleFormRow control={<ScheduleFormValue>{source.targets.length ? source.targets.map((target) => target.title).join(", ") : t("scheduled.advanced.noTaskYet")}</ScheduleFormValue>} label={t("scheduled.advanced.sendsTo")} />
                 {source.reminderEnv ? <ScheduleFormRow control={<ScheduleFormValue>{source.reminderEnv}</ScheduleFormValue>} label={t("scheduled.advanced.environmentOverride")} /> : null}
@@ -297,11 +272,6 @@ function AdvancedSection({ creating, draft, onChange, onChooseTemplate, source, 
       ) : null}
     </div>
   );
-}
-
-function RepeatSwitch({ checked, label, onChange }: { checked: boolean; label?: string; onChange: (checked: boolean) => void }) {
-  const t = useTranslate();
-  return <OcSwitch checked={checked} label={label ?? t("scheduled.form.repeatTask")} onCheckedChange={onChange} />;
 }
 
 function TimeMenu({ hour, minute, onSelect, zone }: { hour: number; minute: number; onSelect: (hour: number, minute: number) => void; zone: string }) {

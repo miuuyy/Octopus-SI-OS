@@ -109,7 +109,6 @@ int main(int argc, const char* argv[]) {
     callbacks.hostChanged = ^(NSString*) {};
     callbacks.anchorCommitted = ^(NSString*, OCTPIPStackAlignment) {};
     callbacks.restSizeChanged = ^(CGSize) {};
-    callbacks.lookTargetChanged = ^(CGPoint, BOOL) {};
     callbacks.interrupted = ^(OCTPIPStackIdentity*, NSError*) {};
     OCTPIPStackControlText* labels = [OCTPIPStackControlText new];
     labels.closeTooltip=@"Close"; labels.hide=@"Hide"; labels.hideForGroup=@"Hide source";

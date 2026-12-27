@@ -46,7 +46,6 @@ export type GlyphName =
   | "microphone"
   | "microphoneOff"
   | "voice"
-  | "voiceMode"
   | "volume"
   | "volumeOff"
   | "phoneEnd"
@@ -271,7 +270,7 @@ const glyphPackByName: Record<GlyphName, GlyphPackName> = {
   tool: "chat",
   briefcase: "chat",
   code: "chat",
-  globe: "chat",
+  globe: "shell",
   rocket: "chat",
   palette: "chat",
   book: "chat",
@@ -287,7 +286,6 @@ const glyphPackByName: Record<GlyphName, GlyphPackName> = {
   deviceMobile: "worker",
   rotateDevice: "worker",
   microphoneOff: "voice",
-  voiceMode: "voice",
   volume: "voice",
   volumeOff: "voice",
   transcript: "voice",
@@ -297,7 +295,7 @@ const glyphPackByName: Record<GlyphName, GlyphPackName> = {
   layers: "voice",
   progress: "voice",
   insights: "voice",
-  bell: "settings",
+  bell: "shell",
   bellFilled: "settings",
   activity: "shell",
   activityUnread: "shell",

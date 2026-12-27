@@ -196,17 +196,15 @@ pub(crate) async fn restore_consumed_provider_inputs(
     interrupted_effects: &InterruptedEffectArbiter,
     committed_before_seq: u64,
 ) -> Result<(), String> {
-    let Ok(consumed) = handoff_session.consumed_context_input_sources(ctx, descriptor) else {
-        return Ok(());
-    };
+    let consumed = handoff_session.consumed_context_input_sources(ctx, descriptor)?;
     for (run, source) in consumed {
         if source >= committed_before_seq
             || deferred_turns.values().any(|deferred| deferred.run == run)
-            || !matches!(interrupted_effects.durable_continuity(&run).await, Ok(None))
+            || interrupted_effects.durable_continuity(&run).await?.is_some()
         {
             continue;
         }
-        let Ok(Some(turn)) = replay_provider_source(ctx, &run, source) else {
+        let Some(turn) = replay_provider_source(ctx, &run, source)? else {
             continue;
         };
         let message = format!(

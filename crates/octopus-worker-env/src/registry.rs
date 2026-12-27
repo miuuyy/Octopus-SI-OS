@@ -199,16 +199,6 @@ impl WorkerEnvKindRegistry {
             .filter_map(move |hash| self.by_hash.get(hash).map(|pinned| pinned.spec.clone()))
     }
 
-    pub fn get_by_hash(
-        &self,
-        hash: &WekDescriptorHash,
-    ) -> Result<Arc<WorkerEnvKindSpec>, WorkerEnvError> {
-        self.by_hash
-            .get(hash)
-            .map(|p| p.spec.clone())
-            .ok_or_else(|| WorkerEnvError::UnknownDescriptorHash(hash.clone()))
-    }
-
     pub fn form(
         &self,
         request: &WorkerEnvironmentFormationRequest<'_>,
@@ -336,11 +326,6 @@ impl WorkerEnvKindRegistry {
         let tool_descriptor_hashes = granted_tools
             .iter()
             .map(|tool| {
-                request.tool_process_bins.get(tool).ok_or_else(|| {
-                    WorkerEnvError::NoCompatibleFormation(format!(
-                        "formed tool '{tool}' has no process bin"
-                    ))
-                })?;
                 request
                     .tool_descriptor_hashes
                     .get(tool)

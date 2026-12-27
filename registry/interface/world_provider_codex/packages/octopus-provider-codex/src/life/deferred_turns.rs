@@ -995,7 +995,11 @@ fn rebase_deferred_provider_turn(
     };
     validate_artifact_admission(ctx, run, turn.seq, rebased_session_carrier)?;
     let labels = codex_session_snapshot_labels(descriptor).map_err(|error| error.to_string())?;
-    let payload = read_deferred_artifact_payload(ctx, &rebased_session_carrier.artifact)?;
+    let payload = read_pinned_provider_artifact_payload(
+        ctx,
+        &rebased_session_carrier.artifact,
+        "deferred session carrier",
+    )?;
     let artifacts = resolve_session_snapshot_chain(
         &ctx.blobs_dir,
         ctx.required_host_io_limits()?,

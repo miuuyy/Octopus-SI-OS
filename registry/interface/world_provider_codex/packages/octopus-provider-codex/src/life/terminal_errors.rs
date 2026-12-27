@@ -511,28 +511,43 @@ pub(crate) async fn admit_interrupted_result(
             return Err(format!("exact result group was replaced by terminal run-authoring failure '{failure_class}' at movement {failure_seq}"));
         }
     }
-    match outcomes.last().ok_or("exact result group has no admitted closure")? {
-        ProviderHandoffOutcome::Admitted { seq, artifact } => {
-            let (manifest, bytes) = read_pinned_provider_artifact(ctx, artifact, "admitted native result closure")?;
-            let mut payload: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-            payload.as_object_mut().ok_or("admitted native result closure is not an object")?.remove("session_context");
-            if manifest.label != TURN_INTERRUPTED_RESULT_LABEL || payload != expected_payload {
-                return Err("exact result group admitted a different final closure payload".into());
-            }
-            validate_artifact_admission(ctx, run, source_movement_seq, &DurableArtifactAdmission {
-                artifact: artifact.clone(), movement_seq: *seq,
-            })?;
-            if let Some(interrupted_effects) = interrupted_effects {
-                interrupted_effects.complete_closing(run, source_movement_seq, closure, &DurableArtifactAdmission {
-                    artifact: artifact.clone(), movement_seq: *seq,
-                }).await?;
-            }
-        }
-        ProviderHandoffOutcome::TerminalFailure { failure_seq, failure_class, .. } => {
-            return Err(format!(
-                "interrupted-result closure was replaced by terminal run-authoring failure '{failure_class}' at movement {failure_seq}"
-            ));
-        }
+    let ProviderHandoffOutcome::Admitted { seq, artifact } =
+        outcomes.last().ok_or("exact result group has no admitted closure")?
+    else {
+        unreachable!("terminal failures rejected above");
+    };
+    let (manifest, bytes) =
+        read_pinned_provider_artifact(ctx, artifact, "admitted native result closure")?;
+    let mut payload: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    payload
+        .as_object_mut()
+        .ok_or("admitted native result closure is not an object")?
+        .remove("session_context");
+    if manifest.label != TURN_INTERRUPTED_RESULT_LABEL || payload != expected_payload {
+        return Err("exact result group admitted a different final closure payload".into());
+    }
+    validate_artifact_admission(
+        ctx,
+        run,
+        source_movement_seq,
+        &DurableArtifactAdmission {
+            artifact: artifact.clone(),
+            movement_seq: *seq,
+        },
+    )?;
+    if let Some(interrupted_effects) = interrupted_effects {
+        interrupted_effects
+            .complete_closing(
+                run,
+                source_movement_seq,
+                closure,
+                &DurableArtifactAdmission {
+                    artifact: artifact.clone(),
+                    movement_seq: *seq,
+                },
+            )
+            .await?;
     }
     control.finish();
     Ok(InterruptedResultAdmission::Admitted(outcomes.len()))

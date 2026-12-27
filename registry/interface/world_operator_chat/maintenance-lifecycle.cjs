@@ -2,7 +2,7 @@ const fs = require("node:fs/promises");
 const { constants } = require("node:fs");
 const crypto = require("node:crypto");
 const path = require("node:path");
-const { decodeMaintenanceDeclaration } = require("./maintenance-client.cjs");
+const { canonical, decodeMaintenanceDeclaration } = require("./maintenance-client.cjs");
 const { readComposerPredictionTaskTopology } = require("./composer-predictions.cjs");
 const { readTaskTitleTopology } = require("./task-titles.cjs");
 
@@ -284,7 +284,6 @@ function list(value, label, empty = false) { array(value, label); if (!empty && 
 function fields(value, allowed, required, label) { object(value, label); if (Object.keys(value).some((key) => !allowed.includes(key)) || required.some((key) => !Object.hasOwn(value, key))) fail(`${label} has missing or unknown fields`); }
 function text(value) { if (typeof value !== "string" || !value || value.trim() !== value || /[\u0000-\u001f\u007f]/.test(value)) fail("identity must be an exact nonempty string"); return value; }
 function component(value, label) { text(value); if (!/^[a-z0-9][a-z0-9_.-]*$/.test(value) || [".", ".."].includes(value)) fail(`${label} must be an exact path component`); return value; }
-function canonical(value) { if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`; if (value && typeof value === "object") return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`; return JSON.stringify(value); }
 function equalSets(first, second, message) { if (first.size !== second.size || [...first].some((id) => !second.has(id))) fail(message); }
 function fail(message, code = "maintenance_lifecycle_invalid") { const error = new Error(`maintenance lifecycle: ${message}`); error.code = code; throw error; }
 

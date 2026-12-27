@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use octopus_interfaces::{InterfaceDescriptor, InterfaceDriverConfig};
 use octopus_login::{AuthCredentialsStoreMode, AuthManager};
-use octopus_util_abspath::AbsolutePathBuf;
 use serde::Deserialize;
 
 use octopus_appserver_proto::{ClientInfo, InitializeCapabilities, InitializeParams};
@@ -15,7 +14,6 @@ use crate::{AppServerClient, DEFAULT_IN_PROCESS_CHANNEL_CAPACITY};
 
 pub const ENV_APP_SERVER_URL: &str = "CODEX_APP_SERVER_URL";
 pub const ENV_APP_SERVER_SOCKET: &str = "CODEX_APP_SERVER_SOCKET";
-pub const ENV_APP_SERVER_TOKEN: &str = "CODEX_APP_SERVER_TOKEN";
 
 pub const ENV_APP_SERVER_SPAWN: &str = "CODEX_APP_SERVER_SPAWN";
 pub const ENV_APP_SERVER_SPAWN_ARGS: &str = "CODEX_APP_SERVER_SPAWN_ARGS";
@@ -23,15 +21,6 @@ pub const ENV_CODEX_HOME: &str = "CODEX_HOME";
 
 pub async fn auth_manager_from_provider_home(provider_home: PathBuf) -> Arc<AuthManager> {
     AuthManager::shared(provider_home, true, AuthCredentialsStoreMode::File).await
-}
-
-fn provider_home_from_env() -> PathBuf {
-    if let Some(home) = std::env::var_os(ENV_CODEX_HOME).filter(|v| !v.is_empty()) {
-        return PathBuf::from(home);
-    }
-    std::env::var_os("HOME")
-        .map(|h| PathBuf::from(h).join(".codex"))
-        .unwrap_or_else(|| PathBuf::from(".codex"))
 }
 
 pub const SPAWN_DEFAULT_BIN: &str = "codex";
@@ -375,13 +364,6 @@ enabled = true
 
 #[derive(Debug, Clone)]
 pub enum AppServerSource {
-    WebSocket {
-        url: String,
-        token: Option<String>,
-    },
-    UnixSocket {
-        path: AbsolutePathBuf,
-    },
     Spawn {
         bin: String,
         args: Vec<String>,
@@ -494,7 +476,7 @@ impl AppServerSource {
                 .to_string_lossy().into_owned(),
             _ => SPAWN_DEFAULT_BIN.to_string(),
         };
-        let args = build_spawn_args_for_instance(
+        let args = build_spawn_args(
             &instance,
             non_empty_env(ENV_APP_SERVER_SPAWN_ARGS).as_deref(),
         )?;
@@ -505,32 +487,8 @@ impl AppServerSource {
         })
     }
 
-    pub fn from_env() -> Result<Self, ConfigError> {
-        if non_empty_env(ENV_APP_SERVER_SPAWN).is_some() {
-            return Self::from_instance_config(CodexInstanceConfig::default());
-        }
-        if non_empty_env(ENV_APP_SERVER_URL).is_some() {
-            return Err(ConfigError::UnisolatedRemoteTransport("websocket"));
-        }
-        if let Some(socket) = non_empty_env(ENV_APP_SERVER_SOCKET) {
-            let path = AbsolutePathBuf::from_absolute_path(&socket)
-                .map_err(|_| ConfigError::SocketNotAbsolute(socket))?;
-            let _ = path;
-            return Err(ConfigError::UnisolatedRemoteTransport("unix-socket"));
-        }
-        Err(ConfigError::NoEndpoint)
-    }
-
     pub fn is_self_authenticating_spawn(&self) -> bool {
         matches!(self, Self::Spawn { .. })
-    }
-
-    fn transport_kind(&self) -> &'static str {
-        match self {
-            Self::WebSocket { .. } => "websocket",
-            Self::UnixSocket { .. } => "unix-socket",
-            Self::Spawn { .. } => "spawn",
-        }
     }
 
     fn spawn_config(
@@ -538,71 +496,33 @@ impl AppServerSource {
         provider_home: &std::path::Path,
         auth_store_home: &std::path::Path,
     ) -> Result<SpawnConfig, ConfigError> {
-        let transport_kind = self.transport_kind();
-        match self {
-            Self::Spawn {
-                bin,
-                args,
-                instance,
-            } => {
-                if instance.home_env() != ENV_CODEX_HOME {
-                    return Err(ConfigError::InstanceConfig(
-                        InstanceConfigError::UnsupportedHomeEnv(instance.home_env().to_string()),
-                    ));
-                }
-                let mut config = spawn_config_for(
-                    bin,
-                    args,
-                    Some(isolated_spawn_cwd(instance.isolated_cwd())?),
-                    Some(build_curated_codex_home_with_auth_store(
-                        provider_home,
-                        auth_store_home,
-                    )?),
-                );
-                config.compatibility = instance.compatibility.clone();
-                Ok(config)
-            }
-            Self::WebSocket { .. } | Self::UnixSocket { .. } => {
-                Err(ConfigError::UnisolatedRemoteTransport(transport_kind))
-            }
-        }
+        let codex_home =
+            build_curated_codex_home_with_auth_store(provider_home, auth_store_home)?;
+        self.spawn_config_with_curated_home(codex_home)
     }
 
     pub(crate) fn spawn_config_with_curated_home(
         self,
         codex_home: std::path::PathBuf,
     ) -> Result<SpawnConfig, ConfigError> {
-        let transport_kind = self.transport_kind();
-        match self {
-            Self::Spawn {
-                bin,
-                args,
-                instance,
-            } => {
-                if instance.home_env() != ENV_CODEX_HOME {
-                    return Err(ConfigError::InstanceConfig(
-                        InstanceConfigError::UnsupportedHomeEnv(instance.home_env().to_string()),
-                    ));
-                }
-                let mut config = spawn_config_for(
-                    bin,
-                    args,
-                    Some(isolated_spawn_cwd(instance.isolated_cwd())?),
-                    Some(codex_home),
-                );
-                config.compatibility = instance.compatibility.clone();
-                Ok(config)
-            }
-            Self::WebSocket { .. } | Self::UnixSocket { .. } => {
-                Err(ConfigError::UnisolatedRemoteTransport(transport_kind))
-            }
+        let Self::Spawn {
+            bin,
+            args,
+            instance,
+        } = self;
+        if instance.home_env() != ENV_CODEX_HOME {
+            return Err(ConfigError::InstanceConfig(
+                InstanceConfigError::UnsupportedHomeEnv(instance.home_env().to_string()),
+            ));
         }
-    }
-
-    pub async fn connect(self) -> Result<AppServerClient, ConfigError> {
-        let provider_home = provider_home_from_env();
-        self.connect_from_provider_homes(&provider_home, &provider_home)
-            .await
+        let mut config = spawn_config_for(
+            bin,
+            args,
+            Some(isolated_spawn_cwd(instance.isolated_cwd())?),
+            Some(codex_home),
+        );
+        config.compatibility = instance.compatibility.clone();
+        Ok(config)
     }
 
     async fn connect_from_provider_homes(
@@ -649,34 +569,6 @@ fn octopus_initialize_params() -> InitializeParams {
     }
 }
 
-pub async fn connect_from_env() -> Result<AppServerClient, ConfigError> {
-    let source = AppServerSource::from_env()?;
-    source.connect().await
-}
-
-pub async fn connect_from_env_with_auth(
-    auth_manager: &Arc<AuthManager>,
-) -> Result<AppServerClient, ConfigError> {
-    let source = AppServerSource::from_env()?;
-    connect_with_auth(source, auth_manager).await
-}
-
-pub async fn connect_interface_driver_from_env_with_auth(
-    auth_manager: &Arc<AuthManager>,
-) -> Result<Arc<CodexAppServerInterfaceDriver>, ConfigError> {
-    let client = connect_from_env_with_auth(auth_manager).await?;
-    Ok(crate::handler::into_interface_driver(client))
-}
-
-pub async fn connect_from_descriptor_with_auth(
-    descriptor: &InterfaceDescriptor,
-    auth_manager: &Arc<AuthManager>,
-    provider_home: &std::path::Path,
-) -> Result<AppServerClient, ConfigError> {
-    connect_from_descriptor_with_auth_store(descriptor, auth_manager, provider_home, provider_home)
-        .await
-}
-
 async fn connect_from_descriptor_with_auth_store(
     descriptor: &InterfaceDescriptor,
     _auth_manager: &Arc<AuthManager>,
@@ -686,9 +578,7 @@ async fn connect_from_descriptor_with_auth_store(
     let source = AppServerSource::from_descriptor(descriptor)?;
     #[cfg(windows)]
     {
-        let AppServerSource::Spawn { instance, .. } = &source else {
-            return Err(ConfigError::UnisolatedRemoteTransport(source.transport_kind()));
-        };
+        let AppServerSource::Spawn { instance, .. } = &source;
         if instance.managed_cli.is_none()
             || non_empty_env(ENV_APP_SERVER_SPAWN).is_some_and(|value| !is_truthy(&value))
             || non_empty_env(ENV_APP_SERVER_SPAWN_ARGS).is_some()
@@ -703,25 +593,9 @@ async fn connect_from_descriptor_with_auth_store(
         Ok(AppServerClient::Spawn(client))
     }
     #[cfg(not(windows))]
-    connect_with_auth_from_provider_homes(source, provider_home, auth_store_home).await
-}
-
-pub async fn connect_interface_driver_from_descriptor_with_auth(
-    descriptor: &InterfaceDescriptor,
-    auth_manager: &Arc<AuthManager>,
-    provider_home: PathBuf,
-) -> Result<Arc<CodexAppServerInterfaceDriver>, ConfigError> {
-    let client =
-        connect_from_descriptor_with_auth(descriptor, auth_manager, &provider_home).await?;
-    Ok(Arc::new(
-        CodexAppServerInterfaceDriver::new_with_config_and_auth_boundaries(
-            client,
-            descriptor.interface_driver_config.as_ref(),
-            None,
-            auth_manager.clone(),
-            provider_home,
-        ),
-    ))
+    source
+        .connect_from_provider_homes(provider_home, auth_store_home)
+        .await
 }
 
 pub async fn connect_interface_driver_from_descriptor_with_auth_and_secrets(
@@ -751,34 +625,6 @@ pub async fn connect_interface_driver_from_descriptor_with_auth_and_secrets(
     ))
 }
 
-async fn connect_with_auth(
-    source: AppServerSource,
-    _auth_manager: &Arc<AuthManager>,
-) -> Result<AppServerClient, ConfigError> {
-    if !source.is_self_authenticating_spawn() {
-        return Err(ConfigError::UnisolatedRemoteTransport(
-            source.transport_kind(),
-        ));
-    }
-    source.connect().await
-}
-
-#[cfg(not(windows))]
-async fn connect_with_auth_from_provider_homes(
-    source: AppServerSource,
-    provider_home: &std::path::Path,
-    auth_store_home: &std::path::Path,
-) -> Result<AppServerClient, ConfigError> {
-    if source.is_self_authenticating_spawn() {
-        return source
-            .connect_from_provider_homes(provider_home, auth_store_home)
-            .await;
-    }
-    Err(ConfigError::UnisolatedRemoteTransport(
-        source.transport_kind(),
-    ))
-}
-
 fn non_empty_env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.trim().is_empty())
 }
@@ -790,17 +636,9 @@ fn is_truthy(value: &str) -> bool {
     )
 }
 
-fn build_spawn_args_for_instance(
-    instance: &CodexInstanceConfig,
-    env_prefix: Option<&str>,
-) -> Result<Vec<String>, SpawnArgsError> {
-    build_spawn_args(instance, env_prefix, None)
-}
-
 fn build_spawn_args(
     instance: &CodexInstanceConfig,
     raw_args: Option<&str>,
-    model: Option<&str>,
 ) -> Result<Vec<String>, SpawnArgsError> {
     let subcommand = instance.subcommand();
     let isolation = instance.isolation_overrides();
@@ -820,15 +658,12 @@ fn build_spawn_args(
         }
     };
     append_isolation_overrides(&mut args, &isolation);
-    if let Some(model) = model {
-        return Err(SpawnArgsError::ModelOverrideForbidden(model.to_string()));
-    }
     Ok(args)
 }
 
 #[cfg(test)]
-fn build_default_spawn_args(model: Option<&str>) -> Vec<String> {
-    build_spawn_args(&CodexInstanceConfig::default(), None, model)
+fn build_default_spawn_args() -> Vec<String> {
+    build_spawn_args(&CodexInstanceConfig::default(), None)
         .expect("the built-in app-server argv is valid")
 }
 
@@ -1308,14 +1143,6 @@ fn replace_auth_boundary(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use octopus_login::CodexAuth;
-
-    fn websocket_source() -> AppServerSource {
-        AppServerSource::WebSocket {
-            url: "ws://127.0.0.1:1455/rpc".to_string(),
-            token: Some("remote-token".to_string()),
-        }
-    }
 
     fn spawn_source() -> AppServerSource {
         AppServerSource::Spawn {
@@ -1329,9 +1156,7 @@ mod tests {
     fn spawn_source_yields_a_spawn_config() {
         let source = spawn_source();
         assert!(source.is_self_authenticating_spawn());
-        let AppServerSource::Spawn { bin, args, .. } = source else {
-            panic!("spawn_source() must be the Spawn variant");
-        };
+        let AppServerSource::Spawn { bin, args, .. } = source;
         let config = spawn_config_for(bin, args, Some(std::path::PathBuf::from("/tmp")), None);
         assert_eq!(config.bin, "codex");
         assert_eq!(config.args, vec!["app-server", "--experimental-foo"]);
@@ -1610,7 +1435,7 @@ mod tests {
 
     #[test]
     fn default_spawn_argv_is_the_isolated_form() {
-        let args = build_default_spawn_args(None);
+        let args = build_default_spawn_args();
 
         let mut expected = vec!["app-server".to_string()];
         for override_kv in SPAWN_ISOLATION_CONFIG_OVERRIDES {
@@ -1635,7 +1460,7 @@ mod tests {
 
     #[test]
     fn isolated_argv_carries_the_tool_suppression_overrides() {
-        let args = build_default_spawn_args(None);
+        let args = build_default_spawn_args();
         for key in [
             "sandbox_mode=read-only",
             "skills.include_instructions=false",
@@ -1681,7 +1506,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let mut config = spawn_config_for(
             binary.to_str().unwrap().to_owned(),
-            build_spawn_args_for_instance(&instance, None).unwrap(),
+            build_spawn_args(&instance, None).unwrap(),
             Some(temp.path().to_path_buf()),
             Some(build_curated_codex_home(temp.path()).unwrap()),
         );
@@ -1725,7 +1550,6 @@ mod tests {
         let args = build_spawn_args(
             &CodexInstanceConfig::default(),
             Some("app-server --experimental-foo"),
-            None,
         )
         .unwrap();
         assert_eq!(args.first().map(String::as_str), Some("app-server"));
@@ -1750,7 +1574,6 @@ mod tests {
         match build_spawn_args(
             &CodexInstanceConfig::default(),
             Some("app-server -c project_doc_max_bytes=999"),
-            None,
         ) {
             Err(SpawnArgsError::ContradictsIsolation { key, got, expected }) => {
                 assert_eq!(key, "project_doc_max_bytes");
@@ -1760,7 +1583,7 @@ mod tests {
             other => panic!("contradictory project_doc_max_bytes must fail closed, got {other:?}"),
         }
 
-        match build_spawn_args(&CodexInstanceConfig::default(), Some("exec"), None) {
+        match build_spawn_args(&CodexInstanceConfig::default(), Some("exec")) {
             Err(SpawnArgsError::NotAppServer { first, expected }) => {
                 assert_eq!(first, "exec");
                 assert_eq!(expected, "app-server");
@@ -1816,8 +1639,9 @@ mod tests {
                 ..CodexInstanceConfig::default()
             },
         };
-        let result =
-            connect_with_auth_from_provider_homes(source, &provider_home, &auth_store_home).await;
+        let result = source
+            .connect_from_provider_homes(&provider_home, &auth_store_home)
+            .await;
         let curated_auth = provider_home
             .join(CURATED_CODEX_HOME_DIR)
             .join(CODEX_AUTH_FILE_NAME);
@@ -1845,7 +1669,7 @@ mod tests {
 
     #[test]
     fn spawn_args_default_and_model_override_is_forbidden() {
-        let without_model = build_default_spawn_args(None);
+        let without_model = build_default_spawn_args();
         assert_eq!(
             without_model.first().map(String::as_str),
             Some("app-server")
@@ -1858,19 +1682,13 @@ mod tests {
         );
 
         let default_instance = CodexInstanceConfig::default();
-        match build_spawn_args(&default_instance, None, Some("gpt-5.5")) {
-            Err(SpawnArgsError::ModelOverrideForbidden(model)) => {
-                assert_eq!(model, "gpt-5.5");
-            }
-            other => panic!("model selection in spawn config must fail closed, got {other:?}"),
-        }
-        match build_spawn_args(&default_instance, Some("app-server -c model=gpt-5.5"), None) {
+        match build_spawn_args(&default_instance, Some("app-server -c model=gpt-5.5")) {
             Err(SpawnArgsError::InterfaceModelKnobForbidden { primitive, .. }) => {
                 assert_eq!(primitive, "model");
             }
             other => panic!("model selection in raw spawn argv must fail closed, got {other:?}"),
         }
-        match build_spawn_args(&default_instance, Some("app-server --model gpt-5.5"), None) {
+        match build_spawn_args(&default_instance, Some("app-server --model gpt-5.5")) {
             Err(SpawnArgsError::InterfaceModelKnobForbidden { primitive, .. }) => {
                 assert_eq!(primitive, "model");
             }
@@ -1878,7 +1696,7 @@ mod tests {
                 panic!("model selection flag in raw spawn argv must fail closed, got {other:?}")
             }
         }
-        match build_spawn_args(&default_instance, Some("app-server -C /repo"), None) {
+        match build_spawn_args(&default_instance, Some("app-server -C /repo")) {
             Err(SpawnArgsError::InterfaceModelKnobForbidden { primitive, .. }) => {
                 assert_eq!(primitive, "cwd");
             }
@@ -1893,22 +1711,6 @@ mod tests {
         assert!(is_truthy(" yes "));
         assert!(!is_truthy("codex"));
         assert!(!is_truthy("/usr/local/bin/codex"));
-    }
-
-    #[tokio::test]
-    async fn connect_with_auth_refuses_remote_even_when_authenticated() {
-        let manager =
-            AuthManager::from_auth_for_testing(CodexAuth::from_api_key("sk-store-credential"));
-        match connect_with_auth(websocket_source(), &manager).await {
-            Err(ConfigError::UnisolatedRemoteTransport("websocket")) => {}
-            Err(other) => panic!(
-                "remote websocket must fail closed as UnisolatedRemoteTransport even with auth, got: \
-                 {other}"
-            ),
-            Ok(_) => {
-                panic!("a remote websocket must fail closed, never yield a provider transport")
-            }
-        }
     }
 
     fn driver_config_with_spawn(spawn: serde_json::Value) -> InterfaceDriverConfig {

@@ -45,7 +45,7 @@ pub(crate) fn provider_turn_error_output(
         _ if status == Some(429) => Some((RATE_LIMITED, "Provider rate limit reached")),
         _ if status == Some(503) => Some((OVERLOADED, "Provider is overloaded")),
         _ if status == Some(401) || (matches!(info, None | Some(Other))
-            && provider_authentication_failed(&error.message, None)) =>
+            && provider_authentication_failed(&error.message)) =>
         {
             Some((PROVIDER_AUTHENTICATION_FAILURE_CODE, "Provider authentication failed"))
         }
@@ -88,14 +88,8 @@ fn provider_error_info_name(info: &octopus_appserver_proto::CodexErrorInfo) -> O
     Some(normalized)
 }
 
-pub(crate) fn provider_authentication_failed(
-    message: &str,
-    error_info: Option<&octopus_appserver_proto::CodexErrorInfo>,
-) -> bool {
-    matches!(
-        error_info,
-        Some(octopus_appserver_proto::CodexErrorInfo::Unauthorized)
-    ) || message.contains("Your access token could not be refreshed")
+pub(crate) fn provider_authentication_failed(message: &str) -> bool {
+    message.contains("Your access token could not be refreshed")
 }
 
 pub(crate) fn terminal_turn_may_emit_reply(
@@ -219,6 +213,40 @@ pub(crate) fn reject_native_effect_item(
     )))
 }
 
+fn lifecycle_item_output(
+    item: ThreadItem,
+    thread_id: &str,
+    turn_id: &str,
+    timestamp_key: &str,
+    timestamp_ms: i64,
+    lifecycle: &str,
+) -> Option<CodexTurnOutput> {
+    let item_id = item.id().to_string();
+    let mut output = rich_item_output(item)?;
+    insert_client_output_field(
+        &mut output,
+        "thread_id",
+        serde_json::Value::String(thread_id.to_string()),
+    );
+    insert_client_output_field(
+        &mut output,
+        "turn_id",
+        serde_json::Value::String(turn_id.to_string()),
+    );
+    insert_client_output_field(&mut output, "item_id", serde_json::Value::String(item_id));
+    insert_client_output_field(
+        &mut output,
+        timestamp_key,
+        serde_json::Value::Number(timestamp_ms.into()),
+    );
+    insert_client_output_field(
+        &mut output,
+        "lifecycle",
+        serde_json::Value::String(lifecycle.to_string()),
+    );
+    Some(output)
+}
+
 pub(crate) fn started_item_output(
     item: ThreadItem,
     thread_id: &str,
@@ -235,30 +263,14 @@ pub(crate) fn started_item_output(
     ) {
         return None;
     }
-    let item_id = item.id().to_string();
-    let mut output = rich_item_output(item)?;
-    insert_client_output_field(
-        &mut output,
-        "thread_id",
-        serde_json::Value::String(thread_id.to_string()),
-    );
-    insert_client_output_field(
-        &mut output,
-        "turn_id",
-        serde_json::Value::String(turn_id.to_string()),
-    );
-    insert_client_output_field(&mut output, "item_id", serde_json::Value::String(item_id));
-    insert_client_output_field(
-        &mut output,
+    lifecycle_item_output(
+        item,
+        thread_id,
+        turn_id,
         "started_at_ms",
-        serde_json::Value::Number(started_at_ms.into()),
-    );
-    insert_client_output_field(
-        &mut output,
-        "lifecycle",
-        serde_json::Value::String("started".to_string()),
-    );
-    Some(output)
+        started_at_ms,
+        "started",
+    )
 }
 
 pub(crate) fn completed_item_output(
@@ -267,30 +279,14 @@ pub(crate) fn completed_item_output(
     turn_id: &str,
     completed_at_ms: i64,
 ) -> Option<CodexTurnOutput> {
-    let item_id = item.id().to_string();
-    let mut output = rich_item_output(item)?;
-    insert_client_output_field(
-        &mut output,
-        "thread_id",
-        serde_json::Value::String(thread_id.to_string()),
-    );
-    insert_client_output_field(
-        &mut output,
-        "turn_id",
-        serde_json::Value::String(turn_id.to_string()),
-    );
-    insert_client_output_field(&mut output, "item_id", serde_json::Value::String(item_id));
-    insert_client_output_field(
-        &mut output,
+    lifecycle_item_output(
+        item,
+        thread_id,
+        turn_id,
         "completed_at_ms",
-        serde_json::Value::Number(completed_at_ms.into()),
-    );
-    insert_client_output_field(
-        &mut output,
-        "lifecycle",
-        serde_json::Value::String("completed".to_string()),
-    );
-    Some(output)
+        completed_at_ms,
+        "completed",
+    )
 }
 
 pub(crate) fn manual_compaction_completed_output(
@@ -518,7 +514,7 @@ pub(crate) fn materialize_terminal_turn_error_payload(
         "will_retry": false,
         "additional_details": additional_details,
     });
-    if provider_authentication_failed(message, None) {
+    if provider_authentication_failed(message) {
         value["failure_code"] =
             serde_json::Value::String(PROVIDER_AUTHENTICATION_FAILURE_CODE.to_string());
     }

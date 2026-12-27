@@ -3,6 +3,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const net = require("node:net");
 const path = require("node:path");
+const { stringValue } = require("./projection/values.cjs");
 
 const CONNECT_TIMEOUT_MS = 7_000;
 const COMMAND_TIMEOUT_MS = 7_000;
@@ -513,10 +514,6 @@ function normalizedState(value) {
     startNewShellAvailable: state.start_new_shell_available === true || state.startNewShellAvailable === true,
     launchLabel: stringValue(state.launch_label ?? state.launchLabel),
   };
-}
-
-function stringValue(value) {
-  return typeof value === "string" ? value.trim() : "";
 }
 
 module.exports = { createProcessViewerManager };

@@ -667,12 +667,6 @@ class SwipeDetector {
   private lastFired: { at: number; direction: -1 | 1 } | null = null;
   private threshold = 0;
 
-  reset(): void {
-    this.samples = [];
-    this.ineligibleSince = null;
-    this.lostAt = null;
-  }
-
   update(position: Point, now: number, eligible: boolean, threshold: number, speed: number, pose: HandPose): -1 | 0 | 1 {
     this.lostAt = null;
     this.threshold = threshold;

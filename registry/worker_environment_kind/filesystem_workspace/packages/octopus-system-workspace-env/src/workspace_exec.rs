@@ -9,7 +9,10 @@ use octopus_tool_handlers::{
 };
 use octopus_worker_env::{ExecRequest, ProjectedSandbox, WorkerEnvError, WorkerEnvironmentId};
 
-use crate::workspace_fs::{relative_room_path, resolve_room_path};
+use crate::workspace_fs::{
+    bounded_optional_u64_argument, bounded_optional_usize_argument, display_room_path,
+    optional_bool_argument, resolve_room_path,
+};
 use crate::{WorkspaceHandlerConfig, WorkspaceOperation, workspace_handler_config};
 
 pub struct WorkspaceExecHandler;
@@ -184,30 +187,7 @@ pub(crate) async fn write_stdin(
             ),
         });
     }
-    let yield_default = required_handler_u64(
-        tool_id,
-        config.default_yield_time_ms,
-        "default_yield_time_ms",
-    )?;
-    let yield_max = required_handler_u64(tool_id, config.max_yield_time_ms, "max_yield_time_ms")?;
-    let output_default = required_handler_usize(
-        tool_id,
-        config.default_max_output_bytes,
-        "default_max_output_bytes",
-    )?;
-    let output_max = required_handler_usize(tool_id, config.max_output_bytes, "max_output_bytes")?;
-    let yield_time_ms =
-        bounded_optional_u64_argument(tool_id, &call.arguments, "yield_time_ms", 0, u64::MAX)?
-            .unwrap_or(yield_default)
-            .min(yield_max);
-    let max_output_bytes = bounded_optional_usize_argument(
-        tool_id,
-        &call.arguments,
-        "max_output_bytes",
-        1,
-        output_max,
-    )?
-    .unwrap_or(output_default);
+    let (yield_time_ms, max_output_bytes) = poll_limits(tool_id, &call.arguments, config)?;
     let poll = manager
         .write_and_poll(
             worker_environment_id,
@@ -301,7 +281,7 @@ pub(crate) async fn process_list(
         })?
         .into_iter()
         .map(|process| {
-            Ok(serde_json::json!({
+            serde_json::json!({
                 "process_id": process.process_id,
                 "running": process.running,
                 "exited": process.exited,
@@ -313,10 +293,10 @@ pub(crate) async fn process_list(
                 "pending_output_bytes": process.pending_output_bytes,
                 "next_source_seq": process.next_source_seq,
                 "tty": process.tty,
-                "workdir": relative_room_path(ctx, &call.tool_id, &process.cwd)?,
-            }))
+                "workdir": display_room_path(&ctx.room_root, process.cwd.as_path()),
+            })
         })
-        .collect::<Result<Vec<_>, ToolHandlerError>>()?;
+        .collect::<Vec<_>>();
     Ok(ToolHandlerResult::new(serde_json::json!({
         "result": "processes_listed",
         "worker_environment_id": worker_environment_id.as_str(),
@@ -416,7 +396,7 @@ pub(crate) fn persistent_poll_result(
         "completed": result == "command_finished",
         "process_id": poll.process_id,
         "continuation_available": poll.continuation_available,
-        "workdir": relative_room_path(ctx, tool_id, &poll.cwd)?,
+        "workdir": display_room_path(&ctx.room_root, poll.cwd.as_path()),
         "tty": poll.tty,
         "output": {
             "chunks": chunks,
@@ -481,7 +461,7 @@ async fn run_command(
         Ok(out) => Ok(ToolHandlerResult::new(serde_json::json!({
             "result": if out.timed_out { "command_timed_out" } else { "command_finished" },
             "completed": !out.timed_out,
-            "workdir": relative_room_path(ctx, tool_id, &cwd)?,
+            "workdir": display_room_path(&ctx.room_root, cwd.as_path()),
             "output": command_output(&out),
         }))),
         Err(WorkerEnvError::ExecFailedWithOutput { reason, captured }) => {
@@ -500,7 +480,7 @@ async fn run_command(
             let details = serde_json::json!({
                 "result": if captured.cancelled { "command_cancelled" } else { "command_failed" },
                 "completed": false,
-                "workdir": relative_room_path(ctx, tool_id, &cwd)?,
+                "workdir": display_room_path(&ctx.room_root, cwd.as_path()),
                 "effect_status": "unknown",
                 "output": output,
             });
@@ -703,76 +683,4 @@ fn required_handler_usize(
         tool_id: tool_id.to_string(),
         reason: format!("handler_config is missing '{name}'"),
     })
-}
-
-fn bounded_optional_u64_argument(
-    tool_id: &str,
-    arguments: &serde_json::Value,
-    name: &str,
-    minimum: u64,
-    maximum: u64,
-) -> Result<Option<u64>, ToolHandlerError> {
-    match arguments.get(name) {
-        None | Some(serde_json::Value::Null) => Ok(None),
-        Some(serde_json::Value::Number(value)) => value
-            .as_u64()
-            .filter(|value| (minimum..=maximum).contains(value))
-            .map(Some)
-            .ok_or_else(|| ToolHandlerError::InvalidArguments {
-                tool_id: tool_id.to_string(),
-                reason: format!(
-                    "arguments field '{name}' must be an integer between {minimum} and {maximum}"
-                ),
-            }),
-        Some(_) => Err(ToolHandlerError::InvalidArguments {
-            tool_id: tool_id.to_string(),
-            reason: format!(
-                "arguments field '{name}' must be an integer between {minimum} and {maximum}"
-            ),
-        }),
-    }
-}
-
-fn bounded_optional_usize_argument(
-    tool_id: &str,
-    arguments: &serde_json::Value,
-    name: &str,
-    minimum: usize,
-    maximum: usize,
-) -> Result<Option<usize>, ToolHandlerError> {
-    match arguments.get(name) {
-        None | Some(serde_json::Value::Null) => Ok(None),
-        Some(serde_json::Value::Number(value)) => value
-            .as_u64()
-            .and_then(|value| usize::try_from(value).ok())
-            .filter(|value| (minimum..=maximum).contains(value))
-            .map(Some)
-            .ok_or_else(|| ToolHandlerError::InvalidArguments {
-                tool_id: tool_id.to_string(),
-                reason: format!(
-                    "arguments field '{name}' must be an integer between {minimum} and {maximum}"
-                ),
-            }),
-        Some(_) => Err(ToolHandlerError::InvalidArguments {
-            tool_id: tool_id.to_string(),
-            reason: format!(
-                "arguments field '{name}' must be an integer between {minimum} and {maximum}"
-            ),
-        }),
-    }
-}
-
-fn optional_bool_argument(
-    tool_id: &str,
-    arguments: &serde_json::Value,
-    name: &str,
-) -> Result<Option<bool>, ToolHandlerError> {
-    match arguments.get(name) {
-        None | Some(serde_json::Value::Null) => Ok(None),
-        Some(serde_json::Value::Bool(value)) => Ok(Some(*value)),
-        Some(_) => Err(ToolHandlerError::InvalidArguments {
-            tool_id: tool_id.to_string(),
-            reason: format!("arguments field '{name}' must be a boolean"),
-        }),
-    }
 }

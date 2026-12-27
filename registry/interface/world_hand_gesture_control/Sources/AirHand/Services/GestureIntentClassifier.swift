@@ -3,8 +3,6 @@ import Foundation
 struct GestureIntentClassifier {
     static func classify(
         curls: FingerCurls,
-        indexPinchScore: Double,
-        middlePinchScore: Double,
         previous: GestureName = .none
     ) -> GestureName {
         let topCurls = [curls.index, curls.middle, curls.ring, curls.little]

@@ -25,16 +25,22 @@ private enum CalibrationCursorTarget {
 }
 
 final class AppModel: ObservableObject {
-    @Published var settings = AppSettings()
+    @Published var settings: AppSettings
     @Published var snapshot = EngineSnapshot.stopped
     @Published var permissionMessage = ""
-    @Published var isCalibrating = false
+    @Published var isCalibrating = false {
+        didSet { syncProcessingSnapshot() }
+    }
     @Published var calibrationProgress: Double = 0
     @Published var calibrationMessage = "Not calibrated"
     @Published var trainingMessage = "No training takes"
     @Published var trainingTakeCount = 0
-    @Published var isRecordingTargetPath = false
-    @Published var isRecordingHandTake = false
+    @Published var isRecordingTargetPath = false {
+        didSet { syncProcessingSnapshot() }
+    }
+    @Published var isRecordingHandTake = false {
+        didSet { syncProcessingSnapshot() }
+    }
 
     @Published private(set) var droppedFrames: Int = 0
 
@@ -57,6 +63,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private struct ProcessingSnapshot {
+        let settings: GestureSettingsSnapshot
+        let isCalibrating: Bool
+        let isRecordingTargetPath: Bool
+        let isRecordingHandTake: Bool
+    }
+
     private let detector = HandPoseDetector()
     private let engine = GestureEngine()
     private let mouse = MouseDriver()
@@ -65,11 +78,13 @@ final class AppModel: ObservableObject {
     private let hud = HudOverlayController()
     private let processingQueue = DispatchQueue(label: "airhand.vision.processing", qos: .userInteractive)
     private let frameLock = NSLock()
+    private var processingSnapshot: ProcessingSnapshot
     private var processingFrame = false
     private var nextVisionFrameTime: TimeInterval = 0
     private var lastSnapshotPublishTime: TimeInterval = 0
     private var lastPermissionRefreshTime: TimeInterval = 0
     private var droppedFrameTotal = 0
+    private var expectedInputSourceChange: String?
     private var cancellables: Set<AnyCancellable> = []
     private var calibrationPhase: MotionCalibrationPhase = .idle
     private var topCalibrationSamples: [CGPoint] = []
@@ -89,10 +104,23 @@ final class AppModel: ObservableObject {
     private var reportedGesture: GestureName = .none
 
     init() {
+        let initialSettings = AppSettings()
+        _settings = Published(initialValue: initialSettings)
+        processingSnapshot = ProcessingSnapshot(
+            settings: GestureSettingsSnapshot(initialSettings),
+            isCalibrating: false,
+            isRecordingTargetPath: false,
+            isRecordingHandTake: false
+        )
         engine.targetLocator = magneticTargeting
 
         settings.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+                DispatchQueue.main.async { [weak self] in
+                    self?.syncProcessingSnapshot()
+                }
+            }
             .store(in: &cancellables)
 
         camera.objectWillChange
@@ -158,6 +186,11 @@ final class AppModel: ObservableObject {
     }
 
     func inputSourceChanged() {
+        if expectedInputSourceChange == settings.inputSource {
+            expectedInputSourceChange = nil
+            return
+        }
+        expectedInputSourceChange = nil
         if isRunning {
             stop()
         }
@@ -188,13 +221,6 @@ final class AppModel: ObservableObject {
 
     func openScreenRecordingPrivacySettings() {
         windowCapture.openScreenRecordingPrivacy()
-    }
-
-    func openCameraPrivacySettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") else {
-            return
-        }
-        NSWorkspace.shared.open(url)
     }
 
     func openVideoEffectsSettings() {
@@ -228,7 +254,8 @@ final class AppModel: ObservableObject {
         refreshPermissionMessage()
         let accessibilityTrusted = mouse.isAccessibilityTrusted
 
-        engine.reset()
+        syncProcessingSnapshot()
+        resetEngineOnProcessingQueue()
         resetPerformanceCounters()
         snapshot = EngineSnapshot(
             mode: .searching,
@@ -250,8 +277,11 @@ final class AppModel: ObservableObject {
         camera.stop()
         windowCapture.stop()
         phoneStream.stop()
-        apply(action: engine.forceReleasePointer())
-        engine.reset()
+        processingQueue.async { [weak self] in
+            guard let self else { return }
+            self.apply(action: self.engine.forceReleasePointer())
+            self.engine.reset()
+        }
         resetPerformanceCounters()
         snapshot = .stopped
         hud.update(snapshot: nil, enabled: false)
@@ -264,24 +294,6 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
             self.refreshPermissionMessage()
         }
-    }
-
-    func resetAccessibilityPermission() {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-        task.arguments = ["reset", "Accessibility", "local.airhand.app"]
-
-        do {
-            try task.run()
-            task.waitUntilExit()
-        } catch {
-            permissionMessage = "\(permissionMessage) / Accessibility reset failed"
-            return
-        }
-
-        refreshPermissionMessage()
-        mouse.requestAccessibilityPermission()
-        openAccessibilityPrivacySettings()
     }
 
     func startCalibration() {
@@ -311,6 +323,7 @@ final class AppModel: ObservableObject {
     func clearCalibration() {
         cancelCalibration()
         settings.clearCalibration()
+        syncProcessingSnapshot()
         calibrationMessage = "Calibration cleared"
         emitCalibration(state: "cleared")
     }
@@ -388,7 +401,8 @@ final class AppModel: ObservableObject {
         do {
             let profile = try MotionTrainingProfileBuilder().build(examples: motionTrainingExamples)
             try settings.setMotionTraining(profile)
-            engine.reset()
+            syncProcessingSnapshot()
+            resetEngineOnProcessingQueue()
             trainingMessage = "Training saved · \(profile.exampleCount) takes"
             emitTraining(state: "saved")
         } catch {
@@ -405,6 +419,7 @@ final class AppModel: ObservableObject {
         motionTrainingExamples.removeAll(keepingCapacity: true)
         trainingTakeCount = 0
         settings.clearMotionTraining()
+        syncProcessingSnapshot()
         trainingMessage = "Training cleared"
         emitTraining(state: "cleared")
     }
@@ -457,7 +472,8 @@ final class AppModel: ObservableObject {
 
         let accessibilityTrusted = mouse.isAccessibilityTrusted
 
-        engine.reset()
+        syncProcessingSnapshot()
+        resetEngineOnProcessingQueue()
         resetPerformanceCounters()
         snapshot = EngineSnapshot(
             mode: .searching,
@@ -482,7 +498,8 @@ final class AppModel: ObservableObject {
 
         let accessibilityTrusted = mouse.isAccessibilityTrusted
 
-        engine.reset()
+        syncProcessingSnapshot()
+        resetEngineOnProcessingQueue()
         resetPerformanceCounters()
         snapshot = EngineSnapshot(
             mode: .searching,
@@ -502,6 +519,21 @@ final class AppModel: ObservableObject {
     }
 
     private func handle(sampleBuffer: CMSampleBuffer) {
+        processIncomingFrame(suppressDuringTraining: true) { minimumConfidence in
+            try self.detector.detect(in: sampleBuffer, minimumConfidence: minimumConfidence)
+        }
+    }
+
+    private func handle(cgImage: CGImage) {
+        processIncomingFrame(suppressDuringTraining: false) { minimumConfidence in
+            try self.detector.detect(in: cgImage, minimumConfidence: minimumConfidence)
+        }
+    }
+
+    private func processIncomingFrame(
+        suppressDuringTraining: Bool,
+        detect: @escaping (Float) throws -> HandPoseFrame?
+    ) {
         let now = CACurrentMediaTime()
         var droppedFramesToPublish: Int?
 
@@ -522,8 +554,9 @@ final class AppModel: ObservableObject {
 
         processingFrame = true
         nextVisionFrameTime = now + visionFrameInterval
+        let runtime = processingSnapshot
         frameLock.unlock()
-        let minimumConfidence = Float(settings.confidenceThreshold)
+        let minimumConfidence = Float(runtime.settings.confidenceThreshold)
 
         processingQueue.async {
             defer {
@@ -532,18 +565,22 @@ final class AppModel: ObservableObject {
                 self.frameLock.unlock()
             }
 
+            let shouldApply = suppressDuringTraining
+                ? (!runtime.isCalibrating && !runtime.isRecordingTargetPath && !runtime.isRecordingHandTake)
+                : !runtime.isCalibrating
+
             do {
-                guard let frame = try self.detector.detect(in: sampleBuffer, minimumConfidence: minimumConfidence) else {
+                guard let frame = try detect(minimumConfidence) else {
                     let output = self.engine.lostHand(now: CACurrentMediaTime())
-                    if !self.isCalibrating && !self.isRecordingTargetPath && !self.isRecordingHandTake {
+                    if shouldApply {
                         self.apply(action: output.action)
                     }
                     self.publish(snapshot: output.snapshot, now: now)
                     return
                 }
 
-                let output = self.engine.process(frame: frame, settings: self.settings)
-                if !self.isCalibrating && !self.isRecordingTargetPath && !self.isRecordingHandTake {
+                let output = self.engine.process(frame: frame, settings: runtime.settings)
+                if shouldApply {
                     self.apply(action: output.action)
                 }
                 self.publish(snapshot: output.snapshot, now: frame.timestamp)
@@ -566,68 +603,21 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func handle(cgImage: CGImage) {
-        let now = CACurrentMediaTime()
-        var droppedFramesToPublish: Int?
-
+    private func syncProcessingSnapshot() {
+        let next = ProcessingSnapshot(
+            settings: GestureSettingsSnapshot(settings),
+            isCalibrating: isCalibrating,
+            isRecordingTargetPath: isRecordingTargetPath,
+            isRecordingHandTake: isRecordingHandTake
+        )
         frameLock.lock()
-        if processingFrame || now < nextVisionFrameTime {
-            droppedFrameTotal += 1
-            if droppedFrameTotal == 1 || droppedFrameTotal % 30 == 0 {
-                droppedFramesToPublish = droppedFrameTotal
-            }
-            frameLock.unlock()
-            if let droppedFramesToPublish {
-                DispatchQueue.main.async {
-                    self.droppedFrames = droppedFramesToPublish
-                }
-            }
-            return
-        }
-
-        processingFrame = true
-        nextVisionFrameTime = now + visionFrameInterval
+        processingSnapshot = next
         frameLock.unlock()
-        let minimumConfidence = Float(settings.confidenceThreshold)
+    }
 
-        processingQueue.async {
-            defer {
-                self.frameLock.lock()
-                self.processingFrame = false
-                self.frameLock.unlock()
-            }
-
-            do {
-                guard let frame = try self.detector.detect(in: cgImage, minimumConfidence: minimumConfidence) else {
-                    let output = self.engine.lostHand(now: CACurrentMediaTime())
-                    if !self.isCalibrating {
-                        self.apply(action: output.action)
-                    }
-                    self.publish(snapshot: output.snapshot, now: now)
-                    return
-                }
-
-                let output = self.engine.process(frame: frame, settings: self.settings)
-                if !self.isCalibrating {
-                    self.apply(action: output.action)
-                }
-                self.publish(snapshot: output.snapshot, now: frame.timestamp)
-            } catch {
-                DispatchQueue.main.async {
-                    self.snapshot = EngineSnapshot(
-                        mode: .unavailable,
-                        gesture: .none,
-                        confidence: 0,
-                        palmCenter: nil,
-                        cursorPoint: nil,
-                        curls: FingerCurls(),
-                        landmarks: [:],
-                        message: "Vision failed: \(error.localizedDescription)",
-                        desktopDescription: DisplayMapper().desktopDescription,
-                        lastAction: self.snapshot.lastAction
-                    )
-                }
-            }
+    private func resetEngineOnProcessingQueue() {
+        processingQueue.async { [weak self] in
+            self?.engine.reset()
         }
     }
 
@@ -635,17 +625,22 @@ final class AppModel: ObservableObject {
         frameLock.lock()
         processingFrame = false
         nextVisionFrameTime = 0
+        lastSnapshotPublishTime = 0
         droppedFrameTotal = 0
         frameLock.unlock()
 
-        lastSnapshotPublishTime = 0
         lastPermissionRefreshTime = 0
         droppedFrames = 0
     }
 
     private func publish(snapshot next: EngineSnapshot, now: TimeInterval, force: Bool = false) {
-        guard force || now - lastSnapshotPublishTime >= snapshotPublishInterval else { return }
-        lastSnapshotPublishTime = now
+        frameLock.lock()
+        let shouldPublish = force || now - lastSnapshotPublishTime >= snapshotPublishInterval
+        if shouldPublish {
+            lastSnapshotPublishTime = now
+        }
+        frameLock.unlock()
+        guard shouldPublish else { return }
 
         DispatchQueue.main.async {
             self.snapshot = next
@@ -718,6 +713,45 @@ final class AppModel: ObservableObject {
         trainingMessage = "Recording cursor path · \(trainingTargetPath.count)"
     }
 
+    private struct CalibrationRailSpec {
+        let name: String
+        let capitalizedName: String
+        let startAnchor: String
+        let waitProgress: Double
+        let recordBaseProgress: Double
+        let recordMaxProgress: Double
+        let failProgress: Double
+        let waitPhase: MotionCalibrationPhase
+        let recordPhase: MotionCalibrationPhase
+        let startTarget: CalibrationCursorTarget
+        let samples: ReferenceWritableKeyPath<AppModel, [CGPoint]>
+        let nextStage: (phase: MotionCalibrationPhase, endTarget: CalibrationCursorTarget, progress: Double, message: String)?
+    }
+
+    private static let middleRail = CalibrationRailSpec(
+        name: "middle", capitalizedName: "Middle", startAnchor: "left center",
+        waitProgress: 0.03, recordBaseProgress: 0.06, recordMaxProgress: 0.30, failProgress: 0,
+        waitPhase: .waitingMiddleOpen, recordPhase: .recordingMiddle, startTarget: .middleStart,
+        samples: \.middleCalibrationSamples,
+        nextStage: (.waitingTopOpen, .middleEnd, 0.34, "Middle saved. Open palm for top rail")
+    )
+
+    private static let topRail = CalibrationRailSpec(
+        name: "top", capitalizedName: "Top", startAnchor: "left top",
+        waitProgress: 0.36, recordBaseProgress: 0.40, recordMaxProgress: 0.64, failProgress: 0.34,
+        waitPhase: .waitingTopOpen, recordPhase: .recordingTop, startTarget: .topStart,
+        samples: \.topCalibrationSamples,
+        nextStage: (.waitingBottomOpen, .topEnd, 0.68, "Top saved. Open palm for bottom rail")
+    )
+
+    private static let bottomRail = CalibrationRailSpec(
+        name: "bottom", capitalizedName: "Bottom", startAnchor: "left bottom",
+        waitProgress: 0.70, recordBaseProgress: 0.74, recordMaxProgress: 0.98, failProgress: 0.70,
+        waitPhase: .waitingBottomOpen, recordPhase: .recordingBottom, startTarget: .bottomStart,
+        samples: \.bottomCalibrationSamples,
+        nextStage: nil
+    )
+
     private func advanceMotionCalibration(with next: EngineSnapshot, now: TimeInterval) {
         guard isCalibrating else { return }
 
@@ -729,113 +763,62 @@ final class AppModel: ObservableObject {
             calibrationMessage = "Open palm to start middle rail"
             calibrationProgress = 0
         case .waitingMiddleOpen:
-            calibrationProgress = 0.03
-            if next.palmCenter == nil {
-                calibrationMessage = "Show hand, then open palm for middle rail"
-            } else {
-                calibrationMessage = "Open palm: middle rail starts at left center"
-            }
-
-            if next.palmCenter != nil, calibrationPoseHeld(.openPalm, now: now) {
-                middleCalibrationSamples.removeAll(keepingCapacity: true)
-                if let palm = next.palmCenter {
-                    middleCalibrationSamples.append(palm)
-                }
-                calibrationPhase = .recordingMiddle
-                moveCalibrationCursor(to: .middleStart)
-                calibrationMessage = "Move middle rail to the right, then close fist"
-            }
+            advanceCalibrationWait(Self.middleRail, next: next, now: now)
         case .recordingMiddle:
-            if let palm = next.palmCenter, calibrationPose != .closedPalm {
-                middleCalibrationSamples.append(palm)
-            }
-            calibrationProgress = min(0.30, 0.06 + Double(middleCalibrationSamples.count) / 110 * 0.24)
-            calibrationMessage = "Recording middle rail: close fist at the right edge"
-
-            if calibrationPoseHeld(.closedPalm, now: now) {
-                guard middleCalibrationSamples.count >= minimumCalibrationSamples else {
-                    middleCalibrationSamples.removeAll(keepingCapacity: true)
-                    calibrationPhase = .waitingMiddleOpen
-                    calibrationProgress = 0
-                    calibrationMessage = "Middle rail failed: move wider, open palm again"
-                    return
-                }
-
-                calibrationPhase = .waitingTopOpen
-                calibrationPose = .other
-                calibrationPoseChangedAt = now
-                moveCalibrationCursor(to: .middleEnd)
-                calibrationProgress = 0.34
-                calibrationMessage = "Middle saved. Open palm for top rail"
-            }
+            advanceCalibrationRecord(Self.middleRail, next: next, now: now)
         case .waitingTopOpen:
-            calibrationProgress = 0.36
-            if next.palmCenter == nil {
-                calibrationMessage = "Show hand, then open palm for top rail"
-            } else {
-                calibrationMessage = "Open palm: top rail starts at left top"
-            }
-
-            if next.palmCenter != nil, calibrationPoseHeld(.openPalm, now: now) {
-                topCalibrationSamples.removeAll(keepingCapacity: true)
-                if let palm = next.palmCenter {
-                    topCalibrationSamples.append(palm)
-                }
-                calibrationPhase = .recordingTop
-                moveCalibrationCursor(to: .topStart)
-                calibrationMessage = "Move top rail to the right, then close fist"
-            }
+            advanceCalibrationWait(Self.topRail, next: next, now: now)
         case .recordingTop:
-            if let palm = next.palmCenter, calibrationPose != .closedPalm {
-                topCalibrationSamples.append(palm)
-            }
-            calibrationProgress = min(0.64, 0.40 + Double(topCalibrationSamples.count) / 110 * 0.24)
-            calibrationMessage = "Recording top rail: close fist at the right edge"
-
-            if calibrationPoseHeld(.closedPalm, now: now) {
-                guard topCalibrationSamples.count >= minimumCalibrationSamples else {
-                    topCalibrationSamples.removeAll(keepingCapacity: true)
-                    calibrationPhase = .waitingTopOpen
-                    calibrationProgress = 0.34
-                    calibrationMessage = "Top rail failed: move wider, open palm again"
-                    return
-                }
-
-                calibrationPhase = .waitingBottomOpen
-                calibrationPose = .other
-                calibrationPoseChangedAt = now
-                moveCalibrationCursor(to: .topEnd)
-                calibrationProgress = 0.68
-                calibrationMessage = "Top saved. Open palm for bottom rail"
-            }
+            advanceCalibrationRecord(Self.topRail, next: next, now: now)
         case .waitingBottomOpen:
-            calibrationProgress = 0.70
-            if next.palmCenter == nil {
-                calibrationMessage = "Show hand, then open palm for bottom rail"
-            } else {
-                calibrationMessage = "Open palm: bottom rail starts at left bottom"
-            }
-
-            if next.palmCenter != nil, calibrationPoseHeld(.openPalm, now: now) {
-                bottomCalibrationSamples.removeAll(keepingCapacity: true)
-                if let palm = next.palmCenter {
-                    bottomCalibrationSamples.append(palm)
-                }
-                calibrationPhase = .recordingBottom
-                moveCalibrationCursor(to: .bottomStart)
-                calibrationMessage = "Move bottom rail to the right, then close fist"
-            }
+            advanceCalibrationWait(Self.bottomRail, next: next, now: now)
         case .recordingBottom:
-            if let palm = next.palmCenter, calibrationPose != .closedPalm {
-                bottomCalibrationSamples.append(palm)
-            }
-            calibrationProgress = min(0.98, 0.74 + Double(bottomCalibrationSamples.count) / 110 * 0.24)
-            calibrationMessage = "Recording bottom rail: close fist at the right edge"
-
-            if calibrationPoseHeld(.closedPalm, now: now) {
-                finishMotionCalibration()
-            }
+            advanceCalibrationRecord(Self.bottomRail, next: next, now: now)
         }
+    }
+
+    private func advanceCalibrationWait(_ rail: CalibrationRailSpec, next: EngineSnapshot, now: TimeInterval) {
+        calibrationProgress = rail.waitProgress
+        calibrationMessage = next.palmCenter == nil
+            ? "Show hand, then open palm for \(rail.name) rail"
+            : "Open palm: \(rail.name) rail starts at \(rail.startAnchor)"
+
+        if let palm = next.palmCenter, calibrationPoseHeld(.openPalm, now: now) {
+            self[keyPath: rail.samples].removeAll(keepingCapacity: true)
+            self[keyPath: rail.samples].append(palm)
+            calibrationPhase = rail.recordPhase
+            moveCalibrationCursor(to: rail.startTarget)
+            calibrationMessage = "Move \(rail.name) rail to the right, then close fist"
+        }
+    }
+
+    private func advanceCalibrationRecord(_ rail: CalibrationRailSpec, next: EngineSnapshot, now: TimeInterval) {
+        if let palm = next.palmCenter, calibrationPose != .closedPalm {
+            self[keyPath: rail.samples].append(palm)
+        }
+        let sampleCount = self[keyPath: rail.samples].count
+        calibrationProgress = min(rail.recordMaxProgress, rail.recordBaseProgress + Double(sampleCount) / 110 * 0.24)
+        calibrationMessage = "Recording \(rail.name) rail: close fist at the right edge"
+
+        guard calibrationPoseHeld(.closedPalm, now: now) else { return }
+        guard let nextStage = rail.nextStage else {
+            finishMotionCalibration()
+            return
+        }
+        guard sampleCount >= minimumCalibrationSamples else {
+            self[keyPath: rail.samples].removeAll(keepingCapacity: true)
+            calibrationPhase = rail.waitPhase
+            calibrationProgress = rail.failProgress
+            calibrationMessage = "\(rail.capitalizedName) rail failed: move wider, open palm again"
+            return
+        }
+
+        calibrationPhase = nextStage.phase
+        calibrationPose = .other
+        calibrationPoseChangedAt = now
+        moveCalibrationCursor(to: nextStage.endTarget)
+        calibrationProgress = nextStage.progress
+        calibrationMessage = nextStage.message
     }
 
     private func updateCalibrationPose(with snapshot: EngineSnapshot, now: TimeInterval) {
@@ -868,7 +851,8 @@ final class AppModel: ObservableObject {
             )
             try settings.setMotionCalibration(profile)
             settings.controlModeID = ControlMode.smartWalk.rawValue
-            engine.reset()
+            syncProcessingSnapshot()
+            resetEngineOnProcessingQueue()
             isCalibrating = false
             calibrationPhase = .idle
             calibrationProgress = 1
@@ -955,7 +939,10 @@ final class AppModel: ObservableObject {
                 if resume {
                     stop()
                 }
-                settings.inputSource = source
+                if settings.inputSource != source {
+                    expectedInputSourceChange = source
+                    settings.inputSource = source
+                }
                 refreshCurrentSource()
                 if resume {
                     start()
@@ -1071,6 +1058,7 @@ final class AppModel: ObservableObject {
         if let value = numbers["scroll_sensitivity"] { settings.scrollSensitivity = value }
         if let value = numbers["camera_margin_x"] { settings.cameraMarginX = value }
         if let value = numbers["camera_margin_y"] { settings.cameraMarginY = value }
+        syncProcessingSnapshot()
     }
 
     private func interfaceStatus() -> [String: Any] {

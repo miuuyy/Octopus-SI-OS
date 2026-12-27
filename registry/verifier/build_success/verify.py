@@ -11,6 +11,7 @@ def main():
         value = None
     body = value.get("body") if isinstance(value, dict) else None
     output = body.get("output") if isinstance(body, dict) else None
+    exit_code = output.get("exit_code") if isinstance(output, dict) else None
     correlation_id = value.get("correlation_id") if isinstance(value, dict) else None
     correlation_id_is_valid = (
         correlation_id is None
@@ -30,7 +31,8 @@ def main():
         and isinstance(body, dict)
         and body.get("result") == "command_finished"
         and isinstance(output, dict)
-        and output.get("exit_code") == 0
+        and type(exit_code) is int
+        and exit_code == 0
     )
     print(json.dumps({
         "passed": passed,

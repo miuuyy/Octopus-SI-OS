@@ -275,6 +275,29 @@ async fn invoke(
     serde_json::from_slice(&outputs[0].read_payload_bytes().unwrap()).unwrap()
 }
 
+fn test_tool_environment(
+    interface_dir: PathBuf,
+    var_dir: PathBuf,
+    durable_var_dir: PathBuf,
+    client_secret: PathBuf,
+) -> ToolProcessEnvironment {
+    ToolProcessEnvironment {
+        interface: InterfaceId::new(DOOR),
+        interface_dir,
+        descriptor_snapshot: None,
+        var_dir,
+        durable_var_dir: Some(durable_var_dir),
+        host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
+            max_control_frame_bytes: 1024 * 1024,
+            max_stderr_bytes: 256 * 1024,
+            max_manifest_bytes: 1024 * 1024,
+            max_payload_bytes: 64 * 1024 * 1024,
+        },
+        private_reads: BTreeMap::from([("secrets/remote-exec.auth".to_string(), client_secret)]),
+        root_slots: BTreeMap::new(),
+    }
+}
+
 fn reserve_address() -> SocketAddr {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.local_addr().unwrap()
@@ -362,21 +385,7 @@ async fn formed_remote_room_executes_and_reads_and_writes_through_the_exec_serve
     WorkerEnvironmentRecordStore::new(&interface_var)
         .activate(&formation, 1)
         .unwrap();
-    let tool_environment = ToolProcessEnvironment {
-        interface: InterfaceId::new(DOOR),
-        interface_dir,
-        descriptor_snapshot: None,
-        var_dir: interface_var.clone(),
-        durable_var_dir: Some(durable_var.clone()),
-        host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
-            max_control_frame_bytes: 1024 * 1024,
-            max_stderr_bytes: 256 * 1024,
-            max_manifest_bytes: 1024 * 1024,
-            max_payload_bytes: 64 * 1024 * 1024,
-        },
-        private_reads: BTreeMap::from([("secrets/remote-exec.auth".to_string(), client_secret)]),
-        root_slots: BTreeMap::new(),
-    };
+    let tool_environment = test_tool_environment(interface_dir, interface_var.clone(), durable_var.clone(), client_secret);
     let room = RemoteExecRoom::new(tool_environment.clone());
 
     let status = invoke(
@@ -754,21 +763,7 @@ async fn persistent_process_resumes_exactly_and_server_loss_requires_resolution(
     WorkerEnvironmentRecordStore::new(&interface_var)
         .activate(&formation, 1)
         .unwrap();
-    let tool_environment = ToolProcessEnvironment {
-        interface: InterfaceId::new(DOOR),
-        interface_dir,
-        descriptor_snapshot: None,
-        var_dir: interface_var,
-        durable_var_dir: Some(durable_var.clone()),
-        host_io_limits: octopus_tool_door_runtime::InterfaceHostIoLimits {
-            max_control_frame_bytes: 1024 * 1024,
-            max_stderr_bytes: 256 * 1024,
-            max_manifest_bytes: 1024 * 1024,
-            max_payload_bytes: 64 * 1024 * 1024,
-        },
-        private_reads: BTreeMap::from([("secrets/remote-exec.auth".to_string(), client_secret)]),
-        root_slots: BTreeMap::new(),
-    };
+    let tool_environment = test_tool_environment(interface_dir, interface_var, durable_var.clone(), client_secret);
 
     let room = RemoteExecRoom::new(tool_environment.clone());
     let started = invoke(

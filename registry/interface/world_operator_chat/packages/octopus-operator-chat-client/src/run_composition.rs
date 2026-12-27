@@ -472,7 +472,6 @@ pub fn plan_run_composition(request: &RunCompositionRequest) -> Result<RunCompos
             payload_artifact_bindings: request.payload_artifact_bindings.clone(),
         },
         PublicationSourceAuthority::Native { metadata: &request.metadata },
-        WriteHashAlgorithm::Blake3,
     )?;
     let mut expanded_request = request.clone();
     expanded_request.selected_tools = resolved.selection.selected_tools;
@@ -561,7 +560,7 @@ pub fn plan_run_composition(request: &RunCompositionRequest) -> Result<RunCompos
         topology = select_capability_topology(topology, &config, &[], &request.selected_tools)?;
         &[]
     };
-    let mut external = validate_external_routes(
+    let mut external = validate_external_route_shapes(
         &request.external_inputs,
         &request.external_relays,
         &request.model_outputs,
@@ -843,7 +842,6 @@ pub fn plan_run_composition(request: &RunCompositionRequest) -> Result<RunCompos
         run_content,
         format!("run:{}", identity.run_id),
     )?;
-    let mut updates = BTreeMap::new();
     let planned_descriptors = writes.iter().chain(&run_writes).collect::<Vec<_>>();
     require_ee_admission(
         roots,
@@ -859,17 +857,14 @@ pub fn plan_run_composition(request: &RunCompositionRequest) -> Result<RunCompos
         &[],
         &planned_descriptors,
     )?;
-    plan_policy_requirement(
+    let required_policy_updates: Vec<_> = plan_worker_ceiling_interface_update(
         interface_root
             .join(parent.worker.as_str())
             .join("policy.json"),
-        "/ceiling/interfaces",
-        "/ceiling/tools",
-        &[receive_interface_id.clone()],
-        &[],
-        &mut updates,
-    )?;
-    let required_policy_updates = finish_policy_updates(updates)?;
+        &receive_interface_id,
+    )?
+    .into_iter()
+    .collect();
     let checkpoint = parent
         .checkpoint(&runtime.checkpoint)
         .ok_or("metadata checkpoint is absent from parent record")?;
@@ -1312,79 +1307,51 @@ fn checked_new_write(
     })
 }
 
-struct PolicyDraft {
-    before: Vec<u8>,
-    value: Value,
-    interfaces: BTreeSet<String>,
-    tools: BTreeSet<String>,
-}
-
-fn plan_policy_requirement(
+fn plan_worker_ceiling_interface_update(
     path: PathBuf,
-    interface_pointer: &str,
-    tool_pointer: &str,
-    interfaces: &[String],
-    tools: &[String],
-    drafts: &mut BTreeMap<PathBuf, PolicyDraft>,
-) -> Result<(), String> {
-    if !drafts.contains_key(&path) {
-        let before = std::fs::read(&path)
-            .map_err(|e| format!("policy '{}' cannot be read: {e}", path.display()))?;
-        let value = serde_json::from_slice(&before)
-            .map_err(|e| format!("policy '{}' is malformed: {e}", path.display()))?;
-        drafts.insert(
-            path.clone(),
-            PolicyDraft {
-                before,
-                value,
-                interfaces: BTreeSet::new(),
-                tools: BTreeSet::new(),
-            },
-        );
+    interface_id: &str,
+) -> Result<Option<RequiredPolicyUpdate>, String> {
+    let before = std::fs::read(&path)
+        .map_err(|e| format!("policy '{}' cannot be read: {e}", path.display()))?;
+    let mut value: Value = serde_json::from_slice(&before)
+        .map_err(|e| format!("policy '{}' is malformed: {e}", path.display()))?;
+    let ceiling = value
+        .get_mut("ceiling")
+        .and_then(Value::as_object_mut)
+        .ok_or("worker ceiling is absent")?;
+    for key in ["interfaces", "tools"] {
+        ceiling.entry(key).or_insert_with(|| json!([]));
     }
-    let draft = drafts.get_mut(&path).ok_or("policy draft disappeared")?;
-    if interface_pointer.starts_with("/ceiling/") {
-        let ceiling = draft
-            .value
-            .get_mut("ceiling")
-            .and_then(Value::as_object_mut)
-            .ok_or("worker ceiling is absent")?;
-        for key in ["interfaces", "tools"] {
-            ceiling.entry(key).or_insert_with(|| json!([]));
-        }
-    }
-    for (pointer, required, added) in [
-        (interface_pointer, interfaces, &mut draft.interfaces),
-        (tool_pointer, tools, &mut draft.tools),
-    ] {
-        let Some(value) = draft.value.pointer_mut(pointer) else {
-            continue;
-        };
-        if value.is_null() {
-            continue;
-        }
-        let array = value
-            .as_array_mut()
-            .ok_or_else(|| format!("policy '{}' {pointer} must be an array", path.display()))?;
-        let mut allowed = array
-            .iter()
-            .map(|entry| {
-                entry.as_str().map(str::to_string).ok_or_else(|| {
-                    format!(
-                        "policy '{}' {pointer} contains a non-string",
-                        path.display()
-                    )
-                })
+    let Some(interfaces) = value.pointer_mut("/ceiling/interfaces").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let array = interfaces
+        .as_array_mut()
+        .ok_or_else(|| format!("policy '{}' /ceiling/interfaces must be an array", path.display()))?;
+    let mut allowed = array
+        .iter()
+        .map(|entry| {
+            entry.as_str().map(str::to_string).ok_or_else(|| {
+                format!("policy '{}' /ceiling/interfaces contains a non-string", path.display())
             })
-            .collect::<Result<BTreeSet<_>, _>>()?;
-        for id in required {
-            if allowed.insert(id.clone()) {
-                array.push(json!(id));
-                added.insert(id.clone());
-            }
-        }
+        })
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    if !allowed.insert(interface_id.to_string()) {
+        return Ok(None);
     }
-    Ok(())
+    array.push(json!(interface_id));
+    let content = pretty_json(&value)?;
+    serde_json::from_str::<WorkerInterfacePolicy>(&content).map_err(|e| e.to_string())?;
+    Ok(Some(RequiredPolicyUpdate {
+        write: PlannedClientWrite {
+            path,
+            content,
+            tag: "required-policy-update".into(),
+            expected_before_hash: Some(blake3::hash(&before).to_hex().to_string()),
+        },
+        added_interface_ids: vec![interface_id.to_string()],
+        added_tool_ids: Vec::new(),
+    }))
 }
 
 fn planned_descriptor(
@@ -1503,41 +1470,6 @@ fn require_ee_admission(
         }
     }
     Ok(())
-}
-
-fn finish_policy_updates(
-    drafts: BTreeMap<PathBuf, PolicyDraft>,
-) -> Result<Vec<RequiredPolicyUpdate>, String> {
-    drafts
-        .into_iter()
-        .filter(|(_, draft)| !draft.interfaces.is_empty() || !draft.tools.is_empty())
-        .map(|(path, draft)| {
-            let content = pretty_json(&draft.value)?;
-            match path.file_name().and_then(|name| name.to_str()) {
-                Some("policy.json") => {
-                    serde_json::from_str::<WorkerInterfacePolicy>(&content)
-                        .map_err(|e| e.to_string())?;
-                }
-                Some("ee_template.json") => {
-                    parse_strict::<EeTemplateDescriptor>(content.as_bytes())
-                        .map_err(|e| e.to_string())?;
-                }
-                _ => {
-                    serde_json::from_str::<EeInstance>(&content).map_err(|e| e.to_string())?;
-                }
-            }
-            Ok(RequiredPolicyUpdate {
-                write: PlannedClientWrite {
-                    path,
-                    content,
-                    tag: "required-policy-update".into(),
-                    expected_before_hash: Some(blake3::hash(&draft.before).to_hex().to_string()),
-                },
-                added_interface_ids: draft.interfaces.into_iter().collect(),
-                added_tool_ids: draft.tools.into_iter().collect(),
-            })
-        })
-        .collect()
 }
 
 fn validate_context_and_marks(

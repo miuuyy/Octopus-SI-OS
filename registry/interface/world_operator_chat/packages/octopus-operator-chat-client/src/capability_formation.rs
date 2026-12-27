@@ -22,7 +22,6 @@ pub struct CapabilityFormationRequest {
     pub worker: InterfaceId,
     pub ee_template_chain: Vec<EeTemplateId>,
     pub ee_instance_policy_narrowing: Vec<EeInstancePolicyNarrowing>,
-    pub planned_tools: Vec<ToolDescriptor>,
 }
 
 impl CapabilityFormationRequest {
@@ -38,7 +37,6 @@ impl CapabilityFormationRequest {
                 ee_template_chain.len()
             ],
             ee_template_chain,
-            planned_tools: Vec::new(),
         }
     }
 
@@ -57,13 +55,7 @@ impl CapabilityFormationRequest {
                 .into_iter()
                 .map(|layer| layer.policy_narrowing)
                 .collect(),
-            planned_tools: Vec::new(),
         }
-    }
-
-    pub fn with_planned_tools(mut self, tools: impl IntoIterator<Item = ToolDescriptor>) -> Self {
-        self.planned_tools.extend(tools);
-        self
     }
 }
 
@@ -260,7 +252,6 @@ fn form_from_registry(
         .map_err(|error| registry_error("tool", error))?;
     let tools = tool_descriptors
         .iter()
-        .chain(&request.planned_tools)
         .map(|descriptor| (ToolId::new(descriptor.id.as_str()), descriptor))
         .collect::<BTreeMap<_, _>>();
     let mut copy_lineage = CopyLineage::default();

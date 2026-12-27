@@ -140,8 +140,6 @@ impl ProviderLedgerEvidenceIndex {
             through_seq: None,
             poison: None,
             handoff_metadata_poison: HashMap::new(),
-            session_metadata_poison: HashMap::new(),
-            context_metadata_poison: HashMap::new(),
             latest_run_movement: HashMap::new(),
             first_run_placements: HashMap::new(),
             provider_run_arrivals: HashMap::new(),
@@ -774,9 +772,6 @@ impl ProviderLedgerEvidenceIndex {
                 run.as_str().to_string(),
                 provider.as_str().to_string(),
             );
-            if let Some(error) = self.context_metadata_poison.get(&context_key) {
-                return Err(error.clone());
-            }
             result.insert(
                 artifact_key.clone(),
                 BoundArtifactProvenance {
@@ -804,12 +799,6 @@ impl ProviderLedgerEvidenceIndex {
         self.catch_up()?;
         let mut result = BTreeMap::new();
         for artifact_key in artifacts {
-            if let Some(error) = self
-                .session_metadata_poison
-                .get(&(artifact_key.clone(), run.as_str().to_string()))
-            {
-                return Err(error.clone());
-            }
             result.insert(
                 artifact_key.clone(),
                 SessionSourceLedgerEvidence {

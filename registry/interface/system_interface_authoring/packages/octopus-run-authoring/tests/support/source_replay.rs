@@ -2036,38 +2036,8 @@ async fn two_calls_in_one_turn_keep_every_door_in_reach() {
     }
     let doors = |record: &RunRecord, door: &str| record.active_checkpoints.iter().filter_map(|id| record.checkpoint(id))
         .filter(|cp| cp.inbound_interface() == Some(&InterfaceId::new("provider")) && cp.outbound_interfaces().any(|id| id.as_str() == door)).count();
-    let mut fixture = CompletedInputReplayFixture::new();
-    let h = &mut fixture.handoff;
-    h.run_path = h.run_path.canonicalize().unwrap();
-    h.ctx.root_slots.insert("run_records_root".into(), h.run_path.parent().unwrap().to_path_buf());
-    h.granted_mark_outcomes.insert("tool.result.received".into());
-    h.granted_tools.insert("search".into());
-    let receiving = |tool: &str| serde_json::from_value::<RequiredVerifiedArtifact>(json!({
-        "mark":"tool.result.received","artifact_label":format!("{tool}.result"),"verifier":"result_correspondence","params":{}
-    })).unwrap();
-    let tool = h.config.checkpoints.iter_mut().find(|cp| cp.name == "tool").unwrap();
-    tool.outbound_interface_bindings = vec![AuthoredInterfaceBinding::all("result_room".into())];
-    tool.result_receiving.insert("read".into(), receiving("read"));
-    let mut search = tool.clone();
-    search.name = "search".into();
-    search.outbound_interface_bindings = vec![AuthoredInterfaceBinding::all("search_room".into())];
-    search.required_verified_artifacts[0].params = json!({"tools":["search"]});
-    search.result_receiving = BTreeMap::from([("search".into(), receiving("search"))]);
-    h.config.checkpoints.push(search.clone());
-    h.bound_topology.checkpoints = h.config.checkpoints.clone();
-    let mut seed: serde_json::Value = serde_json::from_slice(&std::fs::read(&h.run_path).unwrap()).unwrap();
-    seed["interface_state"]["provider"][RUN_AUTHORING_BINDING] = serde_json::to_value(&h.bound_topology).unwrap();
-    seed["checkpoints"].as_array_mut().unwrap().iter_mut().find(|cp| cp["id"] == "tool").unwrap()["outbound_interface_bindings"] =
-        json!([AuthoredInterfaceBinding::all("result_room".into())]);
-    seed["checkpoints"].as_array_mut().unwrap().push(materialize_checkpoint(&search, "search", &h.config.run, &[]));
-    seed["active_checkpoints"].as_array_mut().unwrap().push(json!("search"));
-    seed["interface_state"]["provider"]["frontier_checkpoint_ids"].as_array_mut().unwrap().push(json!("search"));
-    let initial = serde_json::to_vec(&seed).unwrap();
-    std::fs::write(&h.run_path, &initial).unwrap();
-    h.state.try_lock().unwrap().run_record_bytes = initial.clone();
-    fixture.rows.clear();
-    let input_file = fixture.input_file.clone();
-    fixture.edge(&initial, &"input".into(), &input_file, "provider".into(), MovementKind::InterfaceOutbound);
+    let mut fixture = parallel_call_fixture();
+    let initial = std::fs::read(&fixture.handoff.run_path).unwrap();
     let mut context = current_context_artifacts(&RunRecord::from_bytes(&initial).unwrap(), &fixture.handoff.config).unwrap();
     append_artifact(&mut context, fixture.input.id.clone());
     let (first, first_call) = call_through(&mut fixture, "tool", "read", &context);
@@ -2373,8 +2343,6 @@ async fn an_earlier_parallel_call_whose_result_arrives_last_is_covered_by_the_an
     let expected = vec![first.clone(), second.clone(), later_result.clone(), update.clone()];
     let mut state = fixture.handoff.state.try_lock().unwrap().clone();
     assert_eq!(state.result_rebase.as_ref(), Some(&expected), "the published call opens the rebase of its own result");
-    let payload = std::fs::read(fixture.handoff.var_dir.join("result-read-a")).ok();
-    drop(payload);
     let (_, result_payload) = read_pinned_artifact_from_cache(&fixture.handoff.ctx.blobs_dir,
         fixture.handoff.ctx.required_host_io_limits().unwrap(), &earlier_result).unwrap();
     append_session_payload(&mut state.session_context, "read.result", &result_payload, &earlier_result, Some(earlier), "exact result input").unwrap();
@@ -2506,8 +2474,7 @@ async fn a_foreign_advance_is_consumed_in_one_write_and_an_unproven_one_fails_cl
         && row.to == Endpoint::Interface("provider".into())).count(), 0, "no result is delivered twice");
 }
 
-#[tokio::test]
-async fn a_terminal_call_rides_one_write_until_its_result_is_consumed() {
+fn single_door_result_fixture() -> CompletedInputReplayFixture {
     let mut fixture = CompletedInputReplayFixture::new();
     let h = &mut fixture.handoff;
     h.run_path = h.run_path.canonicalize().unwrap();
@@ -2532,6 +2499,12 @@ async fn a_terminal_call_rides_one_write_until_its_result_is_consumed() {
     fixture.rows.clear();
     let input_file = fixture.input_file.clone();
     fixture.edge(&initial, &"input".into(), &input_file, "provider".into(), MovementKind::InterfaceOutbound);
+    fixture
+}
+
+#[tokio::test]
+async fn a_terminal_call_rides_one_write_until_its_result_is_consumed() {
+    let mut fixture = single_door_result_fixture();
     let call = fixture.output(true, true, true);
     assert!(call.pending_handoff.deferred_publication && call.pending_handoff.context_publication.is_some());
     let call_id = call.pending_handoff.items[0].artifact_id.clone();
@@ -2739,30 +2712,7 @@ async fn operation_results_wait_per_call_and_a_gated_answer_rearms_the_same_wait
 
 #[tokio::test]
 async fn non_refreshing_write_flushes_prior_deferred_publication_and_validator_rejects_dropping_it() {
-    let mut fixture = CompletedInputReplayFixture::new();
-    let h = &mut fixture.handoff;
-    h.run_path = h.run_path.canonicalize().unwrap();
-    h.ctx.root_slots.insert("run_records_root".into(), h.run_path.parent().unwrap().to_path_buf());
-    h.granted_mark_outcomes.insert("tool.result.received".into());
-    let door = vec![AuthoredInterfaceBinding::all("result_room".into())];
-    {
-        let tool = h.config.checkpoints.iter_mut().find(|cp| cp.role == RunAuthoringCheckpointRole::ProviderToolOutput).unwrap();
-        tool.outbound_interface_bindings = door.clone();
-        tool.result_receiving.insert("read".into(), serde_json::from_value(serde_json::json!({
-            "mark":"tool.result.received","artifact_label":"read.result","verifier":"result_correspondence","params":{}
-        })).unwrap());
-    }
-    h.bound_topology.checkpoints = h.config.checkpoints.clone();
-    let mut seed: serde_json::Value = serde_json::from_slice(&std::fs::read(&h.run_path).unwrap()).unwrap();
-    seed["interface_state"]["provider"][RUN_AUTHORING_BINDING] = serde_json::to_value(&h.bound_topology).unwrap();
-    seed["checkpoints"].as_array_mut().unwrap().iter_mut().find(|cp| cp["id"] == "tool").unwrap()["outbound_interface_bindings"] =
-        serde_json::to_value(door).unwrap();
-    let initial = serde_json::to_vec(&seed).unwrap();
-    std::fs::write(&h.run_path, &initial).unwrap();
-    h.state.try_lock().unwrap().run_record_bytes = initial.clone();
-    fixture.rows.clear();
-    let input_file = fixture.input_file.clone();
-    fixture.edge(&initial, &"input".into(), &input_file, "provider".into(), MovementKind::InterfaceOutbound);
+    let mut fixture = single_door_result_fixture();
     let call = fixture.output(true, true, true);
     assert!(call.pending_handoff.deferred_publication && call.pending_handoff.context_publication.is_some());
     let call_id = call.pending_handoff.items[0].artifact_id.clone();

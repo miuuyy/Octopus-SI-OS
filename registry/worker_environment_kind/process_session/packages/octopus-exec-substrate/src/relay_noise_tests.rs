@@ -55,18 +55,29 @@ impl HarnessKeyValidator for BlockingValidator {
     }
 }
 
-#[tokio::test]
-async fn pending_harness_key_validation_does_not_block_new_handshakes() -> Result<()> {
+struct BlockingNoiseRelayHarness {
+    harness_websocket: tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    environment_identity: NoiseChannelIdentity,
+    harness_identity: NoiseChannelIdentity,
+    calls: Arc<AtomicUsize>,
+    release: Arc<Notify>,
+    environment_task: tokio::task::JoinHandle<()>,
+}
+
+async fn spawn_blocking_noise_relay() -> Result<BlockingNoiseRelayHarness> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let websocket_url = format!("ws://{}", listener.local_addr()?);
     let harness_connection = tokio::spawn(connect_async(websocket_url));
     let (socket, _peer_addr) = listener.accept().await?;
     let environment_websocket = accept_async(socket).await?;
-    let (mut harness_websocket, _response) = harness_connection.await??;
+    let (harness_websocket, _response) = harness_connection.await??;
 
     let environment_identity = NoiseChannelIdentity::generate()?;
     let harness_identity = NoiseChannelIdentity::generate()?;
     let calls = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(Notify::new());
     let environment_task = tokio::spawn(run_multiplexed_environment(
         environment_websocket,
         ConnectionProcessor::new(ExecServerRuntimePaths::new(std::env::current_exe()?, None)?),
@@ -75,9 +86,29 @@ async fn pending_harness_key_validation_does_not_block_new_handshakes() -> Resul
         environment_identity.clone(),
         BlockingValidator {
             calls: Arc::clone(&calls),
-            release: Arc::new(Notify::new()),
+            release: Arc::clone(&release),
         },
     ));
+    Ok(BlockingNoiseRelayHarness {
+        harness_websocket,
+        environment_identity,
+        harness_identity,
+        calls,
+        release,
+        environment_task,
+    })
+}
+
+#[tokio::test]
+async fn pending_harness_key_validation_does_not_block_new_handshakes() -> Result<()> {
+    let BlockingNoiseRelayHarness {
+        mut harness_websocket,
+        environment_identity,
+        harness_identity,
+        calls,
+        environment_task,
+        ..
+    } = spawn_blocking_noise_relay().await?;
 
     for stream_id in ["stream-1", "stream-2"] {
         let prologue = noise_channel_prologue(ENVIRONMENT_ID, EXECUTOR_REGISTRATION_ID, stream_id);
@@ -107,28 +138,14 @@ async fn pending_harness_key_validation_does_not_block_new_handshakes() -> Resul
 
 #[tokio::test]
 async fn duplicate_handshakes_exhaust_failure_budget() -> Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let websocket_url = format!("ws://{}", listener.local_addr()?);
-    let harness_connection = tokio::spawn(connect_async(websocket_url));
-    let (socket, _peer_addr) = listener.accept().await?;
-    let environment_websocket = accept_async(socket).await?;
-    let (mut harness_websocket, _response) = harness_connection.await??;
-
-    let environment_identity = NoiseChannelIdentity::generate()?;
-    let harness_identity = NoiseChannelIdentity::generate()?;
-    let calls = Arc::new(AtomicUsize::new(0));
-    let release = Arc::new(Notify::new());
-    let environment_task = tokio::spawn(run_multiplexed_environment(
-        environment_websocket,
-        ConnectionProcessor::new(ExecServerRuntimePaths::new(std::env::current_exe()?, None)?),
-        ENVIRONMENT_ID.to_string(),
-        EXECUTOR_REGISTRATION_ID.to_string(),
-        environment_identity.clone(),
-        BlockingValidator {
-            calls: Arc::clone(&calls),
-            release: Arc::clone(&release),
-        },
-    ));
+    let BlockingNoiseRelayHarness {
+        mut harness_websocket,
+        environment_identity,
+        harness_identity,
+        calls,
+        release,
+        environment_task,
+    } = spawn_blocking_noise_relay().await?;
 
     let stream_id = "stream-1";
     let prologue = noise_channel_prologue(ENVIRONMENT_ID, EXECUTOR_REGISTRATION_ID, stream_id);
@@ -201,27 +218,14 @@ async fn duplicate_handshakes_exhaust_failure_budget() -> Result<()> {
 
 #[tokio::test]
 async fn oversized_harness_authorization_is_rejected_before_validation() -> Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let websocket_url = format!("ws://{}", listener.local_addr()?);
-    let harness_connection = tokio::spawn(connect_async(websocket_url));
-    let (socket, _peer_addr) = listener.accept().await?;
-    let environment_websocket = accept_async(socket).await?;
-    let (mut harness_websocket, _response) = harness_connection.await??;
-
-    let environment_identity = NoiseChannelIdentity::generate()?;
-    let harness_identity = NoiseChannelIdentity::generate()?;
-    let calls = Arc::new(AtomicUsize::new(0));
-    let environment_task = tokio::spawn(run_multiplexed_environment(
-        environment_websocket,
-        ConnectionProcessor::new(ExecServerRuntimePaths::new(std::env::current_exe()?, None)?),
-        ENVIRONMENT_ID.to_string(),
-        EXECUTOR_REGISTRATION_ID.to_string(),
-        environment_identity.clone(),
-        BlockingValidator {
-            calls: Arc::clone(&calls),
-            release: Arc::new(Notify::new()),
-        },
-    ));
+    let BlockingNoiseRelayHarness {
+        mut harness_websocket,
+        environment_identity,
+        harness_identity,
+        calls,
+        environment_task,
+        ..
+    } = spawn_blocking_noise_relay().await?;
 
     let stream_id = "stream-1";
     let prologue = noise_channel_prologue(ENVIRONMENT_ID, EXECUTOR_REGISTRATION_ID, stream_id);
@@ -254,26 +258,13 @@ async fn oversized_harness_authorization_is_rejected_before_validation() -> Resu
 
 #[tokio::test]
 async fn repeated_malformed_handshakes_close_the_physical_relay() -> Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let websocket_url = format!("ws://{}", listener.local_addr()?);
-    let harness_connection = tokio::spawn(connect_async(websocket_url));
-    let (socket, _peer_addr) = listener.accept().await?;
-    let environment_websocket = accept_async(socket).await?;
-    let (mut harness_websocket, _response) = harness_connection.await??;
-
-    let environment_identity = NoiseChannelIdentity::generate()?;
-    let harness_identity = NoiseChannelIdentity::generate()?;
-    let environment_task = tokio::spawn(run_multiplexed_environment(
-        environment_websocket,
-        ConnectionProcessor::new(ExecServerRuntimePaths::new(std::env::current_exe()?, None)?),
-        ENVIRONMENT_ID.to_string(),
-        EXECUTOR_REGISTRATION_ID.to_string(),
-        environment_identity.clone(),
-        BlockingValidator {
-            calls: Arc::new(AtomicUsize::new(0)),
-            release: Arc::new(Notify::new()),
-        },
-    ));
+    let BlockingNoiseRelayHarness {
+        mut harness_websocket,
+        environment_identity,
+        harness_identity,
+        environment_task,
+        ..
+    } = spawn_blocking_noise_relay().await?;
 
     for attempt in 0..MAX_FAILED_NOISE_HANDSHAKES {
         let stream_id = format!("malformed-{attempt}");
@@ -298,26 +289,13 @@ async fn repeated_malformed_handshakes_close_the_physical_relay() -> Result<()> 
 
 #[tokio::test]
 async fn repeated_early_data_during_validation_closes_the_physical_relay() -> Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let websocket_url = format!("ws://{}", listener.local_addr()?);
-    let harness_connection = tokio::spawn(connect_async(websocket_url));
-    let (socket, _peer_addr) = listener.accept().await?;
-    let environment_websocket = accept_async(socket).await?;
-    let (mut harness_websocket, _response) = harness_connection.await??;
-
-    let environment_identity = NoiseChannelIdentity::generate()?;
-    let harness_identity = NoiseChannelIdentity::generate()?;
-    let environment_task = tokio::spawn(run_multiplexed_environment(
-        environment_websocket,
-        ConnectionProcessor::new(ExecServerRuntimePaths::new(std::env::current_exe()?, None)?),
-        ENVIRONMENT_ID.to_string(),
-        EXECUTOR_REGISTRATION_ID.to_string(),
-        environment_identity.clone(),
-        BlockingValidator {
-            calls: Arc::new(AtomicUsize::new(0)),
-            release: Arc::new(Notify::new()),
-        },
-    ));
+    let BlockingNoiseRelayHarness {
+        mut harness_websocket,
+        environment_identity,
+        harness_identity,
+        environment_task,
+        ..
+    } = spawn_blocking_noise_relay().await?;
 
     for attempt in 0..MAX_FAILED_NOISE_HANDSHAKES {
         let stream_id = format!("early-data-{attempt}");

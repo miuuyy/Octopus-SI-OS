@@ -1894,8 +1894,6 @@
         .unwrap();
         assert_eq!(chained.artifacts.len(), 8);
         assert_eq!(chained_head.unwrap().covered_artifact_count, 7);
-        let active_bindings = [reference_ref.id, snapshot_ref.id.clone()];
-        assert_eq!(active_bindings.len(), 2);
         let latest = &restored.artifacts[5];
         assert_eq!(latest.source_artifact, snapshot_ref);
         assert_eq!(latest.source_movement_seq, Some(9));
@@ -2528,6 +2526,87 @@
         provider_descriptor("world_provider_ollama")
     }
 
+    fn profile_checkpoint_template(
+        role: RunAuthoringCheckpointRole,
+        interface_binding: AuthoredInterfaceBinding,
+        outbound_interface_bindings: Vec<AuthoredInterfaceBinding>,
+        required_verified_artifacts: Vec<RequiredVerifiedArtifact>,
+    ) -> RunAuthoringCheckpoint {
+        let include_context = role == RunAuthoringCheckpointRole::Stable;
+        let name = derived_checkpoint_name(
+            role,
+            &interface_binding,
+            &outbound_interface_bindings,
+            include_context,
+            &required_verified_artifacts,
+        )
+        .unwrap();
+        RunAuthoringCheckpoint {
+            name,
+            role,
+            result_receiving: BTreeMap::new(),
+            interface_binding,
+            outbound_interface_bindings,
+            include_context,
+            static_artifact_bindings: Vec::new(),
+            owner_authoring: None,
+            required_verified_artifacts,
+        }
+    }
+
+    fn profile_run_topology(provider: &InterfaceId, run: &RunId) -> BoundRunAuthoringTopology {
+        let tool_req: RequiredVerifiedArtifact = serde_json::from_value(serde_json::json!({
+            "mark": "tool.call.allowed",
+            "artifact_label": "tool.call",
+            "verifier": "tool_call_allowed",
+            "params": {"tools": ["coder.exec"]}
+        }))
+        .unwrap();
+        BoundRunAuthoringTopology {
+            schema_version: 2,
+            run: run.clone(),
+            worker: InterfaceId::new("system_worker_profile_test"),
+            provider_interface: provider.clone(),
+            authoring_source_interface: InterfaceId::new(
+                "system_interface_authoring_profile_test",
+            ),
+            payload_artifact_bindings: Vec::new(),
+            writer_run: None,
+            checkpoints: vec![
+                profile_checkpoint_template(
+                    RunAuthoringCheckpointRole::Stable,
+                    all_binding("world_input_profile_test"),
+                    vec![all_binding(provider.as_str())],
+                    Vec::new(),
+                ),
+                profile_checkpoint_template(
+                    RunAuthoringCheckpointRole::ProviderArtifactOutput,
+                    all_binding(provider.as_str()),
+                    vec![all_binding("world_client_profile_test")],
+                    Vec::new(),
+                ),
+                profile_checkpoint_template(
+                    RunAuthoringCheckpointRole::ProviderToolOutput,
+                    all_binding(provider.as_str()),
+                    vec![all_binding("system_tool_profile_test")],
+                    vec![tool_req],
+                ),
+                profile_checkpoint_template(
+                    RunAuthoringCheckpointRole::AuthoringCall,
+                    all_binding("system_interface_authoring_profile_test"),
+                    vec![all_binding("system_context_authoring_profile_test")],
+                    Vec::new(),
+                ),
+                profile_checkpoint_template(
+                    RunAuthoringCheckpointRole::AuthoringResult,
+                    all_binding("system_context_authoring_profile_test"),
+                    vec![all_binding(provider.as_str())],
+                    Vec::new(),
+                ),
+            ],
+        }
+    }
+
     fn profile_run_value(provider: &InterfaceId, run: &RunId) -> serde_json::Value {
         let mut value = serde_json::json!({
             "id": run,
@@ -2612,15 +2691,8 @@
                 "authoring_result"
             ]
         });
-        let record = RunRecord::from_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
-        let topology = derive_bound_run_authoring_topology(
-            &record,
-            provider,
-            &CheckpointId::new("stable_input"),
-        )
-        .unwrap();
         value["interface_state"][provider.as_str()][RUN_AUTHORING_BINDING] =
-            serde_json::to_value(topology).unwrap();
+            serde_json::to_value(profile_run_topology(provider, run)).unwrap();
         value
     }
 
@@ -4350,22 +4422,36 @@
             .as_array_mut()
             .unwrap()
             .push(serde_json::json!("turn_control_input"));
+        let mut topology = profile_run_topology(&provider, &run);
+        topology.checkpoints.push(profile_checkpoint_template(
+            RunAuthoringCheckpointRole::IndependentInput,
+            names_binding(
+                "world_operator_chat_profile_test",
+                &["operator.turn.control"],
+            ),
+            vec![all_binding(provider.as_str())],
+            Vec::new(),
+        ));
+        value["interface_state"][provider.as_str()][RUN_AUTHORING_BINDING] =
+            serde_json::to_value(&topology).unwrap();
         let record = RunRecord::from_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
 
-        let topology = derive_bound_run_authoring_topology(
-            &record,
+        let (resolved, persisted) = resolve_profile_invocation(
+            &profile,
             &provider,
-            &CheckpointId::new("stable_input"),
+            &run,
+            &record,
+            Some(&CheckpointId::new("stable_input")),
         )
         .unwrap();
-        let stable = topology
+        let stable = persisted
             .checkpoints
             .iter()
             .find(|checkpoint| checkpoint.interface().as_str() == "world_input_profile_test")
             .unwrap();
         assert_eq!(stable.role, RunAuthoringCheckpointRole::Stable);
         assert!(stable.include_context);
-        let control = topology
+        let control = persisted
             .checkpoints
             .iter()
             .find(|checkpoint| {
@@ -4374,7 +4460,7 @@
             .unwrap();
         assert_eq!(control.role, RunAuthoringCheckpointRole::IndependentInput);
         assert!(!control.include_context);
-        topology.config(&profile).validate(&provider, &run).unwrap();
+        resolved.validate(&provider, &run).unwrap();
     }
 
     #[test]
@@ -4430,72 +4516,34 @@
         let provider = InterfaceId::new("world_provider_ollama");
         let run = RunId::new("run_profile_test");
         let profile = run_authoring_profile(&local_profile_descriptor()).unwrap();
-        let mut duplicate_client = profile_run_value(&provider, &run);
-        duplicate_client["checkpoints"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!({
-                "id": "client_output_duplicate",
-                "run": run,
-                "trace": format!("trace:{}:client_output_duplicate", run.as_str()),
-                "epoch": 0,
-                "interface_binding": all_binding(provider.as_str()),
-                "outbound_interface_bindings": [all_binding("world_client_profile_duplicate")],
-                "artifact_bindings": [],
-                "required_verified_artifacts": []
-            }));
-        duplicate_client["active_checkpoints"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!("client_output_duplicate"));
-        duplicate_client["interface_state"][provider.as_str()][FRONTIER_CHECKPOINT_IDS]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!("client_output_duplicate"));
-        let record =
-            RunRecord::from_bytes(&serde_json::to_vec(&duplicate_client).unwrap()).unwrap();
-        let topology = derive_bound_run_authoring_topology(
-            &record,
-            &provider,
-            &CheckpointId::new("stable_input"),
-        )
-        .unwrap();
-        let error = topology
+        let mut duplicate_client_topology = profile_run_topology(&provider, &run);
+        duplicate_client_topology
+            .checkpoints
+            .push(profile_checkpoint_template(
+                RunAuthoringCheckpointRole::ProviderArtifactOutput,
+                all_binding(provider.as_str()),
+                vec![all_binding("world_client_profile_duplicate")],
+                Vec::new(),
+            ));
+        let error = duplicate_client_topology
             .config(&profile)
             .validate(&provider, &run)
             .unwrap_err();
         assert!(error.contains("overlapping outbound artifact policies"));
 
-        let mut duplicate_call = profile_run_value(&provider, &run);
-        duplicate_call["checkpoints"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!({
-                "id": "authoring_call_duplicate",
-                "run": run,
-                "trace": format!("trace:{}:authoring_call_duplicate", run.as_str()),
-                "epoch": 0,
-                "interface_binding": all_binding("system_interface_authoring_profile_duplicate"),
-                "outbound_interface_bindings": [all_binding("system_context_authoring_profile_test")],
-                "artifact_bindings": [],
-                "required_verified_artifacts": []
-            }));
-        duplicate_call["active_checkpoints"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!("authoring_call_duplicate"));
-        duplicate_call["interface_state"][provider.as_str()][FRONTIER_CHECKPOINT_IDS]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!("authoring_call_duplicate"));
-        let record = RunRecord::from_bytes(&serde_json::to_vec(&duplicate_call).unwrap()).unwrap();
-        let error = derive_bound_run_authoring_topology(
-            &record,
-            &provider,
-            &CheckpointId::new("stable_input"),
-        )
-        .unwrap_err();
-        assert!(error.contains("2 structural authoring-call routes"));
+        let mut duplicate_call_topology = profile_run_topology(&provider, &run);
+        duplicate_call_topology
+            .checkpoints
+            .push(profile_checkpoint_template(
+                RunAuthoringCheckpointRole::AuthoringCall,
+                all_binding("system_interface_authoring_profile_duplicate"),
+                vec![all_binding("system_context_authoring_profile_test")],
+                Vec::new(),
+            ));
+        assert!(duplicate_call_topology
+            .config(&profile)
+            .validate(&provider, &run)
+            .is_err());
 
         let mut duplicate_tool = profile_run_value(&provider, &run);
         duplicate_tool["checkpoints"]
@@ -4535,16 +4583,7 @@
         .unwrap_err();
         assert!(error.contains("unclassified checkpoint topology"));
 
-        let mut preseeded = profile_run_value(&provider, &run);
-        let initial = RunRecord::from_bytes(&serde_json::to_vec(&preseeded).unwrap()).unwrap();
-        let topology = derive_bound_run_authoring_topology(
-            &initial,
-            &provider,
-            &CheckpointId::new("stable_input"),
-        )
-        .unwrap();
-        preseeded["interface_state"][provider.as_str()][RUN_AUTHORING_BINDING] =
-            serde_json::to_value(topology).unwrap();
+        let preseeded = profile_run_value(&provider, &run);
         let record = RunRecord::from_bytes(&serde_json::to_vec(&preseeded).unwrap()).unwrap();
         let (resolved, persisted) = resolve_profile_invocation(
             &profile,
@@ -6586,36 +6625,4 @@ fn completed_terminal_frontier_revision_accepts_standing_routes_and_rejects_drif
     assert!(validate_checkpoint_topology(&in_flight, &provider, &templates, None).is_err());
     let (extra, templates) = build(&both, &both, &both, &["turn.completed", "turn.started"], true, true);
     assert!(validate_checkpoint_topology(&extra, &provider, &templates, None).unwrap_err().contains("unclassified checkpoint topology"));
-}
-
-#[test]
-#[ignore = "requires explicitly selected read-only ledger performance evidence"]
-fn selected_retained_delivery_cost() {
-    let home = PathBuf::from(std::env::var("OCTOPUS_BENCH_HOME").unwrap());
-    let interface = InterfaceId::new(std::env::var("OCTOPUS_BENCH_INTERFACE").unwrap());
-    let path = home.join("ledger/movements.jsonl");
-    let started = std::time::Instant::now();
-    let count = if std::env::var_os("OCTOPUS_BENCH_FULL_LEDGER").is_some() {
-        let ledger = ledger_rows::LedgerRows::detached(&path);
-        let mut index = octopus_ledger_index::ArrivalDedupIndex::new();
-        let mut reader = std::io::BufReader::new(std::fs::File::open(&path).unwrap());
-        loop {
-            match read_bounded_ledger_row(&mut reader, 16_777_216).unwrap() {
-                BoundedLedgerRow::Complete(row) => {
-                    let movement = ledger.decode_with_grant_if(&row, index.watermark(), |movement| {
-                        movement.kind == MovementKind::InterfaceArrival && movement.invocation_metadata
-                            .as_ref().and_then(|metadata| metadata.invocation())
-                            .is_some_and(|metadata| !metadata.required_verified_artifacts.is_empty())
-                    }).unwrap();
-                    index.catch_up_movements([movement]).unwrap();
-                }
-                BoundedLedgerRow::Eof => break,
-                BoundedLedgerRow::Partial => panic!("incomplete ledger"),
-            }
-        }
-        index.watermark()
-    } else {
-        pending_delivery::Ledger::new(interface, path, 16_777_216).watermark().unwrap()
-    };
-    println!("retained delivery: {count} rows in {} ms", started.elapsed().as_millis());
 }

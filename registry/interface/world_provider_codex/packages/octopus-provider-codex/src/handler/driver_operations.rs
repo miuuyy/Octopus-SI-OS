@@ -803,7 +803,7 @@ impl CodexAppServerInterfaceDriver {
         let models = response
             .data
             .into_iter()
-            .filter(|model| catalog_model_allowed(&model.model, formed_models))
+            .filter(|model| formed_models.contains(&model.model))
             .collect::<Vec<_>>();
         sink.send(CodexTurnOutput::client(
             PROVIDER_MODELS_CATALOG_LABEL,

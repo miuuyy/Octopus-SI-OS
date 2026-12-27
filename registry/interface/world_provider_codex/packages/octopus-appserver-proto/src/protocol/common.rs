@@ -38,25 +38,6 @@ pub enum AuthMode {
     BedrockApiKey,
 }
 
-impl AuthMode {
-    pub fn has_chatgpt_account(self) -> bool {
-        match self {
-            Self::Chatgpt | Self::ChatgptAuthTokens | Self::PersonalAccessToken => true,
-            Self::ApiKey | Self::AgentIdentity | Self::BedrockApiKey => false,
-        }
-    }
-
-    pub fn uses_codex_backend(self) -> bool {
-        match self {
-            Self::Chatgpt
-            | Self::ChatgptAuthTokens
-            | Self::AgentIdentity
-            | Self::PersonalAccessToken => true,
-            Self::ApiKey | Self::BedrockApiKey => false,
-        }
-    }
-}
-
 macro_rules! experimental_reason_expr {
     (variant $variant:ident, #[experimental($reason:expr)] $params:ident $(, $inspect_params:tt)?) => {
         Some($reason)
@@ -319,13 +300,6 @@ macro_rules! client_request_definitions {
                     )*
                     Self::InterruptConversation(_) => None,
                 }
-            }
-
-            pub fn into_jsonrpc_parts(
-                self,
-                request_id: RequestId,
-            ) -> std::result::Result<(RequestId, crate::Result), serde_json::Error> {
-                self.to_jsonrpc_parts(request_id)
             }
 
             pub fn to_jsonrpc_parts(
@@ -2225,25 +2199,6 @@ mod tests {
                 },
             }
         );
-        Ok(())
-    }
-
-    #[test]
-    fn conversation_id_serializes_as_plain_string() -> Result<()> {
-        let id = "67e55044-10b1-426f-9247-bb680e5fe0c8".to_string();
-
-        assert_eq!(
-            json!("67e55044-10b1-426f-9247-bb680e5fe0c8"),
-            serde_json::to_value(id)?
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn conversation_id_deserializes_from_plain_string() -> Result<()> {
-        let id: String = serde_json::from_value(json!("67e55044-10b1-426f-9247-bb680e5fe0c8"))?;
-
-        assert_eq!("67e55044-10b1-426f-9247-bb680e5fe0c8".to_string(), id,);
         Ok(())
     }
 

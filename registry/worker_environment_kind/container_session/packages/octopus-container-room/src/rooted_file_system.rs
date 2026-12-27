@@ -1,6 +1,8 @@
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -66,10 +68,17 @@ pub(crate) fn materialize(root: &Path, asset: &HelperAsset) -> Result<PathBuf, S
         }
         return Ok(path);
     }
+    static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
     let temporary = directory.join(format!(
-        ".{}.{}.tmp",
+        ".{}.{}.{}.{}.tmp",
         asset.architecture,
-        std::process::id()
+        std::process::id(),
+        nonce,
+        NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
     ));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);

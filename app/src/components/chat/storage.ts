@@ -31,15 +31,10 @@ export function chatSettingsChangedEvent(profile: OctopusClientAccessProfile): s
   return `octopus:chat-settings-changed:${profile}`;
 }
 
-function chatSettingsKey(profile: OctopusClientAccessProfile): string {
-  return profile === "live" ? CHAT_SETTINGS_KEY : profile === "watch" ? `${CHAT_SETTINGS_KEY}.watch` : `${CHAT_SETTINGS_KEY}.test`;
-}
-
 export function loadChatSettings(profile: OctopusClientAccessProfile): ChatSettings {
   try {
-    const raw = localStorage.getItem(chatSettingsKey(profile));
-    if (!raw) throw new Error("missing settings");
-    const parsed = JSON.parse(raw) as Partial<ChatSettings>;
+    const raw = localStorage.getItem(profileKey(CHAT_SETTINGS_KEY, profile));
+    const parsed = JSON.parse(raw || "{}") as Partial<ChatSettings>;
     return {
       providerInterfaceId: typeof parsed.providerInterfaceId === "string"
         ? parsed.providerInterfaceId.trim()
@@ -62,7 +57,7 @@ export function saveChatSettings(
   profile: OctopusClientAccessProfile,
 ): void {
   const current = loadChatSettings(profile);
-  localStorage.setItem(chatSettingsKey(profile), JSON.stringify({
+  localStorage.setItem(profileKey(CHAT_SETTINGS_KEY, profile), JSON.stringify({
     providerInterfaceId: settings.providerInterfaceId?.trim() ?? current.providerInterfaceId,
     providerModel: settings.providerModel?.trim() ?? current.providerModel,
     reasoningEffort: settings.reasoningEffort?.trim() ?? current.reasoningEffort,
@@ -73,7 +68,7 @@ export function saveChatSettings(
 
 export function loadChatDrafts(profile: OctopusClientAccessProfile, scope = "main"): PersistedChatDraft[] {
   try {
-    const parsed = JSON.parse(chatStateStorage(scope).getItem(profileScopedStateKey(CHAT_DRAFTS_KEY, profile, scope)) || "[]") as unknown;
+    const parsed = JSON.parse(window.localStorage.getItem(profileScopedStateKey(CHAT_DRAFTS_KEY, profile, scope)) || "[]") as unknown;
     if (!Array.isArray(parsed)) return [];
     const seen = new Set<string>();
     return parsed.flatMap((value) => {
@@ -111,7 +106,7 @@ export function saveChatDrafts(profile: OctopusClientAccessProfile, drafts: read
     .filter((draft) => draft.messageId || draft.text.trim() || draft.continuation || draft.agentPresetId)
     .sort((left, right) => right.updatedAtMs - left.updatedAtMs)
     .slice(0, 100);
-  chatStateStorage(scope).setItem(profileScopedStateKey(CHAT_DRAFTS_KEY, profile, scope), JSON.stringify(serializable));
+  window.localStorage.setItem(profileScopedStateKey(CHAT_DRAFTS_KEY, profile, scope), JSON.stringify(serializable));
 }
 
 function persistedDraftMessageId(value: unknown): string {
@@ -135,10 +130,6 @@ function profileKey(base: string, profile: OctopusClientAccessProfile): string {
 function profileScopedStateKey(base: string, profile: OctopusClientAccessProfile, scope: string): string {
   const boundedScope = normalizedStateScope(scope);
   return profileKey(boundedScope === "main" ? base : `${base}.${boundedScope}`, profile);
-}
-
-function chatStateStorage(_scope: string): Storage {
-  return window.localStorage;
 }
 
 function normalizedStateScope(scope: string): string {

@@ -130,7 +130,7 @@ fn execute_inner(input: &InterfaceInvocationEnvelope, call: &ToolCall, root: Opt
                 for payload in &input.artifact_binding_payloads {
                     if !input.grant().map_err(|error| error.to_string())?.may_read_artifact(payload.artifact.id.as_str()) { continue; }
                     let is_collection = {
-                        let bytes = payload.read_bounded(maximum_bytes - retained).map_err(|error| error.to_string())?;
+                        let bytes = payload.read_bytes().map_err(|error| error.to_string())?;
                         serde_json::from_slice::<Header>(&bytes).is_ok_and(|header| header.label.as_deref() == Some("context.collection"))
                     };
                     if !is_collection { continue; }

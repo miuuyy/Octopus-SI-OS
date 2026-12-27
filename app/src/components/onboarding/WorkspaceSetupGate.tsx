@@ -570,7 +570,8 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
   ): Promise<void> => {
     if (inFlight.current) return inFlight.current;
     const providerId = setup.plan?.provider?.interface_id ?? "";
-    const initialProvider = resolvePackSetupProvider(catalogResult.pack, providerId);
+    const fallbackPack = snapshot?.localPackages?.packs.length === 1 ? snapshot.localPackages.packs[0] : null;
+    const initialProvider = resolvePackSetupProvider(catalogResult.pack ?? fallbackPack, providerId);
     setApplyState(allowSignIn ? {
       ...connectingSignInState(setup, initialProvider, providerId, t),
       ...(credential ? { detail: t("setup.signin.checkingApiKey"), connectingButtonLabel: t("setup.signin.verifying") } : {}),
@@ -591,6 +592,10 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
           extensionsRef.current,
         );
         resumedDraft = currentDraft;
+      } else if (!resolvedProvider && providerId) {
+        const currentSnapshot = await readGateSnapshot().catch(() => null);
+        const pack = currentSnapshot?.localPackages?.packs.length === 1 ? currentSnapshot.localPackages.packs[0] : catalogResult.pack;
+        resolvedProvider = resolvePackSetupProvider(pack, providerId) ?? resolvedProvider;
       }
       const keyField = resolvedProvider?.apiKeyField;
       if (credential && (credential.providerId !== providerId || !keyField)) {
@@ -661,7 +666,7 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
     });
     inFlight.current = operation;
     return operation;
-  }, [catalogResult.pack, draftState.draft, refresh, t]);
+  }, [catalogResult.pack, draftState.draft, refresh, t, snapshot?.localPackages]);
 
   const reviewChoices = useCallback((): Promise<void> => {
     if (inFlight.current) return inFlight.current;

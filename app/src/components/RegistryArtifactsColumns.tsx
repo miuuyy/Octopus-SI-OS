@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { OcEmptyState } from "../design-system/components";
 import { hasProjectionBridge, readProjection } from "../projectionClient";
 import { useProjectionGeneration } from "../projectionLive";
+import { plainRecord as record } from "../runtimeFormat";
 import { ArtifactLibrary } from "./artifacts/ArtifactLibrary";
 import type { ArtifactLibraryRow } from "./artifacts/types";
 import type { FilesOpenTarget } from "./files/types";
@@ -196,10 +197,6 @@ function filesTargetFor(row: ArtifactLibraryRow | undefined): FilesOpenTarget | 
     label,
     runId,
   };
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return recordOrNull(value) ?? {};
 }
 
 function recordOrNull(value: unknown): Record<string, unknown> | null {

@@ -211,7 +211,38 @@ pub fn serialize_bounded_json_line<T: serde::Serialize>(
     Ok(bytes)
 }
 
-async fn drain_bounded_stderr_to_private_file<R>(
+pub fn read_bounded_line<R: std::io::BufRead>(
+    reader: &mut R,
+    buffer: &mut Vec<u8>,
+    maximum_bytes: u64,
+    subject: &str,
+) -> Result<usize, String> {
+    let maximum_bytes = usize::try_from(maximum_bytes)
+        .map_err(|_| format!("{subject} ceiling exceeds host address space"))?;
+    buffer.clear();
+    loop {
+        let available = reader
+            .fill_buf()
+            .map_err(|error| format!("{subject} read failed: {error}"))?;
+        if available.is_empty() {
+            return Ok(buffer.len());
+        }
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let take = newline.map_or(available.len(), |index| index + 1);
+        if take > maximum_bytes.saturating_sub(buffer.len()) {
+            return Err(format!(
+                "{subject} exceeds declared ceiling of {maximum_bytes} bytes"
+            ));
+        }
+        buffer.extend_from_slice(&available[..take]);
+        reader.consume(take);
+        if newline.is_some() {
+            return Ok(buffer.len());
+        }
+    }
+}
+
+pub async fn drain_bounded_stderr<R>(
     mut reader: R,
     maximum_bytes: u64,
     interface: InterfaceId,
@@ -300,6 +331,14 @@ where
         );
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct InterfaceLedgerReadHandles<'a> {
+    pub movements_path: &'a Path,
+    pub ledger_index_path: &'a Path,
+    pub blobs_dir: &'a Path,
+    pub limits: InterfaceHostIoLimits,
 }
 
 #[derive(Clone)]
@@ -633,6 +672,25 @@ impl InterfaceLiftContext {
             .map_err(|_| "system emission verdict channel dropped".to_string())
     }
 
+    pub fn ledger_read_handles(&self) -> Result<InterfaceLedgerReadHandles<'_>, String> {
+        let limits = self.required_host_io_limits()?;
+        if [&self.movements_path, &self.ledger_index_path, &self.blobs_dir]
+            .into_iter()
+            .any(|path| !path.is_absolute())
+        {
+            return Err(format!(
+                "interface '{}' requires explicit ledger, index and blob read handles",
+                self.interface.as_str()
+            ));
+        }
+        Ok(InterfaceLedgerReadHandles {
+            movements_path: &self.movements_path,
+            ledger_index_path: &self.ledger_index_path,
+            blobs_dir: &self.blobs_dir,
+            limits,
+        })
+    }
+
     pub fn interface_var_dir(&self) -> PathBuf {
         self.var_dir.clone()
     }
@@ -644,31 +702,11 @@ impl InterfaceLiftContext {
     pub fn resolved_interface_descriptor(
         &self,
     ) -> Result<octopus_interfaces::InterfaceDescriptor, String> {
-        if let Some(descriptor) = &self.descriptor_snapshot {
-            if descriptor.id != self.interface || !descriptor.has_interface_driver() {
-                return Err(format!(
-                    "descriptor snapshot does not describe executable interface '{}'",
-                    self.interface.as_str()
-                ));
-            }
-            return Ok(descriptor.clone());
-        }
-        let registry_root = self
-            .interface_dir
-            .parent()
-            .and_then(Path::parent)
-            .ok_or_else(|| {
-                format!(
-                    "interface directory '{}' has no registry root",
-                    self.interface_dir.display()
-                )
-            })?;
-        resolve_interface_descriptor(registry_root, &self.interface)?.ok_or_else(|| {
-            format!(
-                "interface '{}' resolves no descriptor",
-                self.interface.as_str()
-            )
-        })
+        resolved_interface_descriptor_from_parts(
+            &self.interface,
+            &self.interface_dir,
+            self.descriptor_snapshot.as_ref(),
+        )
     }
 
     fn life_process_install_root(&self) -> Result<PathBuf, String> {
@@ -1020,6 +1058,67 @@ fn resolve_interface_descriptor_files(
     }))
 }
 
+pub fn interface_descriptor_from_process_env(
+    interface: &InterfaceId,
+) -> Result<Option<octopus_interfaces::InterfaceDescriptor>, String> {
+    let Some(bytes) = std::env::var_os(RESOLVED_INTERFACE_DESCRIPTOR_ENV) else {
+        return Ok(None);
+    };
+    let bytes = bytes.into_string().map_err(|_| {
+        format!(
+            "{RESOLVED_INTERFACE_DESCRIPTOR_ENV} is not valid UTF-8 for interface '{}'",
+            interface.as_str()
+        )
+    })?;
+    let descriptor = octopus_descriptors::parse_strict::<octopus_interfaces::InterfaceDescriptor>(
+        bytes.as_bytes(),
+    )
+    .map_err(|error| {
+        format!(
+            "{RESOLVED_INTERFACE_DESCRIPTOR_ENV} is malformed for interface '{}': {error}",
+            interface.as_str()
+        )
+    })?;
+    if descriptor.id != *interface || !descriptor.has_interface_driver() {
+        return Err(format!(
+            "{RESOLVED_INTERFACE_DESCRIPTOR_ENV} does not describe executable interface '{}'",
+            interface.as_str()
+        ));
+    }
+    Ok(Some(descriptor))
+}
+
+pub fn resolved_interface_descriptor_from_parts(
+    interface: &InterfaceId,
+    interface_dir: &Path,
+    descriptor_snapshot: Option<&octopus_interfaces::InterfaceDescriptor>,
+) -> Result<octopus_interfaces::InterfaceDescriptor, String> {
+    if let Some(descriptor) = descriptor_snapshot {
+        if descriptor.id != *interface || !descriptor.has_interface_driver() {
+            return Err(format!(
+                "descriptor snapshot does not describe executable interface '{}'",
+                interface.as_str()
+            ));
+        }
+        return Ok(descriptor.clone());
+    }
+    let registry_root = interface_dir
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| {
+            format!(
+                "interface directory '{}' has no registry root",
+                interface_dir.display()
+            )
+        })?;
+    resolve_interface_descriptor(registry_root, interface)?.ok_or_else(|| {
+        format!(
+            "interface '{}' resolves no descriptor",
+            interface.as_str()
+        )
+    })
+}
+
 pub fn resolve_interface_descriptor(
     registry_root: &Path,
     interface: &InterfaceId,
@@ -1224,12 +1323,20 @@ pub(crate) fn interface_private_environment_source_fingerprint(
         "interface-private-environment-path",
         path.as_os_str().as_encoded_bytes(),
     );
+    let Some(bytes) = read_validated_private_environment_bytes(var_dir)? else {
+        append_fingerprint_part(&mut material, "state", b"absent");
+        return Ok(ContentHash::of_bytes(&material));
+    };
+    append_fingerprint_part(&mut material, "state", b"present");
+    append_fingerprint_part(&mut material, "content", &bytes);
+    Ok(ContentHash::of_bytes(&material))
+}
+
+fn read_validated_private_environment_bytes(var_dir: &Path) -> Result<Option<Vec<u8>>, String> {
+    let path = var_dir.join(INTERFACE_PRIVATE_ENVIRONMENT_FILE);
     let metadata = match std::fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            append_fingerprint_part(&mut material, "state", b"absent");
-            return Ok(ContentHash::of_bytes(&material));
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
             return Err(format!(
                 "interface private environment '{}' cannot be inspected: {error}",
@@ -1254,9 +1361,7 @@ pub(crate) fn interface_private_environment_source_fingerprint(
             path.display()
         )
     })?;
-    append_fingerprint_part(&mut material, "state", b"present");
-    append_fingerprint_part(&mut material, "content", &bytes);
-    Ok(ContentHash::of_bytes(&material))
+    Ok(Some(bytes))
 }
 
 pub(crate) fn interface_private_environment_source_fingerprint_with_owner(
@@ -2062,7 +2167,7 @@ fn parse_spawn_life_config(path: &Path, bytes: &[u8]) -> Result<SpawnLifeConfig,
             }
         }
         for name in &process.inherit_env {
-            if !is_valid_life_env_name(name) || is_reserved_life_env(name) {
+            if !ProcessAuthoritySpec::is_valid_environment_name(name) || is_reserved_life_env(name) {
                 return Err(format!(
                     "life sidecar '{}' contains forbidden inherited env '{}'",
                     path.display(),
@@ -2078,7 +2183,7 @@ fn parse_spawn_life_config(path: &Path, bytes: &[u8]) -> Result<SpawnLifeConfig,
             }
         }
         for name in &process.required_env {
-            if !is_valid_life_env_name(name)
+            if !ProcessAuthoritySpec::is_valid_environment_name(name)
                 || is_reserved_life_env(name)
                 || !process.inherit_env.contains(name)
             {
@@ -2102,7 +2207,7 @@ fn parse_spawn_life_config(path: &Path, bytes: &[u8]) -> Result<SpawnLifeConfig,
         if process
             .env
             .keys()
-            .any(|name| !is_valid_life_env_name(name) || is_reserved_life_env(name))
+            .any(|name| !ProcessAuthoritySpec::is_valid_environment_name(name) || is_reserved_life_env(name))
         {
             return Err(format!(
                 "life sidecar '{}' contains an empty or reserved literal env name",
@@ -2118,7 +2223,7 @@ fn parse_spawn_life_config(path: &Path, bytes: &[u8]) -> Result<SpawnLifeConfig,
             .chain(&process.authority.optional_read_env_paths)
             .chain(&process.authority.optional_write_env_paths)
         {
-            if !is_valid_life_env_name(name) || is_reserved_life_env(name) {
+            if !ProcessAuthoritySpec::is_valid_environment_name(name) || is_reserved_life_env(name) {
                 return Err(format!(
                     "life sidecar '{}' process authority names reserved env '{}'",
                     path.display(),
@@ -2134,7 +2239,7 @@ fn parse_spawn_life_config(path: &Path, bytes: &[u8]) -> Result<SpawnLifeConfig,
             .chain(&process.authority.write_env_subpaths)
             .chain(&process.authority.executable_env_subpaths)
         {
-            if (!is_valid_life_env_name(&declaration.env) || is_reserved_life_env(&declaration.env))
+            if (!ProcessAuthoritySpec::is_valid_environment_name(&declaration.env) || is_reserved_life_env(&declaration.env))
                 && declaration.env != "OCTOPUS_VAR_DIR"
             {
                 return Err(format!(
@@ -2443,10 +2548,6 @@ fn append_fingerprint_part(material: &mut Vec<u8>, name: &str, bytes: &[u8]) {
 
 fn is_reserved_life_env(name: &str) -> bool {
     ProcessAuthoritySpec::is_reserved_environment(name, &[NEUTRAL_WORK_ROOT_ENV, crate::BOOT_READER_ENV])
-}
-
-fn is_valid_life_env_name(name: &str) -> bool {
-    ProcessAuthoritySpec::is_valid_environment_name(name)
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -2765,36 +2866,9 @@ pub fn read_private_environment_document(
     interface: &str,
     declared_names: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let path = var_dir.join(INTERFACE_PRIVATE_ENVIRONMENT_FILE);
-    let metadata = match std::fs::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(BTreeMap::new());
-        }
-        Err(error) => {
-            return Err(format!(
-                "interface '{}' private environment cannot be inspected: {error}",
-                interface
-            ));
-        }
+    let Some(bytes) = read_validated_private_environment_bytes(var_dir)? else {
+        return Ok(BTreeMap::new());
     };
-    let var_dir_metadata = std::fs::symlink_metadata(var_dir).map_err(|error| {
-        format!(
-            "interface '{}' private directory cannot be inspected: {error}",
-            interface
-        )
-    })?;
-    validate_private_environment_directory_metadata(var_dir, &var_dir_metadata)?;
-    validate_private_environment_file_metadata(&path, &metadata)?;
-    #[cfg(windows)]
-    let bytes = read_windows_private_environment(var_dir, metadata.len())?;
-    #[cfg(unix)]
-    let bytes = std::fs::read(&path).map_err(|error| {
-        format!(
-            "interface '{}' private environment cannot be read: {error}",
-            interface
-        )
-    })?;
     let document: InterfacePrivateEnvironmentDocument =
         serde_json::from_slice(&bytes).map_err(|error| {
             format!(
@@ -2877,6 +2951,28 @@ fn set_life_host_environment(
     );
 }
 
+fn resolve_ambient_or_private_env(
+    interface: &InterfaceId,
+    name: &str,
+    private_environment: &BTreeMap<String, String>,
+) -> Result<Option<std::ffi::OsString>, String> {
+    match (std::env::var_os(name), private_environment.get(name)) {
+        (Some(ambient), Some(private)) => {
+            if ambient != std::ffi::OsString::from(private) {
+                return Err(format!(
+                    "interface '{}' environment name '{}' differs between ambient and private sources",
+                    interface.as_str(),
+                    name
+                ));
+            }
+            Ok(Some(ambient))
+        }
+        (Some(ambient), None) => Ok(Some(ambient)),
+        (None, Some(private)) => Ok(Some(std::ffi::OsString::from(private))),
+        (None, None) => Ok(None),
+    }
+}
+
 fn interface_config_env(
     ctx: &InterfaceLiftContext,
     pointers: &BTreeSet<String>,
@@ -2889,25 +2985,8 @@ fn interface_config_env(
     let names = interface_config_env_names(&descriptor, pointers)?;
     let mut selected = Vec::new();
     for name in names {
-        let ambient = std::env::var_os(&name);
-        let private = private_environment.get(&name);
-        match (ambient, private) {
-            (Some(ambient), Some(private)) => {
-                let private = std::ffi::OsString::from(private);
-                if ambient != private {
-                    return Err(format!(
-                        "interface '{}' environment name '{}' differs between ambient and private sources",
-                        ctx.interface.as_str(),
-                        name
-                    ));
-                }
-                selected.push((name, ambient));
-            }
-            (Some(value), None) => selected.push((name, value)),
-            (None, Some(value)) => {
-                selected.push((name, std::ffi::OsString::from(value)));
-            }
-            (None, None) => {}
+        if let Some(value) = resolve_ambient_or_private_env(&ctx.interface, &name, private_environment)? {
+            selected.push((name, value));
         }
     }
     Ok(selected)
@@ -2962,7 +3041,7 @@ fn interface_config_env_names(
         };
         for (index, value) in values {
             let name = value.trim();
-            if !is_valid_life_env_name(value) {
+            if !ProcessAuthoritySpec::is_valid_environment_name(value) {
                 return Err(match index {
                     Some(index) => format!(
                         "life process interface env pointer '{}' array item {} is empty",
@@ -2998,16 +3077,16 @@ fn interface_private_pointer_env_names(
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SpawnedEvidenceLine {
-    interface_id: String,
-    artifact_id: String,
-    label: String,
-    bytes: Vec<u8>,
+pub struct SpawnedEvidenceLine {
+    pub interface_id: String,
+    pub artifact_id: String,
+    pub label: String,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum SpawnedLifeOutput {
+pub enum SpawnedLifeOutput {
     Ready,
     WaitForLedger,
     Arrival {
@@ -3037,14 +3116,14 @@ enum SpawnedLifeOutput {
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "carrier", rename_all = "snake_case", deny_unknown_fields)]
-enum SpawnedLifeEmissionArtifact {
+pub enum SpawnedLifeEmissionArtifact {
     Materialized { artifact_manifest_path: PathBuf },
     Reference { artifact: ArtifactRef },
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum SpawnedLifeInput {
+pub enum SpawnedLifeInput {
     LedgerChanged,
     DeliveryVerdict {
         request_id: u64,
@@ -3056,7 +3135,7 @@ enum SpawnedLifeInput {
     },
 }
 
-fn validate_retained_delivery_id(delivery_id: &str) -> Result<(), String> {
+pub fn validate_retained_delivery_id(delivery_id: &str) -> Result<(), String> {
     if delivery_id.is_empty() || delivery_id.len() > 256 {
         return Err("retained delivery identity must contain 1 to 256 bytes".to_string());
     }
@@ -3163,10 +3242,6 @@ pub fn spawn_process_life(
                 )
                 .await
             });
-        }
-        if processes.is_empty() {
-            ctx.cancel.cancelled().await;
-            return Ok(());
         }
         let life_result = async {
           while !readiness.is_empty() {
@@ -3284,24 +3359,8 @@ fn spawn_process_command_life(
             .filter_map(|name| std::env::var_os(name).map(|value| (name.clone(), value)))
             .collect::<BTreeMap<_, _>>();
         for name in interface_direct_private_env_names(&command_config.inherit_env) {
-            match (std::env::var_os(&name), private_environment.get(&name)) {
-                (Some(ambient), Some(private)) => {
-                    if ambient != std::ffi::OsString::from(private) {
-                        return Err(format!(
-                            "interface '{}' environment name '{}' differs between ambient and private sources",
-                            ctx.interface.as_str(),
-                            name
-                        ));
-                    }
-                    environment.insert(name, ambient);
-                }
-                (Some(ambient), None) => {
-                    environment.insert(name, ambient);
-                }
-                (None, Some(private)) => {
-                    environment.insert(name, std::ffi::OsString::from(private));
-                }
-                (None, None) => {}
+            if let Some(value) = resolve_ambient_or_private_env(&ctx.interface, &name, &private_environment)? {
+                environment.insert(name, value);
             }
         }
         for (name, value) in interface_config_env(
@@ -3324,18 +3383,20 @@ fn spawn_process_command_life(
         if let Some(root) = command_config.neutral_work_root(&var_dir)? {
             environment.insert(NEUTRAL_WORK_ROOT_ENV.into(), root.into_os_string());
         }
+        let resolve_repo_file = |file: &str| -> Result<PathBuf, String> {
+            let registry = ctx.interface_registry_dir();
+            let registry = registry
+                .parent()
+                .and_then(Path::parent)
+                .ok_or("interface life has no registry root")?;
+            resolve_life_file(file, registry, &ctx.interface, &registry_install_root)
+        };
         let mut readable = vec![ctx.interface_registry_dir()];
         let mut arguments = Vec::with_capacity(command_config.args.len());
         for argument in &command_config.args {
             match argument {
                 SpawnLifeArgument::Literal(value) if value.starts_with(OWNER_EXECUTABLE_PREFIX) => {
-                    let registry = ctx.interface_registry_dir();
-                    let registry = registry
-                        .parent()
-                        .and_then(Path::parent)
-                        .ok_or("interface life has no registry root")?;
-                    let file =
-                        resolve_life_file(value, registry, &ctx.interface, &registry_install_root)?;
+                    let file = resolve_repo_file(value)?;
                     readable.push(file.clone());
                     arguments.push(file.into_os_string());
                 }
@@ -3343,34 +3404,14 @@ fn spawn_process_command_life(
                     arguments.push(std::ffi::OsString::from(value));
                 }
                 SpawnLifeArgument::RepositoryFile(argument) => {
-                    let registry = ctx.interface_registry_dir();
-                    let registry = registry
-                        .parent()
-                        .and_then(Path::parent)
-                        .ok_or("interface life has no registry root")?;
-                    let path = resolve_life_file(
-                        &argument.repository_file,
-                        registry,
-                        &ctx.interface,
-                        &registry_install_root,
-                    )?;
+                    let path = resolve_repo_file(&argument.repository_file)?;
                     readable.push(path.clone());
                     arguments.push(path.into_os_string());
                 }
             }
         }
         for required_file in &command_config.required_files {
-            let registry = ctx.interface_registry_dir();
-            let registry = registry
-                .parent()
-                .and_then(Path::parent)
-                .ok_or("interface life has no registry root")?;
-            readable.push(resolve_life_file(
-                required_file,
-                registry,
-                &ctx.interface,
-                &registry_install_root,
-            )?);
+            readable.push(resolve_repo_file(required_file)?);
         }
         let movements_path = command_config
             .read_handles
@@ -3629,7 +3670,7 @@ fn spawn_process_command_life(
         let stderr_capture_path = stderr_path.clone();
         let (stderr_failure_tx, mut stderr_failure_rx) = tokio::sync::oneshot::channel();
         stderr_task = Some(AbortOnDropHandle::new(tokio::spawn(async move {
-            let result = drain_bounded_stderr_to_private_file(
+            let result = drain_bounded_stderr(
                 stderr,
                 maximum_bytes,
                 interface,
@@ -3884,32 +3925,19 @@ async fn handle_spawned_life_output(
                     bytes: item.bytes,
                 })
                 .collect();
-            let verdict_rx = if request_id.is_some() {
-                let (verdict_tx, verdict_rx) = tokio::sync::oneshot::channel();
-                ctx.arrivals
-                    .send(InterfaceActivationArrival {
-                        artifact,
-                        interface: ctx.interface.clone(),
-                        evidence,
-                        verdict_tx: Some(verdict_tx),
-                        retained: None,
-                    })
-                    .await
-                    .map_err(|_| "arrival intake closed".to_string())?;
-                Some(verdict_rx)
-            } else {
-                ctx.arrivals
-                    .send(InterfaceActivationArrival {
-                        artifact,
-                        interface: ctx.interface.clone(),
-                        evidence,
-                        verdict_tx: None,
-                        retained: None,
-                    })
-                    .await
-                    .map_err(|_| "arrival intake closed".to_string())?;
-                None
-            };
+            let (verdict_tx, verdict_rx) = request_id
+                .map(|_| tokio::sync::oneshot::channel())
+                .unzip();
+            ctx.arrivals
+                .send(InterfaceActivationArrival {
+                    artifact,
+                    interface: ctx.interface.clone(),
+                    evidence,
+                    verdict_tx,
+                    retained: None,
+                })
+                .await
+                .map_err(|_| "arrival intake closed".to_string())?;
             if let (Some(request_id), Some(verdict_rx)) = (request_id, verdict_rx) {
                 let verdict = tokio::select! {
                     _ = ctx.cancel.cancelled() => return Ok(()),
@@ -4084,7 +4112,7 @@ pub fn capture_spawned_artifact(
     output_roots: &[PathBuf],
     limits: InterfaceHostIoLimits,
 ) -> Result<InterfaceArtifactFile, String> {
-    validate_host_io_limits(limits)?;
+    limits.validate()?;
     capture_spawned_artifact_with(path, output_roots, limits, read_regular_file_beneath)
 }
 
@@ -4333,10 +4361,6 @@ fn read_regular_file_beneath(
         return Err(format!("interface output '{}' changed while reading", path.display()));
     }
     Ok(bytes)
-}
-
-fn validate_host_io_limits(limits: InterfaceHostIoLimits) -> Result<(), String> {
-    limits.validate()
 }
 
 async fn write_spawned_life_input(
@@ -5178,7 +5202,7 @@ mod tests {
         let (mut writer, reader) = tokio::io::duplex(64);
         writer.write_all(&[b'x'; 33]).await.unwrap();
         writer.shutdown().await.unwrap();
-        let error = drain_bounded_stderr_to_private_file(
+        let error = drain_bounded_stderr(
             reader,
             32,
             InterfaceId::new("system_test"),
@@ -5220,7 +5244,7 @@ mod tests {
         writer.write_all(b"new crash").await.unwrap();
         writer.shutdown().await.unwrap();
 
-        let error = drain_bounded_stderr_to_private_file(
+        let error = drain_bounded_stderr(
             reader,
             64,
             InterfaceId::new("system_test"),

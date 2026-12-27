@@ -4,7 +4,7 @@ const { validatePermissionOffer } = require('./browser-permissions.cjs');
 
 const fs = require('node:fs/promises');
 const { constants } = require('node:fs');
-const { createBrowserStorage } = require('./browser-storage.cjs');
+const { createBrowserStorage, canonical, sha, isExactObject } = require('./browser-storage.cjs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const QUOTA = 268435456;
@@ -17,10 +17,8 @@ const METHODS = new Map([
   ['OctopusBrowser.abandonFileChooser', 'filechooser_set_files'],
 ]);
 function fail(message, code = 'file_chooser_invalid') { throw Object.assign(new Error(message), { code }); }
-function exact(value, keys, required = keys) { if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key)) || required.some(key => !Object.hasOwn(value, key))) fail('File chooser fields differ from the declared operation'); return value; }
+function exact(value, keys, required = keys) { if (!isExactObject(value, keys, required)) fail('File chooser fields differ from the declared operation'); return value; }
 function id(value) { if (typeof value !== 'string' || !/^[a-f0-9]{32}$/.test(value)) fail('File chooser identity must be exact'); return value; }
-function canonical(value) { return Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value && typeof value === 'object' ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value); }
-function sha(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
 function digest(value) { if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) fail('File payload requires an exact SHA256'); return value; }
 function filename(storage, value) { if (typeof value !== 'string' || !value || !storage.validName(value) || ['.', '..'].includes(value) || /[\x00/\\]/.test(value) || Buffer.byteLength(value) > 255) fail('Upload filename must be one bounded basename'); return value; }
 function ref(value) { exact(value, ['id', 'content']); if (typeof value.id !== 'string' || !value.id || value.id.includes('\0') || !Array.isArray(value.content) || value.content.length !== 32 || value.content.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)) fail('Upload artifact reference is malformed'); }
@@ -49,13 +47,20 @@ function createBrowserFileChoosers({ hostRoot, storage = createBrowserStorage(),
   }
   function receipt(record) { return { reservation_id: record.id, file_chooser_id: record.chooserId ?? null, status: record.status, target_id: record.target.id, browser_context_id: record.room.contextId, host_generation: hostGeneration(), is_multiple: record.multiple ?? null, ...(record.error ? { error: record.error } : {}) }; }
   function changed(record) { for (const wake of record.waiters) wake(); record.waiters.clear(); }
-  async function disable(record) { if (!record.intercepted) return; record.intercepted = false; if (!record.target.contents.isDestroyed()) await record.target.contents.debugger.sendCommand('Page.setInterceptFileChooserDialog', { enabled: false }); }
+  async function disable(record) { if (!record.intercepted) return; record.intercepted = false; if (!record.target.contents.isDestroyed() && record.target.contents.debugger.isAttached()) await record.target.contents.debugger.sendCommand('Page.setInterceptFileChooserDialog', { enabled: false }); }
   async function discard(record, reason) {
     if (['applied', 'uncertain', 'applying'].includes(record.status)) return;
-    record.status = 'cancelled'; record.error = reason; changed(record);
-    await disable(record);
-    if (record.directory) { await fs.rm(record.directory, { recursive: true }); record.directory = null; }
-    if (record.reservedBytes !== undefined) { retained.set(record.room, retained.get(record.room) - record.reservedBytes); delete record.reservedBytes; }
+    if (!['cancelled', 'failed'].includes(record.status)) { record.status = 'cancelled'; record.error = reason; changed(record); }
+    let disableError;
+    try { await disable(record); } catch (error) { disableError = error; }
+    const dir = record.directory;
+    if (dir) { record.directory = null; await fs.rm(dir, { recursive: true, force: true }); }
+    if (record.reservedBytes !== undefined) {
+      const reserved = record.reservedBytes;
+      delete record.reservedBytes;
+      if (retained.has(record.room)) retained.set(record.room, Math.max(0, retained.get(record.room) - reserved));
+    }
+    if (disableError) throw disableError;
   }
   async function inspect(record, operation) {
     live(record);
@@ -223,7 +228,13 @@ function createBrowserFileChoosers({ hostRoot, storage = createBrowserStorage(),
   }
   function releaseTarget(target, reason) { for (const record of records.values()) if (record.target === target) discard(record, reason).catch(error => { record.error = String(error.message); }); }
   async function releaseRoom(room) {
-    for (const [key, record] of records) if (record.room === room) { record.status = 'cancelled'; changed(record); if (record.directory) await fs.rm(record.directory, { recursive: true }); records.delete(key); }
+    for (const [key, record] of records) if (record.room === room) {
+      record.status = 'cancelled'; changed(record);
+      const dir = record.directory;
+      if (dir) { record.directory = null; await fs.rm(dir, { recursive: true, force: true }); }
+      delete record.reservedBytes;
+      records.delete(key);
+    }
     retained.delete(room);
   }
   return { permissionRequest, owns: method => METHODS.has(method), command, event, releaseTarget, releaseRoom };

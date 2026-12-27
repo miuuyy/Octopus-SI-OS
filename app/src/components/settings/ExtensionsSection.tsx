@@ -6,7 +6,6 @@ import {
   useState,
   type KeyboardEvent,
   type MutableRefObject,
-  type Ref,
   type ReactNode,
 } from "react";
 import type { OctopusClientAccessProfile } from "../../electron";
@@ -87,7 +86,6 @@ export function ExtensionsSection({
   const extensions = useMemo(() => localizeBuiltinExtensions(registry.extensions, t), [registry.extensions, t]);
   const clientPreferences = useClientPreferences();
   const setClientPreferences = useSetClientPreferences();
-  const searchRef = useRef<HTMLInputElement>(null);
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const [browseQuery, setBrowseQuery] = useState("");
   const [manageQuery, setManageQuery] = useState("");
@@ -262,7 +260,6 @@ export function ExtensionsSection({
             onSearchKeyDown={onSearchKeyDown}
             query={manageQuery}
             registry={registry}
-            searchRef={searchRef}
           />
         ) : (
           <ExtensionBrowseView
@@ -283,7 +280,6 @@ export function ExtensionsSection({
             onSearchKeyDown={onSearchKeyDown}
             query={browseQuery}
             registry={registry}
-            searchRef={searchRef}
           />
         )}
       </CatalogRouteTransition>
@@ -414,7 +410,6 @@ function ExtensionBrowseView({
   onSearchKeyDown,
   query,
   registry,
-  searchRef,
 }: {
   busyId: string;
   cardRefs: MutableRefObject<Map<string, HTMLDivElement>>;
@@ -430,7 +425,6 @@ function ExtensionBrowseView({
   onSearchKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   query: string;
   registry: ClientExtensionRegistryState;
-  searchRef: Ref<HTMLInputElement>;
 }) {
   const t = useTranslate();
   return (
@@ -451,7 +445,6 @@ function ExtensionBrowseView({
       />
       <ExtensionCatalogSearch
         id="extensions-settings-search"
-        inputRef={searchRef}
         onChange={onQueryChange}
         onKeyDown={onSearchKeyDown}
         placeholder={t("settings.extensions.search")}
@@ -533,7 +526,6 @@ function ExtensionManageView({
   onSearchKeyDown,
   query,
   registry,
-  searchRef,
 }: {
   busyId: string;
   cardRefs: MutableRefObject<Map<string, HTMLDivElement>>;
@@ -547,7 +539,6 @@ function ExtensionManageView({
   onSearchKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   query: string;
   registry: ClientExtensionRegistryState;
-  searchRef: Ref<HTMLInputElement>;
 }) {
   const t = useTranslate();
   const hasInstalledExtensions = extensions.some((extension) => extension.installed);
@@ -573,7 +564,6 @@ function ExtensionManageView({
       />
       <ExtensionCatalogSearch
         id="extensions-manage-search"
-        inputRef={searchRef}
         onChange={onQueryChange}
         onKeyDown={onSearchKeyDown}
         placeholder={t("settings.extensions.searchInstalled")}
@@ -627,9 +617,8 @@ function ExtensionManageView({
   );
 }
 
-function ExtensionCatalogSearch({ id, inputRef, onChange, onKeyDown, placeholder, value }: {
+function ExtensionCatalogSearch({ id, onChange, onKeyDown, placeholder, value }: {
   id: string;
-  inputRef: Ref<HTMLInputElement>;
   onChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   placeholder: string;
@@ -640,7 +629,6 @@ function ExtensionCatalogSearch({ id, inputRef, onChange, onKeyDown, placeholder
       <OcSearchField
         className="w-full"
         id={id}
-        inputRef={inputRef}
         label={placeholder}
         onChange={onChange}
         onKeyDown={onKeyDown}
@@ -966,13 +954,10 @@ function ExtensionSetupDialog({
   useEffect(() => {
     setSecrets({});
     setChecks({});
-  }, [extensionId]);
-
-  useEffect(() => {
     if (!extension) return;
     setDraft(Object.fromEntries(Object.entries(extension.sourceConfiguration).map(([id, value]) => [id, { ...value }])));
     setLocalError("");
-  }, [extension]);
+  }, [extensionId]);
 
   async function choosePath(sourceId: string, mode: "file" | "directory", label: string) {
     const select = window.octopusTransport?.selectClientDirectory;

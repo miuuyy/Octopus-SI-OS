@@ -864,6 +864,9 @@ async function main() {
     await verifyOperatorChatStatusProjection(temporary);
     await verifyTaskArchive(temporary);
     await verifyProjectionReadinessBarrier(temporary);
+    await verifyProjectPolicies();
+    await verifyCapabilityPreferenceSetup();
+    await verifyRetiredConsentSetup();
   } finally {
     await fs.rm(temporary, { recursive: true, force: true });
   }
@@ -1687,30 +1690,11 @@ function createFixtureLedgerIndex(indexPath) {
     if (error?.code === "ERR_UNKNOWN_BUILTIN_MODULE") return false;
     throw error;
   }
+  const { FIXTURE_LEDGER_INDEX_SCHEMA_DDL } = require("./support/fixture-ledger-index.cjs");
   const database = new DatabaseSync(indexPath);
   try {
     database.exec(`
-      CREATE TABLE index_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE movements(
-        seq INTEGER PRIMARY KEY,
-        lamport INTEGER NOT NULL,
-        recorded_at_unix_ms INTEGER NOT NULL,
-        trace TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        mark TEXT,
-        from_kind TEXT NOT NULL,
-        from_id TEXT NOT NULL,
-        to_kind TEXT NOT NULL,
-        to_id TEXT NOT NULL,
-        artifact_id TEXT,
-        artifact_label TEXT,
-        artifact_content TEXT,
-        runtime_run TEXT,
-        runtime_checkpoint TEXT,
-        runtime_interface TEXT,
-        start_offset INTEGER,
-        end_offset INTEGER
-      );
+      ${FIXTURE_LEDGER_INDEX_SCHEMA_DDL}
       INSERT INTO index_meta(key, value) VALUES
         ('schema_version', '4'),
         ('watermark', '0'),
@@ -2193,18 +2177,30 @@ async function verifyRetiredConsentSetup() {
     await fs.mkdir(path.join(transaction, "after"), { recursive: true });
     await fs.mkdir(path.join(transaction, "before"));
     const hash = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
+    const attemptId = crypto.randomUUID();
     const journalWrites = [];
-    for (const write of receipt.writes) {
+    for (const [index, write] of receipt.writes.entries()) {
       const bytes = await fs.readFile(write.path);
       const selectedHome = write.path === descriptorFile;
       journalWrites.push({ destination: write.path, expected_before_digest: hash(bytes), before_digest: hash(bytes),
         after_digest: selectedHome ? hash(selectedBytes) : hash(bytes), after_file: selectedHome ? "after/home.bin" : "",
         before_file: selectedHome ? "before/home.bin" : "", tag: write.tag, publish_barrier: write.publish_barrier,
-        state: selectedHome ? "staged" : "unchanged" });
+        state: selectedHome ? "staged" : "unchanged",
+        publication: {
+          attempt_id: attemptId,
+          operation_id: `workspace:${request.operationId}:${attemptId}:${index}:forward`,
+          rollback_operation_id: `workspace:${request.operationId}:${attemptId}:${index}:rollback`,
+          bytes: selectedHome ? Buffer.byteLength(selectedBytes) : bytes.byteLength,
+          rollback_bytes: selectedHome ? Buffer.byteLength(descriptorBytes) : 0,
+          started: false,
+          rollback_started: false,
+          receipt: null,
+          rollback_receipt: null,
+        } });
     }
     await fs.writeFile(path.join(transaction, "after", "home.bin"), selectedBytes);
     await fs.writeFile(path.join(transaction, "before", "home.bin"), descriptorBytes);
-    const journal = { schema: "octopus.workspace_setup_transaction", schema_version: 1, operation_id: request.operationId,
+    const journal = { schema: "octopus.workspace_setup_transaction", schema_version: 2, operation_id: request.operationId,
       request_digest: receipt.request_digest, phase: "staged", writes: journalWrites, receipt: { ...receipt,
         writes: journalWrites.map((write) => ({ path: write.destination, digest: write.after_digest, tag: write.tag, publish_barrier: write.publish_barrier })) } };
     const journalBytes = `${JSON.stringify(journal, null, 2)}\n`;

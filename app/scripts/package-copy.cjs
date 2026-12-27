@@ -168,4 +168,4 @@ function deduplicateRegularFiles(root, { minBytes = 4096 } = {}) {
   };
 }
 
-module.exports = { planTree, copyEntries, copyTree, copyFile, deduplicateRegularFiles };
+module.exports = { planTree, copyEntries, copyTree, copyFile, hashRegularFileNoFollow, deduplicateRegularFiles };

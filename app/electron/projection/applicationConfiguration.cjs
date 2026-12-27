@@ -22,20 +22,7 @@ async function configureOctopusOsApplication(
   }
   const applicationId = requiredSafeRegistryId(request?.applicationId, "applicationId");
   const projects = projectCapabilityChanges(request, false);
-  const applicationPath = path.join(
-    await fs.realpath(path.join(registryRoot, "interface")),
-    applicationId,
-    "application.json",
-  );
-  const applicationDocument = await readRegularJsonDocument(
-    applicationPath,
-    `application manifest ${applicationId}`,
-  );
-  const manifest = parseApplicationManifest(
-    applicationDocument.document,
-    applicationId,
-    applicationPath,
-  );
+  const interfaceRoot = await fs.realpath(path.join(registryRoot, "interface"));
   const allInterfaces = await installedDescriptorIds(
     path.join(registryRoot, "interface"),
     "interface.json",
@@ -52,38 +39,16 @@ async function configureOctopusOsApplication(
     ["worker_environment_kind_id", "worker_environment_kind", "kind", "id"],
   );
   const applicationDocuments = await readInstalledApplicationManifestDocuments(registryRoot);
-  const requiredInterfaces = new Set(manifest.interfaces);
-  const requiredTools = new Set();
-  const requiredKinds = new Set();
-  for (const capability of manifest.task_capabilities.tools) {
-    requiredInterfaces.add(capability.interface);
-    requiredTools.add(capability.tool);
-    requiredKinds.add(capability.worker_environment_kind);
-    await assertApplicationToolCapability(registryRoot, applicationId, capability);
-  }
-  for (const interfaceId of requiredInterfaces) {
-    if (!allInterfaces.includes(interfaceId)) {
-      throw new Error(`application '${applicationId}' references missing interface '${interfaceId}'`);
-    }
-  }
+  const required = await resolveApplicationCapabilityRequirements(
+    registryRoot,
+    interfaceRoot,
+    applicationId,
+    allInterfaces,
+  );
   const prepared = [];
   for (const project of projects) {
     const environment = scope.byId.get(project.eeId);
     if (!environment) throw new Error(`project EE '${project.eeId}' is outside the Octopus OS scope`);
-    const retainedApplications = applicationDocuments.filter((candidate) => (
-      candidate.manifest.id !== applicationId
-      && projectConfiguredApplication(environment, candidate.manifest)
-    ));
-    const retainedInterfaces = new Set(retainedApplications.flatMap((candidate) => [
-      ...candidate.manifest.interfaces,
-      ...candidate.manifest.task_capabilities.tools.map((capability) => capability.interface),
-    ]));
-    const retainedTools = new Set(retainedApplications.flatMap((candidate) => (
-      candidate.manifest.task_capabilities.tools.map((capability) => capability.tool)
-    )));
-    const retainedKinds = new Set(retainedApplications.flatMap((candidate) => (
-      candidate.manifest.task_capabilities.tools.map((capability) => capability.worker_environment_kind)
-    )));
     prepared.push(await prepareProjectCapabilityState({
       octopusHomeRoot,
       environment,
@@ -92,26 +57,15 @@ async function configureOctopusOsApplication(
       capabilityId: applicationId,
       available: project.available,
       selectedByDefault: project.selectedByDefault,
-      axisUpdates: [
-        {
-          field: "allowed_interfaces",
-          values: [...requiredInterfaces],
-          installedValues: allInterfaces,
-          removeValues: [...requiredInterfaces].filter((value) => !retainedInterfaces.has(value)),
-        },
-        {
-          field: "allowed_tools",
-          values: [...requiredTools],
-          installedValues: allTools,
-          removeValues: [...requiredTools].filter((value) => !retainedTools.has(value)),
-        },
-        {
-          field: "allowed_worker_environment_kinds",
-          values: [...requiredKinds],
-          installedValues: allKinds,
-          removeValues: [...requiredKinds].filter((value) => !retainedKinds.has(value)),
-        },
-      ],
+      axisUpdates: applicationCapabilityAxisUpdates(
+        applicationId,
+        required,
+        applicationDocuments,
+        environment,
+        allInterfaces,
+        allTools,
+        allKinds,
+      ),
       defaultField: "application_defaults",
     }));
   }
@@ -127,6 +81,90 @@ async function configureOctopusOsApplication(
     capabilityId: applicationId,
     projectChanges: prepared.map((entry) => entry.outcome),
   };
+}
+
+async function resolveApplicationCapabilityRequirements(
+  registryRoot,
+  interfaceRoot,
+  applicationId,
+  allInterfaces,
+) {
+  const applicationPath = path.join(interfaceRoot, applicationId, "application.json");
+  const applicationDocument = await readRegularJsonDocument(
+    applicationPath,
+    `application manifest ${applicationId}`,
+  );
+  const manifest = parseApplicationManifest(
+    applicationDocument.document,
+    applicationId,
+    applicationPath,
+  );
+  const requiredInterfaces = new Set(manifest.interfaces);
+  const requiredTools = new Set();
+  const requiredKinds = new Set();
+  for (const capability of manifest.task_capabilities.tools) {
+    requiredInterfaces.add(capability.interface);
+    requiredTools.add(capability.tool);
+    requiredKinds.add(capability.worker_environment_kind);
+    await assertApplicationToolCapability(registryRoot, applicationId, capability);
+  }
+  for (const interfaceId of requiredInterfaces) {
+    if (!allInterfaces.includes(interfaceId)) {
+      throw new Error(`application '${applicationId}' references missing interface '${interfaceId}'`);
+    }
+  }
+  return {
+    interfaces: [...requiredInterfaces],
+    tools: [...requiredTools],
+    kinds: [...requiredKinds],
+  };
+}
+
+function applicationCapabilityAxisUpdates(
+  applicationId,
+  required,
+  applicationDocuments,
+  environment,
+  allInterfaces,
+  allTools,
+  allKinds,
+  disabledApplicationIds = new Set(),
+) {
+  const retainedApplications = applicationDocuments.filter((candidate) => (
+    candidate.manifest.id !== applicationId
+    && !disabledApplicationIds.has(candidate.manifest.id)
+    && projectConfiguredApplication(environment, candidate.manifest)
+  ));
+  const retainedInterfaces = new Set(retainedApplications.flatMap((candidate) => [
+    ...candidate.manifest.interfaces,
+    ...candidate.manifest.task_capabilities.tools.map((capability) => capability.interface),
+  ]));
+  const retainedTools = new Set(retainedApplications.flatMap((candidate) => (
+    candidate.manifest.task_capabilities.tools.map((capability) => capability.tool)
+  )));
+  const retainedKinds = new Set(retainedApplications.flatMap((candidate) => (
+    candidate.manifest.task_capabilities.tools.map((capability) => capability.worker_environment_kind)
+  )));
+  return [
+    {
+      field: "allowed_interfaces",
+      values: required.interfaces,
+      installedValues: allInterfaces,
+      removeValues: required.interfaces.filter((value) => !retainedInterfaces.has(value)),
+    },
+    {
+      field: "allowed_tools",
+      values: required.tools,
+      installedValues: allTools,
+      removeValues: required.tools.filter((value) => !retainedTools.has(value)),
+    },
+    {
+      field: "allowed_worker_environment_kinds",
+      values: required.kinds,
+      installedValues: allKinds,
+      removeValues: required.kinds.filter((value) => !retainedKinds.has(value)),
+    },
+  ];
 }
 
 async function assertApplicationToolCapability(registryRoot, applicationId, capability) {
@@ -165,6 +203,28 @@ function projectConfiguredApplication(environment, manifest) {
     ));
 }
 
+function effectiveEnvironmentForNarrowing(environment, next) {
+  const ceiling = objectOrEmpty(environment.boundary_envelope);
+  const narrowing = isPlainRecord(next?.policy_narrowing) ? next.policy_narrowing : {};
+  const formed = { ...objectOrEmpty(environment.formed_envelope) };
+  for (const field of ["allowed_interfaces", "allowed_tools", "allowed_worker_environment_kinds"]) {
+    const ceilingValues = Array.isArray(ceiling[field]) ? ceiling[field] : null;
+    const narrowedValues = Object.prototype.hasOwnProperty.call(narrowing, field)
+      ? arrayValue(narrowing[field]).map(stringValue).filter(Boolean)
+      : null;
+    if (narrowedValues !== null) {
+      formed[field] = ceilingValues
+        ? narrowedValues.filter((value) => ceilingValues.includes(value))
+        : narrowedValues;
+    } else if (ceilingValues !== null) {
+      formed[field] = ceilingValues;
+    } else {
+      delete formed[field];
+    }
+  }
+  return { ...environment, formed_envelope: formed };
+}
+
 async function configureOctopusOsDriver(
   registryRoot,
   octopusHomeRoot,
@@ -178,6 +238,53 @@ async function configureOctopusOsDriver(
   const driverName = requiredSafeRegistryId(request?.driverName, "driverName");
   const projects = projectCapabilityChanges(request, true);
   const kindRoot = await fs.realpath(path.join(registryRoot, "worker_environment_kind"));
+  const allKinds = await installedDescriptorIds(
+    kindRoot,
+    "worker_environment_kind.json",
+    ["worker_environment_kind_id", "worker_environment_kind", "kind", "id"],
+  );
+  const toolRoot = await fs.realpath(path.join(registryRoot, "tool"));
+  const toolDocuments = await installedDescriptors(toolRoot, "tool.json", ["id"]);
+  const allTools = [...toolDocuments.keys()].sort();
+  const plan = await resolveDriverCapabilityPlan(kindRoot, driverName, allTools, toolDocuments);
+  const allInterfaces = await installedDescriptorIds(
+    path.join(registryRoot, "interface"),
+    "interface.json",
+    ["id", "rule_id"],
+  );
+  const axisUpdates = driverCapabilityAxisUpdates(driverName, plan, allKinds, allInterfaces, allTools);
+  const prepared = [];
+  for (const project of projects) {
+    const environment = scope.byId.get(project.eeId);
+    if (!environment) throw new Error(`project EE '${project.eeId}' is outside the Octopus OS scope`);
+    prepared.push(await prepareProjectCapabilityState({
+      octopusHomeRoot,
+      environment,
+      eeId: project.eeId,
+      expectedDigest: project.expectedDigest,
+      capabilityId: driverName,
+      available: project.available,
+      selectedByDefault: project.selectedByDefault,
+      axisUpdates,
+      defaultField: "driver_defaults",
+      driverHostSlots: parseDriverHostSlots(project.hostSlots, plan.descriptor, driverName),
+    }));
+  }
+  const writes = prepared.map((entry) => entry.write);
+  await commitClientAuthoring({
+    label: `configure_driver ${driverName}`,
+    writes,
+    removals: [],
+    publishBarrierPath: writes.at(-1)?.file,
+  });
+  return {
+    action: "configure_driver",
+    capabilityId: driverName,
+    projectChanges: prepared.map((entry) => entry.outcome),
+  };
+}
+
+async function resolveDriverCapabilityPlan(kindRoot, driverName, allTools, toolDocuments) {
   const descriptorPath = path.join(kindRoot, driverName, "worker_environment_kind.json");
   const descriptor = (await readRegularJsonDocument(
     descriptorPath,
@@ -197,19 +304,11 @@ async function configureOctopusOsDriver(
   if (doorDriverRefs.length === 0 || new Set(doorDriverRefs).size !== doorDriverRefs.length) {
     throw new Error(`driver '${driverName}' has no unique door driver refs`);
   }
-  const allKinds = await installedDescriptorIds(
-    kindRoot,
-    "worker_environment_kind.json",
-    ["worker_environment_kind_id", "worker_environment_kind", "kind", "id"],
-  );
-  const toolRoot = await fs.realpath(path.join(registryRoot, "tool"));
-  const toolDocuments = await installedDescriptors(toolRoot, "tool.json", ["id"]);
-  const allTools = [...toolDocuments.keys()].sort();
   const toolIds = [];
   const doorInterfaces = new Set();
   for (const toolId of allTools) {
     const tool = toolDocuments.get(toolId);
-    if (arrayValue(tool.supported_worker_environment_kinds).map(stringValue).includes(driverName)) {
+    if (arrayValue(tool?.supported_worker_environment_kinds).map(stringValue).includes(driverName)) {
       toolIds.push(toolId);
       doorInterfaces.add(requiredSafeRegistryId(tool.interface, `tool '${toolId}' owner interface`));
     }
@@ -217,56 +316,50 @@ async function configureOctopusOsDriver(
   if (doorInterfaces.size === 0) {
     throw new Error(`driver '${driverName}' has no tool-owned door interface`);
   }
-  const allInterfaces = await installedDescriptorIds(
-    path.join(registryRoot, "interface"),
-    "interface.json",
-    ["id", "rule_id"],
+  return { descriptor, toolIds, doorInterfaces: [...doorInterfaces] };
+}
+
+function driverCapabilityAxisUpdates(driverName, plan, allKinds, allInterfaces, allTools) {
+  return [
+    {
+      field: "allowed_worker_environment_kinds",
+      values: [driverName],
+      installedValues: allKinds,
+      removeValues: [driverName],
+    },
+    {
+      field: "allowed_interfaces",
+      values: plan.doorInterfaces,
+      installedValues: allInterfaces,
+    },
+    {
+      field: "allowed_tools",
+      values: plan.toolIds,
+      installedValues: allTools,
+    },
+  ];
+}
+
+async function loadProjectEeState(octopusHomeRoot, environment, eeId, expectedDigest) {
+  const digest = requiredDigest(expectedDigest, "expectedDigest");
+  const eePath = await scopedRecordPath(
+    octopusHomeRoot,
+    environment.record_path,
+    path.join("state", "ee_instances"),
+    `${eeId}.json`,
   );
-  const prepared = [];
-  for (const project of projects) {
-    const environment = scope.byId.get(project.eeId);
-    if (!environment) throw new Error(`project EE '${project.eeId}' is outside the Octopus OS scope`);
-    prepared.push(await prepareProjectCapabilityState({
-      octopusHomeRoot,
-      environment,
-      eeId: project.eeId,
-      expectedDigest: project.expectedDigest,
-      capabilityId: driverName,
-      available: project.available,
-      selectedByDefault: project.selectedByDefault,
-      axisUpdates: [
-        {
-          field: "allowed_worker_environment_kinds",
-          values: [driverName],
-          installedValues: allKinds,
-          removeValues: [driverName],
-        },
-        {
-          field: "allowed_interfaces",
-          values: [...doorInterfaces],
-          installedValues: allInterfaces,
-        },
-        {
-          field: "allowed_tools",
-          values: toolIds,
-          installedValues: allTools,
-        },
-      ],
-      defaultField: "driver_defaults",
-      driverHostSlots: parseDriverHostSlots(project.hostSlots, descriptor, driverName),
-    }));
+  const current = await readRegularJsonDocument(eePath, `project EE ${eeId}`);
+  if (current.digest !== digest || stringValue(environment.record_digest) !== digest) {
+    throw new Error(`project EE '${eeId}' changed before its capability setup could be applied`);
   }
-  const writes = prepared.map((entry) => entry.write);
-  await commitClientAuthoring({
-    label: `configure_driver ${driverName}`,
-    writes,
-    removals: [],
-    publishBarrierPath: writes.at(-1)?.file,
-  });
+  if (stringValue(current.document.ee_id) !== eeId) {
+    throw new Error(`project EE '${eeId}' has drifted identity`);
+  }
   return {
-    action: "configure_driver",
-    capabilityId: driverName,
-    projectChanges: prepared.map((entry) => entry.outcome),
+    eePath,
+    beforeDigest: digest,
+    environment,
+    next: JSON.parse(JSON.stringify(current.document)),
   };
 }
 
@@ -282,25 +375,11 @@ async function prepareProjectCapabilityState({
   defaultField,
   driverHostSlots,
 }) {
-  const digest = requiredDigest(expectedDigest, "expectedDigest");
-  const eePath = await scopedRecordPath(
-    octopusHomeRoot,
-    environment.record_path,
-    path.join("state", "ee_instances"),
-    `${eeId}.json`,
-  );
-  const current = await readRegularJsonDocument(eePath, `project EE ${eeId}`);
-  if (current.digest !== digest || stringValue(environment.record_digest) !== digest) {
-    throw new Error(`project EE '${eeId}' changed before its capability setup could be applied`);
-  }
-  if (stringValue(current.document.ee_id) !== eeId) {
-    throw new Error(`project EE '${eeId}' has drifted identity`);
-  }
-  const next = JSON.parse(JSON.stringify(current.document));
+  const state = await loadProjectEeState(octopusHomeRoot, environment, eeId, expectedDigest);
   applyProjectCapabilityStateMutation({
     eeId,
     environment,
-    next,
+    next: state.next,
     capabilityId,
     available,
     selectedByDefault,
@@ -310,9 +389,9 @@ async function prepareProjectCapabilityState({
   });
   return {
     write: {
-      file: eePath,
-      beforeDigest: digest,
-      next,
+      file: state.eePath,
+      beforeDigest: state.beforeDigest,
+      next: state.next,
     },
     outcome: {
       eeId,
@@ -418,25 +497,8 @@ async function configureOctopusOsProjectDefaults(
       }
       return existing;
     }
-    const eePath = await scopedRecordPath(
-      octopusHomeRoot,
-      environment.record_path,
-      path.join("state", "ee_instances"),
-      `${eeId}.json`,
-    );
-    const current = await readRegularJsonDocument(eePath, `project EE ${eeId}`);
-    if (current.digest !== digest || stringValue(environment.record_digest) !== digest) {
-      throw new Error(`project EE '${eeId}' changed before its capability setup could be applied`);
-    }
-    if (stringValue(current.document.ee_id) !== eeId) {
-      throw new Error(`project EE '${eeId}' has drifted identity`);
-    }
-    const state = {
-      eePath,
-      beforeDigest: digest,
-      environment,
-      next: JSON.parse(JSON.stringify(current.document)),
-    };
+    const state = await loadProjectEeState(octopusHomeRoot, environment, eeId, digest);
+    state.disabledApplications = new Set();
     eeStates.set(eeId, state);
     return state;
   };
@@ -450,40 +512,16 @@ async function configureOctopusOsProjectDefaults(
       if (seenCapabilities.has(key)) throw new Error(`configure_project_defaults repeats application '${applicationId}'`);
       seenCapabilities.add(key);
       const projects = projectCapabilityChanges(entry, false);
-      const applicationPath = path.join(interfaceRoot, applicationId, "application.json");
-      const applicationDocument = await readRegularJsonDocument(applicationPath, `application manifest ${applicationId}`);
-      const manifest = parseApplicationManifest(applicationDocument.document, applicationId, applicationPath);
-      const requiredInterfaces = new Set(manifest.interfaces);
-      const requiredTools = new Set();
-      const requiredKinds = new Set();
-      for (const capability of manifest.task_capabilities.tools) {
-        requiredInterfaces.add(capability.interface);
-        requiredTools.add(capability.tool);
-        requiredKinds.add(capability.worker_environment_kind);
-        await assertApplicationToolCapability(registryRoot, applicationId, capability);
-      }
-      for (const interfaceId of requiredInterfaces) {
-        if (!allInterfaces.includes(interfaceId)) {
-          throw new Error(`application '${applicationId}' references missing interface '${interfaceId}'`);
-        }
-      }
+      const required = await resolveApplicationCapabilityRequirements(
+        registryRoot,
+        interfaceRoot,
+        applicationId,
+        allInterfaces,
+      );
       const projectChanges = [];
       for (const project of projects) {
         const state = await loadEeState(project.eeId, project.expectedDigest);
-        const retainedApplications = applicationDocuments.filter((candidate) => (
-          candidate.manifest.id !== applicationId
-          && projectConfiguredApplication(state.environment, candidate.manifest)
-        ));
-        const retainedInterfaces = new Set(retainedApplications.flatMap((candidate) => [
-          ...candidate.manifest.interfaces,
-          ...candidate.manifest.task_capabilities.tools.map((capability) => capability.interface),
-        ]));
-        const retainedTools = new Set(retainedApplications.flatMap((candidate) => (
-          candidate.manifest.task_capabilities.tools.map((capability) => capability.tool)
-        )));
-        const retainedKinds = new Set(retainedApplications.flatMap((candidate) => (
-          candidate.manifest.task_capabilities.tools.map((capability) => capability.worker_environment_kind)
-        )));
+        const currentEnvironment = effectiveEnvironmentForNarrowing(state.environment, state.next);
         applyProjectCapabilityStateMutation({
           eeId: project.eeId,
           environment: state.environment,
@@ -491,13 +529,20 @@ async function configureOctopusOsProjectDefaults(
           capabilityId: applicationId,
           available: project.available,
           selectedByDefault: project.selectedByDefault,
-          axisUpdates: [
-            { field: "allowed_interfaces", values: [...requiredInterfaces], installedValues: allInterfaces, removeValues: [...requiredInterfaces].filter((value) => !retainedInterfaces.has(value)) },
-            { field: "allowed_tools", values: [...requiredTools], installedValues: allTools, removeValues: [...requiredTools].filter((value) => !retainedTools.has(value)) },
-            { field: "allowed_worker_environment_kinds", values: [...requiredKinds], installedValues: allKinds, removeValues: [...requiredKinds].filter((value) => !retainedKinds.has(value)) },
-          ],
+          axisUpdates: applicationCapabilityAxisUpdates(
+            applicationId,
+            required,
+            applicationDocuments,
+            currentEnvironment,
+            allInterfaces,
+            allTools,
+            allKinds,
+            state.disabledApplications,
+          ),
           defaultField: "application_defaults",
         });
+        if (project.available) state.disabledApplications.delete(applicationId);
+        else state.disabledApplications.add(applicationId);
         projectChanges.push({ eeId: project.eeId, available: project.available, selectedByDefault: project.selectedByDefault });
       }
       results.push({ action: "configure_application", capabilityId: applicationId, projectChanges });
@@ -507,34 +552,8 @@ async function configureOctopusOsProjectDefaults(
       if (seenCapabilities.has(key)) throw new Error(`configure_project_defaults repeats driver '${driverName}'`);
       seenCapabilities.add(key);
       const projects = projectCapabilityChanges(entry, true);
-      const descriptorPath = path.join(kindRoot, driverName, "worker_environment_kind.json");
-      const descriptor = (await readRegularJsonDocument(descriptorPath, `worker environment kind ${driverName}`)).document;
-      const declaredName = stringValue(
-        descriptor.worker_environment_kind_id
-        ?? descriptor.worker_environment_kind
-        ?? descriptor.kind
-        ?? descriptor.id,
-      );
-      if (declaredName !== driverName || stringValue(descriptor.worker_consent) !== "explicit_ceiling") {
-        throw new Error(`driver '${driverName}' does not satisfy the current worker-environment-kind contract`);
-      }
-      const doorDriverRefs = arrayValue(descriptor.door_driver_refs)
-        .map((value) => requiredSafeRegistryId(value, `driver '${driverName}' door driver ref`));
-      if (doorDriverRefs.length === 0 || new Set(doorDriverRefs).size !== doorDriverRefs.length) {
-        throw new Error(`driver '${driverName}' has no unique door driver refs`);
-      }
-      const toolIds = [];
-      const doorInterfaces = new Set();
-      for (const toolId of allTools) {
-        const tool = toolDocuments.get(toolId);
-        if (arrayValue(tool?.supported_worker_environment_kinds).map(stringValue).includes(driverName)) {
-          toolIds.push(toolId);
-          doorInterfaces.add(requiredSafeRegistryId(tool.interface, `tool '${toolId}' owner interface`));
-        }
-      }
-      if (doorInterfaces.size === 0) {
-        throw new Error(`driver '${driverName}' has no tool-owned door interface`);
-      }
+      const plan = await resolveDriverCapabilityPlan(kindRoot, driverName, allTools, toolDocuments);
+      const axisUpdates = driverCapabilityAxisUpdates(driverName, plan, allKinds, allInterfaces, allTools);
       const projectChanges = [];
       for (const project of projects) {
         const state = await loadEeState(project.eeId, project.expectedDigest);
@@ -545,13 +564,9 @@ async function configureOctopusOsProjectDefaults(
           capabilityId: driverName,
           available: project.available,
           selectedByDefault: project.selectedByDefault,
-          axisUpdates: [
-            { field: "allowed_worker_environment_kinds", values: [driverName], installedValues: allKinds, removeValues: [driverName] },
-            { field: "allowed_interfaces", values: [...doorInterfaces], installedValues: allInterfaces },
-            { field: "allowed_tools", values: toolIds, installedValues: allTools },
-          ],
+          axisUpdates,
           defaultField: "driver_defaults",
-          driverHostSlots: parseDriverHostSlots(project.hostSlots, descriptor, driverName),
+          driverHostSlots: parseDriverHostSlots(project.hostSlots, plan.descriptor, driverName),
         });
         projectChanges.push({ eeId: project.eeId, available: project.available, selectedByDefault: project.selectedByDefault });
       }

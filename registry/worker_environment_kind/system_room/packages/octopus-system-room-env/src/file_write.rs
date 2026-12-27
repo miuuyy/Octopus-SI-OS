@@ -6,7 +6,25 @@ pub(crate) use octopus_file_storage::windows::open_regular;
 
 #[cfg(unix)]
 pub(crate) fn open_regular(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    std::fs::File::open(path)
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        if metadata.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::IsADirectory,
+                "path is a directory, not a regular file",
+            ));
+        }
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "path is not a regular file",
+        ));
+    }
+    Ok(file)
 }
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -514,7 +532,9 @@ pub(crate) fn ensure_room_kind_granted(
                 .to_string(),
         );
     }
-    let granted = invocation_granted_wek(input)?;
+    let granted = input
+        .worker_environment_kinds()
+        .map_err(|e| e.to_string())?;
     if !room_kinds
         .iter()
         .any(|kind| granted.iter().any(|g| g == kind))
@@ -527,13 +547,6 @@ pub(crate) fn ensure_room_kind_granted(
         ));
     }
     Ok(())
-}
-
-fn invocation_granted_wek(input: &InterfaceInvocationEnvelope) -> Result<Vec<String>, String> {
-    Ok(input
-        .worker_environment_kinds()
-        .map_err(|e| e.to_string())?
-        .to_vec())
 }
 
 pub(crate) fn configured_write_roots(values: &[PathBuf]) -> Result<Vec<AbsPath>, String> {

@@ -156,7 +156,7 @@ function input(state, operation, args) {
     if (!state.screenshot || args.screenshot_id !== state.screenshot) throw stale();
     deny(int(x, 0, state.width - 1) && int(y, 0, state.height - 1), "Point is outside the observed screenshot.");
     if (operation === "click") points.push(Math.round(x * state.scaleX), Math.round(y * state.scaleY));
-    else points.push(Math.trunc(x * state.scaleX), Math.trunc(y * state.scaleX));
+    else points.push(Math.trunc(x * state.scaleX), Math.trunc(y * state.scaleY));
   }
   function element(action) {
     const item = state.tokens.get(args.element_index);

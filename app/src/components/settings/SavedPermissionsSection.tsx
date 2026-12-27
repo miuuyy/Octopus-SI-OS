@@ -102,6 +102,7 @@ export function SavedApplicationPermissionsSection() {
     <OcDialog open={removing !== null} onClose={() => { if (!applicationBusy) setRemoving(null); }} size="compact" busy={applicationBusy}>
       <OcDialogHeader title={t("settings.permissions.removeAppTitle", { name: removing?.display_name ?? "" })}
         description={t("settings.permissions.removeAppDescription", { name: removing?.display_name ?? "" })} />
+      {applicationError ? <div className="text-sm text-token-error-foreground" role="alert">{applicationError}</div> : null}
       <OcDialogFooter>
         <OcButton disabled={applicationBusy} onClick={() => setRemoving(null)} variant="ghost">{t("common.cancel")}</OcButton>
         <OcButton disabled={applicationBusy} onClick={() => void removeApplication()} tone="danger" variant="primary">{t("common.remove")}</OcButton>

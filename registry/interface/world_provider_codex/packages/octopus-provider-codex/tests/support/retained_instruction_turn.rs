@@ -1,22 +1,5 @@
 #[tokio::test]
 async fn a_declared_instruction_arrival_opens_its_turn_as_one_retained_tool_output() {
-    use octopus_appserver_proto::{ApprovalsReviewer, AskForApproval, SandboxPolicy, SessionSource, Thread, ThreadStatus};
-    let temp = tempfile::tempdir().unwrap();
-    let cwd = octopus_util_abspath::AbsolutePathBuf::from_absolute_path(temp.path()).unwrap();
-    let thread = Thread {
-        id: "thr-exact".into(), session_id: "thr-exact".into(), forked_from_id: None, parent_thread_id: None,
-        preview: String::new(), ephemeral: false, model_provider: "openai".into(), created_at: 1, updated_at: 1,
-        recency_at: Some(1), status: ThreadStatus::Idle, path: None, cwd: cwd.clone(), cli_version: "test".into(),
-        source: SessionSource::Exec, thread_source: None, agent_nickname: None, agent_role: None, git_info: None,
-        name: None, turns: Vec::new(),
-    };
-    let read = serde_json::to_string(&ThreadReadResponse { thread: thread.clone() }).unwrap();
-    let resume = serde_json::to_string(&ThreadResumeResponse {
-        thread, model: "gpt-5.5".into(), model_provider: "openai".into(), service_tier: None, cwd,
-        runtime_workspace_roots: Vec::new(), instruction_sources: Vec::new(), approval_policy: AskForApproval::OnFailure,
-        approvals_reviewer: ApprovalsReviewer::User, sandbox: SandboxPolicy::DangerFullAccess,
-        active_permission_profile: None, reasoning_effort: None, multi_agent_mode: None, initial_turns_page: None,
-    }).unwrap();
     let message = serde_json::json!({"action":"followup","control_id":"peer-1","text":"Report what the source run left open."});
     let message_bytes = serde_json::to_vec(&message).unwrap();
     let message_ref = ArtifactRef {
@@ -32,9 +15,10 @@ async fn a_declared_instruction_arrival_opens_its_turn_as_one_retained_tool_outp
     let done = serde_json::json!({
         "id":"turn-2","items":[item, answer],"itemsView":"full","status":"completed","error":null,
     });
-    let requests = temp.path().join("app-server-requests.jsonl");
-    let script = temp.path().join("app-server.sh");
-    std::fs::write(&script, r#"#!/bin/sh
+    let ExactThreadFixture {
+        temp, requests, driver, role, static_context_fingerprint, thread_shape_fingerprint, mut metadata,
+    } = spawn_exact_thread_fixture(
+        r#"#!/bin/sh
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$1"
   id=$(printf '%s\n' "$line" | sed -n 's/^{"id":\([^,]*\),.*/\1/p')
@@ -56,89 +40,23 @@ while IFS= read -r line; do
     '{"id":'*) printf '{"id":%s,"error":{"code":-32601,"message":"unexpected request"}}\n' "$id" ;;
   esac
 done
-"#).unwrap();
-    let spawned = crate::SpawnAppServerClient::connect(crate::spawn::SpawnConfig {
-        bin: "/bin/sh".into(),
-        args: vec![script.display().to_string(), requests.display().to_string(), read, resume, item.to_string(), done.to_string()],
-        cwd: Some(temp.path().to_path_buf()), codex_home: None,
-        initialize_params: serde_json::from_value(serde_json::json!({
-            "clientInfo": {"name": "octopus-test", "version": "0"}, "capabilities": {},
-        })).unwrap(),
-        compatibility: None, channel_capacity: 16,
-    }).await.unwrap();
-    let driver_config = InterfaceDriverConfig {
-        private_config: serde_json::json!({
-            "model": "gpt-5.5", "reasoning_summary": "none", "web_search": "live",
-            "instruction_artifacts": [], "worker_instruction_artifacts": ["role-instruction"], "reference_role_artifacts": [],
-            "context_output_labels": codex_context_labels(), "session_snapshot_labels": codex_snapshot_labels(),
-            "client_projection_output_labels": codex_client_projection_labels(), "live_stream": live_stream_config_value(),
-            "native_tool_namespace": {"name": "formed_interfaces", "description": "Formed interface tools."},
-            "model_result_projection": {"max_tokens": 10000}, "private_thread_cold_start": "resume_exact",
-            "retained_tool_output": {"name": "octopus_instruction", "arrival_labels": [PEER_MESSAGE_LABEL]},
-        }).as_object().unwrap().clone(),
-        ..InterfaceDriverConfig::default()
-    };
-    let driver = CodexAppServerInterfaceDriver::new_with_config(AppServerClient::Spawn(spawned), Some(&driver_config));
-    let role = bound("role-instruction", serde_json::json!({"label":"context.reference","text":"role"}));
-    let mut static_bytes = Vec::new();
-    append_static_context_source(&mut static_bytes, &role).unwrap();
-    static_bytes.extend_from_slice(br#"{"coder-dexec":"coder.exec"}"#);
-    let native_affordances = namespace_native_affordances(vec![DynamicToolSpec::Function(DynamicToolFunctionSpec {
-        name: "coder-dexec".into(), description: "execute".into(),
-        input_schema: serde_json::json!({"type":"object"}), defer_loading: false,
-    })], &NativeToolNamespace { name: "formed_interfaces".into(), description: "Formed interface tools.".into() }).unwrap();
+"#,
+        vec![item.to_string(), done.to_string()],
+        &[(
+            "retained_tool_output",
+            serde_json::json!({"name": "octopus_instruction", "arrival_labels": [PEER_MESSAGE_LABEL]}),
+        )],
+    ).await;
     let mut settled = continuity("world_provider_codex", "run-a", "thr-exact", 7, None);
-    settled.static_context_fingerprint = sha256_hex(&static_bytes);
-    settled.thread_shape_fingerprint = thread_shape_fingerprint(
-        Some("gpt-5.5"), "role", &native_affordances, &settled.static_context_fingerprint,
-    ).unwrap();
-    let mut grant = octopus_interfaces::GrantProjection::default();
-    grant.tools.push("coder.exec".into());
-    grant.interface_affordance_specs.push(octopus_ledger::InterfaceToolAffordance {
-        name: "coder.exec".into(), description: "execute".into(), args_schema: serde_json::json!({"type":"object"}),
-    });
-    grant.interface_policy.insert("world_provider_codex".into(), BTreeMap::from([
-        ("models".to_string(), serde_json::json!(["gpt-5.5"])),
-        ("web_search_modes".to_string(), serde_json::json!(["live"])),
-    ]));
-    let mut metadata = octopus_interfaces::InvocationMetadata::new(grant).with_runtime(RuntimeInvocationMetadata {
-        run: octopus_interfaces::RunId::new("run-a"), ee: octopus_descriptors::EeId::new("ee-a"),
-        worker: InterfaceId::new("system_worker_test"), checkpoint: octopus_descriptors::CheckpointId::new("checkpoint-a"),
-        interface: InterfaceId::new("world_provider_codex"), epoch: 1, run_record_hash: None,
-    });
+    settled.static_context_fingerprint = static_context_fingerprint;
+    settled.thread_shape_fingerprint = thread_shape_fingerprint;
     metadata.checkpoint_binding_policy = Some(serde_json::from_value(serde_json::json!({
         "inbound":{"interface":"system_worker_test","config":{"artifact_policy":{"mode":"all"}}},"outbound":[],
     })).unwrap());
-    metadata.grant.role_artifacts = vec!["role-instruction".into()];
-    let read_access = serde_json::json!({"read":true,"change":false,"create":false,"delete":false});
-    metadata.grant.artifact_access.insert("role-instruction".into(), serde_json::from_value(read_access).unwrap());
     let runtime = metadata.runtime.clone().unwrap();
-    let mut admitted = serde_json::to_value(octopus_run_record::RunRecord {
-        id: runtime.run.clone(), ee: runtime.ee.clone(), worker: runtime.worker.clone(),
-        trace: octopus_runtime::TraceId("trace:retained-instruction".into()), status: serde_json::json!("running"),
-        interface_state: BTreeMap::new(), checkpoints: Vec::new(), active_checkpoints: Vec::new(),
-    }).unwrap();
-    admitted["interface_state"]["world_provider_codex"] = serde_json::json!({
-        "context_generation": 6,
-        "run_authoring_binding": {
-            "schema_version":2,"run":"run-a","worker":"system_worker_test","provider_interface":"world_provider_codex",
-            "authoring_source_interface":"world_provider_codex","payload_artifact_bindings":[],"checkpoints":[],
-        },
-    });
-    admitted["checkpoints"] = serde_json::json!([{
-        "id":"checkpoint-a","run":"run-a","trace":"trace:retained-instruction","epoch":1,
-        "interface_binding":octopus_runtime::AuthoredInterfaceBinding::all(InterfaceId::new("system_worker_test")),
-        "outbound_interface_bindings":[octopus_runtime::AuthoredInterfaceBinding::all(runtime.interface.clone())],
-        "artifact_bindings":[],"required_verified_artifacts":[],
-    }]);
-    admitted["active_checkpoints"] = serde_json::json!(["checkpoint-a"]);
-    let admitted_record = serde_json::to_vec(&admitted).unwrap();
-    octopus_run_record::RunRecord::from_bytes(&admitted_record).unwrap();
-    let mut current = admitted;
-    current["interface_state"]["world_provider_codex"]["context_generation"] = serde_json::json!(7);
-    current["checkpoints"] = serde_json::json!([]);
-    current["active_checkpoints"] = serde_json::json!([]);
-    let current_record = serde_json::to_vec(&current).unwrap();
+    let (admitted_record, current_record) = exact_thread_run_records(
+        &runtime, "trace:retained-instruction", "system_worker_test", 6, 7, false,
+    );
     let earlier: SessionContextArtifact = serde_json::from_value(session_artifact(
         "operator-task", "operator.message", serde_json::json!({"text": "start the source run"}), 1,
     )).unwrap();

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import datetime
+import http.client
 import importlib.util
 import json
 import os
@@ -240,9 +241,9 @@ def read_private_json(path, name):
 def load_watch():
     raw = json.loads(stable_read(WATCH_PATH, MAX_WATCH_BYTES, "watch.json"))
     if isinstance(raw, dict) and "github_stars" in raw:
-        return load_stars_watch(raw)
+        return _load_github_watch(raw, "github_stars", "at_least", STARS_EVENT)
     if isinstance(raw, dict) and "github_quiet" in raw:
-        return load_quiet_watch(raw)
+        return _load_github_watch(raw, "github_quiet", "hours", QUIET_EVENT)
     watch = require_keys(
         raw,
         {"terms", "match_fields", "instructions", "notice_label"},
@@ -271,30 +272,15 @@ def load_watch():
     return {**watch, "normalized_terms": normalized}
 
 
-def load_stars_watch(raw):
-    watch = require_keys(raw, {"github_stars", "instructions", "notice_label"}, {"event"}, "watch.json")
-    stars = require_keys(watch["github_stars"], {"repository", "at_least"}, {"poll_seconds"}, "watch.json github_stars")
-    repository = require_string(stars["repository"], "watch.json github_stars.repository", 200)
+def _load_github_watch(raw, section, metric, template):
+    watch = require_keys(raw, {section, "instructions", "notice_label"}, {"event"}, "watch.json")
+    cfg = require_keys(watch[section], {"repository", metric}, {"poll_seconds"}, f"watch.json {section}")
+    repository = require_string(cfg["repository"], f"watch.json {section}.repository", 200)
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repository):
-        raise ValueError("watch.json github_stars.repository must be OWNER/NAME")
-    require_int(stars["at_least"], "watch.json github_stars.at_least", 1)
-    require_int(stars.setdefault("poll_seconds", STARS_POLL_SECONDS), "watch.json github_stars.poll_seconds", 30)
-    require_string(watch.setdefault("event", STARS_EVENT.format(repository=repository, at_least=stars["at_least"])), "watch.json event")
-    if not isinstance(watch["instructions"], str):
-        raise ValueError("watch.json instructions must be a string")
-    require_string(watch["notice_label"], "watch.json notice_label", 256)
-    return watch
-
-
-def load_quiet_watch(raw):
-    watch = require_keys(raw, {"github_quiet", "instructions", "notice_label"}, {"event"}, "watch.json")
-    quiet = require_keys(watch["github_quiet"], {"repository", "hours"}, {"poll_seconds"}, "watch.json github_quiet")
-    repository = require_string(quiet["repository"], "watch.json github_quiet.repository", 200)
-    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repository):
-        raise ValueError("watch.json github_quiet.repository must be OWNER/NAME")
-    require_int(quiet["hours"], "watch.json github_quiet.hours", 1)
-    require_int(quiet.setdefault("poll_seconds", STARS_POLL_SECONDS), "watch.json github_quiet.poll_seconds", 30)
-    require_string(watch.setdefault("event", QUIET_EVENT.format(repository=repository, hours=quiet["hours"])), "watch.json event")
+        raise ValueError(f"watch.json {section}.repository must be OWNER/NAME")
+    require_int(cfg[metric], f"watch.json {section}.{metric}", 1)
+    require_int(cfg.setdefault("poll_seconds", STARS_POLL_SECONDS), f"watch.json {section}.poll_seconds", 30)
+    require_string(watch.setdefault("event", template.format(**{"repository": repository, metric: cfg[metric]})), "watch.json event")
     if not isinstance(watch["instructions"], str):
         raise ValueError("watch.json instructions must be a string")
     require_string(watch["notice_label"], "watch.json notice_label", 256)
@@ -515,8 +501,24 @@ def private_file(path, content, maximum, name):
         raise RuntimeError(f"{name} conflicts with its content identity: {path}")
 
 
+def _write_notice(label, body):
+    payload = canonical_json(body)
+    if len(payload) > IO_LIMITS["max_payload_bytes"]:
+        raise ValueError("the notice payload exceeds max_payload_bytes")
+    payload_hash = octopus_content_hash(payload)
+    payload_path = os.path.join(PAYLOADS_DIR, f"notice-{payload_hash}.payload")
+    private_file(payload_path, payload, IO_LIMITS["max_payload_bytes"], "notice payload")
+    manifest = canonical_json({"label": label, "payload_path": payload_path, "payload_content_hash": payload_hash})
+    if len(manifest) > IO_LIMITS["max_manifest_bytes"]:
+        raise ValueError("the notice manifest exceeds max_manifest_bytes")
+    manifest_hash = octopus_content_hash(manifest)
+    manifest_path = os.path.join(PAYLOADS_DIR, f"notice-{manifest_hash}.artifact.json")
+    private_file(manifest_path, manifest, IO_LIMITS["max_manifest_bytes"], "notice manifest")
+    return manifest_path, manifest_hash
+
+
 def prepare_notice(watch, letter, matched):
-    payload = canonical_json({
+    return _write_notice(watch["notice_label"], {
         "trigger": {
             "event": watch["event"],
             "watched_fields": watch["match_fields"],
@@ -526,20 +528,6 @@ def prepare_notice(watch, letter, matched):
         "from_owner": watch["instructions"],
         "message": letter,
     })
-    if len(payload) > IO_LIMITS["max_payload_bytes"]:
-        raise ValueError("the notice payload exceeds max_payload_bytes")
-    payload_hash = octopus_content_hash(payload)
-    payload_path = os.path.join(PAYLOADS_DIR, f"notice-{payload_hash}.payload")
-    private_file(payload_path, payload, IO_LIMITS["max_payload_bytes"], "notice payload")
-    manifest = canonical_json(
-        {"label": watch["notice_label"], "payload_path": payload_path, "payload_content_hash": payload_hash}
-    )
-    if len(manifest) > IO_LIMITS["max_manifest_bytes"]:
-        raise ValueError("the notice manifest exceeds max_manifest_bytes")
-    manifest_hash = octopus_content_hash(manifest)
-    manifest_path = os.path.join(PAYLOADS_DIR, f"notice-{manifest_hash}.artifact.json")
-    private_file(manifest_path, manifest, IO_LIMITS["max_manifest_bytes"], "notice manifest")
-    return manifest_path, manifest_hash
 
 
 def load_state():
@@ -696,125 +684,112 @@ def process_outbound(movement, watch, armed_at):
     return deliver(state)
 
 
-def read_stars(repository, etag):
+def _github_get(path, etag, parse):
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "octopus-quiet-watch"}
     if etag:
         headers["If-None-Match"] = etag
-    request = urllib.request.Request(GITHUB_API + repository, headers=headers)
+    request = urllib.request.Request(GITHUB_API + path, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
-            body = json.loads(response.read(1048576))
-            return require_int(body["stargazers_count"], "stargazers_count"), response.headers.get("ETag"), None, None
+            return parse(json.loads(response.read(1048576))), response.headers.get("ETag"), None, None
     except urllib.error.HTTPError as error:
         if error.code == 304:
             return None, etag, None, None
         reset = error.headers.get("X-RateLimit-Reset") if error.code in (403, 429) else None
         wait = max(int(reset) - int(time.time()), 0) + 5 if reset and reset.isdigit() else None
         return None, etag, f"GitHub answered {error.code}" + (f"; waiting {wait}s for the rate limit" if wait else ""), wait
+
+
+def read_stars(repository, etag):
+    def parse(body):
+        if not isinstance(body, dict):
+            raise ValueError(f"{repository} returned a non-object repository payload")
+        return require_int(body["stargazers_count"], "stargazers_count")
+    return _github_get(repository, etag, parse)
 
 
 def read_last_commit(repository, etag):
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "octopus-quiet-watch"}
-    if etag:
-        headers["If-None-Match"] = etag
-    request = urllib.request.Request(GITHUB_API + repository + "/commits?per_page=1", headers=headers)
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            body = json.loads(response.read(1048576))
-            if not isinstance(body, list) or not body:
-                raise ValueError(f"{repository} has no commits")
-            when = aware_time(body[0]["commit"]["committer"]["date"].replace("Z", "+00:00"), "commit date")
-            return when, response.headers.get("ETag"), None, None
-    except urllib.error.HTTPError as error:
-        if error.code == 304:
-            return None, etag, None, None
-        reset = error.headers.get("X-RateLimit-Reset") if error.code in (403, 429) else None
-        wait = max(int(reset) - int(time.time()), 0) + 5 if reset and reset.isdigit() else None
-        return None, etag, f"GitHub answered {error.code}" + (f"; waiting {wait}s for the rate limit" if wait else ""), wait
+    def parse(body):
+        if not isinstance(body, list) or not body:
+            raise ValueError(f"{repository} has no commits")
+        first = body[0]
+        commit = first.get("commit") if isinstance(first, dict) else None
+        committer = commit.get("committer") if isinstance(commit, dict) else None
+        date = committer.get("date") if isinstance(committer, dict) else None
+        if not isinstance(date, str):
+            raise ValueError(f"{repository} commit date is missing")
+        return aware_time(date.replace("Z", "+00:00"), "commit date")
+    return _github_get(repository + "/commits?per_page=1", etag, parse)
+
+
+def _watch_github(watch, armed_at, state, repository, every, reader, format_change, evaluate, reload_armed=False, pre_arm_cap=None):
+    cached, etag = None, None
+    while state is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if reload_armed:
+            armed_at = load_armed()
+        if now >= armed_at:
+            try:
+                result = reader(repository, etag)
+            except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError) as error:
+                result = (None, etag, f"reading {repository} failed: {error}", None)
+            observed, etag, problem, wait = result
+            if problem:
+                log(problem)
+            if observed is not None and observed != cached:
+                cached = observed
+                log(format_change(cached))
+            if problem is None and cached is not None:
+                fired = evaluate(cached, now)
+                if fired is not None:
+                    observation, fire_message = fired
+                    manifest_path, manifest_hash = prepare_stars_notice(watch, observation)
+                    state = {
+                        "schema_version": 1, "status": "prepared", "label": watch["notice_label"],
+                        "manifest_path": manifest_path, "manifest_hash": manifest_hash,
+                        "source_movement_seq": 0, "admitted_seq": None, "refusal": None,
+                    }
+                    atomic_json(STATE_PATH, state)
+                    log(fire_message)
+                    return deliver(state)
+            time.sleep(wait or every)
+        else:
+            cap = every if pre_arm_cap is None else pre_arm_cap
+            time.sleep(min(cap, max((armed_at - now).total_seconds(), 1)))
+    return state
 
 
 def watch_quiet(watch, armed_at, state):
     quiet = watch["github_quiet"]
     repository, hours, every = quiet["repository"], quiet["hours"], quiet["poll_seconds"]
-    last, etag = None, None
-    while state is None:
-        now = datetime.datetime.now(datetime.timezone.utc)
-        armed_at = load_armed()
-        if now >= armed_at:
-            try:
-                result = read_last_commit(repository, etag)
-            except (OSError, ValueError, KeyError) as error:
-                result = (None, etag, f"reading {repository} failed: {error}", None)
-            observed, etag, problem, wait = result
-            if problem:
-                log(problem)
-            if observed is not None and observed != last:
-                last = observed
-                log(f"{repository} last commit at {last.isoformat()}; the trigger fires after {hours} hours without one")
-            if problem is None and last is not None and now - last >= datetime.timedelta(hours=hours):
-                observation = {"repository": repository, "last_commit_at": last.strftime("%Y-%m-%dT%H:%M:%SZ"), "hours": hours,
-                               "observed_at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
-                manifest_path, manifest_hash = prepare_stars_notice(watch, observation)
-                state = {
-                    "schema_version": 1, "status": "prepared", "label": watch["notice_label"],
-                    "manifest_path": manifest_path, "manifest_hash": manifest_hash,
-                    "source_movement_seq": 0, "admitted_seq": None, "refusal": None,
-                }
-                atomic_json(STATE_PATH, state)
-                log(f"{repository} has been quiet for {hours} hours; handing {watch['notice_label']}")
-                return deliver(state)
-            time.sleep(wait or every)
-        else:
-            time.sleep(min(10, max((armed_at - now).total_seconds(), 1)))
-    return state
+    return _watch_github(
+        watch, armed_at, state, repository, every, read_last_commit,
+        lambda last: f"{repository} last commit at {last.isoformat()}; the trigger fires after {hours} hours without one",
+        lambda last, now: (
+            {"repository": repository, "last_commit_at": last.strftime("%Y-%m-%dT%H:%M:%SZ"), "hours": hours,
+             "observed_at": now.strftime("%Y-%m-%dT%H:%M:%SZ")},
+            f"{repository} has been quiet for {hours} hours; handing {watch['notice_label']}",
+        ) if now - last >= datetime.timedelta(hours=hours) else None,
+        reload_armed=True, pre_arm_cap=10,
+    )
 
 
 def watch_stars(watch, armed_at, state):
     stars = watch["github_stars"]
     repository, at_least, every = stars["repository"], stars["at_least"], stars["poll_seconds"]
-    count, etag = None, None
-    while state is None:
-        if datetime.datetime.now(datetime.timezone.utc) >= armed_at:
-            try:
-                result = read_stars(repository, etag)
-            except (OSError, ValueError, KeyError) as error:
-                result = (None, etag, f"reading {repository} failed: {error}", None)
-            observed, etag, problem, wait = result
-            if problem:
-                log(problem)
-            if observed is not None and observed != count:
-                count = observed
-                log(f"{repository} has {count} stars; the trigger fires at {at_least}")
-            if problem is None and count is not None and count >= at_least:
-                observation = {"repository": repository, "stars": count, "at_least": at_least,
-                               "observed_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-                manifest_path, manifest_hash = prepare_stars_notice(watch, observation)
-                state = {
-                    "schema_version": 1, "status": "prepared", "label": watch["notice_label"],
-                    "manifest_path": manifest_path, "manifest_hash": manifest_hash,
-                    "source_movement_seq": 0, "admitted_seq": None, "refusal": None,
-                }
-                atomic_json(STATE_PATH, state)
-                log(f"{repository} reached {count} stars; handing {watch['notice_label']}")
-                return deliver(state)
-            time.sleep(wait or every)
-        else:
-            time.sleep(min(every, max((armed_at - datetime.datetime.now(datetime.timezone.utc)).total_seconds(), 1)))
-    return state
+    return _watch_github(
+        watch, armed_at, state, repository, every, read_stars,
+        lambda count: f"{repository} has {count} stars; the trigger fires at {at_least}",
+        lambda count, now: (
+            {"repository": repository, "stars": count, "at_least": at_least,
+             "observed_at": now.strftime("%Y-%m-%dT%H:%M:%SZ")},
+            f"{repository} reached {count} stars; handing {watch['notice_label']}",
+        ) if count >= at_least else None,
+    )
 
 
 def prepare_stars_notice(watch, observation):
-    payload = canonical_json({"trigger": {"event": watch["event"], **observation}, "from_owner": watch["instructions"]})
-    if len(payload) > IO_LIMITS["max_payload_bytes"]:
-        raise ValueError("the notice payload exceeds max_payload_bytes")
-    payload_hash = octopus_content_hash(payload)
-    payload_path = os.path.join(PAYLOADS_DIR, f"notice-{payload_hash}.payload")
-    private_file(payload_path, payload, IO_LIMITS["max_payload_bytes"], "notice payload")
-    manifest = canonical_json({"label": watch["notice_label"], "payload_path": payload_path, "payload_content_hash": payload_hash})
-    manifest_hash = octopus_content_hash(manifest)
-    manifest_path = os.path.join(PAYLOADS_DIR, f"notice-{manifest_hash}.artifact.json")
-    private_file(manifest_path, manifest, IO_LIMITS["max_manifest_bytes"], "notice manifest")
-    return manifest_path, manifest_hash
+    return _write_notice(watch["notice_label"], {"trigger": {"event": watch["event"], **observation}, "from_owner": watch["instructions"]})
 
 
 def follow(cursor, watch, armed_at, state):

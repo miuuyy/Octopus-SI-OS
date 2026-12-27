@@ -1303,19 +1303,6 @@ fn simplify_once(commands: &[ParsedCommand]) -> Option<Vec<ParsedCommand>> {
         return Some(commands[1..].to_vec());
     }
 
-    if let Some(idx) = commands.iter().position(|pc| match pc {
-        ParsedCommand::Unknown { cmd } => {
-            shlex_split(cmd).is_some_and(|t| t.first().map(String::as_str) == Some("cd"))
-        }
-        _ => false,
-    }) && commands.len() > idx + 1
-    {
-        let mut out = Vec::with_capacity(commands.len() - 1);
-        out.extend_from_slice(&commands[..idx]);
-        out.extend_from_slice(&commands[idx + 1..]);
-        return Some(out);
-    }
-
     if let Some(idx) = commands
         .iter()
         .position(|pc| matches!(pc, ParsedCommand::Unknown { cmd } if cmd == "true"))
@@ -1398,12 +1385,11 @@ fn sed_read_path(args: &[String]) -> Option<String> {
     if !has_range_script {
         return None;
     }
-    let candidates = skip_flag_values(&args_no_connector, &["-e", "-f", "--expression", "--file"]);
-    let non_flags: Vec<String> = candidates
-        .into_iter()
-        .filter(|arg| !arg.starts_with('-'))
-        .cloned()
-        .collect();
+    let non_flags: Vec<String> =
+        positional_operands(&args_no_connector, &["-e", "-f", "--expression", "--file"])
+            .into_iter()
+            .cloned()
+            .collect();
     match non_flags.as_slice() {
         [] => None,
         [first, rest @ ..] if is_valid_sed_n_arg(Some(first)) => rest.first().cloned(),
@@ -1470,34 +1456,6 @@ fn short_display_path(path: &str) -> String {
         .unwrap_or_else(|| trimmed.to_string())
 }
 
-fn skip_flag_values<'a>(args: &'a [String], flags_with_vals: &[&str]) -> Vec<&'a String> {
-    let mut out: Vec<&'a String> = Vec::new();
-    let mut skip_next = false;
-    for (i, a) in args.iter().enumerate() {
-        if skip_next {
-            skip_next = false;
-            continue;
-        }
-        if a == "--" {
-            for rest in &args[i + 1..] {
-                out.push(rest);
-            }
-            break;
-        }
-        if a.starts_with("--") && a.contains('=') {
-            continue;
-        }
-        if flags_with_vals.contains(&a.as_str()) {
-            if i + 1 < args.len() {
-                skip_next = true;
-            }
-            continue;
-        }
-        out.push(a);
-    }
-    out
-}
-
 fn first_non_flag_operand(args: &[String], flags_with_vals: &[&str]) -> Option<String> {
     positional_operands(args, flags_with_vals)
         .into_iter()
@@ -1546,6 +1504,60 @@ fn positional_operands<'a>(args: &'a [String], flags_with_vals: &[&str]) -> Vec<
         out.push(arg);
     }
     out
+}
+
+fn parse_head_or_tail_command(
+    main_cmd: &[String],
+    tail: &[String],
+    allow_plus: bool,
+) -> ParsedCommand {
+    let valid_count = |value: &str| {
+        if allow_plus {
+            let s = value.strip_prefix('+').unwrap_or(value);
+            !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
+        } else {
+            value.chars().all(|c| c.is_ascii_digit())
+        }
+    };
+    let has_valid_n = match tail.split_first() {
+        Some((first, rest)) if first == "-n" => rest.first().is_some_and(|n| valid_count(n)),
+        Some((first, _)) if first.starts_with("-n") => valid_count(&first[2..]),
+        _ => false,
+    };
+    if has_valid_n {
+        let mut candidates: Vec<&String> = Vec::new();
+        let mut i = 0;
+        while i < tail.len() {
+            if i == 0 && tail[i] == "-n" && i + 1 < tail.len() && valid_count(&tail[i + 1]) {
+                i += 2;
+                continue;
+            }
+            candidates.push(&tail[i]);
+            i += 1;
+        }
+        if let Some(p) = candidates.into_iter().find(|p| !p.starts_with('-')) {
+            let path = p.clone();
+            let name = short_display_path(&path);
+            return ParsedCommand::Read {
+                cmd: shlex_join(main_cmd),
+                name,
+                path: PathBuf::from(path),
+            };
+        }
+    }
+    if let [path] = tail
+        && !path.starts_with('-')
+    {
+        let name = short_display_path(path);
+        return ParsedCommand::Read {
+            cmd: shlex_join(main_cmd),
+            name,
+            path: PathBuf::from(path),
+        };
+    }
+    ParsedCommand::Unknown {
+        cmd: shlex_join(main_cmd),
+    }
 }
 
 fn parse_grep_like(main_cmd: &[String], args: &[String]) -> ParsedCommand {
@@ -1611,14 +1623,10 @@ fn awk_data_file_operand(args: &[String]) -> Option<String> {
     let has_script_file = args_no_connector
         .iter()
         .any(|arg| arg == "-f" || arg == "--file");
-    let candidates = skip_flag_values(
+    let non_flags = positional_operands(
         &args_no_connector,
         &["-F", "-v", "-f", "--field-separator", "--assign", "--file"],
     );
-    let non_flags: Vec<&String> = candidates
-        .into_iter()
-        .filter(|arg| !arg.starts_with('-'))
-        .collect();
     if has_script_file {
         return non_flags.first().cloned().cloned();
     }
@@ -1693,7 +1701,7 @@ fn parse_fd_query_and_path(tail: &[String]) -> (Option<String>, Option<String>) 
     let args_no_connector = trim_at_connector(tail);
     // fd has several flags that take values (e.g., -t/--type, -e/--extension).
     // Skip those values when extracting positional operands.
-    let candidates = skip_flag_values(
+    let non_flags = positional_operands(
         &args_no_connector,
         &[
             "-t",
@@ -1705,10 +1713,6 @@ fn parse_fd_query_and_path(tail: &[String]) -> (Option<String>, Option<String>) 
             "--search-path",
         ],
     );
-    let non_flags: Vec<&String> = candidates
-        .into_iter()
-        .filter(|p| !p.starts_with('-'))
-        .collect();
     match non_flags.as_slice() {
         [one] => {
             if is_pathish(one) {
@@ -2029,7 +2033,7 @@ fn summarize_main_tokens(main_cmd: &[String]) -> ParsedCommand {
         Some((head, tail)) if head == "rg" || head == "rga" || head == "ripgrep-all" => {
             let args_no_connector = trim_at_connector(tail);
             let has_files_flag = args_no_connector.iter().any(|a| a == "--files");
-            let candidates = skip_flag_values(
+            let non_flags = positional_operands(
                 &args_no_connector,
                 &[
                     "-g",
@@ -2048,10 +2052,6 @@ fn summarize_main_tokens(main_cmd: &[String]) -> ParsedCommand {
                     "--max-depth",
                 ],
             );
-            let non_flags: Vec<&String> = candidates
-                .into_iter()
-                .filter(|p| !p.starts_with('-'))
-                .collect();
             if has_files_flag {
                 let path = non_flags.first().map(|s| short_display_path(s));
                 ParsedCommand::ListFiles {
@@ -2120,7 +2120,7 @@ fn summarize_main_tokens(main_cmd: &[String]) -> ParsedCommand {
         }
         Some((head, tail)) if matches!(head.as_str(), "ag" | "ack" | "pt") => {
             let args_no_connector = trim_at_connector(tail);
-            let candidates = skip_flag_values(
+            let non_flags = positional_operands(
                 &args_no_connector,
                 &[
                     "-G",
@@ -2131,10 +2131,6 @@ fn summarize_main_tokens(main_cmd: &[String]) -> ParsedCommand {
                     "--path-to-ignore",
                 ],
             );
-            let non_flags: Vec<&String> = candidates
-                .into_iter()
-                .filter(|p| !p.starts_with('-'))
-                .collect();
             let query = non_flags.first().cloned().map(String::from);
             let path = non_flags.get(1).map(|s| short_display_path(s));
             ParsedCommand::Search {
@@ -2225,105 +2221,8 @@ fn summarize_main_tokens(main_cmd: &[String]) -> ParsedCommand {
                 }
             }
         }
-        Some((head, tail)) if head == "head" => {
-            let has_valid_n = match tail.split_first() {
-                Some((first, rest)) if first == "-n" => rest
-                    .first()
-                    .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit())),
-                Some((first, _)) if first.starts_with("-n") => {
-                    first[2..].chars().all(|c| c.is_ascii_digit())
-                }
-                _ => false,
-            };
-            if has_valid_n {
-                let mut candidates: Vec<&String> = Vec::new();
-                let mut i = 0;
-                while i < tail.len() {
-                    if i == 0 && tail[i] == "-n" && i + 1 < tail.len() {
-                        let n = &tail[i + 1];
-                        if n.chars().all(|c| c.is_ascii_digit()) {
-                            i += 2;
-                            continue;
-                        }
-                    }
-                    candidates.push(&tail[i]);
-                    i += 1;
-                }
-                if let Some(p) = candidates.into_iter().find(|p| !p.starts_with('-')) {
-                    let path = p.clone();
-                    let name = short_display_path(&path);
-                    return ParsedCommand::Read {
-                        cmd: shlex_join(main_cmd),
-                        name,
-                        path: PathBuf::from(path),
-                    };
-                }
-            }
-            if let [path] = tail
-                && !path.starts_with('-')
-            {
-                let name = short_display_path(path);
-                return ParsedCommand::Read {
-                    cmd: shlex_join(main_cmd),
-                    name,
-                    path: PathBuf::from(path),
-                };
-            }
-            ParsedCommand::Unknown {
-                cmd: shlex_join(main_cmd),
-            }
-        }
-        Some((head, tail)) if head == "tail" => {
-            let has_valid_n = match tail.split_first() {
-                Some((first, rest)) if first == "-n" => rest.first().is_some_and(|n| {
-                    let s = n.strip_prefix('+').unwrap_or(n);
-                    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
-                }),
-                Some((first, _)) if first.starts_with("-n") => {
-                    let v = &first[2..];
-                    let s = v.strip_prefix('+').unwrap_or(v);
-                    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
-                }
-                _ => false,
-            };
-            if has_valid_n {
-                let mut candidates: Vec<&String> = Vec::new();
-                let mut i = 0;
-                while i < tail.len() {
-                    if i == 0 && tail[i] == "-n" && i + 1 < tail.len() {
-                        let n = &tail[i + 1];
-                        let s = n.strip_prefix('+').unwrap_or(n);
-                        if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) {
-                            i += 2;
-                            continue;
-                        }
-                    }
-                    candidates.push(&tail[i]);
-                    i += 1;
-                }
-                if let Some(p) = candidates.into_iter().find(|p| !p.starts_with('-')) {
-                    let path = p.clone();
-                    let name = short_display_path(&path);
-                    return ParsedCommand::Read {
-                        cmd: shlex_join(main_cmd),
-                        name,
-                        path: PathBuf::from(path),
-                    };
-                }
-            }
-            if let [path] = tail
-                && !path.starts_with('-')
-            {
-                let name = short_display_path(path);
-                return ParsedCommand::Read {
-                    cmd: shlex_join(main_cmd),
-                    name,
-                    path: PathBuf::from(path),
-                };
-            }
-            ParsedCommand::Unknown {
-                cmd: shlex_join(main_cmd),
-            }
+        Some((head, tail)) if head == "head" || head == "tail" => {
+            parse_head_or_tail_command(main_cmd, tail, head == "tail")
         }
         Some((head, tail)) if head == "awk" => {
             if let Some(path) = awk_data_file_operand(tail) {
@@ -2340,9 +2239,7 @@ fn summarize_main_tokens(main_cmd: &[String]) -> ParsedCommand {
             }
         }
         Some((head, tail)) if head == "nl" => {
-            let candidates = skip_flag_values(tail, &["-s", "-w", "-v", "-i", "-b"]);
-            if let Some(p) = candidates.into_iter().find(|p| !p.starts_with('-')) {
-                let path = p.clone();
+            if let Some(path) = first_non_flag_operand(tail, &["-s", "-w", "-v", "-i", "-b"]) {
                 let name = short_display_path(&path);
                 ParsedCommand::Read {
                     cmd: shlex_join(main_cmd),

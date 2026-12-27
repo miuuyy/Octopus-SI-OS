@@ -139,6 +139,11 @@ impl BoundCollection {
                 snapshot,
                 after: entry.pin.entry_id.clone(),
             });
+            while page.cursor.is_some()
+                && serde_json::to_vec(&page)?.len() as u64 > self.descriptor.limits.max_page_bytes
+            {
+                page.shorten()?;
+            }
         }
         Ok((page, scanned.bytes))
     }

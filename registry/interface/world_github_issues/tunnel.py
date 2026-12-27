@@ -1,6 +1,5 @@
 """Private quick-tunnel lifecycle and exact owned GitHub hook reconciliation."""
 import json
-import os
 import queue
 import re
 import subprocess
@@ -9,7 +8,6 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
-from urllib.parse import urlsplit
 
 ORIGIN = re.compile(r"https://[a-z0-9]+(?:-[a-z0-9]+)*\.trycloudflare\.com(?=[\s/]|$)")
 

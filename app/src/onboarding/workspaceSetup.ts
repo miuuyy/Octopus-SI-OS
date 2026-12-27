@@ -474,8 +474,6 @@ export async function workspaceInitializeRequestDigest(request: WorkspaceInitial
     root: request.root,
     home: {
       ...request.home,
-      reasoningEffort: request.home.reasoningEffort,
-      serviceTier: request.home.serviceTier,
     },
     task: request.task,
     projects: request.projects,
@@ -513,29 +511,6 @@ export function clearCompletedWorkspaceSetupDraft(completed: WorkspaceSetupDraft
   if (stableJson({ ...current, updatedAt: null }) !== stableJson({ ...completed, updatedAt: null })) return current;
   clearWorkspaceSetupDraft();
   return null;
-}
-
-export function workspaceSetupTreeItems(projects: readonly WorkspaceSetupProject[]): Array<{
-  id: string;
-  label: string;
-  parentId: string | null;
-}> {
-  const validated = validateWorkspaceSetupDraft({
-    schemaVersion: 1,
-    operationId: "preview_1",
-    preset: "custom",
-    step: "projects",
-    spaceName: "Preview",
-    spaceGoal: "Preview",
-    projects,
-    capabilities: [],
-    updatedAt: new Date(0).toISOString(),
-  });
-  return topologicalProjects(validated.projects).map((project) => ({
-    id: project.key,
-    label: project.name,
-    parentId: project.parentKey,
-  }));
 }
 
 function projectSeed(
@@ -646,7 +621,7 @@ function validateCapabilities(
   }
 }
 
-function topologicalProjects(projects: readonly WorkspaceSetupProject[]): WorkspaceSetupProject[] {
+export function topologicalProjects(projects: readonly WorkspaceSetupProject[]): WorkspaceSetupProject[] {
   const remaining = new Map(projects.map((project) => [project.key, project]));
   const sourceOrder = new Map(projects.map((project, index) => [project.key, index]));
   const emitted = new Set<string>();

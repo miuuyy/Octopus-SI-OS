@@ -16,7 +16,6 @@ anyhow.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
-clap = { version = "4", features = ["derive"] }
 multimap = "0.10.0"
 shlex = "1.3.0"
 starlark = { version = "0.14.2", default-features = false }

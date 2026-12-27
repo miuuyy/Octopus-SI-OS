@@ -184,7 +184,6 @@ impl KeyringStore for LocalFileKeyringStore {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-#[allow(dead_code)]
 pub mod tests {
     use super::CredentialStoreError;
     use super::KeyringStore;
@@ -213,28 +212,9 @@ pub mod tests {
                 .clone()
         }
 
-        pub fn saved_value(&self, account: &str) -> Option<String> {
-            let credential = {
-                let guard = self
-                    .credentials
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                guard.get(account).cloned()
-            }?;
-            credential.get_password().ok()
-        }
-
         pub fn set_error(&self, account: &str, error: KeyringError) {
             let credential = self.credential(account);
             credential.set_error(error);
-        }
-
-        pub fn contains(&self, account: &str) -> bool {
-            let guard = self
-                .credentials
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            guard.contains_key(account)
         }
     }
 

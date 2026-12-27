@@ -1,4 +1,5 @@
-const { absoluteHostPath, createPrivateDirectory, moveFile, openPlainFile, syncDirectory } = require("./windowsStorage.cjs");
+const { absoluteHostPath, createPrivateDirectory, moveFile, recoverInterruptedWrites, stableReadFile, syncDirectory } = require("./windowsStorage.cjs");
+const { stableJson } = require("./projection/jsonFiles.cjs");
 const { withClientFileLock } = require("./clientFileLock.cjs");
 const crypto = require("node:crypto");
 const fsPromises = require("node:fs/promises");
@@ -43,7 +44,7 @@ function createClientSetupStore(options) {
         throw new Error(`client setup path must be a real directory: ${candidate}`);
       }
     }
-    for (const directory of [root, operationsRoot, receiptsRoot]) await recoverInterruptedWrites(directory);
+    for (const directory of [root, operationsRoot, receiptsRoot]) await recoverInterruptedWrites(directory, "client setup");
   }
 
   async function begin(request) {
@@ -318,7 +319,7 @@ function createClientSetupStore(options) {
       }
       return;
     }
-    await writeJsonCreate(receiptPath(receipt.operation_id), receipt);
+    await writeJsonAtomic(receiptPath(receipt.operation_id), receipt, { replace: false, label: "receipt" });
   }
 
   async function readCurrentUnlocked() {
@@ -414,22 +415,6 @@ async function listDocumentIds(directory, label) {
   return ids.sort();
 }
 
-async function recoverInterruptedWrites(directory) {
-  const entries = await fsPromises.readdir(directory, { withFileTypes: true });
-  let changed = false;
-  for (const entry of entries) {
-    if (!/^\.[A-Za-z0-9._-]+\.json-[0-9]+-[0-9a-f-]{36}\.tmp$/.test(entry.name)) continue;
-    const file = path.join(directory, entry.name);
-    const stat = await fsPromises.lstat(file);
-    if (!entry.isFile() || !stat.isFile() || stat.isSymbolicLink()) {
-      throw new Error(`client setup interrupted write '${file}' is not a regular file`);
-    }
-    await fsPromises.unlink(file);
-    changed = true;
-  }
-  if (changed) await syncDirectory(directory);
-}
-
 function normalizeOwners(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Client setup owners must be an object.");
@@ -468,18 +453,7 @@ function normalizePlan(value, operationId) {
     updated_at: new Date(0).toISOString(),
   };
   if (!validateOperation(candidate)) throw schemaError("Client setup plan", validateOperation.errors);
-  if (new Set(plan.packages.map((entry) => entry.id)).size !== plan.packages.length) {
-    throw new Error("Client setup plan repeats a local package.");
-  }
-  if (new Set(plan.extensions.map((entry) => entry.id)).size !== plan.extensions.length) {
-    throw new Error("Client setup plan repeats a client extension.");
-  }
-  if (new Set(plan.workspace.project_defaults.map((entry) => entry.package_id)).size !== plan.workspace.project_defaults.length) {
-    throw new Error("Client setup plan repeats a Project default package.");
-  }
-  if (plan.workspace.request.operationId !== operationId || plan.workspace.request.action !== "initialize_workspace") {
-    throw new Error("Client setup workspace request does not belong to the setup operation.");
-  }
+  validatePlanInvariants(plan, operationId);
   return plan;
 }
 
@@ -635,43 +609,13 @@ async function readJsonIfPresent(file, label) {
   }
 }
 
-async function stableReadFile(file, maximumBytes, label) {
-  const handle = await openPlainFile(file);
-  try {
-    const before = await handle.stat();
-    if (!before.isFile() || before.size > maximumBytes) throw new Error(`${label} exceeds its size limit or is not a regular file`);
-    const bytes = await handle.readFile();
-    const after = await handle.stat();
-    if (bytes.byteLength !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs) {
-      throw new Error(`${label} changed while it was being read`);
-    }
-    return bytes;
-  } finally {
-    await handle.close();
-  }
-}
-
-async function writeJsonAtomic(file, value) {
+async function writeJsonAtomic(file, value, { replace = true, label = "document" } = {}) {
   const bytes = Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8");
-  if (bytes.byteLength > MAX_DOCUMENT_BYTES) throw new Error("Client setup document exceeds its size limit.");
+  if (bytes.byteLength > MAX_DOCUMENT_BYTES) throw new Error(`Client setup ${label} exceeds its size limit.`);
   const temporary = temporaryPath(file);
   await writeTemporary(temporary, bytes);
   try {
-    await moveFile(temporary, file);
-    await syncDirectory(path.dirname(file));
-  } catch (error) {
-    await fsPromises.unlink(temporary).catch(() => undefined);
-    throw error;
-  }
-}
-
-async function writeJsonCreate(file, value) {
-  const bytes = Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8");
-  if (bytes.byteLength > MAX_DOCUMENT_BYTES) throw new Error("Client setup receipt exceeds its size limit.");
-  const temporary = temporaryPath(file);
-  await writeTemporary(temporary, bytes);
-  try {
-    await moveFile(temporary, file, false);
+    await moveFile(temporary, file, replace);
     await syncDirectory(path.dirname(file));
   } catch (error) {
     await fsPromises.unlink(temporary).catch(() => undefined);
@@ -778,14 +722,6 @@ function schemaError(label, errors) {
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
-}
-
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 function errorMessage(error) {

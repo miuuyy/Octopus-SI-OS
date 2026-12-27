@@ -1,8 +1,20 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { constants } = fs;
+
+function canonical(value) {
+  return Array.isArray(value) ? `[${value.map(canonical).join(',')}]` : value !== null && typeof value === 'object'
+    ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value);
+}
+const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const canonicalDigest = value => sha(canonical(value));
+function isExactObject(value, allowed, required = allowed) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).every(key => allowed.includes(key)) && required.every(key => Object.hasOwn(value, key));
+}
 
 function createBrowserStorage(windowsStorage, nativePath, hostRoot) {
   const windows = process.platform === 'win32';
@@ -71,4 +83,4 @@ function createBrowserStorage(windowsStorage, nativePath, hostRoot) {
   });
 }
 
-module.exports = { createBrowserStorage };
+module.exports = { createBrowserStorage, canonical, sha, canonicalDigest, isExactObject };

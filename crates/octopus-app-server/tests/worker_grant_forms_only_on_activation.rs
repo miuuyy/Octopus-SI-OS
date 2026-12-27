@@ -1,7 +1,6 @@
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use octopus_app_server::{
@@ -16,16 +15,12 @@ use octopus_policy::{
 };
 use octopus_runtime::{CheckpointId, RunId, SystemInterfaceEmitter};
 
-fn registry_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../registry")
-}
-
 async fn boot(run: &str, seed: u8) -> octopus_app_server::EmbeddedRuntime {
     let blobs: SharedBlobs = Arc::new(std::sync::Mutex::new(InMemoryBlobs::new()));
     let interface_artifact_root =
         std::env::temp_dir().join(format!("octopus-embedded-spine-artifacts-{}-{seed}", run));
     support::build_test_spine(SpineRootConfig {
-        registry_root: registry_root(),
+        registry_root: support::registry_root(),
         run: RunId::new(run),
         blobs,
         interface_artifact_root: interface_artifact_root.clone(),

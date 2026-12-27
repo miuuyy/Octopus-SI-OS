@@ -15,8 +15,6 @@ use tracing::debug;
 use tracing::info;
 use tracing::warn;
 
-use crate::inlined::ensure_rustls_crypto_provider;
-
 use crate::EnvironmentRegistryConnectRequest;
 use crate::EnvironmentRegistryConnectResponse;
 use crate::EnvironmentRegistryHarnessKeyValidationRequest;
@@ -238,9 +236,9 @@ impl HarnessKeyValidator for RegistryHarnessKeyValidator {
                 message: "environment registry harness key validation failed".to_string(),
             });
         }
-        let response = response
-            .json::<EnvironmentRegistryHarnessKeyValidationResponse>()
-            .await?;
+        let body = read_bounded_registry_body(response, MAX_REGISTRY_RESPONSE_BYTES).await?;
+        let response: EnvironmentRegistryHarnessKeyValidationResponse =
+            serde_json::from_slice(&body)?;
         if !response.valid {
             return Err(ExecServerError::Protocol(
                 "environment registry rejected Noise relay harness key".to_string(),
@@ -374,7 +372,6 @@ fn static_bearer_auth_provider(
 pub struct RemoteEnvironmentConfig {
     pub base_url: String,
     pub environment_id: String,
-    pub name: String,
     auth_provider: SharedExecServerAuth,
 }
 
@@ -383,7 +380,6 @@ impl std::fmt::Debug for RemoteEnvironmentConfig {
         f.debug_struct("RemoteEnvironmentConfig")
             .field("base_url", &self.base_url)
             .field("environment_id", &self.environment_id)
-            .field("name", &self.name)
             .field("auth_provider", &"<redacted>")
             .finish()
     }
@@ -399,7 +395,6 @@ impl RemoteEnvironmentConfig {
         Ok(Self {
             base_url,
             environment_id,
-            name: "codex-exec-server".to_string(),
             auth_provider,
         })
     }
@@ -414,7 +409,6 @@ pub async fn run_remote_environment(
     config: RemoteEnvironmentConfig,
     runtime_paths: ExecServerRuntimePaths,
 ) -> Result<(), ExecServerError> {
-    ensure_rustls_crypto_provider();
     let client =
         EnvironmentRegistryClient::new(config.base_url.clone(), config.auth_provider.clone())?;
     let processor = ConnectionProcessor::new(runtime_paths);
@@ -470,9 +464,23 @@ pub async fn run_remote_environment(
                 );
                 debug!(error = %error, "Noise executor rendezvous connection error");
                 if registration_rejected {
-                    response = client
+                    match client
                         .register_environment(&config.environment_id, &identity.public_key())
-                        .await?;
+                        .await
+                    {
+                        Ok(updated) => response = updated,
+                        Err(register_error) => {
+                            warn!(
+                                noise_event = "rendezvous_reregistration",
+                                noise_outcome = "error",
+                                "Noise executor failed to re-register environment; will retry"
+                            );
+                            debug!(
+                                error = %register_error,
+                                "Noise executor re-registration error details"
+                            );
+                        }
+                    }
                 }
             }
         }

@@ -54,7 +54,7 @@ fn contract_update_requires_exact_no_reinvoke_evidence_for_the_whole_grant() {
     assert!(!inspect().unwrap().quiescent);
     assert!(!journal_path.exists() && !cursor_path.exists() && !index.exists());
     let digest = tool_door_movement_digest(&source).unwrap();
-    let mut journal = ToolDoorEffectJournal::open(journal_path.clone(), 0, 65536).unwrap();
+    let mut journal = ToolDoorEffectJournal::open(journal_path.clone(), 65536).unwrap();
     journal.prepare(0, &digest).unwrap();
     assert!(!inspect().unwrap().quiescent);
     journal.begin(0, &digest).unwrap();
@@ -88,7 +88,7 @@ fn contract_update_requires_exact_no_reinvoke_evidence_for_the_whole_grant() {
     assert!(retire("run_contract").unwrap().quiescent);
     assert_eq!(std::fs::read(&journal_path).unwrap(), before);
     std::fs::remove_file(&journal_path).unwrap();
-    let mut journal = ToolDoorEffectJournal::open(journal_path.clone(), 0, 65536).unwrap();
+    let mut journal = ToolDoorEffectJournal::open(journal_path.clone(), 65536).unwrap();
     journal.prepare(0, &digest).unwrap();
     journal.begin(0, &digest).unwrap();
     journal.finish(0, &digest, ToolDoorJournalState::Indeterminate).unwrap();
@@ -99,7 +99,7 @@ fn contract_update_requires_exact_no_reinvoke_evidence_for_the_whole_grant() {
     custom.artifact = Some(store_recovery_artifact(root, "operator.approval.response", br#"{"resume":"exact accepted operation"}"#));
     let custom_digest = tool_door_movement_digest(&custom).unwrap();
     std::fs::remove_file(&journal_path).unwrap();
-    let mut custom_journal = ToolDoorEffectJournal::open(journal_path.clone(), 0, 65536).unwrap();
+    let mut custom_journal = ToolDoorEffectJournal::open(journal_path.clone(), 65536).unwrap();
     write_recovery_ledger(root, std::slice::from_ref(&custom));
     assert!(!retire("run_contract").unwrap().quiescent);
     custom_journal.prepare(0, &custom_digest).unwrap();
@@ -109,7 +109,7 @@ fn contract_update_requires_exact_no_reinvoke_evidence_for_the_whole_grant() {
     custom_journal.finish(0, &custom_digest, ToolDoorJournalState::Completed).unwrap();
     let before = std::fs::read(&journal_path).unwrap();
     custom_journal.prune_before(1).unwrap();
-    let cold = ToolDoorEffectJournal::open(journal_path.clone(), 1, 65536).unwrap();
+    let cold = ToolDoorEffectJournal::open(journal_path.clone(), 65536).unwrap();
     assert_eq!(cold.state(0, &custom_digest).unwrap(), Some(ToolDoorJournalState::Completed));
     assert_eq!(std::fs::read(&journal_path).unwrap(), before);
     let mut projection = source.clone();
@@ -150,7 +150,7 @@ fn contract_update_requires_exact_no_reinvoke_evidence_for_the_whole_grant() {
     assert!(inspect().unwrap().quiescent);
     assert!(!retire("run_contract").unwrap().quiescent);
     for state in [ToolDoorJournalState::Completed, ToolDoorJournalState::Refused] {
-        let mut journal = ToolDoorEffectJournal::open(journal_path.clone(), 0, 65536).unwrap();
+        let mut journal = ToolDoorEffectJournal::open(journal_path.clone(), 65536).unwrap();
         journal.prepare(0, &digest).unwrap();
         journal.begin(0, &digest).unwrap();
         journal.finish(0, &digest, state).unwrap();

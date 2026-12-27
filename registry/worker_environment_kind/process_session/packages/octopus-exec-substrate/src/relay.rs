@@ -553,11 +553,18 @@ pub(crate) async fn run_multiplexed_environment<S, V>(
                             validation_result.stream_id.clone(),
                             response,
                         );
-                        if physical_outgoing_tx
-                            .try_send(encode_relay_message_frame(&response))
-                            .is_err()
-                        {
-                            break;
+                        match physical_outgoing_tx.try_send(encode_relay_message_frame(&response)) {
+                            Ok(()) => {}
+                            Err(mpsc::error::TrySendError::Full(_)) => {
+                                warn!(
+                                    stream_id = validation_result.stream_id,
+                                    "dropping Noise relay handshake response due to outbound backpressure"
+                                );
+                                continue;
+                            }
+                            Err(mpsc::error::TrySendError::Closed(_)) => {
+                                break;
+                            }
                         }
                         info!(
                             noise_event = "handshake",
@@ -624,7 +631,8 @@ pub(crate) async fn run_multiplexed_environment<S, V>(
         let stream_id = frame.stream_id.clone();
         match kind {
             RelayFrameBodyKind::Handshake => {
-                if streams.contains_key(&stream_id) {
+                if let Some(stream) = streams.remove(&stream_id) {
+                    stream.disconnect(None);
                     send_reset(&physical_outgoing_tx, stream_id);
                     continue;
                 }
@@ -737,14 +745,8 @@ pub(crate) async fn run_multiplexed_environment<S, V>(
                     }
                     continue;
                 };
-                let data = match frame.into_data() {
-                    Ok(data) => data,
-                    Err(error) => {
-                        warn!("dropping malformed Noise relay data frame: {error}");
-                        streams.remove(&stream_id);
-                        send_reset(&physical_outgoing_tx, stream_id);
-                        continue;
-                    }
+                let Some(relay_message_frame::Body::Data(data)) = frame.body else {
+                    unreachable!("validated Data relay frame must carry a Data body");
                 };
                 if let Err(error) = stream.receive_data(data) {
                     warn!("failed to process Noise relay payload: {error}");
@@ -800,26 +802,14 @@ mod noise_tests;
 
 #[cfg(test)]
 mod tests {
-    use std::pin::Pin;
-    use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
-    use std::task::Context;
-    use std::task::Poll;
     use std::time::Duration;
 
-    use crate::jsonrpc_lite::JSONRPCRequest;
-    use crate::jsonrpc_lite::RequestId;
-    use futures::Sink;
-    use futures::Stream;
-    use futures::channel::mpsc as futures_mpsc;
-    use futures::task::AtomicWaker;
+    use crate::test_support::ControlledWebSocket;
+    use crate::test_support::test_jsonrpc_message;
+    use crate::test_support::websocket_pair;
     use pretty_assertions::assert_eq;
-    use tokio::net::TcpListener;
     use tokio::time::timeout;
     use tokio_tungstenite::WebSocketStream;
-    use tokio_tungstenite::accept_async;
-    use tokio_tungstenite::connect_async;
     use tokio_tungstenite::tungstenite::Message;
 
     use super::*;
@@ -1008,21 +998,6 @@ mod tests {
         Ok(())
     }
 
-    async fn websocket_pair() -> anyhow::Result<(
-        WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
-        WebSocketStream<tokio::net::TcpStream>,
-    )> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let websocket_url = format!("ws://{}", listener.local_addr()?);
-        let server_task = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await?;
-            accept_async(stream).await.map_err(anyhow::Error::from)
-        });
-        let (client_websocket, _) = connect_async(websocket_url).await?;
-        let server_websocket = server_task.await??;
-        Ok((client_websocket, server_websocket))
-    }
-
     async fn read_resume_stream_id(
         websocket: &mut WebSocketStream<tokio::net::TcpStream>,
     ) -> anyhow::Result<String> {
@@ -1049,143 +1024,6 @@ mod tests {
                 Message::Binary(_) | Message::Text(_) | Message::Pong(_) | Message::Frame(_) => {}
                 Message::Close(_) => anyhow::bail!("websocket closed before keepalive ping"),
             }
-        }
-    }
-
-    fn test_jsonrpc_message() -> JSONRPCMessage {
-        JSONRPCMessage::Request(JSONRPCRequest {
-            id: RequestId::Integer(1),
-            method: "test".to_string(),
-            params: None,
-        })
-    }
-
-    struct ControlledWebSocket {
-        inbound_rx: futures_mpsc::UnboundedReceiver<Result<Message, std::convert::Infallible>>,
-        outbound_tx: futures_mpsc::UnboundedSender<Message>,
-        write_ready: Arc<AtomicBool>,
-        write_blocked: Arc<AtomicBool>,
-        write_blocked_waker: Arc<AtomicWaker>,
-        write_waker: Arc<AtomicWaker>,
-    }
-
-    struct ControlledWebSocketHandle {
-        inbound_tx: futures_mpsc::UnboundedSender<Result<Message, std::convert::Infallible>>,
-        write_ready: Arc<AtomicBool>,
-        write_blocked: Arc<AtomicBool>,
-        write_blocked_waker: Arc<AtomicWaker>,
-        write_waker: Arc<AtomicWaker>,
-    }
-
-    impl ControlledWebSocket {
-        fn new(
-            write_ready: bool,
-        ) -> (
-            Self,
-            ControlledWebSocketHandle,
-            futures_mpsc::UnboundedReceiver<Message>,
-        ) {
-            let (inbound_tx, inbound_rx) = futures_mpsc::unbounded();
-            let (outbound_tx, outbound_rx) = futures_mpsc::unbounded();
-            let write_ready = Arc::new(AtomicBool::new(write_ready));
-            let write_blocked = Arc::new(AtomicBool::new(false));
-            let write_blocked_waker = Arc::new(AtomicWaker::new());
-            let write_waker = Arc::new(AtomicWaker::new());
-            (
-                Self {
-                    inbound_rx,
-                    outbound_tx,
-                    write_ready: Arc::clone(&write_ready),
-                    write_blocked: Arc::clone(&write_blocked),
-                    write_blocked_waker: Arc::clone(&write_blocked_waker),
-                    write_waker: Arc::clone(&write_waker),
-                },
-                ControlledWebSocketHandle {
-                    inbound_tx,
-                    write_ready,
-                    write_blocked,
-                    write_blocked_waker,
-                    write_waker,
-                },
-                outbound_rx,
-            )
-        }
-    }
-
-    impl ControlledWebSocketHandle {
-        fn send_inbound(&self, message: Message) -> anyhow::Result<()> {
-            self.inbound_tx
-                .unbounded_send(Ok(message))
-                .map_err(anyhow::Error::from)
-        }
-
-        fn set_write_blocked(&self) {
-            self.write_ready.store(false, Ordering::Release);
-        }
-
-        fn set_write_ready(&self) {
-            self.write_ready.store(true, Ordering::Release);
-            self.write_waker.wake();
-        }
-
-        async fn wait_for_blocked_write(&self) -> anyhow::Result<()> {
-            timeout(
-                Duration::from_secs(1),
-                futures::future::poll_fn(|cx| {
-                    if self.write_blocked.load(Ordering::Acquire) {
-                        Poll::Ready(())
-                    } else {
-                        self.write_blocked_waker.register(cx.waker());
-                        Poll::Pending
-                    }
-                }),
-            )
-            .await?;
-            Ok(())
-        }
-    }
-
-    impl Sink<Message> for ControlledWebSocket {
-        type Error = std::convert::Infallible;
-
-        fn poll_ready(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-            if self.write_ready.load(Ordering::Acquire) {
-                Poll::Ready(Ok(()))
-            } else {
-                self.write_blocked.store(true, Ordering::Release);
-                self.write_blocked_waker.wake();
-                self.write_waker.register(cx.waker());
-                Poll::Pending
-            }
-        }
-
-        fn start_send(self: Pin<&mut Self>, item: Message) -> Result<(), Self::Error> {
-            self.outbound_tx
-                .unbounded_send(item)
-                .expect("test outbound receiver should stay open");
-            Ok(())
-        }
-
-        fn poll_flush(
-            self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-        ) -> Poll<Result<(), Self::Error>> {
-            Poll::Ready(Ok(()))
-        }
-
-        fn poll_close(
-            self: Pin<&mut Self>,
-            _cx: &mut Context<'_>,
-        ) -> Poll<Result<(), Self::Error>> {
-            Poll::Ready(Ok(()))
-        }
-    }
-
-    impl Stream for ControlledWebSocket {
-        type Item = Result<Message, std::convert::Infallible>;
-
-        fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-            Pin::new(&mut self.inbound_rx).poll_next(cx)
         }
     }
 }

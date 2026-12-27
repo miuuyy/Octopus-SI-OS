@@ -1,7 +1,5 @@
 use std::io;
 
-use tokio::process::Child;
-
 #[cfg(target_os = "linux")]
 pub fn set_parent_death_signal(parent_pid: libc::pid_t) -> io::Result<()> {
     if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) } == -1 {
@@ -52,36 +50,6 @@ pub fn set_process_group() -> io::Result<()> {
 
 #[cfg(not(unix))]
 pub fn set_process_group() -> io::Result<()> {
-    Ok(())
-}
-
-#[cfg(unix)]
-pub fn kill_process_group_by_pid(pid: u32) -> io::Result<()> {
-    use std::io::ErrorKind;
-
-    let pid = pid as libc::pid_t;
-    let pgid = unsafe { libc::getpgid(pid) };
-    if pgid == -1 {
-        let err = io::Error::last_os_error();
-        if err.kind() != ErrorKind::NotFound && err.raw_os_error() != Some(libc::ESRCH) {
-            return Err(err);
-        }
-        return Ok(());
-    }
-
-    let result = unsafe { libc::killpg(pgid, libc::SIGKILL) };
-    if result == -1 {
-        let err = io::Error::last_os_error();
-        if err.kind() != ErrorKind::NotFound && err.raw_os_error() != Some(libc::ESRCH) {
-            return Err(err);
-        }
-    }
-
-    Ok(())
-}
-
-#[cfg(not(unix))]
-pub fn kill_process_group_by_pid(_pid: u32) -> io::Result<()> {
     Ok(())
 }
 
@@ -195,16 +163,6 @@ pub fn terminate_process_group(process_group_id: u32) -> io::Result<bool> {
     signal_process_group_id(process_group_id as libc::pid_t, libc::SIGTERM)
 }
 
-#[cfg(target_os = "macos")]
-pub fn terminate_process_group_with_member_fallback(process_group_id: u32) -> io::Result<bool> {
-    signal_process_group_with_member_fallback(
-        process_group_id,
-        libc::SIGTERM,
-        signal_process_group_id,
-        signal_process_id,
-    )
-}
-
 #[cfg(not(unix))]
 pub fn terminate_process_group(_process_group_id: u32) -> io::Result<bool> {
     Ok(false)
@@ -258,20 +216,6 @@ pub fn process_group_has_exited(process_group_id: u32) -> io::Result<bool> {
         return Ok(false);
     }
     Err(error)
-}
-
-#[cfg(unix)]
-pub fn kill_child_process_group(child: &mut Child) -> io::Result<()> {
-    if let Some(pid) = child.id() {
-        return kill_process_group_by_pid(pid);
-    }
-
-    Ok(())
-}
-
-#[cfg(not(unix))]
-pub fn kill_child_process_group(_child: &mut Child) -> io::Result<()> {
-    Ok(())
 }
 
 #[cfg(all(test, target_os = "macos"))]

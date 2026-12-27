@@ -161,7 +161,6 @@ import {
   clientWindowInitialDestination,
   initializeSurfaceNavigation,
   isClientCommandId,
-  isSidebarOnlySurface,
   normalizeSurfaceNavigation,
   readSecondaryPaneState,
   readSecondaryPaneStateAtKey,
@@ -288,7 +287,7 @@ export function OperatorShell({
   const clientContext = useClientObservation({
     accessProfile, runId: homeRunId, interfaceId: agentProjectWorkspace.homeInterfaceId,
     surfaces: surfaceRegistry.voiceSurfaces, extensions: surfaceRegistry.extensions,
-    availableSurfaces: visibleSurfaces.filter(surface => !isSidebarOnlySurface(surface)),
+    availableSurfaces: visibleSurfaces,
     ready: surfaceRegistry.hydrated && !surfaceRegistry.errors.length && !agentProjectWorkspace.error,
     rightPane,
   });
@@ -559,8 +558,7 @@ export function OperatorShell({
   const restoreSecondarySelectionRef = useRef(Boolean(initialWorkspacePaneState.tabs.length));
   const activatedSecondaryTabIdRef = useRef("");
   const secondaryWorkspaceSurfaces = useMemo(() => visibleSurfaces.filter((surface) => (
-    !isSidebarOnlySurface(surface)
-    && surfaceBelongsToWorkspace(surface, secondaryWorkspaceKey)
+    surfaceBelongsToWorkspace(surface, secondaryWorkspaceKey)
   )), [secondaryWorkspaceKey, visibleSurfaces]);
   const secondarySurface = useMemo(() => (
     activeSecondaryTab?.target.kind === "surface"
@@ -915,7 +913,7 @@ export function OperatorShell({
       appToast.warning(t("shell.operatorShell.surfaceUnavailable"));
       return;
     }
-    if (!homeIsDesktop || isSidebarOnlySurface(surface)) {
+    if (!homeIsDesktop) {
       selectDestination(clientDestination(surfaceId, exactRunId ?? chatWorkspace.activeRunId));
       return;
     }
@@ -939,7 +937,7 @@ export function OperatorShell({
 
   const startupDestinationRef = useRef<ClientDestination | null>(null);
   useEffect(() => {
-    if (!homeIsDesktop || surfaceRegistry.loading || !activeSurface || isSidebarOnlySurface(activeSurface)) return;
+    if (!homeIsDesktop || surfaceRegistry.loading || !activeSurface) return;
     if (activeSurface.id !== "voice") {
       startupDestinationRef.current = activeDestination;
       setSurfaceNavigation({ entries: [clientDestination("voice")], index: 0 });
@@ -1294,7 +1292,6 @@ export function OperatorShell({
       .filter((surface) => (
         surface.id !== "chat"
         && surface.id !== "inbox"
-        && !isSidebarOnlySurface(surface)
         && surfaceBelongsToWorkspace(surface, workspaceKey)
       ))
       .sort((left, right) => left.order - right.order || left.label.localeCompare(right.label))
@@ -2429,7 +2426,6 @@ export function OperatorShell({
     if (kind !== "surface" || !workspaceKey || !surfaceId) return;
     const surface = visibleSurfaces.find((candidate) => (
       candidate.id === surfaceId
-      && !isSidebarOnlySurface(candidate)
       && surfaceBelongsToWorkspace(candidate, workspaceKey)
     ));
     if (!surface) return;
@@ -2621,7 +2617,7 @@ export function OperatorShell({
       if (detail.action.event === "client.open-surface") {
         const surfaceId = typeof detail.action.payload?.surface_id === "string" ? detail.action.payload.surface_id : "";
         const surface = visibleSurfaces.find((candidate) => candidate.id === surfaceId);
-        if (!surface || isSidebarOnlySurface(surface)) {
+        if (!surface) {
           appToast.warning(t("shell.operatorShell.unavailableSurface", { documentId: detail.documentId }));
           return;
         }
@@ -2643,7 +2639,7 @@ export function OperatorShell({
     home: runtimeHost.home,
     runId: homeRunId,
     interfaceId: homeChatWorkspace.activeRun?.chatInterfaceId ?? "",
-    surfaces: visibleSurfaces.filter((surface) => !isSidebarOnlySurface(surface)),
+    surfaces: visibleSurfaces,
     openSurface: (surface) => openPrimarySurface(surface, true),
     openFile: (target) => openFilesTab(target),
     openBrowser: (targetId, current) => openHomeBrowserPane(homeRunId, targetId, current),
@@ -2655,7 +2651,7 @@ export function OperatorShell({
       interfaceId: homeChatWorkspace.activeRun?.chatInterfaceId ?? "",
       surfaces: surfaceRegistry.voiceSurfaces, extensions: surfaceRegistry.extensions }, action, operationId),
     widgetStage: () => describeWidgetStage(accessProfile),
-    inspect: (action) => inspectClient(action, visibleSurfaces.filter((surface) => !isSidebarOnlySurface(surface))),
+    inspect: (action) => inspectClient(action, visibleSurfaces),
     relaunch: async () => {
       if (!window.octopusTransport) throw new Error("Client relaunch is unavailable.");
       return window.octopusTransport.relaunchClient();
@@ -3147,7 +3143,7 @@ export function OperatorShell({
             onOpenRun={openChat}
             onSelectSurface={openPrimarySurface}
             open
-            surfaces={visibleSurfaces.filter((surface) => !isSidebarOnlySurface(surface))}
+            surfaces={visibleSurfaces}
             voiceActive={isVoiceCallActive(voiceSession.phase)}
           />
         </Suspense>

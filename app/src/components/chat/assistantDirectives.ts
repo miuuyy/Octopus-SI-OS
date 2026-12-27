@@ -40,7 +40,7 @@ type ParsedDirective = {
 };
 
 export function projectAssistantDirectives(text: string, enabled = true): AssistantDirectiveProjection {
-  if (!enabled || !text.includes("::")) return { codeComments: [], inlineVisualizations: [], markdown: text };
+  if (!enabled || (!text.includes("::") && !text.includes(":code-comment{"))) return { codeComments: [], inlineVisualizations: [], markdown: text };
   const codeComments: AssistantCodeCommentDirective[] = [];
   const inlineVisualizations: AssistantInlineVisualizationDirective[] = [];
   const visibleLines: string[] = [];

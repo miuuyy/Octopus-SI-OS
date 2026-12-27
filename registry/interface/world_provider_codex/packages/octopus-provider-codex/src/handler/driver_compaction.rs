@@ -207,118 +207,6 @@ impl CodexAppServerInterfaceDriver {
                         | ServerNotification::ReasoningTextDelta(_)
                         | ServerNotification::ThreadTokenUsageUpdated(_)
                         | ServerNotification::ContextCompacted(_) => {}
-                        ServerNotification::Warning(warning)
-                            if warning
-                                .thread_id
-                                .as_deref()
-                                .map_or(true, |candidate| candidate == thread_id) =>
-                        {
-                            context
-                                .sink
-                                .send(serialized_client_output(TURN_WARNING_LABEL, &warning)?)?;
-                        }
-                        ServerNotification::GuardianWarning(warning)
-                            if warning.thread_id == thread_id =>
-                        {
-                            context
-                                .sink
-                                .send(serialized_client_output(TURN_WARNING_LABEL, &warning)?)?;
-                        }
-                        ServerNotification::DeprecationNotice(notice) => {
-                            context.sink.send(CodexTurnOutput::client(
-                                TURN_WARNING_LABEL,
-                                serde_json::json!({
-                                    "message": notice.summary,
-                                    "detail": notice.details,
-                                    "source": "deprecation"
-                                }),
-                            ))?;
-                        }
-                        ServerNotification::ConfigWarning(warning) => {
-                            context.sink.send(CodexTurnOutput::client(
-                                TURN_WARNING_LABEL,
-                                serde_json::json!({
-                                    "message": warning.summary,
-                                    "detail": warning.details,
-                                    "source": "configuration",
-                                    "path": warning.path,
-                                    "range": warning.range
-                                }),
-                            ))?;
-                        }
-                        ServerNotification::ModelRerouted(model)
-                            if model.thread_id == thread_id =>
-                        {
-                            let selected_model = self
-                                .resolve_private_config_string("model")?
-                                .ok_or_else(|| {
-                                    InterfaceDriverError::FailedClosed(
-                                        "Codex model reroute arrived without a descriptor-bound selected model"
-                                            .to_string(),
-                                    )
-                                })?;
-                            validate_model_reroute(
-                                &selected_model,
-                                &model.from_model,
-                                &model.to_model,
-                            )?;
-                            context.sink.send(serialized_client_output(
-                                TURN_MODEL_REROUTED_LABEL,
-                                &model,
-                            )?)?;
-                        }
-                        ServerNotification::ModelVerification(model)
-                            if model.thread_id == thread_id =>
-                        {
-                            context.sink.send(serialized_client_output(
-                                TURN_MODEL_VERIFICATION_LABEL,
-                                &model,
-                            )?)?;
-                        }
-                        ServerNotification::AuthRecoveryStarted(recovery)
-                            if recovery.thread_id == thread_id && recovery.turn_id == turn_id =>
-                        {
-                            context.sink.send(serialized_client_output(
-                                TURN_AUTH_RECOVERY_STARTED_LABEL,
-                                &recovery,
-                            )?)?;
-                        }
-                        ServerNotification::AuthRecoveryCompleted(recovery)
-                            if recovery.thread_id == thread_id && recovery.turn_id == turn_id =>
-                        {
-                            context.sink.send(serialized_client_output(
-                                TURN_AUTH_RECOVERY_COMPLETED_LABEL,
-                                &recovery,
-                            )?)?;
-                        }
-                        ServerNotification::ModelSafetyBufferingUpdated(status)
-                            if status.thread_id == thread_id =>
-                        {
-                            context.sink.send(model_safety_buffering_output(&status)?)?;
-                        }
-                        ServerNotification::AccountLoginCompleted(notification)
-                            if provider_account_events_enabled =>
-                        {
-                            self.record_login_completion(&notification).await;
-                            context
-                                .sink
-                                .send(account_login_completed_output(&notification))?;
-                        }
-                        ServerNotification::AccountUpdated(notification)
-                            if provider_account_events_enabled =>
-                        {
-                            context.sink.send(account_updated_output(&notification)?)?;
-                        }
-                        ServerNotification::AccountRateLimitsUpdated(limits) => {
-                            context.sink.send(serialized_client_output(
-                                if provider_account_events_enabled {
-                                    PROVIDER_ACCOUNT_RATE_LIMITS_UPDATED_LABEL
-                                } else {
-                                    ACCOUNT_RATE_LIMITS_LABEL
-                                },
-                                &limits,
-                            )?)?;
-                        }
                         ServerNotification::Error(error) if error.thread_id == thread_id => {
                             match provider_error_output(&error) {
                                 ProviderErrorOutput::Terminal(output) => {
@@ -377,13 +265,23 @@ impl CodexAppServerInterfaceDriver {
                                 "manual compact received a duplicate turn start".to_string(),
                             ));
                         }
-                        notification
-                            if intentionally_unprojected_server_notification(&notification) => {}
                         notification => {
-                            return Err(InterfaceDriverError::FailedClosed(format!(
-                                "Codex emitted unhandled manual compact notification '{}'",
-                                notification
-                            )));
+                            if let Some(output) = self
+                                .shared_notification_output(
+                                    &notification,
+                                    thread_id,
+                                    turn_id,
+                                    provider_account_events_enabled,
+                                )
+                                .await?
+                            {
+                                context.sink.send(output)?;
+                            } else if !intentionally_unprojected_server_notification(&notification) {
+                                return Err(InterfaceDriverError::FailedClosed(format!(
+                                    "Codex emitted unhandled manual compact notification '{}'",
+                                    notification
+                                )));
+                            }
                         }
                     }
                 }

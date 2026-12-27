@@ -63,7 +63,7 @@ export function LiveScheduledView({ searchFocusTick, navigationInPane = false, o
           title={t("scheduled.liveView.triggerUnavailableTitle")}
         />
       ) : (
-        <ScheduledLanding disabledReason={workspace.createUnavailableReason} onCreate={workspace.startCreate} templates={workspace.templates} timeDisabledReason={workspace.timeSuggestionUnavailableReason} />
+        <ScheduledLanding disabledReason={workspace.createUnavailableReason} onCreate={workspace.startCreate} templates={workspace.templates} />
       )}
       {editor ? (
         <ScheduledDialog

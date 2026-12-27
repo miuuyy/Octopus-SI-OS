@@ -1,4 +1,3 @@
-pub mod application_consent;
 pub use octopus_app_server_interface::interface_control_socket_path_from_root;
 
 use std::path::PathBuf;
@@ -18,7 +17,6 @@ pub const TRANSPORT_REF: &str = "app_server_transport";
 
 const CONTROL_SOCKET_DIR_NAME: &str = "app-server-control";
 const CONTROL_SOCKET_FILE_NAME: &str = "app-server-control.sock";
-const HAND_IN_ROOT_DIR_NAME: &str = "interface-hand-in";
 const REPO_ROOT_SLOT: &str = "repo_root";
 const APP_SERVER_CONTROL_ROOT_SLOT: &str = "app_server_control_root";
 const IDLE_BEFORE_SLEEP: Duration = Duration::from_secs(120);
@@ -27,10 +25,6 @@ pub fn conventional_control_socket_path(octopus_home: &std::path::Path) -> PathB
     octopus_home
         .join(CONTROL_SOCKET_DIR_NAME)
         .join(CONTROL_SOCKET_FILE_NAME)
-}
-
-pub fn conventional_hand_in_root_path(octopus_home: &std::path::Path) -> PathBuf {
-    octopus_home.join(HAND_IN_ROOT_DIR_NAME)
 }
 
 pub fn interface_control_socket_path(
@@ -188,10 +182,6 @@ fn prepare_client_bundle_launch(
     ClientBundleLaunch::prepare(repo_root, configured).map(Some)
 }
 
-async fn launch_client_bundle(launch: &ClientBundleLaunch) -> Result<(), String> {
-    launch.launch().await
-}
-
 fn launch_error(interface: &InterfaceId, error: String, cleanup: Result<(), String>) -> String {
     match cleanup {
         Ok(()) => {
@@ -292,7 +282,7 @@ pub fn activation_start(start: ActivationStart) -> ActivationStartFuture {
             )
         })?;
         if let Some(client_bundle) = client_bundle.as_ref()
-            && let Err(error) = launch_client_bundle(client_bundle).await
+            && let Err(error) = client_bundle.launch().await
         {
             let cleanup = stop_failed_transport(&listen, accept, drain).await;
             return Err(launch_error(&start.interface_id, error, cleanup));
@@ -335,6 +325,8 @@ impl InFlightHandIn {
     async fn wait(&self) -> Result<String, ()> {
         loop {
             let ready = self.ready.notified();
+            tokio::pin!(ready);
+            ready.as_mut().enable();
             if let Some(result) = self.result.lock().await.clone() {
                 return result;
             }
@@ -1286,5 +1278,23 @@ mod tests {
             .send(DeliveryVerdict::Admitted { seq: 21971 })
             .unwrap();
         assert!(authoring.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn in_flight_hand_in_wait_does_not_miss_completion_between_check_and_poll() {
+        let entry = Arc::new(InFlightHandIn::new());
+        let guard = entry.result.lock().await;
+        let waiter = tokio::spawn({
+            let entry = entry.clone();
+            async move { entry.wait().await }
+        });
+        tokio::task::yield_now().await;
+        drop(guard);
+        entry.complete(Ok("admitted".into())).await;
+        let result = tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
+            .await
+            .expect("waiter must wake after enable() + complete()")
+            .unwrap();
+        assert_eq!(result, Ok("admitted".into()));
     }
 }

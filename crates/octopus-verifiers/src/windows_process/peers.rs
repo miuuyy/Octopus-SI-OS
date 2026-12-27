@@ -149,7 +149,10 @@ pub(super) fn allowed(
         if storage::identity(&storage::open_regular(&path)?)? != storage::identity(&file)? {
             return Ok(false);
         }
-        return registered_reader(peer, &parent);
+        return Ok(
+            registered_reader(peer, &parent)?
+                || registered(&storage::file_reader_name(peer, &path)?)?,
+        );
     }
     for root in path.ancestors() {
         if registered(&name(owner, peer, root))? {

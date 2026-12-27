@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use crate::{
     ArtifactBindingSeed, ExternalInputSeed, ExternalRelaySeed, ModelOutputSeed,
     OctopusOsAuthoringProfile, OperatorChatPlanRequest, PlannedClientWrite, SelectedToolSeed,
-    WriteHashAlgorithm,
 };
 
 const MAX_DESCRIPTOR_BYTES: u64 = 1024 * 1024;
@@ -469,7 +468,6 @@ pub fn resolve_publication_selection(
     publications: &[CollectionSelection],
     mut seeds: PublicationSelectionSeeds,
     authority: PublicationSourceAuthority<'_>,
-    _write_hash_algorithm: WriteHashAlgorithm,
 ) -> Result<ResolvedPublicationSelection, String> {
     let requested_root = registry_root;
     let canonical_root = canonical_registry_root(registry_root)?;
@@ -661,20 +659,6 @@ fn snapshot_descriptor(
     );
     json!({"id":id,"label":"context.reference","description":description,"text":content.text,"evidence":content.evidence,
         "publication_selection":{"pin":pin,"entry":entry,"context_sources":context_sources}})
-}
-
-pub fn declared_publications(
-    registry_root: &Path,
-    selected_interfaces: impl IntoIterator<Item = InterfaceId>,
-    explicit: &[CollectionSelection],
-) -> Result<Vec<CollectionSelection>, String> {
-    let mut result = explicit.to_vec();
-    result.extend(
-        declared_publication_defaults(registry_root, selected_interfaces)?
-            .into_iter()
-            .flat_map(|default| default.publications),
-    );
-    Ok(result)
 }
 
 pub fn declared_publication_defaults(

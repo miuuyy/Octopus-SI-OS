@@ -279,7 +279,7 @@ fn spawn_remove_http_body_stream(inner: Arc<Inner>, request_id: String) {
     }
 }
 
-fn checked_stream_total(
+pub(super) fn checked_stream_total(
     observed_response_bytes: u64,
     chunk_bytes: usize,
     max_response_bytes: u64,
@@ -357,27 +357,16 @@ impl Inner {
     pub(crate) async fn fail_all_http_body_streams(&self, message: String) {
         let _streams_write_guard = self.http_body_streams_write_lock.lock().await;
         let streams = self.http_body_streams.load();
-        let streams = streams.as_ref().clone();
-        self.http_body_streams.store(Arc::new(HashMap::new()));
-        for (request_id, tx) in streams {
-            if tx
-                .try_send(HttpRequestBodyDeltaNotification {
-                    request_id: request_id.clone(),
-                    seq: 1,
-                    delta: Vec::new().into(),
-                    done: true,
-                    failure: Some(HttpRequestFailure::ResponseBodyTransportFailed {
-                        message: message.clone(),
-                    }),
-                })
-                .is_err()
-            {
-                let mut next_failures = self.http_body_stream_failures.load().as_ref().clone();
-                next_failures.insert(request_id, message.clone());
-                self.http_body_stream_failures
-                    .store(Arc::new(next_failures));
-            }
+        if streams.is_empty() {
+            return;
         }
+        let mut next_failures = self.http_body_stream_failures.load().as_ref().clone();
+        for request_id in streams.keys() {
+            next_failures.insert(request_id.clone(), message.clone());
+        }
+        self.http_body_stream_failures
+            .store(Arc::new(next_failures));
+        self.http_body_streams.store(Arc::new(HashMap::new()));
     }
 
     pub(super) fn next_http_body_stream_request_id(&self) -> String {
@@ -445,5 +434,84 @@ impl Inner {
         self.http_body_stream_failures
             .store(Arc::new(next_failures));
         error
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::ConnectionState;
+    use crate::client::ConnectionStatus;
+    use crate::protocol::ByteChunk;
+    use arc_swap::ArcSwap;
+    use std::sync::Mutex as StdMutex;
+    use std::sync::OnceLock;
+    use std::sync::atomic::AtomicU64;
+    use tokio::sync::Mutex;
+    use tokio::sync::watch;
+
+    fn test_inner() -> Arc<Inner> {
+        let (connection_changed, _rx) = watch::channel(());
+        Arc::new(Inner {
+            connection: StdMutex::new(ConnectionState {
+                status: ConnectionStatus::Failed("test".to_string()),
+                active_process_starts: 0,
+            }),
+            connection_changed,
+            sessions: ArcSwap::from_pointee(HashMap::new()),
+            sessions_write_lock: StdMutex::new(()),
+            http_body_streams: ArcSwap::from_pointee(HashMap::new()),
+            http_body_stream_failures: ArcSwap::from_pointee(HashMap::new()),
+            http_body_streams_write_lock: Mutex::new(()),
+            http_body_stream_next_id: AtomicU64::new(1),
+            session_id: OnceLock::new(),
+            reconnect_strategy: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn mid_stream_disconnect_returns_transport_failed_instead_of_seq_mismatch() {
+        let inner = test_inner();
+        let request_id = "http-1".to_string();
+        let (tx, rx) = mpsc::channel(8);
+        inner
+            .insert_http_body_stream(request_id.clone(), tx)
+            .await
+            .unwrap();
+        let mut stream = HttpResponseBodyStream::remote(Arc::clone(&inner), request_id.clone(), rx, 1024);
+
+        inner
+            .handle_http_body_delta_notification(Some(
+                serde_json::to_value(HttpRequestBodyDeltaNotification {
+                    request_id: request_id.clone(),
+                    seq: 1,
+                    delta: ByteChunk::from(b"hello".to_vec()),
+                    done: false,
+                    failure: None,
+                })
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(stream.recv().await.unwrap(), Some(b"hello".to_vec()));
+
+        inner
+            .fail_all_http_body_streams("transport disconnected".to_string())
+            .await;
+
+        let err = stream
+            .recv()
+            .await
+            .expect_err("mid-stream disconnect must surface transport failure");
+        assert!(
+            matches!(
+                err,
+                ExecServerError::HttpRequestBoundary(
+                    HttpRequestFailure::ResponseBodyTransportFailed { ref message }
+                ) if message == "transport disconnected"
+            ),
+            "expected ResponseBodyTransportFailed, got {err:?}"
+        );
     }
 }

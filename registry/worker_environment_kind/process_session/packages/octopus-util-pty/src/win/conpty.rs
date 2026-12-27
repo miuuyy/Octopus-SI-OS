@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use crate::win::psuedocon::PsuedoCon;
 use anyhow::Error;
 use filedescriptor::FileDescriptor;
@@ -11,9 +9,6 @@ use portable_pty::PtySize;
 use portable_pty::PtySystem;
 use portable_pty::SlavePty;
 use portable_pty::cmdbuilder::CommandBuilder;
-use std::mem::ManuallyDrop;
-use std::os::windows::io::RawHandle;
-use std::ptr;
 use std::sync::Arc;
 use std::sync::Mutex;
 use winapi::um::wincon::COORD;
@@ -37,43 +32,6 @@ fn create_conpty_handles(
     )?;
 
     Ok((con, stdin.write, stdout.read))
-}
-
-pub struct RawConPty {
-    con: PsuedoCon,
-    input_write: FileDescriptor,
-    output_read: FileDescriptor,
-}
-
-impl RawConPty {
-    pub fn new(cols: i16, rows: i16) -> anyhow::Result<Self> {
-        let (con, input_write, output_read) = create_conpty_handles(PtySize {
-            rows: rows as u16,
-            cols: cols as u16,
-            pixel_width: 0,
-            pixel_height: 0,
-        })?;
-        Ok(Self {
-            con,
-            input_write,
-            output_read,
-        })
-    }
-
-    pub fn pseudoconsole_handle(&self) -> RawHandle {
-        self.con.raw_handle()
-    }
-
-    pub fn into_handles(self) -> (PsuedoCon, FileDescriptor, FileDescriptor) {
-        let me = ManuallyDrop::new(self);
-        unsafe {
-            (
-                ptr::read(&me.con),
-                ptr::read(&me.input_write),
-                ptr::read(&me.output_read),
-            )
-        }
-    }
 }
 
 impl PtySystem for ConPtySystem {
@@ -140,24 +98,36 @@ pub struct ConPtySlavePty {
 
 impl MasterPty for ConPtyMasterPty {
     fn resize(&self, size: PtySize) -> anyhow::Result<()> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|_| anyhow::anyhow!("conpty lock poisoned"))?;
         inner.resize(size.rows, size.cols, size.pixel_width, size.pixel_height)
     }
 
     fn get_size(&self) -> Result<PtySize, Error> {
-        let inner = self.inner.lock().unwrap();
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|_| anyhow::anyhow!("conpty lock poisoned"))?;
         Ok(inner.size)
     }
 
     fn try_clone_reader(&self) -> anyhow::Result<Box<dyn std::io::Read + Send>> {
-        Ok(Box::new(self.inner.lock().unwrap().readable.try_clone()?))
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|_| anyhow::anyhow!("conpty lock poisoned"))?;
+        Ok(Box::new(inner.readable.try_clone()?))
     }
 
     fn take_writer(&self) -> anyhow::Result<Box<dyn std::io::Write + Send>> {
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|_| anyhow::anyhow!("conpty lock poisoned"))?;
         Ok(Box::new(
-            self.inner
-                .lock()
-                .unwrap()
+            inner
                 .writable
                 .take()
                 .ok_or_else(|| anyhow::anyhow!("writer already taken"))?,
@@ -167,7 +137,10 @@ impl MasterPty for ConPtyMasterPty {
 
 impl SlavePty for ConPtySlavePty {
     fn spawn_command(&self, cmd: CommandBuilder) -> anyhow::Result<Box<dyn Child + Send + Sync>> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|_| anyhow::anyhow!("conpty lock poisoned"))?;
         let child = inner.con.spawn_command(cmd)?;
         Ok(Box::new(child))
     }

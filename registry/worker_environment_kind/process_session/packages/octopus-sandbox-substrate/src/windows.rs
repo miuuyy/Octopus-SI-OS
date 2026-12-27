@@ -10,7 +10,7 @@ use octopus_util_abspath::AbsolutePathBuf;
 
 use crate::SandboxType;
 #[allow(deprecated)]
-use crate::compatibility_sandbox_policy_for_permission_profile;
+use crate::manager::compatibility_sandbox_policy_for_permission_profile;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowsSandboxFilesystemOverrides {
@@ -36,31 +36,6 @@ pub fn permission_profile_supports_windows_restricted_token_sandbox(
             !file_system.to_sandbox_policy().has_full_disk_write_access()
         }
         PermissionProfile::Disabled | PermissionProfile::External { .. } => false,
-    }
-}
-
-pub fn unsupported_windows_restricted_token_sandbox_reason(
-    sandbox: SandboxType,
-    permission_profile: &PermissionProfile,
-    sandbox_policy_cwd: &AbsolutePathBuf,
-    windows_sandbox_level: WindowsSandboxLevel,
-) -> Option<String> {
-    if windows_sandbox_level == WindowsSandboxLevel::Elevated {
-        resolve_windows_elevated_filesystem_overrides(
-            sandbox,
-            permission_profile,
-            sandbox_policy_cwd,
-            windows_sandbox_level == WindowsSandboxLevel::Elevated,
-        )
-        .err()
-    } else {
-        resolve_windows_restricted_token_filesystem_overrides(
-            sandbox,
-            permission_profile,
-            sandbox_policy_cwd,
-            windows_sandbox_level,
-        )
-        .err()
     }
 }
 
@@ -138,21 +113,11 @@ pub fn resolve_windows_restricted_token_filesystem_overrides(
         );
     }
 
-    for writable_root in &split_writable_roots {
-        for read_only_subpath in &writable_root.read_only_subpaths {
-            if split_writable_roots.iter().any(|candidate| {
-                candidate.root.as_path() != writable_root.root.as_path()
-                    && candidate
-                        .root
-                        .as_path()
-                        .starts_with(read_only_subpath.as_path())
-            }) {
-                return Err(
-                    "windows unelevated restricted-token sandbox cannot reopen writable descendants under read-only carveouts directly; refusing to run unsandboxed"
-                        .to_string(),
-                );
-            }
-        }
+    if has_reopened_writable_descendant(&split_writable_roots) {
+        return Err(
+            "windows unelevated restricted-token sandbox cannot reopen writable descendants under read-only carveouts directly; refusing to run unsandboxed"
+                .to_string(),
+        );
     }
 
     let mut additional_deny_write_paths = BTreeSet::new();
@@ -283,17 +248,27 @@ pub fn resolve_windows_elevated_filesystem_overrides(
                     .as_path()
                     .strip_prefix(writable_root.root.as_path())
                     .ok();
+                let read_only_subpath_normalized = normalize_path(read_only_subpath.to_path_buf());
                 let already_denied_by_legacy = legacy_root.is_some_and(|legacy_root| {
                     legacy_root.read_only_subpaths.iter().any(|candidate| {
-                        candidate
-                            .as_path()
-                            .strip_prefix(legacy_root.root.as_path())
-                            .ok()
-                            == read_only_subpath_suffix
+                        match (
+                            read_only_subpath_suffix,
+                            candidate
+                                .as_path()
+                                .strip_prefix(legacy_root.root.as_path())
+                                .ok(),
+                        ) {
+                            (Some(expected), Some(actual)) => actual == expected,
+                            (None, None) => {
+                                normalize_path(candidate.to_path_buf())
+                                    == read_only_subpath_normalized
+                            }
+                            _ => false,
+                        }
                     })
                 });
                 if !already_denied_by_legacy {
-                    deny_paths.insert(normalize_path(read_only_subpath.to_path_buf()));
+                    deny_paths.insert(read_only_subpath_normalized);
                 }
             }
         }
