@@ -84,6 +84,10 @@ const ERROR_RULES: readonly ErrorRule[] = [
   { pattern: /^Octopus could not confirm that the saved permissions were removed\.$/, key: "error.computerUsePermissionsUnconfirmed" },
   { pattern: /^The desktop host did not confirm Computer Use was disabled$/, key: "error.computerUseHostNotDisabled" },
   { pattern: /^Use Windows Computer Use controls for the selected application window\.$/, key: "error.computerUseWindowsControls" },
+  { pattern: /^Unknown connection method\.$/, key: "error.unknownConnectionMethod" },
+  { pattern: /^The selected Home changed during the connection\. Try again\.$/, key: "error.connectionHomeChanged" },
+  { pattern: /^This application does not offer a sign-in method choice\.$/, key: "error.connectionSignInChoiceUnavailable" },
+  { pattern: /^Connection settings changed during sign-in\. Check the saved settings and try again\.$/, key: "error.connectionSettingsChanged" },
 ];
 
 function translateDetail(detail: string, t: Translate, depth: number): string {

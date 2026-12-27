@@ -594,24 +594,24 @@ function WorkspaceSetupFlow({ accessProfile, children, initialSetup, setupShown 
       }
       const keyField = resolvedProvider?.apiKeyField;
       if (credential && (credential.providerId !== providerId || !keyField)) {
-        throw new ProductSetupError("The selected provider changed. Review your setup before connecting.");
+        throw new ProductSetupError(t("setup.signin.providerChanged"));
       }
       if (allowSignIn && keyField) {
         const operationId = crypto.randomUUID();
         setApplyState(current => ({
           ...current,
-          connectingButtonLabel: credential ? "Verifying…" : "Waiting for approval…",
-          cancelSignIn: () => void cancelApplicationConnection(operationId).catch(() => appToast.danger("Could not cancel sign-in.")),
+          connectingButtonLabel: credential ? t("setup.signin.verifying") : t("setup.signin.waitingForApproval"),
+          cancelSignIn: () => void cancelApplicationConnection(operationId).catch(() => appToast.danger(t("setup.signin.cancelFailed"))),
         }));
         try {
           const result = await connectApplicationInterface({
             operationId, applicationId: providerId, interfaceId: providerId,
             authMethod: credential ? "api_key" : "browser", input: credential ? { [keyField]: credential.key } : {},
           });
-          if (result.state !== "connected") throw new ProductSetupError(result.message || "The provider could not verify the key.");
+          if (result.state !== "connected") throw new ProductSetupError(result.message || t("setup.signin.keyNotVerified"));
         } catch (error) {
           if (error && typeof error === "object" && "code" in error && error.code === "cancelled") return setup;
-          throw new ProductSetupError(error instanceof Error ? error.message : "Could not finish sign-in.");
+          throw new ProductSetupError(error instanceof Error ? error.message : t("setup.signin.finishFailed"));
         }
         setApplyState(savedSetupProgress(setup, t));
       }

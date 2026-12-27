@@ -52,6 +52,7 @@ import { SettingsHeading } from "./SettingsHeading";
 import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import { errorText } from "../../errorText";
 import type { MessageKey } from "../../i18n/catalog";
+import { localizeBuiltinExtensions } from "../../extensions/builtinCopy";
 
 const CATEGORY_COPY: Record<ClientExtensionCategory, { titleKey: MessageKey }> = {
   widget: {
@@ -83,6 +84,7 @@ export function ExtensionsSection({
   registry: ClientExtensionRegistryState;
 }) {
   const t = useTranslate();
+  const extensions = useMemo(() => localizeBuiltinExtensions(registry.extensions, t), [registry.extensions, t]);
   const clientPreferences = useClientPreferences();
   const setClientPreferences = useSetClientPreferences();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -109,23 +111,23 @@ export function ExtensionsSection({
   useAppErrorToast(actionError);
 
   const visible = useMemo(
-    () => rankExtensions(registry.extensions, browseQuery, t),
-    [browseQuery, registry.extensions],
+    () => rankExtensions(extensions, browseQuery, t),
+    [browseQuery, extensions, t],
   );
   const installed = useMemo(
-    () => registry.extensions.filter((extension) => extension.installed),
-    [registry.extensions],
+    () => extensions.filter((extension) => extension.installed),
+    [extensions],
   );
   const visibleInstalled = useMemo(
     () => rankExtensions(installed, manageQuery, t),
     [installed, manageQuery],
   );
-  const selected = registry.extensions.find((extension) => extension.manifest.id === selectedId) ?? null;
-  const setup = registry.extensions.find((extension) => extension.manifest.id === setupId) ?? null;
-  const install = registry.extensions.find((extension) => extension.manifest.id === installId) ?? null;
-  const ready = registry.extensions.find((extension) => extension.manifest.id === readyId) ?? null;
-  const uninstall = registry.extensions.find((extension) => extension.manifest.id === uninstallId) ?? null;
-  const detected = registry.extensions.find((extension) => (
+  const selected = extensions.find((extension) => extension.manifest.id === selectedId) ?? null;
+  const setup = extensions.find((extension) => extension.manifest.id === setupId) ?? null;
+  const install = extensions.find((extension) => extension.manifest.id === installId) ?? null;
+  const ready = extensions.find((extension) => extension.manifest.id === readyId) ?? null;
+  const uninstall = extensions.find((extension) => extension.manifest.id === uninstallId) ?? null;
+  const detected = extensions.find((extension) => (
     extension.admission === "pending" && extension.lifecycle.receiptState !== "invalid"
   )) ?? null;
   const keyboardIds = (catalogView === "manage" ? visibleInstalled : visible)
@@ -548,7 +550,7 @@ function ExtensionManageView({
   searchRef: Ref<HTMLInputElement>;
 }) {
   const t = useTranslate();
-  const hasInstalledExtensions = registry.extensions.some((extension) => extension.installed);
+  const hasInstalledExtensions = extensions.some((extension) => extension.installed);
   return (
     <div>
       <button className="mb-5 flex w-fit cursor-interaction items-center gap-1.5 rounded-lg px-2 py-1 text-sm text-token-text-secondary hover:bg-token-list-hover-background hover:text-token-foreground" onClick={onBack} type="button">
@@ -1020,7 +1022,7 @@ function ExtensionSetupDialog({
     <OcDialog ariaLabelledBy={titleId} busy={busy} onClose={onCancel} open={Boolean(extension)} size="setup">
       {extension ? (
         <ExtensionDialogFrame busy={busy} onClose={onCancel}>
-          <ExtensionDialogHeader extension={extension} subtitle={`Developed by ${extension.manifest.developer}`} title={`Set up ${extension.manifest.name}`} titleId={titleId} />
+          <ExtensionDialogHeader extension={extension} subtitle={t("settings.extensions.developedBy", { developer: extension.manifest.developer })} title={t("settings.extensions.setupNamedTitle", { name: extension.manifest.name })} titleId={titleId} />
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="flex flex-col gap-4">
               {extension.manifest.sources?.map((source) => (

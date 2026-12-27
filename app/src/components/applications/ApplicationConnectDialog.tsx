@@ -3,6 +3,7 @@ import type { OctopusApplicationConnectionProgress, OctopusApplicationConnection
 import { OcButton, OcDialog, OcIconButton, OcSegmented } from "../../design-system/components";
 import { OctopusSpinner } from "../navigation/OctopusSpinner";
 import { copyText } from "../../runtimeFormat";
+import { errorText } from "../../errorText";
 import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import {
   canConnectApplications,
@@ -374,7 +375,7 @@ function ConnectDialogContent({
               ) : null}
               {progress ? <ConnectProgress progress={progress} /> : null}
               <ConnectDisclosure blurbs={blurbs} />
-              {phase === "error" && error ? <div className="text-center text-sm text-danger" role="alert">{error}</div> : null}
+              {phase === "error" && error ? <div className="text-center text-sm text-danger" role="alert">{errorText(error, t)}</div> : null}
               {!connectAvailable ? <div className="text-center text-sm text-token-description-foreground">{t("applications.connectDialog.desktopOnly")}</div> : null}
             </div>
           )}

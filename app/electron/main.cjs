@@ -2605,9 +2605,9 @@ async function offerClientWindowReload(win) {
   if (quitCleanupStarted || win.isDestroyed()) return;
   const { response } = await dialog.showMessageBox(win, {
     type: "error",
-    message: "This Octopus window stopped working.",
-    detail: "Your tasks keep running. Reload the window to continue.",
-    buttons: ["Reload", "Not Now"],
+    message: mainText("dialog.windowStoppedWorking"),
+    detail: mainText("dialog.windowStoppedWorkingDetail"),
+    buttons: [mainText("dialog.reload"), mainText("dialog.notNow")],
     defaultId: 0,
     cancelId: 1,
   });

@@ -126,6 +126,10 @@ const en = {
   "dialog.reportUnavailableMessage": "The report window could not load.",
   "dialog.reportUnavailableDetail": "Client logs remain in the selected Home's client/logs directory. See Troubleshooting in the Help menu.",
   "dialog.couldNotOpenBrowser": "Could not open your browser.",
+  "dialog.windowStoppedWorking": "This Octopus window stopped working.",
+  "dialog.windowStoppedWorkingDetail": "Your tasks keep running. Reload the window to continue.",
+  "dialog.reload": "Reload",
+  "dialog.notNow": "Not Now",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -242,6 +246,10 @@ const zhHans: Record<MessageKey, string> = {
   "dialog.reportUnavailableMessage": "报告窗口无法加载。",
   "dialog.reportUnavailableDetail": "客户端日志仍位于所选 Home 的 client/logs 目录中。请参阅“帮助”菜单中的“故障排除”。",
   "dialog.couldNotOpenBrowser": "无法打开浏览器。",
+  "dialog.windowStoppedWorking": "此 Octopus 窗口已停止工作。",
+  "dialog.windowStoppedWorkingDetail": "你的任务仍在运行。重新加载窗口即可继续。",
+  "dialog.reload": "重新加载",
+  "dialog.notNow": "暂不",
 };
 
 export const mainMessages: Record<ResolvedLocale, Record<MessageKey, string>> = {
