@@ -457,17 +457,22 @@ function upstreamProvider(config: RuntimeProvider): OcxProviderConfig {
     ...(config.vertex === undefined ? {} : { googleMode: "vertex" as const, project: config.vertex.project, location: config.vertex.location }),
   };
   if (entry) enrichProviderFromRegistry(entry.id, provider);
-  const local = Object.entries(config.model_efforts).filter(([model]) => !entry?.models?.includes(model));
+  const existingEfforts = new Set(Object.keys(provider.modelReasoningEfforts ?? {}).map((id) => id.toLowerCase()));
+  const local = Object.entries(config.model_efforts)
+    .map(([model, levels]) => [upstreamModel(config, model), levels] as const)
+    .filter(([model]) => !existingEfforts.has(model.toLowerCase()) && !provider.noReasoningModels?.includes(model));
   if (local.length) provider.modelReasoningEfforts = { ...(provider.modelReasoningEfforts ?? {}), ...Object.fromEntries(local) };
   for (const [model, levels] of Object.entries(config.model_efforts)) {
     if (!levels.includes("minimal")) continue;
-    provider.modelReasoningEffortMap = { ...provider.modelReasoningEffortMap, [model]: { minimal: "minimal", ...provider.modelReasoningEffortMap?.[model] } };
+    const upstream = upstreamModel(config, model);
+    provider.modelReasoningEffortMap = { ...provider.modelReasoningEffortMap, [upstream]: { minimal: "minimal", ...provider.modelReasoningEffortMap?.[upstream] } };
   }
   return provider;
 }
 
-async function adapterFor(config: BridgeConfig, request: Request, modelId: string, budget: TranslatorBudget): Promise<{ adapter: ProviderAdapter; provider: OcxProviderConfig }> {
+async function adapterFor(config: BridgeConfig, request: Request, responseModel: string, budget: TranslatorBudget): Promise<{ adapter: ProviderAdapter; provider: OcxProviderConfig }> {
   const provider = upstreamProvider(config.provider);
+  const modelId = upstreamModel(config.provider, responseModel);
   const adapter = createProviderAdapter(provider, {
     adapter: config.provider.adapter,
     providerId: config.provider.registry_entry ?? config.provider.id,
@@ -477,6 +482,8 @@ async function adapterFor(config: BridgeConfig, request: Request, modelId: strin
     modelId,
     request,
     cacheRetention: config.provider.cache_retention,
+    declaredEfforts: config.provider.model_efforts[responseModel],
+    aliasedModel: Object.hasOwn(config.provider.model_aliases, responseModel),
     budget,
     ...(config.provider.account ? { account: config.provider.account } : {}),
   });
@@ -752,7 +759,7 @@ async function responsesRequest(request: Request, config: BridgeConfig): Promise
     if (parsed.modelId !== modelId) throw new Error("parsed model disagrees with the exact interface model grant");
     if (config.provider.adapter !== "antigravity-acp") flattenRootSchemaAlternatives(parsed);
     maps = buildToolBridgeMaps(parsed, budget);
-    ({ adapter } = await adapterFor(config, request, modelId, budget));
+    ({ adapter } = await adapterFor(config, request, responseModel, budget));
   } catch (error) {
     cleanup();
     budget.dispose();
@@ -799,7 +806,7 @@ async function responsesRequest(request: Request, config: BridgeConfig): Promise
       const retry = dropped
         ? { ...parsed, context: { ...parsed.context, messages: [...parsed.context.messages, droppedOutput.note(dropped)] } }
         : parsed;
-      const next = await adapterFor(config, request, modelId, budget);
+      const next = await adapterFor(config, request, responseModel, budget);
       const retried = await upstreamAttempt(config, request, next.adapter, retry, budget, abort);
       return retried instanceof Response ? listedEvents([await retryFailure(retried)]) : watched(retried);
     },
@@ -1040,7 +1047,7 @@ function turnEvents(
 async function serve(config: BridgeConfig): Promise<void> {
   const budget = createTranslatorBudget();
   try {
-    await adapterFor(config, new Request("http://127.0.0.1/health"), upstreamModel(config.provider, config.provider.default_model), budget);
+    await adapterFor(config, new Request("http://127.0.0.1/health"), config.provider.default_model, budget);
   } finally { budget.dispose(); }
   const server = Bun.serve({
     hostname: "127.0.0.1",

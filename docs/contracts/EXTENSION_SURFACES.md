@@ -262,11 +262,19 @@ tool calls until the response ends successfully.
 
 `private_config.opencodex.cache_retention` (`none`, `short` or `long`) asks the
 provider to keep the repeated part of a conversation: five minutes for `short`,
-one hour for `long`. The Anthropic adapter places its own cache marks. The
-`openai-chat` adapter sends it as one `cache_control` field on the request, which
-OpenRouter needs for Claude models and accepts for models that cache by
-themselves. The OpenRouter provider declares `short`. A custom Chat Completions
-server receives no such field unless its descriptor declares it.
+one hour for `long`. The Anthropic adapter places its own cache marks. Other
+`openai-chat` gateways receive top-level `cache_control` only when their
+descriptor declares `cache_retention`. The OpenRouter provider declares `short`
+and shapes requests to OpenRouter's wire contract: an opaque `session_id`
+derived from the interface owner and conversation identity activates first-turn
+sticky provider routing (with `prompt_cache_key` forwarded for `openai/*` and
+`x-grok-conv-id` for `x-ai/grok*`), `cache_control` marks the request (plus
+explicit system and trailing user/tool content blocks for `qwen/*` and
+`moonshotai/*`, clamped to five minutes on Qwen), and reasoning effort travels
+in OpenRouter's `reasoning` object (emitting `{"enabled": false}` only for a
+non-aliased catalog model that declares `none`). A custom Chat Completions
+server receives none of these gateway fields unless its descriptor declares
+`cache_retention`.
 
 Google's adapter accepts `private_config.opencodex.options.google_safety_settings`
 as the native array of `category` and `threshold` pairs, sent as `safetySettings`

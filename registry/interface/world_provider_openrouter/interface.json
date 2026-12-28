@@ -29,17 +29,34 @@
           "anthropic/claude-sonnet-5",
           "anthropic/claude-opus-5.6",
           "anthropic/claude-sonnet-5.6",
-          "google/gemini-helium",
+          "anthropic/claude-opus-5.5",
+          "anthropic/claude-sonnet-5.5",
+          "anthropic/claude-fable-5.2",
+          "anthropic/claude-haiku-5.5",
           "google/gemini-4-neon",
-          "openai/gpt-5.6",
-          "openai/gpt-5.6-sol",
-          "openai/gpt-5.6-terra",
-          "openai/gpt-5.6-luna",
+          "google/gemini-helium",
+          "google/gemini-4-hydrogen",
+          "google/gemini-4-carbon",
+          "google/gemini-4-argon",
           "openai/gpt-6.3-astra",
+          "openai/gpt-6.2-astra",
+          "openai/gpt-6.2-sol",
           "openai/gpt-6.1-sol",
           "openai/gpt-6.1-terra",
           "openai/gpt-6-sol",
           "openai/gpt-6-luna",
+          "openai/gpt-5.6-sol",
+          "openai/gpt-5.6-terra",
+          "openai/gpt-5.6-luna",
+          "deepseek/deepseek-v4.1-flash-1214",
+          "deepseek/deepseek-v4.1-flash",
+          "minimax/minimax-m4",
+          "x-ai/grok-4.7",
+          "z-ai/glm-5.4",
+          "z-ai/glm-5.3-flash",
+          "moonshotai/kimi-k3.1-pro",
+          "stepfun/step-5",
+          "qwen/qwen3.6-plus",
           "openrouter-model"
         ]
       }
@@ -47,7 +64,13 @@
   },
   "interface_driver_config": {
     "supported_reasoning_efforts": [
-      "none"
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
     ],
     "private_config": {
       "instruction_artifacts": [],
@@ -2459,18 +2482,39 @@
           "description": "Claude Sonnet 5 through OpenRouter.",
           "context_window": 1000000,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
           "supported_reasoning_efforts": [
             {
               "effort": "none",
               "description": "No reasoning"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
             }
           ],
           "show_in_picker": true
@@ -2481,18 +2525,35 @@
           "description": "Claude Opus 5.6 through OpenRouter.",
           "context_window": 1000000,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
           "supported_reasoning_efforts": [
             {
-              "effort": "none",
-              "description": "No reasoning"
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
             }
           ],
           "show_in_picker": true
@@ -2503,40 +2564,195 @@
           "description": "Claude Sonnet 5.6 through OpenRouter.",
           "context_window": 1000000,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
           "supported_reasoning_efforts": [
             {
-              "effort": "none",
-              "description": "No reasoning"
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
             }
           ],
           "show_in_picker": true
         },
         {
-          "model": "google/gemini-helium",
-          "display_name": "Gemini Helium",
-          "description": "Gemini Helium through OpenRouter.",
-          "context_window": 1048576,
+          "model": "anthropic/claude-opus-5.5",
+          "display_name": "Claude Opus 5.5",
+          "description": "Claude Opus 5.5 through OpenRouter.",
+          "context_window": 1000000,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "anthropic/claude-sonnet-5.5",
+          "display_name": "Claude Sonnet 5.5",
+          "description": "Claude Sonnet 5.5 through OpenRouter.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "anthropic/claude-fable-5.2",
+          "display_name": "Claude Fable 5.2",
+          "description": "Claude Fable 5.2 through OpenRouter.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "anthropic/claude-haiku-5.5",
+          "display_name": "Claude Haiku 5.5",
+          "description": "Claude Haiku 5.5 through OpenRouter.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
           "supported_reasoning_efforts": [
             {
               "effort": "none",
               "description": "No reasoning"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
             }
           ],
           "show_in_picker": true
@@ -2547,105 +2763,167 @@
           "description": "Gemini 4 Neon through OpenRouter.",
           "context_window": 1048576,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
           "supported_reasoning_efforts": [
             {
-              "effort": "none",
-              "description": "No reasoning"
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
             }
           ],
           "show_in_picker": true
         },
         {
-          "model": "openai/gpt-5.6",
-          "display_name": "GPT 5.6",
-          "description": "GPT 5.6 through OpenRouter.",
+          "model": "google/gemini-helium",
+          "display_name": "Gemini Helium",
+          "description": "Gemini Helium through OpenRouter.",
+          "context_window": 1048576,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
           "supported_reasoning_efforts": [
             {
-              "effort": "none",
-              "description": "No reasoning"
+              "effort": "minimal",
+              "description": "Minimal reasoning for the quickest answers"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
             }
           ],
           "show_in_picker": true
         },
         {
-          "model": "openai/gpt-5.6-sol",
-          "display_name": "GPT 5.6 Sol",
-          "description": "GPT 5.6 Sol through OpenRouter.",
-          "context_window": 1050000,
+          "model": "google/gemini-4-hydrogen",
+          "display_name": "Gemini 4 Hydrogen",
+          "description": "Gemini 4 Hydrogen through OpenRouter.",
+          "context_window": 1048576,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
           "supported_reasoning_efforts": [
             {
-              "effort": "none",
-              "description": "No reasoning"
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
             }
           ],
           "show_in_picker": true
         },
         {
-          "model": "openai/gpt-5.6-terra",
-          "display_name": "GPT 5.6 Terra",
-          "description": "GPT 5.6 Terra through OpenRouter.",
-          "context_window": 1050000,
+          "model": "google/gemini-4-carbon",
+          "display_name": "Gemini 4 Carbon",
+          "description": "Gemini 4 Carbon through OpenRouter.",
+          "context_window": 1048576,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
           "supported_reasoning_efforts": [
             {
-              "effort": "none",
-              "description": "No reasoning"
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
             }
           ],
           "show_in_picker": true
         },
         {
-          "model": "openai/gpt-5.6-luna",
-          "display_name": "GPT 5.6 Luna",
-          "description": "GPT 5.6 Luna through OpenRouter.",
-          "context_window": 1050000,
+          "model": "google/gemini-4-argon",
+          "display_name": "Gemini 4 Argon",
+          "description": "Gemini 4 Argon through OpenRouter.",
+          "context_window": 1048576,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
           "supported_reasoning_efforts": [
             {
-              "effort": "none",
-              "description": "No reasoning"
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
             }
           ],
           "show_in_picker": true
@@ -2656,18 +2934,113 @@
           "description": "GPT 6.3 Astra through OpenRouter.",
           "context_window": 1050000,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
           "supported_reasoning_efforts": [
             {
-              "effort": "none",
-              "description": "No reasoning"
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "openai/gpt-6.2-astra",
+          "display_name": "GPT 6.2 Astra",
+          "description": "GPT 6.2 Astra through OpenRouter.",
+          "context_window": 1050000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "openai/gpt-6.2-sol",
+          "display_name": "GPT 6.2 Sol",
+          "description": "GPT 6.2 Sol through OpenRouter.",
+          "context_window": 1050000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
             }
           ],
           "show_in_picker": true
@@ -2678,18 +3051,35 @@
           "description": "GPT 6.1 Sol through OpenRouter.",
           "context_window": 1050000,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
           "supported_reasoning_efforts": [
             {
-              "effort": "none",
-              "description": "No reasoning"
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
             }
           ],
           "show_in_picker": true
@@ -2700,18 +3090,39 @@
           "description": "GPT 6.1 Terra through OpenRouter.",
           "context_window": 1050000,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
           "supported_reasoning_efforts": [
             {
               "effort": "none",
               "description": "No reasoning"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
             }
           ],
           "show_in_picker": true
@@ -2722,18 +3133,39 @@
           "description": "GPT 6 Sol through OpenRouter.",
           "context_window": 1050000,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
           "supported_reasoning_efforts": [
             {
               "effort": "none",
               "description": "No reasoning"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
             }
           ],
           "show_in_picker": true
@@ -2744,18 +3176,491 @@
           "description": "GPT 6 Luna through OpenRouter.",
           "context_window": 1050000,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
-          "default_reasoning_effort": "none",
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
           "supported_reasoning_efforts": [
             {
               "effort": "none",
               "description": "No reasoning"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "openai/gpt-5.6-sol",
+          "display_name": "GPT 5.6 Sol",
+          "description": "GPT 5.6 Sol through OpenRouter.",
+          "context_window": 1050000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "openai/gpt-5.6-terra",
+          "display_name": "GPT 5.6 Terra",
+          "description": "GPT 5.6 Terra through OpenRouter.",
+          "context_window": 1050000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "openai/gpt-5.6-luna",
+          "display_name": "GPT 5.6 Luna",
+          "description": "GPT 5.6 Luna through OpenRouter.",
+          "context_window": 1050000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "display_name": "DeepSeek V4.1 Flash (1214)",
+          "description": "DeepSeek V4.1 Flash (1214) through OpenRouter.",
+          "context_window": 1048576,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "deepseek/deepseek-v4.1-flash",
+          "display_name": "DeepSeek V4.1 Flash",
+          "description": "DeepSeek V4.1 Flash through OpenRouter.",
+          "context_window": 1048576,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "minimax/minimax-m4",
+          "display_name": "MiniMax M4",
+          "description": "MiniMax M4 through OpenRouter.",
+          "context_window": 1048576,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "x-ai/grok-4.7",
+          "display_name": "Grok 4.7",
+          "description": "Grok 4.7 through OpenRouter.",
+          "context_window": 500000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "z-ai/glm-5.4",
+          "display_name": "GLM 5.4",
+          "description": "GLM 5.4 through OpenRouter.",
+          "context_window": 1048576,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "z-ai/glm-5.3-flash",
+          "display_name": "GLM 5.3 Flash",
+          "description": "GLM 5.3 Flash through OpenRouter.",
+          "context_window": 1048576,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "moonshotai/kimi-k3.1-pro",
+          "display_name": "Kimi K3.1 Pro",
+          "description": "Kimi K3.1 Pro through OpenRouter.",
+          "context_window": 1048576,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "high",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "stepfun/step-5",
+          "display_name": "Step 5",
+          "description": "Step 5 through OpenRouter.",
+          "context_window": 1048576,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "show_in_picker": true
+        },
+        {
+          "model": "qwen/qwen3.6-plus",
+          "display_name": "Qwen 3.6 Plus",
+          "description": "Qwen 3.6 Plus through OpenRouter.",
+          "context_window": 1000000,
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "supports_tools": true,
+          "supports_reasoning": true,
+          "default_reasoning_effort": "medium",
+          "supported_reasoning_efforts": [
+            {
+              "effort": "none",
+              "description": "No reasoning"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
             }
           ],
           "show_in_picker": true
@@ -2764,20 +3669,44 @@
           "model": "openrouter-model",
           "display_name": "Explicit OpenRouter model",
           "description": "Explicit OpenRouter model through OpenRouter.",
-          "context_window": 131072,
           "input_modalities": [
-            "text"
+            "text",
+            "image"
           ],
           "output_modalities": [
             "text"
           ],
           "supports_tools": true,
-          "supports_reasoning": false,
+          "supports_reasoning": true,
           "default_reasoning_effort": "none",
           "supported_reasoning_efforts": [
             {
               "effort": "none",
               "description": "No reasoning"
+            },
+            {
+              "effort": "minimal",
+              "description": "Minimal reasoning for the quickest answers"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "medium",
+              "description": "Balances speed and reasoning depth for everyday tasks"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "xhigh",
+              "description": "Extra high reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
             }
           ],
           "show_in_picker": true
@@ -2791,7 +3720,7 @@
         "include_hidden": false
       },
       "model": "anthropic/claude-sonnet-5",
-      "reasoning_effort": "none",
+      "reasoning_effort": "high",
       "reasoning_summary": "auto",
       "private_thread_cold_start": "resume_compatible",
       "model_result_projection": {
@@ -2943,11 +3872,31 @@
               "slug": "anthropic/claude-sonnet-5",
               "display_name": "Claude Sonnet 5",
               "description": "Claude Sonnet 5 through OpenRouter.",
-              "default_reasoning_level": "none",
+              "default_reasoning_level": "high",
               "supported_reasoning_levels": [
                 {
                   "effort": "none",
                   "description": "No reasoning"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
                 }
               ],
               "shell_type": "shell_command",
@@ -2955,7 +3904,7 @@
               "supported_in_api": true,
               "priority": 0,
               "base_instructions": "",
-              "supports_reasoning_summaries": false,
+              "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
               "support_verbosity": false,
               "truncation_policy": {
@@ -2968,7 +3917,8 @@
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "text"
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
@@ -2977,11 +3927,27 @@
               "slug": "anthropic/claude-opus-5.6",
               "display_name": "Claude Opus 5.6",
               "description": "Claude Opus 5.6 through OpenRouter.",
-              "default_reasoning_level": "none",
+              "default_reasoning_level": "medium",
               "supported_reasoning_levels": [
                 {
-                  "effort": "none",
-                  "description": "No reasoning"
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
                 }
               ],
               "shell_type": "shell_command",
@@ -2989,7 +3955,7 @@
               "supported_in_api": true,
               "priority": 1,
               "base_instructions": "",
-              "supports_reasoning_summaries": false,
+              "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
               "support_verbosity": false,
               "truncation_policy": {
@@ -3002,7 +3968,8 @@
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "text"
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
@@ -3011,11 +3978,27 @@
               "slug": "anthropic/claude-sonnet-5.6",
               "display_name": "Claude Sonnet 5.6",
               "description": "Claude Sonnet 5.6 through OpenRouter.",
-              "default_reasoning_level": "none",
+              "default_reasoning_level": "medium",
               "supported_reasoning_levels": [
                 {
-                  "effort": "none",
-                  "description": "No reasoning"
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
                 }
               ],
               "shell_type": "shell_command",
@@ -3023,7 +4006,7 @@
               "supported_in_api": true,
               "priority": 2,
               "base_instructions": "",
-              "supports_reasoning_summaries": false,
+              "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
               "support_verbosity": false,
               "truncation_policy": {
@@ -3036,20 +4019,37 @@
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "text"
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
             },
             {
-              "slug": "google/gemini-helium",
-              "display_name": "Gemini Helium",
-              "description": "Gemini Helium through OpenRouter.",
-              "default_reasoning_level": "none",
+              "slug": "anthropic/claude-opus-5.5",
+              "display_name": "Claude Opus 5.5",
+              "description": "Claude Opus 5.5 through OpenRouter.",
+              "default_reasoning_level": "high",
               "supported_reasoning_levels": [
                 {
-                  "effort": "none",
-                  "description": "No reasoning"
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
                 }
               ],
               "shell_type": "shell_command",
@@ -3057,7 +4057,7 @@
               "supported_in_api": true,
               "priority": 3,
               "base_instructions": "",
-              "supports_reasoning_summaries": false,
+              "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
               "support_verbosity": false,
               "truncation_policy": {
@@ -3066,11 +4066,169 @@
               },
               "supports_parallel_tool_calls": false,
               "context_window": 500000,
-              "max_context_window": 1048576,
+              "max_context_window": 1000000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "text"
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "anthropic/claude-sonnet-5.5",
+              "display_name": "Claude Sonnet 5.5",
+              "description": "Claude Sonnet 5.5 through OpenRouter.",
+              "default_reasoning_level": "high",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 4,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "anthropic/claude-fable-5.2",
+              "display_name": "Claude Fable 5.2",
+              "description": "Claude Fable 5.2 through OpenRouter.",
+              "default_reasoning_level": "high",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 5,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "anthropic/claude-haiku-5.5",
+              "display_name": "Claude Haiku 5.5",
+              "description": "Claude Haiku 5.5 through OpenRouter.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 6,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
@@ -3079,19 +4237,31 @@
               "slug": "google/gemini-4-neon",
               "display_name": "Gemini 4 Neon",
               "description": "Gemini 4 Neon through OpenRouter.",
-              "default_reasoning_level": "none",
+              "default_reasoning_level": "high",
               "supported_reasoning_levels": [
                 {
-                  "effort": "none",
-                  "description": "No reasoning"
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
                 }
               ],
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 4,
+              "priority": 7,
               "base_instructions": "",
-              "supports_reasoning_summaries": false,
+              "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
               "support_verbosity": false,
               "truncation_policy": {
@@ -3104,121 +4274,37 @@
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "text"
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
             },
             {
-              "slug": "openai/gpt-5.6",
-              "display_name": "GPT 5.6",
-              "description": "GPT 5.6 through OpenRouter.",
-              "default_reasoning_level": "none",
+              "slug": "google/gemini-helium",
+              "display_name": "Gemini Helium",
+              "description": "Gemini Helium through OpenRouter.",
+              "default_reasoning_level": "high",
               "supported_reasoning_levels": [
                 {
-                  "effort": "none",
-                  "description": "No reasoning"
-                }
-              ],
-              "shell_type": "shell_command",
-              "visibility": "list",
-              "supported_in_api": true,
-              "priority": 5,
-              "base_instructions": "",
-              "supports_reasoning_summaries": false,
-              "default_reasoning_summary": "auto",
-              "support_verbosity": false,
-              "truncation_policy": {
-                "mode": "tokens",
-                "limit": 10000
-              },
-              "supports_parallel_tool_calls": false,
-              "context_window": 500000,
-              "effective_context_window_percent": 95,
-              "experimental_supported_tools": [],
-              "input_modalities": [
-                "text"
-              ],
-              "supports_search_tool": false,
-              "use_responses_lite": false
-            },
-            {
-              "slug": "openai/gpt-5.6-sol",
-              "display_name": "GPT 5.6 Sol",
-              "description": "GPT 5.6 Sol through OpenRouter.",
-              "default_reasoning_level": "none",
-              "supported_reasoning_levels": [
+                  "effort": "minimal",
+                  "description": "Minimal reasoning for the quickest answers"
+                },
                 {
-                  "effort": "none",
-                  "description": "No reasoning"
-                }
-              ],
-              "shell_type": "shell_command",
-              "visibility": "list",
-              "supported_in_api": true,
-              "priority": 6,
-              "base_instructions": "",
-              "supports_reasoning_summaries": false,
-              "default_reasoning_summary": "auto",
-              "support_verbosity": false,
-              "truncation_policy": {
-                "mode": "tokens",
-                "limit": 10000
-              },
-              "supports_parallel_tool_calls": false,
-              "context_window": 500000,
-              "max_context_window": 1050000,
-              "effective_context_window_percent": 95,
-              "experimental_supported_tools": [],
-              "input_modalities": [
-                "text"
-              ],
-              "supports_search_tool": false,
-              "use_responses_lite": false
-            },
-            {
-              "slug": "openai/gpt-5.6-terra",
-              "display_name": "GPT 5.6 Terra",
-              "description": "GPT 5.6 Terra through OpenRouter.",
-              "default_reasoning_level": "none",
-              "supported_reasoning_levels": [
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
                 {
-                  "effort": "none",
-                  "description": "No reasoning"
-                }
-              ],
-              "shell_type": "shell_command",
-              "visibility": "list",
-              "supported_in_api": true,
-              "priority": 7,
-              "base_instructions": "",
-              "supports_reasoning_summaries": false,
-              "default_reasoning_summary": "auto",
-              "support_verbosity": false,
-              "truncation_policy": {
-                "mode": "tokens",
-                "limit": 10000
-              },
-              "supports_parallel_tool_calls": false,
-              "context_window": 500000,
-              "max_context_window": 1050000,
-              "effective_context_window_percent": 95,
-              "experimental_supported_tools": [],
-              "input_modalities": [
-                "text"
-              ],
-              "supports_search_tool": false,
-              "use_responses_lite": false
-            },
-            {
-              "slug": "openai/gpt-5.6-luna",
-              "display_name": "GPT 5.6 Luna",
-              "description": "GPT 5.6 Luna through OpenRouter.",
-              "default_reasoning_level": "none",
-              "supported_reasoning_levels": [
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
                 {
-                  "effort": "none",
-                  "description": "No reasoning"
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
                 }
               ],
               "shell_type": "shell_command",
@@ -3226,7 +4312,7 @@
               "supported_in_api": true,
               "priority": 8,
               "base_instructions": "",
-              "supports_reasoning_summaries": false,
+              "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
               "support_verbosity": false,
               "truncation_policy": {
@@ -3235,11 +4321,145 @@
               },
               "supports_parallel_tool_calls": false,
               "context_window": 500000,
-              "max_context_window": 1050000,
+              "max_context_window": 1048576,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "text"
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "google/gemini-4-hydrogen",
+              "display_name": "Gemini 4 Hydrogen",
+              "description": "Gemini 4 Hydrogen through OpenRouter.",
+              "default_reasoning_level": "high",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 9,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "google/gemini-4-carbon",
+              "display_name": "Gemini 4 Carbon",
+              "description": "Gemini 4 Carbon through OpenRouter.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 10,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "google/gemini-4-argon",
+              "display_name": "Gemini 4 Argon",
+              "description": "Gemini 4 Argon through OpenRouter.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 11,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
@@ -3248,19 +4468,35 @@
               "slug": "openai/gpt-6.3-astra",
               "display_name": "GPT 6.3 Astra",
               "description": "GPT 6.3 Astra through OpenRouter.",
-              "default_reasoning_level": "none",
+              "default_reasoning_level": "medium",
               "supported_reasoning_levels": [
                 {
-                  "effort": "none",
-                  "description": "No reasoning"
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
                 }
               ],
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 9,
+              "priority": 12,
               "base_instructions": "",
-              "supports_reasoning_summaries": false,
+              "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
               "support_verbosity": false,
               "truncation_policy": {
@@ -3273,7 +4509,110 @@
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "text"
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "openai/gpt-6.2-astra",
+              "display_name": "GPT 6.2 Astra",
+              "description": "GPT 6.2 Astra through OpenRouter.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 13,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1050000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "openai/gpt-6.2-sol",
+              "display_name": "GPT 6.2 Sol",
+              "description": "GPT 6.2 Sol through OpenRouter.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 14,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1050000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
@@ -3282,19 +4621,35 @@
               "slug": "openai/gpt-6.1-sol",
               "display_name": "GPT 6.1 Sol",
               "description": "GPT 6.1 Sol through OpenRouter.",
-              "default_reasoning_level": "none",
+              "default_reasoning_level": "medium",
               "supported_reasoning_levels": [
                 {
-                  "effort": "none",
-                  "description": "No reasoning"
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
                 }
               ],
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 10,
+              "priority": 15,
               "base_instructions": "",
-              "supports_reasoning_summaries": false,
+              "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
               "support_verbosity": false,
               "truncation_policy": {
@@ -3307,7 +4662,8 @@
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "text"
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
@@ -3316,19 +4672,39 @@
               "slug": "openai/gpt-6.1-terra",
               "display_name": "GPT 6.1 Terra",
               "description": "GPT 6.1 Terra through OpenRouter.",
-              "default_reasoning_level": "none",
+              "default_reasoning_level": "medium",
               "supported_reasoning_levels": [
                 {
                   "effort": "none",
                   "description": "No reasoning"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
                 }
               ],
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 11,
+              "priority": 16,
               "base_instructions": "",
-              "supports_reasoning_summaries": false,
+              "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
               "support_verbosity": false,
               "truncation_policy": {
@@ -3341,7 +4717,8 @@
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "text"
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
@@ -3350,19 +4727,39 @@
               "slug": "openai/gpt-6-sol",
               "display_name": "GPT 6 Sol",
               "description": "GPT 6 Sol through OpenRouter.",
-              "default_reasoning_level": "none",
+              "default_reasoning_level": "medium",
               "supported_reasoning_levels": [
                 {
                   "effort": "none",
                   "description": "No reasoning"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
                 }
               ],
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 12,
+              "priority": 17,
               "base_instructions": "",
-              "supports_reasoning_summaries": false,
+              "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
               "support_verbosity": false,
               "truncation_policy": {
@@ -3375,7 +4772,8 @@
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "text"
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
@@ -3384,19 +4782,39 @@
               "slug": "openai/gpt-6-luna",
               "display_name": "GPT 6 Luna",
               "description": "GPT 6 Luna through OpenRouter.",
-              "default_reasoning_level": "none",
+              "default_reasoning_level": "medium",
               "supported_reasoning_levels": [
                 {
                   "effort": "none",
                   "description": "No reasoning"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
                 }
               ],
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 13,
+              "priority": 18,
               "base_instructions": "",
-              "supports_reasoning_summaries": false,
+              "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
               "support_verbosity": false,
               "truncation_policy": {
@@ -3409,7 +4827,604 @@
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "text"
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "openai/gpt-5.6-sol",
+              "display_name": "GPT 5.6 Sol",
+              "description": "GPT 5.6 Sol through OpenRouter.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 19,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1050000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "openai/gpt-5.6-terra",
+              "display_name": "GPT 5.6 Terra",
+              "description": "GPT 5.6 Terra through OpenRouter.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 20,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1050000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "openai/gpt-5.6-luna",
+              "display_name": "GPT 5.6 Luna",
+              "description": "GPT 5.6 Luna through OpenRouter.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 21,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1050000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "deepseek/deepseek-v4.1-flash-1214",
+              "display_name": "DeepSeek V4.1 Flash (1214)",
+              "description": "DeepSeek V4.1 Flash (1214) through OpenRouter.",
+              "default_reasoning_level": "high",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 22,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "deepseek/deepseek-v4.1-flash",
+              "display_name": "DeepSeek V4.1 Flash",
+              "description": "DeepSeek V4.1 Flash through OpenRouter.",
+              "default_reasoning_level": "high",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 23,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "minimax/minimax-m4",
+              "display_name": "MiniMax M4",
+              "description": "MiniMax M4 through OpenRouter.",
+              "default_reasoning_level": "high",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 24,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "x-ai/grok-4.7",
+              "display_name": "Grok 4.7",
+              "description": "Grok 4.7 through OpenRouter.",
+              "default_reasoning_level": "high",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 25,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 500000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "z-ai/glm-5.4",
+              "display_name": "GLM 5.4",
+              "description": "GLM 5.4 through OpenRouter.",
+              "default_reasoning_level": "high",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 26,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "z-ai/glm-5.3-flash",
+              "display_name": "GLM 5.3 Flash",
+              "description": "GLM 5.3 Flash through OpenRouter.",
+              "default_reasoning_level": "high",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 27,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "moonshotai/kimi-k3.1-pro",
+              "display_name": "Kimi K3.1 Pro",
+              "description": "Kimi K3.1 Pro through OpenRouter.",
+              "default_reasoning_level": "high",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 28,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "stepfun/step-5",
+              "display_name": "Step 5",
+              "description": "Step 5 through OpenRouter.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 29,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1048576,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
+              ],
+              "supports_search_tool": false,
+              "use_responses_lite": false
+            },
+            {
+              "slug": "qwen/qwen3.6-plus",
+              "display_name": "Qwen 3.6 Plus",
+              "description": "Qwen 3.6 Plus through OpenRouter.",
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [
+                {
+                  "effort": "none",
+                  "description": "No reasoning"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
+                }
+              ],
+              "shell_type": "shell_command",
+              "visibility": "list",
+              "supported_in_api": true,
+              "priority": 30,
+              "base_instructions": "",
+              "supports_reasoning_summaries": true,
+              "default_reasoning_summary": "auto",
+              "support_verbosity": false,
+              "truncation_policy": {
+                "mode": "tokens",
+                "limit": 10000
+              },
+              "supports_parallel_tool_calls": false,
+              "context_window": 500000,
+              "max_context_window": 1000000,
+              "effective_context_window_percent": 95,
+              "experimental_supported_tools": [],
+              "input_modalities": [
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false
@@ -3423,14 +5438,38 @@
                 {
                   "effort": "none",
                   "description": "No reasoning"
+                },
+                {
+                  "effort": "minimal",
+                  "description": "Minimal reasoning for the quickest answers"
+                },
+                {
+                  "effort": "low",
+                  "description": "Fast responses with lighter reasoning"
+                },
+                {
+                  "effort": "medium",
+                  "description": "Balances speed and reasoning depth for everyday tasks"
+                },
+                {
+                  "effort": "high",
+                  "description": "Greater reasoning depth for complex problems"
+                },
+                {
+                  "effort": "xhigh",
+                  "description": "Extra high reasoning depth for complex problems"
+                },
+                {
+                  "effort": "max",
+                  "description": "Maximum reasoning depth for the hardest problems"
                 }
               ],
               "shell_type": "shell_command",
               "visibility": "list",
               "supported_in_api": true,
-              "priority": 14,
+              "priority": 31,
               "base_instructions": "",
-              "supports_reasoning_summaries": false,
+              "supports_reasoning_summaries": true,
               "default_reasoning_summary": "auto",
               "support_verbosity": false,
               "truncation_policy": {
@@ -3438,12 +5477,12 @@
                 "limit": 10000
               },
               "supports_parallel_tool_calls": false,
-              "context_window": 131072,
-              "max_context_window": 131072,
+              "context_window": 500000,
               "effective_context_window_percent": 95,
               "experimental_supported_tools": [],
               "input_modalities": [
-                "text"
+                "text",
+                "image"
               ],
               "supports_search_tool": false,
               "use_responses_lite": false

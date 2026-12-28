@@ -10,6 +10,7 @@ import { createAntigravityAcpAdapter, type AntigravityAccountConfig } from "./an
 import { createClaudeCliAdapter } from "./claude-cli.ts";
 import { createGrokCliAdapter } from "./grok-cli.ts";
 import { wrapCacheRetentionAdapter } from "./cache-retention.ts";
+import { wrapOpenRouterAdapter } from "./openrouter.ts";
 import { wrapReasoningDetailsAdapter } from "./reasoning-details.ts";
 import type { TranslatorBudget } from "../node_modules/@bitkyc08/opencodex/src/lib/translator-budget.ts";
 
@@ -23,6 +24,8 @@ type Context = {
   maxRequestBytes: number;
   requestTimeoutMs: number;
   cacheRetention?: "none" | "short" | "long";
+  declaredEfforts?: string[];
+  aliasedModel?: boolean;
   account?: AntigravityAccountConfig;
 };
 
@@ -99,7 +102,14 @@ export function createProviderAdapter(provider: OcxProviderConfig, context: Cont
   if (adapter.runTurn || adapter.localTerminal) {
     throw new Error(`Adapter '${transport.adapter}' requires an explicit execution contract`);
   }
-  return effectiveAdapterContract(transport.adapter).wire === "openai-chat"
-    ? wrapReasoningDetailsAdapter(wrapCacheRetentionAdapter(adapter, context.cacheRetention, context.budget), { owner: context.ownerId, model: context.modelId, format: "openai-chat-v1" }, context.budget)
-    : adapter;
+  if (effectiveAdapterContract(transport.adapter).wire !== "openai-chat") return adapter;
+  const shaped = context.providerId === "openrouter"
+    ? wrapOpenRouterAdapter(adapter, {
+      ownerId: context.ownerId,
+      modelId: context.modelId,
+      cacheRetention: context.cacheRetention,
+      allowsReasoningOff: !context.aliasedModel && context.declaredEfforts?.includes("none") === true,
+    }, context.budget)
+    : wrapCacheRetentionAdapter(adapter, context.cacheRetention, context.budget);
+  return wrapReasoningDetailsAdapter(shaped, { owner: context.ownerId, model: context.modelId, format: "openai-chat-v1" }, context.budget);
 }

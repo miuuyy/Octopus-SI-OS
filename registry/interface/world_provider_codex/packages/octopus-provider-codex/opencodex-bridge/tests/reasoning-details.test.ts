@@ -99,6 +99,24 @@ test("single-stream fragmented SSE round trips through the Responses SSE bridge"
   expect(b.snapshot().currentBytes).toBeLessThanOrEqual(completed.output.reduce((bytes: number, item: unknown) => bytes + Buffer.byteLength(JSON.stringify(item)), 0));
 });
 
+test("streamed reasoning_details backfill null metadata and drop synthetic reasoning_content on replay", async () => {
+  const b = budget(), a = adapter(b);
+  await build(a, b, parsed(undefined, true));
+  const source = stream([
+    frame({ role: "assistant", reasoning_details: [{ type: "reasoning.text", text: "Check ", signature: null, id: null, format: "anthropic-claude-v1", index: 0 }] }),
+    frame({ reasoning_details: [{ type: "reasoning.text", text: "state.", signature: null, id: null, format: "anthropic-claude-v1", index: 0 }] }),
+    frame({ reasoning_details: [{ type: "reasoning.text", text: null, signature: "SIG/==", id: "rs_1", format: "anthropic-claude-v1", index: 0 }] }),
+    frame({ content: "Done." }, "stop"),
+  ], 19);
+  const completed = (await sseEvents(a, b, source)).find(item => item.type === "response.completed").response;
+  const preserveProvider = { ...provider, preserveReasoningContentModels: [scope.model] };
+  const replayBudget = budget();
+  const wire = JSON.parse((await build(adapter(replayBudget, scope.owner, createOpenAIChatAdapter(preserveProvider)), replayBudget, continued(completed))).body);
+  const assistant = wire.messages.find((message: any) => message.role === "assistant");
+  expect(assistant.reasoning_details).toEqual([{ type: "reasoning.text", text: "Check state.", signature: "SIG/==", id: "rs_1", format: "anthropic-claude-v1", index: 0 }]);
+  expect(assistant.reasoning_content).toBeUndefined();
+});
+
 test("Hy4-shaped text-only SSE retains its final answer and replays native reasoning", async () => {
   const b = budget(), a = adapter(b);
   await build(a, b, parsed(undefined, true, []));

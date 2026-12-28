@@ -136,6 +136,71 @@ test("a declared cache retention reaches a Chat Completions gateway as its autom
   expect(await build()).toEqual(rest);
 });
 
+test("OpenRouter sticky routing, per-family cache breakpoints and unified reasoning wire follow model contracts", async () => {
+  const entry = getProviderRegistryEntry("openrouter")!;
+  const provider = { ...providerConfigSeed(entry), apiKey: "fixture-only" };
+  const build = async (
+    modelId: string,
+    opts: { effort?: string; declaredEfforts?: string[]; aliasedModel?: boolean; cacheRetention?: "none" | "short" | "long"; headers?: Record<string, string>; promptCacheKey?: string } = {},
+  ) => {
+    const budget = createTranslatorBudget();
+    try {
+      const request = new Request("http://127.0.0.1/v1/responses", { headers: opts.headers ?? { "thread-id": "conv-1" } });
+      const effectiveProvider = opts.declaredEfforts
+        ? { ...provider, modelReasoningEfforts: { ...(provider.modelReasoningEfforts ?? {}), [modelId]: opts.declaredEfforts } }
+        : provider;
+      const adapter = createProviderAdapter(effectiveProvider, {
+        adapter: provider.adapter, providerId: entry.id, ownerId: "world_provider_openrouter", modelId,
+        request, budget, maxRequestBytes: 1048576, requestTimeoutMs: 10000,
+        cacheRetention: opts.cacheRetention ?? "short",
+        declaredEfforts: opts.declaredEfforts,
+        aliasedModel: opts.aliasedModel,
+      });
+      const parsed = parseRequest({
+        model: modelId, instructions: "System prompt.", input: "Hello.", stream: false,
+        ...(opts.effort ? { reasoning: { effort: opts.effort } } : {}),
+        ...(opts.promptCacheKey ? { prompt_cache_key: opts.promptCacheKey } : {}),
+      }, { preserveCallerContext: true });
+      const built = await adapter.buildRequest(parsed, { headers: request.headers, providerName: entry.id, translatorBudget: budget });
+      return { body: JSON.parse(built.body), headers: new Headers(built.headers) };
+    } finally { budget.dispose(); }
+  };
+
+  const claude = await build("anthropic/claude-opus-5.6", { effort: "high", declaredEfforts: ["low", "medium", "high", "xhigh", "max"] });
+  expect(claude.body.session_id).toMatch(/^oct_[a-f0-9]{32}$/);
+  expect(claude.body.prompt_cache_key).toBeUndefined();
+  expect(claude.body.cache_control).toEqual({ type: "ephemeral" });
+  expect(claude.body.reasoning).toEqual({ enabled: true, effort: "high" });
+  expect(claude.body.reasoning_effort).toBeUndefined();
+  expect(claude.body.messages[0].content).toBe("System prompt.");
+
+  const claudeNone = await build("anthropic/claude-opus-5.6", { effort: "none", declaredEfforts: ["low", "medium", "high", "xhigh", "max"] });
+  expect(claudeNone.body.reasoning).toBeUndefined();
+
+  const deepseekOff = await build("deepseek/deepseek-v4.1-flash-1214", { effort: "none", declaredEfforts: ["none", "low", "high", "max"] });
+  expect(deepseekOff.body.reasoning).toEqual({ enabled: false });
+
+  const aliasDefault = await build("anthropic/claude-opus-5.6", { effort: "none", declaredEfforts: ["none", "low", "medium", "high"], aliasedModel: true });
+  expect(aliasDefault.body.reasoning).toBeUndefined();
+
+  const openai = await build("openai/gpt-6.3-astra", { effort: "medium", declaredEfforts: ["low", "medium", "high", "xhigh", "max"], promptCacheKey: "codex-thread-42" });
+  expect(openai.body.session_id).toMatch(/^oct_[a-f0-9]{32}$/);
+  expect(openai.body.prompt_cache_key).toBe(openai.body.session_id);
+  expect(openai.body.reasoning).toEqual({ enabled: true, effort: "medium" });
+
+  const grok = await build("x-ai/grok-4.7", { effort: "high", declaredEfforts: ["low", "medium", "high", "xhigh"] });
+  expect(grok.headers.get("x-grok-conv-id")).toBe(grok.body.session_id);
+
+  const qwen = await build("qwen/qwen3.6-plus", { effort: "medium", declaredEfforts: ["none", "low", "medium", "high"], cacheRetention: "long" });
+  expect(qwen.body.cache_control).toEqual({ type: "ephemeral" });
+  expect(qwen.body.messages[0].content).toEqual([{ type: "text", text: "System prompt.", cache_control: { type: "ephemeral" } }]);
+  expect(qwen.body.messages.at(-1).content).toEqual([{ type: "text", text: "Hello.", cache_control: { type: "ephemeral" } }]);
+
+  const kimi = await build("moonshotai/kimi-k3.1-pro", { effort: "high", declaredEfforts: ["none", "low", "high", "max"] });
+  expect(kimi.body.messages[0].content).toEqual([{ type: "text", text: "System prompt.", cache_control: { type: "ephemeral" } }]);
+  expect(kimi.body.messages.at(-1).content).toEqual([{ type: "text", text: "Hello.", cache_control: { type: "ephemeral" } }]);
+});
+
 test("Claude 5.6 never receives a thinking switch or a forced tool choice it rejects", async () => {
   const entry = getProviderRegistryEntry("anthropic-apikey")!;
   const provider = { ...providerConfigSeed(entry), apiKey: "fixture-only" };

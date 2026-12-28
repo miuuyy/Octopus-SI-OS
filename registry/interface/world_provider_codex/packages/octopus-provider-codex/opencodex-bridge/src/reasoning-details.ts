@@ -31,7 +31,7 @@ function details(value: unknown): ObjectValue[] {
     string(item.type);
     if (item.index !== undefined && (!Number.isSafeInteger(item.index) || (item.index as number) < 0)) throw new Error("Invalid reasoning detail index");
     for (const field of CONCATENATED) {
-      if (item[field] !== undefined && typeof item[field] !== "string") throw new Error("Invalid reasoning detail fragment");
+      if (item[field] !== undefined && item[field] !== null && typeof item[field] !== "string") throw new Error("Invalid reasoning detail fragment");
     }
     if (item.id !== undefined && item.id !== null) string(item.id);
   }
@@ -137,6 +137,7 @@ function restoreWire(request: AdapterRequest, parsed: OcxParsedRequest, replays:
       const replay = replays.get(message);
       if (!replay || !isDeepStrictEqual(wireMessage(actual[index]!), replay.wire)) continue;
       actual[index]!.reasoning_details = replay.reasoning_details;
+      delete actual[index]!.reasoning_content;
       restored = true;
     }
     if (!restored) return request;
@@ -210,9 +211,14 @@ class Observation {
           continue;
         }
         for (const [field, value] of Object.entries(detail)) {
-          if (!Object.hasOwn(existing, field)) Object.defineProperty(existing, field, { value, enumerable: true, writable: true, configurable: true });
-          else if (CONCATENATED.has(field)) existing[field] = (existing[field] as string) + (value as string);
-          else if (!isDeepStrictEqual(existing[field], value)) throw new Error("Conflicting native reasoning detail metadata");
+          if (value === undefined || value === null) continue;
+          if (!Object.hasOwn(existing, field) || existing[field] === undefined || existing[field] === null) {
+            Object.defineProperty(existing, field, { value, enumerable: true, writable: true, configurable: true });
+          } else if (CONCATENATED.has(field)) {
+            existing[field] = (existing[field] as string) + (value as string);
+          } else if (!isDeepStrictEqual(existing[field], value)) {
+            throw new Error("Conflicting native reasoning detail metadata");
+          }
         }
       }
     }
