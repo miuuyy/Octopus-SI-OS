@@ -1,4 +1,5 @@
 import { createProviderAdapter, supportsAdapter, validateStartupProviderDestination } from "./adapters.ts";
+import { isPassthroughAdapter, relayPassthroughResponse } from "./responses-passthrough.ts";
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { ANTIGRAVITY_ACCOUNT_PROVIDER, closeAntigravityConversations, AntigravityAccountError, antigravityAccountStatus, antigravityInstall, antigravityLogin, antigravityLogout, type AntigravityAccountConfig } from "./antigravity-acp.ts";
@@ -56,6 +57,7 @@ type ProviderOptions = {
   preserve_responses_reasoning_content?: boolean;
   requires_adjacent_responses_tool_results?: boolean;
   responses_path?: string;
+  show_thinking_summary?: boolean;
   stateless_responses?: boolean;
   summary_prefix?: string;
   supports_service_tier?: boolean;
@@ -108,6 +110,7 @@ const optionNames = new Set([
   "preserve_responses_reasoning_content",
   "requires_adjacent_responses_tool_results",
   "responses_path",
+  "show_thinking_summary",
   "stateless_responses",
   "summary_prefix",
   "supports_service_tier",
@@ -248,6 +251,7 @@ function optionsValue(value: unknown): ProviderOptions {
     "direct_gemini_wire_renames",
     "preserve_responses_reasoning_content",
     "requires_adjacent_responses_tool_results",
+    "show_thinking_summary",
     "stateless_responses",
     "supports_service_tier",
   ];
@@ -321,6 +325,9 @@ function parseConfig(value: unknown): BridgeConfig {
   const options = optionsValue(value.provider.options);
   if (options.google_safety_settings !== undefined && adapter !== "google") {
     throw new Error("provider.options.google_safety_settings requires the google adapter");
+  }
+  if (options.show_thinking_summary !== undefined && adapter !== "google") {
+    throw new Error("provider.options.show_thinking_summary requires the google adapter");
   }
   const baseUrl = stringValue(value.provider.base_url, "provider.base_url");
   const parsedUrl = new URL(baseUrl);
@@ -452,6 +459,7 @@ function upstreamProvider(config: RuntimeProvider): OcxProviderConfig {
     ...(config.options.decodes_native_compaction_blobs === undefined ? {} : { decodesNativeCompactionBlobs: config.options.decodes_native_compaction_blobs }),
     ...(config.options.direct_gemini_wire_renames === undefined ? {} : { directGeminiWireRenames: config.options.direct_gemini_wire_renames }),
     ...(config.options.google_safety_settings === undefined ? {} : { googleSafetySettings: config.options.google_safety_settings }),
+    ...(config.options.show_thinking_summary === undefined ? {} : { showThinkingSummary: config.options.show_thinking_summary }),
     ...(config.options.supports_service_tier === undefined ? {} : { supportsServiceTier: config.options.supports_service_tier }),
     ...(config.options.upstream_http_version === undefined ? {} : { upstreamHttpVersion: config.options.upstream_http_version }),
     ...(config.vertex === undefined ? {} : { googleMode: "vertex" as const, project: config.vertex.project, location: config.vertex.location }),
@@ -785,6 +793,29 @@ async function responsesRequest(request: Request, config: BridgeConfig): Promise
       firstEvents: cliLimitEvents(turnEvents(adapter, parsed, budget, abort), config.provider.adapter),
       continuation: () => cliLimitEvents(turnEvents(adapter, parsed, budget, abort), config.provider.adapter),
     }), maps, budget, abort, stallTimeoutSec, cleanup);
+  }
+  if (isPassthroughAdapter(adapter)) {
+    return relayPassthroughResponse({
+      providerName: config.provider.registry_entry ?? config.provider.id,
+      baseUrl: config.provider.base_url,
+      maxResponseBytes: config.limits.max_response_bytes,
+      responseModel,
+      modelId,
+      request,
+      adapter,
+      parsed,
+      maps,
+      budget,
+      abort,
+      sseHeaders: SSE_HEADERS,
+      clearHeaderTimer: () => clearTimeout(timer),
+      cleanup,
+      boundedStream,
+      boundedText,
+      disposingStream,
+      providerHttpError,
+      transientCredentialFailure,
+    });
   }
   const first = await upstreamAttempt(config, request, adapter, parsed, budget, abort);
   if (first instanceof Response) {

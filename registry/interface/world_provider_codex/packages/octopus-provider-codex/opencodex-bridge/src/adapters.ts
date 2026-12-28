@@ -10,6 +10,7 @@ import { createAntigravityAcpAdapter, type AntigravityAccountConfig } from "./an
 import { createClaudeCliAdapter } from "./claude-cli.ts";
 import { createGrokCliAdapter } from "./grok-cli.ts";
 import { wrapCacheRetentionAdapter } from "./cache-retention.ts";
+import { wrapGoogleReplayAdapter } from "./google-replay.ts";
 import { wrapOpenRouterAdapter } from "./openrouter.ts";
 import { wrapReasoningDetailsAdapter } from "./reasoning-details.ts";
 import type { TranslatorBudget } from "../node_modules/@bitkyc08/opencodex/src/lib/translator-budget.ts";
@@ -102,7 +103,11 @@ export function createProviderAdapter(provider: OcxProviderConfig, context: Cont
   if (adapter.runTurn || adapter.localTerminal) {
     throw new Error(`Adapter '${transport.adapter}' requires an explicit execution contract`);
   }
-  if (effectiveAdapterContract(transport.adapter).wire !== "openai-chat") return adapter;
+  const wireKind = effectiveAdapterContract(transport.adapter).wire;
+  if (wireKind === "google") {
+    return wrapGoogleReplayAdapter(adapter, { owner: context.ownerId, model: context.modelId, format: "google-thought-sig-v1" }, context.budget);
+  }
+  if (wireKind !== "openai-chat") return adapter;
   const shaped = context.providerId === "openrouter"
     ? wrapOpenRouterAdapter(adapter, {
       ownerId: context.ownerId,

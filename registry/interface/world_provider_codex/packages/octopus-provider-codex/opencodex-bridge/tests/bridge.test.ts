@@ -352,8 +352,90 @@ test("gemini generateContent sends the declared safety settings and streams thro
   expect(result.observed.body.safetySettings).toEqual([
     "HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT", "JAILBREAK",
   ].map(category => ({ category: `HARM_CATEGORY_${category}`, threshold: "OFF" })));
+  expect(options.show_thinking_summary).toBe(true);
   expect(result.text).toContain("gemini says hi");
   expect(result.text).toContain("response.completed");
+});
+
+test("gemini show_thinking_summary requests thoughts and replays real functionCall and text thoughtSignatures across turns", async () => {
+  const descriptor = JSON.parse(readFileSync(resolve(import.meta.dir, "../../../../../world_provider_gemini/interface.json"), "utf8"));
+  const options = descriptor.interface_driver_config.private_config.opencodex.options;
+  const callSig = "CiQREAL_FUNCTION_CALL_THOUGHT_SIGNATURE_TOKEN_0123456789";
+  const textSig = "CiQREAL_TEXT_TURN_THOUGHT_SIGNATURE_TOKEN_9876543210";
+  const seenBodies: Array<Record<string, unknown>> = [];
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      seenBodies.push(await request.json());
+      if (seenBodies.length === 1) {
+        return sse([
+          [null, { candidates: [{ index: 0, content: { role: "model", parts: [{ thought: true, text: "Check tool first." }] } }] }],
+          [null, { candidates: [{ index: 0, content: { role: "model", parts: [{ functionCall: { name: "exact_tool", id: "fc_g1", args: {} }, thoughtSignature: callSig }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, thoughtsTokenCount: 12, totalTokenCount: 27 } }],
+        ]);
+      }
+      if (seenBodies.length === 2) {
+        return sse([
+          [null, { candidates: [{ index: 0, content: { role: "model", parts: [{ thought: true, text: "Tool succeeded." }, { text: "All clear." }] } }] }],
+          [null, { candidates: [{ index: 0, content: { role: "model", parts: [{ text: "", thoughtSignature: textSig }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 4, thoughtsTokenCount: 8, totalTokenCount: 32 } }],
+        ]);
+      }
+      return sse([
+        [null, { candidates: [{ index: 0, content: { role: "model", parts: [{ text: "Followed up." }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 3, totalTokenCount: 33 } }],
+      ]);
+    },
+  });
+  servers.push(upstream);
+  const bridge = await spawnBridge(config(`http://127.0.0.1:${upstream.port}`, {
+    adapter: "google",
+    models: ["gemini-4-neon"],
+    default_model: "gemini-4-neon",
+    model_efforts: { "gemini-4-neon": ["low", "medium", "high", "xhigh"] },
+    auth_header: "x-goog-api-key",
+    auth_value_prefix: "",
+    options,
+  }));
+  const post = async (input: unknown[]) => {
+    const res = await fetch(`${bridge.origin}/v1/responses`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "gemini-4-neon", stream: true, reasoning: { effort: "high" }, input, tools: [exactTool] }),
+    });
+    expect(res.status).toBe(200);
+    const events = (await res.text()).split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
+    return events.find(event => event.type === "response.completed").response;
+  };
+  const turn1 = await post(userInput);
+  expect((seenBodies[0].generationConfig as Record<string, unknown>)).toMatchObject({
+    maxOutputTokens: 65536,
+    thinkingConfig: { thinkingLevel: "high", includeThoughts: true },
+  });
+  expect(turn1.output.some((item: any) => item.type === "reasoning" && item.summary?.[0]?.text === "Check tool first.")).toBe(true);
+  expect(turn1.output.some((item: any) => item.type === "message" && JSON.stringify(item).includes("Check tool first."))).toBe(false);
+  const strippedTurn1 = turn1.output.map((item: any) => {
+    if (item.type !== "function_call") return item;
+    const { extra_content: _dropped, ...bare } = item;
+    return bare;
+  });
+  const callItem = strippedTurn1.find((item: any) => item.type === "function_call");
+  const history2 = [...userInput, ...strippedTurn1, { type: "function_call_output", call_id: callItem.call_id, output: "ok" }];
+  const turn2 = await post(history2);
+  const turn2ModelParts = (seenBodies[1].contents as any[]).find(turn => turn.role === "model").parts;
+  expect(turn2ModelParts.find((part: any) => part.functionCall)?.thoughtSignature).toBe(callSig);
+  expect(JSON.stringify(seenBodies[1])).not.toContain("skip_thought_signature_validator");
+  expect(turn2.output.some((item: any) => item.type === "reasoning" && item.summary?.[0]?.text === "Tool succeeded.")).toBe(true);
+  expect(turn2.output.some((item: any) => item.type === "message" && item.content?.[0]?.text === "All clear.")).toBe(true);
+  const history3 = [...history2, ...turn2.output, { role: "user", content: [{ type: "input_text", text: "next" }] }];
+  const turn3 = await post(history3);
+  expect(turn3.output.some((item: any) => item.type === "message" && item.content?.[0]?.text === "Followed up.")).toBe(true);
+  const turn3Models = (seenBodies[2].contents as any[]).filter(turn => turn.role === "model");
+  expect(turn3Models[1].parts.at(-1).thoughtSignature).toBe(textSig);
+  const invalid = Bun.spawn([bridgeBinary], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  children.push(invalid);
+  invalid.stdin.write(JSON.stringify(config("http://127.0.0.1:1/v1", { options: { show_thinking_summary: true } })));
+  invalid.stdin.end();
+  expect(await invalid.exited).toBe(1);
+  expect(await new Response(invalid.stderr).text()).toContain("show_thinking_summary requires the google adapter");
 });
 
 test("Gemini prompt and response blocks retain Google's reasons for streamed and buffered replies", async () => {
@@ -472,6 +554,81 @@ for (const adapter of ["openai-responses", "azure"]) {
     expect(result.text).toContain("response.completed");
   });
 }
+
+test("openai-responses passthrough preserves tool calls, reasoning, namespace/custom restores, model alias, and bounds prompt_cache_key", async () => {
+  let observedBody: Record<string, unknown> | undefined;
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      observedBody = await request.json();
+      if (observedBody?.stream === false) {
+        return Response.json({
+          id: "resp_json",
+          object: "response",
+          status: "completed",
+          model: "gpt-6.3-astra",
+          output: [
+            { id: "fc_1", type: "function_call", call_id: "call_ns", name: "room__inspect", arguments: "{\"path\":\"a\"}", status: "completed" },
+          ],
+          usage: { input_tokens: 4, output_tokens: 2, total_tokens: 6 },
+        });
+      }
+      const reasoningItem = { id: "rs_1", type: "reasoning", summary: [{ type: "summary_text", text: "Plan step" }], encrypted_content: "enc_blob_abc" };
+      const fnItem = { id: "fc_1", type: "function_call", call_id: "call_1", name: "room__inspect", arguments: "{\"path\":\"x\"}", status: "completed" };
+      const customItem = { id: "fc_2", type: "function_call", call_id: "call_2", name: "free_tool", arguments: "{\"input\":\"hello\"}", status: "completed" };
+      return sse([
+        ["response.created", { type: "response.created", response: { id: "resp_1", object: "response", status: "in_progress", model: "gpt-6.3-astra", output: [] } }],
+        ["response.output_item.done", { type: "response.output_item.done", output_index: 0, item: reasoningItem }],
+        ["response.output_item.added", { type: "response.output_item.added", output_index: 1, item: { ...fnItem, status: "in_progress", arguments: "" } }],
+        ["response.function_call_arguments.delta", { type: "response.function_call_arguments.delta", item_id: "fc_1", output_index: 1, delta: "{\"path\":\"x\"}" }],
+        ["response.function_call_arguments.done", { type: "response.function_call_arguments.done", item_id: "fc_1", output_index: 1, arguments: "{\"path\":\"x\"}" }],
+        ["response.output_item.done", { type: "response.output_item.done", output_index: 1, item: fnItem }],
+        ["response.output_item.added", { type: "response.output_item.added", output_index: 2, item: { ...customItem, status: "in_progress", arguments: "" } }],
+        ["response.function_call_arguments.done", { type: "response.function_call_arguments.done", item_id: "fc_2", output_index: 2, arguments: "{\"input\":\"hello\"}" }],
+        ["response.output_item.done", { type: "response.output_item.done", output_index: 2, item: customItem }],
+        ["response.completed", { type: "response.completed", response: { id: "resp_1", object: "response", status: "completed", model: "gpt-6.3-astra", output: [reasoningItem, fnItem, customItem], usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } } }],
+      ]);
+    },
+  });
+  servers.push(upstream);
+  const bridge = await spawnBridge(config(`http://127.0.0.1:${upstream.port}/v1`, {
+    adapter: "openai-responses",
+    models: ["astra-alias"],
+    default_model: "astra-alias",
+    model_aliases: { "astra-alias": "gpt-6.3-astra" },
+  }));
+  const tools = [
+    { type: "namespace", name: "room", tools: [{ type: "function", name: "inspect", description: "Inspect", parameters: { type: "object", properties: { path: { type: "string" } } } }] },
+    { type: "custom", name: "free_tool", description: "Freeform" },
+  ];
+  const longKey = "k".repeat(90);
+  const res = await fetch(`${bridge.origin}/v1/responses`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: "astra-alias", stream: true, prompt_cache_key: longKey, input: userInput, tools }),
+  });
+  expect(res.status).toBe(200);
+  expect(typeof observedBody?.prompt_cache_key).toBe("string");
+  expect((observedBody?.prompt_cache_key as string).length).toBeLessThanOrEqual(64);
+  expect((observedBody?.prompt_cache_key as string).startsWith("pck_")).toBe(true);
+  const events = (await res.text()).split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
+  const completed = events.find(event => event.type === "response.completed").response;
+  expect(completed.model).toBe("astra-alias");
+  expect(completed.output[0]).toMatchObject({ type: "reasoning", encrypted_content: "enc_blob_abc" });
+  expect(completed.output[1]).toMatchObject({ type: "function_call", call_id: "call_1", namespace: "room", name: "inspect", arguments: "{\"path\":\"x\"}" });
+  expect(completed.output[2]).toMatchObject({ type: "custom_tool_call", call_id: "call_2", name: "free_tool", input: "hello" });
+
+  const jsonRes = await fetch(`${bridge.origin}/v1/responses`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: "astra-alias", stream: false, input: userInput, tools }),
+  });
+  expect(jsonRes.status).toBe(200);
+  const jsonBody = await jsonRes.json();
+  expect(jsonBody.model).toBe("astra-alias");
+  expect(jsonBody.output[0]).toMatchObject({ type: "function_call", namespace: "room", name: "inspect" });
+});
 
 test("Codex configuration_update items reach neither a translated nor a passthrough upstream", async () => {
   const input = [...userInput, { type: "configuration_update", reasoning: { effort: "high" } }];

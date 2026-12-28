@@ -278,10 +278,24 @@ server receives none of these gateway fields unless its descriptor declares
 
 Google's adapter accepts `private_config.opencodex.options.google_safety_settings`
 as the native array of `category` and `threshold` pairs, sent as `safetySettings`
-on every request. The AI Studio provider declares `OFF` for all five supported
+on every request, and `private_config.opencodex.options.show_thinking_summary`
+(`true` on AI Studio and Vertex), sending `thinkingConfig.includeThoughts: true`
+so thought summaries arrive as separate Responses `reasoning` items rather than
+assistant text. The AI Studio provider declares `OFF` for all five supported
 categories, the minimum configurable filtering. Google's built-in protections
 and the model's own refusals remain. A blocked prompt or response retains
-Google's reason and safety ratings in the terminal error.
+Google's reason and safety ratings in the terminal error. When a caller omits
+`max_output_tokens`, the bridge supplies the model's documented `maxOutputTokens`
+ceiling, and preserves real `thoughtSignature` tokens across turns for both
+function calls and text turns through scoped native replay carriers.
+
+Providers on the `openai-responses` and `azure` adapters relay upstream
+Responses SSE and JSON verbatim instead of collapsing output through a
+text-only parser: reasoning summaries, encrypted reasoning blobs, function
+calls, custom tool calls and phases pass through intact while restoring lowered
+namespace, custom, tool-search and model-alias identities, bounding overlong
+`prompt_cache_key` values to 64 characters, and turning mid-stream drops into
+terminal Responses failures.
 
 ### Antigravity
 

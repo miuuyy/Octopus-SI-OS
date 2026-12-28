@@ -179,6 +179,7 @@
       "description": "Gemini models through a Google AI Studio API key.",
       "icon": "gemini-color.svg",
       "options": {
+        "show_thinking_summary": true,
         "google_safety_settings": [
           {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "OFF"},
           {"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "OFF"},
@@ -251,6 +252,9 @@
       "developer": "Google",
       "description": "Gemini models billed to your Google Cloud project through Vertex AI.",
       "icon": "gemini-color.svg",
+      "options": {
+        "show_thinking_summary": true
+      },
       "input_modalities": ["text", "image"],
       "vertex": {
         "location": "us",
