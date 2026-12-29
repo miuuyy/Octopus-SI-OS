@@ -1,4 +1,5 @@
 import { createProviderAdapter, supportsAdapter, validateStartupProviderDestination } from "./adapters.ts";
+import { isPassthroughAdapter, relayPassthroughResponse } from "./responses-passthrough.ts";
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { ANTIGRAVITY_ACCOUNT_PROVIDER, closeAntigravityConversations, AntigravityAccountError, antigravityAccountStatus, antigravityInstall, antigravityLogin, antigravityLogout, type AntigravityAccountConfig } from "./antigravity-acp.ts";
@@ -56,6 +57,7 @@ type ProviderOptions = {
   preserve_responses_reasoning_content?: boolean;
   requires_adjacent_responses_tool_results?: boolean;
   responses_path?: string;
+  show_thinking_summary?: boolean;
   stateless_responses?: boolean;
   summary_prefix?: string;
   supports_service_tier?: boolean;
@@ -108,6 +110,7 @@ const optionNames = new Set([
   "preserve_responses_reasoning_content",
   "requires_adjacent_responses_tool_results",
   "responses_path",
+  "show_thinking_summary",
   "stateless_responses",
   "summary_prefix",
   "supports_service_tier",
@@ -248,6 +251,7 @@ function optionsValue(value: unknown): ProviderOptions {
     "direct_gemini_wire_renames",
     "preserve_responses_reasoning_content",
     "requires_adjacent_responses_tool_results",
+    "show_thinking_summary",
     "stateless_responses",
     "supports_service_tier",
   ];
@@ -321,6 +325,9 @@ function parseConfig(value: unknown): BridgeConfig {
   const options = optionsValue(value.provider.options);
   if (options.google_safety_settings !== undefined && adapter !== "google") {
     throw new Error("provider.options.google_safety_settings requires the google adapter");
+  }
+  if (options.show_thinking_summary !== undefined && adapter !== "google") {
+    throw new Error("provider.options.show_thinking_summary requires the google adapter");
   }
   const baseUrl = stringValue(value.provider.base_url, "provider.base_url");
   const parsedUrl = new URL(baseUrl);
@@ -452,22 +459,28 @@ function upstreamProvider(config: RuntimeProvider): OcxProviderConfig {
     ...(config.options.decodes_native_compaction_blobs === undefined ? {} : { decodesNativeCompactionBlobs: config.options.decodes_native_compaction_blobs }),
     ...(config.options.direct_gemini_wire_renames === undefined ? {} : { directGeminiWireRenames: config.options.direct_gemini_wire_renames }),
     ...(config.options.google_safety_settings === undefined ? {} : { googleSafetySettings: config.options.google_safety_settings }),
+    ...(config.options.show_thinking_summary === undefined ? {} : { showThinkingSummary: config.options.show_thinking_summary }),
     ...(config.options.supports_service_tier === undefined ? {} : { supportsServiceTier: config.options.supports_service_tier }),
     ...(config.options.upstream_http_version === undefined ? {} : { upstreamHttpVersion: config.options.upstream_http_version }),
     ...(config.vertex === undefined ? {} : { googleMode: "vertex" as const, project: config.vertex.project, location: config.vertex.location }),
   };
   if (entry) enrichProviderFromRegistry(entry.id, provider);
-  const local = Object.entries(config.model_efforts).filter(([model]) => !entry?.models?.includes(model));
+  const existingEfforts = new Set(Object.keys(provider.modelReasoningEfforts ?? {}).map((id) => id.toLowerCase()));
+  const local = Object.entries(config.model_efforts)
+    .map(([model, levels]) => [upstreamModel(config, model), levels] as const)
+    .filter(([model]) => !existingEfforts.has(model.toLowerCase()) && !provider.noReasoningModels?.includes(model));
   if (local.length) provider.modelReasoningEfforts = { ...(provider.modelReasoningEfforts ?? {}), ...Object.fromEntries(local) };
   for (const [model, levels] of Object.entries(config.model_efforts)) {
     if (!levels.includes("minimal")) continue;
-    provider.modelReasoningEffortMap = { ...provider.modelReasoningEffortMap, [model]: { minimal: "minimal", ...provider.modelReasoningEffortMap?.[model] } };
+    const upstream = upstreamModel(config, model);
+    provider.modelReasoningEffortMap = { ...provider.modelReasoningEffortMap, [upstream]: { minimal: "minimal", ...provider.modelReasoningEffortMap?.[upstream] } };
   }
   return provider;
 }
 
-async function adapterFor(config: BridgeConfig, request: Request, modelId: string, budget: TranslatorBudget): Promise<{ adapter: ProviderAdapter; provider: OcxProviderConfig }> {
+async function adapterFor(config: BridgeConfig, request: Request, responseModel: string, budget: TranslatorBudget): Promise<{ adapter: ProviderAdapter; provider: OcxProviderConfig }> {
   const provider = upstreamProvider(config.provider);
+  const modelId = upstreamModel(config.provider, responseModel);
   const adapter = createProviderAdapter(provider, {
     adapter: config.provider.adapter,
     providerId: config.provider.registry_entry ?? config.provider.id,
@@ -477,6 +490,8 @@ async function adapterFor(config: BridgeConfig, request: Request, modelId: strin
     modelId,
     request,
     cacheRetention: config.provider.cache_retention,
+    declaredEfforts: config.provider.model_efforts[responseModel],
+    aliasedModel: Object.hasOwn(config.provider.model_aliases, responseModel),
     budget,
     ...(config.provider.account ? { account: config.provider.account } : {}),
   });
@@ -752,7 +767,7 @@ async function responsesRequest(request: Request, config: BridgeConfig): Promise
     if (parsed.modelId !== modelId) throw new Error("parsed model disagrees with the exact interface model grant");
     if (config.provider.adapter !== "antigravity-acp") flattenRootSchemaAlternatives(parsed);
     maps = buildToolBridgeMaps(parsed, budget);
-    ({ adapter } = await adapterFor(config, request, modelId, budget));
+    ({ adapter } = await adapterFor(config, request, responseModel, budget));
   } catch (error) {
     cleanup();
     budget.dispose();
@@ -779,6 +794,29 @@ async function responsesRequest(request: Request, config: BridgeConfig): Promise
       continuation: () => cliLimitEvents(turnEvents(adapter, parsed, budget, abort), config.provider.adapter),
     }), maps, budget, abort, stallTimeoutSec, cleanup);
   }
+  if (isPassthroughAdapter(adapter)) {
+    return relayPassthroughResponse({
+      providerName: config.provider.registry_entry ?? config.provider.id,
+      baseUrl: config.provider.base_url,
+      maxResponseBytes: config.limits.max_response_bytes,
+      responseModel,
+      modelId,
+      request,
+      adapter,
+      parsed,
+      maps,
+      budget,
+      abort,
+      sseHeaders: SSE_HEADERS,
+      clearHeaderTimer: () => clearTimeout(timer),
+      cleanup,
+      boundedStream,
+      boundedText,
+      disposingStream,
+      providerHttpError,
+      transientCredentialFailure,
+    });
+  }
   const first = await upstreamAttempt(config, request, adapter, parsed, budget, abort);
   if (first instanceof Response) {
     cleanup();
@@ -799,7 +837,7 @@ async function responsesRequest(request: Request, config: BridgeConfig): Promise
       const retry = dropped
         ? { ...parsed, context: { ...parsed.context, messages: [...parsed.context.messages, droppedOutput.note(dropped)] } }
         : parsed;
-      const next = await adapterFor(config, request, modelId, budget);
+      const next = await adapterFor(config, request, responseModel, budget);
       const retried = await upstreamAttempt(config, request, next.adapter, retry, budget, abort);
       return retried instanceof Response ? listedEvents([await retryFailure(retried)]) : watched(retried);
     },
@@ -1040,7 +1078,7 @@ function turnEvents(
 async function serve(config: BridgeConfig): Promise<void> {
   const budget = createTranslatorBudget();
   try {
-    await adapterFor(config, new Request("http://127.0.0.1/health"), upstreamModel(config.provider, config.provider.default_model), budget);
+    await adapterFor(config, new Request("http://127.0.0.1/health"), config.provider.default_model, budget);
   } finally { budget.dispose(); }
   const server = Bun.serve({
     hostname: "127.0.0.1",

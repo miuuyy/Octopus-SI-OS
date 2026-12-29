@@ -1,7 +1,8 @@
 # Security model
 
-Octopus runs a model with tools on your machine. This page says what stands
-between a model's output and an effect, and what does not.
+Octopus runs a model with tools on your machine. This page covers **mechanical runtime and OS-level enforcement** (routes, policy grants, process sandboxes, and file or network boundaries), not model alignment or intellectual judgment.
+
+When this document calls a model `not trusted`, it states a mechanical systems rule: the kernel never treats raw model output as authority to execute syscalls or bypass declared OS permissions, just as an operating system kernel does not trust user-space programs. Questions of model values, judgment, and autonomy are separate and belong to the [Octopus Constitution](https://octopus-os.si/constitution/).
 
 ## Trust boundaries
 
@@ -135,9 +136,7 @@ package to what it declares; it does not make a malicious package safe.
 
 ### What a mark does not prove
 
-A mark proves its verifier passed over its evidence artifact. "It builds" is a
-check. Proof that a worker stayed on-contract and wrote nothing harmful is not
-designed yet.
+A mark proves its mechanical verifier passed over its evidence artifact. "It builds" is a deterministic check. Automated formal verification that arbitrary code a worker wrote stayed on-contract and introduced nothing harmful is not designed yet. That is a boundary of mechanical verification, separate from model judgment.
 
 ## Non-goals
 

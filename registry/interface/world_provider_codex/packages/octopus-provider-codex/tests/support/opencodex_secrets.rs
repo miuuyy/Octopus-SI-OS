@@ -8,9 +8,30 @@ fn opencodex_google_safety_settings_cross_the_descriptor_boundary() {
     .unwrap();
     let declared = descriptor_config(&descriptor).unwrap().unwrap();
     let options = serde_json::to_value(&declared.options).unwrap();
+    assert_eq!(options["show_thinking_summary"], serde_json::json!(true));
     let settings = options["google_safety_settings"].as_array().unwrap();
     assert_eq!(settings.len(), 5);
     assert!(settings.iter().all(|setting| setting["threshold"] == "OFF"));
+    let vertex: InterfaceDescriptor = serde_json::from_str(include_str!(
+        "../../../../../world_provider_vertex/interface.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        descriptor_config(&vertex).unwrap().unwrap().options.show_thinking_summary,
+        Some(true)
+    );
+    let mut non_google: InterfaceDescriptor = serde_json::from_str(include_str!(
+        "../../../../../world_provider_openai/interface.json"
+    ))
+    .unwrap();
+    non_google
+        .interface_driver_config
+        .as_mut()
+        .unwrap()
+        .private_config
+        .get_mut("opencodex")
+        .unwrap()["options"]["show_thinking_summary"] = serde_json::json!(true);
+    assert!(descriptor_config(&non_google).unwrap_err().contains("google adapter"));
     let config = descriptor
         .interface_driver_config
         .as_mut()

@@ -71,6 +71,8 @@ pub(crate) struct OpenCodexProviderOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub responses_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_thinking_summary: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stateless_responses: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_prefix: Option<String>,
@@ -372,6 +374,9 @@ pub(crate) fn descriptor_config(
     }
     if parsed.options.summary_prefix.as_ref().is_some_and(|text| text.is_empty() || text.trim() != text) {
         return Err("opencodex options.summary_prefix must be non-empty trimmed text".into());
+    }
+    if parsed.options.show_thinking_summary.is_some() && parsed.adapter != "google" {
+        return Err("opencodex options.show_thinking_summary requires the google adapter".into());
     }
     if let Some(settings) = &parsed.options.google_safety_settings {
         if parsed.adapter != "google" {

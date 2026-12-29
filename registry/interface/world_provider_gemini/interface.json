@@ -2921,6 +2921,7 @@
         "registry_entry": "google",
         "allow_private_network": false,
         "options": {
+          "show_thinking_summary": true,
           "google_safety_settings": [
             {
               "category": "HARM_CATEGORY_HARASSMENT",
